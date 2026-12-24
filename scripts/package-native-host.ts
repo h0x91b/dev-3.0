@@ -6,8 +6,11 @@
  * Windows keeps its richer ConPTY proof (tasklist image names, PowerShell child,
  * update-archive re-verification in `postPackage`); macOS and Linux get the
  * equivalent assemble + stage + detached-lifecycle proof. macOS also gets its
- * Info.plist privacy-prompt text first (apply-mac-usage-descriptions.ts).
+ * Info.plist privacy-prompt text first (apply-mac-usage-descriptions.ts). Every
+ * platform first gets its HTTP request limit (raise-http-request-limit.ts).
  */
+
+await import("./raise-http-request-limit");
 
 if (process.platform === "win32") {
 	// Electrobun's own icon step already ran and silently failed; redo it here,

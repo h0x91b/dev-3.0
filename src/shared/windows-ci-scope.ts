@@ -71,6 +71,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"scripts/build-terminal-host.ts",
 	"scripts/package-native-host.ts",
 	"scripts/package-posix-native-host.ts",
+	// (1) the HTTP request limit the packaged Bun starts with, and its proof through launcher.exe.
+	"scripts/raise-http-request-limit.ts",
+	"src/bun/packaged-http-request-limit.ts",
+	"src/shared/http-request-limit.ts",
 	"scripts/package-windows-launched-tree.ts",
 	// The prose that ships WITH the Windows download — the unsigned-launch warning and the entry
 	// point, rendered into both the run summary and the release body. Under (1): a break here

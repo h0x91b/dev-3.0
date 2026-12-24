@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
+
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
 
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
@@ -700,8 +702,9 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
-2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
+2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
 2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
 2026-12-24 — dev3 accounts: named by who pays, typed name beside. `name-accounts-by-their-sign-in`.
+2026-12-24 — Automations: Agent = Default agent or the launch picker; API-key consent is a checkbox there; history shows outcome and why not started. Rejected: a status screen. `automations-on-dev3-agent`.

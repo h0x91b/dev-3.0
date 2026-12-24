@@ -1,10 +1,13 @@
 import type { Automation, AutomationRun, Project } from "../shared/types";
 import { occurrencesBetween, parseRRule, type RRuleSpec } from "../shared/rrule";
 import * as data from "./data";
-import { computeNextRunAt, loadAutomations, recordAutomationRuns } from "./automations-data";
+import { AutomationBlockedError, launchAutomation } from "./automation-launch";
+import { refreshAutomationOutcomes, waitingAutomationTask } from "./automation-outcomes";
+import { computeNextRunAt, loadAutomations, recordAutomationRuns, recordBlockedRun } from "./automations-data";
 import { createAutomationTask } from "./rpc-handlers/task-lifecycle";
 import { getPushMessage } from "./rpc-handlers/shared";
 import { createLogger } from "./logger";
+import { raiseTurnAttention } from "./turn-attention";
 
 const log = createLogger("automations-scheduler");
 
@@ -71,8 +74,8 @@ export function startAutomationsScheduler(): void {
 	if (timer) return;
 	log.info("Automations scheduler started", { tickMs: TICK_INTERVAL_MS });
 	// First tick runs immediately: it is also the offline missed-run detection.
-	void tick();
-	timer = setInterval(() => void tick(), TICK_INTERVAL_MS);
+	void runAutomationsTick();
+	timer = setInterval(() => void runAutomationsTick(), TICK_INTERVAL_MS);
 }
 
 export function stopAutomationsScheduler(): void {
@@ -82,7 +85,8 @@ export function stopAutomationsScheduler(): void {
 	}
 }
 
-async function tick(): Promise<void> {
+/** One pass over every project. Exported for tests; the timer is the only caller. */
+export async function runAutomationsTick(): Promise<void> {
 	if (tickInFlight) return; // never overlap ticks — the double-fire guard
 	tickInFlight = true;
 	try {
@@ -102,6 +106,7 @@ async function tick(): Promise<void> {
 }
 
 async function tickProject(project: Project): Promise<void> {
+	await refreshAutomationOutcomes(project);
 	const automations = await loadAutomations(project);
 	if (automations.length === 0) return;
 	const now = new Date();
@@ -147,11 +152,7 @@ async function tickProject(project: Project): Promise<void> {
 		const newNextRunAt = computeNextRunAt(automation, now);
 		await recordAutomationRuns(project, automation.id, missedRuns, { nextRunAt: newNextRunAt });
 
-		let fireRun: AutomationRun | null = null;
-		if (due) {
-			fireRun = await fireAutomation(project, automation, due);
-			await recordAutomationRuns(project, automation.id, [fireRun]);
-		}
+		if (due) await fireScheduled(project, automation, due);
 
 		getPushMessage()?.("automationsUpdated", { projectId: project.id });
 		if (missed.length > 0 || dueIsCatchUp) {
@@ -173,10 +174,34 @@ async function tickProject(project: Project): Promise<void> {
 	}
 }
 
-async function fireAutomation(project: Project, automation: Automation, scheduledFor: Date): Promise<AutomationRun> {
+async function fireScheduled(project: Project, automation: Automation, due: Date): Promise<void> {
+	const waiting = await waitingAutomationTask(project, automation.id);
+	const { run, defaultAccountId } = waiting
+		? { run: blockedRun(due, new AutomationBlockedError({ reason: "earlier-waits", taskId: waiting.id, taskSeq: waiting.seq })), defaultAccountId: undefined }
+		: await fireAutomation(project, automation, due);
+	if (run.status !== "blocked") {
+		await recordAutomationRuns(project, automation.id, [run], { defaultAccountId });
+		return;
+	}
+	log.warn("Automation did not start", { automationId: automation.id.slice(0, 8), reason: run.block?.reason });
+	// Said once per cause: a repeat is only counted in the history.
+	if (!await recordBlockedRun(project, automation.id, run)) return;
+	if (waiting) {
+		// On the waiting card itself, where the answer goes; a toast beside it would be the same news twice.
+		await raiseTurnAttention(project, waiting, `The automation "${automation.name}" did not run again: it waits for you here`);
+		return;
+	}
+	getPushMessage()?.("automationRunBlocked", { projectId: project.id, automationId: automation.id, automationName: automation.name, block: run.block! });
+}
+
+function blockedRun(scheduledFor: Date, error: AutomationBlockedError): AutomationRun {
+	return { id: crypto.randomUUID(), scheduledFor: scheduledFor.toISOString(), firedAt: null, status: "blocked", block: error.block, error: error.message };
+}
+
+async function fireAutomation(project: Project, automation: Automation, scheduledFor: Date): Promise<{ run: AutomationRun; defaultAccountId?: string }> {
 	const firedAt = new Date().toISOString();
 	try {
-		const task = await createAutomationTask(project, automation);
+		const { result: task, dev3, defaultAccountId } = await launchAutomation(automation, (variant) => createAutomationTask(project, automation, variant));
 		log.info("Automation fired", {
 			automationId: automation.id.slice(0, 8),
 			name: automation.name,
@@ -184,33 +209,42 @@ async function fireAutomation(project: Project, automation: Automation, schedule
 			scheduledFor: scheduledFor.toISOString(),
 		});
 		return {
-			id: crypto.randomUUID(),
-			scheduledFor: scheduledFor.toISOString(),
-			firedAt,
-			status: "created",
-			taskId: task.id,
+			run: {
+				id: crypto.randomUUID(),
+				scheduledFor: scheduledFor.toISOString(),
+				firedAt,
+				status: "created",
+				taskId: task.id,
+				taskSeq: task.seq,
+				...(dev3 ? { outcome: { state: "working" as const } } : {}),
+			},
+			defaultAccountId,
 		};
 	} catch (err) {
+		if (err instanceof AutomationBlockedError) return { run: blockedRun(scheduledFor, err) };
 		log.error("Automation fire failed", { automationId: automation.id.slice(0, 8), error: String(err) });
 		return {
-			id: crypto.randomUUID(),
-			scheduledFor: scheduledFor.toISOString(),
-			firedAt,
-			status: "failed",
-			error: err instanceof Error ? err.message : String(err),
+			run: {
+				id: crypto.randomUUID(),
+				scheduledFor: scheduledFor.toISOString(),
+				firedAt,
+				status: "failed",
+				error: err instanceof Error ? err.message : String(err),
+			},
 		};
 	}
 }
 
 /**
  * Fire an automation immediately, bypassing (and not consuming) the schedule.
- * Used by the `runAutomationNow` RPC and `dev3 automations run`.
+ * Used by the `runAutomationNow` RPC and `dev3 automations run`. Someone asked for it, so an earlier run that waits
+ * does not hold it back; an account that cannot run it does.
  */
 export async function runAutomationNow(project: Project, automation: Automation): Promise<{ taskId: string }> {
 	const now = new Date();
-	const run = await fireAutomation(project, automation, now);
-	await recordAutomationRuns(project, automation.id, [{ ...run, manual: true }]);
+	const { run, defaultAccountId } = await fireAutomation(project, automation, now);
+	await recordAutomationRuns(project, automation.id, [{ ...run, manual: true }], { defaultAccountId });
 	getPushMessage()?.("automationsUpdated", { projectId: project.id });
-	if (run.status === "failed") throw new Error(run.error || "Automation run failed");
+	if (run.status !== "created") throw new Error(run.error || "Automation run failed");
 	return { taskId: run.taskId! };
 }

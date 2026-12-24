@@ -1340,6 +1340,16 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; subagentId?: string };
 				response: { stopped: number };
 			};
+			/** Stops one background command of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessCommand: {
+				params: { taskId: string; projectId: string; commandId?: string };
+				response: { stopped: number };
+			};
+			/** The end of a running background command's output so far; null once it has ended. */
+			getHarnessCommandOutput: {
+				params: { taskId: string; projectId: string; commandId: string };
+				response: { output: string | null };
+			};
 			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
 			restartHarnessSubagent: {
 				params: { taskId: string; projectId: string; subagentId: string };
@@ -2880,6 +2890,11 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: Automation[];
 			};
+			/** What a run with this agent choice would start on now, and what would keep it from starting. */
+			checkAutomationLaunch: {
+				params: { choice: import("./automations").AutomationAgentChoice };
+				response: import("./automations").AutomationLaunchCheck;
+			};
 			createAutomation: {
 				params: { projectId: string } & AutomationDraft;
 				response: Automation;
@@ -3240,6 +3255,8 @@ export type AppRPCSchema = {
 			 * startup). Surfaced as a toast — missed runs are never silently skipped.
 			 */
 			automationRunsMissed: { projectId: string; automationId: string; automationName: string; missedCount: number; caughtUp: boolean };
+			/** A scheduled run did not start, on purpose. Sent once per cause; an earlier run that waits alerts on its own card instead. */
+			automationRunBlocked: { projectId: string; automationId: string; automationName: string; block: import("./automations").AutomationBlock };
 		};
 	}>;
 	webview: RPCSchema<{

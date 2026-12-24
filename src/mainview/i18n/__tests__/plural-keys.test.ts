@@ -43,6 +43,7 @@ const FLAT_COUNT_KEYS: Record<string, string> = {
 	"sessionPanel.waitingCount": "a section heading's tally after a dot, attached to no noun",
 	"harness.dockTitleCount": "a section heading's tally after a dot, attached to no noun",
 	"sessionPanel.filesCount": "a section heading's tally after a dot, attached to no noun",
+	"harnessCommand.activeMixed": "a heading's tally after a colon, agreeing with no noun",
 	"infoPanel.prShowResolved": "count sits alone in parentheses",
 	"updateSim.windowFiles": "count sits alone in parentheses",
 	"task.hibernateConfirmMulti":

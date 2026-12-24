@@ -1,5 +1,6 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessActiveSubagent, type HarnessConversationEvent, type HarnessSubagentPart, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
@@ -3018,6 +3019,7 @@ describe("HarnessConversationView review 2571 fixes", () => {
 	});
 
 	it("copies without the async clipboard, as over plain http on a phone, and says when it could not (W2)", async () => {
+		startAutoClock();
 		Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
 		const execCommand = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
 		Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });

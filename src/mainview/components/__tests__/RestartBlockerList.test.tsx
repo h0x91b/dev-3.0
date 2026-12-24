@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import type { Project, Task } from "../../../shared/types";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
@@ -47,6 +48,7 @@ afterEach(() => {
 
 describe("RestartBlockerList", () => {
 	it("is one row with a count; the chats open beside it on hover, and the keyboard lands inside", async () => {
+		startAutoClock();
 		setup({ chats: [chat("a"), chat("b")], tasks: [task("a", 1), task("b", 2)] }, true);
 		const toggle = screen.getByRole("button", { name: /Chats holding the restart ?2/ });
 		expect(screen.queryByTestId("update-blockers")).toBeNull();

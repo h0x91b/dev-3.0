@@ -1,7 +1,7 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -10,6 +10,7 @@ import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
 import { activeSubagentItem, subagentEndWord, SubagentResultCard, subagentResultItem } from "../harness/SubagentCard";
+import { CommandResultCard, useCommandEndWords } from "../harness/BackgroundCommands";
 import { SubagentStrip } from "../harness/SubagentStrip";
 import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
@@ -185,13 +186,13 @@ function SubagentRestartRow({ part, projectId, taskId }: { part: HarnessSubagent
 	);
 }
 
-type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
-	if (part.kind === "subagent") return "subagent";
+	if (part.kind === "subagent" || part.kind === "command") return part.kind;
 	return part.kind === "text" ? "you" : eventGlyph(part);
 }
 
@@ -297,6 +298,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 						<SubagentRestartRow part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent" ? (
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind === "command" ? (
+						<CommandResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind !== "text" ? (
 						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (
@@ -1176,17 +1179,31 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		for (const part of fresh) endedKnown.current.add(part.subagent.subagentId);
 		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessSubagent.announceEnd", { label: plainRefs(part.subagent.label), status: t(subagentEndWord(part)) })).join(" "));
 	}, [subagents, t]);
+	const commands = state.status === "ready" ? state.conversation.commands : undefined;
+	const commandEnd = useCommandEndWords();
+	const endedCommands = useRef<Set<string> | null>(null);
+	useEffect(() => {
+		if (!commands) return;
+		const fresh = commands.results.filter((part) => !endedCommands.current?.has(part.commandId));
+		const first = endedCommands.current === null;
+		endedCommands.current ??= new Set();
+		for (const part of fresh) endedCommands.current.add(part.commandId);
+		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: part.command, status: commandEnd(part) })).join(" "));
+	}, [commands, commandEnd, t]);
 	// A result the agent has not read yet waits at the end; once a message brings it, that message shows it.
-	const untold = useMemo(() => {
+	const { untold, untoldCommands } = useMemo(() => {
 		const told = new Set<string>();
 		const note = (parts: readonly HarnessUserPart[] | undefined) => {
-			for (const part of parts ?? []) if (part.kind === "subagent") told.add(part.subagent.subagentId);
+			for (const part of parts ?? []) {
+				if (part.kind === "subagent") told.add(part.subagent.subagentId);
+				else if (part.kind === "command") told.add(part.commandId);
+			}
 		};
 		for (const message of [...messages, ...tailMessages]) if (message.role === "user") note(message.parts);
 		note(live?.parts);
 		for (const steer of live?.steers ?? []) note(steer.parts);
-		return (subagents?.results ?? []).filter((part) => !told.has(part.subagent.subagentId));
-	}, [subagents, messages, tailMessages, live?.parts, live?.steers]);
+		return { untold: (subagents?.results ?? []).filter((part) => !told.has(part.subagent.subagentId)), untoldCommands: (commands?.results ?? []).filter((part) => !told.has(part.commandId)) };
+	}, [subagents, commands, messages, tailMessages, live?.parts, live?.steers]);
 	useEffect(() => {
 		const fresh = openQuestions.filter((question) => !announced.current.has(question.id));
 		if (fresh.length === 0) return;
@@ -1563,6 +1580,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 								</StreamRow>
 							))}
+							{!hasNewer && untoldCommands.map((part) => (
+								<StreamRow key={part.commandId} glyph="command">
+									<CommandResultCard part={part} projectId={projectId} taskId={taskId} />
+								</StreamRow>
+							))}
 							{activity && !liveApproval && (
 								<StreamRow>
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
@@ -1614,7 +1636,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			</p>
 			{replyComments.dock}
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}

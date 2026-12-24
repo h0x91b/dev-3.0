@@ -14,6 +14,8 @@ vi.mock("../../rpc", () => ({
 			runAutomationNow: vi.fn(),
 			getAgents: vi.fn(() => Promise.resolve([])),
 			checkAgentAvailability: vi.fn(() => Promise.resolve([])),
+			getGlobalSettings: vi.fn(() => Promise.resolve({})),
+			checkAutomationLaunch: vi.fn(() => Promise.resolve(null)),
 		},
 	},
 	isElectrobun: true,
@@ -172,5 +174,40 @@ describe("AutomationsPanel", () => {
 		vi.mocked(api.request.listAutomations).mockResolvedValue([automation]);
 		window.dispatchEvent(new CustomEvent("rpc:automationsUpdated", { detail: { projectId: "proj-1" } }));
 		expect(await screen.findByText("Weekly report")).toBeTruthy();
+	});
+});
+
+describe("AutomationsPanel — how dev3 Agent runs went", () => {
+	const run = { id: "run-2", scheduledFor: "2026-12-24T09:00:00.000Z", firedAt: "2026-12-24T09:00:10.000Z", status: "created" as const, taskId: "task-9", taskSeq: 9 };
+
+	async function openHistory(...runs: Automation["runs"]) {
+		vi.mocked(api.request.listAutomations).mockResolvedValue([{ ...automation, runs }]);
+		const user = userEvent.setup();
+		renderPanel();
+		await user.click(await screen.findByRole("button", { name: /Last run/ }));
+	}
+
+	it("shows a failed turn as failed, with its reason", async () => {
+		await openHistory({ ...run, outcome: { state: "failed", detail: "The harness turn failed: boom" } });
+		expect(screen.getByText("The harness turn failed: boom")).toBeInTheDocument();
+		expect(screen.getAllByText("failed").length).toBe(2);
+		expect(screen.queryByText("ok")).toBeNull();
+	});
+
+	it("shows what a run waits for and links to its task", async () => {
+		await openHistory({ ...run, outcome: { state: "waiting", waitsFor: "question", detail: "Which branch?" } });
+		expect(screen.getByText("Which branch?")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /#9/ })).toBeInTheDocument();
+	});
+
+	it("shows why a run did not start, how often, and the task that holds it", async () => {
+		await openHistory({ id: "run-3", scheduledFor: "2026-12-24T10:00:00.000Z", firedAt: null, status: "blocked", repeats: 3, block: { reason: "earlier-waits", taskId: "task-9", taskSeq: 9 } });
+		expect(screen.getByText(/An earlier run is waiting for you/)).toHaveTextContent("3 times in a row");
+		expect(screen.getByRole("button", { name: /#9/ })).toBeInTheDocument();
+	});
+
+	it("does not cry failure over a finished run", async () => {
+		await openHistory({ ...run, outcome: { state: "finished" } });
+		expect(screen.getByText("ok")).toBeInTheDocument();
 	});
 });

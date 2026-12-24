@@ -11,7 +11,7 @@ const log = createLogger("coordinator-dev3");
 /** A coordinator's start never waits longer than this for a model list; past it the list counts as unknown. */
 const MODELS_TIMEOUT_MS = 15_000;
 
-async function accountModels(accountId: string): Promise<HarnessModelOption[] | null> {
+export async function accountModels(accountId: string): Promise<HarnessModelOption[] | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		// Lazy: the conversation module sits above the lifecycle that asks here.

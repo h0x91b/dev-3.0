@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { HarnessReplyMarkdown, TaskDescriptionMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
@@ -157,6 +158,7 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 	});
 
 	it("says a block past the size cap will show as source, instead of silently dropping what it drew", async () => {
+		startAutoClock();
 		const open = (html: string) => reply(`\`\`\`dev3\n${html}`, true);
 		const { rerender } = render(open("<p>early</p><p>x"));
 		expect(await screen.findByTestId("harness-ui-block")).toHaveTextContent("early");

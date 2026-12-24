@@ -1,5 +1,6 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { setHiddenControlsForTests } from "../../hidden-controls";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -238,6 +239,7 @@ describe("GlobalSettings", () => {
 		});
 
 		it("keeps incomplete external app rows visible while saving valid rows only", async () => {
+			startAutoClock();
 			const user = userEvent.setup();
 			setupMocks();
 
@@ -352,6 +354,7 @@ describe("GlobalSettings", () => {
 			vi.mocked(mockedApi.request.setTmuxTheme).mock.calls.filter(([p]) => p.preference === "beige");
 
 		it("does not re-assert Beige when a theme pick lands before the slider settles", async () => {
+			startAutoClock();
 			setupMocks();
 			const user = userEvent.setup();
 			renderGlobalSettings();

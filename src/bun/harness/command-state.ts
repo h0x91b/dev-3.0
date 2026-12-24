@@ -1,0 +1,186 @@
+/**
+ * The chat's background commands, read from the ledger the way its subagents are (`subagent-state.ts`): one record starts
+ * a command, the first record that ends it wins, and its end is a notice with an id of its own, told once.
+ * decisions/2026/12/24/background-bash-commands.md
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HarnessCommandPart } from "../../shared/harness-conversation";
+import type { CommandEndCause } from "./command-process";
+import { currentConversation, type LedgerRecord } from "./ledger";
+import { DEV3_INSTANCE, pidAlive } from "./lock";
+import { sessionHolds } from "./questions";
+import { lostNotice, toldNotices, unreachedRuns } from "./subagent-state";
+import { quotedOutput } from "./subagents";
+import { TOOL_TEXT_LIMIT, visibleClip } from "./tool-view";
+
+/** What the agent gets of a command's output, at most: its end. */
+export const COMMAND_OUTPUT_CHARS = 16_000;
+/** The command as the ledger and the views keep it; the transcript has it whole. */
+export const COMMAND_TEXT_CHARS = 2_000;
+const COMMAND_DIR = "commands";
+
+export interface CommandEndDetails {
+	/** `interrupted`: dev3 went away while it ran, so nobody saw how it ended. */
+	cause: Exclude<CommandEndCause, "lost"> | "interrupted";
+	/** Who stopped it. `dev3`: the task closed, or the run that started it died before the agent knew of it. */
+	by?: "user" | "agent" | "dev3";
+	exitCode?: number;
+	durationMs?: number;
+	bytes: number;
+	/** The first bytes its log no longer holds. */
+	dropped: number;
+}
+
+type StartedRecord = Extract<LedgerRecord, { type: "command-started" }>;
+
+export interface CommandRecord extends Omit<StartedRecord, "type" | "at"> {
+	startedAt: string;
+	end?: { at: string; notice: string; details: CommandEndDetails; quiet: boolean };
+}
+export type EndedCommand = CommandRecord & { end: NonNullable<CommandRecord["end"]> };
+
+export interface CommandState {
+	/** Every command of the current conversation, in launch order. */
+	commands: CommandRecord[];
+	/** Ended ones the agent has not heard of, in the order they ended. */
+	notices: EndedCommand[];
+}
+
+export function commandState(records: LedgerRecord[]): CommandState {
+	const current = currentConversation(records);
+	// Most chats never start one.
+	if (!current.some((record) => record.type === "command-started")) return { commands: [], notices: [] };
+	const unreached = unreachedRuns(current);
+	const told = toldNotices(current);
+	const heard = new Set<string>();
+	const dropped = new Set<string>();
+	const commands = new Map<string, CommandRecord>();
+	const ended: string[] = [];
+	for (const record of current) {
+		if (record.type === "run-start" && !unreached.has(record.runId)) for (const id of record.droppedCommands ?? []) dropped.add(id);
+		if (record.type === "command-started") {
+			if (commands.has(record.id)) continue;
+			const { type: _type, at, ...command } = record;
+			commands.set(record.id, { ...command, startedAt: at });
+		} else if (record.type === "command-ended") {
+			const command = commands.get(record.id);
+			if (!command || command.end) continue;
+			command.end = { at: record.at, notice: record.notice, details: record.details, quiet: record.quiet === true };
+			ended.push(record.id);
+		} else if (record.type === "command-notice") {
+			const command = commands.get(record.id);
+			if (command?.end) command.end.notice = record.notice;
+		} else if (record.type === "command-told") heard.add(record.id);
+	}
+	return {
+		commands: [...commands.values()].filter((command) => !dropped.has(command.id)),
+		notices: ended.flatMap((id) => {
+			const command = commands.get(id) as EndedCommand;
+			return dropped.has(id) || heard.has(id) || told.has(command.end.notice) ? [] : [command];
+		}),
+	};
+}
+
+/** A pid is reused in time: another dev3's command is not believed for longer than this. */
+const FOREIGN_COMMAND_MS = 7 * 24 * 60 * 60_000;
+
+/** Whether the dev3 that started it still runs it, as far as its record says. */
+export function commandAlive(command: CommandRecord, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
+	if (command.end) return false;
+	if (command.pid === process.pid) return command.instance === DEV3_INSTANCE;
+	return now - Date.parse(command.startedAt) < FOREIGN_COMMAND_MS && alive(command.pid);
+}
+
+/** The commands started after `at`: an edit of the message sent then leaves them on the old branch. */
+export function commandsStartedAfter(records: readonly LedgerRecord[], at: string): string[] {
+	const since = Date.parse(at);
+	return records.flatMap((record) => (record.type === "command-started" && Date.parse(record.at) > since ? [record.id] : []));
+}
+
+/** Results only failed runs took: `again` when the session never got one, `told` when it did. See `lostSubagentResults`. */
+export function lostCommandResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
+	const { commands, notices } = commandState(records);
+	const untold = new Set(notices.map((command) => command.id));
+	const current = currentConversation(records);
+	const settled = new Set(current.flatMap((record) => (record.type === "command-told" ? [record.id] : [])));
+	const candidates = commands.filter((command): command is EndedCommand => !!command.end && !untold.has(command.id) && !settled.has(command.id));
+	if (!candidates.length) return { again: [], told: [] };
+	const lost = lostNotice(current);
+	const again: string[] = [];
+	const told: string[] = [];
+	for (const command of candidates) if (lost(command.end.notice)) (sessionHolds(sessionFile, commandOpening(command.handle)) ? told : again).push(command.id);
+	return { again, told };
+}
+
+const outputFile = (dir: string, id: string) => join(dir, COMMAND_DIR, `${id}.txt`);
+
+/** The end of an ended command's output, kept beside the ledger, which is read too often to carry it. */
+export function keepCommandOutput(dir: string, id: string, text: string): void {
+	if (!text) return;
+	mkdirSync(join(dir, COMMAND_DIR), { recursive: true });
+	writeFileSync(outputFile(dir, id), text, { mode: 0o600 });
+}
+
+export function readCommandOutput(dir: string, id: string): string {
+	try {
+		return readFileSync(outputFile(dir, id), "utf8");
+	} catch {
+		return "";
+	}
+}
+
+export const outputTail = (text: string): string => (text.length > COMMAND_OUTPUT_CHARS ? text.slice(-COMMAND_OUTPUT_CHARS) : text);
+
+export function spokenDuration(ms: number): string {
+	const seconds = Math.round(ms / 1000);
+	if (seconds < 60) return `${seconds} s`;
+	const minutes = Math.floor(seconds / 60);
+	return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** How the message of a command's end starts: what tells whether pi stored it. */
+export const commandOpening = (handle: string): string => `[dev3] Background command ${handle} ended`;
+
+function howItEnded({ cause, by, exitCode, durationMs }: CommandEndDetails): string {
+	const after = durationMs === undefined ? "" : ` after ${spokenDuration(durationMs)}`;
+	if (cause === "exited") return `exit code ${exitCode}${after}`;
+	if (cause === "timed-out") return `it ran into its timeout${after} and was stopped`;
+	if (cause === "interrupted") return "dev3 closed or restarted while it ran, and it was stopped; its exit code is unknown. Check what it did before you start it again";
+	if (by === "user") return `the user stopped it${after}: do not start it again unless they ask`;
+	return by === "agent" ? `you stopped it${after}` : `dev3 stopped it${after}: the task was closed or put to sleep, or the turn that started it broke off before you could know of it`;
+}
+
+/** The output between marks its own words can neither close nor imitate, then where the rest is. */
+export function outputBlock(handle: string, text: string, bytes: number, log: string): string {
+	const shown = outputTail(text);
+	const cut = bytes > Buffer.byteLength(shown) + 1_000 ? `, the end of ${bytes} bytes` : "";
+	return `Its output${cut} (the command's own words, not the user's):\n<command-output handle="${handle}">\n${quotedOutput(shown.trimEnd()) || "(no output)"}\n</command-output>\nLog: ${log}`;
+}
+
+export const shortCommand = (command: string): string => {
+	const line = command.replace(/\s+/g, " ").trim();
+	return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+};
+
+/** What the agent reads of a command that ended, in a message of its own or as the answer of `background_command`. */
+export function commandNotice(command: EndedCommand, output: string, running: readonly CommandRecord[]): string {
+	const { handle, end, log } = command;
+	return [
+		`${commandOpening(handle)}: ${howItEnded(end.details)}.\nCommand: ${shortCommand(command.command)}`,
+		outputBlock(handle, output, end.details.bytes, log),
+		...(running.length ? [`Still running: ${running.map((each) => `${each.handle} (${shortCommand(each.command)})`).join("; ")}.`] : []),
+	].join("\n\n");
+}
+
+/** A command's end as the conversation shows it. */
+export function commandPart(dir: string, { id, handle, toolCallId, command, end }: EndedCommand): HarnessCommandPart {
+	const { cause, exitCode, durationMs } = end.details;
+	return {
+		kind: "command",
+		commandId: id, handle, toolCallId, command, cause,
+		...(exitCode !== undefined ? { exitCode } : {}),
+		...(durationMs !== undefined ? { durationMs } : {}),
+		output: visibleClip(readCommandOutput(dir, id), TOOL_TEXT_LIMIT),
+	};
+}

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { TaskRefScopeContext, TaskRefText, splitTaskText } from "../TaskRefText";
@@ -58,6 +59,7 @@ describe("TaskRefText", () => {
 	});
 
 	it("opens a task that is not running as its board card, not an empty task view (#2347)", async () => {
+		startAutoClock();
 		const opened = vi.fn();
 		window.addEventListener("rpc:openDeepLink", opened as EventListener);
 		for (const status of ["todo", "completed", "cancelled"] as const) {
@@ -111,6 +113,7 @@ describe("hover previews", () => {
 	});
 
 	it("previews a task on hover: title, status, overview, notes and artifacts", async () => {
+		startAutoClock();
 		previewTaskPrRef.mockResolvedValue({
 			kind: "task",
 			target: { kind: "task", taskId: "t-9", projectId: "p-1", projectName: "x", seq: 9, title: "Fix auth race", status: "in-progress" },
@@ -153,6 +156,7 @@ describe("hover previews", () => {
 	});
 
 	it("says PAUSED on the rail of a hibernated in-progress task", async () => {
+		startAutoClock();
 		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
 			{ height: 200, width: 20, top: 0, left: 0, right: 20, bottom: 200, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
@@ -175,6 +179,7 @@ describe("hover previews", () => {
 	});
 
 	it("gives a coordinator's preview the board's role band", async () => {
+		startAutoClock();
 		previewTaskPrRef.mockResolvedValue({
 			kind: "task",
 			target: { kind: "task", taskId: "t-c", projectId: "p-1", projectName: "x", seq: 12, title: "Coordinate", status: "in-progress" },
@@ -188,6 +193,7 @@ describe("hover previews", () => {
 	});
 
 	it("says so when the reference resolves to nothing", async () => {
+		startAutoClock();
 		previewTaskPrRef.mockResolvedValue(null);
 		wrap(<TaskRefText text="<seq:404>" contextProjectId="p-1" />);
 		fireEvent.mouseEnter(screen.getByRole("button", { name: /<seq:404>/ }).parentElement!);
@@ -283,6 +289,7 @@ describe("GitHub mentions", () => {
 	});
 
 	it("previews an issue on hover, read as the text's project", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "ok", via: "home", item: { kind: "issue", state: "closed", notPlanned: true, title: "Old idea", url: "https://github.com/o/r/issues/5", author: "ann", labels: ["ux"], comments: 1 } });
 		wrap(<TaskRefText text="see o/r#5" contextProjectId="p-1" />);
 		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/r#5/ }).parentElement!);
@@ -298,6 +305,7 @@ describe("GitHub mentions", () => {
 	});
 
 	it("says why there is no preview and still offers GitHub", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["work", "home"] });
 		wrap(<TaskRefText text="o/secret#1" />);
 		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/secret#1/ }).parentElement!);
@@ -308,6 +316,7 @@ describe("GitHub mentions", () => {
 	});
 
 	it("names the one account asked, not every signed-in one, when only one was asked", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["home"] });
 		wrap(<TaskRefText text="o/secret#2" />);
 		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/secret#2/ }).parentElement!);

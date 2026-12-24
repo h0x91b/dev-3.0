@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -221,6 +222,7 @@ describe("AgentUsagePanel", () => {
 	});
 
 	it("arms its rows once the pointer has rested in the panel", async () => {
+		startAutoClock();
 		renderPanel(accounts(), false);
 		const home = () => screen.getAllByRole("radio").find((r) => r.textContent?.includes("Home Claude"));
 		// Still inert while the pointer could just be passing through.
@@ -232,6 +234,7 @@ describe("AgentUsagePanel", () => {
 	});
 
 	it("disarms again when the pointer leaves", async () => {
+		startAutoClock();
 		renderPanel(accounts(), false);
 		const home = () => screen.getAllByRole("radio").find((r) => r.textContent?.includes("Home Claude"));
 		await userEvent.hover(panelBody());

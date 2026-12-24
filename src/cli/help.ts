@@ -742,7 +742,7 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "show",
 				usage: "dev3 automations show <id>",
-				summary: "Automation details, prompt, and run history (created / failed / missed).",
+				summary: "Automation details, prompt, and run history: how each dev3 Agent run went, and why one did not start.",
 			},
 			{
 				name: "create",
@@ -751,7 +751,8 @@ const COMMANDS: CommandHelp[] = [
 				details: [
 					'--rrule        RFC 5545 subset: FREQ=HOURLY|DAILY|WEEKLY|MONTHLY, INTERVAL, BYDAY, BYMONTHDAY, BYHOUR, BYMINUTE.',
 					"--timezone     IANA name (default: this machine's timezone).",
-					"--agent <id>   Agent to launch (default: project default agent).",
+					"--agent <id>   Agent to launch, or `default` for the user's default agent (which it is when left out).",
+					"--config <id>  Its preset. An API key pays for a dev3 Agent run only after the user allows it in the app.",
 					"--catch-up     skip | runOnce — what to do with runs missed while the app was offline (default skip).",
 					"--self-completion on|off  Let each task it creates complete itself with",
 					"               `dev3 task move --status completed --force`, no approval dialog (default off).",
@@ -762,7 +763,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "update",
-				usage: "dev3 automations update <id> [--name ...] [--prompt ... | --prompt -] [--rrule ...] [--timezone ...] [--enable|--disable] [--self-completion on|off]",
+				usage: "dev3 automations update <id> [--name ...] [--prompt ... | --prompt -] [--rrule ...] [--timezone ...] [--agent <id>|default] [--config <id>] [--enable|--disable] [--self-completion on|off]",
 				summary: "Update fields / pause / resume.",
 				details: ["--prompt <text>  Use @file for a file or - to read the prompt from stdin."],
 			},

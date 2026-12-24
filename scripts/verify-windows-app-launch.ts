@@ -34,6 +34,7 @@ import {
 	discoverPackagedImage,
 	PACKAGED_HOST_IMAGE_PARENT,
 } from "../src/bun/native-terminal-registry/host-images/packaged-image";
+import { HTTP_REQUEST_LIMIT } from "../src/shared/http-request-limit";
 import type { AppReadyMarker } from "../src/bun/app-ready-marker";
 import { RENDERER_READY_TIMEOUT_MS } from "../src/bun/renderer-readiness";
 import { cliBinaryName } from "../electrobun.config";
@@ -163,7 +164,8 @@ export function isUsableReadyMarker(value: unknown, expectedVersion: string): va
 		// Windows always arms the readiness watchdog, so a marker without a
 		// measured window→dom-ready cost did not come from a watched launch.
 		typeof marker.rendererReadyMs === "number" &&
-		marker.rendererReadyMs >= 0
+		marker.rendererReadyMs >= 0 &&
+		typeof marker.httpRequestLimit === "number"
 	);
 }
 
@@ -539,6 +541,10 @@ async function main(): Promise<void> {
 				`Desktop executable did not write ${markerPath} within ${READY_TIMEOUT_MS}ms.` +
 					`\nstdout:\n${tailOf(stdout)}\nstderr:\n${tailOf(stderr)}`,
 			);
+		}
+
+		if (marker.httpRequestLimit !== HTTP_REQUEST_LIMIT) {
+			throw new Error(`The app started with ${marker.httpRequestLimit} HTTP requests at once, not ${HTTP_REQUEST_LIMIT}: bin/.env did not reach Bun.`);
 		}
 
 		const snapshotBefore = processSnapshot();

@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
+import { MENU_FLYOUT_HOVER_MS } from "../../utils/menuFlyout";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import TaskContextMenu from "../TaskContextMenu";
@@ -144,6 +146,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("shows labels beside the row on hover and keeps the menu open", async () => {
+		startAutoClock();
 		const { onClose } = renderMenu();
 		await userEvent.hover(screen.getByTestId("task-menu-labels"));
 		const flyout = await screen.findByTestId("task-menu-flyout-labels");
@@ -159,6 +162,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("closes the flyout when the pointer moves to a plain row", async () => {
+		startAutoClock();
 		renderMenu();
 		await userEvent.hover(screen.getByTestId("task-menu-project"));
 		expect(await screen.findByTestId("move-project-panel")).toBeInTheDocument();
@@ -167,11 +171,14 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("keeps the open flyout when the pointer only crosses another row", async () => {
+		startAutoClock();
 		renderMenu();
 		await userEvent.hover(screen.getByTestId("task-menu-status"));
 		await screen.findByTestId("task-menu-flyout-status");
 		// On the way down into a tall flyout the pointer passes over the next row.
 		await userEvent.hover(screen.getByTestId("task-menu-project"));
+		await act(async () => { await new Promise((r) => setTimeout(r, MENU_FLYOUT_HOVER_MS / 2)); });
+		expect(screen.queryByTestId("task-menu-flyout-project")).not.toBeInTheDocument();
 		await userEvent.hover(screen.getByTestId("task-menu-flyout-status"));
 		await new Promise((r) => setTimeout(r, 300));
 		expect(screen.getByTestId("task-menu-flyout-status")).toBeInTheDocument();
@@ -179,6 +186,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("does not close the menu on a click inside a flyout", async () => {
+		startAutoClock();
 		const { onClose } = renderMenu();
 		await userEvent.hover(screen.getByTestId("task-menu-labels"));
 		fireEvent.mouseDown(await screen.findByTestId("label-picker-panel"));
@@ -198,6 +206,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("drops the priority levels down beside the Priority row", async () => {
+		startAutoClock();
 		const { onClose } = renderMenu(makeTask({ priority: "P3" }));
 		await userEvent.hover(screen.getByTestId("task-menu-priority"));
 		const flyout = await screen.findByTestId("task-menu-flyout-priority");
@@ -244,6 +253,7 @@ describe("TaskContextMenu", () => {
 
 	// Cards keep the menu mounted between openings.
 	it("reopens without the flyout that was open when it closed", async () => {
+		startAutoClock();
 		const props = { task: makeTask(), project, dispatch: vi.fn(), onClose: vi.fn(), onOpenTask: vi.fn(), testId: "task-menu" };
 		const { rerender } = render(
 			<I18nProvider>
@@ -423,6 +433,7 @@ describe("TaskContextMenu slot subscription", () => {
 // open the launch dialog; a bare moveTask is refused by the lifecycle.
 describe("TaskContextMenu → start a To Do card", () => {
 	it("hands the start to the launch dialog, sending no moveTask", async () => {
+		startAutoClock();
 		const { LAUNCH_REQUESTED_EVENT } = await import("../../utils/moveTaskToStatus");
 		const listener = vi.fn();
 		window.addEventListener(LAUNCH_REQUESTED_EVENT, listener);

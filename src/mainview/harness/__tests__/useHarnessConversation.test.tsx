@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessContextBudgets } from "../../../shared/harness-context-budget";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
@@ -85,11 +86,14 @@ it("shows the message of a turn it opened onto before the session holds it", asy
 });
 
 it("asks again what became of a send it saw starting", async () => {
+	startAutoClock();
 	const idle = { ...running, runningRunId: null, runningMessage: null };
 	request.getHarnessConversation.mockReset().mockResolvedValueOnce({ ...idle, runningPrompt: { text: "hello", at: "" } }).mockResolvedValue(idle);
 	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
 	await waitFor(() => expect(result.current.state).toMatchObject({ conversation: { runningPrompt: { text: "hello" } } }));
+	const seenStarting = Date.now();
 	await waitFor(() => expect(result.current.state).not.toHaveProperty("conversation.runningPrompt"), { timeout: 3_000 });
+	expect(Date.now() - seenStarting).toBeGreaterThan(500);
 	expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
 });
 
@@ -233,6 +237,7 @@ describe("useHarnessConversation: a run dev3 resumes after an app restart", () =
 	});
 
 	it("reads everything again once the connection is back, a turn that ended meanwhile included", async () => {
+		startAutoClock();
 		const { result } = await view({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "old" }] });
 		request.getHarnessConversation.mockResolvedValueOnce({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "new" }] });
 		status("reconnecting");

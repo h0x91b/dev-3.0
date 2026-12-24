@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleRemote, printAccessForState, computeDetachedChildArgs, awaitTunnelReady, isTunnelLive, REMOTE_TUNNEL_WAIT, followLogCommand } from "../commands/remote";
 import type { ParsedArgs } from "../args";
+import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../../shared/http-request-limit";
 import { MIN_REMOTE_STATIC_CODE_LENGTH } from "../../shared/remote-static-code";
 
 /**
@@ -511,6 +512,8 @@ describe("dev3 remote --detach (lifecycle)", () => {
 		expect(vi.mocked(spawn)).toHaveBeenCalled(); // detached child, not in-process boot
 		const childArgs = vi.mocked(spawn).mock.calls[0][1] as string[];
 		expect(childArgs).toContain("--no-detach"); // child runs foreground
+		const childEnv = vi.mocked(spawn).mock.calls[0][2]?.env;
+		expect(childEnv?.[HTTP_REQUEST_LIMIT_ENV]).toBe(String(HTTP_REQUEST_LIMIT));
 		// Waited for the tunnel, so the printed link is the PUBLIC url (not LAN).
 		expect(stdoutText()).toContain("https://abc.trycloudflare.com/?token=t");
 	});
