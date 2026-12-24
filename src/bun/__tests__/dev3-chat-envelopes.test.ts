@@ -172,6 +172,13 @@ describe("agent and artifact envelopes", () => {
 		expect(event).not.toHaveProperty("replyWith");
 	});
 
+	it("keeps the final reply command out of the text it shows", () => {
+		const agent = { paneId: "%5", sessionId: null, paneToken: "g", agentProcess: "5@t" };
+		const text = wrapAgentMessage("fix it", { taskId: "t", seq: 7, agent }, PROJECT, "s", true, false, "33333333-3333-4333-8333-333333333333");
+		expect(text).toContain("<final-reply-with>");
+		expect(split(text)).toMatchObject([{ kind: "envelope-message", from: { ref: "<seq:7>" }, subject: "s", body: "fix it" }]);
+	});
+
 	it("still reads a stored message that carries the retired reply-unavailable line", () => {
 		const text = "<dev3-ai-message>\n<from-task><seq:7></from-task>\n<reply-unavailable>not recorded</reply-unavailable>\n<message>\nhi\n</message>\n</dev3-ai-message>";
 		expect(split(text)).toMatchObject([{ kind: "envelope-message", from: { kind: "task", ref: "<seq:7>" }, body: "hi" }]);

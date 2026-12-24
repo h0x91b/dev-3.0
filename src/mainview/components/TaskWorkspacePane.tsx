@@ -15,6 +15,7 @@ import HarnessConversationView from "./HarnessConversationView";
 import TaskPreparingView from "./TaskPreparingView";
 import TaskDiffViewer from "./TaskDiffViewer";
 import type { TaskInlineDiffRequest } from "./task-inline-diff";
+import { useFileExplorerPrefs } from "../file-explorer-prefs";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useContainerWidth } from "../hooks/useContainerWidth";
@@ -119,6 +120,10 @@ function TaskWorkspacePane({
 	const terminalMounted = !secondary || (asleep ? !selected : terminal !== "ended");
 	// Terminal agents that joined a dev3 task get a Terminal tab beside its conversation, which stays primary.
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
+	const explorer = useFileExplorerPrefs();
+	const explorerEnabled = !immersive && !isNarrow && !!task?.worktreePath;
+	// A dev3 task draws it beside its conversation only, not beside the preparing view or a joined terminal.
+	const explorerPinned = explorerEnabled && explorer.mode === "pinned" && (!standalone || (!joined.selected && !task?.preparing));
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
 	const harness = (standalone && !joined.selected) || !!selected;
 	const agents = useAgents(selected?.handoff !== undefined);
@@ -198,7 +203,7 @@ function TaskWorkspacePane({
 								projectId={projectId}
 								taskId={taskId}
 								rootLabel={task?.branchName ?? task?.title ?? ""}
-								enabled={!immersive && !isNarrow && !!task?.worktreePath}
+								enabled={explorerEnabled}
 								rootSectionLabel={task?.branchName ?? undefined}
 								onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
 							>
@@ -237,7 +242,7 @@ function TaskWorkspacePane({
 						projectId={projectId}
 						taskId={taskId}
 						rootLabel={task?.branchName ?? task?.title ?? ""}
-						enabled={!immersive && !isNarrow && !!task?.worktreePath}
+						enabled={explorerEnabled}
 						// yazi opens in the terminal, which a selected chat tab hides.
 						onOpenYazi={task && terminalMounted && !selected ? yazi.launch : undefined}
 						rootSectionLabel={task?.branchName ?? undefined}
@@ -281,7 +286,7 @@ function TaskWorkspacePane({
 						))}
 					</TerminalCompanion>
 				)}
-				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} chatTab={!!selected} paneWidth={paneWidth} />
+				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} paneWidth={paneWidth} explorerWidth={explorerPinned ? explorer.width : 0} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

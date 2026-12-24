@@ -148,7 +148,7 @@ describe("a long message to a dev3 conversation arrives whole, as text", () => {
 
 		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
 		expect(text).toBe(review);
-		expect(text).not.toContain("longer than one terminal read");
+		expect(text).not.toContain("Too long to type");
 		expect(text).toContain('id="rv-0003-c0ffee"');
 		expect(text).toContain("/Users/x/.dev3.0/data/proj/images/экран-3-markers.png");
 		expect(text).toContain("Маркер 2: заголовок обрезан");
@@ -189,7 +189,7 @@ describe("a long message to a dev3 conversation arrives whole, as text", () => {
 		// The task-level address reaches the terminal primary, which still needs the pointer.
 		const terminal = await sendMessageImmediately(task, review, null, coordinator, { subject: "В терминал" });
 		const typed = vi.mocked(holdMessageForPane).mock.lastCall?.[2] as string;
-		expect(typed).toContain("longer than one terminal read");
+		expect(typed).toContain("Too long to type");
 		expect(typed).not.toContain("Маркер 2");
 		expect(utf8Length(typed)).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
 		expect(terminal.spilledPath).toBeTruthy();
@@ -216,7 +216,7 @@ describe("a queued message follows the primary to wherever it is at delivery", (
 		expect(delivery.status).toBe("held");
 		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
 		expect(text).toContain(`<message>\n${review}\n</message>`);
-		expect(text).not.toContain("longer than one terminal read");
+		expect(text).not.toContain("Too long to type");
 		expect(options).toMatchObject({ chatId: CHAT, origin: { body: review } });
 		expect(spilledFiles(nowChat), "no orphan once the inbox holds it").toEqual([]);
 		const [row] = readAgentMessageLog(project).rows;

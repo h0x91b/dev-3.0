@@ -38,6 +38,22 @@ export default function BottomSheet(props: BottomSheetProps) {
 	return <Sheet {...props} />;
 }
 
+/** The tap that closed the sheet still ends in a click, on whatever the sheet covered: it must not press that. */
+function swallowThisClick() {
+	const onClick = (e: MouseEvent) => {
+		stop();
+		if (e.detail === 0) return; // a key press, not that tap
+		e.preventDefault();
+		e.stopPropagation();
+	};
+	const stop = () => {
+		window.removeEventListener("click", onClick, true);
+		window.removeEventListener("pointerdown", stop, true);
+	};
+	window.addEventListener("click", onClick, true);
+	window.addEventListener("pointerdown", stop, true);
+}
+
 function Sheet({ onClose, title, ariaLabel, children, testId }: BottomSheetProps) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
@@ -84,7 +100,9 @@ function Sheet({ onClose, title, ariaLabel, children, testId }: BottomSheetProps
 			// Pointer, not mouse: iOS does not reliably synthesize mouse events for a
 			// tap on a plain non-interactive div, so a backdrop tap gets swallowed.
 			onPointerDown={(e) => {
-				if (e.target === e.currentTarget) onClose();
+				if (e.target !== e.currentTarget) return;
+				swallowThisClick();
+				onClose();
 			}}
 			data-testid={testId}
 		>

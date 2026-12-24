@@ -38,7 +38,7 @@ import {
 import { ARTIFACT_TEMPLATE_FILES } from "../../shared/artifact-template";
 import { CLI_EXIT_CODE_DEV_SERVER_NAME_REQUIRED } from "../../shared/cli-exit-codes";
 import { AGENT_MESSAGE_HOLD_IDLE_SECONDS } from "../../shared/agent-message-hold-timing";
-import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_FORMAT_RULES, GENERIC_LEAN_SKILL_BODY, OMP_SKILL_BODY, harnessSkillBodyFor, leanSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
+import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_FORMAT_RULES, OMP_SKILL_BODY, harnessSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
 import { COORDINATOR_PROMPT } from "../../shared/types";
 import { parseSkillFrontmatter } from "../skills-catalog";
 import { hookCliDialect } from "../../shared/dev3-cli-path";
@@ -77,7 +77,6 @@ describe("dev3 skill content", () => {
 		// tells generic-family agents (opencode) to give approval waits a shell timeout past the launch wait
 		const line = "give it a shell timeout of 900000 ms when your shell tool takes one";
 		expect(getGenericSkillContent()).toContain(line);
-		expect(GENERIC_LEAN_SKILL_BODY).toContain(line);
 		// Claude Code backgrounds a slow command and Codex keeps it running, so they skip the note.
 		expect(CLAUDE_SKILL_BODY).not.toContain(line);
 		expect(getCodexSkillContent()).not.toContain(line);
@@ -208,13 +207,12 @@ describe("dev3 skill content", () => {
 		// a coordinator's blanket hold does not stop the request; a user's hold or a named gap does.
 		const FAMILY_MODES = (["claude", "codex", "omp", "pi", "agy", "generic"] as const).flatMap((family) => (["worktree", "shared-folder"] as const).map((mode) => [family, mode] as const));
 		const full = [...FAMILY_MODES.map(([family, mode]) => skillBodyFor(family, mode)), harnessSkillBodyFor("worktree"), harnessSkillBodyFor("shared-folder")];
-		for (const skill of [...full, ...FAMILY_MODES.map(([family, mode]) => leanSkillBodyFor(family, mode))]) {
+		for (const skill of full) {
 			expect(skill).toContain("Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does");
 			expect(skill).toContain("`dev3 current` shows `Manual completion: on` → the user closes it");
 		}
 
 		// The coordinator half sits in the shared body because a saved role brief is never rewritten.
-		// A lean launch reads it in the full protocol, before it delegates.
 		for (const skill of full) {
 			expect(skill).toContain("children request their own completion. Never tell one not to close, to stay open or to wait for you: name the check or report still due");
 			expect(skill).toContain("Withdraw such holds, never a user's. Request only for finished children that never asked");

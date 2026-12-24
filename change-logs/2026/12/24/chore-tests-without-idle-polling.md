@@ -1,0 +1,1 @@
+Tests that wait for a condition no longer sleep between checks when the work is already queued, and the test clock can skip pauses in tests that read real files. The dev3 Agent conversation tests run in about 2 seconds instead of 11.

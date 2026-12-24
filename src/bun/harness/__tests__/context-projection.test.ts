@@ -53,6 +53,12 @@ function session({ density = 1, overhead = 0, modelKey = KEY, model = MODEL }: {
 
 const filled = (options?: Parameters<typeof session>[0]) => session(options).user("Go").reply("a1").result(words(9_000), "r1").reply("a2").result(words(4_000), "r2").reply("a3").result("listed", "r3");
 
+/** How many of the branch's messages two readings put a price on. */
+const priced = (branch: readonly ProjectionEntry[], modelKey: string) => {
+	const scales = measuredScales(branch, MODEL, modelKey);
+	return branch.filter(({ message }) => message && scales.get(messageKey(message)) !== undefined).length;
+};
+
 describe("what the context holds right after an edit", () => {
 	it("says nothing while there is no edit the provider has not counted", () => {
 		const self = filled();
@@ -125,8 +131,8 @@ describe("without a reading to start from", () => {
 
 	it("does not price a message by another model's readings", () => {
 		const self = filled();
-		expect(measuredScales(self.branch, MODEL, KEY).size).toBe(2);
-		expect(measuredScales(self.branch, MODEL, "p/other").size).toBe(0);
+		expect(priced(self.branch, KEY)).toBe(2);
+		expect(priced(self.branch, "p/other")).toBe(0);
 	});
 });
 
@@ -149,7 +155,7 @@ describe("what two readings say a message costs", () => {
 
 	it("is not measured across an edit or a small step", () => {
 		const self = session().user("Go").reply("a1").result(words(3_000), "r1").edit("a1", null).reply("a2").result("tiny", "r2").reply("a3");
-		expect(measuredScales(self.branch, MODEL, KEY).size).toBe(0);
+		expect(priced(self.branch, KEY)).toBe(0);
 	});
 });
 

@@ -1,7 +1,7 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -13,7 +13,7 @@ import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchS
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
 import { FailedLine, Section } from "./panel-cards";
-import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, focusDecisionCard, PAYMENT_DECISION, questionDecision, showDecision } from "../harness/DecisionDock";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
@@ -29,13 +29,14 @@ export const SESSION_MAX_FILES = 8;
 export const SINCE_MAX_ROWS = 5;
 
 /** Only one approval is pending at a time; question cards stay as records, so a question is found by its id. */
-type Decision = { kind: "approval" } | { kind: "question"; questionId: string };
+type Decision = { kind: "approval" } | { kind: "payment" } | { kind: "question"; questionId: string };
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(harnessOwnerTaskId(taskId))}"]`);
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
+		: decision.kind === "payment" ? `[data-testid="harness-payment"]`
 		: `[data-testid="harness-question"][data-question-id="${CSS.escape(decision.questionId)}"]`;
 	// The newest match: the same question asked twice shows its record twice.
 	const matches = pane?.querySelectorAll<HTMLElement>(selector);
@@ -44,7 +45,7 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
-	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.questionId))) return;
+	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : decision.kind === "payment" ? PAYMENT_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);
 }
@@ -81,7 +82,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
 			</div>
 		</div>
 	);
@@ -208,6 +209,11 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
 	return (
 		<Section title={pending > 0 ? t("sessionPanel.waitingCount", { count: String(pending) }) : t("sessionPanel.waiting")} testId="session-waiting">
+			{conversation.composer.payment && (
+				<RowLink onClick={() => revealDecision(taskId, { kind: "payment" })} icon="shield" testId="session-payment">
+					{t(conversation.composer.payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading")}
+				</RowLink>
+			)}
 			{approval && call && (
 				<RowLink onClick={() => revealDecision(taskId, { kind: "approval" })} icon="shield" testId="session-approval" title={call.summary}>
 					<WithCode
@@ -349,10 +355,10 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice, budgets }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
+function UsageSection({ projectId, taskId, choice, budgets, accounts }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined; accounts: HarnessComposerAccount[] | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const model = useNextHarnessModel(choice, budgets);
+	const model = useNextHarnessModel(choice, budgets, accounts);
 	if (!usage) {
 		if (!error) return null;
 		return (

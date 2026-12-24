@@ -654,7 +654,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 									type="button"
 									onClick={() => void handleAddPlainFolders()}
 									disabled={addingPlain}
-									className="px-3 py-1.5 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active hover:text-fg transition-colors disabled:opacity-40"
+									className="secondary-lift px-3 py-1.5 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active hover:text-fg transition-colors disabled:opacity-40"
 								>
 									{addingPlain ? t("addProject.adding") : t("addProject.addWithoutGit")}
 								</button>
@@ -729,7 +729,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 								</div>
 								<button
 									onClick={handlePickBaseDir}
-									className="px-3 py-2.5 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active transition-colors flex-shrink-0"
+									className="secondary-lift px-3 py-2.5 border rounded-xl text-fg-2 text-sm transition-colors flex-shrink-0"
 								>
 									{cloneBaseDir ? t("addProject.changeCloneDir") : t("addProject.pickCloneDir")}
 								</button>

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { closedQuestionReason, harnessBoardMove, harnessIdleState, harnessTurnFailure } from "../board";
+import { closedQuestionReason, harnessBoardMove, harnessIdleState, harnessTurnFailure, turnNewerThanCard } from "../board";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 
@@ -25,6 +25,18 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove(confirm, "in-progress")).toEqual({ status: "user-questions", attention: "Approval needed: bash: rm -rf build" });
 		expect(harnessBoardMove(confirm, "completed")).toBeNull();
 		expect(harnessBoardMove(confirm, "todo")).toBeNull();
+	});
+
+	it("waits in Has Questions, with one badge, while the user has yet to say who does a subagent role", () => {
+		expect(harnessBoardMove({ kind: "setup", roles: ["worker", "scout"] }, "in-progress")).toEqual({ status: "user-questions", attention: "Choose who does the worker and scout subagents" });
+		expect(harnessBoardMove({ kind: "setup", roles: ["worker"] }, "completed")).toBeNull();
+		expect(harnessBoardMove({ kind: "payment" }, "in-progress")).toEqual({ status: "user-questions", attention: expect.stringContaining("an API key would now pay") });
+	});
+
+	it("keeps the card on the user while a subagent waits for them, whatever its parent's turn does meanwhile", () => {
+		expect(harnessBoardMove({ kind: "started", waits: true }, "user-questions")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ ...settled, children: true, waits: true }, "user-questions")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ kind: "question-closed", question: "q", running: true, waits: true }, "user-questions")).toBeNull();
 	});
 
 	it("a turn that ended as asked goes to Your Review, even where Automatic AI Review would send a terminal agent's to AI Review", () => {
@@ -115,6 +127,28 @@ describe("harness board moves (H4a)", () => {
 			status: "user-questions",
 			attention: "The agent asks: Which one?",
 		});
+	});
+
+	it("moves a card that missed its turn from another column, once, and never one under AI review", () => {
+		const missed = { kind: "idle", interrupted: true, everRan: true, missed: true } as const;
+		expect(harnessBoardMove(missed, "review-by-user")).toMatchObject({ status: "user-questions", attention: expect.stringMatching(/dev3 stopped/) });
+		expect(harnessBoardMove(missed, "user-questions")).toBeNull();
+		expect(harnessBoardMove({ ...missed, interrupted: false }, "user-questions")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove(missed, "review-by-ai")).toBeNull();
+		expect(harnessBoardMove(missed, "completed")).toBeNull();
+	});
+
+	it("tells whether a turn began or a question closed after the card last moved", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-board-"));
+		appendLedger(dir, { type: "run-start", runId: "r1", at: "2026-12-24T10:00:00.000Z", pid: 1, instance: "i" });
+		expect(turnNewerThanCard(dir, "2026-12-24T09:00:00.000Z")).toBe(true);
+		expect(turnNewerThanCard(dir, "2026-12-24T10:00:01.000Z")).toBe(false);
+		expect(turnNewerThanCard(dir, undefined)).toBe(false);
+		// A turn that merely ended says nothing: the card may have been moved by hand while it ran.
+		appendLedger(dir, { type: "run-end", runId: "r1", at: "2026-12-24T11:00:00.000Z", outcome: "settled", piVersion: "1.7.0" });
+		expect(turnNewerThanCard(dir, "2026-12-24T10:30:00.000Z")).toBe(false);
+		appendLedger(dir, { type: "question-answered", at: "2026-12-24T11:30:00.000Z", id: "q", text: "yes", notice: "n" });
+		expect(turnNewerThanCard(dir, "2026-12-24T10:30:00.000Z")).toBe(true);
 	});
 
 	it("reads the idle state from the ledger, and has none while a live dev3 holds the run lock", () => {

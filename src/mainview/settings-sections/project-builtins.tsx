@@ -17,6 +17,7 @@ import type { BuiltinPlugin } from "../plugins/runtime";
 import { handleTabListKeyDown } from "../components/project-settings/tab-list-keys";
 import { useProjectSettingsContext, type WorktreeSubTab } from "./project-controller";
 import { installedAgentsFirst } from "../utils/agentPicker";
+import { offeredConfigurations } from "../../shared/superseded-models";
 import type { ProjectSettingsTab } from "./registry";
 import { useSectionDirty } from "./section-dirty";
 // Defines the `settingsSections` slot on the app root before the built-ins install.
@@ -269,6 +270,7 @@ function BuiltinBoardTab() {
 
 function BuiltinProjectConfigTab() {
 	const { project, t, projectId, projectConfig, setProjectConfig, savingProject, githubStatus, envTextError, setEnvTextError, configFileOverride, clonePathsShadowedInTasks, inheritedExtraClonePaths, aiReviewAgentId, setAiReviewAgentId, aiReviewConfigId, setAiReviewConfigId, aiReviewPrompt, setAiReviewPrompt, availableAgents, agentAvailability, reviewModePrompt, setReviewModePrompt, coordinatorPrompt, setCoordinatorPrompt, inheritedReviewModePrompt, inheritedCoordinatorPrompt, handleToggleUseRepoConfig, handleSaveProjectConfig, githubAccounts, activeGitHubAccount, selectedGitHubValue, selectedGitHubMissing, projectDirty, discardProjectConfig } = useProjectSettingsContext();
+	const aiReviewAgent = availableAgents.find((a) => a.id === aiReviewAgentId);
 	useSectionDirty({ dirty: projectDirty, saving: savingProject, blocked: envTextError, save: handleSaveProjectConfig, discard: discardProjectConfig });
 	return (
 		<>
@@ -402,9 +404,8 @@ function BuiltinProjectConfigTab() {
 									onChange={(e) => {
 										setAiReviewAgentId(e.target.value);
 										const agent = availableAgents.find((a) => a.id === e.target.value);
-										if (agent?.configurations?.length) {
-											setAiReviewConfigId(agent.configurations[0].id);
-										}
+										const first = agent && offeredConfigurations(agent)[0];
+										if (first) setAiReviewConfigId(first.id);
 									}}
 									className="flex-1 px-3 py-2 bg-raised border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/40 transition-colors"
 								>
@@ -421,7 +422,7 @@ function BuiltinProjectConfigTab() {
 									onChange={(e) => setAiReviewConfigId(e.target.value)}
 									className="flex-1 px-3 py-2 bg-raised border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/40 transition-colors"
 								>
-									{(availableAgents.find((a) => a.id === aiReviewAgentId)?.configurations ?? []).map((c) => (
+									{(aiReviewAgent ? offeredConfigurations(aiReviewAgent, { keepConfigIds: [aiReviewConfigId] }) : []).map((c) => (
 										<option key={c.id} value={c.id}>{c.name || c.id}</option>
 									))}
 								</select>

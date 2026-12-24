@@ -96,6 +96,9 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	messageOfferChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:messageOfferChanged", { detail: payload })),
 	harnessSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSignInChanged", { detail: payload })),
 	harnessContextBudgetChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessContextBudgetChanged", { detail: payload })),
+	harnessUsageChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessUsageChanged", { detail: payload })),
+	harnessSubagentRolesChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentRolesChanged", { detail: payload })),
+	harnessSubagentSetupChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentSetupChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),
@@ -722,6 +725,14 @@ function initBrowserApi(): ApiShape {
 			return { url: `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`, created };
 		},
 
+		async getPanePtyUrl(params: { taskId: string; paneId: string }): Promise<{ url: string } | { gone: true }> {
+			const result = await rpcRequest("getPanePtyUrl", params);
+			if ("gone" in result) return result;
+			// Same reason as above. Only the host knows the pane's session key, so keep that.
+			const session = new URL(result.url).searchParams.get("session")!;
+			return { url: `${wsProtocol}//${window.location.host}/pty?session=${encodeURIComponent(session)}` };
+		},
+
 		async getAccountLoginPtyUrl(params: { sessionKey: string }): Promise<string> {
 			// Same reason as above: the host's loopback URL means nothing on this device.
 			await rpcRequest("getAccountLoginPtyUrl", params);
@@ -747,6 +758,11 @@ function initBrowserApi(): ApiShape {
 		async getFileMediaUrl(params: { path: string }) {
 			const result = await rpcRequest("getFileMediaUrl", params);
 			return { url: result.path, path: result.path };
+		},
+
+		async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
+			const result = await rpcRequest("getHarnessMediaUrl", params);
+			return result ? { url: result.path, path: result.path } : null;
 		},
 
 		async hideApp(): Promise<void> {

@@ -19,6 +19,10 @@ import {
 	listPendingAgentRequests,
 	resolveAgentRequest,
 	setAgentRequestLaunchChoice,
+	setAgentRequestLaunchDraft,
+	setAgentLaunchDialog,
+	pendingAgentLaunchDialogs,
+	pendingLaunchTarget,
 	markAgentRequestShown,
 	holdAgentRequestAutoApprove,
 	getAgentRequestState,
@@ -31,7 +35,7 @@ import {
 	AGENT_REQUEST_HOLD_LEASE_MS,
 	_resetAgentRequestsForTests,
 } from "../agent-requests";
-import type { TaskDialogSubject } from "../../shared/types";
+import type { AgentLaunchRequest, TaskDialogSubject } from "../../shared/types";
 
 const SUBJECT: TaskDialogSubject = {
 	seqLabel: "42",
@@ -184,6 +188,34 @@ describe("auto-approval", () => {
 // fires once. Without this list, a renderer that reloads before answering leaves
 // the request alive and unanswerable for the rest of the app session, because a
 // retrying agent joins the same entry instead of triggering a second push.
+describe("a launch dialog drawn again", () => {
+	const variant = (accountId: string) => ({ agentId: "builtin-dev3", configId: "dev3-ask-changes|model=anthropic/opus", accountId });
+	const open = (taskId: string) => {
+		const { requestId } = createAgentRequest("launch", taskId, "proj-1", { autoApproveAfterMs: 60_000 });
+		setAgentRequestLaunchChoice(requestId, { variants: [variant("suggested")] });
+		setAgentLaunchDialog({ requestId, taskId, projectId: "proj-1", taskTitle: taskId } as AgentLaunchRequest);
+		return requestId;
+	};
+	const drawn = (requestId: string) => pendingAgentLaunchDialogs().find((dialog) => dialog.requestId === requestId);
+
+	it("starts from what the user composed, each request with its own, and never from the asker's suggestion", () => {
+		const [first, second] = [open("task-1"), open("task-2")];
+		expect(drawn(first)).not.toHaveProperty("draft");
+		setAgentRequestLaunchDraft(first, { variants: [variant("auto"), variant("work")], priority: "P1" });
+		expect(drawn(first)?.draft).toEqual({ variants: [variant("auto"), variant("work")], priority: "P1" });
+		expect(drawn(second)).not.toHaveProperty("draft");
+	});
+
+	it("is gone with its answer, and a late report from another window brings nothing back", () => {
+		const requestId = open("task-1");
+		expect(pendingLaunchTarget(requestId)).toEqual({ taskId: "task-1", projectId: "proj-1" });
+		resolveAgentRequest(requestId, { approved: false });
+		setAgentRequestLaunchDraft(requestId, { variants: [variant("auto")] });
+		expect(drawn(requestId)).toBeUndefined();
+		expect(pendingLaunchTarget(requestId)).toBeNull();
+	});
+});
+
 describe("listPendingAgentRequests", () => {
 	it("returns a pending request so a renderer that connects later can redraw it, until it is answered", () => {
 		const { requestId } = createAgentRequest("complete", "task-1", "proj-1", {

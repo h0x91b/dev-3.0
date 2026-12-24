@@ -57,6 +57,7 @@ export {
 	handleBellAutoStatus,
 	launchTaskWithAgentChoice,
 	moveTask,
+	moveTaskIf,
 	resetTaskToTodo,
 	setTaskStartBranch,
 } from "./rpc-handlers/task-lifecycle";
@@ -72,6 +73,7 @@ export {
 	addVirtualShellPane,
 } from "./rpc-handlers/tmux-pty";
 
+import { withCodeErrorLog } from "./handler-code-errors";
 import { appHandlers } from "./rpc-handlers/app-handlers";
 import { terminalPathHandlers } from "./rpc-handlers/terminal-paths";
 import { fileExplorerHandlers } from "./rpc-handlers/file-explorer";
@@ -106,14 +108,18 @@ import { userProfileHandlers } from "./rpc-handlers/user-profile";
 import { secretHandlers } from "./rpc-handlers/secrets";
 import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
 import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
+import { harnessImageGenHandlers } from "./rpc-handlers/harness-image-gen";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
+import { harnessSubagentRoleHandlers } from "./rpc-handlers/harness-subagent-roles";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
 import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 
-export const handlers = {
+export const handlers = withCodeErrorLog({
 	...secretHandlers,
 	...harnessConversationHandlers,
+	...harnessSubagentRoleHandlers,
+	...harnessImageGenHandlers,
 	...harnessChatHandlers,
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,
@@ -150,4 +156,4 @@ export const handlers = {
 	...epicsHandlers,
 	...userProfileHandlers,
 	...heldAgentMessageHandlers,
-};
+});

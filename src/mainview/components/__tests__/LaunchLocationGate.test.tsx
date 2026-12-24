@@ -99,10 +99,10 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 2 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 2, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 2, chats: [], other: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 2 dev3 Agent chats finish");
 		expect(screen.getByRole("button", { name: "Quit" })).toBeEnabled();
-		pushWait({ phase: "waiting", working: 1, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 1, chats: [], other: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 1 dev3 Agent chat finishes");
 		await user.click(screen.getByTestId("launch-location-cancel-wait"));
 		expect(api.request.cancelPendingRestart).toHaveBeenCalledOnce();
@@ -115,7 +115,7 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
 		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
 	});
@@ -125,7 +125,7 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
 		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
 	});
@@ -135,7 +135,7 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0, drafts: 1 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, typing: false, drafts: 1, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: false, drafts: 1, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once unsent chat text in 1 window or tab is sent or cleared");
 		expect(screen.getByTestId("launch-location-discard")).toHaveTextContent("Restarting now loses it");
 		await user.click(screen.getByRole("button", { name: "Keep Waiting" }));
@@ -152,7 +152,7 @@ describe("LaunchLocationGate", () => {
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "restarting", working: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
+		pushWait({ phase: "restarting", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
 		expect(screen.queryByTestId("launch-location-waiting")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /Moving/ })).toBeDisabled();
 	});

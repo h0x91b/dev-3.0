@@ -22,16 +22,18 @@ interface MessageAttachmentsProps {
 	sent?: readonly string[];
 	/** How many images a pending message carries. */
 	count?: number;
+	/** Which of the images this row shows, by position (end excluded), when a turn's other rows show the rest. */
+	range?: readonly [number, number];
 }
 
 type Card = { item: PreviewItem; paste?: HarnessPastedPart };
 
 /**
  * The pasted texts and images on a user message, as one wrapping row of cards. Each card opens the attachment preview,
- * which steps through the message's attachments in this order. A message with no source to read from (a recovery's
+ * which steps through the row's attachments in this order. A message with no source to read from (a recovery's
  * preview) shows its image count, as before.
  */
-export function MessageAttachments({ projectId, taskId, entryId, pending, pasted, folded, images, sent, count = 0 }: MessageAttachmentsProps) {
+export function MessageAttachments({ projectId, taskId, entryId, pending, pasted, folded, images, sent, count = 0, range }: MessageAttachmentsProps) {
 	const t = useT();
 	const scope = entryId ? `m:${entryId}` : pending ? pendingSourceKey(pending) : null;
 	const cards: Card[] = [];
@@ -41,23 +43,28 @@ export function MessageAttachments({ projectId, taskId, entryId, pending, pasted
 		cards.push({ paste: part, item: { key: `${projectId}/${taskId}/${scope}/pasted/${part.index}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(position + 1) }), facts: pasteSize(t, part.lines, part.chars), read } });
 	});
 	const imageLabel = (position: number) => t("harness.imageLabel", { n: String(position + 1) });
+	const shown = (position: number) => !range || (position >= range[0] && position < range[1]);
 	if (entryId && images?.length) {
 		images.forEach((image, position) => {
+			if (!shown(position)) return;
 			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${image.index}`, kind: "image", label: imageLabel(position), facts: imageFacts(image) || undefined, read: () => messageImageUrl(projectId, taskId, entryId, image.index) } });
 		});
 	} else if (sent?.length) {
 		sent.forEach((url, position) => {
+			if (!shown(position)) return;
 			cards.push({ item: { key: `${projectId}/${taskId}/${scope ?? "sent"}/image/${position}`, kind: "image", label: imageLabel(position), read: () => Promise.resolve(url) } });
 		});
 	} else if (pending && count > 0) {
 		for (let index = 0; index < count; index++) {
+			if (!shown(index)) continue;
 			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${index}`, kind: "image", label: imageLabel(index), read: () => pendingImageUrl(projectId, taskId, pending, index) } });
 		}
 	}
 	const items = cards.map((card) => card.item);
 	const open = (index: number) => (trigger: HTMLElement) => openAttachmentPreview(items, index, trigger);
 	const unreadPastes = scope ? [] : pasted;
-	const countOnly = count > 0 && !cards.some((card) => card.item.kind === "image");
+	const uncarded = range ? range[1] - range[0] : count;
+	const countOnly = uncarded > 0 && !cards.some((card) => card.item.kind === "image");
 	if (cards.length === 0 && unreadPastes.length === 0 && !countOnly) return null;
 	return (
 		<div className="contents" data-testid="harness-message-attachments-cards">
@@ -87,7 +94,7 @@ export function MessageAttachments({ projectId, taskId, entryId, pending, pasted
 			))}
 			{countOnly && (
 				<p className="flex h-12 items-center text-xs text-fg-2" data-testid="harness-message-images">
-					{t.plural("harness.imagesSent", count)}
+					{t.plural("harness.imagesSent", uncarded)}
 				</p>
 			)}
 		</div>

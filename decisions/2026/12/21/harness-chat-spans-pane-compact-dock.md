@@ -1,5 +1,7 @@
 > Partially superseded on 2026-12-21 by `decisions/2026/12/21/adaptive-chat-timeline.md`. The transcript and composer now have wide-screen limits. Dock sizing is unchanged.
 
+> Also on 2026-12-23 by `decisions/2026/12/23/added-chats-dock-side-panels.md`: the dock is fitted to the pane minus a pinned Explorer, and is a drawer where that leaves under 920 px.
+
 # A dev3 conversation spans its pane; its dock starts compact
 
 ## Context
@@ -15,7 +17,8 @@ clamped was also written back, so going back to the big monitor kept the small w
   share the pane's edges. Prose keeps a 48rem measure (`HARNESS_MEASURE` on message cards, `.dev3-reply-md > * > p…`
   in `TaskDiffViewer.css`, which also matches the bare div Streamdown wraps each block in while a reply
   streams); a code or table frame starts at that measure and grows to the column only when its content
-  needs it (`width: fit-content`), then scrolls inside. Tool steps and subagent cards keep the column width.
+  needs it (`width: fit-content`), then scrolls inside. Exception: at 100rem and wider (`reply-layout.css`) a table
+  of short values hugs its content. Tool steps and subagent cards keep the column width.
 - `TaskDock` for a dev3 task: `DEV3_AUTO_WIDTH` (400 px) until the user sizes it, on every monitor. A drag or arrow key
   goes up to `maxDockWidth`: min(80 %, pane − `DEV3_CHAT_MIN` 560 px). `width` holds the user's choice and
   `dev3DockWidth` fits it into the pane at render, so a narrow window never rewrites the saved key and a wide one

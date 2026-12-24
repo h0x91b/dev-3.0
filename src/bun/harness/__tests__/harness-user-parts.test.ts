@@ -75,6 +75,28 @@ describe("who said what in a delivered turn (review 2575 B1)", () => {
 		expect(result[1]).not.toHaveProperty("parts");
 	});
 
+	it("splits a turn whose image-only message was at its start or end, where the stored prompt was trimmed", () => {
+		const image = { data: "aGk=", mimeType: "image/png" };
+		const file = (text: string, images = [image]) => enqueueInbox(dir, text, { user: { images } });
+		const stored = (id: string, at: number, queued: { id: string; text: string }[]): UserMessage => {
+			appendLedger(dir, { type: "run-start", runId: id, at: minute(at), pid: 1, instance: "i", inbox: queued.map((message) => message.id) });
+			appendLedger(dir, { type: "run-end", runId: id, at: minute(at + 1), outcome: "settled", piVersion: "1.7.0" });
+			return { id, at: new Date(Date.parse(minute(at)) + 500).toISOString(), role: "user", text: inboxPrompt(queued as Parameters<typeof inboxPrompt>[0]).trim() };
+		};
+		const traffic = (body: string) => enqueueInbox(dir, body, { origin: { ...peer, body } });
+		const first = stored("r1", 0, [file(""), file("words", [image, image]), traffic("one")]);
+		const last = stored("r2", 4, [traffic("two"), file("")]);
+		expect(parts([first, last])).toEqual([
+			[{ kind: "text", text: "", images: 1 }, { kind: "text", text: "words", images: 2 }, { ...peer, body: "one" }],
+			[{ ...peer, body: "two" }, { kind: "text", text: "", images: 1 }],
+		]);
+	});
+
+	it("shows no empty row for an image-only message an older dev3 recorded without its images", () => {
+		const turn = deliveredTurn("r1", [{ text: "" }, { text: "words" }]);
+		expect(parts([{ ...turn, text: turn.text.trim() }])).toEqual([[{ kind: "text", text: "words" }]]);
+	});
+
 	it("gives no parts to a stored prompt that differs from what dev3 recorded, even by one character", () => {
 		const turn = deliveredTurn("r1", [{ text: "real body", origin: { ...peer, body: "real body" } }]);
 		expect(parts([{ ...turn, text: "real bodY" }])).toEqual([undefined]);

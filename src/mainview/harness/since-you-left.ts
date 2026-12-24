@@ -54,9 +54,17 @@ export function sinceYouLeft(
 	const left = from === null ? -1 : messages.findIndex((message) => message.id === from);
 	const files: string[] = [];
 	const subagents: string[] = [];
+	// Started and finished meanwhile: named once.
+	const named = new Set<string>();
+	const ran = (id: string | undefined, label: string) => {
+		if (id !== undefined && named.has(id)) return;
+		if (id !== undefined) named.add(id);
+		subagents.push(visibleApprovalText(label));
+	};
 	let replies = 0;
 	let lastReply: string | null = null;
 	for (const message of messages.slice(left + 1, end + 1)) {
+		if (message.role === "user") for (const part of message.parts ?? []) if (part.kind === "subagent") ran(part.subagent.subagentId, part.subagent.label);
 		if (message.role !== "assistant") continue;
 		let said = false;
 		for (const block of message.blocks) {
@@ -72,8 +80,8 @@ export function sinceYouLeft(
 				if (!files.includes(shown)) files.push(shown);
 			}
 			if (block.name === SUBAGENT_TOOL) {
-				const label = block.result?.subagent?.label ?? (typeof block.args.label === "string" ? block.args.label : "");
-				if (label) subagents.push(visibleApprovalText(label));
+				const label = block.result?.subagent?.label ?? block.result?.subagentStarted?.label ?? (typeof block.args.label === "string" ? block.args.label : "");
+				if (label) ran(block.result?.subagentStarted?.subagentId, label);
 			}
 		}
 		if (said) replies++;

@@ -1,4 +1,4 @@
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import BottomSheet from "../BottomSheet";
@@ -42,6 +42,18 @@ describe("BottomSheet", () => {
 		renderSheet();
 		expect(screen.getByText("Filters")).toBeInTheDocument();
 		expect(screen.getByText("Inside")).toBeInTheDocument();
+	});
+
+	it("a backdrop tap closes the sheet and its click presses nothing underneath; the next click works", () => {
+		const under = vi.fn();
+		const { onClose } = renderSheet();
+		render(<button type="button" onClick={under}>Under</button>);
+		fireEvent.pointerDown(screen.getByTestId("sheet"));
+		expect(onClose).toHaveBeenCalledOnce();
+		fireEvent.click(screen.getByText("Under"), { detail: 1 });
+		expect(under).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByText("Under"), { detail: 1 });
+		expect(under).toHaveBeenCalledOnce();
 	});
 
 	it("moves focus into the sheet on open", () => {

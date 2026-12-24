@@ -31,6 +31,7 @@ vi.mock("../../rpc", () => ({
 	isElectrobun: false,
 	api: {
 		request: {
+			getHarnessImageGen: vi.fn(async () => null),
 			getAgents: vi.fn(),
 			saveAgents: vi.fn(),
 			getGlobalSettings: vi.fn(),
@@ -53,7 +54,6 @@ vi.mock("../../rpc", () => ({
 				.mockResolvedValue({ available: true, tmuxSupported: true, diagnostics: [] }),
 			getNewTaskTerminalBackend: vi.fn().mockResolvedValue({ backend: null }),
 			getHarnessTaskCount: vi.fn().mockResolvedValue({ count: 0 }),
-			getAppVersion: vi.fn().mockResolvedValue({ version: "0.0.0", channel: "stable", leanProtocolForcedByEnv: false }),
 			getShellAvailability: vi.fn().mockResolvedValue({
 				resolved: { path: "/bin/zsh", flavor: "zsh", requested: "auto", fellBack: false },
 				installed: { zsh: "/bin/zsh", bash: "/bin/bash", sh: "/bin/sh" },

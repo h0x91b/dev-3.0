@@ -186,6 +186,59 @@ describe("the attachment preview", () => {
 		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" })));
 	});
 
+	describe("images of several messages that went as one turn", () => {
+		const peer = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>" }, subject: "review ready", body: "the review" };
+		const parts = [{ kind: "text" as const, text: "", images: 1 }, { kind: "text" as const, text: "and these", images: 2 }, peer];
+		const rowsOf = async (count: number) => {
+			await waitFor(() => expect(screen.getAllByTestId("harness-user-message")).toHaveLength(count));
+			return screen.getAllByTestId("harness-user-message").map((row) => within(row).queryAllByTestId("harness-message-image").map((card) => card.getAttribute("aria-label")));
+		};
+
+		it("sit under the message they came on, live and stored, and each opens its own", async () => {
+			await renderView();
+			push({ runId: "run-1", kind: "turn-started", prompt: "and these\n\nthe review", at: "", parts, images: 3 });
+			expect(await rowsOf(2)).toEqual([["Image 1"], ["Image 2", "Image 3"]]);
+			fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
+			const box = await findPreview("Image 3");
+			expect(within(box).getByTestId("harness-attachment-preview-position")).toHaveTextContent("2 of 2");
+			expect(await within(box).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,run-12");
+			escape();
+			const images = [0, 1, 2].map((index) => ({ index, mimeType: "image/png" }));
+			request.readHarnessMessageImage.mockImplementation(async ({ entryId, index }: { entryId: string; index: number }) => ({ dataUrl: `data:image/png;base64,${entryId}${index}` }));
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "and these\n\nthe review", parts, images }] }));
+			push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+			await waitFor(() => expect(request.readHarnessMessageImage).toHaveBeenCalledTimes(3));
+			expect(await rowsOf(2)).toEqual([["Image 1"], ["Image 2", "Image 3"]]);
+			fireEvent.click(screen.getByRole("button", { name: "Image 2" }));
+			expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,u11");
+			escape();
+		});
+
+		it("all show under the last words when fewer were stored than were sent: none is given to the wrong message", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "and these", parts, images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }] }));
+			await renderView();
+			expect(await rowsOf(1)).toEqual([["Image 1", "Image 2"]]);
+		});
+	});
+
+	it("shows the images again once the message is stored, after the host called them gone while it ran, with no reload", async () => {
+		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
+		await renderView();
+		push({ runId: "run-1", kind: "turn-started", prompt: "look", at: "", images: 2 });
+		expect(await screen.findAllByTestId("harness-message-image-gone")).toHaveLength(2);
+		// Left open on the gone answer: closing it and opening the stored card is enough.
+		fireEvent.click(screen.getAllByTestId("harness-message-image")[1]);
+		expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-state")).toBeInTheDocument();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }] }));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+		const thumbs = () => screen.getAllByTestId("harness-message-image").map((card) => card.querySelector("img")?.getAttribute("src"));
+		await waitFor(() => expect(thumbs()).toEqual(["data:image/png;base64,u10", "data:image/png;base64,u11"]));
+		escape();
+		fireEvent.click(screen.getAllByTestId("harness-message-image")[1]);
+		expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,u11");
+		escape();
+	});
+
 	it("says a pending attachment is gone without keeping that answer, so the next look reads again", async () => {
 		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1" }));

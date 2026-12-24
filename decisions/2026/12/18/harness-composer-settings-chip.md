@@ -1,5 +1,7 @@
 Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-account-switch.md`: effort is a stepped slider with a separate Default reset, and the account is switchable.
 
+Partly superseded on 2026-12-23 by `decisions/2026/12/23/chat-model-first-picker.md`: the models of every account are listed first, then the accounts that serve the chosen one; the chip names the model instead of "Account default".
+
 # One settings chip in the dev3 composer, effort saved beside the config
 
 ## Context

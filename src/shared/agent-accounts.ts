@@ -40,6 +40,12 @@ export function isAutoAccountId(accountId: string | null | undefined): accountId
 	return accountId === AUTO_ACCOUNT_ID;
 }
 
+/**
+ * dev3 Agent only: the picked model needs another way to pay, and the user has not said which account that is. Kept in
+ * the variant, so a redrawn dialog still asks; no launch starts on it.
+ */
+export const UNPICKED_ACCOUNT_ID = "unpicked";
+
 /** Harnesses whose limits dev3 reads, so Auto can balance them. */
 export type RoutableAccountKind = "claude" | "codex" | "agy";
 export const ROUTABLE_ACCOUNT_KINDS: readonly RoutableAccountKind[] = ["claude", "codex", "agy"];

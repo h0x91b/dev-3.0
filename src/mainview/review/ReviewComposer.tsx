@@ -81,7 +81,7 @@ export function ReviewComposer({ anchorLabel, onCancel, onSubmit, onSubmitAndSen
 				<button
 					type="button"
 					onClick={onCancel}
-					className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center rounded-md border border-edge bg-base px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-elevated-hover"
+					className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center secondary-lift rounded-md border px-3 text-xs font-semibold text-fg-2 transition-colors"
 				>
 					{t("infoPanel.diffCommentCancel")}
 				</button>
@@ -91,7 +91,7 @@ export function ReviewComposer({ anchorLabel, onCancel, onSubmit, onSubmitAndSen
 					disabled={!trimmedValue}
 					data-testid="inline-comment-composer-send"
 					title={t("infoPanel.diffCommentSubmitSendTooltip", { keys: sendKeys })}
-					className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-edge bg-base px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+					className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center gap-1.5 secondary-lift rounded-md border border-edge bg-base px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 				>
 					<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
 					<span>{t("infoPanel.diffCommentSubmitSend")}</span>

@@ -72,12 +72,13 @@ export function caretOnLastLine(value: string, start: number, end: number): bool
 const TEXT_ENTRY = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 
 /**
- * Whether a keydown is the plain Escape that stops this chat's running turn. Whatever owns Escape first keeps it: an
+ * Whether a keydown is the plain Escape that stops this chat's running turn, or makes it take a pending steer now. Whatever owns Escape first keeps it: an
  * open overlay, a handler that already took it (suggestions, an edit, a queue row, the question card), another
  * field in the chat, a terminal, an IME. Only the chat's own message box counts as a field that lets it through.
  */
 export function isStopEscape(e: KeyboardEvent, composer: HTMLElement | null): boolean {
-	if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat) return false;
+	// WebKit ends the composition before this keydown, so only its keyCode still says the IME took it.
+	if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return false;
 	if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
 	if (hasEscapeClaims()) return false;
 	const target = e.target instanceof Element ? e.target : null;

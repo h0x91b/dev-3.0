@@ -1,6 +1,6 @@
 import { createContext, useSyncExternalStore } from "react";
 import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
-import type { ToolCardProps } from "./HarnessBlocks";
+import type { SubagentCardProps } from "./SubagentCard";
 
 /**
  * A conversation item (a tool call, with its diff or output) opened as a dock tab of its own.
@@ -12,9 +12,9 @@ export const MAX_ITEM_TABS = 6;
 
 /**
  * What an item tab shows: a tool call's props or a subagent card's. `id` is the item
- * id (scoped, see `ItemScopeContext`); a subagent's `callId` is the parent's tool call, which its live pushes are found by.
+ * id (scoped, see `ItemScopeContext`); a subagent's `callId` is the parent's tool call.
  */
-export type HarnessItem = ToolCardProps & {
+export type HarnessItem = SubagentCardProps & {
 	kind?: "subagent";
 	callId?: string;
 };
@@ -41,6 +41,11 @@ export function scopedItemId(scope: string | null, key: string): string {
 /** A subagent card's item id, from its scoped card key. */
 export function subagentItemId(scopedKey: string): string {
 	return `subagent/${scopedKey}`;
+}
+
+/** The item id of a subagent that outlives its launch: one tab, whether opened while it works or from its result. */
+export function childItemId(subagentId: string): string {
+	return `subagent/child:${subagentId}`;
 }
 
 const LIVE_ITEM = /^(subagent\/)?run:([^/]+)\/(.+)$/;

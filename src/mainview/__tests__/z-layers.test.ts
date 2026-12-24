@@ -14,6 +14,7 @@ const ABOVE_TOAST: Record<string, number[]> = {
 	"components/AgentAccountIndicator.tsx": [10000],
 	"components/CompletionOwnerMenu.tsx": [9999],
 	"components/ControlMenu.tsx": [10000, 10001],
+	"components/Dev3AccountField.tsx": [10000],
 	"components/FavoritesMenu.tsx": [10000],
 	"components/FileExplorer.tsx": [10000, 10001],
 	"components/HeaderFlyoutPanel.tsx": [1200],
@@ -103,6 +104,13 @@ describe("renderer z-index scale", () => {
 	it("puts every z-index inside a tier's band", () => {
 		const stray = hits.filter((h) => !inBand(h.value)).map((h) => `${h.file}:${h.line} z ${h.value}`);
 		expect(stray).toEqual([]);
+	});
+
+	it("keeps the app's UI-kit overlays between the chat layers and the lowest dialog layer", () => {
+		const bridge = readFileSync(join(ROOT, "ui-kit/bridge.css"), "utf8");
+		const overlay = Number(bridge.match(/--dev3-z-overlay:\s*(\d+)\s*;/)?.[1]);
+		expect(overlay).toBeGreaterThan(30); // ChatSearch
+		expect(overlay).toBeLessThan(50);
 	});
 
 	it("pins exactly which surfaces stack above the toasts", () => {

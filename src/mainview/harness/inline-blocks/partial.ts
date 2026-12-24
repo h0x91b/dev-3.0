@@ -6,7 +6,17 @@ interface LocatedNode {
 	nodeName: string;
 	value?: string;
 	childNodes?: LocatedNode[];
-	sourceCodeLocation?: { startOffset: number; endOffset: number; endTag?: { endOffset: number } } | null;
+	sourceCodeLocation?: { startOffset: number; endOffset: number; startTag?: { endOffset: number }; endTag?: { endOffset: number } } | null;
+}
+
+/** `<media />` is complete at its own tag, and what the parser put inside it are its siblings (`sanitizeBlock`). */
+function liftMedia(nodes: LocatedNode[]): LocatedNode[] {
+	return nodes.flatMap((node) => {
+		if (node.nodeName !== "media") return [node];
+		const at = node.sourceCodeLocation;
+		const end = at?.startTag?.endOffset ?? at?.endOffset ?? 0;
+		return [{ nodeName: "media", sourceCodeLocation: { startOffset: at?.startOffset ?? 0, endOffset: end, endTag: { endOffset: end } } }, ...liftMedia(node.childNodes ?? [])];
+	});
 }
 
 /**
@@ -17,7 +27,8 @@ const DESCEND = new Set(["div", "section", "header", "footer", "blockquote", "de
 const MAX_DESCENT = 3;
 
 /** The offset just past the last closed node in `nodes`, descending into a still-open last container. */
-function cutIn(nodes: LocatedNode[], depth: number): number {
+function cutIn(parsed: LocatedNode[], depth: number): number {
+	const nodes = liftMedia(parsed);
 	let end = 0;
 	// The earliest start among the nodes after each one: foster-parented table text sits before the table in the
 	// tree but keeps its later source offset, so the nearest sibling alone would jump past an open table.

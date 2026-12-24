@@ -50,6 +50,7 @@ import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
 import { claudeAccountDir, claudeAccountForIdentity, listClaudeAccountDirs, listCodexAccountDirs, readClaudeConfigDirIdentity } from "./agent-accounts";
 import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
+import { withClaudeMeasurements } from "../shared/claude-usage-evidence";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
@@ -172,11 +173,13 @@ export function readClaudeSnapshot(
 			accountId?: unknown;
 			configDir?: unknown;
 			loginDigest?: unknown;
+			measuredAt?: unknown;
 			payload?: unknown;
 		};
 		const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(dumpPath).mtimeMs;
-		const snapshot = parseClaudeStatusLinePayload(parsed.payload, capturedAt);
-		if (!snapshot) return null;
+		const reading = parseClaudeStatusLinePayload(parsed.payload, capturedAt);
+		if (!reading) return null;
+		const snapshot = withClaudeMeasurements(reading, parsed.measuredAt);
 		const dumpAccountId =
 			parsed.accountId === null ? null : typeof parsed.accountId === "string" && parsed.accountId.trim() ? parsed.accountId : undefined;
 		// The legacy system file can carry the managed account that wrote it.

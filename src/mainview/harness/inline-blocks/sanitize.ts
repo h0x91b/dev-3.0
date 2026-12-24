@@ -5,10 +5,12 @@
  */
 import { parseFragment } from "parse5";
 import { findRefsInText, parseRefUri, type TaskPrRef } from "../../../shared/task-refs";
+import { mediaKindOf, type MediaKind } from "./media-source";
 
 export const MAX_BLOCK_SOURCE_CHARS = 24_000;
 export const MAX_BLOCK_ELEMENTS = 2_000;
 export const MAX_BLOCK_DEPTH = 32;
+export const MAX_BLOCK_MEDIA = 24;
 
 const KEPT_TAGS = [
 	"div", "span", "p", "br", "hr", "section", "header", "footer", "h2", "h3", "h4",
@@ -44,6 +46,7 @@ const CLASS_TOKEN = /^[a-z][a-z0-9-]*$/;
 const MAX_CLASS_TOKENS = 12;
 const MAX_TEXT_ATTR = 300;
 const MAX_SPAN = 50;
+const MAX_MEDIA_SRC = 8_192;
 
 /** Text inside these is never turned into a task or PR link: it is code, or already a link. */
 const NO_REFS = new Set(["a", "code", "kbd", "pre"]);
@@ -71,8 +74,16 @@ export type BlockAttrs = {
 	open?: boolean;
 };
 
+/** `<media>`: a file by address. Where it may load from is decided when it is drawn (`mediaSource`). */
+export interface BlockMedia {
+	src: string;
+	alt?: string;
+	type?: MediaKind;
+}
+
 export type BlockNode =
 	| { kind: "text"; text: string }
+	| { kind: "media"; media: BlockMedia }
 	| { kind: "ref"; ref: TaskPrRef }
 	| { kind: "element"; tag: BlockTag; attrs: BlockAttrs; children: BlockNode[]; linkHost?: string };
 
@@ -214,6 +225,17 @@ function keepAttrs(tag: BlockTag, attrs: P5Node["attrs"], drop: () => void, clas
 	return out;
 }
 
+function keepMedia(attrs: P5Node["attrs"], drop: () => void): BlockMedia | null {
+	const media: BlockMedia = { src: "" };
+	for (const { name, value, prefix } of attrs ?? []) {
+		if (!prefix && name === "src" && value.trim().length <= MAX_MEDIA_SRC) media.src = value.trim();
+		else if (!prefix && name === "alt") media.alt = textAttr(value);
+		else if (!prefix && name === "type" && mediaKindOf(value.trim().toLowerCase())) media.type = mediaKindOf(value.trim().toLowerCase());
+		else drop();
+	}
+	return media.src ? media : null;
+}
+
 function splitRefs(text: string): BlockNode[] {
 	const matches = findRefsInText(text);
 	if (matches.length === 0) return [{ kind: "text", text }];
@@ -234,6 +256,7 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 	const fragment = parseFragment(source) as unknown as P5Node;
 	let elements = 0;
 	let stripped = 0;
+	let mediaCount = 0;
 	const drop = () => void stripped++;
 
 	const walk = (nodes: P5Node[] | undefined, at: WalkContext): BlockNode[] => {
@@ -269,6 +292,15 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				if (at.refs) pushRef(asRef);
 				else out.push({ kind: "text", text: `<${name}>` });
 				out.push(...walk(node.childNodes, inner));
+				continue;
+			}
+			// HTML knows no void element of this name, so what follows `<media />` parses as its children: they are its siblings.
+			if (name === "media") {
+				const media = at.inControl || at.inChip ? null : keepMedia(node.attrs, drop);
+				if (!media) drop();
+				else if (++mediaCount > MAX_BLOCK_MEDIA) throw new TooLarge();
+				else out.push({ kind: "media", media });
+				out.push(...walk(node.childNodes, at));
 				continue;
 			}
 			const tag = RENAMED[name] ?? (KEPT.has(name) ? (name as BlockTag) : null);
@@ -322,5 +354,5 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 }
 
 function hasContent(nodes: BlockNode[]): boolean {
-	return nodes.some((node) => node.kind === "ref" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
+	return nodes.some((node) => node.kind === "ref" || node.kind === "media" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
 }

@@ -46,6 +46,7 @@ export function showExtensionTrustNotice(overview: ExtensionsOverview, t: TFunct
 	}
 	const names = [...new Set(fresh.map((entry) => entry.name))];
 	toast.warning(t.plural("extensions.trustNotice", names.length, { names: names.join(", ") }), {
+		background: true,
 		source: "settings",
 		durationMs: Infinity,
 		actions: [{

@@ -2,14 +2,15 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
+import { type HarnessSubagentRole, isSubagentRole } from "../../shared/harness-subagent-roles";
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
+import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
-import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
-import { CANCELLED_TOOL_REASON } from "./turn";
-import { USER_ABORTED_DETAIL } from "./tool-abort";
+import { CANCELLED_TOOL_REASON, USER_ABORTED_DETAIL } from "./tool-abort";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
@@ -43,6 +44,7 @@ const SHOWN_ARGS: Record<string, readonly string[]> = {
 	read: ["path", "offset", "limit"],
 	edit: ["path"],
 	write: ["path", "content"],
+	[IMAGE_GEN_TOOL]: ["prompt", "images", "transparentBackground"],
 };
 
 export function clipMiddle(text: string, limit: number): string {
@@ -126,9 +128,8 @@ function contentText(content: unknown): string {
 		.join("\n");
 }
 
-/** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 /** Clipped, made visible, and clipped again: each invisible character grows about tenfold once shown. */
-function visibleClip(text: string, limit: number): string {
+export function visibleClip(text: string, limit: number): string {
 	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
 }
 
@@ -158,15 +159,18 @@ function timing(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
+	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;
+	const imageGen = toolName === IMAGE_GEN_TOOL ? parseImageGenResult(details?.imageGen) : undefined;
 	const durationMs = notRun ? undefined : timing(source.durationMs);
 	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
 	return {
@@ -175,16 +179,17 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(patch ? { patch } : {}),
 		...(notRun ? { notRun: true as const } : {}),
 		...(subagent ? { subagent } : {}),
+		...(subagentStarted ? { subagentStarted } : {}),
 		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
 		...(toolName === OFFER_TOOL && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),
+		...(imageGen ? { imageGen } : {}),
 		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }
 
-const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);
 /** A record, not a list: an outcome added to the union and left out here fails to compile (review 2676 R2). */
 const TURN_OUTCOMES: Record<HarnessTurnOutcome, true> = { settled: true, aborted: true, interrupted: true, error: true, refused: true };
 
@@ -193,8 +198,8 @@ export function wireCount(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-export function subagentRole(value: unknown): "worker" | "scout" {
-	return SUBAGENT_ROLE_NAMES.has(value as string) ? (value as "worker" | "scout") : "worker";
+export function subagentRole(value: unknown): HarnessSubagentRole {
+	return isSubagentRole(value) ? value : "worker";
 }
 
 /** An outcome outside the closed set reads as an error (review 2676 N3). */
@@ -216,8 +221,16 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 	};
 }
 
-/** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
-function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
+/** What a `subagent` call returned at once, or nothing when the result names no child it started. */
+function subagentStart(value: unknown): HarnessSubagentStart | undefined {
+	const started = (value as { started?: Partial<Record<keyof HarnessSubagentStart, unknown>> } | undefined)?.started;
+	const { subagentId, handle, label } = started ?? {};
+	if (typeof subagentId !== "string" || !subagentId || subagentId.length > 200 || typeof handle !== "string" || !/^sub-[0-9a-f]{8}$/.test(handle)) return undefined;
+	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role) };
+}
+
+/** A finished subagent's details as its card shows them, or nothing when they name no subagent. */
+export function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
 	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	const { subagentId, label, model, modelLabel } = details;
 	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;

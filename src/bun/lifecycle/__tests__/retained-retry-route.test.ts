@@ -265,16 +265,18 @@ describe("a single-variant start over the folder a Cancel kept", () => {
 describe("Cancel preparation once the agent's session is confirmed", () => {
 	it("before the start is even saved, while the launch still runs its post-session steps: saves it, never stops the agent", async () => {
 		let releaseTail: () => void = () => {};
-		let sessionConfirmed = false;
+		let confirmSession: () => void = () => {};
+		const sessionConfirmed = new Promise<void>((resolve) => { confirmSession = resolve; });
 		vi.mocked(launchTaskPty).mockImplementationOnce(async (_p, _t, _w, _a, _c, _s, _r, opts) => {
 			// The real launch calls this once the session exists and the launch is committed, before the bounded tail.
 			(opts as { onAgentStarted?: () => void } | undefined)?.onAgentStarted?.();
-			sessionConfirmed = true;
+			confirmSession();
 			await new Promise<void>((resolve) => { releaseTail = resolve; });
 			return undefined;
 		});
 		const starting = run(state(), singleVariantStart("run-1"));
-		await vi.waitFor(() => expect(sessionConfirmed).toBe(true));
+		// Real git prepares the worktree first, which takes over a second on a slow runner: no time box but the test's own.
+		await Promise.race([sessionConfirmed, starting.then(() => { throw new Error("the start ended without a confirmed session"); })]);
 		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: true });
 
 		// Exactly what the Cancel preparation RPC dispatches for this card.

@@ -52,6 +52,7 @@ describe("electrobun bundled resources", () => {
 			["conversation-handoff-worker", ["../index.ts"]],
 			["clonefile-worker", ["../index.ts"]],
 			["clipboard-image-worker", ["../index.ts"], "cause: Linux clipboard reads fell back to the host thread in packaged builds. fix: configureClipboardImageWorker with the workers/ path"],
+			["agent-usage-worker", ["../index.ts"], "cause: usage scans run on the host thread in packaged builds. fix: configureAgentUsageWorker with the workers/ path"],
 		];
 		for (const [worker, entries, hint] of workers) {
 			expect(workerSources).toContain(`${worker}.ts`);
@@ -59,7 +60,7 @@ describe("electrobun bundled resources", () => {
 			for (const entry of entries) expect(read(entry), hint ?? `${worker} in ${entry}`).toContain(`"workers", "${worker}.js"`);
 		}
 		// Headless takes the workers/ folder from headless-views.ts, which knows both layouts.
-		for (const worker of ["conversation-handoff-worker", "clonefile-worker", "worktree-cleanup-worker"]) {
+		for (const worker of ["conversation-handoff-worker", "clonefile-worker", "worktree-cleanup-worker", "agent-usage-worker"]) {
 			expect(read("../headless-entry.ts"), `${worker} in headless-entry.ts`).toContain(`resolve(workersDir, "${worker}.js")`);
 		}
 		expect(read("../headless-views.ts")).toContain('workersDir: join(dir, "workers")');

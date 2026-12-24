@@ -60,6 +60,7 @@ const BASE_RATES: ReadonlyArray<{ match: (id: string) => boolean; rate: ModelBas
 	{ match: (id) => id.includes("gpt-6.3-astra"), rate: { input: 8, output: 40, cacheRead: 0.4 } },
 	{ match: (id) => id.includes("gpt-6.2-astra"), rate: { input: 8, output: 40, cacheRead: 0.4 } },
 	{ match: (id) => id.includes("gpt-6.2-sol"), rate: { input: 2, output: 10, cacheRead: 0.1 } },
+	{ match: (id) => id.includes("gpt-6.1-terra"), rate: { input: 1, output: 5, cacheRead: 0.05 } },
 	{ match: (id) => id.includes("gpt-6.1-sol"), rate: { input: 2, output: 10, cacheRead: 0.1 } },
 	{ match: (id) => id.includes("gpt-6-astra"), rate: { input: 10, output: 50, cacheRead: 1 } },
 	{ match: (id) => id.includes("gpt-6-sol"), rate: { input: 2, output: 10, cacheRead: 0.2 } },

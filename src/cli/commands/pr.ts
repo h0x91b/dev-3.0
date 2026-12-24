@@ -10,8 +10,9 @@ import { taskProtocolMode } from "../../shared/types";
 import { CLI_EXIT_CODE_GH_TLS_UNVERIFIED, CLI_EXIT_CODE_GH_UNAVAILABLE } from "../../shared/cli-exit-codes";
 import { sendRequest } from "../socket-client";
 import { senderAgentParams } from "../sender-agent";
+import { readStdin } from "../stdin";
 
-const USAGE = `Usage: dev3 pr create --title "..." [--description "..."] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]
+const USAGE = `Usage: dev3 pr create --title "..." [--description "..." | --description -] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]
        dev3 pr auto-merge [<number|url>] [--strategy squash|merge|rebase] [--off]
        dev3 pr watch [--until ci|merged|ci,merged] [--pr <N>] [--task <id>] [--project <id>] [--off|--list]`;
 
@@ -32,6 +33,8 @@ export interface PrDeps {
 	platform: NodeJS.Platform;
 	/** `false` when the user turned the PR→task footer off in Settings → Tasks. */
 	originTaskLinkEnabled(): boolean;
+	/** The piped stdin; `null` when stdin is a terminal, where reading would wait for a human. */
+	readPipedStdin(): Promise<string | null>;
 	/** Subscribe the calling agent to its branch PR's merge; `false` when the app cannot. */
 	watchUntilMerged(context: CliContext): Promise<boolean>;
 }
@@ -65,6 +68,7 @@ export const realPrDeps: PrDeps = {
 			return true;
 		}
 	},
+	readPipedStdin: async () => (process.stdin.isTTY ? null : readStdin()),
 	watchUntilMerged: async (context) => {
 		if (!context.socketPath || !context.taskId) return false;
 		// No PR number: a number the app cannot tie to this branch would become a "followed" PR, not the task's own.
@@ -148,9 +152,10 @@ async function createPr(args: ParsedArgs, context: CliContext | null, deps: PrDe
 	// `--description` with nothing after it parses as the string "true", which would
 	// publish a PR body of "true" or silently an empty one. Neither is what was meant.
 	if (args.flags.description === "true") {
-		exitUsage('--description needs a value: --description "..." , --description @file, or drop the flag.');
+		exitUsage('--description needs a value: --description "..." , --description @file, --description - (stdin), or drop the flag.');
 	}
 	const assignees = resolveAssignees(args);
+	const description = args.flags.description === "-" ? await descriptionFromStdin(deps) : args.flags.description;
 
 	const cwd = context?.worktreePath ?? deps.cwd;
 	deps = withProjectGitHubAccount(deps, context, cwd);
@@ -169,7 +174,7 @@ async function createPr(args: ParsedArgs, context: CliContext | null, deps: PrDe
 
 	const remote = pushBranch(branch, cwd, deps);
 
-	const ghArgs = ["pr", "create", "--title", title, "--body", prBody(args.flags.description, context, deps)];
+	const ghArgs = ["pr", "create", "--title", title, "--body", prBody(description, context, deps)];
 	if (remote !== "origin") {
 		// A fork head: gh must open the PR on origin's repository, naming the fork's owner.
 		const upstream = remoteRepo("origin", cwd, deps);
@@ -210,6 +215,18 @@ async function createPr(args: ParsedArgs, context: CliContext | null, deps: PrDe
 		}
 		process.stdout.write(`Auto-merge   enabled (${mergeMethod})\n`);
 	}
+}
+
+/** `--description -`: refused rather than published when nothing was piped, before anything is pushed. */
+async function descriptionFromStdin(deps: PrDeps): Promise<string> {
+	const piped = await deps.readPipedStdin();
+	if (piped === null) {
+		exitUsage("--description - reads the text from stdin, but stdin is a terminal. Pipe or heredoc the text, or use --description @file.");
+	}
+	if (!piped.trim()) {
+		exitUsage("--description - reads the text from stdin, but stdin was empty. Drop the flag to open the pull request without a description.");
+	}
+	return piped;
 }
 
 /**

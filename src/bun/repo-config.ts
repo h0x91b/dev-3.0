@@ -379,7 +379,7 @@ export async function envOfResolvedProject(
  * the project's own Claude folder. `resolveProjectEnv` itself never toasts: Settings and Stats read it too.
  */
 export async function noticeRefusedProjectClaudeFolder(project: Project, launchEnv: Record<string, string>, target: ClaudeFolderFallbackTarget): Promise<void> {
-	const refused = refusedProjectClaudeFolder(project, await loadAgentEnvDefaults(), launchEnv);
+	const refused = await refusedProjectClaudeFolder(project, await loadAgentEnvDefaults(), launchEnv);
 	if (refused) noticeClaudeFolderFallback(refused.dir, refused.state, target);
 }
 

@@ -110,9 +110,10 @@ function buildInhibitCommand(): string[] | null {
 		// -i: prevent idle sleep, on battery too; -s: prevent system sleep, AC only.
 		// Neither keeps the display on.
 		// -t: auto-exit after timeout
+		// -w: exit with this process, however it ends
 		// Use the absolute path resolved by `which` — spawning the bare name
 		// intermittently failed with posix_spawn ENOENT (PATH drift at runtime).
-		return [detectedBackendPath ?? "caffeinate", "-i", "-s", "-t", String(INHIBIT_TIMEOUT_SECS)];
+		return [detectedBackendPath ?? "caffeinate", "-i", "-s", "-t", String(INHIBIT_TIMEOUT_SECS), "-w", String(process.pid)];
 	}
 
 	// systemd-inhibit wraps a command; we use `sleep` as the payload
@@ -265,18 +266,13 @@ export function startSleepInhibitWatch(loadRemoteReader: () => Promise<() => boo
 	);
 }
 
-/** Stop re-evaluating. Leaves a running inhibit process alone. */
-export function stopSleepInhibitWatch(): void {
-	if (watchTimer) clearInterval(watchTimer);
-	watchTimer = null;
-}
-
 /**
  * Force-stop sleep inhibition. Called on app shutdown. Stops the watch first,
  * or its next tick would start a fresh inhibit process during the quit.
  */
 export function shutdownCaffeinate(): void {
-	stopSleepInhibitWatch();
+	if (watchTimer) clearInterval(watchTimer);
+	watchTimer = null;
 	stopInhibit();
 }
 

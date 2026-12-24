@@ -389,12 +389,13 @@ const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, 
 
 const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
-**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder if nothing comes back.
+**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder unless its final reply lands first.
 
 - **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
 - For real dependencies only: hand over, ask for a result, report back. Never nag.
+- \`<final-reply-with>\` ends the sender's reminder: use it once, only to deliver the result asked for. Progress, questions, acks: \`<reply-with>\`.
 ${lands}
-- A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
+- A peer on ANOTHER project needs \`--project <id>\`, else \`seq:<N>\` is looked up on your own board ("task not found"). Printed reply commands include it.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
 ${longMessage}${delivery}
 `;
@@ -509,21 +510,21 @@ const SKILL_LONG_WAIT_SHELL = `
 A command that waits for the user's approval can block 13+ minutes: give it a shell timeout of 900000 ms when your shell tool takes one.
 `;
 
+// decisions/2026/12/24/claude-saved-output-prompt.md
+const SKILL_CLAUDE_SHELL = `
+## Saved command output
+
+Read a long output Claude saved under \`tool-results/\` with Read or through stdin (\`sed -n '42,$p' < FILE\`): \`sed ... FILE\` and \`cp FILE\` count as edits and need approval.
+`;
+
 const shellNote = (family: SkillFamily): string =>
-	family === "codex" ? SKILL_CODEX_SHELL : family === "generic" ? SKILL_CODEX_SHELL + SKILL_LONG_WAIT_SHELL : "";
+	family === "claude" ? SKILL_CLAUDE_SHELL : family === "codex" ? SKILL_CODEX_SHELL : family === "generic" ? SKILL_CODEX_SHELL + SKILL_LONG_WAIT_SHELL : "";
 
 const skillCore = (mode: ProtocolMode): string =>
 	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
 const renderFull = (family: SkillFamily, mode: ProtocolMode): string =>
 	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + SKILL_ARTIFACTS + SKILL_GET_ATTENTION + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
-
-// Lean bodies (opt-in, `DEV3_LEAN_PROTOCOL=1`): the sections an agent must follow
-// before it would think to look anything up, kept verbatim; attention stays because its
-// MUST-ping rules fire on events, not on a chosen feature. The rest stays on demand in
-// the full body, which the launcher writes to a file and names here.
-const renderLean = (family: SkillFamily, mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_GET_ATTENTION + shellNote(family);
 
 // dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
 function skillStatusHarness(mode: ProtocolMode): string {
@@ -544,7 +545,7 @@ A command that waits for the user's approval can block 13+ minutes: run it with 
 export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
 ## Inline UI blocks
 
-You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline. No script, style, images or handlers: anything off the allowlist is stripped. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`group\` (2–3 related sections side by side, fitted to the pane), \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill before your first block in a conversation, then reuse it. A long HTML report is still an artifact, not a block.
+You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline, and \`<media src="…" alt="what it shows" />\` in one shows a picture, video or sound. Anything off the allowlist is stripped. The tags, classes and limits are the \`dev3-ui-blocks\` skill; while the response style uses blocks, dev3 itself keeps its text in this conversation. A long HTML report is still an artifact, not a block.
 
 How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
 `;
@@ -566,20 +567,12 @@ const renderHarness = (mode: ProtocolMode): string =>
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
-type Rendered = Record<SkillFamily, Record<ProtocolMode, string>>;
-function renderAll(render: (family: SkillFamily, mode: ProtocolMode) => string): Rendered {
-	const families = Object.keys(SKILL_STATUS) as SkillFamily[];
-	return Object.fromEntries(
-		families.map((f) => [f, { worktree: render(f, "worktree"), "shared-folder": render(f, "shared-folder") }]),
-	) as Rendered;
-}
-const FULL_BODIES = renderAll(renderFull);
-const LEAN_BODIES = renderAll(renderLean);
+const FULL_BODIES = Object.fromEntries(
+	(Object.keys(SKILL_STATUS) as SkillFamily[]).map((f) => [f, { worktree: renderFull(f, "worktree"), "shared-folder": renderFull(f, "shared-folder") }]),
+) as Record<SkillFamily, Record<ProtocolMode, string>>;
 
 /** The full protocol for one agent family, rendered for where its task runs. */
 export const skillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => FULL_BODIES[family][mode];
-/** The lean protocol for one agent family and mode. */
-export const leanSkillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => LEAN_BODIES[family][mode];
 
 const HARNESS_BODIES: Record<ProtocolMode, string> = { worktree: renderHarness("worktree"), "shared-folder": renderHarness("shared-folder") };
 /** The protocol a dev3 harness turn gets in its system prompt (H4c). */
@@ -591,19 +584,3 @@ export const OMP_SKILL_BODY = skillBodyFor("omp");
 export const PI_SKILL_BODY = skillBodyFor("pi");
 export const AGY_SKILL_BODY = skillBodyFor("agy");
 export const GENERIC_SKILL_BODY = skillBodyFor("generic");
-
-export const CLAUDE_LEAN_SKILL_BODY = leanSkillBodyFor("claude");
-export const CODEX_LEAN_SKILL_BODY = leanSkillBodyFor("codex");
-export const OMP_LEAN_SKILL_BODY = leanSkillBodyFor("omp");
-export const PI_LEAN_SKILL_BODY = leanSkillBodyFor("pi");
-export const AGY_LEAN_SKILL_BODY = leanSkillBodyFor("agy");
-export const GENERIC_LEAN_SKILL_BODY = leanSkillBodyFor("generic");
-
-/** The closing section of a lean body: where the rest of the protocol lives. */
-export function leanProtocolReference(fullProtocolPath: string): string {
-	return `
-## Full protocol reference
-
-This launch carries the lean dev3 protocol. The rules above are binding. Everything else is in the full protocol at \`${fullProtocolPath}\`: read it before you use a dev3 feature not described above. That covers requesting other tasks or agents, messaging peers, notes, conversation search, peek, dev server control, HTML artifacts, panes, project configuration, vents, review tasks, editing a live task's description, and merge completion planning. Run \`dev3 --help\` for the full CLI reference.
-`;
-}
