@@ -314,7 +314,9 @@ const live: Record<string, () => Promise<unknown>> = {
 		const main = chat("main", script("main"), { id: "isolated" });
 		const extra = chat("extra", script("extra"), { id: harnessConversationKey("isolated", "second") });
 		await Promise.all([main.send(), extra.send()]);
-		await until("both at work", () => main.kinds("subagent-tool-started").length === 1 && extra.ends() === 1);
+		await until("both at work", () => main.kinds("subagent-tool-started").length === 1 && main.ends() === 1 && extra.ends() === 1);
+		// A chat whose own turn still runs hears of the stop, an idle one does not (`stopSubagents`).
+		while ((await main.view()).runningRunId) await Bun.sleep(15);
 		main.stop();
 		await main.idle(1);
 		const left = (await extra.view()).subagents?.active.length;

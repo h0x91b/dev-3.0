@@ -9,7 +9,7 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, createExtendedRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
 import { type AnthropicCatalogState, anthropicConfirmed, anthropicUnconfirmed, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, chatgptConfirmed, chatgptUnconfirmed, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
@@ -137,13 +137,14 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		const auth = catalogAuth(pi, runtime, authState);
-		await Promise.all([
-			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
-			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
-		]);
-		applyBedrockFloor(runtime);
+		const runtime = await createExtendedRuntime(pi.ModelRuntime, config.agentDir, async (runtime) => {
+			const auth = catalogAuth(pi, runtime, authState);
+			await Promise.all([
+				applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
+				applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
+			]);
+			applyBedrockFloor(runtime);
+		});
 		const available = await runtime.getAvailable();
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
 		const caps = readContextCaps(config.agentDir);

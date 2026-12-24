@@ -32,7 +32,7 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
-import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
+import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
@@ -668,13 +668,14 @@ export function startHarnessTurn(
 	const run = async (): Promise<void> => {
 		let modelRuntime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
 		try {
-			modelRuntime = await createAccountRuntime(pi.ModelRuntime, agentDir);
+			modelRuntime = await createExtendedRuntime(pi.ModelRuntime, agentDir, (runtime) => prepareRuntime?.(runtime));
 		} catch (error) {
 			if (!(error instanceof AccountFilesRefused)) throw error;
 			finish("refused", error.message);
 			return;
 		}
-		await prepareRuntime?.(modelRuntime);
+		// Who is signed in, read once. Unread, no provider counts as signed in; pi keeps the reason itself.
+		await modelRuntime.getAvailable().catch(() => {});
 		providerAuth = guardAuth?.(modelRuntime);
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
