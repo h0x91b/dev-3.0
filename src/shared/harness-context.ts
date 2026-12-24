@@ -12,7 +12,7 @@ export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "progress", "profil
 export type HarnessContextPart = (typeof HARNESS_CONTEXT_PARTS)[number];
 
 /** Files the loader leaves out on purpose; the tab explains these and shows any other reason (an I/O error) raw. */
-export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only"] as const;
+export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only", "claude-app-only"] as const;
 export type HarnessContextSkip = (typeof HARNESS_CONTEXT_SKIPS)[number];
 
 /** Whose an instruction file is: the user's own (every project), this project's, or a folder's above the task folder. */

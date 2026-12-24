@@ -149,6 +149,7 @@ describe("ContextPanel", () => {
 				{ section: "instructions", name: "personal-rules.md", path: "/Users/me/.claude/rules/personal-rules.md", scope: "user", chars: 2_800 },
 				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/repo/wt/AGENTS.md", scope: "project", chars: 2_000 },
 				{ section: "instructions", name: "CLAUDE.md", path: "/Users/me/repo/wt/CLAUDE.md", scope: "project", chars: 0, skipped: "foreign-code" },
+				{ section: "instructions", name: "morning", path: "/Users/me/.claude/skills/synced/a/morning/SKILL.md", scope: "project", chars: 0, skipped: "claude-app-only" },
 			],
 		});
 		renderPanel();
@@ -161,7 +162,9 @@ describe("ContextPanel", () => {
 			expect.stringContaining("personal-rules.md"),
 			expect.stringContaining("AGENTS.md"),
 			expect.stringContaining("CLAUDE.md"),
+			expect.stringContaining("morning"),
 		]);
+		expect(rows[4]).toHaveTextContent("tools that only the Claude apps have");
 		expect(rows[0]).toHaveTextContent("dev3's terminal-agent block was left out");
 		expect(rows[1]).toHaveTextContent("≈700");
 		expect(within(rows[1]).getByText("~/.claude/rules/personal-rules.md")).toHaveClass("streamer-private");

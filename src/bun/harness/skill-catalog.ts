@@ -21,6 +21,12 @@ export const harnessSkillsDir = (dev3Home: string): string => join(dev3Home, "ha
 /** Their protocol would contradict the harness body: no panes, and turns own the status. */
 export const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);
 
+/**
+ * Skills the Claude app syncs into its folder that only drive tools dev3 Agent does not have. Only the synced copies are
+ * left out. Why each one: `decisions/2026/12/24/claude-app-skills-left-out-of-dev3-agent.md`.
+ */
+export const CLAUDE_APP_ONLY_SKILLS: ReadonlySet<string> = new Set(["computer-use", "built-in-browser", "chrome-browser", "docs", "google-workspace", "import-memory", "morning"]);
+
 /** In a worktree, first root first: a name both have is the `.agents` one, and a link between them loads once. */
 export const PROJECT_SKILL_DIRS = [join(".agents", "skills"), join(".claude", "skills")] as const;
 
@@ -52,6 +58,8 @@ export interface HarnessSkillCatalog {
 	unreadable: { path: string; code: string }[];
 	/** SKILL.md files whose frontmatter is not valid YAML (often a bare `: ` in a description): pi cannot load them. */
 	invalid: string[];
+	/** Synced copies of {@link CLAUDE_APP_ONLY_SKILLS}, one per name: two Claude accounts sync the same ones. */
+	claudeAppOnly: { name: string; path: string }[];
 }
 
 export interface HarnessSkillPolicy {
@@ -221,12 +229,23 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 		if (!ABSENT_ERRORS.has(code)) unreadable.push({ path, code });
 	});
 	const checkout = policy.worktree ? rootOf(policy.worktree) : null;
+	const claudeAppOnly = new Map<string, string>();
+	// `~/.claude` too when another folder is pinned: `~/.agents/skills` may link into it.
+	const syncedDirs = [...new Set([join(home, ".claude"), ...(policy.claudeDir ? [policy.claudeDir] : [])])]
+		.map((dir) => join(dir, "skills", "synced"))
+		.flatMap((dir) => [dir, realRootOf(dir, () => {}) ?? dir]);
+	const isClaudeAppOnly = (skill: FoundSkill) =>
+		CLAUDE_APP_ONLY_SKILLS.has(skill.declaredName.toLowerCase()) && syncedDirs.some((dir) => isInsideDir(skill.filePath, dir) || isInsideDir(skill.realPath, dir));
 	const loaded = new Set<string>();
 	const collect = (roots: readonly string[], within: string | null, taken: (name: string) => boolean): Map<string, FoundSkill> => {
 		const byName = new Map<string, FoundSkill>();
 		for (const root of roots) {
 			const scan: Scan = { within, unreadable, invalid, visited: new Set() };
 			for (const skill of scanDir(root, root, scan)) {
+				if (isClaudeAppOnly(skill)) {
+					if (!claudeAppOnly.has(skill.declaredName)) claudeAppOnly.set(skill.declaredName, skill.filePath);
+					continue;
+				}
 				if (CLAIMED_SOURCE.test(skill.declaredName) || taken(skill.declaredName.toLowerCase()) || byName.has(skill.declaredName)) continue;
 				if (policy.foreignCode && checkout && isInsideDir(skill.realPath, checkout)) continue;
 				if (loaded.has(skill.realPath)) continue;
@@ -255,7 +274,7 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 		...entries(project, "project"),
 		...entries(global, "global", (name) => project.has(name)),
 	];
-	return { skills, unreadable, invalid };
+	return { skills, unreadable, invalid, claudeAppOnly: [...claudeAppOnly].map(([name, path]) => ({ name, path })) };
 }
 
 /** A skill as pi's loader holds it. */
@@ -307,8 +326,11 @@ export function turnSkills<T extends { name: string; disableModelInvocation?: bo
 	extra: readonly T[] = [],
 	home?: string,
 	claudeDir?: string,
+	onLeftOut?: (skills: HarnessSkillCatalog["claudeAppOnly"]) => void,
 ): (LoaderSkill | T)[] {
-	const own = loaderSkills(harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode, claudeDir }).skills);
+	const catalog = harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode, claudeDir });
+	onLeftOut?.(catalog.claudeAppOnly);
+	const own = loaderSkills(catalog.skills);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
 	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
 	// Artifacts turned off: their skills become the user's alone, so `/skill:dev3-artifact` still works.
