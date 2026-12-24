@@ -26,7 +26,7 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId, savedDev3Config } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
@@ -1222,7 +1222,7 @@ export async function addTask(
 			variantIndex,
 			agentId: extras?.agentId ?? null,
 			configId: extras && isDev3Variant(extras) && isCoordinatorTask(extras)
-				? coordinatorDev3Config(extras.configId ?? (extras.foreignCode ? savedDev3Config(loadSettingsSync()) : null))
+				? coordinatorDev3Config(extras.configId, loadSettingsSync(), extras.foreignCode)
 				: extras?.configId ?? null,
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),

@@ -2,14 +2,15 @@ import { useState, useEffect, useRef, type Dispatch } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, TaskStatus } from "../../shared/types";
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { coordinatorDev3Default, coordinatorFallbackName, coordinatorLaunchDefault, coordinatorStartDefault } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
+import { COORDINATOR_BLOCK_KEYS, useCoordinatorDev3Block } from "../hooks/useCoordinatorDev3Block";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
@@ -87,10 +88,18 @@ function LaunchVariantsModal({
 	// A task on someone else's code that already holds a dev3 mode starts on it: an Ask stored there is never loosened.
 	const storedReview = task.foreignCode && dev3Offered && mode === "spawn" ? storedDev3Config(task) : null;
 
+	const dev3StartConfigId = isCoordinatorTask(task)
+		? storedReview ?? coordinatorDev3Default(globalSettings, task.foreignCode)
+		: task.foreignCode ? storedReview ?? savedDev3Config(globalSettings) : undefined;
+
+	// The setting may mean dev3 while no account can run it: the start then takes the terminal agent, as an unattended one does.
+	const coordinatorDev3 = isCoordinatorTask(task) && dev3Offered && !isDev3Variant(task) ? coordinatorStartDefault(agents, globalSettings, true, task) : null;
+	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDev3?.agentId === DEV3_AGENT_ID ? coordinatorDev3.configId : null);
+
 	function makeDefaultVariant(): VariantRow {
-		// Coordinators start on dev3 while it is offered, else their own preset; everything else on the global default, then the first agent.
+		// Coordinators start on their own setting; everything else on the global default, then the first agent.
 		const preset = isCoordinatorTask(task)
-			? coordinatorDialogDefault(agents, globalSettings, dev3Offered, task)
+			? coordinatorStartDefault(agents, globalSettings, dev3Offered && !coordinatorBlock, task)
 			: storedReview ? { agentId: DEV3_AGENT_ID, configId: storedReview } : null;
 		const fallback = launchDefault(globalSettings, ownHarnessOn(globalSettings));
 		let agentId: string | null = preset?.agentId ?? fallback.agentId ?? null;
@@ -145,6 +154,14 @@ function LaunchVariantsModal({
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
 	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
+	// Once: a dev3 row picked by hand after the answer stays, and its Account field says what is missing.
+	const blockApplied = useRef(false);
+	useEffect(() => {
+		if (!coordinatorBlock || blockApplied.current) return;
+		blockApplied.current = true;
+		setVariants((prev) => prev.map((variant) => variant.agentId === DEV3_AGENT_ID ? makeDefaultVariant() : variant));
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [coordinatorBlock]);
 	const [launching, setLaunching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
@@ -543,7 +560,7 @@ function LaunchVariantsModal({
 									agents={agents}
 									agentId={variant.agentId}
 									configId={variant.configId}
-									dev3StartConfigId={task.foreignCode ? storedReview ?? savedDev3Config(globalSettings) : undefined}
+									dev3StartConfigId={dev3StartConfigId}
 									agentAvailability={agentAvailability}
 									onChange={(next) => updateVariant(index, withCoordinatorPreset(variant, next))}
 									accountId={variant.accountId}
@@ -592,6 +609,11 @@ function LaunchVariantsModal({
 					    a child here (`empty:hidden`, or a bare insert), Chromium leaves the variant
 					    pickers above laid out at 0×0 and the row renders blank. */}
 					<div>
+						{coordinatorBlock && variants.some((variant) => variant.agentId !== DEV3_AGENT_ID) && (
+							<p className="mt-3 text-xs text-fg-3" role="status" data-testid="coordinator-dev3-blocked">
+								{t(COORDINATOR_BLOCK_KEYS[coordinatorBlock], { agent: coordinatorFallbackName(agents, globalSettings) })}
+							</p>
+						)}
 						<AgentInstallNotice
 							id={AGENT_NOTICE_ID}
 							className="mt-3"

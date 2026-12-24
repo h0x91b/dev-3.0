@@ -1056,6 +1056,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** Why a coordinator could not start on dev3 Agent with this mode and model now; null when it can, or while that is not known. */
+			getCoordinatorDev3Block: {
+				params: { configId: string };
+				response: import("../coordinator-launch").CoordinatorDev3Block | null;
+			};
 			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
 			previewHarnessAutoAccount: {
 				params: import("../harness-usage").HarnessAutoRequest;
