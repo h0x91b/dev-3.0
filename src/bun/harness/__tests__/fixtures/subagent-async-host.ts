@@ -4,6 +4,7 @@
  * a child, and both play the script the scenario gave. `live`, or one of its cases by name, runs in one process; `crash` dies with children at work
  * and `after-crash` is the next dev3.
  */
+import "./exit-with-parent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";

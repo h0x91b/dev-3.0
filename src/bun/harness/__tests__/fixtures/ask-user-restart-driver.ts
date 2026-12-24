@@ -3,6 +3,7 @@
  * The agent's questions across a killed dev3: each phase is its own process on its own temporary HOME, with a real pi
  * worker and the fake provider. "killed" ends with SIGKILL, so nothing gets to tidy up.
  */
+import "./exit-with-parent";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
