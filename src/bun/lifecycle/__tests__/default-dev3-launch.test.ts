@@ -142,6 +142,16 @@ describe("a starting dev3 variant's account", () => {
 		expect(stamped.event).toMatchObject({ taskPatch: { accountId: "acct-home", accountLabel: "Home" } });
 	});
 
+	it("stamps what pays for an account picked now, and does not guess for one the task already held", async () => {
+		const resolve = async (id: string | null | undefined) => ({ id: id ?? work.id, label: "Work", signIns: [{ provider: "anthropic", type: "api_key" as const }] });
+		const now = await stampDev3LaunchAccount({ task: todo, event: dialogStart({ configId: "dev3-never-ask|model=anthropic/opus" }) }, resolve);
+		expect(now.task.harnessPayment).toMatchObject({ accountId: "acct-work", provider: "anthropic", kind: "api" });
+		const held = { ...todo, accountId: "acct-work", agentId: "builtin-dev3", configId: "dev3-never-ask|model=anthropic/opus" } as Task;
+		expect((await stampDev3LaunchAccount({ task: held, event: start }, resolve)).task.harnessPayment).toBeNull();
+		const paid = { accountId: "acct-work", provider: "anthropic", kind: "subscription" as const, at: "x" };
+		expect((await stampDev3LaunchAccount({ task: { ...held, harnessPayment: paid }, event: start }, resolve)).task.harnessPayment).toEqual(paid);
+	});
+
 	it("stamps nothing with no account signed in, for a terminal launch, or outside a start from To Do", async () => {
 		const none = resolver({}, null);
 		const noAccount = { task: todo, event: dialogStart({}) };

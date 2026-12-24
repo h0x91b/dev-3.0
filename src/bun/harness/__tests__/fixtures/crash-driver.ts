@@ -2,6 +2,7 @@
  * Run on macOS/Linux with curl, from a throwaway environment (importing the backend writes under DEV3_TEST_ROOT):
  * `env -i PATH="$PATH" HOME=<dir>/home TMPDIR=<dir>/tmp DEV3_TEST_ROOT=<dir>/dev3 bun src/bun/harness/__tests__/fixtures/crash-driver.ts [scenario]`
  */
+import "./exit-with-parent";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

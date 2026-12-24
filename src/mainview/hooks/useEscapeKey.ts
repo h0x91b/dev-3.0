@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { registerBackLayer } from "../back-navigation";
 import { dismissTopOverlayLayer } from "../utils/overlay-layers";
 import { claimEscape } from "../escape-claims";
+import { claimPopup } from "../popup-presence";
 
 /**
  * Close an overlay (modal / lightbox / popover) when Escape is pressed.
@@ -23,6 +24,9 @@ import { claimEscape } from "../escape-claims";
  * rename, an autocomplete inside a field) still has to encode its own staging
  * inside `onEscape`, since a descendant's element-level handler is pre-empted.
  *
+ * It also counts as an open popup, which holds background toasts; a whole screen or an
+ * inline form that only borrows Escape passes `popup: false`.
+ *
  * The callback is read through a ref, so it is always current without needing a
  * dependency array — only `enabled` gates the listener.
  *
@@ -33,7 +37,7 @@ import { claimEscape } from "../escape-claims";
  */
 export function useEscapeKey(
 	onEscape: () => void,
-	{ enabled = true }: { enabled?: boolean } = {},
+	{ enabled = true, popup = true }: { enabled?: boolean; popup?: boolean } = {},
 ) {
 	const onEscapeRef = useRef(onEscape);
 	onEscapeRef.current = onEscape;
@@ -58,6 +62,8 @@ export function useEscapeKey(
 			release();
 		};
 	}, [enabled]);
+
+	useEffect(() => (enabled && popup ? claimPopup() : undefined), [enabled, popup]);
 
 	// Any Esc-closable overlay is also closable by the Android hardware Back
 	// button (mobile remote mode): register it in the back-layer stack for the

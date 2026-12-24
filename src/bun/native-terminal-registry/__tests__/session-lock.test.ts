@@ -51,6 +51,10 @@ function staleRecord(generation = "a".repeat(64), pid = 999_999): string {
 	})}\n`;
 }
 
+function freshRecord(): string {
+	return `${JSON.stringify({ ...JSON.parse(staleRecord()), createdAtMs: Date.now() })}\n`;
+}
+
 describe("generation-owned native session lock", () => {
 	let root = "";
 	const saved = { ...process.env };
@@ -79,6 +83,36 @@ describe("generation-owned native session lock", () => {
 
 		expect(value).toBe("entered");
 		expect(readdirSync(sessionLocksRootDir())).toEqual([]);
+	});
+
+	it.each(["canonical", "claim"] as const)("reclaims a fresh %s lock at once when its owner is dead", async (member) => {
+		const file = member === "claim" ? sessionLockFile("alpha", member, "c".repeat(64)) : sessionLockFile("alpha", member);
+		mkdirSync(sessionLocksRootDir(), { recursive: true });
+		writeFileSync(file, freshRecord());
+
+		const options = { ...lockOptions(evidence({ status: "dead" })), staleAfterMs: 30_000 };
+		expect(await withSessionStateLock("alpha", () => "entered", options)).toBe("entered");
+		expect(readdirSync(sessionLocksRootDir())).toEqual([]);
+	});
+
+	it("keeps a fresh lock of a live pid without asking for its identity", async () => {
+		mkdirSync(sessionLocksRootDir(), { recursive: true });
+		const held = freshRecord();
+		writeFileSync(sessionLockFile("alpha", "canonical"), held);
+		const depths = new Set<string>();
+		const mismatched: SessionLockProcessEvidenceAdapter = {
+			inspect: async (pid, depth) => {
+				if (pid === process.pid) return { status: "alive", startSignature: SELF_SIGNATURE };
+				depths.add(depth);
+				return { status: "alive", startSignature: "999999@new-process" };
+			},
+		};
+
+		await expect(
+			withSessionStateLock("alpha", () => true, { ...lockOptions(mismatched), staleAfterMs: 30_000 }),
+		).rejects.toBeInstanceOf(SessionLockTimeoutError);
+		expect([...depths]).toEqual(["liveness"]);
+		expect(readFileSync(sessionLockFile("alpha", "canonical"), "utf8")).toBe(held);
 	});
 
 	it("breaks a lock whose pid was definitively reused", async () => {

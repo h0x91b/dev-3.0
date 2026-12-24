@@ -1,0 +1,20 @@
+--- a/src/terminal/page.zig
++++ b/src/terminal/page.zig
+@@ -196,7 +196,7 @@
+         // We need to go through and initialize all the rows so that
+         // they point to a valid offset into the cells, since the rows
+         // zero-initialized aren't valid.
+-        const cells_ptr = cells.ptr(buf)[0 .. cap.cols * cap.rows];
++        const cells_ptr = cells.ptr(buf)[0 .. @as(usize, cap.cols) * @as(usize, cap.rows)];
+         for (rows.ptr(buf)[0..cap.rows], 0..) |*row, y| {
+             const start = y * cap.cols;
+             row.* = .{
+@@ -1556,7 +1556,7 @@
+         const rows_start = 0;
+         const rows_end: usize = rows_start + (rows_count * @sizeOf(Row));
+ 
+-        const cells_count: usize = @intCast(cap.cols * cap.rows);
++        const cells_count: usize = @as(usize, cap.cols) * @as(usize, cap.rows);
+         const cells_start = alignForward(usize, rows_end, @alignOf(Cell));
+         const cells_end = cells_start + (cells_count * @sizeOf(Cell));
+ 

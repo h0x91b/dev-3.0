@@ -3,7 +3,7 @@ import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
 import type { Task } from "../../shared/types";
-import { getPushMessage, moveTask, pushCliAttention } from "../rpc-handlers";
+import { getPushMessage, pushCliAttention } from "../rpc-handlers";
 import { recordTerminalPromptSubmission } from "../agent-terminal-prompt-log";
 import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
 import { agentPromptLedger } from "../agent-prompt-ledger";
@@ -31,6 +31,8 @@ import { heldForOtherPane } from "./held-for-other-pane";
 import { claudeApprovals } from "../claude-approval-state";
 import { noteClaudeHook } from "../claude-lifecycle-shadow";
 import { recordTaskActivity } from "../task-activity";
+import { onItsWay } from "../card-delivery";
+import { moveTerminalCard } from "../terminal-card-move";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
 import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
 import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
@@ -48,7 +50,8 @@ async function handoffSourceOf(task: Task, handle: string): Promise<{ paneId: st
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
-		const { project, task } = await resolveTaskFromParams({ projectId: event.projectId, taskId: event.taskId });
+		const { task: stored } = await resolveTaskFromParams({ projectId: event.projectId, taskId: event.taskId });
+		const task = onItsWay(stored);
 		if (terminalIsSecondary(task) || !claudeSessionWatches.isCurrentIdle(event)) return;
 		if (task.status !== "in-progress" && task.status !== "review-by-ai") return;
 		if (task.hibernated || task.worktreePath !== event.cwd) return;
@@ -58,7 +61,7 @@ async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 		// Stop runs while Claude is still busy and already chose the review lane.
 		// An idle edge left in a working lane instead needs the user's next input.
 		// The user just pressed Escape, so there is nothing new to call them about.
-		await moveTask({ projectId: project.id, taskId: task.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
+		await moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
 	});
 }
 
@@ -75,13 +78,14 @@ function mainAgentBusyBeside(task: Task, stoppingPaneId: string | null): boolean
 
 async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 	await agentPromptLedger.run(failure.taskId, async () => {
-		const { project, task } = await resolveTaskFromParams({ projectId: failure.projectId, taskId: failure.taskId });
+		const { project, task: stored } = await resolveTaskFromParams({ projectId: failure.projectId, taskId: failure.taskId });
+		const task = onItsWay(stored);
 		if (task.status !== "in-progress" && task.status !== "review-by-ai") return;
 		if (terminalIsSecondary(task) || task.hibernated) return;
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
-		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message), codexUsageLimit(failure.message));
+		const updated = await parkFailedTurn(project, stored, describeCodexTurnError(failure.message), codexUsageLimit(failure.message));
 		if (updated.status === "user-questions") rememberResumeStatus(`${task.id}:${failure.sessionId}`, task.status);
 	});
 }
@@ -96,7 +100,8 @@ export const agentHandlers: Record<string, Handler> = {
 			const sessionId = params.sessionId;
 			if (params.sessionEnded === true || params.paneId || params.paneless === true) noteClaudeHook({ taskId: task.id, sessionId, event: params.sessionEnded === true ? "SessionEnd" : "Stop" });
 			await claudeApprovals.run(task.id, async () => {
-				const { task: current } = await resolveTaskFromParams(params);
+				const { task: stored } = await resolveTaskFromParams(params);
+				const current = onItsWay(stored);
 				let target: Task["status"] | null = null;
 				const stopTarget = params.stopTarget;
 				if (params.sessionEnded === true) {
@@ -111,10 +116,12 @@ export const agentHandlers: Record<string, Handler> = {
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
 				if (terminalIsSecondary(current)) target = null;
-				if (target && heldForOtherPane(current, target, [sessionId], params.sessionEnded === true ? "SessionEnd" : "Stop")) target = null;
+				const wanted = target;
+				const held = (card: Task) => wanted !== null && heldForOtherPane(card, wanted, [sessionId], params.sessionEnded === true ? "SessionEnd" : "Stop");
+				if (held(current)) target = null;
 				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
-					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
+					await moveTerminalCard(stored, { newStatus: target, keepCustomColumn, ifStatus: current.status }, held);
 				}
 			}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
 		}
@@ -145,7 +152,8 @@ export const agentHandlers: Record<string, Handler> = {
 	// moves the card, so it would otherwise read "Agent is Working" forever.
 	// `sessionId` is the launch id the wrapper was minted with.
 	"agent.exited": (params) => agentPromptLedger.run(String(params.taskId), async () => {
-		const { project, task } = await resolveTaskFromParams(params);
+		const { project, task: stored } = await resolveTaskFromParams(params);
+		const task = onItsWay(stored);
 		const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
 		if (!sessionId) throw new Error("sessionId is required");
 		const exitCode = typeof params.exitCode === "number" ? params.exitCode : null;
@@ -189,7 +197,6 @@ export const agentHandlers: Record<string, Handler> = {
 		// A launch that started during the capture replaced this agent: its exit says nothing about the new one.
 		if (!stillCurrent) return { moved: false };
 		if (task.status !== "in-progress" || task.hibernated) return { moved: false };
-		await moveTask({ projectId: project.id, taskId: task.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 		const code = exitCode === null ? "" : ` (exit code ${exitCode})`;
 		pushCliAttention({
 			taskId: task.id,
@@ -198,6 +205,7 @@ export const agentHandlers: Record<string, Handler> = {
 				? `The agent exited before it started${code}. Its terminal shows why.`
 				: `The agent exited${code}. Its terminal shows why.`,
 		});
+		await moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 		return { moved: true };
 	}),
 	"agent.list": async () => (await import("../cli-agent-spawn")).listCliAgents(),
@@ -290,7 +298,8 @@ export const agentHandlers: Record<string, Handler> = {
 	}),
 
 	"task.agentHook": (params) => agentPromptLedger.run(String(params.taskId), async () => {
-		const { project, task } = await resolveTaskFromParams(params);
+		const { project, task: stored } = await resolveTaskFromParams(params);
+		const task = onItsWay(stored);
 		const event = params.event as AgentStatusHookEvent;
 		if (!AGENT_STATUS_HOOK_EVENTS.includes(event)) {
 			throw new Error(`Unsupported status hook event: ${String(params.event)}`);
@@ -415,34 +424,32 @@ export const agentHandlers: Record<string, Handler> = {
 			&& target === rememberedResumeStatus;
 		// This session's own wait may be over, but the card stays parked for the other pane's.
 		// Own keys: the ledger's session keys, plus the bare pane id an agy wait is filed under.
-		const heldByOtherPane = target !== null && heldForOtherPane(task, target, [sessionId ?? "unknown", gateSessionId, hookPane], event);
+		const wanted = target;
+		const held = (card: Task) => wanted !== null && heldForOtherPane(card, wanted, [sessionId ?? "unknown", gateSessionId, hookPane], event);
+		const heldByOtherPane = held(task);
 		if (heldByOtherPane) target = null;
 		let updated = task;
 		let moveAccepted = false;
 		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
 		const agyMidTurn = harness === "agy" && event === "UserPromptSubmit" && (!hookPane || paneTurnOpen(task.id, hookPane));
 		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(hookEventStartsTurn(event) && !agyMidTurn, target);
+		// Before the move, which can wait for a busy board.
+		if (approvalHold && (target !== null || task.status === "user-questions")) await raiseTurnAttention(project, task, `Security hold — reply "${approvalHold}" in the terminal`);
 		if (target !== null && (task.status !== target || (task.customColumnId != null && !keepCustomColumn))) {
-			updated = await moveTask({
-				taskId: task.id,
-				projectId: project.id,
+			updated = await moveTerminalCard(stored, {
 				newStatus: target,
 				keepCustomColumn,
 				ifStatus: event === "Stop" && task.status === "in-progress"
 					? "in-progress,user-questions"
 					: task.status,
 				skipQuestionsBadge: Boolean(approvalHold),
-			});
+			}, held);
 			moveAccepted = updated.status === target && (keepCustomColumn || updated.customColumnId == null);
 		}
 		if (resumeKey && resumeStatus && moveAccepted) {
 			rememberResumeStatus(resumeKey, resumeStatus);
 		} else if (resumeKey && clearResumeStatus && (moveAccepted || heldByOtherPane)) {
 			forgetApprovalResumeStatus(resumeKey);
-		}
-
-		if (approvalHold && updated.status === "user-questions") {
-			await raiseTurnAttention(project, updated, `Security hold — reply "${approvalHold}" in the terminal`);
 		}
 
 		if (harness === "codex" && sessionId) {
@@ -566,7 +573,8 @@ export const agentHandlers: Record<string, Handler> = {
 	// parked at its prompt with nothing to show for it. Park the task in front of
 	// the user too — the board would otherwise keep claiming the agent is working.
 	"task.claudeStopFailure": (params) => agentPromptLedger.run(String(params.taskId), async () => {
-		const { project, task } = await resolveTaskFromParams(params);
+		const { project, task: stored } = await resolveTaskFromParams(params);
+		const task = onItsWay(stored);
 		noteClaudeHook({ taskId: task.id, sessionId: params.sessionId, event: "StopFailure" });
 		const rawError = params.error;
 		const error: ClaudeStopFailureError = CLAUDE_STOP_FAILURE_ERRORS.includes(rawError as ClaudeStopFailureError)
@@ -589,7 +597,7 @@ export const agentHandlers: Record<string, Handler> = {
 			limit = claudeUsageLimit(failure.lastAssistantMessage ?? "");
 			if (!limit?.resetsAt && failure.errorDetails) limit = claudeUsageLimit(failure.errorDetails) ?? limit;
 		}
-		const updated = await parkFailedTurn(project, task, reason, limit);
+		const updated = await parkFailedTurn(project, stored, reason, limit);
 		return { task: updated, moved: updated.status === "user-questions", reason };
 	}),
 };

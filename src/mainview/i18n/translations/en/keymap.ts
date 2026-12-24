@@ -59,7 +59,7 @@ const keymap = {
 	"keymap.shortcut.harnessHistoryPrev": "Recall an older message of yours as an editable copy (dev3 Agent chat, caret on the first line)",
 	"keymap.shortcut.harnessHistoryNext": "Step back toward your draft through recalled messages (dev3 Agent chat, caret on the last line)",
 	"keymap.shortcut.harnessStash": "Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (dev3 Agent chat)",
-	"keymap.shortcut.harnessStop": "Stop the agent's running turn (dev3 Agent chat)",
+	"keymap.shortcut.harnessStop": "Stop the agent's running turn; with a steer waiting, interrupt the current step and send it now (dev3 Agent chat)",
 	"keymap.shortcut.harnessQueueMoveDown": "Move a queued message down (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueuePreview": "Preview a queued message's images and pasted text (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueFlushRow": "Steer or send a queued message now (dev3 Agent \"Up next\" tray)",

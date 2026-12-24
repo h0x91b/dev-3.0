@@ -12,6 +12,8 @@ Read before touching `~/.dev3.0/`, `src/bun/data.ts`, `src/bun/git.ts`, `src/bun
 4. **CLI detection.** `src/cli/context.ts` reads `projects.json` and calls the same `projectStorageKey()`. If the two ever disagree, `taskId` auto-detection from `cwd` breaks, and with it every agent hook that relies on it.
 5. **Parallel path.** Write a new file beside the old, read both, prefer the new, keep the old readable for at least N-2 versions, and put the sunset plan in a decision record before writing code. No silent in-place rewrites of the layout.
 
+**Reading and writing `tasks.json`** goes through `src/bun/board-file-cache.ts`, behind `data.ts`. Tasks it hands out are private at the top level and **frozen below it**: build a new array or object, never `push` or assign into a loaded one (`decisions/2026/12/24/parsed-board-kept-in-memory.md`).
+
 This is a promise to other *processes*, not a deprecation policy for code: inside the codebase the no-deprecation rule holds.
 
 ## Update channels: brew dependencies are not guaranteed

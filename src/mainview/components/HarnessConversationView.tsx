@@ -17,7 +17,7 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -70,6 +70,7 @@ import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentSetupCard } from "../harness/SubagentSetupCard";
 import { useSubagentSetup } from "../harness/subagent-roles";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, questionHintId, useQuestionHint } from "../harness/QuestionFrame";
@@ -573,6 +574,8 @@ export interface AgentMessageProps {
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
+	/** It was cut short for the user's own next message, not by a Stop. */
+	overtaken?: boolean;
 	/** The agent dropped this reply from its own context (H10a). */
 	dropped?: boolean;
 	/** The conversation's questions: an open one shows in the decision dock, a settled one as a record where it was asked. */
@@ -626,7 +629,9 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	);
 }
 
-const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
+
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -696,7 +701,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 				{shown}
 				{error && <p role="alert" className={`${HARNESS_MEASURE} text-sm-plus text-danger-strong [overflow-wrap:anywhere]`}>{t("harness.replyFailed", { error })}</p>}
 				{/* With figures, the footer says it was stopped and after how long: one line, not two. */}
-				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+				{stopped && !turnStats && <p className="text-xs text-fg-muted">{t(overtaken ? "harness.interruptedBySteer" : "harness.turnStopped")}</p>}
 				{dropped && <ContextMarker label={t("harness.droppedFromContext")} testId="harness-dropped" />}
 				{mcpProblems && mcpProblems.length > 0 && <McpTurnNote problems={mcpProblems} />}
 				{(turnStats || copyText) && (
@@ -890,7 +895,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
+	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	const subagentSetup = useSubagentSetup(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
@@ -935,7 +940,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		dropImages.current?.(files, place);
 		if (place === "drawer") setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
 	}), [taskId]);
-	const stopTurn = useRef<(() => void) | null>(null);
+	const escapeTurn = useRef<(() => void) | null>(null);
 	const viewRef = useRef<HTMLElement>(null);
 	const openSearch = useRef<OpenChatSearch | null>(null);
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
@@ -1005,7 +1010,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		() => promptHistory([...(earlierPrompts ?? []), ...tailMessages], live && { runId: live.runId, prompt: live.prompt, parts: live.parts, compact: live.compact, steers: live.steers }),
 		[earlierPrompts, tailMessages, live?.runId, live?.prompt, live?.parts, live?.compact, live?.steers],
 	);
-	// Escape stops this chat's turn when focus is in it, or rests on the page after a click in it.
+	// Escape acts on this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
 	const clickedInside = useRef(false);
 	useEffect(() => {
@@ -1019,7 +1024,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			if (!here || !escapeStops.current || !isStopEscape(e, composerInput.current)) return;
 			e.preventDefault();
 			e.stopPropagation();
-			stopTurn.current?.();
+			escapeTurn.current?.();
 		};
 		document.addEventListener("pointerdown", onPointer, true);
 		window.addEventListener("keydown", onKey);
@@ -1223,6 +1228,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
 	}, [waitingApprovalId, waitingApprovalCall, t]);
 
+	const payment = readyConversation?.composer.payment ?? null;
+	const paymentAsked = payment && !payment.declined ? payment.label : null;
+	useEffect(() => {
+		if (paymentAsked) setAnnouncement(t("harness.paymentAnnounce", { account: paymentAsked }));
+	}, [paymentAsked, t]);
+
 	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
 	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
 	// restore effect depends on it, and a stream of deltas must not re-run it (review 2595 D-N1).
@@ -1303,9 +1314,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const activity = liveTurn && !quietLive ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
 	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
 	const phase = turnClock?.stats?.phase;
-	const activityLabel = liveTurn?.compact
-		? t("harness.compacting")
-		: phase?.kind === "retrying"
+	const activityLabel = phase?.kind === "not-responding"
+		? t("harness.activityNotResponding")
+		: liveTurn?.compact
+			? t("harness.compacting")
+			: phase?.kind === "retrying"
 				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts), seconds: String(Math.ceil(phase.delayMs / 1000)) })
 				: phase?.kind === "compacting"
 					? t("harness.activityCompactingContext")
@@ -1329,8 +1342,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const lastMessage = messages[messages.length - 1];
 	// A discussion that stopped is asked again from its own card.
 	const recovery = idle && !newerVersion && !hasNewer && !discussed.quietEnd ? state.conversation.recovery : undefined;
-	const preview = recovery?.preview;
-	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
+	// A send still starting has no run to show live yet.
+	const starting = !live && !hasNewer && running === null ? state.conversation.runningPrompt : undefined;
+	const preview = recovery?.preview ?? (starting && !onlyDiscussions(starting.parts) ? starting : undefined);
+	const empty = messages.length === 0 && !live && !recovery && !preview && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
 	if (handoff?.state === "preparing" && chat?.promoteOnHandoff) migratedChats.add(taskId);
@@ -1344,8 +1359,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	// A run held for an answer or an approval is the user's to answer: Escape never throws it away.
-	escapeStops.current = running !== null && !openQuestions.some((question) => question.waitUntil) && !liveApproval;
+	const decisionOpen = openQuestions.some((question) => question.waitUntil) || !!liveApproval;
+	escapeStops.current = running !== null && !decisionOpen;
 	const decisions: DockedDecision[] = [
+		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...openQuestions.map((question) => ({
@@ -1445,6 +1462,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					waitingIds={waitingIds}
 					error={superseded ? undefined : failureText(t, message)}
 					stopped={message.stopped}
+					overtaken={isSteer(messages[(run?.last ?? index) + 1])}
 					dropped={message.dropped}
 					questions={questions}
 					questionAnswer={answers.get(index)}
@@ -1603,6 +1621,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				newerVersion={newerVersion}
 				questionPending={openQuestions.length > 0 && running === null}
 				approvalPending={pendingApproval !== null && !pendingApproval.expired}
+				decisionOpen={decisionOpen}
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
 				terminalAgents={terminalAgents}
@@ -1619,7 +1638,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onSending={paging.onSending}
 				onBehind={reload}
 				dropRef={dropImages}
-				stopRef={stopTurn}
+				escapeRef={escapeTurn}
 				findRef={openSearch}
 				history={history}
 			/>

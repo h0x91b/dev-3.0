@@ -1,7 +1,8 @@
 import { ACTIVE_STATUSES, isCoordinatorTask, type Task } from "../../shared/types";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
 import { isAutoAccountId } from "../../shared/agent-accounts";
-import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, savedDev3Config } from "../../shared/dev3-agent";
+import { paymentNow, type HarnessSignInKind } from "../../shared/harness-accounts";
+import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
@@ -73,7 +74,7 @@ export function stampForeignBypass({ task, event }: Adopted): Adopted {
  */
 export async function stampDev3LaunchAccount(
 	adopted: Adopted,
-	resolve: (pickedId: string | null | undefined) => Promise<{ id: string; label: string | null } | null>,
+	resolve: (pickedId: string | null | undefined) => Promise<{ id: string; label: string | null; signIns?: readonly HarnessSignInKind[] } | null>,
 ): Promise<Adopted> {
 	const { task, event } = adopted;
 	if (!startsFromTodo(task, event)) return adopted;
@@ -83,7 +84,11 @@ export async function stampDev3LaunchAccount(
 	const picked = typeof starting.accountId === "string" ? starting.accountId : null;
 	const account = await resolve(picked);
 	if (!account) return adopted;
-	return withPatch(adopted, { accountId: account.id, accountLabel: account.label });
+	// An account the record already held was chosen earlier: what paid then is not read off its sign-in now.
+	const earlier = task.accountId === account.id && event.taskPatch?.accountId === undefined;
+	const known = starting.harnessPayment?.accountId === account.id ? starting.harnessPayment : null;
+	const payment = known ?? (earlier || starting.harnessPayment === null ? null : paymentNow(account.id, parseDev3ConfigId(starting.configId)?.model?.provider, account.signIns));
+	return withPatch(adopted, { accountId: account.id, accountLabel: account.label, harnessPayment: payment });
 }
 
 /** A start that skipped the launch dialogs' own check still holds "auto": it is settled here, or the start is refused. */

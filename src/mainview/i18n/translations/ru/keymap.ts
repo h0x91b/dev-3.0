@@ -56,7 +56,7 @@ const keymap = {
 	"keymap.shortcut.harnessHistoryPrev": "Вернуть более раннее своё сообщение как редактируемую копию (чат dev3 Agent, курсор на первой строке)",
 	"keymap.shortcut.harnessHistoryNext": "Пройти по вызванным сообщениям обратно к черновику (чат dev3 Agent, курсор на последней строке)",
 	"keymap.shortcut.harnessStash": "Отложить черновик и очистить поле; в пустом поле — вернуть последний отложенный (чат dev3 Agent)",
-	"keymap.shortcut.harnessStop": "Остановить текущий ход агента (чат dev3 Agent)",
+	"keymap.shortcut.harnessStop": "Остановить текущий ход агента, а если подсказка ещё в пути — прервать текущий шаг и передать её сразу (чат dev3 Agent)",
 	"keymap.shortcut.harnessQueueMoveDown": "Опустить сообщение в очереди (лоток «Дальше» в dev3 Agent)",
 	"keymap.shortcut.harnessQueuePreview": "Просмотреть картинки и вставленный текст сообщения в очереди (лоток «Дальше» в dev3 Agent)",
 	"keymap.shortcut.harnessQueueFlushRow": "Направить или отправить сообщение из очереди сейчас (лоток «Дальше» в dev3 Agent)",

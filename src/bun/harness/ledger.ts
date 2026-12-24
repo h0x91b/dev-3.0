@@ -5,6 +5,7 @@
  */
 import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
@@ -140,6 +141,8 @@ export type LedgerRecord =
 			modelPicked?: true;
 			/** Auto's run: its retry or planned resume needs a subscription too, whatever the task was moved to since. */
 			subscriptionOnly?: true;
+			/** What paid for its model as it started; absent when dev3 could not tell, or an older dev3 ran it. */
+			payment?: PaymentKind;
 	  }
 	| {
 			type: "run-end";
@@ -176,7 +179,7 @@ export type LedgerRecord =
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
-	/** dev3 died in run `runId`, and pi never stored these steers (`lost-steers.ts`): they wait in the queue again. */
+	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
 	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
@@ -190,6 +193,8 @@ export type LedgerRecord =
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it, fixed for its whole life: a later setting never moves it. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
+	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */
+	| { type: "subagent-taken"; at: string; id: string; pid: number; instance: string }
 	/** It is over, once; its answer is a file beside its session. `quiet`: the user stopped everything, so it wakes nobody. */
 	| { type: "subagent-ended"; at: string; id: string; notice: string; details: SubagentDetails; quiet?: true }
 	/** The user pressed Restart on a failed child: its parent is told once, and may start one child with `restartOf` for it. A later one: the notice goes again. */
@@ -505,7 +510,7 @@ export function runMcpProblems(records: LedgerRecord[], shown = newestRuns(recor
 	return problems;
 }
 
-/** The steers of `runId` that went back to the queue after dev3 died in it. */
+/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it. */
 export function returnedSteers(records: readonly LedgerRecord[], runId: string): string[] {
 	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }

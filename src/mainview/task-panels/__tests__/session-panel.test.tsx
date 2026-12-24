@@ -93,6 +93,14 @@ beforeEach(() => {
 });
 
 describe("Session panel", () => {
+	it("counts the question about an API key among what waits, and names it", async () => {
+		const payment = { accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true as const };
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { payment } as HarnessConversation["composer"] }));
+		renderPanel();
+		expect((await screen.findByTestId("session-payment")).textContent).toBe("Use an API key for this chat?");
+		expect(decisionCount("t1")).toBe(1);
+	});
+
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			approval: APPROVAL,

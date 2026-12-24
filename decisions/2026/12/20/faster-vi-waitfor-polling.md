@@ -19,3 +19,7 @@ Under fake timers vitest's `waitFor` advances the clock by `interval` on every c
 ## Alternatives considered
 
 5 ms bought another ~1 s on the sample at twice the polling. Editing 455 call sites spreads a magic number everywhere and drifts the moment someone writes a new one.
+
+## Update, 2026-12-24
+
+Most conditions need only work that is already queued, so even 10 ms was mostly idle time. The wrapper now re-checks on up to 50 turns of the event loop before the first pause, and falls back to the 10 ms polling above. When it had to wait, it also lets pending file calls finish before it returns: several tests check something written just after the condition they wait for, and the pause used to cover that. The first check no longer advances fake time.

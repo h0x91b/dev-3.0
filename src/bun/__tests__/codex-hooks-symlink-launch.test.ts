@@ -11,6 +11,8 @@ vi.mock("../codex-config", () => ({
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
+// Real git: the exclude rule waits for its answer.
+vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
 
 import { setupAgentHooks } from "../agent-hooks";
 

@@ -63,7 +63,7 @@ export async function refreshClaudeHooksForTask(task: Task): Promise<void> {
 		const { written } = writeClaudeHooks(task.worktreePath, {
 			stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		});
-		excludeTaskClaudeSettings(task.worktreePath);
+		await excludeTaskClaudeSettings(task.worktreePath);
 		if (written) {
 			log.info("Claude hooks were missing before a prompt and got reinstalled", {
 				taskId: task.id,

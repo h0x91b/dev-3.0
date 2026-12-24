@@ -5,7 +5,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("one automatic retry budget", () => {
 	it("accounts for the session's local reset and the earlier worker, honoring Retry-After", () => {
-		const retries = new TurnRetries(1);
+		const retries = new TurnRetries(1, () => 0);
 		retries.response({ status: 429, headers: { "Retry-After": "9" } });
 		expect(retries.settings()).toEqual({ enabled: true, maxRetries: 2, baseDelayMs: 9000, maxAgentDelayMs: 9000 });
 		const event = { type: "auto_retry_start", attempt: 1 };
@@ -21,7 +21,22 @@ describe("one automatic retry budget", () => {
 		expect(retryAfterMs("Thu, 01 Jan 1970 00:00:12 GMT", 5000)).toBe(7000);
 		expect(retryAfterMs("Thu, 01 Jan 1970 00:00:01 GMT", 5000)).toBe(0);
 		expect(retryAfterMs("never")).toBe(0);
-		expect(retryDelay(2, 20)).toBe(4000);
+		expect(retryDelay(2, 20, 0)).toBe(4000);
+	});
+
+	it("spreads retries over up to twice the backoff, never under what the provider asked for", () => {
+		expect([0, 0.5, 0.999].map((random) => retryDelay(1, 0, random))).toEqual([2000, 3000, 3998]);
+		expect(retryDelay(0, 9000, 0.5)).toBe(9500);
+		const spread = new Set(Array.from({ length: 20 }, () => retryDelay(2)));
+		expect(spread.size).toBeGreaterThan(1);
+	});
+
+	it("keeps one attempt's delay the same however often pi asks, and draws a new one for the next", () => {
+		const draws = [0.25, 0.75];
+		const retries = new TurnRetries(0, () => draws.shift()!);
+		expect([retries.settings().maxAgentDelayMs, retries.settings().maxAgentDelayMs]).toEqual([1250, 1250]);
+		retries.event({ type: "auto_retry_start" });
+		expect(retries.settings().maxAgentDelayMs).toBe(3500);
 	});
 
 	it.each(["401 network error", "403", "validation timeout", "invalid_api_key", "insufficient_quota", "400 Bad Request"])("never retries %s", (errorMessage) => {
