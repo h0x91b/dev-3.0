@@ -1,0 +1,1 @@
+A macOS or Linux release build that fails now stops the release. Before, a build that failed after creating its archive could still be packed and published, and its macOS disk image then missed Apple's notarization.
