@@ -24,6 +24,7 @@ import {
 	type HostToWorker,
 	SUBAGENT_ACTIVITY,
 	SUBAGENT_CONFIRM_WAIT,
+	USAGE_LIMITS_EVENT,
 	type WorkerToHost,
 } from "../harness/protocol";
 import { cappedModel, forgetContextCaps, readContextCaps } from "../harness/context-cap";
@@ -37,10 +38,11 @@ import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harn
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
-import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
+import { type HarnessCardCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
+import type { HarnessCommandCall, HarnessCommandReply } from "../harness/background-bash";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
@@ -49,7 +51,6 @@ const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
-const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 /** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
 const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 	"image",
@@ -58,8 +59,10 @@ const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 	undefined,
 	(message) => post({ type: "image-gen-cancel", ...message }),
 );
+const offerCalls = new HostCalls<HarnessCardCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
+const commandCalls = new HostCalls<HarnessCommandCall, HarnessCommandReply>("command", (message) => post({ type: "background-command", ...message }), (error) => ({ ok: false, error }));
 /** One live confirm open at a time across a conversation's runs here: its turn's and its subagents'. */
 const confirmQueues = new Map<string, { queue: ConfirmQueue; runs: number }>();
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
@@ -272,11 +275,11 @@ setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVA
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 
-/** What the host gets of a subagent's run: its tool calls, its waits for the user, and now and then that it is alive. */
+/** What the host gets of a subagent's run: its tool calls, its waits for the user, its account's limits, and now and then that it is alive. */
 function subagentEvents(forward: (event: HarnessEvent) => void): (event: HarnessEvent) => void {
 	let saidAt = 0;
 	return (event) => {
-		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT) return forward(event);
+		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT) return forward(event);
 		const now = Date.now();
 		if (now - saidAt < SUBAGENT_ACTIVITY_MS) return;
 		saidAt = now;
@@ -355,6 +358,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "subagent-reply") {
 		subagentCalls.reply(request.callId, request.reply);
+		return;
+	}
+	if (request.op === "background-command-reply") {
+		commandCalls.reply(request.callId, request.reply);
 		return;
 	}
 	if (request.op === "stats") {
@@ -446,9 +453,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				askUser: (call: HarnessAskCall) => askCalls.call(runId, call),
 				replyInDiscussion: (call: HarnessDiscussionCall) => discussionCalls.call(runId, call),
 				launchSubagent: (call: HarnessSubagentCall) => subagentCalls.call(runId, call),
+				runCommand: (call: HarnessCommandCall) => commandCalls.call(runId, call),
 			}),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
-			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
+			...(request.request.messageOffers ? { callOffer: (call: HarnessCardCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
 			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
 			prepareRuntime: async (runtime) => {
@@ -468,6 +476,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	imageGenCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
+	commandCalls.endRun(runId);
 	shared.runs -= 1;
 	if (shared.runs === 0) confirmQueues.delete(taskId);
 	turnsServed += 1;

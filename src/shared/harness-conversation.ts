@@ -2,6 +2,7 @@ import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
+import type { HarnessAnswerTopic } from "./harness-answer-topics";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
@@ -42,7 +43,7 @@ export interface HarnessToolResult {
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
 	userAborted?: true;
-	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
+	/** The stored card of an `offer_task_message` or `show_permission_requests` call: it asks the host for everything it shows. */
 	offerId?: string;
 	/** An `image_gen` call's image, or why there is none. */
 	imageGen?: HarnessImageGenResult;
@@ -58,6 +59,9 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
+
+/** dev3's own tool that shows or stops a command `bash` started with `background: true`. */
+export const BACKGROUND_COMMAND_TOOL = "background_command";
 
 /** The tools a user may abort one call of while the turn goes on. A subagent is not a call: `stopHarnessSubagent` stops it. */
 export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", IMAGE_GEN_TOOL]);
@@ -95,6 +99,43 @@ export interface HarnessSubagents {
 	results: HarnessSubagentPart[];
 	/** Finished ones the user pressed Restart on, by id: once is enough. */
 	restarted: string[];
+}
+
+/** A `bash` command that runs beside the conversation, as the area above the composer lists it. */
+export interface HarnessActiveCommand {
+	commandId: string;
+	/** The short name the agent calls it by (`cmd-1a2b3c4d`). */
+	handle: string;
+	toolCallId: string;
+	/** Clipped and made visible. */
+	command: string;
+	state: "running" | "stopping";
+	/** How long it had run when this was sent: a view counts on from there, on its own clock. */
+	elapsedMs: number;
+	/** Another dev3 process runs it: only that one can stop it. */
+	elsewhere?: true;
+}
+
+/** The conversation's background commands: those running in launch order, and ended ones the agent has not read yet. */
+export interface HarnessCommands {
+	active: HarnessActiveCommand[];
+	results: HarnessCommandPart[];
+}
+
+/** An ended background command, delivered to the agent as a message dev3 wrote. */
+export interface HarnessCommandPart {
+	kind: "command";
+	commandId: string;
+	handle: string;
+	toolCallId: string;
+	command: string;
+	/** `interrupted`: dev3 closed or restarted while it ran. */
+	cause: "exited" | "stopped" | "timed-out" | "interrupted";
+	/** Only for one that exited. */
+	exitCode?: number;
+	durationMs?: number;
+	/** The end of its output, clipped and made visible. */
+	output: string;
 }
 
 /** The user's Restart of a failed subagent, delivered to the agent as a message dev3 wrote. */
@@ -211,7 +252,7 @@ export interface HarnessTextPart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessCommandPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -885,6 +926,8 @@ export interface HarnessConversation {
 	runStats: Record<string, HarnessTurnStats>;
 	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */
 	runMcp?: Record<string, HarnessMcpProblem[]>;
+	/** The profile topics the ended runs' answers named (ledger `run-end.topics`), by run id; absent from an older host. */
+	runTopics?: Record<string, HarnessAnswerTopic[]>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
@@ -898,6 +941,8 @@ export interface HarnessConversation {
 	discussions?: HarnessDiscussion[];
 	/** Absent from an older host. */
 	subagents?: HarnessSubagents;
+	/** Absent from an older host. */
+	commands?: HarnessCommands;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -952,6 +997,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
+		/** The message that finished as the run's `ended`-th is stored as `entryId`: it can be named before the turn ends. */
+		| { kind: "assistant-stored"; entryId: string; ended: number }
 		/** `args` are clipped like a stored tool block's. */
 		| { kind: "tool-started"; toolCallId: string; name: string; args: Record<string, unknown> }
 		/** The end of the tool's output so far; each one replaces the last. */
@@ -988,6 +1035,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/** The subagents changed: this replaces what the view has. `runId` is the running turn's, or empty. */
 		| { kind: "subagents"; subagents: HarnessSubagents }
+		/** The background commands changed: this replaces what the view has. `runId` is the running turn's, or empty. */
+		| { kind: "commands"; commands: HarnessCommands }
 		/**
 		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
 		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
@@ -1009,7 +1058,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "command") ? null : message.id;
 	}
 	return null;
 }

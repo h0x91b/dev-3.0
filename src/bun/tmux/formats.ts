@@ -333,7 +333,7 @@ export const WINDOW_PANE_FORMAT = tmuxFormat()
 /**
  * Window list for the in-app window navigator (desktop rail/tabs and the
  * narrow switcher). Pane fields describe each window's ACTIVE pane; `pane_title`
- * defaults to the hostname, so `host_short` rides along to detect an unset title.
+ * defaults to the hostname, so both of its forms ride along to detect an unset title.
  */
 export const WINDOW_SWITCHER_FORMAT = tmuxFormat()
 	.string("windowId", "window_id")
@@ -343,6 +343,7 @@ export const WINDOW_SWITCHER_FORMAT = tmuxFormat()
 	.number("activity", "window_activity")
 	.flag("bell", "window_bell_flag")
 	.string("hostShort", "host_short")
+	.string("host", "host")
 	.string("name", "window_name")
 	.string("customName", "@dev3_window_name")
 	// The zoom-independent layout; neither the classic string nor the JSON of tmux 3.8 holds a tab.

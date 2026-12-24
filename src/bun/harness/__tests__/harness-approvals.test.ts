@@ -29,6 +29,8 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		for (const name of ["read", "grep", "find", "ls"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(false);
 		expect(isGatedTool("ask_user", "<inline:dev3-ask-user>")).toBe(false);
 		expect(isGatedTool("tool_search", "<inline:tool-search>")).toBe(false);
+		expect(isGatedTool("background_command", "<inline:dev3-background>")).toBe(false);
+		expect(isGatedTool("background_command", "<inline:someone-else>")).toBe(true);
 		for (const name of ["bash", "edit", "write", "codemode", "mcp_tool"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(true);
 		// An extension that replaces `ls`, or a question tool from anyone else, is gated whatever its name.
 		expect(isGatedTool("ls", "/home/u/.pi/extensions/ls.ts")).toBe(true);
@@ -58,6 +60,7 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		expect(callSummary("bash", { command: "npm   test\n  --watch" })).toBe("bash: npm test --watch");
 		expect(callSummary("edit", { path: "src/a.ts" })).toBe("edit: src/a.ts");
 		expect(callSummary("mcp", { query: 1 })).toBe("mcp");
+		expect(callSummary("bash", { command: "npm run dev", background: true })).toBe("bash in the background: npm run dev");
 		expect(callSummary("bash", { command: "x".repeat(300) })).toHaveLength("bash: ".length + 200);
 		const call = (summary: string, gated: boolean): HarnessParkedCall => ({ toolCallId: summary, name: "t", argsHash: "h", gated, summary });
 		expect(approvalSummary([call("read: a", false), call("bash: rm", true)])).toBe("bash: rm (+1 more)");

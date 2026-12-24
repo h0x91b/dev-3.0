@@ -2,6 +2,8 @@
 
 > Partly superseded on 2026-12-24 by `decisions/2026/12/24/coordinators-start-on-their-setting.md`, for coordinators only: they start on dev3 Agent wherever it is on, the Canary default included. The default agent of ordinary tasks is unchanged.
 
+> Partly superseded on 2026-12-23 by `decisions/2026/12/23/headless-cli-reads-its-baked-channel.md`: headless mode now reports `BUILD_CHANNEL`, not `prod`.
+
 ## Context
 The user wants dev3's own harness (`experimentalOwnHarness`) on by default in Canary builds only. `~/.dev3.0/settings.json` is shared by every installed build, so a Canary default written there would turn the beta on in stable.
 

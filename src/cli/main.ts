@@ -60,6 +60,7 @@ import { handleClaudePreTool } from "./commands/claude-pre-tool";
 import { handleClaudePostTool } from "./commands/claude-post-tool";
 import { handleClaudeInbox } from "./commands/claude-inbox";
 import { handleClaudePermission } from "./commands/claude-permission";
+import { handleClaudePermissionWait } from "./commands/claude-permission-wait";
 import { handleClaudePostToolFailed } from "./commands/claude-post-tool-failed";
 import { handleClaudeTurnEnded } from "./commands/claude-turn-ended";
 import { handleClaudeClaim } from "./commands/claude-claim";
@@ -430,6 +431,10 @@ async function main(): Promise<void> {
 	if (command === "hook" && subcommand === "claude-permission") {
 		// A prompt is on screen: Has Questions, and nothing typed into that pane.
 		return await handleClaudePermission(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
+	}
+	if (command === "hook" && subcommand === "claude-permission-wait") {
+		// Waits for the user's click in a dev3 chat; silent unless they clicked.
+		return await handleClaudePermissionWait(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
 	}
 	if (command === "hook" && subcommand === "claude-inbox") {
 		// dev3's mod inside a Claude session fetching what the user sent it.

@@ -5,6 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toolInputDigest } from "../commands/claude-tool-fields";
 import type { CliContext } from "../context";
 
 vi.mock("../socket-client", () => ({
@@ -65,6 +66,8 @@ describe("handleClaudePostTool", () => {
 			event: "PostToolUse", sessionId: "session-1",
 			paneId: "%3",
 			toolName: "Bash",
+			// What a waiting permission request is matched by.
+			inputDigest: toolInputDigest(PAYLOAD.tool_input),
 		});
 		// No custom timeout: the default the plain `task move` hook waited on.
 		expect(mockSend.mock.calls[0]).toHaveLength(3);
@@ -93,14 +96,14 @@ describe("handleClaudePostTool", () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, agent_id: "agent-7", agent_type: "Explore" }), SOCKET, CONTEXT, PANE_ENV);
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudePostToolUse", {
-			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1", agentId: "agent-7", toolName: "Bash",
+			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1", agentId: "agent-7", toolName: "Bash", inputDigest: toolInputDigest(PAYLOAD.tool_input),
 		});
 
 		// It names the call it reports on, a subagent's too, so dev3 can close its prompt.
 		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, tool_use_id: "toolu_9", agent_id: "agent-a" }), SOCKET, CONTEXT, PANE_ENV);
 		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.claudePostToolUse", {
 			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1",
-			toolName: "Bash", toolUseId: "toolu_9", agentId: "agent-a",
+			toolName: "Bash", toolUseId: "toolu_9", agentId: "agent-a", inputDigest: toolInputDigest(PAYLOAD.tool_input),
 		});
 	});
 

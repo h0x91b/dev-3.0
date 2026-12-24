@@ -4,7 +4,7 @@ import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { CliResumeOutcome, ResumeDialogPane, ResumeUnavailableReason, ResumePaneReport } from "../shared/agent-resume";
 import { askSessionApproval, type LaunchRequester, launchRequesterKey, perTaskJoiner, sameRunAfterApproval } from "./cli-session-approval";
-import { assertResumeAccountUsable, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalAlive } from "./rpc-handlers/tmux-pty";
+import { assertResumeAccountUsable, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalInUse } from "./rpc-handlers/tmux-pty";
 import { mainAgentNeverStarted } from "../shared/agent-launch-failure";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { assertTaskWorkspacePresent } from "./task-workspace-guard";
@@ -36,7 +36,7 @@ async function preflight(project: Project, task: Task, accountId: string | null 
 	}
 	if (!task.worktreePath) return { refused: unavailable(task, "no-worktree", "The task has no worktree, so there is nothing to resume.") };
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
-	if (await taskTerminalAlive(task)) {
+	if (await taskTerminalInUse(task)) {
 		return { refused: { outcome: "already-running", taskId: task.id, seq: task.seq, backend: taskTerminalBackendIdentity(task) } };
 	}
 	const saved = await sessionStateOrLostCodexPane(project, task);

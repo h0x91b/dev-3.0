@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { visibleApprovalText } from "../../shared/visible-text";
+import { BACKGROUND_COMMAND_TOOL } from "../../shared/harness-conversation";
 import type { HarnessApprovalDecision, HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessLiveCall } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -16,6 +17,7 @@ export const TOOL_SEARCH_TOOL = "tool_search";
 export const TOOL_LOAD_TOOL = "tool_load";
 export const TOOL_UNLOAD_TOOL = "tool_unload";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
+export const BACKGROUND_EXTENSION = "dev3-background";
 export const CONTEXT_EXTENSION = "dev3-context";
 export const TASK_WATCH_EXTENSION = "dev3-task-watch";
 export const SKILLS_EXTENSION = "dev3-skills";
@@ -41,6 +43,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	[TOOL_UNLOAD_TOOL, `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
+	// It reads or stops only what this chat's own approved `bash` calls started.
+	[BACKGROUND_COMMAND_TOOL, `<inline:${BACKGROUND_EXTENSION}>`],
 	// They change only what the model is sent, never a file: the session file and the user's history keep everything.
 	["context_list", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
@@ -54,6 +58,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 	// Shows the user a card; only their click on it sends anything.
 	["offer_task_message", `<inline:${OFFER_EXTENSION}>`],
+	// Shows the user other agents' permission requests; only their click answers one.
+	["show_permission_requests", `<inline:${OFFER_EXTENSION}>`],
 	// Words for the user in a thread they opened, and nothing else.
 	["reply_in_discussion", `<inline:${DISCUSSION_EXTENSION}>`],
 ]);
@@ -144,7 +150,8 @@ export function callSummary(name: string, args: unknown): string {
 	const record = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
 	const detail = [record.command, record.path, record.file_path].find((value): value is string => typeof value === "string" && value.trim() !== "");
 	const line = visibleSummary(detail ?? "");
-	return line ? `${name}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
+	const how = name === "bash" && record.background === true ? "bash in the background" : name;
+	return line ? `${how}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
 }
 
 /**

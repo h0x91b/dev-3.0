@@ -13,6 +13,7 @@ import { _resetComposerImages } from "../../harness/composer-images";
 import { _resetComposerPastes } from "../../harness/composer-pastes";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	listHarnessModels: vi.fn(),
 	listHarnessSkills: vi.fn(),

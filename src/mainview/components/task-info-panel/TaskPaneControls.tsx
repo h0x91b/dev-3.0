@@ -252,7 +252,7 @@ export default function TaskPaneControls({ taskId, compact = false }: TaskPaneCo
 	// Capability checks (fall back to permissive defaults while state loads).
 	const supportsSplit = paneState === null || taskPaneSupports(paneState, "split");
 	const showNewWindow = paneState !== null && taskPaneSupports(paneState, "newWindow");
-	// Only while there is a window to spare: the last one would end the terminal.
+	// Only when the host would close it: a spare window, or a secondary terminal's last one.
 	const showCloseWindow = paneState !== null && taskPaneSupports(paneState, "closeWindow");
 	const isNative = paneState?.backend === "native";
 

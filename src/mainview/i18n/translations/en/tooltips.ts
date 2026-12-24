@@ -68,7 +68,7 @@ export const tooltips = {
 	"ttip.infoPanel.spawnAgent":
 		"All agents share this worktree. Terminal agents open in a pane. With the dev3 Agent beta on, choose dev3 Agent for a separate chat tab.",
 	"ttip.infoPanel.spawnAgentDev3":
-		"All agents share this worktree. Terminal agents open in a Terminal tab beside dev3 Agent, which stays primary.",
+		"All agents share this worktree. Terminal agents open in a terminal tab beside dev3 Agent, which stays primary.",
 	"ttip.infoPanel.bugHunters":
 		"Launches several read-only agents that comb this worktree for bugs in parallel and report what they find. They cannot modify files.",
 	"ttip.infoPanel.worktreeConfig": "Per-task overrides for how this worktree is set up.",

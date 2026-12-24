@@ -11,6 +11,7 @@ import { _resetComposerPastes } from "../composer-pastes";
 import { AttachmentPreviewHost, closeAttachmentPreview } from "../AttachmentPreview";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	steerHarnessMessage: vi.fn(),

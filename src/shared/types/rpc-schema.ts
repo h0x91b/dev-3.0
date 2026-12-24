@@ -1,6 +1,7 @@
 import type { HarnessImageGenView } from "../image-gen";
-import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
+import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
+import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
@@ -43,7 +44,7 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
-import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
+import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
@@ -82,6 +83,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -339,6 +341,11 @@ export type AppRPCSchema = {
 				response: UserProfile;
 			};
 			/** The person's own change on the profile page. Never reachable from the CLI. */
+			/** The user's change under an answer of this chat, or its Undo: the profile first, then the chat's agent hears of it. */
+			setAnswerLevel: {
+				params: { projectId: string; taskId: string; edit: AnswerLevelEdit; written?: KnowledgeLevel };
+				response: UserProfile;
+			};
 			editUserProfile: {
 				params: { edit: UserProfileEdit };
 				response: UserProfile;
@@ -960,6 +967,26 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: MessageOfferView;
 			};
+			/** Other tasks' permission requests as a card shows them; `taskId` names the conversation that made the card. */
+			getPermissionCard: {
+				params: { taskId: string; projectId: string; cardId: string };
+				response: PermissionCardView;
+			};
+			/** The user's click: answers the waiting hook of this request, or nothing. Never offered on the CLI socket. */
+			answerPermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string; decision: PermissionDecision };
+				response: PermissionCardView;
+			};
+			/** The user opens the terminal instead: a menu hidden there meanwhile comes back. */
+			releasePermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string };
+				response: PermissionCardView;
+			};
+			/** Shows the task's next request in the place of a settled one. */
+			showNextPermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string };
+				response: PermissionCardView;
+			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
 				/** `limit`: at most that many of the newest messages, or from message `from` on when it is still near them. */
@@ -1101,12 +1128,17 @@ export type AppRPCSchema = {
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {
 				params: { projectId?: string; taskId?: string };
-				response: SubagentRoleSettings;
+				response: SubagentRoleView;
 			};
 			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
 			setHarnessSubagentRole: {
 				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
-				response: { settings: SubagentRoleSettings } | { problem: RouteProblem };
+				response: { settings: SubagentRoleView } | { problem: RouteProblem };
+			};
+			/** The account every subagent on one provider's models runs on (`providerFamily`), in every chat. */
+			setHarnessSubagentAccount: {
+				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
+				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
 			/** The choices the chat's subagents wait for. */
 			getHarnessSubagentSetup: {
@@ -1235,6 +1267,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; discussionId: string; resolved: boolean };
 				response: { ok: true };
 			};
+			/** Resolves a discussion and removes it for good: it leaves every view now, and the agent's context at the next compaction. */
+			removeHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string };
+				response: { ok: true };
+			};
 			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
 			retryHarnessDiscussion: {
 				params: { taskId: string; projectId: string; discussionId: string; messageId: string };
@@ -1340,6 +1377,16 @@ export type AppRPCSchema = {
 			stopHarnessSubagent: {
 				params: { taskId: string; projectId: string; subagentId?: string };
 				response: { stopped: number };
+			};
+			/** Stops one background command of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessCommand: {
+				params: { taskId: string; projectId: string; commandId?: string };
+				response: { stopped: number };
+			};
+			/** The end of a running background command's output so far; null once it has ended. */
+			getHarnessCommandOutput: {
+				params: { taskId: string; projectId: string; commandId: string };
+				response: { output: string | null };
 			};
 			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
 			restartHarnessSubagent: {
@@ -1781,6 +1828,20 @@ export type AppRPCSchema = {
 			restartTmuxServer: {
 				params: void;
 				response: { ok: true; restoring: number };
+			};
+			/** Many agents ended at once and nobody dealt with it yet; also pushed as `agentLossNotice`. */
+			getAgentLossNotice: {
+				params: void;
+				response: AgentLossNotice | null;
+			};
+			/** Resume every agent of the notice in the background, a few at a time; 0 when it is gone or already resuming. */
+			resumeLostAgents: {
+				params: { id: string };
+				response: { resuming: number };
+			};
+			dismissAgentLossNotice: {
+				params: { id: string };
+				response: void;
 			};
 			checkGhAvailable: {
 				params: void;
@@ -2881,6 +2942,11 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: Automation[];
 			};
+			/** What a run with this agent choice would start on now, and what would keep it from starting. */
+			checkAutomationLaunch: {
+				params: { choice: import("./automations").AutomationAgentChoice };
+				response: import("./automations").AutomationLaunchCheck;
+			};
 			createAutomation: {
 				params: { projectId: string } & AutomationDraft;
 				response: Automation;
@@ -2902,6 +2968,7 @@ export type AppRPCSchema = {
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
+			permissionCardChanged: { taskId: string; projectId: string; cardId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
 			/** A dev3 account's own limits were read, or it was turned away over them. */
@@ -3081,6 +3148,8 @@ export type AppRPCSchema = {
 			staleAgentPath: { agentId: string; agentName: string; path: string; command: string };
 			/** agents.json was unreadable; see AgentsStoreNotice. Also served by getAgentsStoreNotice. */
 			agentsStoreNotice: AgentsStoreNotice;
+			/** The notice about many agents ending at once appeared, changed or was dealt with (null). */
+			agentLossNotice: { notice: AgentLossNotice | null };
 			cliToast: {
 				taskId: string | null;
 				projectId: string | null;
@@ -3241,6 +3310,8 @@ export type AppRPCSchema = {
 			 * startup). Surfaced as a toast — missed runs are never silently skipped.
 			 */
 			automationRunsMissed: { projectId: string; automationId: string; automationName: string; missedCount: number; caughtUp: boolean };
+			/** A scheduled run did not start, on purpose. Sent once per cause; an earlier run that waits alerts on its own card instead. */
+			automationRunBlocked: { projectId: string; automationId: string; automationName: string; block: import("./automations").AutomationBlock };
 		};
 	}>;
 	webview: RPCSchema<{

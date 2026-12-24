@@ -103,7 +103,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
-	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who does the ${change.roles.join(" and ")} subagents` };
+	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who runs the ${change.roles.join(" and ")} subagents` };
 	if (change.kind === "payment") return { status: "user-questions", attention: "Nothing was sent: an API key would now pay for this chat. Choose whether to use it" };
 	if (change.kind === "started") {
 		if (change.open?.length || change.waits) return { status: "user-questions" };

@@ -22,6 +22,8 @@ import { HarnessUnavailableError } from "./runner";
 import { returnLostSteers } from "./lost-steers";
 import { promptStored, requeuePrompt, requeueUnsentInput } from "./unsent-prompt";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
+import { knownAnswerTopics, type ProfileTopic } from "../../shared/user-profile";
+import { levelNote } from "./level-notes";
 import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
@@ -33,6 +35,7 @@ import { adoptLegacyQuestion } from "./questions";
 import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -112,6 +115,10 @@ export interface HarnessTaskTurn {
 	/** What the user changed in this chat's context, as this turn goes out with it. */
 	contextChoices?: HarnessTurnRequest["contextChoices"];
 	appendSystemPrompt?: HarnessSystemPart[];
+	/** The user's profile topics as the turn starts: what its answer may name, and the names of the levels it is told of. */
+	profileTopics?: readonly ProfileTopic[];
+	/** The user wrote this turn's message: what they changed under an answer goes beside it. */
+	userWrote?: boolean;
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	progress?: HarnessTurnRequest["progress"];
@@ -125,13 +132,15 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; spend?: HarnessSpend[] };
+	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
 	/** Starts what the turn's `subagent` call asks for, beside it, from the turn's own request. */
 	onSubagent?: (request: HarnessTurnRequest, call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
+	/** Starts, shows or stops a background command of the chat. */
+	onCommand?: (runId: string, call: HarnessCommandCall) => Promise<HarnessCommandReply>;
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
@@ -280,6 +289,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			appendLedger(dir, { type: "restart-resumed", runId, at: new Date().toISOString() });
 			syncFile(join(dir, LEDGER_FILE));
 		};
+		// A click on Run or Don't run is no message, and a run that goes on has its message behind it already.
+		const opens = turn.userWrote && !planned && !turn.compact && !retry?.entryId && !retry?.continuation && decision?.decision !== "run" && decision?.decision !== "deny";
+		const levels = opens ? levelNote(records, turn.profileTopics, { fresh: true, ...(turn.edit || retry ? { resent: previous?.start.runId } : {}) }) : undefined;
 		if (planned) consume();
 		else appendLedger(dir, {
 			type: "run-start",
@@ -294,9 +306,11 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 			...(question.told?.length ? { told: question.told } : {}),
+			...(levels ? { levels: levels.told } : {}),
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
+			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
@@ -349,6 +363,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.progress ? { progress: turn.progress } : {}),
 			...(turn.progressReminders === false ? { progressReminders: false as const } : {}),
 			...(question.note ? { questionNote: question.note } : {}),
+			...(levels ? { levelNote: levels.text } : {}),
 			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
 			...(imageGen ? { imageGen: true as const } : {}),
@@ -398,6 +413,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
 			turn.onSubagent ? (call) => turn.onSubagent!(request, call) : undefined,
 			imageGen ? (call, signal) => imageGen.call({ runId, worktreePath: turn.task.worktreePath, dir, attachments: request.images ?? [] }, call, signal) : undefined,
+			turn.onCommand ? (call) => turn.onCommand!(runId, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;
@@ -434,6 +450,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
 		const mcpProblems = [...(turn.mcp?.problems ?? []), ...(result.mcp ?? [])];
+		const topics = result.outcome === "settled" && !stoppedBy ? knownAnswerTopics(result.topics ?? [], turn.profileTopics ?? []) : [];
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		// Queued messages wait again, and a stopped one returns to the composer. A direct one that failed stays in the
 		// saved input, for its Retry. An edit has no saved input: its text goes to the queue.
@@ -460,6 +477,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),
+				...(topics.length ? { topics } : {}),
 				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),
 				// Only a turn that reached pi tried its servers; a refused one says nothing about them.
 				...(mcpProblems.length && result.promptSent !== false ? { mcp: mcpProblems } : {}),

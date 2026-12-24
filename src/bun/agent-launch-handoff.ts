@@ -229,7 +229,7 @@ type LaunchVerdict =
  * A launch with start receipts is typed into only after its SessionStart, into the pane that sent it;
  * one without them (Codex, Gemini, a Claude resume) only after it has stayed alive for a settle window.
  */
-function judgeLaunch({ id, record }: { id: string; record: AgentSessionRecord }, boundLaunchId: string | null, nowMs: number): LaunchVerdict {
+export function judgeLaunch({ id, record }: { id: string; record: AgentSessionRecord }, boundLaunchId: string | null, nowMs: number): LaunchVerdict {
 	if (boundLaunchId !== null && id !== boundLaunchId) return { kind: "abandon", reason: { kind: "restarted" } };
 	// Exit wins over start: whatever the agent reported, its pane is a bare shell now.
 	if (record.exitedAt !== null) return { kind: "abandon", reason: { kind: "exited", exitCode: record.exitCode } };

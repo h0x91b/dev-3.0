@@ -6,15 +6,14 @@ import { useAgents } from "../hooks/useAgents";
 
 /** A chat id, null for the terminal; a task with no entry follows its primary. */
 const selection = new Map<string, string | null>();
-/** The terminal tab once a chat took over, recorded against that primary so another one starts fresh. */
-type TerminalView = { state: "hidden" | "ended" | "reopened"; primary: string };
+/** The terminal tabs once a chat took over, recorded against that primary so another one starts fresh. */
+type TerminalView = { state: "ended" | "reopened"; primary: string };
 const terminalViews = new Map<string, TerminalView>();
 /** A dev3 task's terminal the view saw end, by the agent panes it held: a later agent opens a new one. */
 const endedDev3Terminals = new Map<string, string>();
 const pendingInstructions = new Map<string, string>();
 const listeners = new Set<() => void>();
 const key = (taskId: string) => `dev3-chat-tab:${taskId}`;
-const hiddenKey = (taskId: string) => `dev3-terminal-hidden:${taskId}`;
 
 function selected(taskId: string): string | null | undefined {
 	if (selection.has(taskId)) return selection.get(taskId);
@@ -26,8 +25,7 @@ function selected(taskId: string): string | null | undefined {
 
 function terminalView(taskId: string, primary: string): TerminalView["state"] | undefined {
 	const view = terminalViews.get(taskId);
-	if (view) return view.primary === primary ? view.state : undefined;
-	try { return sessionStorage.getItem(hiddenKey(taskId)) === primary ? "hidden" : undefined; } catch { return undefined; }
+	return view?.primary === primary ? view.state : undefined;
 }
 
 function notify() {
@@ -47,21 +45,19 @@ export function focusHarnessChat(taskId: string, chatId: string | null, instruct
 	notify();
 }
 
+function forgetChoice(taskId: string) {
+	selection.delete(taskId);
+	try { sessionStorage.removeItem(key(taskId)); } catch { /* Keep the choice in this window. */ }
+}
+
 function setTerminalView(taskId: string, view: TerminalView) {
 	terminalViews.set(taskId, view);
-	try {
-		if (view.state === "hidden") sessionStorage.setItem(hiddenKey(taskId), view.primary);
-		else sessionStorage.removeItem(hiddenKey(taskId));
-	} catch { /* Keep it in this window. */ }
 	notify();
 }
 
-/** Only a view choice: the terminal's processes keep running. */
-export function hideTaskTerminal(taskId: string, primary: string): void {
-	setTerminalView(taskId, { state: "hidden", primary });
-}
-
+/** Forgets an explicit terminal choice: a reload or a session that comes back must not jump to the terminal. */
 export function markTaskTerminalEnded(taskId: string, primary: string): void {
+	if (selected(taskId) === null) forgetChoice(taskId);
 	setTerminalView(taskId, { state: "ended", primary });
 }
 
@@ -69,6 +65,12 @@ export function markTaskTerminalEnded(taskId: string, primary: string): void {
 export function reopenTaskTerminal(taskId: string, primary: string): void {
 	setTerminalView(taskId, { state: "reopened", primary });
 	focusHarnessChat(taskId, null);
+}
+
+/** An ended terminal's session is back on its own: offer it again. The chat on screen stays. */
+export function clearTaskTerminalEnded(taskId: string): void {
+	terminalViews.delete(taskId);
+	notify();
 }
 
 /** Keep an optional follow-up only until the chat receives it or the handoff fails. */
@@ -93,7 +95,7 @@ export interface WorkspaceChats {
 	/** The chat that took over from the terminal, while the harness is on. */
 	primary: NonNullable<Task["harnessChats"]>[number] | undefined;
 	/** "shown" once a chat is primary may still be the user's explicit reopen: see `reopened`. */
-	terminal: "shown" | "hidden" | "ended";
+	terminal: "shown" | "ended";
 	reopened: boolean;
 }
 
@@ -104,7 +106,7 @@ export function useWorkspaceChats(task: Task | undefined): WorkspaceChats {
 	const choice = useSyncExternalStore(subscribe, () => task && selected(task.id));
 	const primary = chats?.find((chat) => chat.id === task?.primaryChatId);
 	const view = useSyncExternalStore(subscribe, () => task && primary ? terminalView(task.id, primary.id) : undefined);
-	const terminal = view === "hidden" || view === "ended" ? view : "shown";
+	const terminal = view === "ended" ? view : "shown";
 	const chosen = choice ? chats?.find((chat) => chat.id === choice) : undefined;
 	const chat = chosen ?? (choice === null && terminal === "shown" ? undefined : primary);
 	return { chats, chat, primary, terminal, reopened: view === "reopened" };
@@ -118,8 +120,7 @@ function dev3TerminalPanes(task: Task): string {
 /** The view saw a dev3 task's terminal end: back to its conversation until another agent joins. */
 export function markDev3TerminalEnded(task: Task): void {
 	endedDev3Terminals.set(task.id, dev3TerminalPanes(task));
-	selection.delete(task.id);
-	try { sessionStorage.removeItem(key(task.id)); } catch { /* Keep the choice in this window. */ }
+	forgetChoice(task.id);
 	notify();
 }
 

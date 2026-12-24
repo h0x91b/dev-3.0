@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { type HarnessDiscussion, type HarnessDiscussionMessage, discussionNeedsRetry, discussionWaits, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
+import { confirm } from "../confirm";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
@@ -176,15 +177,18 @@ interface DiscussionCardProps {
 	onFold: () => void;
 	onSend: (text: string) => Promise<void>;
 	onResolve: (resolved: boolean) => Promise<void>;
+	onRemove: () => Promise<void>;
 	onRetry: (messageId: string) => Promise<void>;
 }
 
-/** One thread: every message in it, where the newest one is, a follow-up, and Resolve. */
-export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, draft, onDraft, onActive, onFold, onSend, onResolve, onRetry }: DiscussionCardProps) {
+/** One thread: every message in it, where the newest one is, a follow-up, Resolve, and the removal that cannot be undone. */
+export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, draft, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry }: DiscussionCardProps) {
 	const t = useT();
 	const [writing, setWriting] = useState(draft !== "");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [refused, setRefused] = useState(false);
+	const working = !!discussion.busy;
 	const field = useRef<HTMLTextAreaElement>(null);
 	const replyButton = useRef<HTMLButtonElement>(null);
 	const list = useRef<HTMLOListElement>(null);
@@ -210,6 +214,18 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 			setBusy(false);
 		}
 	};
+	const remove = async (anchor: HTMLElement) => {
+		if (working) return setRefused(true);
+		const sure = await confirm({
+			anchor,
+			title: t("harness.discussionRemoveTitle"),
+			message: t("harness.discussionRemoveMessage"),
+			confirmLabel: t("harness.discussionRemoveConfirm"),
+			danger: true,
+			focusCancel: true,
+		});
+		if (sure) await run(onRemove);
+	};
 	const stopWriting = () => {
 		onDraft("");
 		setWriting(false);
@@ -225,6 +241,7 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 			</ol>
 			{lost && <p className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-lost">{t("harness.discussionLost")}</p>}
 			{error && <p role="alert" className="px-3 pb-2 text-xs text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
+			{refused && working && <p role="status" className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-remove-wait">{t("harness.discussionRemoveBusy")}</p>}
 			{writing && writable && (
 				<DiscussionForm
 					fieldRef={field}
@@ -249,7 +266,11 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 					</button>
 				)}
 				{resolved && <span className="px-1 text-xs text-success-strong">{t("harness.discussionResolved")}</span>}
-				<button type="button" disabled={busy} onClick={() => void run(() => onResolve(!resolved))} className={`${TEXT_BUTTON} ms-auto text-fg ring-1 ring-inset ring-edge hover:bg-fg/5 disabled:text-fg-muted`} data-testid="harness-discussion-resolve">
+				<button type="button" disabled={busy} aria-disabled={working || undefined} title={working ? t("harness.discussionRemoveBusy") : undefined} onClick={(event) => void remove(event.currentTarget)} className={`${TEXT_BUTTON} ms-auto text-danger-strong hover:bg-danger/10 disabled:text-fg-muted aria-disabled:cursor-default aria-disabled:text-fg-muted aria-disabled:hover:bg-transparent`} data-testid="harness-discussion-remove">
+					<HarnessIcon name="trash-2" className="size-4" />
+					{t(resolved ? "harness.discussionRemove" : "harness.discussionResolveRemove")}
+				</button>
+				<button type="button" disabled={busy} onClick={() => void run(() => onResolve(!resolved))} className={`${TEXT_BUTTON} text-fg ring-1 ring-inset ring-edge hover:bg-fg/5 disabled:text-fg-muted`} data-testid="harness-discussion-resolve">
 					<HarnessIcon name={resolved ? "refresh-cw" : "circle-check"} className={`size-4 ${resolved ? "text-fg-3" : "text-success"}`} />
 					{t(resolved ? "harness.discussionReopen" : "harness.discussionResolve")}
 				</button>

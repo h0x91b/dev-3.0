@@ -4,7 +4,7 @@
  * `taskPaneState`  — read current pane geometry for any backend.
  * `taskPaneAction` — execute a split/focus/zoom/close/layout/resize action.
  * `tmuxNewWindow`  — tmux-only: open a new window in the task session.
- * `tmuxCloseWindow` — tmux-only: close one window, never the last, agent windows on confirm.
+ * `tmuxCloseWindow` — tmux-only: close one window (the last only of a secondary terminal), agent windows on confirm.
  * `tmuxRenameWindow` — tmux-only: give a window a sticky name, or hand it back to automatic naming.
  * `getPanePtyUrl`  — native-only: return the WS URL for one native pane's viewer.
  * `peekTaskTerminal` — read-only text snapshot of one task's terminal (`dev3 peek`).
@@ -25,6 +25,7 @@ import {
 } from "../tmux";
 import { normalizeWindowName } from "../../shared/window-name";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { terminalIsSecondary } from "../harness-sender";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
@@ -157,10 +158,12 @@ async function tmuxTaskPaneState(taskId: string, task: Task | null): Promise<Tas
 	];
 	if (count > 1) {
 		capabilities.push("focus", "focusDirection", "swap", "close", "closePick", "layoutPreset", "layoutCycle");
-	} else if (count === 1) {
+	} else if (count === 1 && tmuxLayout.panes.length > 1) {
+		// The host refuses the session's last pane, so a lone one closes only while others exist.
 		capabilities.push("close");
 	}
-	if (tmuxLayout.windows.length > 1) capabilities.push("closeWindow");
+	const lastWindowCloses = tmuxLayout.windows.length === 1 && !!task && terminalIsSecondary(task);
+	if (tmuxLayout.windows.length > 1 || lastWindowCloses) capabilities.push("closeWindow");
 
 	return {
 		backend: "tmux",
@@ -608,8 +611,8 @@ async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 
 /**
  * Close one window of the task session — `windowId` (`@N`), else the active one.
- * The last window is never closed (that would end the task's terminal), and a
- * window holding an agent pane is only closed with `force`, after the user agreed.
+ * The last window ends the task's terminal, so it closes only when that terminal is secondary.
+ * A window holding an agent pane is only closed with `force`, after the user agreed.
  */
 async function tmuxCloseWindow(params: { taskId: string; windowId?: string; force?: boolean }): Promise<TmuxCloseWindowResult> {
 	const notFound: TmuxCloseWindowResult = { closed: false, reason: "notFound" };
@@ -629,9 +632,11 @@ async function tmuxCloseWindow(params: { taskId: string; windowId?: string; forc
 	const windowIds = new Set(rows.map((row) => row.windowId));
 	const target = params.windowId ?? rows.find((row) => row.windowActive)?.windowId;
 	if (!target || !windowIds.has(target)) return notFound;
-	if (windowIds.size <= 1) return { closed: false, reason: "lastWindow" };
+	if (windowIds.size <= 1 && !(task && terminalIsSecondary(task))) return { closed: false, reason: "lastWindow" };
 	const panes = rows.filter((row) => row.windowId === target);
-	if (!params.force && panes.some((row) => row.agent)) return { closed: false, reason: "agentWindow", windowId: target };
+	// The record too: a wrapper-launched pane carries no agent tag until its first message.
+	const recorded = new Set(task?.sessionState?.panes.flatMap((pane) => (pane.paneId && !pane.parked ? [pane.paneId] : [])));
+	if (!params.force && panes.some((row) => row.agent || recorded.has(row.paneId))) return { closed: false, reason: "agentWindow", windowId: target };
 
 	try {
 		await tmux.killWindow(target, { socket });

@@ -3,6 +3,8 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
+import type { KnowledgeLevel } from "../../shared/user-profile";
 import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";
@@ -12,6 +14,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } f
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
+import type { CommandEndDetails } from "./command-state";
 import type { SubagentDetails } from "./subagents";
 import { readGrowingJsonl } from "./growing-jsonl";
 import { readInboxLog } from "./inbox";
@@ -126,12 +129,16 @@ export type LedgerRecord =
 			prompt?: PromptPiece[];
 			/** Notices the run's opening note told the model, or that the prompt a retry sends again carries. */
 			told?: string[];
+			/** Level changes its opening note told the agent (`level-notes.ts`). */
+			levels?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
 			/** Discussions whose reply an edit left behind on the old branch. */
 			droppedDiscussions?: string[];
 			/** Subagents started from the message an edit replaced: their results go to nobody. */
 			droppedSubagents?: string[];
+			/** Background commands started from it, the same. */
+			droppedCommands?: string[];
 			/** Written by dev3 before questions had records of their own: the waiting question the run was sent beside. */
 			question?: LegacyQuestion;
 			/** Also from then: the dismissed question the prompt told the model about. */
@@ -170,6 +177,8 @@ export type LedgerRecord =
 			extension?: FailedAgentExtension;
 			/** The turn's numbers (time, calls, tokens, cost); a run an older dev3 ended, or one dev3 died in, has none. */
 			stats?: HarnessTurnStats;
+			/** The profile topics its answer named, and their levels as it was written. */
+			topics?: HarnessAnswerTopic[];
 			/** Steers handed to this run that pi never took: they wait in the queue again. */
 			steersUndelivered?: string[];
 			/** Approved MCP servers that were not usable in this run, and why (redacted): a note under it. */
@@ -179,7 +188,9 @@ export type LedgerRecord =
 	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
-	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
+	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; /** Level changes told beside it. */ levels?: string[] }
+	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
+	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
 	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
@@ -190,9 +201,17 @@ export type LedgerRecord =
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
+	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
+	| { type: "discussion-removed"; at: string; id: string }
+	/** Written before a compaction's summary is asked for, or as the agent's cleanup drops them: these threads are not in it. */
+	| { type: "discussions-left-out"; at: string; ids: string[]; by?: "cleanup" }
+	/** Their text is gone from the session, this ledger and the message log. */
+	| { type: "discussions-erased"; at: string; ids: string[] }
+	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
+	| { type: "discussion-blank"; at: string; id: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
-	/** Who runs it, fixed for its whole life: a later setting never moves it. */
+	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
 	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */
 	| { type: "subagent-taken"; at: string; id: string; pid: number; instance: string }
@@ -204,6 +223,14 @@ export type LedgerRecord =
 	| { type: "subagent-notice"; at: string; id: string; notice: string }
 	/** The session was seen to hold the result, after a run that took it failed. */
 	| { type: "subagent-told"; at: string; id: string }
+	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
+	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; log: string; pid: number; instance: string }
+	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */
+	| { type: "command-ended"; at: string; id: string; notice: string; details: CommandEndDetails; quiet?: true }
+	/** The run that took its end died before pi had it: it goes again, under a new id. */
+	| { type: "command-notice"; at: string; id: string; notice: string }
+	/** The agent read its end some other way than as that message. */
+	| { type: "command-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[] }
@@ -456,6 +483,15 @@ export function runStats(records: LedgerRecord[], shown = newestRuns(records)): 
 		if (record.type === "run-end" && record.stats && shown.has(record.runId)) stats[record.runId] = record.stats;
 	}
 	return stats;
+}
+
+/** The profile topics each shown run's answer named, by run id. */
+export function runTopics(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessAnswerTopic[]> {
+	const topics: Record<string, HarnessAnswerTopic[]> = {};
+	for (const record of currentConversation(records)) {
+		if (record.type === "run-end" && record.topics?.length && shown.has(record.runId)) topics[record.runId] = record.topics;
+	}
+	return topics;
 }
 
 /** A stale unmatched start cannot make a later settled turn, or a new conversation, look interrupted. */

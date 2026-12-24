@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessContextBudgets } from "../../../shared/harness-context-budget";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { RPC_STATUS_EVENT } from "../../diagnostics";
-import { CONTEXT_BUDGET_EVENT, HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
+import { blockEntryIds, nameStored, CONTEXT_BUDGET_EVENT, HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation, rebaseLive } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn(), setHarnessContextBudget: vi.fn(), setHarnessModel: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -85,11 +86,14 @@ it("shows the message of a turn it opened onto before the session holds it", asy
 });
 
 it("asks again what became of a send it saw starting", async () => {
+	startAutoClock();
 	const idle = { ...running, runningRunId: null, runningMessage: null };
 	request.getHarnessConversation.mockReset().mockResolvedValueOnce({ ...idle, runningPrompt: { text: "hello", at: "" } }).mockResolvedValue(idle);
 	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
 	await waitFor(() => expect(result.current.state).toMatchObject({ conversation: { runningPrompt: { text: "hello" } } }));
+	const seenStarting = Date.now();
 	await waitFor(() => expect(result.current.state).not.toHaveProperty("conversation.runningPrompt"), { timeout: 3_000 });
+	expect(Date.now() - seenStarting).toBeGreaterThan(500);
 	expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
 });
 
@@ -126,6 +130,28 @@ describe("addSteer", () => {
 		expect(once.steers).toEqual([{ id: "s1", prompt: "left", at: "", after: 1 }]);
 		expect(once.open).toBe(false);
 		expect(addSteer(once, { id: "s1", prompt: "left", at: "" })).toBe(once);
+	});
+});
+
+describe("the stored ids of a running turn", () => {
+	const block = (text: string) => ({ kind: "text" as const, text });
+	const turn = { runId: "r1", prompt: "go", blocks: [block("a"), block("b"), block("c")], base: 4, ends: [1, 2], open: true, startedAt: "t1" };
+
+	it("gives each finished message its own id and the one still written none", () => {
+		const named = nameStored(nameStored(turn, "m6", 6), "m5", 5);
+		expect(blockEntryIds(named)).toEqual(["m5", "m6", undefined]);
+		expect(blockEntryIds(nameStored(turn, "m6", 6))).toEqual([undefined, "m6", undefined]);
+	});
+
+	it("ignores an id of a message already read back as stored, or repeated", () => {
+		expect(nameStored(turn, "m4", 4)).toBe(turn);
+		const named = nameStored(turn, "m5", 5);
+		expect(nameStored(named, "m5", 5)).toBe(named);
+	});
+
+	it("keeps the rest in step when finished messages leave for their stored rows", () => {
+		const left = rebaseLive(nameStored(nameStored(turn, "m5", 5), "m6", 6), { messages: [], runningEnded: 5 });
+		expect(blockEntryIds(left)).toEqual(["m6", undefined]);
 	});
 });
 
@@ -233,6 +259,7 @@ describe("useHarnessConversation: a run dev3 resumes after an app restart", () =
 	});
 
 	it("reads everything again once the connection is back, a turn that ended meanwhile included", async () => {
+		startAutoClock();
 		const { result } = await view({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "old" }] });
 		request.getHarnessConversation.mockResolvedValueOnce({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "new" }] });
 		status("reconnecting");

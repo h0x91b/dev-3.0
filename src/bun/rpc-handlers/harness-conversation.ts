@@ -38,6 +38,7 @@ import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
 import { loadSettingsSync } from "../settings";
 import { DEV3_HOME } from "../paths";
+import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
@@ -172,15 +173,21 @@ const defaultDeps: ConversationDeps = {
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
-	usageSink: (accountId) => usageSink(accountId, { tracking: () => loadSettingsSync().agentRateLimitTracking !== false, changed: () => getPushMessage()?.("harnessUsageChanged", { accountId }) }),
+	usageSink: (accountId) => usageSink(accountId, {
+		tracking: () => loadSettingsSync().agentRateLimitTracking !== false,
+		changed: () => {
+			getPushMessage()?.("harnessUsageChanged", { accountId });
+			pushDev3AgentLimits();
+		},
+	}),
 	// Lazy: that module reads this one's accounts and models.
 	subagentRoutes: {
 		chat: (ids, extensionSet, asked) => {
 			const routes = import("./harness-subagent-roles").then((m) => m.subagentRoutesOf(ids, extensionSet, asked));
 			return {
+				named: async (...args) => (await routes).named(...args),
 				prepare: async (...args) => (await routes).prepare(...args),
 				open: async (...args) => (await routes).open(...args),
-				unused: (...args) => void routes.then((each) => each.unused(...args)),
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
 			};
 		},
@@ -262,6 +269,12 @@ export const roleAccounts = async () => (await deps.harnessAccounts()).accounts;
 export const roleModels = (accountId: string) => conversations.models(accountId);
 export const roleWorker = async (accountId: string, extensionSet: string, chat: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet, chat });
 
+/** Whether the chat holds its message until the user agrees to an API key. */
+export async function harnessPaymentAsked(ids: { projectId: string; taskId: string }): Promise<boolean> {
+	const { project, task } = await harnessTask(ids);
+	return !!(await conversations.composer(project, task)).payment;
+}
+
 /** Changes who does a role in one chat, and leaves its other roles as they are stored now. */
 export async function saveChatRoles(ids: { projectId: string; taskId: string }, change: (current: SubagentRoleChoices) => SubagentRoleChoices): Promise<void> {
 	const { project } = await loadHarnessTask(ids);
@@ -278,6 +291,12 @@ export async function harnessTask(params: { projectId: string; taskId: string })
 	const loaded = await loadHarnessTask(params);
 	if (!isDev3Variant(loaded.task)) throw new Error("Only a harness task has a conversation");
 	return loaded;
+}
+
+/** The user changed their level under an answer: this chat's agent hears of it beside their next message. */
+export async function tellAnswerLevel(ids: { projectId: string; taskId: string }, change: Parameters<HarnessConversations["levelSet"]>[2]): Promise<void> {
+	const { project, task } = await harnessTask(ids);
+	conversations.levelSet(project, task, change);
 }
 
 /**
@@ -324,6 +343,11 @@ export async function drainHarnessInbox(ids: { projectId: string; taskId: string
 /** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */
 export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 	return conversations.stopTask(taskId);
+}
+
+/** dev3 Agent was turned off: the background commands of every chat stop. */
+export function stopHarnessCommands(): void {
+	conversations.stopAllCommands();
 }
 
 /** The task is activated again: its queue, held since `stopHarnessTaskTurn`, may drain. */
@@ -613,6 +637,11 @@ export const harnessConversationHandlers = {
 		await conversations.resolveDiscussion(project, task, params.discussionId, params.resolved === true);
 		return { ok: true as const };
 	},
+	async removeHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string }) {
+		const { project, task } = await harnessTask(params);
+		await conversations.removeDiscussion(project, task, params.discussionId);
+		return { ok: true as const };
+	},
 	async retryHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; messageId: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
@@ -759,6 +788,15 @@ export const harnessConversationHandlers = {
 		const { task } = await harnessTask(params);
 		if (params.subagentId !== undefined && typeof params.subagentId !== "string") throw new Error("A subagent is named by its id");
 		return conversations.stopSubagents(task, params.subagentId);
+	},
+	async stopHarnessCommand(params: { projectId: string; taskId: string; commandId?: string }) {
+		const { task } = await harnessTask(params);
+		if (params.commandId !== undefined && typeof params.commandId !== "string") throw new Error("A background command is named by its id");
+		return conversations.stopCommands(task, params.commandId);
+	},
+	async getHarnessCommandOutput(params: { projectId: string; taskId: string; commandId: string }) {
+		const { task } = await harnessTask(params);
+		return { output: await conversations.commandOutput(task, params.commandId) };
 	},
 	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
 		const { project, task } = await harnessTask(params);

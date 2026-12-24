@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import MobileWindowCarousel from "../MobileWindowCarousel";
 import { I18nProvider } from "../../i18n";
@@ -15,7 +15,7 @@ vi.mock("../../rpc", () => ({
 import type { TmuxWindowEntry } from "../../../shared/types";
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, panes: 1, sideBySide: false, activity: 0, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: [], panes: 1, sideBySide: false, activity: 0, bell: false, ...extra };
 }
 const ONE_WINDOW = { windows: [win(1, "claude", { active: true, home: true })] };
 const THREE_WINDOWS = { windows: [win(1, "claude", { active: true, home: true }), win(2, "shell"), win(3, "logs")] };
@@ -40,6 +40,21 @@ describe("MobileWindowCarousel", () => {
 		renderCarousel();
 		expect(screen.getByTestId("terminal-body")).toBeInTheDocument();
 		await waitFor(() => expect(api.request.tmuxWindowNavigate).toHaveBeenCalled());
+	});
+
+	it("draws no switcher and reads nothing when the workspace owns the tabs", async () => {
+		vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue(THREE_WINDOWS);
+		render(
+			<I18nProvider>
+				<MobileWindowCarousel taskId="task-1" workspaceTabs>
+					<div data-testid="terminal-body">term</div>
+				</MobileWindowCarousel>
+			</I18nProvider>,
+		);
+		await act(async () => {});
+		expect(screen.getByTestId("terminal-body")).toBeInTheDocument();
+		expect(screen.queryByLabelText(/Switch window/)).toBeNull();
+		expect(api.request.tmuxWindowNavigate).not.toHaveBeenCalled();
 	});
 
 	it("shows no switcher for a single-window session", async () => {

@@ -742,7 +742,7 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "show",
 				usage: "dev3 automations show <id>",
-				summary: "Automation details, prompt, and run history (created / failed / missed).",
+				summary: "Automation details, prompt, and run history: how each dev3 Agent run went, and why one did not start.",
 			},
 			{
 				name: "create",
@@ -751,7 +751,8 @@ const COMMANDS: CommandHelp[] = [
 				details: [
 					'--rrule        RFC 5545 subset: FREQ=HOURLY|DAILY|WEEKLY|MONTHLY, INTERVAL, BYDAY, BYMONTHDAY, BYHOUR, BYMINUTE.',
 					"--timezone     IANA name (default: this machine's timezone).",
-					"--agent <id>   Agent to launch (default: project default agent).",
+					"--agent <id>   Agent to launch, or `default` for the user's default agent (which it is when left out).",
+					"--config <id>  Its preset. An API key pays for a dev3 Agent run only after the user allows it in the app.",
 					"--catch-up     skip | runOnce — what to do with runs missed while the app was offline (default skip).",
 					"--self-completion on|off  Let each task it creates complete itself with",
 					"               `dev3 task move --status completed --force`, no approval dialog (default off).",
@@ -762,7 +763,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "update",
-				usage: "dev3 automations update <id> [--name ...] [--prompt ... | --prompt -] [--rrule ...] [--timezone ...] [--enable|--disable] [--self-completion on|off]",
+				usage: "dev3 automations update <id> [--name ...] [--prompt ... | --prompt -] [--rrule ...] [--timezone ...] [--agent <id>|default] [--config <id>] [--enable|--disable] [--self-completion on|off]",
 				summary: "Update fields / pause / resume.",
 				details: ["--prompt <text>  Use @file for a file or - to read the prompt from stdin."],
 			},
@@ -1421,6 +1422,7 @@ const COMMANDS: CommandHelp[] = [
 			"                      defaults to the template. Either way: copy $DEV3_ARTIFACT_TEMPLATE_DIR (or run dev3 artifact-template), read AUTHORING.md, publish the directory.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=off (Settings, or per project) or on request, publish your own free-form .html or directory instead.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=custom the starter is the user's own template: its AUTHORING.md is the contract.",
+			"                      With $DEV3_ARTIFACTS=off the user turned dev3 artifacts off for this project: publish only when they ask for one by name.",
 			"--assets <paths...>   Name local CSS, classic JS, raster, video and audio assets by hand; all following paths belong to the artifact until the next flag.",
 			"                      A bundled video or audio file is capped at 16 MB, and all of them together at 48 MB; poster images count as ordinary rasters.",
 			"                      A player or link to a local media file that is not bundled or not a supported format stops the publish, naming the fix.",

@@ -10,7 +10,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 const entry = (sideBySide: boolean): TmuxWindowEntry => ({
-	windowId: "@1", index: 0, label: "", active: true, home: true, panes: 1, sideBySide, activity: 0, bell: false,
+	windowId: "@1", index: 0, label: "", active: true, home: true, paneIds: [], panes: 1, sideBySide, activity: 0, bell: false,
 });
 
 /** Each read waits until the test answers it. */
@@ -47,6 +47,16 @@ describe("useTmuxWindows after a pane action", () => {
 		expect(reads()).toBe(2);
 		await answer(1, true);
 		expect(result.current.active?.sideBySide).toBe(true);
+		expect(reads()).toBe(2);
+	});
+
+	it("keeps the repeat across a switch between the chat and the terminal", async () => {
+		const hook = renderHook(({ viewing }) => useTmuxWindows("t1", true, { viewing }), { initialProps: { viewing: true } });
+		await split();
+		hook.rerender({ viewing: false });
+		expect(reads()).toBe(1);
+
+		await answer(0, false);
 		expect(reads()).toBe(2);
 	});
 

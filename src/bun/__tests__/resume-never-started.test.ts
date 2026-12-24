@@ -47,7 +47,7 @@ vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) 
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
-vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
+vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn(), taskLeftWithIdleShells: vi.fn(async () => false) }));
 vi.mock("../extra-agent-split", () => ({
 	splitExtraAgentPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
@@ -79,7 +79,9 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
+import { tmux } from "../tmux";
 import { giveWindowRoom, splitExtraAgentPane } from "../extra-agent-split";
+import { taskLeftWithIdleShells } from "../scheduled-message-author";
 import * as agents from "../agents";
 import { exitKey, lastTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 
@@ -423,5 +425,23 @@ describe("a refused resume changes nothing saved", () => {
 		await resumeTaskSession("t1");
 		expect(claimCodexChoices).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(claimCodexChoices).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(launchTaskPty).mock.invocationCallOrder[0]);
+	});
+});
+
+describe("refuseLive and the shell a dead agent left", () => {
+	it("leaves a terminal in use alone", async () => {
+		arrange();
+		await expect(resumeTaskSession("t1", { refuseLive: true })).resolves.toMatchObject({ kind: "already-running" });
+		expect(launchTaskPty).not.toHaveBeenCalled();
+	});
+
+	it("replaces a terminal left with idle shells only, and resumes the saved conversation", async () => {
+		arrange();
+		vi.mocked(taskLeftWithIdleShells).mockResolvedValueOnce(true);
+		// Alive for the first look, gone once torn down.
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(true).mockResolvedValue(false);
+		await expect(resumeTaskSession("t1", { refuseLive: true })).resolves.toMatchObject({ kind: "resumed" });
+		expect(tmux.killSession).toHaveBeenCalledTimes(1);
+		expect(launchOpts().sessionId).toBe("never-created");
 	});
 });

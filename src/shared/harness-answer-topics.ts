@@ -1,0 +1,99 @@
+import type { KnowledgeLevel } from "./user-profile";
+
+/**
+ * The hidden line a dev3 Agent answer ends with to name the profile topics it is about, main one first:
+ * `<!-- dev3-topics: Backend, Databases -->`. The host takes it out of every text it hands on, live or stored, so no
+ * reader but the model ever sees it (`decisions/2026/12/24/profile-level-label-under-answers.md`).
+ */
+export const MAX_ANSWER_TOPICS = 3;
+/** A shorter reply is a status, not an explanation: it gets no label. */
+export const MIN_LABELLED_ANSWER_CHARS = 600;
+
+export const ANSWER_TOPICS_RULE =
+	"End a reply that explains something with one hidden line naming up to 3 topics from this list it is about, main first: <!-- dev3-topics: Name, Name -->. Leave it out when none fits or the reply is a short status. Never mention it.";
+
+/** A topic of an ended turn's answer, by its id in the profile: no name, so an erased profile leaves none in the ledger. */
+export interface HarnessAnswerTopic {
+	id: string;
+	/** The level the answer was written for; absent: the topic had none. */
+	level?: KnowledgeLevel;
+}
+
+/** An unclosed one ends with its line: a cut-off answer must not show it either. */
+const TOPIC_LINE = /<!--[ \t]*dev3-topics?[ \t]*:([^\n]*?)(?:-->|(?=\n)|$)/gi;
+const FENCE = /^ {0,3}(?:```|~~~)/gm;
+
+/** Whether the text up to `at` leaves a code fence or an inline code span open: there the line is only quoted. */
+function insideCode(text: string, at: number): boolean {
+	const before = text.slice(0, at);
+	if ((before.match(FENCE)?.length ?? 0) % 2 === 1) return true;
+	return ((before.slice(before.lastIndexOf("\n") + 1).match(/`+/g)?.length ?? 0) % 2) === 1;
+}
+
+/** Where the text ends in the first characters of a topic line, or -1. */
+function cutOffStart(text: string, streaming: boolean): number {
+	const at = text.lastIndexOf("<");
+	if (at < 0 || text.length - at > 40) return -1;
+	const tail = text.slice(at).replace(/[ \t]+/g, "").toLowerCase();
+	if (!"<!--dev3-topics:".startsWith(tail)) return -1;
+	// A finished text may really end in "<": only what stands on a line of its own, or opens a comment, is ours.
+	const alone = /(?:^|\n)[ \t]*$/.test(text.slice(0, at));
+	return streaming || alone || tail.startsWith("<!--") ? at : -1;
+}
+
+/**
+ * The text without its topic lines, and the names they held. `streaming`: more may come, so anything that could still
+ * become one is held back. As a streaming text grows, what it shows only ever grows too.
+ */
+function cut(text: string, streaming: boolean): { text: string; names: string[] } {
+	if (!text.includes("<")) return { text, names: [] };
+	const names: string[] = [];
+	let shown = "";
+	let from = 0;
+	for (const match of text.matchAll(TOPIC_LINE)) {
+		const end = match.index + match[0].length;
+		if (insideCode(text, match.index)) {
+			if (text.slice(end).trim()) continue;
+			// Last thing in an open fence: quoted if the fence goes on, else named by a model that never closed it.
+			if (streaming) return { text: shown + text.slice(from, match.index), names };
+		}
+		if (match[0].endsWith("-->")) names.push(...match[1].split(/[,;]/).map((name) => name.trim()).filter(Boolean));
+		shown += text.slice(from, match.index);
+		from = end;
+	}
+	const rest = text.slice(from);
+	const open = cutOffStart(rest, streaming);
+	return { text: shown + (open < 0 ? rest : rest.slice(0, open)), names };
+}
+
+/** A finished text without its topic line; one that has none comes back as it is. */
+export function withoutTopicLine(text: string): string {
+	const { text: shown } = cut(text, false);
+	return shown === text ? text : shown.trimEnd();
+}
+
+/** The names a finished text's topic lines hold, as the model wrote them. */
+export const namedTopics = (text: string): string[] => cut(text, false).names;
+
+/** One text as it streams: takes the model's deltas and gives back the ones to show. */
+export class TopicLineFilter {
+	private written = "";
+	private shown = 0;
+
+	add(delta: string): string {
+		this.written += delta;
+		return this.show(true);
+	}
+
+	/** The text is over: what was held back in case it became a topic line, and did not. */
+	end(): string {
+		return this.show(false);
+	}
+
+	private show(streaming: boolean): string {
+		const { text } = cut(this.written, streaming);
+		const fresh = text.slice(this.shown);
+		this.shown = Math.max(this.shown, text.length);
+		return fresh;
+	}
+}

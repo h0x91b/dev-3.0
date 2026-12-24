@@ -1,10 +1,11 @@
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
-import type { SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
+import type { SubagentAccounts, SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import type { HarnessAccountWorker } from "../account-worker";
-import { harnessAccountRefusedUntil, isHarnessAccountRefused, noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
-import { type AutoAccounts, RolePickError, type RoutedChat, SubagentRouting } from "../subagent-routing";
+import { harnessAccountRefusedUntil, noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
+import { harnessAccountOut } from "../auto-account";
+import { type AccountLimits, RolePickError, type RoutedChat, SubagentRouting } from "../subagent-routing";
 
 const OPUS = { provider: "anthropic", id: "opus" };
 const TERRA = { provider: "openai", id: "terra" };
@@ -16,14 +17,14 @@ const account = (id: string, provider: string, type: "oauth" | "api_key" = "oaut
 	id, label: `Account ${id}`, signedIn: true, signIns: [{ provider, type, email }],
 });
 
-function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; auto?: AutoAccounts["pick"]; refusals?: Pick<AutoAccounts, "noteRefused" | "isRefused"> } = {}) {
+function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; roomiest?: string; refusals?: Partial<AccountLimits> } = {}) {
 	const state = {
 		accounts: [account("claude", "anthropic"), account("gpt", "openai")],
 		models: { claude: [opusOption], gpt: [terraOption] } as Record<string, HarnessModelOption[]>,
 		shared: options.shared ?? {},
-		refused: new Set<string>(),
+		chosen: {} as SubagentAccounts,
+		out: new Map<string, { until: number | null; spent: boolean }>(),
 		until: [] as (number | null | undefined)[],
-		released: [] as string[],
 		opened: [] as [string, string][],
 	};
 	const routing = new SubagentRouting({
@@ -34,15 +35,18 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 			return { id } as unknown as HarnessAccountWorker;
 		},
 		shared: () => state.shared,
-		saveShared: async (change) => (state.shared = { ...state.shared, ...change }),
-		auto: {
-			pick: options.auto ?? (async () => ({ ok: false, why: "no-account", earliestResetAt: null })),
-			release: (key) => state.released.push(key),
-			noteRefused: (id, provider, untilMs) => {
-				state.refused.add(`${id}:${provider}`);
+		saveShared: async (change) => {
+			state.shared = Object.fromEntries(Object.entries({ ...state.shared, ...change }).filter(([, choice]) => choice)) as SubagentRoleChoices;
+		},
+		chosenAccounts: () => state.chosen,
+		saveAccounts: async (change) => (state.chosen = { ...state.chosen, ...change }),
+		limits: {
+			out: (id) => state.out.get(id) ?? null,
+			noteRefused: (id, _provider, untilMs) => {
+				state.out.set(id, { until: untilMs ?? null, spent: false });
 				state.until.push(untilMs);
 			},
-			isRefused: (id, provider) => state.refused.has(`${id}:${provider}`),
+			roomiest: async () => options.roomiest ?? null,
 			...options.refusals,
 		},
 	});
@@ -80,7 +84,9 @@ describe("a role with a choice", () => {
 		state.models.gpt = [{ ...terraOption, ...codex }];
 		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { model: codex, payment: "subscription" } });
 		state.accounts[1] = account("gpt", "openai-codex", "api_key");
-		expect(await routing.prepare(routed, spawn("2", "worker"))).toMatchObject({ ok: false, problem: { code: "signed-out" } });
+		void routing.prepare(routed, spawn("2", "worker"));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "api-key" } } }]);
 	});
 
 	it("keeps its route when the setting changes while it waits for a slot", async () => {
@@ -100,10 +106,12 @@ describe("a role with a choice", () => {
 		expect(state.opened).toEqual([]);
 	});
 
-	it("never moves subscription work to an API key", async () => {
+	it("asks before its subscription's work is paid by API key", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		state.accounts[1] = account("gpt", "openai", "api_key");
-		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code: "api-key" } });
+		void routing.prepare(routed, spawn("1", "worker"));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "api-key" }, options: [{ payment: "api" }] } }]);
 	});
 
 	it("tells the agent why, and never the account's name", async () => {
@@ -124,24 +132,211 @@ describe("a role with a choice", () => {
 	});
 });
 
-describe("Auto", () => {
-	const auto = { accountId: "auto", model: TERRA, thinkingLevel: null, payment: "subscription" as const };
+describe("one account per provider", () => {
+	const two = (over: Parameters<typeof setup>[0] = {}) => {
+		const made = setup(over);
+		made.state.accounts.push(account("gpt2", "openai"));
+		made.state.models.gpt2 = [terraOption];
+		return made;
+	};
+	const auto = { ...gpt, accountId: "auto", thinkingLevel: null };
+	const asked = async ({ routing, routed }: ReturnType<typeof setup>, role: "worker" | "scout" = "worker", id = "1") => {
+		const waiting = routing.prepare(routed, spawn(id, role));
+		await settle();
+		return { waiting, item: routing.setup("chat-a")[0] };
+	};
 
-	it("runs on the account the shared policy names, and pins it", async () => {
-		const { routing, routed } = setup({ shared: { worker: auto }, auto: async () => ({ ok: true, accountId: "gpt" }) });
-		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { accountId: "gpt", auto: true } });
+	it.each([
+		["that roles saved before agree on", { shared: { worker: gpt, scout: gpt } }],
+		["another role saved before names, for one on Auto", { shared: { worker: auto, scout: gpt } }],
+	])("is the one %s, unasked", async (_what, over) => {
+		const { routing, routed } = two(over as Parameters<typeof setup>[0]);
+		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
 	});
 
-	it("refuses an account that pays by API key, whoever named it", async () => {
-		const { routing, routed, state } = setup({ shared: { worker: auto }, auto: async () => ({ ok: true, accountId: "gpt" }) });
-		state.accounts[1] = account("gpt", "openai", "api_key");
-		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code: "api-key" } });
-		expect(state.released).toEqual(["1"]);
+	it("is the only subscription for a role on Auto", async () => {
+		const { routing, routed } = setup({ shared: { worker: auto } });
+		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
 	});
 
-	it.each([["limits", "auto-limits"], ["no-reading", "auto-no-data"], ["unread-models", "auto-no-data"], ["no-account", "auto-none"]] as const)("says why it found nobody: %s", async (why, code) => {
-		const { routing, routed } = setup({ shared: { worker: auto }, auto: async () => ({ ok: false, why, earliestResetAt: null }) });
-		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code } });
+	it("is asked once when the roles saved before differ, starting on Worker's, and then runs them all", async () => {
+		const made = two({ shared: { scout: gpt, worker: { ...gpt, accountId: "gpt2" } } });
+		const { waiting, item } = await asked(made, "scout");
+		expect(item).toMatchObject({ key: "account:openai", account: { why: { code: "choose" }, suggested: "gpt2", options: [{ accountId: "gpt" }, { accountId: "gpt2" }] } });
+		await made.routing.answer("chat-a", [{ key: "account:openai", accountId: "gpt2" }], "shared");
+		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt2", from: "shared" } });
+		expect(made.state.chosen).toEqual({ openai: { accountId: "gpt2", accountLabel: "Account gpt2", payment: "subscription" } });
+		// An older dev3 reads the roles alone: it runs them on the same account.
+		expect(made.state.shared).toMatchObject({ scout: { accountId: "gpt2", byProvider: true }, worker: { accountId: "gpt2", byProvider: true } });
+		expect(await made.routing.prepare(made.routed, spawn("2", "worker"))).toMatchObject({ ok: true, route: { accountId: "gpt2" } });
+	});
+
+	it("starts on what Auto would take when several subscriptions could", async () => {
+		const { item } = await asked(two({ shared: { worker: auto }, roomiest: "gpt2" }));
+		expect(item.account).toMatchObject({ why: { code: "choose" }, suggested: "gpt2" });
+	});
+
+	it("asks one question for every subagent of the provider, and leaves other providers working", async () => {
+		const { routing, routed } = two({ shared: { worker: auto, scout: auto, vision: claude } });
+		for (const [id, role] of [["1", "worker"], ["2", "scout"], ["3", "worker"]] as const) void routing.prepare(routed, spawn(id, role));
+		expect(await routing.prepare(routed, spawn("4", "vision"))).toMatchObject({ ok: true, route: { accountId: "claude" } });
+		await settle();
+		expect(routing.setup("chat-a").map(({ key, jobs }) => [key, jobs.length])).toEqual([["account:openai", 3]]);
+	});
+
+	it("asks in a chat whose own choice named another account, and keeps its model and effort", async () => {
+		const made = two({ shared: { worker: gpt }, chat: { worker: { ...gpt, accountId: "gpt2", thinkingLevel: "low" } } });
+		const { waiting, item } = await asked(made);
+		expect(item.account).toMatchObject({ why: { code: "differs", account: "Account gpt2" }, suggested: "gpt2" });
+		await made.routing.answer("chat-a", [{ key: item.key, accountId: "gpt" }], "shared");
+		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt", thinkingLevel: "low", from: "chat" } });
+		expect(made.chat.choices.worker).toMatchObject({ accountId: "gpt", thinkingLevel: "low" });
+	});
+
+	it("asks again when an older dev3 gave a role another account", async () => {
+		const made = two({ shared: { worker: { ...gpt, accountId: "gpt2" } } });
+		made.state.chosen = { openai: { accountId: "gpt", payment: "subscription" } };
+		expect((await asked(made)).item.account?.why).toEqual({ code: "differs", account: "Account gpt2", accountId: "gpt2", provider: "openai" });
+	});
+
+	it("never takes a key unasked, and takes it once the user agreed", async () => {
+		const made = setup({ shared: { worker: { ...gpt, accountId: "unpicked", byProvider: true } } });
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		const { waiting, item } = await asked(made);
+		expect(item.account).toMatchObject({ why: { code: "key", account: "Account gpt" }, options: [{ payment: "api" }] });
+		await made.routing.answer("chat-a", [{ key: item.key, accountId: "gpt" }], "shared");
+		expect(await waiting).toMatchObject({ ok: true, route: { payment: "api" } });
+		expect(await made.routing.prepare(made.routed, spawn("2", "worker"))).toMatchObject({ ok: true, route: { payment: "api" } });
+	});
+
+	it("asks when the account's subscription became a key", async () => {
+		const made = two({ shared: { worker: gpt } });
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		expect((await asked(made)).item.account?.why.code).toBe("api-key");
+	});
+
+	describe("that cannot work now", () => {
+		const spent = async (accounts: Partial<Record<string, boolean>> = { gpt: true }) => {
+			const made = two({ shared: { worker: gpt, scout: claude } });
+			for (const id of Object.keys(accounts)) made.state.out.set(id, { until: 5_000, spent: true });
+			return { made, ...(await asked(made)) };
+		};
+
+		it("holds only its own subagents, and one answer moves them for good", async () => {
+			const { made, waiting, item } = await spent();
+			expect(item.account).toMatchObject({ why: { code: "limit", account: "Account gpt", until: 5_000 }, options: [{ accountId: "gpt2" }] });
+			expect(await made.routing.prepare(made.routed, spawn("2", "scout"))).toMatchObject({ ok: true });
+			await made.routing.answer("chat-a", [{ key: item.key, accountId: "gpt2" }], "shared");
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt2" } });
+			expect(made.state.chosen.openai?.accountId).toBe("gpt2");
+		});
+
+		it("saves nothing for just this time", async () => {
+			const { made, waiting, item } = await spent();
+			await made.routing.answer("chat-a", [{ key: item.key, accountId: "gpt2", once: true }], "shared");
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt2", from: "attempt" } });
+			expect([made.state.chosen, made.state.shared.worker?.accountId]).toEqual([{}, "gpt"]);
+		});
+
+		it("offers no key in place of a subscription, and fails at once with nobody else to ask about", async () => {
+			const made = setup({ shared: { worker: gpt } });
+			made.state.accounts.push(account("paid", "openai", "api_key"));
+			made.state.models.paid = [terraOption];
+			made.state.out.set("gpt", { until: 5_000, spent: true });
+			expect(await made.routing.prepare(made.routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code: "limit", until: 5_000 } });
+		});
+
+		it("starts nothing the user turned down, until they write", async () => {
+			const { made, waiting, item } = await spent();
+			await made.routing.answer("chat-a", [{ key: item.key }], "shared");
+			expect(await waiting).toMatchObject({ ok: false, code: "cancelled" });
+			expect(await made.routing.prepare(made.routed, spawn("2", "worker"))).toMatchObject({ ok: false, code: "cancelled" });
+		});
+
+		it("gives way to one chosen in the settings meanwhile", async () => {
+			const { made, waiting } = await spent();
+			expect(await made.routing.setAccount("openai", "gpt2")).toBeNull();
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt2" } });
+		});
+
+		it("is told apart when its slot comes: another account may still do it, with what it was to run", async () => {
+			const made = two({ shared: { worker: gpt } });
+			const prepared = await made.routing.prepare(made.routed, spawn("1", "worker", { asked: { thinkingLevel: "low" } }));
+			if (!prepared.ok) throw new Error("not prepared");
+			made.state.out.set("gpt", { until: null, spent: true });
+			expect(await made.routing.open(prepared.route, "worker", "", "chat")).toMatchObject({ ok: false, routeAgain: true });
+			const again = made.routing.prepare(made.routed, spawn("1", "worker", { asked: { thinkingLevel: "low" }, queued: prepared.route }));
+			await settle();
+			await made.routing.answer("chat-a", [{ key: "account:openai", accountId: "gpt2" }], "shared");
+			expect(await again).toMatchObject({ ok: true, route: { accountId: "gpt2", thinkingLevel: "low", asked: ["effort"] } });
+		});
+	});
+
+	it("is shown only where there is something to choose", async () => {
+		const one = await setup({ shared: { worker: gpt } }).routing.settings({ choices: async () => ({}) });
+		expect(one.providers).toEqual([]);
+		const { routing, routed } = two({ shared: { worker: gpt } });
+		expect((await routing.settings(routed)).providers).toEqual([{ provider: "openai", chosen: "gpt", suggested: "gpt", options: [{ accountId: "gpt", label: "Account gpt", payment: "subscription" }, { accountId: "gpt2", label: "Account gpt2", payment: "subscription" }] }]);
+	});
+
+	it("survives a role changed in the settings: what the roles agreed on is kept first", async () => {
+		const { routing, routed, state } = two({ shared: { worker: gpt } });
+		await routing.setSharedRole("worker", null);
+		expect(state.chosen.openai?.accountId).toBe("gpt");
+		await routing.setSharedRole("scout", await routing.choiceFrom({ model: TERRA, thinkingLevel: null }, "scout"));
+		expect(await routing.prepare(routed, spawn("1", "scout"))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
+	});
+});
+
+describe("a model and effort the call names", () => {
+	const LUNA = { provider: "openai", id: "gpt-6.1-luna" };
+	const lunaOption: HarnessModelOption = { ...LUNA, name: "GPT-6.1 Luna", thinkingLevels: ["low", "xhigh"] };
+	const named = () => {
+		const made = setup({ shared: { worker: claude, vision: claude } });
+		made.state.models.gpt = [terraOption, lunaOption];
+		return made;
+	};
+
+	it("runs on them, says they were asked for, and leaves the role as it was", async () => {
+		const { routing, routed, state } = named();
+		const found = await routing.named(routed, { role: "worker", model: "luna-6.1", effort: "xhigh" });
+		expect(found).toEqual({ ok: true, asked: { model: LUNA, modelLabel: "GPT-6.1 Luna", thinkingLevel: "xhigh" } });
+		const before = structuredClone(state.shared);
+		expect(await routing.prepare(routed, spawn("1", "worker", found.ok ? { asked: found.asked } : {}))).toMatchObject({ ok: true, route: { accountId: "gpt", model: LUNA, thinkingLevel: "xhigh", from: "call", asked: ["model", "effort"] } });
+		expect(state.shared).toEqual(before);
+		expect(await routing.prepare(routed, spawn("2", "worker"))).toMatchObject({ ok: true, route: { model: OPUS } });
+	});
+
+	it("needs no choice for the role, whose question would be about another model", async () => {
+		const { routing, routed } = named();
+		expect(await routing.prepare(routed, spawn("1", "scout", { asked: { model: LUNA } }))).toMatchObject({ ok: true, route: { model: LUNA } });
+	});
+
+	it("gives the role's effort up for the model's own default when the model lacks it", async () => {
+		const { routing, routed, state } = named();
+		state.shared = { worker: { ...claude, thinkingLevel: "high" } };
+		expect(await routing.prepare(routed, spawn("1", "worker", { asked: { model: LUNA } }))).toMatchObject({ ok: true, route: { thinkingLevel: null, asked: ["model"] } });
+	});
+
+	it.each([
+		["a name no model has", { role: "worker", model: "luna-6.2" }, ["no model", "GPT-6.1 Luna"]],
+		["a maker's name alone", { role: "worker", model: "openai" }, ["fits several", "Terra", "GPT-6.1 Luna"]],
+		["an effort the model lacks", { role: "worker", model: "luna", effort: "medium" }, ["no effort \"medium\"", "low, xhigh"]],
+		["an effort the role's model lacks", { role: "worker", effort: "max" }, ["Opus", "low, high"]],
+		["a model that sees nothing, for Vision", { role: "vision", model: "luna" }, ["takes no images", "Opus"]],
+	] as const)("starts nothing on %s, and says what there is", async (_what, call, words) => {
+		const { routing, routed } = named();
+		const found = await routing.named(routed, call as Parameters<typeof routing.named>[1]);
+		expect(found.ok).toBe(false);
+		for (const word of words) expect(!found.ok && found.error).toContain(word);
+		expect(!found.ok && found.error).not.toContain("Account");
+	});
+
+	it("comes back on a restart, and a new name replaces the failed one's", async () => {
+		const { routing, routed } = named();
+		const route: SubagentRoute = { accountId: "gpt", accountLabel: "Account gpt", model: LUNA, modelLabel: "GPT-6.1 Luna", thinkingLevel: "xhigh", payment: "subscription", from: "call", asked: ["model", "effort"] };
+		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route } }))).toMatchObject({ ok: true, route });
+		expect(await routing.prepare(routed, spawn("3", "worker", { replaces: { id: "1", route }, asked: { model: TERRA } }))).toMatchObject({ ok: true, route: { model: TERRA, asked: ["model"] } });
 	});
 });
 
@@ -177,7 +372,7 @@ describe("a role nobody was chosen for", () => {
 		const worker = routing.prepare(routed, spawn("1", "worker"));
 		const scout = routing.prepare(routed, spawn("2", "scout"));
 		await settle();
-		await routing.answer("chat-a", [{ key: "role:worker", pick: null }, { key: "role:scout", pick: claude }], "shared");
+		await routing.answer("chat-a", [{ key: "role:worker" }, { key: "role:scout", pick: claude }], "shared");
 		expect(await worker).toMatchObject({ ok: false, code: "cancelled" });
 		expect(await scout).toMatchObject({ ok: true });
 		expect(await routing.prepare(routed, spawn("3", "worker"))).toMatchObject({ ok: false, code: "cancelled" });
@@ -201,7 +396,7 @@ describe("a role nobody was chosen for", () => {
 		const { routing, routed } = setup();
 		const waiting = routing.prepare(routed, spawn("1", "worker"));
 		await settle();
-		await Promise.all([routing.answer("chat-a", [{ key: "role:worker", pick: gpt }], "shared"), routing.answer("chat-a", [{ key: "role:worker", pick: null }], "shared")]);
+		await Promise.all([routing.answer("chat-a", [{ key: "role:worker", pick: gpt }], "shared"), routing.answer("chat-a", [{ key: "role:worker" }], "shared")]);
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt" } });
 	});
 
@@ -210,7 +405,7 @@ describe("a role nobody was chosen for", () => {
 		void routing.prepare(routed, spawn("1", "worker"));
 		void routing.prepare(chatOf("chat-b").routed, spawn("2", "worker"));
 		await settle();
-		await routing.answer("chat-a", [{ key: "role:worker", pick: null }], "shared");
+		await routing.answer("chat-a", [{ key: "role:worker" }], "shared");
 		expect([routing.setup("chat-a").length, routing.setup("chat-b").length]).toEqual([0, 1]);
 	});
 
@@ -266,7 +461,7 @@ describe("a restarted subagent", () => {
 		routing.failed(failed, { error: "You have hit your usage limit" });
 		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
 		await settle();
-		expect(routing.setup("chat-a")).toMatchObject([{ key: "attempt:1", replaces: { problem: { code: "refused" }, current: { accountId: "gpt" } } }]);
+		expect(routing.setup("chat-a")).toMatchObject([{ key: "attempt:1", replaces: { problem: { code: "refused" }, current: { model: TERRA } } }]);
 		await routing.answer("chat-a", [{ key: "attempt:1", pick: claude }], "shared");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "claude", from: "attempt" } });
 		expect([state.shared.worker?.accountId, chat.choices]).toEqual(["gpt", {}]);
@@ -291,7 +486,7 @@ describe("a restarted subagent", () => {
 
 	describe("with the refusals dev3 keeps", () => {
 		const HOUR = 3_600_000;
-		const kept = () => setup({ refusals: { noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused } });
+		const kept = () => setup({ refusals: { noteRefused: noteHarnessAccountRefused, out: harnessAccountOut } });
 		const until = (id: string) => harnessAccountRefusedUntil(id, failed.model.provider);
 		beforeEach(() => _resetUsageReadings());
 

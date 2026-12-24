@@ -308,9 +308,23 @@ export class AgentPromptLedger {
 		this.callEnded({ ...input, harness: "claude" }, false);
 	}
 
-	/** UserPromptSubmit, Stop or SessionEnd of a Claude session: its input box is back. */
-	claudeSessionReturned(taskId: string, sessionId: string): void {
-		this.sessionReturned(taskId, sessionId, "claude");
+	/**
+	 * UserPromptSubmit, Stop or SessionEnd of a Claude session: its input box is back. A background subagent may still
+	 * wait on its own prompt then: `awaitsAnswer` names it.
+	 */
+	claudeSessionReturned(taskId: string, sessionId: string, awaitsAnswer: (agentId: string) => boolean = () => false): void {
+		this.sessionReturned(taskId, sessionId, "claude", awaitsAnswer);
+	}
+
+	/** A denial that interrupts stops this one agent. Claude reports no end of its call then. */
+	claudeAgentInterrupted(taskId: string, sessionId: string, agentId: string | null): void {
+		const task = this.tasks.get(taskId);
+		if (!task) return;
+		const closed = new Set<string>();
+		this.takeWhere(task, (p) => !p.statusTracked && p.harness === "claude" && p.sessionId === sessionId && p.agentId === agentId, closed);
+		task.inFlight.delete(agentKey(sessionId, agentId));
+		this.announce(taskId, closed);
+		this.dropIfEmpty(taskId, task);
 	}
 
 	/**
@@ -419,11 +433,11 @@ export class AgentPromptLedger {
 		this.dropIfEmpty(call.taskId, task);
 	}
 
-	private sessionReturned(taskId: string, sessionId: string, harness: PromptHarness): void {
+	private sessionReturned(taskId: string, sessionId: string, harness: PromptHarness, awaitsAnswer: (agentId: string) => boolean = () => false): void {
 		const task = this.tasks.get(taskId);
 		if (!task) return;
 		const closed = new Set<string>();
-		this.takeWhere(task, (p) => !p.statusTracked && p.harness === harness && p.sessionId === sessionId, closed);
+		this.takeWhere(task, (p) => !p.statusTracked && p.harness === harness && p.sessionId === sessionId && !(p.agentId && awaitsAnswer(p.agentId)), closed);
 		for (const key of [...task.inFlight.keys()]) if (key.startsWith(`${sessionId}\u0000`)) task.inFlight.delete(key);
 		this.announce(taskId, closed);
 		this.dropIfEmpty(taskId, task);

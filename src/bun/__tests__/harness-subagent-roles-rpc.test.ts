@@ -17,7 +17,7 @@ import * as data from "../data";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { _setHarnessAutoDeps } from "../harness/auto-account";
-import { SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
+import { saveSharedRoles, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
 import { DEV3_HOME } from "../paths";
 import { _setHarnessConversationDeps } from "../rpc-handlers/harness-conversation";
 import { harnessSubagentRoleHandlers as rpc, routedChat, subagentRouting } from "../rpc-handlers/harness-subagent-roles";
@@ -26,11 +26,11 @@ let project: Project;
 let task: Task;
 let main: { projectId: string; taskId: string };
 let side: { projectId: string; taskId: string };
-const pick = { accountId: "gpt", model: { provider: "openai", id: "terra" }, thinkingLevel: "high" as const };
+const pick = { model: { provider: "openai", id: "terra" }, thinkingLevel: "high" as const };
 
 beforeEach(async () => {
 	requireTestSandbox();
-	rmSync(join(DEV3_HOME, SUBAGENT_ROLES_FILE), { force: true });
+	for (const file of [SUBAGENT_ROLES_FILE, SUBAGENT_ACCOUNTS_FILE]) rmSync(join(DEV3_HOME, file), { force: true });
 	pushed.length = 0;
 	setOwnHarnessEnabled(true);
 	const path = mkdtempSync(join(tmpdir(), "dev3-test-roles-"));
@@ -68,7 +68,7 @@ describe("who does a subagent role", () => {
 		expect(Object.keys((await rpc.getHarnessSubagentRoles(main)).chat)).toEqual(["scout"]);
 	});
 
-	it("is not saved when the account cannot do it", async () => {
+	it("is not saved when no account can do it", async () => {
 		expect(await rpc.setHarnessSubagentRole({ scope: "shared", role: "vision", pick })).toEqual({ problem: { code: "images", model: "Terra" } });
 		expect((await rpc.getHarnessSubagentRoles({})).shared).toEqual({});
 	});
@@ -77,12 +77,12 @@ describe("who does a subagent role", () => {
 		const waiting = subagentRouting.prepare(routedChat(main), { childId: "1", label: "job", role: "scout" });
 		await vi.waitFor(() => expect(pushed).toContainEqual(["harnessSubagentSetupChanged", expect.objectContaining({ taskId: main.taskId })]));
 		expect(await rpc.getHarnessSubagentSetup(side)).toEqual([]);
-		await rpc.answerHarnessSubagentSetup({ ...side, answers: [{ key: "role:scout", pick: null }], scope: "chat" });
+		await rpc.answerHarnessSubagentSetup({ ...side, answers: [{ key: "role:scout" }], scope: "chat" });
 		await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "role:scout", pick }], scope: "chat" });
 		expect(await waiting).toMatchObject({ ok: true, route: { from: "chat" } });
 	});
 
-	describe("on Auto", () => {
+	describe("with several accounts", () => {
 		const signIns = (type: "oauth" | "api_key") => [{ provider: "openai", type }];
 		const accounts = [
 			{ id: "busy", label: "Busy", signedIn: true, signIns: signIns("oauth") },
@@ -90,7 +90,8 @@ describe("who does a subagent role", () => {
 			{ id: "metered", label: "Metered", signedIn: true, signIns: signIns("api_key") },
 		];
 		const models = async () => [{ provider: "openai", id: "terra", name: "Terra", thinkingLevels: ["low" as const, "high" as const] }];
-		const auto = { ...pick, accountId: AUTO_ACCOUNT_ID };
+		/** As an older dev3 saved it. */
+		const auto = { ...pick, accountId: AUTO_ACCOUNT_ID, payment: "subscription" as const };
 		const prepare = () => subagentRouting.prepare(routedChat(main), { childId: "1", label: "job", role: "worker" });
 
 		async function withUsage(used: Record<string, number>) {
@@ -99,23 +100,32 @@ describe("who does a subagent role", () => {
 				accounts: async () => ({ accounts }), models,
 				reading: (id) => (id in used ? { capturedAt: Date.now(), windows: [{ id: "primary", usedPercent: used[id], resetsAt: Date.now() + 3_600_000, windowMinutes: 300 }] } : null),
 			});
-			await rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick: auto });
+			await saveSharedRoles({ worker: auto });
 		}
 		afterEach(() => _setHarnessAutoDeps({}));
 
-		it("runs on the subscription with the most measured room", async () => {
+		it("starts the question on the subscription with the most measured room, and saves the answer for every chat", async () => {
 			await withUsage({ busy: 90, free: 10 });
-			expect(await prepare()).toMatchObject({ ok: true, route: { accountId: "free", auto: true, payment: "subscription" } });
+			const waiting = prepare();
+			await vi.waitFor(async () => expect(await rpc.getHarnessSubagentSetup(main)).toMatchObject([{ key: "account:openai", account: { suggested: "free" } }]));
+			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "account:openai", accountId: "free" }], scope: "shared" });
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "free", payment: "subscription" } });
+			expect((await rpc.getHarnessSubagentRoles({})).providers).toMatchObject([{ provider: "openai", chosen: "free", options: [{ accountId: "busy" }, { accountId: "free" }, { accountId: "metered", payment: "api" }] }]);
 		});
 
-		it("fails with nothing measured instead of guessing", async () => {
+		it("asks once the chosen one's reading says it is spent, and offers no key instead", async () => {
+			await withUsage({ busy: 100, free: 10 });
+			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "busy" })).toMatchObject({ settings: { providers: [{ chosen: "busy" }] } });
+			const waiting = prepare();
+			await vi.waitFor(async () => expect(await rpc.getHarnessSubagentSetup(main)).toMatchObject([{ account: { why: { code: "limit" }, options: [{ accountId: "free" }] } }]));
+			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "account:openai" }], scope: "shared" });
+			expect(await waiting).toMatchObject({ ok: false, code: "cancelled" });
+		});
+
+		it("refuses an account that is not signed in to the provider", async () => {
 			await withUsage({});
-			expect(await prepare()).toMatchObject({ ok: false, code: "unavailable", problem: { code: "auto-no-data" } });
-		});
-
-		it("never falls back to an account that pays by API key", async () => {
-			await withUsage({ busy: 100, free: 100 });
-			expect(await prepare()).toMatchObject({ ok: false, code: "unavailable", problem: { code: "auto-limits" } });
+			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "nobody" })).toEqual({ problem: { code: "removed" } });
+			await expect(rpc.setHarnessSubagentAccount({ provider: "openai", accountId: 5 as never })).rejects.toThrow();
 		});
 	});
 

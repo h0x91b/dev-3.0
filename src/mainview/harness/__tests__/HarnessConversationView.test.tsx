@@ -1,5 +1,6 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessActiveSubagent, type HarnessConversationEvent, type HarnessSubagentPart, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
@@ -24,6 +25,7 @@ import userEvent from "@testing-library/user-event";
 import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	answerHarnessPayment: vi.fn(),
@@ -32,6 +34,7 @@ const request = vi.hoisted(() => ({
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	interruptHarnessForSteer: vi.fn(),
+	cancelHarnessHistorySearch: vi.fn(),
 	abortHarnessToolCall: vi.fn(),
 	stopHarnessSubagent: vi.fn(),
 	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
@@ -3017,6 +3020,7 @@ describe("HarnessConversationView review 2571 fixes", () => {
 	});
 
 	it("copies without the async clipboard, as over plain http on a phone, and says when it could not (W2)", async () => {
+		startAutoClock();
 		Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
 		const execCommand = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
 		Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
@@ -3589,6 +3593,23 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await waitFor(() => expect(meter).toHaveTextContent("53% left until compaction"));
 		await pick(/Sol/, other);
 		await waitFor(() => expect(meter).toHaveTextContent("68% context left"));
+	});
+
+	it.each([
+		{ picked: "anthropic", shown: true },
+		{ picked: "claude-proxy", shown: false },
+	])("shows Claude's account limits by the provider the next turn runs on, whoever else lists the model: $picked", async ({ picked, shown }) => {
+		const id = "claude-opus-5-5";
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { ...choice, accountId: "acc-1", model: { provider: picked, id } } } }));
+		request.listHarnessModels.mockResolvedValue(["claude-proxy", "anthropic"].map((provider) => ({ provider, id, name: "Claude Opus 5.5", contextWindow: 200_000 })));
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, contextTokens: 20_000, replies: 1 });
+		renderView();
+		// The share left needs the listed model: the provider is known from here on.
+		await waitFor(() => expect(screen.getByTestId("harness-usage-meter")).toHaveTextContent("90% context left"));
+		const limits = { source: "claude", accountId: "acc-1", capturedAt: Date.now(), creditsBalance: null, monthlyCredits: null, planType: null, windows: [{ id: "five_hour", usedPercent: 42, resetsAt: Date.now() + 3_600_000, windowMinutes: 300 }] };
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:agentRateLimitsUpdated", { detail: { snapshots: [], generatedAt: Date.now(), dev3Agent: [limits] } })));
+		if (shown) expect(screen.getByTestId("harness-meter-limits")).toHaveTextContent("42%");
+		else expect(screen.queryByTestId("harness-meter-limits")).toBeNull();
 	});
 
 	it("drops a read that a push overtook: the push is the newer of the two", async () => {
@@ -5815,6 +5836,29 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			fireEvent.keyDown(document.body, { key: "Escape" });
 			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
 			outside.remove();
+		});
+
+		it("leaves the page's keys alone out of sight, though the last click was in its chat", async () => {
+			request.getHarnessConversation.mockResolvedValue(running());
+			const view = (shown: boolean) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} shown={shown} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view(true));
+			fireEvent.pointerDown(await screen.findByText("newest reply"));
+			rerender(view(false));
+			const find = { key: "f", code: "KeyF", ctrlKey: true };
+			fireEvent.keyDown(document.body, find);
+			expect(screen.queryByTestId("chat-search")).toBeNull();
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			rerender(view(true));
+			fireEvent.pointerDown(screen.getByText("newest reply"));
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			fireEvent.keyDown(document.body, find);
+			expect(screen.getByTestId("chat-search")).toBeInTheDocument();
 		});
 
 		describe("with a steer pending", () => {

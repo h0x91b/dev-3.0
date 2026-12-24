@@ -1,5 +1,7 @@
 # Artifact template choice (dev3 / free-form / My template) reaches agents as a launch env var
 
+> Extended by `decisions/2026/12/24/dev3-artifacts-off-per-project.md`: the setting is now called "dev3 artifacts" and has a fourth mode, `"disabled"`, which does change the protocol text per launch.
+
 ## Context
 
 #1848 asked to turn the dev3 artifact template off globally, per project, and per artifact. The protocol body is one static text shared by every task (and at its Windows size cap), so it cannot carry a per-project value. `decisions/2026/10/04/explicit-non-html-request-overrides-template.md` only covered an explicit request for Markdown or no HTML, not free-form HTML.

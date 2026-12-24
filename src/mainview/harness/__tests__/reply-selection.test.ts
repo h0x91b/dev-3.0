@@ -99,10 +99,10 @@ describe("readChatSelection", () => {
 		expect(readChatSelection(select(root, "first reply", "tool output"), root)).toBeNull();
 	});
 
-	it("offers nothing outside replies, in a streaming reply, outside the root, or for a collapsed selection", () => {
+	it("offers nothing outside replies, outside the root, or for a collapsed selection", () => {
 		const root = mount(`<div data-testid="user"><p>my own message</p></div><div data-chat-text="" data-reply-quote="" data-reply-streaming="true"><p>still streaming</p></div>`);
+		expect(readChatSelection(select(root, "still", "streaming"), root)).toMatchObject({ excerpt: "still streaming", quotable: true });
 		expect(readChatSelection(select(root, "my own", "message"), root)).toBeNull();
-		expect(readChatSelection(select(root, "still", "streaming"), root)).toBeNull();
 		const other = document.createElement("div");
 		expect(readChatSelection(select(root, "still", "streaming"), other)).toBeNull();
 		const selection = window.getSelection()!;
@@ -132,7 +132,7 @@ describe("chat text roots and blocks", () => {
 		expect(readChatSelection(select(root, "a reply", "a reply"), root)).toMatchObject({ excerpt: "a reply", quotable: true });
 	});
 
-	it("finds the paragraph, item, fence or table under a right-click, and nothing on chrome or a streaming reply", () => {
+	it("finds the paragraph, item, fence or table under a right-click, in a streaming reply too, and nothing on chrome", () => {
 		const root = mount(`<div data-chat-text="" data-reply-quote="" data-reply-streaming="false">
 			<p>First <strong>para</strong></p>
 			<ul><li>item <em>one</em></li></ul>
@@ -148,7 +148,7 @@ describe("chat text roots and blocks", () => {
 		expect(at("cell")?.block.tagName).toBe("TABLE");
 		expect(at("para")?.quotable).toBe(true);
 		expect(chatTextBlockAt(root.querySelector("button"), root)).toBeNull();
-		expect(at("streaming")).toBeNull();
+		expect(at("streaming")).toMatchObject({ quotable: true });
 		expect(at("tool output")).toBeNull();
 		expect(chatTextBlockAt(textNode(root, "para"), document.createElement("div"))).toBeNull();
 	});

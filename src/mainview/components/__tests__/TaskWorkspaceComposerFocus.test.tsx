@@ -15,6 +15,7 @@ const request = vi.hoisted(() => ({
 	exitCopyModeAllPanes: vi.fn().mockResolvedValue(undefined),
 	getAgents: vi.fn(),
 	taskPaneState: vi.fn(),
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	getTaskReview: vi.fn().mockResolvedValue(null),
 	listHarnessSkills: vi.fn().mockResolvedValue({ scope: "own:", skills: [] }),
@@ -102,6 +103,9 @@ describe("chat tabs and the composer", () => {
 		tab("Terminal").focus();
 		_noteGestureForTests();
 		fireEvent.keyDown(tab("Terminal"), { key: "ArrowRight" });
+		expect(tab("dev3 Agent 1")).toHaveFocus();
+		// Enter on the focused tab: a click with no pointer behind it.
+		fireEvent.click(tab("dev3 Agent 1"), { detail: 0 });
 		await screen.findByTestId("harness-composer");
 		await act(async () => {});
 		expect(tab("dev3 Agent 1")).toHaveFocus();
@@ -140,6 +144,18 @@ describe("chat tabs and the composer", () => {
 		await screen.findByTestId("harness-composer");
 		await act(async () => {});
 		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("focuses a dev3 task's conversation on the first click back from its terminal tab", async () => {
+		render(workspace({ ...task, agentId: DEV3_AGENT_ID, harnessChats: undefined, sessionState: { panes: [{ ...task.sessionState!.panes[0], paneId: "%5", main: false }] } }));
+		await screen.findByRole("tab", { name: /^dev3 Agent/ });
+		// Mounted behind the terminal, as it stays while the user works there.
+		await waitFor(() => expect(composer()).not.toBeNull());
+		clickTab("Terminal");
+		expect(composer()).not.toHaveFocus();
+
+		clickTab("dev3 Agent");
+		await waitFor(() => expect(composer()).toHaveFocus());
 	});
 
 	it("still focuses a chat the user launches, even right after working in another chat of the task", async () => {

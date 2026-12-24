@@ -1,0 +1,1 @@
+A QA scope of the dev server (`DEV3_QA_SCOPE`) now gives the app its own home, temp folder and agent config folders, opens no window, and refuses real agent programs unless you name a folder of stand-ins with `DEV3_QA_AGENTS_DIR`. Skills, hooks and trust entries of an unreleased branch no longer reach the real `~/.claude` or `~/.codex` during agents' checks.

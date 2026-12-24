@@ -22,7 +22,7 @@ export const TERMINAL_WINDOW_MENU_GROUPS: readonly TerminalWindowMenuGroup[] = [
 export interface TerminalWindowMenuScope {
 	window: TmuxWindowEntry;
 	taskId: string;
-	/** False for a session's last window, which tmux never closes. */
+	/** False for a last window the host keeps, one a terminal agent leads. */
 	closable: boolean;
 	t: TFunction;
 	select: () => void;

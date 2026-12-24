@@ -2,6 +2,8 @@
 
 Superseded on 2026-11-05 by `decisions/2026/11/05/shared-background-scheduler-start.md`: the scheduler did not run headless before that change; both entries now start it through `startBackgroundSchedulers()`.
 
+Extended on 2026-12-24 by `decisions/2026/12/24/automations-on-dev3-agent.md`: a due run may be blocked with a reason instead of firing, and dev3 Agent runs record how they went.
+
 ## Context
 
 Automations (scheduled agent runs, borrowed from superset) need a recurrence engine (RFC 5545 RRULE + timezone), persistence, and a scheduler that fires while the app — desktop or `dev3 remote` headless — is running. Superset's documented gaps: no completion tracking, silent offline skips, at-least-once delivery surprises.

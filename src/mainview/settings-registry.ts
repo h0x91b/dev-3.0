@@ -200,6 +200,15 @@ export const SETTINGS_ENTRIES = [
 		storage: "sidecar",
 	},
 	{
+		id: "user-profile-answer-labels",
+		category: "profile",
+		section: "profile",
+		titleKey: "userProfile.answerLabels",
+		descriptionKey: "userProfile.answerLabelsDesc",
+		anchor: "user-profile-answer-labels",
+		storage: "sidecar",
+	},
+	{
 		id: "user-profile-topics",
 		category: "profile",
 		section: "profile",

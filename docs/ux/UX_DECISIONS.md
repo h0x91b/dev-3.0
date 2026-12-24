@@ -12,7 +12,11 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
+
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
+
+2026-12-24 — Subagent accounts: one per provider under the roles, shown only with several; at its limit the dock asks, one button switches. Record `one-subagent-account-per-provider`.
 
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
 
@@ -408,8 +412,8 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 ## 2026-07-05 — Agent rate-limit indicator is ambient header status, not a cockpit metric
 
-- **Rule:** account-wide agent rate-limit usage renders as a passive icon+percent indicator in the global header's stateful-indicators zone (next to prevent-sleep); hidden until data exists, `warning` token ≥80%, `danger` ≥95%; its enable toggle lives in Global Settings → Agents (`rate-limit-tracking` entry, `settings-registry.ts`).
-- **Why:** it is a diagnostic "battery gauge" the user must see before hitting a limit — not a motivational countable signal (cockpit rejected) and not task-scoped (task surfaces rejected).
+- **Rule:** account-wide rate-limit usage renders as a passive icon+percent indicator in the global header (next to prevent-sleep); hidden until data exists, `warning` token ≥80%, `danger` ≥95%; its enable toggle lives in Global Settings → Agents (`rate-limit-tracking` entry, `settings-registry.ts`).
+- **Why:** a "battery gauge" to see before hitting a limit, not a countable signal (cockpit rejected) and not task-scoped. Exception (2026-12-22): a dev3 Agent chat runs on its own account, so its usage meter shows that account's limits.
 - **Status:** Implemented. Evidence: `GlobalHeader.tsx`, `ux-architecture.yaml` global_header.allowed.
 ## 2026-07-03 — Inline help: one registry, three layers (Tooltip / HelpSpot / help mode)
 
@@ -700,8 +704,13 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
-2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
+2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
+2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
 2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
+2026-12-24 — Permission card: another task's Claude permission prompt answered in a dev3 chat; Allow once, Deny and stop, Open terminal, none primary, no "always". Rejected: typed keys, a dialog. `answer-permission-prompts-through-the-hook`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
 2026-12-24 — dev3 accounts: named by who pays, typed name beside. `name-accounts-by-their-sign-in`.
+2026-12-24 — Automations: Agent = Default agent or the launch picker; API-key consent is a checkbox there; history shows outcome and why not started. Rejected: a status screen. `automations-on-dev3-agent`.
+2026-12-24 — `Resolve and remove`: destructive ghost beside Resolve, anchored confirm; off while the agent works on it. Rejected: undo toast, modal. `discussion-resolve-and-remove`.
+2026-12-24 — A dev3 answer's turn line names its profile topics and level; a click opens the scale card. The user chose it over his own "no controls under answers". Rejected: one-click Too simple / Too complex, an always-visible row. `profile-level-label-under-answers`.

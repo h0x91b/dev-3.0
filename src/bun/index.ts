@@ -62,12 +62,14 @@ import { resolveUserHome } from "../shared/user-home";
 import { normalizeEnvPath } from "../shared/env-path";
 import { applyFullShellEnvToProcess, getShellRcFiles, getUserShell, resolveShellEnv } from "./shell-env";
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
+import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
 import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./remote-access-server";
 import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
 import { killModelSidecarNow } from "./model-sidecar";
 import { installAgentSkills } from "./agent-skills";
+import { installAgentKillGuard } from "./agent-kill-guard";
 import { retireLowBattery } from "./low-battery";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
 import { healClaudeAccountDirs, syncCodexAccountRules } from "./agent-accounts";
@@ -84,6 +86,7 @@ import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
+import { configureCommandThread } from "./harness/command-thread";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { configureClipboardImageWorker } from "./clipboard-image-reader";
@@ -134,6 +137,9 @@ let lastBuildTime = BUILD_TIME;
 log.info(`=== dev-3.0 starting [${lastBuildTime}] ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
+
+const httpRequestLimit = takeHttpRequestLimit(process.env);
+log.info("HTTP requests at once", { limit: httpRequestLimit });
 
 // First: before skills install into the Claude config dir, any tmux server start, or any env read.
 {
@@ -236,6 +242,7 @@ scheduleReportPreviousHostCrashes();
 			viewsDir: PATHS.VIEWS_FOLDER,
 			commit: BUILD_COMMIT,
 		}, log);
+		installAgentKillGuard();
 	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).
@@ -479,6 +486,7 @@ configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clip
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
+configureCommandThread(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "background-commands-worker.js"));
 configureAgentUsageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "agent-usage-worker.js"));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
@@ -523,7 +531,7 @@ const readiness = createRendererReadinessWatchdog({
 		// genuinely usable, so this is where the automated packaged-build proof
 		// gets its marker, carrying the measurement the budget is set against.
 		// No-op without DEV3_READY_MARKER_FILE.
-		writeAppReadyMarker(APP_VERSION, elapsedMs);
+		writeAppReadyMarker(APP_VERSION, elapsedMs, httpRequestLimit);
 	},
 	onTimeout: (timeoutMs) => failDesktopLaunch(timeoutMs),
 });

@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
-vi.mock("../user-profile-store", () => ({ loadProfileSection: vi.fn(async () => "") }));
+vi.mock("../user-profile-store", () => ({ loadTurnProfile: vi.fn(async () => ({ section: "", topics: [] })) }));
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
 vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
 
 import * as data from "../data";
-import { loadProfileSection } from "../user-profile-store";
+import { loadTurnProfile } from "../user-profile-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { BALANCED_PROGRESS } from "../../shared/harness-progress";
@@ -36,12 +36,25 @@ describe("a dev3 harness turn's context", () => {
 		expect(context.appendSystemPrompt).toEqual([{ part: "protocol", text: harnessSkillBodyFor("worktree") }]);
 	});
 
+	it("drops dev3 artifacts from the next turn once the project or the global setting turns them off", async () => {
+		const protocol = async () => (await harnessTurnContext(ids)).appendSystemPrompt?.[0]?.text;
+		vi.mocked(data.getProject).mockResolvedValue({ ...project, artifactTemplate: "disabled" } as Project);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree", true));
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree"));
+		vi.mocked(loadSettings).mockResolvedValueOnce({ artifactTemplate: "disabled" } as GlobalSettings);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree", true));
+	});
+
 	it("carries the user profile, read fresh for whose code the task runs", async () => {
-		vi.mocked(loadProfileSection).mockImplementation(async (foreign) => (foreign ? "levels only" : "levels and note"));
-		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels and note" });
+		const topics = [{ id: "a", name: "Backend", level: "expert" as const, setBy: "person" as const, levelAt: 1 }];
+		vi.mocked(loadTurnProfile).mockImplementation(async (foreign) => ({ section: foreign ? "levels only" : "levels and note", topics }));
+		const own = await harnessTurnContext(ids);
+		expect(own.appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels and note" });
+		expect(own.profileTopics).toEqual(topics);
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
 		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels only" });
-		vi.mocked(loadProfileSection).mockResolvedValue("");
+		vi.mocked(loadTurnProfile).mockResolvedValue({ section: "", topics: [] });
 	});
 
 	it("adds the task's recent notes as their own block", async () => {

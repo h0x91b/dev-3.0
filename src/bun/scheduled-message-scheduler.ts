@@ -739,7 +739,7 @@ async function fireQueuedMessage(
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
 					? "fired late, queued for the agent's next turn"
 					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
-						? "fired late, waiting for Claude's next step"
+						? "fired late, waiting for Claude's current tool call or turn to end"
 					: "fired late, landing once the terminal is quiet";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message ${what}: "${preview}"`,

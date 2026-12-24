@@ -8,12 +8,12 @@ vi.mock("../rpc-handlers/tmux-pty", () => {
 	class ResumeUnavailableError extends Error {
 		constructor(readonly reason: string, message: string, readonly panes?: unknown[]) { super(message); }
 	}
-	return { ResumeUnavailableError, assertResumeAccountUsable: vi.fn(), resumeTaskSession: vi.fn(), sessionStateOrLostCodexPane: vi.fn(), taskTerminalAlive: vi.fn() };
+	return { ResumeUnavailableError, assertResumeAccountUsable: vi.fn(), resumeTaskSession: vi.fn(), sessionStateOrLostCodexPane: vi.fn(), taskTerminalInUse: vi.fn() };
 });
 import { resumeCliAgent } from "../cli-agent-resume";
 import { getTask } from "../data";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
-import { assertResumeAccountUsable, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalAlive } from "../rpc-handlers/tmux-pty";
+import { assertResumeAccountUsable, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalInUse } from "../rpc-handlers/tmux-pty";
 import { _resetAgentRequestsForTests, createAgentRequest, pendingAgentLaunchDialogs, resolveAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 
 const project = { id: "project-1", name: "Fixture", path: "/repo" } as Project;
@@ -30,7 +30,7 @@ beforeEach(() => {
 	vi.clearAllMocks(); _resetAgentRequestsForTests();
 	vi.mocked(getPushMessage).mockReturnValue(push);
 	vi.mocked(getTask).mockResolvedValue(task);
-	vi.mocked(taskTerminalAlive).mockResolvedValue(false);
+	vi.mocked(taskTerminalInUse).mockResolvedValue(false);
 	vi.mocked(assertResumeAccountUsable).mockResolvedValue("/claude-config");
 	vi.mocked(sessionStateOrLostCodexPane).mockResolvedValue({ panes } as any);
 	vi.mocked(resumeTaskSession).mockResolvedValue({ kind: "resumed", url: "ws://x", result: resumed });
@@ -52,7 +52,7 @@ describe("dev3 agent resume", () => {
 	});
 
 	it("touches nothing and asks nobody when the terminal is already running", async () => {
-		vi.mocked(taskTerminalAlive).mockResolvedValue(true);
+		vi.mocked(taskTerminalInUse).mockResolvedValue(true);
 		await expect(resumeCliAgent({ project, task, requester, allowAgentLatest: false })).resolves.toEqual({ outcome: "already-running", taskId: task.id, seq: 7, backend: "tmux" });
 		expect(push).not.toHaveBeenCalled();
 		expect(resumeTaskSession).not.toHaveBeenCalled();
@@ -130,7 +130,7 @@ describe("dev3 agent resume", () => {
 	it("re-checks after approval: a session resumed from the app meanwhile is left alone", async () => {
 		const pending = resumeCliAgent({ project, task, requester, allowAgentLatest: false });
 		await vi.waitFor(() => expect(push).toHaveBeenCalled());
-		vi.mocked(taskTerminalAlive).mockResolvedValue(true);
+		vi.mocked(taskTerminalInUse).mockResolvedValue(true);
 		await answer(true);
 		await expect(pending).resolves.toMatchObject({ outcome: "already-running" });
 		expect(resumeTaskSession).not.toHaveBeenCalled();

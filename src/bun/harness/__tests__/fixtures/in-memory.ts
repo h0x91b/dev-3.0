@@ -289,3 +289,13 @@ export async function runAsyncSubagentsInMemory(): Promise<unknown> {
 		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 	}
 }
+
+/** Runs the scenarios of `background-command-host.ts`. */
+export async function runBackgroundCommandsInMemory(): Promise<unknown> {
+	const workDir = enter("background-commands", (chunkPath, dir) => [chunkPath, dir]);
+	try {
+		return asFile(await (await import("./background-command-host")).runScenarios());
+	} finally {
+		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+	}
+}

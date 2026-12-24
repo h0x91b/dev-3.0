@@ -46,7 +46,7 @@ export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent, coordi
 		const picked = event.taskPatch?.configId ?? (isDev3Variant(task) ? task.configId : null);
 		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked, loadSettingsSync(), task.foreignCode) });
 	}
-	// An automation's "default" is the terminal default: it predates dev3 and runs unattended.
+	// An automation settled its agent before this (`automation-launch.ts`): unnamed here means the terminal default.
 	if (event.preparation?.launch.label === "automation") return { task, event };
 	const settings = loadSettingsSync();
 	if (isCoordinatorTask(task)) {

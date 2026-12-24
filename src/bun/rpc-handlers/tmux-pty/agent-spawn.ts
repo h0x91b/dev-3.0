@@ -13,6 +13,7 @@ import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
 import { assertTerminalAgent } from "../../../shared/dev3-agent";
+import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { markAgentPane } from "../../agent-prompt";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -160,6 +161,7 @@ async function spawnAgentInTaskOnce(params: {
 	const freshSessionId = crypto.randomUUID();
 	// Per-launch account for THIS extra pane (independent of the main pane's).
 	const projectEnv = await repoConfig.resolveProjectEnv(rootProject, task.worktreePath, { foreignCode: task.foreignCode });
+	const artifactTemplateEnv = ensureArtifactTemplateEnv(project, task, task.worktreePath);
 	const reservationKey = `${task.id}:spawn:${freshSessionId}`;
 	const cmdOptions: agents.CommandOptions = {
 		sessionId: freshSessionId,
@@ -170,6 +172,7 @@ async function spawnAgentInTaskOnce(params: {
 		bedrockProfile: params.bedrockProfile !== undefined ? params.bedrockProfile : task.bedrockProfile,
 		autoRouting: await autoRoutingContext(project, reservationKey, projectEnv),
 		protocolMode: taskProtocolMode(project, task),
+		artifactsOff: isArtifactsOffEnv(artifactTemplateEnv),
 	};
 	let launchAccountId = params.accountId;
 	let launchBedrockProfile: string | null | undefined;
@@ -224,7 +227,7 @@ async function spawnAgentInTaskOnce(params: {
 		...AGENT_ENV_DEFAULTS,
 		...projectEnv,
 		...buildAgentEnv(extraEnv, task.id),
-		...ensureArtifactTemplateEnv(project, task, task.worktreePath),
+		...artifactTemplateEnv,
 	};
 	await ensureAgentTrust(task.worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(task.worktreePath, resolvedBaseCmd, tmuxCmd, {

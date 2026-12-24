@@ -8,9 +8,10 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
-import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
+import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
+import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -119,6 +120,8 @@ export interface HarnessTurnRequest {
 	progressReminders?: false;
 	/** The agent's open and newly dismissed questions (`questionNoteExtension`). Omitted: no note. */
 	questionNote?: HarnessQuestionNote;
+	/** What the user's level changes under answers ask of the agent (`level-notes.ts`). Omitted: nothing new. */
+	levelNote?: string;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
@@ -135,7 +138,7 @@ export interface HarnessTurnRequest {
 	subagent?: HarnessSubagentRun;
 	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
 	taskWatch?: HarnessTaskWatchTurn;
-	/** A dev3 chat's own turn: the `offer_task_message` tool, answered by the host. */
+	/** A dev3 chat's own turn: the `offer_task_message` and `show_permission_requests` tools, answered by the host. */
 	messageOffers?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
@@ -230,7 +233,10 @@ export interface HarnessTurnResult {
 	/** Messages in the session's context after the turn. */
 	contextMessages: number;
 	lastStopReason?: string;
+	/** Without the hidden topic line. */
 	lastText: string;
+	/** The names that line held, when the turn ended on an answer long enough for a label. */
+	topics?: string[];
 	activeTools: string[];
 	durationMs: number;
 	stopCause?: HarnessStopCause;
@@ -256,10 +262,14 @@ export interface HarnessSteer {
 	from?: "agent";
 	/** What the subagents whose results it carries spent: kept in the session as pi takes it. */
 	spend?: HarnessSpend[];
+	/** Told right before it, as a run's opening `levelNote` is. */
+	levelNote?: string;
 }
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
+/** pi wrote the assistant message that just ended to its session, as entry `entryId`. */
+export const MESSAGE_STORED = "message_stored";
 /** The host's own events: the worker of this turn has sent nothing for `silentMs`, and it sends again. */
 export const WORKER_SILENT = "dev3_worker_silent";
 export const WORKER_ANSWERS = "dev3_worker_answers";
@@ -321,7 +331,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
-	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply };
+	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply }
+	/** The host's answer to the turn's `background-command` call `callId`. */
+	| { op: "background-command-reply"; callId: string; reply: HarnessCommandReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -400,15 +412,17 @@ export type WorkerToHost =
 	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }
 	/** The running turn's model asks the user, or withdraws a question; answered with `ask-user-reply`. */
 	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall }
-	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
-	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall }
 	/** An `image_gen` call; the host answers with `image-gen-reply`. `image-gen-cancel` stops the one still open. */
 	| { type: "image-gen"; runId: string; callId: string; call: HarnessImageGenCall }
 	| { type: "image-gen-cancel"; runId: string; callId: string }
+	/** An `offer_task_message` or `show_permission_requests` call; the host answers with `message-offer-reply`. */
+	| { type: "message-offer"; runId: string; callId: string; call: HarnessCardCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
 	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
 	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */
-	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall };
+	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall }
+	/** A `bash` call for the background, or a `background_command` one; the host answers with `background-command-reply`. */
+	| { type: "background-command"; runId: string; callId: string; call: HarnessCommandCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

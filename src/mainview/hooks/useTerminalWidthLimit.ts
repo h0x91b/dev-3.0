@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
 	lastCellWidth,
-	lastKnownSideBySide,
 	rememberCellWidth,
 	rememberSideBySide,
 	TERMINAL_LINE_LIMIT,
 	terminalWidthState,
+	useKnownSideBySide,
 	useTerminalFullWidth,
 	type TerminalAreaChrome,
 } from "../terminal-width";
@@ -17,14 +17,15 @@ import type { TerminalFitMetrics } from "../TerminalView";
  */
 export function useTerminalWidthLimit({ taskId, sideBySide: reading, chrome, liveKeys }: {
 	taskId: string;
-	/** Undefined until the first layout reading lands. */
+	/** Undefined for tmux, whose tab row remembers it, and until the first native layout lands. */
 	sideBySide: boolean | undefined;
 	chrome: TerminalAreaChrome;
 	/** The views mounted now; an unmounted pane's last report must not count. */
 	liveKeys: readonly string[];
 }) {
 	const fullWidth = useTerminalFullWidth();
-	const sideBySide = reading ?? lastKnownSideBySide(taskId);
+	const known = useKnownSideBySide(taskId);
+	const sideBySide = reading ?? known;
 	useEffect(() => {
 		if (reading !== undefined) rememberSideBySide(taskId, reading);
 	}, [taskId, reading]);

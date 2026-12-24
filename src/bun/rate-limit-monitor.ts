@@ -24,6 +24,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { readAllAccountLimits } from "./harness/account-limits";
+import { CLAUDE_ARTIFACT_SKILL_OVERRIDES } from "../shared/artifacts-switch";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
@@ -79,6 +81,9 @@ export const CLAUDE_STATUSLINE_SETTINGS_PATH = join(RATE_LIMITS_DIR, "claude-sta
 /** The same file plus `awsAuthRefresh`, for launches that inject a picked AWS
  *  profile. A separate path, so the shared file never flips between launches. */
 export const CLAUDE_BEDROCK_SSO_SETTINGS_PATH = join(RATE_LIMITS_DIR, "claude-bedrock-sso-settings.json");
+const withoutArtifacts = (path: string): string => path.replace(/\.json$/, "-no-artifacts.json");
+/** The shared file for launches in a project with dev3 artifacts turned off. */
+export const CLAUDE_NO_ARTIFACTS_SETTINGS_PATH = withoutArtifacts(CLAUDE_STATUSLINE_SETTINGS_PATH);
 /** Claude runs this when Bedrock credentials fail. It reads the AWS_PROFILE the
  *  launch injected, so one command serves every profile. */
 export const AWS_SSO_REFRESH_COMMAND = "aws sso login";
@@ -111,14 +116,17 @@ const SEGMENT_FLAGS: Record<StatusLineSegmentMode, string> = { usage: "", accoun
  * tracking is on, statusLine is also routed through `dev3 statusline`. With
  * `awsSsoRefresh`, an expired AWS SSO session opens the browser login itself;
  * `segment` picks what the wrapper adds after the user's own statusLine.
+ * `artifactsOff` hides the dev3 artifact skills from the model.
  */
 export function buildClaudeManagedSettings(
 	dev3Bin: string,
 	includeStatusLine: boolean,
 	awsSsoRefresh = false,
 	segment: StatusLineSegmentMode = "usage",
+	artifactsOff = false,
 ): Record<string, unknown> {
 	const settings: Record<string, unknown> = { skipDangerousModePermissionPrompt: true };
+	if (artifactsOff) settings.skillOverrides = CLAUDE_ARTIFACT_SKILL_OVERRIDES;
 	if (includeStatusLine) {
 		settings.statusLine = { type: "command", command: `"${dev3Bin}" statusline${SEGMENT_FLAGS[segment]}` };
 	}
@@ -130,15 +138,22 @@ export function buildClaudeManagedSettings(
  * Write (once) the dev3-managed Claude settings file and return its path. Always
  * carries skipDangerousModePermissionPrompt; includes the statusLine wrapper only
  * when rate-limit tracking is on, and `awsAuthRefresh` (in its own file) when
- * `awsSsoRefresh`. Returns null when writing fails — callers then simply skip
- * `--settings` injection.
+ * `awsSsoRefresh`. `artifactsOff` gets its own file too, because projects with and
+ * without it launch side by side. Returns null when writing fails — callers then
+ * simply skip `--settings` injection.
  */
-export function ensureClaudeStatusLineSettings(includeStatusLine = true, awsSsoRefresh = false, segment: StatusLineSegmentMode = "usage"): string | null {
-	const path = awsSsoRefresh ? CLAUDE_BEDROCK_SSO_SETTINGS_PATH : CLAUDE_STATUSLINE_SETTINGS_PATH;
+export function ensureClaudeStatusLineSettings(
+	includeStatusLine = true,
+	awsSsoRefresh = false,
+	segment: StatusLineSegmentMode = "usage",
+	artifactsOff = false,
+): string | null {
+	const base = awsSsoRefresh ? CLAUDE_BEDROCK_SSO_SETTINGS_PATH : CLAUDE_STATUSLINE_SETTINGS_PATH;
+	const path = artifactsOff ? withoutArtifacts(base) : base;
 	try {
 		mkdirSync(RATE_LIMITS_DIR, { recursive: true });
 		const dev3Bin = join(homedir(), ".dev3.0", "bin", "dev3");
-		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh, segment));
+		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh, segment, artifactsOff));
 		let current = "";
 		try {
 			current = readFileSync(path, "utf-8");
@@ -588,6 +603,7 @@ const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude:
 export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport> {
 	const now = Date.now();
 	if (!(await trackingEnabled())) {
+		cachedReport = null;
 		return { snapshots: [], generatedAt: now };
 	}
 	const byAccount = new Map<string, AgentRateLimitSnapshot>();
@@ -654,15 +670,33 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 			source: "kimi-code",
 			...(keys[p.id]?.trim() ? {} : { missingKey: true }),
 		})),
+		dev3Agent: dev3AgentSnapshots(now),
 		generatedAt: now,
 	};
 	cachedReport = report;
 	return report;
 }
 
+function dev3AgentSnapshots(now: number): AgentRateLimitSnapshot[] {
+	return readAllAccountLimits()
+		.filter((snapshot) => isRateLimitSnapshotRecent(snapshot, now))
+		.map((snapshot) => withElapsedResets(snapshot, now));
+}
+
+/** Shows a change in the dev3 Agent accounts' stored limits now, not at the next poll. */
+export function pushDev3AgentLimits(): void {
+	if (!cachedReport || !pushMessageFn) return;
+	const report = { ...cachedReport, dev3Agent: dev3AgentSnapshots(Date.now()) };
+	const key = reportKey(report);
+	if (key === reportKey(cachedReport)) return;
+	cachedReport = report;
+	lastPushedKey = key;
+	pushMessageFn("agentRateLimitsUpdated", cachedReport);
+}
+
 /** Change-detection key: pushes happen only when the meaningful bits move. */
 function reportKey(report: AgentRateLimitsReport): string {
-	return report.snapshots
+	return [...report.snapshots, ...(report.dev3Agent ?? [])]
 		.map(
 			(s) =>
 				`${rateLimitLoginKey(s)}:${s.capturedAt}:${s.activeAt ?? ""}:${s.windows.map((w) => `${w.id}=${w.usedPercent}@${w.resetsAt}`).join(",")}:${s.creditsBalance}:${s.monthlyCredits ? `${s.monthlyCredits.used}/${s.monthlyCredits.limit}@${s.monthlyCredits.resetsAt}` : ""}:${s.spendLimit ? `${s.spendLimit.usedUsd}/${s.spendLimit.limitUsd}/${s.spendLimit.period}` : ""}`,

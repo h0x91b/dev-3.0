@@ -16,7 +16,9 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
-import { withoutProfileSection } from "../shared/user-profile";
+import { CLAUDE_MESSAGE_RULE } from "../shared/agent-skill-content";
+import { PROFILE_SECTION_HEADING, withoutProfileSection } from "../shared/user-profile";
+import { quoteIfUnsafe } from "../shared/agent-adapters/shell";
 
 const log = createLogger("agent-system-prompt");
 
@@ -60,6 +62,41 @@ function readIfPresent(path: string): string | null {
 	}
 }
 
+/**
+ * The Claude launch line with a protocol file that says how dev3's messages arrive, for a session that has dev3's mod.
+ * Never stops a launch. Ahead of the user profile, which has to stay the file's last section (`withoutProfileSection`).
+ */
+export function withClaudeMessageRule(command: string): string {
+	try {
+		return swapInMessageRule(command);
+	} catch (err) {
+		log.warn("Claude starts without the rule about dev3's messages", { error: String(err) });
+		return command;
+	}
+}
+
+function swapInMessageRule(command: string): string {
+	for (const file of readNames()) {
+		const name = /^(claude(?!-inbox)(?:-.+)?)\.md$/.exec(file)?.[1];
+		const flag = `--append-system-prompt-file ${quoteIfUnsafe(join(AGENT_PROMPTS_DIR, file))}`;
+		if (!name || !command.includes(flag)) continue;
+		const body = readFileSync(join(AGENT_PROMPTS_DIR, file), "utf-8");
+		const at = body.indexOf(`\n\n${PROFILE_SECTION_HEADING}`);
+		const cut = at < 0 ? body.length : at;
+		const path = ensureAgentSystemPromptFile(name.replace(/^claude/, "claude-inbox"), body.slice(0, cut) + CLAUDE_MESSAGE_RULE + body.slice(cut));
+		return command.replace(flag, () => `--append-system-prompt-file ${quoteIfUnsafe(path)}`);
+	}
+	return command;
+}
+
+function readNames(): string[] {
+	try {
+		return readdirSync(AGENT_PROMPTS_DIR);
+	} catch {
+		return [];
+	}
+}
+
 /** The files that carry the user profile, named apart so a launch without it never shares one. */
 export function profilePromptFileName(base: string, foreignCode: boolean): string {
 	return `${base}-profile${foreignCode ? "-foreign" : ""}`;
@@ -67,13 +104,7 @@ export function profilePromptFileName(base: string, foreignCode: boolean): strin
 
 /** Take the user profile back out of every prompt file, after the person erased something. A pending launch still finds its file. */
 export function withoutProfileInPromptFiles(): void {
-	let names: string[];
-	try {
-		names = readdirSync(AGENT_PROMPTS_DIR);
-	} catch {
-		return;
-	}
-	for (const file of names.filter((name) => /-profile(-foreign)?\.md$/.test(name))) {
+	for (const file of readNames().filter((name) => /-profile(-foreign)?\.md$/.test(name))) {
 		const text = readIfPresent(join(AGENT_PROMPTS_DIR, file));
 		if (text === null) continue;
 		try {

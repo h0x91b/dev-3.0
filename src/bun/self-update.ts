@@ -28,6 +28,7 @@ import {
 	type InstallMethod,
 	type UpdatePlan,
 } from "../shared/self-update";
+import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../shared/http-request-limit";
 import type { UpdateChannel } from "../shared/update-channel";
 import { DEV3_HOME } from "./paths";
 import { REMOTE_LOG_FILE, REMOTE_ROLLBACK_DIR, readRemoteState, writeRemoteState } from "./remote-state";
@@ -109,7 +110,8 @@ export async function buildPlan(channel: UpdateChannel): Promise<PlanResult> {
 	// local one on an error path. Feeding that in made the cask drift comparison
 	// always mismatch (so every cask box was permanently refused), and made
 	// `lastUpdate` record "X to X".
-	const runningVersion = (await getLocalVersion()).version;
+	const local = await getLocalVersion();
+	const runningVersion = local.version;
 
 	if (check.error) {
 		const plan: UpdatePlan = { kind: "refused", reason: `Update check failed: ${check.error}` };
@@ -123,7 +125,7 @@ export async function buildPlan(channel: UpdateChannel): Promise<PlanResult> {
 		const plan: UpdatePlan = {
 			kind: "refused",
 			reason:
-				`The ${channel} feed offers ${check.version}, which is a different channel's build than this one. ` +
+				`The ${channel} feed offers ${check.version}, but this build's own channel is "${local.channel}". ` +
 				"Self-update does not cross channels — change the channel in Settings and install that build once by hand.",
 		};
 		return { install, plan, runningVersion, summary: describePlan(plan, install) };
@@ -938,7 +940,7 @@ export function spawnDetached(bin: string, args: string[], env: Record<string, s
 	const inherited: Record<string, string> = {};
 	if (process.env[VIEWS_DIR_AUTO_ENV] && !env.DEV3_VIEWS_DIR) inherited.DEV3_VIEWS_DIR = "";
 	const proc = spawn([bin, ...args], {
-		env: { ...process.env, ...inherited, ...env, [VIEWS_DIR_AUTO_ENV]: "", DEV3_REMOTE_LOG_FILE: logFile },
+		env: { ...process.env, ...inherited, ...env, [VIEWS_DIR_AUTO_ENV]: "", DEV3_REMOTE_LOG_FILE: logFile, [HTTP_REQUEST_LIMIT_ENV]: String(HTTP_REQUEST_LIMIT) },
 		stdout: logFd as never,
 		stderr: logFd as never,
 		stdin: "ignore",

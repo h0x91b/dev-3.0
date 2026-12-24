@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import TaskAgeStamps from "../TaskAgeStamps";
 import { I18nProvider } from "../../i18n";
@@ -49,6 +50,7 @@ describe("TaskAgeStamps", () => {
 	});
 
 	it("names both clocks in their tooltips", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		renderStamps({ createdAt: ago(6 * DAY), movedAt: ago(2 * HOUR) });
 		await user.hover(screen.getByTestId("age-created"));

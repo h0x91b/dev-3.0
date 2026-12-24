@@ -36,8 +36,9 @@ import type {
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
-import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
+import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessCommandCall, HarnessCommandHost, HarnessCommandReply } from "./background-bash";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
 
 export interface HarnessWorkerPolicy {
@@ -196,12 +197,13 @@ interface LiveTurn {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
 	onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
-	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
+	onOffer?: (call: HarnessCardCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
 	onSubagent?: HarnessSubagentHost;
 	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
 	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
 	imageGen: Map<string, AbortController>;
+	onCommand?: HarnessCommandHost;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -327,6 +329,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
+			else if (message.type === "background-command") this.answerCommand(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
@@ -451,6 +454,7 @@ export class HarnessAccountWorker {
 		onDiscussion?: LiveTurn["onDiscussion"],
 		onSubagent?: LiveTurn["onSubagent"],
 		onImageGen?: LiveTurn["onImageGen"],
+		onCommand?: LiveTurn["onCommand"],
 	): Promise<HarnessTurnResult> {
 		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
@@ -465,7 +469,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -494,8 +498,8 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** A turn's `offer_task_message` call; a turn without a handler is refused, never hung. */
-	private answerOffer(runId: string, callId: string, call: HarnessOfferCall): void {
+	/** A turn's `offer_task_message` or `show_permission_requests` call; a turn without a handler is refused, never hung. */
+	private answerOffer(runId: string, callId: string, call: HarnessCardCall): void {
 		const handler = this.live.get(runId)?.onOffer;
 		const reply = handler
 			? handler(call).catch((error: unknown): HarnessOfferReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
@@ -539,6 +543,17 @@ export class HarnessAccountWorker {
 			: Promise.resolve<HarnessSubagentReply>({ ok: false, error: "not available in this conversation" });
 		void reply.then((answer) => {
 			if (!this.exited) this.send({ op: "subagent-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's background command: answered as it has started, never as it ends. A turn without a handler is refused. */
+	private answerCommand(runId: string, callId: string, call: HarnessCommandCall): void {
+		const handler = this.live.get(runId)?.onCommand;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessCommandReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+			: Promise.resolve<HarnessCommandReply>({ ok: false, error: "not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "background-command-reply", callId, reply: answer });
 		});
 	}
 

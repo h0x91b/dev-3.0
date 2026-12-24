@@ -14,6 +14,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { _resetEventToggleMemory } from "../event-toggle-memory";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	listHarnessModels: vi.fn(async () => []),
 	listExtensions: vi.fn(async () => ({ enabled: true, extensions: [] })),

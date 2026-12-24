@@ -204,6 +204,15 @@ describe("artifact template provisioning", () => {
 		expect(existsSync(join(off.DEV3_ARTIFACT_TEMPLATE_DIR, "AUTHORING.md"))).toBe(true);
 	});
 
+	it("tells a launch only that dev3 artifacts are off, and still gives the dev3 starter to `dev3 artifact-template`", () => {
+		const worktreePath = join(tempDir("dev3-artifacts-disabled-"), "task-container", "worktree");
+		const off = { ...project("/repo"), artifactTemplate: "disabled" as const };
+		expect(ensureArtifactTemplateEnv(off, task(), worktreePath)).toEqual({ DEV3_ARTIFACTS: "off" });
+		expect(existsSync(join(worktreePath, ".."))).toBe(false);
+		const starter = provisionArtifactStarter(off, task(), { worktreePath, settings: null });
+		expect(existsSync(join(starter.dir, "AUTHORING.md"))).toBe(true);
+	});
+
 	it("fails loudly when the bundled starter is incomplete", () => {
 		const root = tempDir("dev3-artifact-missing-");
 		const sourceDir = join(root, "bundle");

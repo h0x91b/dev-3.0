@@ -323,6 +323,25 @@ describe("a live Claude Code terminal", () => {
 		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "dropped" } });
 	});
 
+	it.each([
+		["after the current step", "step", { kind: "queued", at: expect.any(String), after: "step" }],
+		["when the turn ends", undefined, { kind: "queued", at: expect.any(String) }],
+	])("says that Claude reads it %s, then that it was read", async (_when, detail, state) => {
+		connected({ status: "in-progress" });
+		const id = await offer();
+		const click = sendOffer(source, id);
+		const message = await take();
+		await ackFromClaude(claudeAt, message.id, "queued", detail);
+		expect((await click).state).toEqual(state);
+		await ackFromClaude(claudeAt, message.id, "started");
+		expect((await viewOffer(source, id)).state).toMatchObject({ kind: "sent", read: true });
+	});
+
+	it("shows the title the user gave the task", async () => {
+		connected({ title: "Auto title", customTitle: "My title" });
+		expect((await viewOffer(source, await offer())).recipient.title).toBe("My title");
+	});
+
 	it("does not claim a queued message once its session is gone", async () => {
 		connected();
 		const id = await offer();

@@ -131,11 +131,11 @@ describe("a delivery", () => {
 		expect(recorder).toHaveBeenLastCalledWith({ kind: "test" }, "dropped", "the prompt was removed");
 	});
 
-	it("lets only another agent's message join the running turn, and keeps its origin", async () => {
-		void send({ origin: "peer", atNextStep: true });
-		void send({ atNextStep: true });
-		expect(await takeForClaude(target)).toMatchObject({ origin: "peer", atNextStep: true });
-		expect(await takeForClaude(target)).not.toHaveProperty("atNextStep");
+	it("tells the session whose words each message is", async () => {
+		void send({ origin: "peer" });
+		void send({});
+		expect(await takeForClaude(target)).toMatchObject({ origin: "peer" });
+		expect(await takeForClaude(target)).toMatchObject({ origin: "user" });
 	});
 
 	it("takes the caller's id, once", async () => {

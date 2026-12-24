@@ -48,11 +48,10 @@ describe("who Auto may choose", () => {
 		expect(await pick()).toMatchObject({ ok: false, why: "no-account" });
 	});
 
-	it("leaves out an account that does not list the model, its effort or its images", async () => {
+	it("leaves out an account that does not list the model or its effort", async () => {
 		setup({ a: { used: 10, models: [] }, b: { used: 50 } });
 		expect(await pick()).toMatchObject({ ok: true, accountId: "b", basis: "only" });
 		expect(await pick({ thinkingLevel: "max" })).toMatchObject({ ok: false, why: "no-account" });
-		expect(await pick({ needsImages: true })).toMatchObject({ ok: false, why: "no-account" });
 	});
 
 	it("does not take a list it could not read for one without the model", async () => {

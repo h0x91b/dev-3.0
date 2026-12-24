@@ -1,7 +1,9 @@
 import "../harness/conversation.css";
+import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics } from "../harness/AnswerTopics";
+import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -10,6 +12,7 @@ import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
 import { activeSubagentItem, subagentEndWord, SubagentResultCard, subagentResultItem } from "../harness/SubagentCard";
+import { CommandResultCard, useCommandEndWords } from "../harness/BackgroundCommands";
 import { SubagentStrip } from "../harness/SubagentStrip";
 import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
@@ -23,7 +26,7 @@ import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { blockEntryIds, type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -94,6 +97,8 @@ interface HarnessConversationViewProps {
 	review?: ReviewComment[];
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
 	handoffSource?: string | null;
+	/** False while the view stays mounted out of sight; showing it again counts as entering it. */
+	shown?: boolean;
 }
 
 /** Chats this window last saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
@@ -185,13 +190,13 @@ function SubagentRestartRow({ part, projectId, taskId }: { part: HarnessSubagent
 	);
 }
 
-type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
-	if (part.kind === "subagent") return "subagent";
+	if (part.kind === "subagent" || part.kind === "command") return part.kind;
 	return part.kind === "text" ? "you" : eventGlyph(part);
 }
 
@@ -297,6 +302,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 						<SubagentRestartRow part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent" ? (
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind === "command" ? (
+						<CommandResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind !== "text" ? (
 						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (
@@ -575,6 +582,8 @@ export interface AgentMessageProps {
 	/** Per block, when the blocks come from several messages (`mergedToolSteps`): its message's item scope and batch. */
 	scopes?: readonly string[];
 	batches?: readonly number[];
+	/** Per block of the running turn: the stored message it is part of already, so a discussion can hang on it. */
+	entryIds?: readonly (string | undefined)[];
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -595,6 +604,8 @@ export interface AgentMessageProps {
 	turnStats?: HarnessTurnStats;
 	/** Its turn is the newest that ended: the footer shows at rest, not only on hover. */
 	newestTurn?: boolean;
+	/** The profile topics its turn's answer named, when this is the last message it wrote. */
+	topics?: HarnessAnswerTopic[];
 	/** Approved MCP servers its turn could not use, when this is the last message it wrote. */
 	mcpProblems?: HarnessMcpProblem[];
 	/** The Markdown its turn wrote, when this is the turn's last message: "Copy as Markdown" goes under it. */
@@ -636,7 +647,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 
 const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
 
-const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, topics, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -651,7 +662,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 		if (block.kind === "text") {
 			if (!block.text) return;
 			endStep();
-			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || undefined} />);
+			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || entryIds?.[index]} />);
 			return;
 		}
 		if (block.kind === "thinking") {
@@ -711,9 +722,10 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 				{mcpProblems && mcpProblems.length > 0 && <McpTurnNote problems={mcpProblems} />}
 				{(turnStats || copyText) && (
 					// The turn's own line: Copy first, where the eye leaves the reply, then its figures.
-					<div className="flex min-h-7 items-center gap-2" data-testid="harness-turn-actions">
+					<div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2" data-testid="harness-turn-actions">
 						{copyText && <CopyButton text={copyText} label={t("harness.copyAsMarkdown")} testId="harness-copy-reply" className={`-ms-1.5 ${copyResting ? "" : TURN_ACTION_REVEAL}`} />}
 						{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
+						{topics && !stopped && !error && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
 					</div>
 				)}
 			</article>
@@ -895,7 +907,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
@@ -937,7 +949,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
-	useComposerEntryFocus(taskId, composerInput, state.status === "ready");
+	useComposerEntryFocus(taskId, composerInput, state.status === "ready", shown);
 	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
 	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
 	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
@@ -1001,7 +1013,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, scrollRef, textScale, hold, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, hold, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1018,6 +1030,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// Escape acts on this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
 	const clickedInside = useRef(false);
+	// Out of sight, the page and its keys belong to the terminal.
+	if (shown === false) clickedInside.current = false;
 	useEffect(() => {
 		const onPointer = (e: globalThis.PointerEvent) => {
 			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
@@ -1078,14 +1092,19 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// A steer the turn took in splits its blocks: what streamed before it, the user's row, then what came after.
 	const liveSegments = useMemo(() => {
 		if (!shownLive) return [];
-		const unstored = (blocks: HarnessLiveBlock[]) => withoutDiscussionCalls(blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
-		const segments: { blocks: HarnessLiveBlock[]; steer?: HarnessLiveSteer }[] = [];
+		const ids = blockEntryIds(shownLive);
+		const mainBlocks = new Set(withoutDiscussionCalls(shownLive.blocks));
+		const unstored = (from: number, to?: number) => {
+			const own = shownLive.blocks.slice(from, to).map((block, index) => ({ block, id: ids[from + index] })).filter(({ block }) => mainBlocks.has(block) && (block.kind !== "tool" || !storedToolIds.has(block.id)));
+			return { blocks: own.map(({ block }) => block), entryIds: own.map(({ id }) => id) };
+		};
+		const segments: { blocks: HarnessLiveBlock[]; entryIds: (string | undefined)[]; steer?: HarnessLiveSteer }[] = [];
 		let from = 0;
 		for (const steer of shownLive.steers ?? []) {
-			segments.push({ blocks: unstored(shownLive.blocks.slice(from, steer.after)), steer });
+			segments.push({ ...unstored(from, steer.after), steer });
 			from = steer.after;
 		}
-		segments.push({ blocks: unstored(shownLive.blocks.slice(from)) });
+		segments.push(unstored(from));
 		return segments;
 	}, [shownLive, storedToolIds]);
 
@@ -1176,17 +1195,31 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		for (const part of fresh) endedKnown.current.add(part.subagent.subagentId);
 		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessSubagent.announceEnd", { label: plainRefs(part.subagent.label), status: t(subagentEndWord(part)) })).join(" "));
 	}, [subagents, t]);
+	const commands = state.status === "ready" ? state.conversation.commands : undefined;
+	const commandEnd = useCommandEndWords();
+	const endedCommands = useRef<Set<string> | null>(null);
+	useEffect(() => {
+		if (!commands) return;
+		const fresh = commands.results.filter((part) => !endedCommands.current?.has(part.commandId));
+		const first = endedCommands.current === null;
+		endedCommands.current ??= new Set();
+		for (const part of fresh) endedCommands.current.add(part.commandId);
+		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: part.command, status: commandEnd(part) })).join(" "));
+	}, [commands, commandEnd, t]);
 	// A result the agent has not read yet waits at the end; once a message brings it, that message shows it.
-	const untold = useMemo(() => {
+	const { untold, untoldCommands } = useMemo(() => {
 		const told = new Set<string>();
 		const note = (parts: readonly HarnessUserPart[] | undefined) => {
-			for (const part of parts ?? []) if (part.kind === "subagent") told.add(part.subagent.subagentId);
+			for (const part of parts ?? []) {
+				if (part.kind === "subagent") told.add(part.subagent.subagentId);
+				else if (part.kind === "command") told.add(part.commandId);
+			}
 		};
 		for (const message of [...messages, ...tailMessages]) if (message.role === "user") note(message.parts);
 		note(live?.parts);
 		for (const steer of live?.steers ?? []) note(steer.parts);
-		return (subagents?.results ?? []).filter((part) => !told.has(part.subagent.subagentId));
-	}, [subagents, messages, tailMessages, live?.parts, live?.steers]);
+		return { untold: (subagents?.results ?? []).filter((part) => !told.has(part.subagent.subagentId)), untoldCommands: (commands?.results ?? []).filter((part) => !told.has(part.commandId)) };
+	}, [subagents, commands, messages, tailMessages, live?.parts, live?.steers]);
 	useEffect(() => {
 		const fresh = openQuestions.filter((question) => !announced.current.has(question.id));
 		if (fresh.length === 0) return;
@@ -1279,6 +1312,23 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		return onShownReply(copies, messages, discussed.hidden);
 	}, [messages, discussed, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
 
+	// What the card under an answer may do: it writes as the user, so only where the composer could.
+	const rewriteNow: AnswerActions["rewrite"] = runningNow !== null || readyConversation?.runningPrompt ? "running" : !readyConversation?.composer.choice || readyConversation.newerVersion || hibernated || payment || dockedApproval || readyConversation.handoff?.state === "preparing" ? "unavailable" : "ready";
+	const { onSending } = paging;
+	const answerActions = useMemo<AnswerActions>(() => ({
+		projectId, taskId, rewrite: rewriteNow, onHidden: focusComposer,
+		send: async (text) => {
+			const landed = onSending();
+			try {
+				const result = await api.request.sendHarnessMessage({ projectId, taskId, text });
+				if ("busy" in result) toast.info(t("userProfile.answer.running"));
+				else if ("runId" in result) landed();
+			} catch (err) {
+				toast.error(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+			}
+		},
+	}), [projectId, taskId, rewriteNow, focusComposer, onSending, t]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -1342,6 +1392,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const turnEnds = onShownReply(runLastMessages(messages, runStarts, running), messages, discussed.hidden);
 	const runStats = { ...windowRuns?.stats, ...state.conversation.runStats };
 	const runMcp = { ...windowRuns?.mcp, ...state.conversation.runMcp };
+	const runTopics = { ...windowRuns?.topics, ...state.conversation.runTopics };
 	if (hasNewer) for (const end of turnEnds.keys()) if (cutAtEnd(messages, end)) turnEnds.delete(end);
 	const newestEnded = hasNewer ? null : [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
@@ -1405,8 +1456,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		// Never the index: the page slides as messages arrive, and an index in the key would mount every row again.
 		const key = message.id;
 		if (message.role === "user") {
+			const traced = onlyDiscussions(message.parts) ? discussions.standing(message.parts) : null;
+			if (traced?.length === 0) return null;
 			speaker("you");
-			if (onlyDiscussions(message.parts)) return <DiscussionTrace key={key} {...timeOf(message.at)} parts={message.parts} entries={message.id} onShow={discussions.show} />;
+			if (traced) return <DiscussionTrace key={key} {...timeOf(message.at)} parts={traced} entries={message.id} onShow={discussions.show} />;
 			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
@@ -1481,6 +1534,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					taskId={taskId}
 					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
 					newestTurn={turnEnds.get(index) === newestEnded}
+					topics={turnEnds.has(index) ? runTopics[turnEnds.get(index) as string] : undefined}
 					mcpProblems={turnEnds.has(index) ? runMcp[turnEnds.get(index) as string] : undefined}
 					{...replyCopy(index, run?.last ?? index)}
 				/>
@@ -1502,7 +1556,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					rows.push(
 						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
 							<ToolAbortRunContext.Provider value={liveTurn.runId}>
-								<AgentMessage blocks={segment.blocks} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+								<AgentMessage blocks={segment.blocks} entryIds={segment.entryIds} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
 							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
@@ -1536,6 +1590,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
+					<AnswerActionsContext.Provider value={answerActions}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
@@ -1567,6 +1622,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 								</StreamRow>
 							))}
+							{!hasNewer && untoldCommands.map((part) => (
+								<StreamRow key={part.commandId} glyph="command">
+									<CommandResultCard part={part} projectId={projectId} taskId={taskId} />
+								</StreamRow>
+							))}
 							{activity && !liveApproval && (
 								<StreamRow>
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
@@ -1596,6 +1656,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
 						</div>
 					)}
+					</AnswerActionsContext.Provider>
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
@@ -1618,7 +1679,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			</p>
 			{replyComments.dock}
 			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}

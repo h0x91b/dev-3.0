@@ -15,6 +15,7 @@ import {
 } from "../shared/agent-message-hold-timing";
 import {
 	AGY_SKILL_BODY,
+	ARTIFACTS_BY_ENV_NOTICE,
 	ARTIFACT_AUTHORING_STEPS,
 	ARTIFACT_CHAT_RULES,
 	ARTIFACT_FORMAT_RULES,
@@ -116,6 +117,8 @@ description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${CODEX_SKILL_BODY}
 ## On session start
 
@@ -138,6 +141,8 @@ description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${OMP_SKILL_BODY}
 ## On session start
 
@@ -158,6 +163,8 @@ description: "${COMPACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${AGY_SKILL_BODY}
 ## On session start
 
@@ -177,6 +184,8 @@ name: dev3
 description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 ${GENERIC_SKILL_BODY}
 ## On session start
@@ -760,7 +769,7 @@ may use hooks). \`render\` runs again on every update of a streaming reply.
 | Slot | Def | Notes |
 |---|---|---|
 | \`ctx.harnessMarkdownBlocks\` | \`{ id, languages, order?, render(block) }\` | A reply's fenced block of a listed lower-case language. \`block\`: \`{ code, language, meta, complete, scope, Markdown }\`. Return \`null\` to pass it on; the end of the chain is the plain code block |
-| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\` and \`offer_task_message\` are refused |
+| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\`, \`offer_task_message\` and \`show_permission_requests\` are refused |
 | \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks with room for the dock). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
 
 \`\`\`js
@@ -1003,7 +1012,7 @@ the conversation of the turn it broke, never here.
 | **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, or an item registered through another context | Use your own prefix |
 | "This folder is not a dev3 extension: contributes.commands needs engines.dev3 to start at 1.2.0 …" on install | Commands declared with an older \`engines.dev3\` floor | Use \`^1.2.0\` |
 | **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
-| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" (or \`offer_task_message\`) | A conversation-slot def is invalid | Fix the def |
+| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" (or \`offer_task_message\`, \`show_permission_requests\`) | A conversation-slot def is invalid | Fix the def |
 | A fence or tool card looks like dev3's default, status **Active** | The language is not lower-case in the fence, the tool name differs, \`render\` returned \`null\`, or it threw (Settings: "Item callback failed (harness… · <id>)") | Match the names; check the console |
 | "Open ‹title›" missing from ⇧⌘P | The open task is not a dev3 task, or the panel's \`when\` did not return \`true\` | Open a dev3 task; check \`when\` |
 | Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
@@ -1430,7 +1439,7 @@ A starting situation that generates work, then merges onto the main flow.
 - **The dev server writes its output to a file, not only to the pane.** Everything it prints is mirrored as plain text to \`<taskDir>/logs/dev-server.log\` — beside the worktree, so it never shows up in \`git status\`. That is what lets an agent grep a stack trace, tail a failing build, or find the request that 500'd without attaching to a terminal: \`dev3 dev-server logs [--lines N]\` prints the tail, and the file itself greps (its path is in \`dev3 dev-server status\`). Each start begins a fresh log, and colours and progress-bar redraws are stripped, so it reads like a log rather than a terminal recording.
 - **Slice features small enough for a 30-second check.** The dev server pays off most when a feature is small enough that pressing the button and clicking around for ~30 seconds tells you whether it's done: the new button is there and works, nothing that should exist has vanished, it looks right. If you can't verify a feature that fast, the task was probably too big — split it.
 - **Screenshots → the agent takes them and shows them to you.** With the dev server up (or any page the agent can reach) and a browser tool at hand (agent-browser, Puppeteer, a browser MCP), just say *"take a screenshot and show it to me in dev3"* — the agent will understand: it drives the browser, captures the pixels, and pushes them into the app (\`dev3 show-image\` under the hood). Prefer pixels over prose when the change is visual.
-- **Reports: dev3 Agent answers in the chat, a terminal agent makes a dev3 artifact.** A dev3 Agent chat draws cards, tables, charts, diagrams and pictures right in the reply, so its reports, summaries and comparisons stay there. It makes an artifact when you want something to share with other people, when you ask for one, or when the page needs filters, a form or live data. A terminal has no inline blocks, so there an artifact is the normal way to show a report. An artifact is an HTML page shown right inside dev3's UI — it can embed screenshots, tables from CSVs, charts, anything dynamic. Perfect for reports and for validating what the agent did: often you don't even need to launch the dev server yourself — the agent has already screenshotted everything and presents the finished result as one page. To get one anywhere, tell the agent to *"use a dev3 artifact"*; *"no artifact"* works too.
+- **Reports: dev3 Agent answers in the chat, a terminal agent makes a dev3 artifact.** A dev3 Agent chat draws cards, tables, charts, diagrams and pictures right in the reply, so its reports, summaries and comparisons stay there. It makes an artifact when you want something to share with other people, when you ask for one, or when the page needs filters, a form or live data. A terminal has no inline blocks, so there an artifact is the normal way to show a report. An artifact is an HTML page shown right inside dev3's UI — it can embed screenshots, tables from CSVs, charts, anything dynamic. Perfect for reports and for validating what the agent did: often you don't even need to launch the dev server yourself — the agent has already screenshotted everything and presents the finished result as one page. To get one anywhere, tell the agent to *"use a dev3 artifact"*; *"no artifact"* works too. To use another artifact tool instead, turn dev3 artifacts **Off**: Settings → Tasks & Board → *dev3 artifacts* for every project, or the same setting in one project's settings. Agents then stop making them, existing ones stay, and asking for a dev3 artifact by name still works.
 - **A report can ask you a question back.** An artifact is not read-only: report code can draw a form and send what you fill in straight to the agent that published it (\`window.dev3.sendToAgent\`, documented in the artifact starter's \`AUTHORING.md\`). Pick an option, approve a variant, list the files to skip — it lands in that task's agent pane as if you had typed it, tagged with which artifact and which version you were looking at. It is one-way: the agent answers by republishing the artifact, and you switch to the new version \u2014 anything you had typed and not sent is kept, and the viewer offers to take you back to the version you were answering, where sending still works. The form is deliberately dead on any OTHER older version, in a downloaded copy, and in a tab opened outside the app.
 - **An agent needs a secret → use the private dialog.** Run \`dev3 secret run --env TOKEN -- command args...\`; the user enters the value in dev3, and only that command receives it. Never ask for a secret in chat or pass its value on the CLI. Output is discarded; only success/failure returns. The dialog shows the exact command: it must be trusted because it can save or transmit the secret. No saved credential or automatic approval.
 - **Send a report to someone outside dev3 → ask for a link.** An artifact lives inside the app, so *"share this report"* / *"give me a link"* / *"I want to look at it on my phone"* means the agent folds it into one self-contained HTML file (\`dev3 inline-html\`), publishes it as a GitHub gist — secret by default — and hands back a preview URL it has actually opened and screenshotted. That is \`/dev3-share-artifact\`; re-sharing a regenerated report updates the same gist, so a URL already pasted into an issue keeps working. It refuses to publish a page with an embedded credential and names home paths, emails and tunnel URLs before they go public. A shared report is written for any reader: your dev3 profile, notes and chat tone stay out of it.
@@ -1463,11 +1472,12 @@ Under the hood the agent uses \`dev3 pane run\` / \`dev3 pane logs\` (either bac
 - **Account, model, effort → the chip at the bottom of the message box.** It names the current model; open it to pick a model of any account, then an account that serves it, or the effort, mid-conversation, history and draft kept. Changes apply from the next message. \`/model\` and \`/thinking\` do the same from the keyboard.
 - **"It asks too much" / "it should ask first" → Permissions, in the same chip.** **Ask before changes** or **Bypass permissions**, per chat, from its next batch of tool calls; a request already waiting still needs your answer. New coordinators and reviews of someone else's code start on Bypass, unless Settings saves Ask; a review from before that change stays on Ask until you switch it. Bypass covers tool calls only: dev3's own confirmations (launch, completion, secrets) still ask.
 - **Talking while it works.** With no run, Enter and Tab both send the draft. While it works, Enter steers: the agent reads it after its current step. Tab queues it for after the run (**Up next**, editable). **Stop** ends the turn. So does Esc, except while a steer waits: then Esc interrupts the current step and sends the steer now; **Abort** on one running command stops only that call. Questions and approvals wait in **Needs you** above the message box, a tab each: answer there in any order, or **Dismiss** a question. The agent usually keeps working while its questions wait. It can put up to eight related decisions on one sheet with one send, or show variants as pictures to pick from; ask it for either. A normal message beside a question does not answer it, while writing beside an approval that has stopped the turn counts as Don't run.
-- **Reusing or fixing a message.** The pencil on your last message edits it and gets a new answer (files already changed stay changed). Select text in a reply for Copy, **Copy as Markdown**, **Comment in chat** or **Discuss inline**. A comment goes to the conversation; a discussion opens a thread beside the text, the agent answers in that thread, and **Resolve** folds it to a marker you can open again. Paste or drop images; PDFs are not accepted.
+- **Reusing or fixing a message.** The pencil on your last message edits it and gets a new answer (files already changed stay changed). Select text in a reply for Copy, **Copy as Markdown**, **Comment in chat** or **Discuss inline**. A comment goes to the conversation; a discussion opens a thread beside the text, the agent answers in that thread, and **Resolve** folds it to a marker you can open again. **Resolve and remove** is for a side question worth nothing later: it is gone from the chat for good, and the agent forgets it at the next compaction. Paste or drop images; PDFs are not accepted.
 - **"Where did we talk about X?" → \`⌘F\` (Ctrl+F) in the chat, or \`/find text\`.** It searches every saved message of this chat, far past what is on screen, and lists them; Enter goes back through them, Shift+Enter forward, a click jumps there. Thinking and tool output are not searched, nor what was said before a **Restart**.
 - **Seeing what it did → side panels.** Click a tool step (a command, a file read, a change) or a subagent card to open it in a tab beside the chat; the **Session** tab sums up what waits on you, what changed and what happened since you left. ⌘\\ (Ctrl+Shift+\\ elsewhere) hides them.
-- **Subagents → just ask for them.** "Send scouts to read these three modules": up to six run at once beside the agent's own work, as **Workers** that make changes, read-only **Scouts**, or **Vision**, which looks at the chat images the agent picks for it; more wait in line. **You choose who does each role** (model, account or Auto, effort) in Settings → Agents, or for one chat in the message box's model menu → Subagents; a role nobody chose is asked for on one sheet the first time. The agent names only the role, so it cannot spend on another account. Each answer reaches the agent as soon as that one ends, and wakes it if it had already finished. Those at work are listed above the message box: **Details** shows their steps, **Stop** ends one, **Stop all** the rest; ending the agent's turn with Esc or its **Stop** stops them too. They share the worktree and the chat's permissions and cannot ask you questions. A crash ends them as "Interrupted". **Restart** on a failed one asks the agent to check what is already done and hand over only the rest. Work that needs its own branch is a separate task instead.
+- **Subagents → just ask for them.** "Send scouts to read these three modules", "do this one on Opus with high effort": up to six run at once beside the agent's own work, as **Workers** that make changes, read-only **Scouts**, or **Vision**, which looks at the chat images the agent picks for it; more wait in line. **You choose who does each role** (model and effort; with several accounts of one provider, one of them for all subagents) in Settings → Agents, or for one chat in the message box's model menu → Subagents; a role nobody chose is asked for on one sheet the first time. The agent names the role, and a model or effort only when you asked for one, for that one subagent. If the subagents' account is at its limit or signed out, dev3 asks before it uses another. Each answer reaches the agent as soon as that one ends, and wakes it if it had already finished. Those at work are listed above the message box: **Details** shows their steps, **Stop** ends one, **Stop all** the rest; ending the agent's turn with Esc or its **Stop** stops them too. They share the worktree and the chat's permissions and cannot ask you questions. A crash ends them as "Interrupted". **Restart** on a failed one asks the agent to check what is already done and hand over only the rest. Work that needs its own branch is a separate task instead.
 - **Images → just ask for one** (experimental). It draws, or edits 1 to 5 images you name, on a ChatGPT (Codex) account of yours, whatever model the chat runs on; the result says which account paid. Turn it off or pick the account: Settings → Agents → dev3 Agent.
+- **Servers and long commands → background commands.** Ask it to "start the dev server and go on": the command runs beside the chat, listed above the message box with its time, **Output** and **Stop**. When it ends, the agent gets the exit code and the end of the output, and wakes if it was idle. Stopping the turn leaves these running; closing the task or restarting dev3 ends them. Up to eight run at once per chat.
 - **"Is it running out of context?" → the meter beside Send.** The agent trims its own context when warned (at 80% by default, at 550k tokens on Claude with a 1M window) and is compacted near the limit; the conversation you see stays complete. \`/compact\` does it now, with instructions if you add them. Thresholds in tokens: **Context limits** in the chat's model menu, for every dev3 chat or only this one; in percent per account: Settings → Accounts.
 - **Interrupted, crashed, updated → usually nothing to do.** Temporary provider errors retry up to three times, then offer **Retry**. An app update you ask for pauses each chat after its current step, waits for unsent drafts, and the chats go on after it. After a crash dev3 asks the agent, once, to check what finished and continue. When it cannot tell safely, it asks you for a follow-up instead of rerunning tools. A hibernated chat keeps messages until you wake it.
 - **What it reads.** Your \`~/.agents/AGENTS.md\`, the project's own instructions, and skills (type \`/\`) from \`~/.agents/skills\` and from the task's own \`.agents/skills\` and \`.claude/skills\`. A project skill replaces a global one of the same name; \`/skill:global:<name>\` still reaches it. Someone else's code brings no skills. The list refreshes hourly while the chat is open; \`/reload-skills\` checks for new, edited and deleted ones now, even while it works. A skill only in \`~/.claude/skills\` is not offered. For tools from an MCP server: Settings → Extensions → **MCP servers**, each off until you approve it, never loaded on someone else's code. Many servers cost little: the agent searches their tools by need and loads only the ones it uses; name the server or the tool if it does not think of it. A repo's \`.mcp.json\` is not read. To change what this one chat carries, use its **Context** tab: hide, load, unload or pin a skill, switch a server off, load or unload its tools. It takes effect with your next message.
@@ -1575,7 +1585,7 @@ Off the main flow entirely.
 - **Filter and search by space.** ⇧⌘K matches space names as well as project names, the dashboard has its own field over projects + spaces, and the task funnel grows a **Spaces** group — \`space:"Client X"\` filters tasks anywhere task search runs, and \`is:home\` catches the projects in no space. The active-tasks sidebar gains a **space** scope (every project sharing a space with the current one). It lives in the task workspace, not on the dashboard — the dashboard's project rows already list every task waiting on you, so a panel beside them was showing the same rows twice; for cross-project task search, open any project and switch that sidebar to the globe scope.
 - **Terminals start in the wrong shell, or not at all → Settings → Terminal → Shell.** dev3 follows your login shell by default and falls back to whichever of zsh, bash or sh is installed, which is what makes a minimal Linux box (no zsh, sometimes no bash) work at all. Pin it to \`zsh\`, \`bash\` or \`sh\` when the detected one is not the one you want; a shell that is not installed says so under the picker and names the one actually running. Windows runs PowerShell and ignores the setting.
 - **Stats** — productivity and token-cost dashboards across projects.
-- **Automations** — recurring scheduled agent runs on a cron. For a run nobody has to close, opt it in: \`dev3 automations create|update --self-completion on\` lets each task it creates finish itself with \`dev3 task move --status completed --force\`, no approval dialog. The same opt-in exists per task, granted by the user or by the task that creates it (\`dev3 task create --self-completion on\`); without it \`--force\` is refused, and a task cannot opt itself in. In the app: the automation editor's **When the work is done** field, or the completion chip in the task inspector — open it, pick **Agent completes it** and confirm.
+- **Automations** — recurring scheduled agent runs on a cron, on the user's default agent or one picked for that automation, dev3 Agent included. A dev3 Agent run never switches account or spends an API key by itself: the run history says why one did not start, and the next one waits while an earlier run needs an answer. For a run nobody has to close, opt it in: \`dev3 automations create|update --self-completion on\` lets each task it creates finish itself with \`dev3 task move --status completed --force\`, no approval dialog. The same opt-in exists per task, granted by the user or by the task that creates it (\`dev3 task create --self-completion on\`); without it \`--force\` is refused, and a task cannot opt itself in. In the app: the automation editor's **When the work is done** field, or the completion chip in the task inspector — open it, pick **Agent completes it** and confirm.
 - **Multi-window** — a second window (⇧⌘N) for a second project on another monitor.
 
 ## Sibling skills
@@ -1611,14 +1621,19 @@ const ASK_DEV3_OPENAI_YAML = `interface:
 // The rules and steps are the protocol's own fragments, so the two can never disagree;
 // this file adds only what the protocol leaves to a pointer.
 
+/** An agent whose CLI cannot hide a skill per project still reads its description. */
+const ARTIFACTS_OFF_GUARD = "Skip when $DEV3_ARTIFACTS is off, unless the user asks for a dev3 artifact by name.";
+
 const ARTIFACT_SKILL_DESCRIPTION =
 	"Make, publish and revise a dev3 HTML artifact: copy the task's artifact starter, follow its AUTHORING.md, edit index.html and report.js, then publish or add a version with dev3 show-artifact. Use it inside a dev3 task when the user asks for an artifact or a page, wants something to share with other people, or needs filters, a form or live data. For an agent in a terminal, also whenever a human will read the result (report, summary, daily brief, comparison), even if the user only says 'write it up' or names a .md path (an explicit ask for Markdown, plain text or no HTML skips it; with the template off it makes a free-form page). In a dev3 Agent chat such a report is the reply itself, not an artifact. Also to update an artifact already published. Not for Claude Artifacts, CI/build artifacts or package outputs. Sharing a report as a link outside the app is /dev3-share-artifact.";
 
 const ARTIFACT_SKILL_CONTENT = `---
 name: dev3-artifact
-description: "${ARTIFACT_SKILL_DESCRIPTION}"
+description: "${ARTIFACTS_OFF_GUARD} ${ARTIFACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 # dev3 HTML artifacts — make, publish, revise
 
@@ -1690,9 +1705,11 @@ const SHARE_ARTIFACT_SKILL_DESCRIPTION =
 
 const SHARE_ARTIFACT_SKILL_CONTENT = `---
 name: dev3-share-artifact
-description: "${SHARE_ARTIFACT_SKILL_DESCRIPTION}"
+description: "${ARTIFACTS_OFF_GUARD} ${SHARE_ARTIFACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 # Share an HTML artifact as a link
 
@@ -2012,7 +2029,7 @@ const SHARE_ARTIFACT_SKILL_DIRS = [
  */
 function claudeSkillFiles(): Record<(typeof CLAUDE_SKILL_NAMES)[number], Record<string, string>> {
 	return {
-		dev3: { "SKILL.md": getClaudeSkillContent(), "PROTOCOL.md": CLAUDE_SKILL_BODY },
+		dev3: { "SKILL.md": getClaudeSkillContent(), "PROTOCOL.md": `${ARTIFACTS_BY_ENV_NOTICE}\n\n${CLAUDE_SKILL_BODY}` },
 		"dev3-project-config": { "SKILL.md": CLAUDE_PROJECT_CONFIG_SKILL },
 		"dev3-tmux": { "SKILL.md": CLAUDE_TMUX_SKILL },
 		"dev3-extensions": { "SKILL.md": EXTENSIONS_SKILL_CONTENT },

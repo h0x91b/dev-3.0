@@ -285,13 +285,15 @@ export async function handleMessage(
 			return;
 		}
 		if (data.takenByClaude) {
-			process.stdout.write(`Message delivered to task ${shortId}${recipient}: its Claude took it.\n${reminderLine}`);
+			process.stdout.write(`Message delivered to task ${shortId}${recipient}: its Claude took it. This does not confirm that it acts on it: ` +
+				`ask for a reply, or use --remind-me-in.\n${reminderLine}`);
 			return;
 		}
 		if (data.queuedInClaude) {
 			process.stdout.write(
-				`Message handed to task ${shortId}${recipient}: its Claude is working or shows a prompt and reads it at its ` +
-					`next step. Do not send it again.\n${reminderLine}`,
+				`Message handed to task ${shortId}${recipient}: its Claude is working or shows a prompt. It gets the message ` +
+					`after its current tool call, or when its turn ends. This does not confirm that it acts on it: ask for ` +
+					`a reply, or use --remind-me-in. Do not send it again.\n${reminderLine}`,
 			);
 			return;
 		}

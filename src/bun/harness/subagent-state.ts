@@ -42,10 +42,21 @@ export interface SubagentState {
 	notices: SubagentNotice[];
 }
 
+/** Runs whose prompt never reached the model. */
+export const unreachedRuns = (current: LedgerRecord[]) => new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
+
+/** The notices some run of the conversation took to the agent. */
+export function toldNotices(current: LedgerRecord[]): Set<string> {
+	const unreached = unreachedRuns(current);
+	const told = new Set(inboxLedgerState(current).taken);
+	for (const record of current) if (record.type === "run-start" && !unreached.has(record.runId)) for (const notice of record.told ?? []) told.add(notice);
+	return told;
+}
+
 export function subagentState(records: LedgerRecord[]): SubagentState {
 	const current = currentConversation(records);
-	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
-	const told = new Set(inboxLedgerState(current).taken);
+	const unreached = unreachedRuns(current);
+	const told = toldNotices(current);
 	const dropped = new Set<string>();
 	const heard = new Set<string>();
 	const children = new Map<string, SubagentRecord>();
@@ -53,7 +64,6 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 	const restarted: string[] = [];
 	for (const record of current) {
 		if (record.type === "run-start" && !unreached.has(record.runId)) {
-			for (const notice of record.told ?? []) told.add(notice);
 			for (const id of record.droppedSubagents ?? []) dropped.add(id);
 		} else if (record.type === "subagent-started") {
 			if (children.has(record.id)) continue;
@@ -61,9 +71,9 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			children.set(record.id, { ...child, startedAt: at });
 		} else if (record.type === "subagent-routed") {
 			const child = children.get(record.id);
-			if (!child || child.route) continue;
+			if (!child || child.end) continue;
 			const { model } = record.route;
-			Object.assign(child, { route: record.route, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
+			Object.assign(child, { route: record.route, modelLabel: undefined, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
 		} else if (record.type === "subagent-restart") {
 			const child = children.get(record.id);
 			if (!child?.end) continue;
@@ -120,11 +130,34 @@ export function subagentsStartedAfter(records: readonly LedgerRecord[], at: stri
 	return records.flatMap((record) => (record.type === "subagent-started" && Date.parse(record.at) > since ? [record.id] : []));
 }
 
+/** What run `runId` took to the agent as it started. */
+export function carriedNotices(records: LedgerRecord[], runId: string): Set<string> {
+	const start = records.find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === runId);
+	return new Set([...(start?.inbox ?? []), ...(start?.told ?? [])]);
+}
+
 /** The notices run `runId` carried in its own prompt: a retry sends that prompt again, with the results in it. */
 export function subagentNoticesOf(records: LedgerRecord[], runId: string): string[] {
-	const start = records.find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === runId);
-	const carried = new Set([...(start?.inbox ?? []), ...(start?.told ?? [])]);
+	const carried = carriedNotices(records, runId);
 	return subagentState(records).children.flatMap((child) => [child.end?.notice, child.restart].filter((notice): notice is string => !!notice && carried.has(notice)));
+}
+
+/** Whether only failed runs took a notice, so the session may lack it. */
+export function lostNotice(current: LedgerRecord[]): (notice: string) => boolean {
+	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
+	for (const record of current) if (record.type === "run-end") ends.set(record.runId, record);
+	const takers = new Map<string, string[]>();
+	const take = (notice: string, runId: string) => takers.set(notice, [...(takers.get(notice) ?? []), runId]);
+	for (const record of current) {
+		if (record.type === "run-start" && ends.get(record.runId)?.promptSent !== false) {
+			for (const notice of [...(record.inbox ?? []), ...(record.told ?? [])]) take(notice, record.runId);
+		} else if (record.type === "steer" && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returnedSteers(current, record.runId).includes(record.inbox)) take(record.inbox, record.runId);
+	}
+	const failed = (runId: string) => {
+		const end = ends.get(runId);
+		return !end || end.outcome === "interrupted" || end.outcome === "error";
+	};
+	return (notice) => (takers.get(notice) ?? []).every(failed);
 }
 
 /**
@@ -137,22 +170,9 @@ export function lostSubagentResults(records: LedgerRecord[], sessionFile: string
 	const untold = new Set(notices.flatMap((notice) => (notice.restart ? [] : [notice.child.id])));
 	const untoldRestarts = new Set(notices.flatMap((notice) => (notice.restart ? [notice.child.id] : [])));
 	const settled = new Set(current.flatMap((record) => (record.type === "subagent-told" ? [record.id] : [])));
-	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
-	for (const record of current) if (record.type === "run-end") ends.set(record.runId, record);
-	const takers = new Map<string, string[]>();
-	const take = (notice: string, runId: string) => takers.set(notice, [...(takers.get(notice) ?? []), runId]);
-	for (const record of current) {
-		if (record.type === "run-start" && ends.get(record.runId)?.promptSent !== false) {
-			for (const notice of [...(record.inbox ?? []), ...(record.told ?? [])]) take(notice, record.runId);
-		} else if (record.type === "steer" && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returnedSteers(current, record.runId).includes(record.inbox)) take(record.inbox, record.runId);
-	}
+	const lost = lostNotice(current);
 	const again: string[] = [];
 	const told: string[] = [];
-	const failed = (runId: string) => {
-		const end = ends.get(runId);
-		return !end || end.outcome === "interrupted" || end.outcome === "error";
-	};
-	const lost = (notice: string) => (takers.get(notice) ?? []).every(failed);
 	const restarts = children.flatMap((child) => (child.restart && !untoldRestarts.has(child.id) && lost(child.restart) && !sessionHolds(sessionFile, restartOpening(child.handle)) ? [child.id] : []));
 	for (const child of children) {
 		if (!child.end || untold.has(child.id) || settled.has(child.id)) continue;

@@ -11,6 +11,7 @@ const request = vi.hoisted(() => ({
 	sendHarnessMessage: vi.fn(),
 	editHarnessMessage: vi.fn(),
 	readHarnessPastedText: vi.fn(),
+	getAgentRateLimits: async () => null,
 	listHarnessModels: vi.fn(),
 	listHarnessSkills: vi.fn(),
 	listExtensions: vi.fn(),

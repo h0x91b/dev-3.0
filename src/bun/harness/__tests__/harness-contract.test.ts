@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
@@ -24,6 +25,7 @@ import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, 
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import type { SubagentDetails } from "../subagents";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
+import { currentShare, runAdaptivePool } from "./fixtures/adaptive-pool";
 import { openLoopbackGate } from "./fixtures/loopback-gate";
 import { TestPrograms } from "./test-programs";
 import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
@@ -85,6 +87,7 @@ const SCENARIOS = [
 	"conversation",
 	"account-routing",
 	"account-auto",
+	"account-limits",
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
@@ -130,6 +133,7 @@ const SCENARIOS = [
 	"context-boundary-turns",
 	"provider-auth-wire",
 	"luna-compact",
+	"answer-topics",
 	"steer",
 	"steer-interrupt",
 	"recall-steer",
@@ -143,6 +147,9 @@ const SCENARIOS = [
 	"task-watch-host",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
+
+/** Started first: one of these started late runs alone at the end of the file. */
+const SLOWEST: readonly Scenario[] = ["async-subagents", "slow-load", "abort-hung-setup", "agent-steer"];
 
 let root = "";
 let chunkDir = "";
@@ -163,10 +170,9 @@ beforeAll(async () => {
 	const build = await programs.run("bun", ["scripts/build-harness-chunk.ts", chunkDir], { cwd: REPO });
 	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
 	// Each is a bun process of about 500 MB with workers of its own: too many at once starve the machine until turns fail.
-	const waiting = [...SCENARIOS];
-	const next = async (): Promise<void> => {
-		const scenario = waiting.shift();
-		if (!scenario) return;
+	const slowest = new Set<Scenario>(SLOWEST);
+	const order = [...SLOWEST, ...SCENARIOS.filter((scenario) => !slowest.has(scenario))];
+	const runScenario = async (scenario: Scenario): Promise<void> => {
 		const workDir = mkdtempSync(join(root, `${scenario}-`));
 		// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
@@ -179,15 +185,16 @@ beforeAll(async () => {
 		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
 		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}${gate.tried.size ? `, refused ${[...gate.tried].join(", ")}` : ""}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
-		return next();
 	};
+	const limits = resolveContractScenarios();
+	const fixed = limits.min === limits.max;
 	try {
-		await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+		await runAdaptivePool(order, runScenario, { start: limits.start, share: fixed ? async () => limits.max : () => currentShare(limits) });
 	} catch (error) {
 		await programs.stop();
 		throw error;
 	}
-	// A capped run on a machine other agents load takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
+	// On a machine other agents swamp a run takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
 }, process.env.CI ? 300_000 : 1_800_000);
 
 afterAll(async () => {
@@ -227,6 +234,29 @@ describe("permissions on someone else's code", () => {
 			guards: { evilLoaded: false, branchInstructions: false, foreignTurns: true },
 			strayErrors: [],
 		});
+	});
+});
+
+describe("the account limits a turn passes on", () => {
+	type Reported = { outcome: string; asked: boolean; windows: unknown[] };
+	const out = () => output<Record<"without" | "subscription" | "custom" | "refused", Reported> & { subagent: { outcome: string; windows: unknown[] } }>("account-limits");
+	const windows = [
+		{ id: "five_hour", usedPercent: 42, resetsAt: 1_900_000_000_000, windowMinutes: 300 },
+		{ id: "seven_day", usedPercent: 18, resetsAt: 1_900_500_000_000, windowMinutes: 10_080 },
+	];
+
+	it("are those of Claude's reply headers, also on a refused request", () => {
+		expect(out().subscription).toEqual({ outcome: "settled", asked: true, windows: [windows] });
+		expect(out().refused).toMatchObject({ asked: true, windows: [windows] });
+	});
+
+	it("are also those of a subagent's replies", () => {
+		expect(out().subagent).toEqual({ outcome: "settled", windows: [windows] });
+	});
+
+	it("are none without the headers, or from a custom provider, whose account is not this one", () => {
+		expect(out().without).toEqual({ outcome: "settled", asked: true, windows: [] });
+		expect(out().custom).toEqual({ outcome: "settled", asked: true, windows: [] });
 	});
 });
 
@@ -498,6 +528,26 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(child.flatMap((call) => call.meters.map(said))).toEqual([null]);
 		expect(system(child[0])[0]).not.toContain("silently check it");
 		expect(out.shown).not.toContain("check the current user profile");
+	});
+
+	it("shows no word of the hidden topic line, records the known topics of an answer, and tells a changed level beside the next message once", () => {
+		const out = output<{ first: string; steered: string; topics: string[]; view: HarnessConversation; markdown: string; pushed: string; stored: boolean; requests: { system: string; talk: string[] }[] }>("answer-topics");
+		expect(out.requests[0].system).toContain(ANSWER_TOPICS_RULE);
+		expect(out.stored).toBe(true);
+		for (const shown of [JSON.stringify(out.view), out.markdown, out.pushed]) expect(shown).not.toMatch(/dev3-topics:|<!--/);
+		expect(out.markdown).toMatch(/Done\.$/);
+		// Backend twice and an unknown name: two topics, the main one first, at the level the answer was written for.
+		expect(out.view.runTopics?.[out.first]).toEqual([{ id: out.topics[0], level: "working" }, { id: out.topics[1], level: "expert" }]);
+		expect(Object.values(out.view.runTopics ?? {}).map((topics) => topics[0].level)).toEqual(["working", "expert", "expert", "expert"]);
+		const notes = out.requests.map(({ talk }) => talk.filter((text) => text.startsWith("[dev3] Under one of your answers")));
+		expect(notes.map((each) => each.length)).toEqual([0, 1, 1, 1, 2]);
+		const second = out.requests[1].talk;
+		expect(second.slice(-2)).toEqual(["again", expect.stringContaining("- Backend: now expert (that answer was written for working).")]);
+		// The steer and its note land together, in one more request.
+		expect(out.steered).toBe("steered");
+		expect(out.requests).toHaveLength(5);
+		expect(out.requests[4].talk.slice(-2)).toEqual([expect.stringContaining("- Backend: the change is undone, the level is working again."), "steer: and this"]);
+		expect(out.view.messages.flatMap((message) => (message.role === "user" ? [message.text] : []))).toEqual(["explain", "again", "once more", "work on it", "steer: and this"]);
 	});
 
 	it("appends a changed profile where the model takes system updates in place, and leaves no version of it once it is off", () => {
@@ -2655,7 +2705,7 @@ describe("a model picked together with its account", () => {
 
 describe("Auto, from a launch to the wire", () => {
 	type Launch = [string[] | string, string[]];
-	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; removed: string; stored: string[] }>("account-auto");
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; childSaid: unknown[]; removed: string; stored: string[] }>("account-auto");
 	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
 
 	it("guesses nothing while no compatible subscription has a reading", () => {
@@ -2685,6 +2735,10 @@ describe("Auto, from a launch to the wire", () => {
 
 	it("runs a GPT model on the ChatGPT sign-in of an account that also holds a Claude one", () => {
 		expect(auto().mixed).toEqual([["one"], ["chatgpt-one gpt-6.3-astra"]]);
+	});
+
+	it("hears of a spent account from a subagent's turn too", () => {
+		expect(auto().childSaid).toEqual([["anthropic", true]]);
 	});
 
 	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
@@ -2758,7 +2812,7 @@ describe("tools and thinking (H3a)", () => {
 		const { pushes } = output<Tools>("conversation-tools");
 		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
 		const kinds = pushes.map((p) => p.kind).filter((kind) => kind !== "turn-stats").filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
-		expect(kinds).toEqual(["turn-started", "context", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(kinds).toEqual(["turn-started", "context", "thinking-delta", "thinking-done", "assistant-done", "assistant-stored", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "assistant-stored", "turn-ended"]);
 		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
 		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
 		const started = pushes.find((p) => p.kind === "tool-started");
@@ -2815,7 +2869,7 @@ describe("one-shot subagents (H9)", () => {
 	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
 		const { basic } = out();
 		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does the worker role\. Its result will come in a \[dev3\] message of its own/);
+		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does it\. Its result will come in a \[dev3\] message of its own/);
 		expect(basic.children).toHaveLength(1);
 		const [child] = basic.children;
 		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
@@ -2983,6 +3037,11 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
 		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
 		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+		called: { on: Ran; routes: Ran; answers: string[]; unchanged: boolean };
+		carried: { sheet: object[]; before: number; on: Ran; olderBuildReads: Ran };
+		spare: { asked: object; on: Ran; chosen: string };
+		hold: { ended: number; requests: number };
+		back: { on: Ran; routes: string[] };
 		steered: { outcome: string; ms: number; between: { states: string[]; ended: number; setup: string[] }; first: string[]; last: string[]; on: Ran; childRequests: number; ended: string[]; outcomes: string[] };
 	}
 	const out = () => output<Out>("subagent-roles");
@@ -3045,7 +3104,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		const { gone, goneOn } = out().unavailable;
 		expect(gone).toEqual({
 			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
-			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", accountId: "blue", provider: "fake" } },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", accountId: "blue", provider: "fake-blue" } },
 		});
 		expect(goneOn).not.toHaveProperty("second");
 	});
@@ -3080,6 +3139,41 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		expect(routes).toEqual(["job half blue shared", "job rest red attempt"]);
 		expect(defaults).toEqual(["blue", null]);
 		expect(stale).toBe(false);
+	});
+
+	it("runs one call on the model and effort it names, also when it is restarted, and changes no role", () => {
+		const { on, routes, unchanged } = out().called;
+		const named = "red red-hand high Bearer key-of-red";
+		expect(on).toEqual({ named, rest: named, plain: "blue blue-hand medium Bearer key-of-blue" });
+		expect(routes).toEqual({ "job named": "call model effort", "job rest": "call model effort", "job plain": "shared -" });
+		expect(unchanged).toBe(true);
+	});
+
+	it("starts nothing for a name or an effort nobody has, and tells the agent what there is", () => {
+		const { answers } = out().called;
+		expect(answers[0]).toContain("It runs on red hand, as asked.");
+		expect(answers[1]).not.toContain("as asked");
+		expect(answers[2]).toMatch(/no model "red-foot".*red hand \(fake-red\/red-hand\)/);
+		expect(answers[3]).toContain('has no effort "xhigh". It has: low, medium, high.');
+	});
+
+	it("keeps a named model over dev3's own restart, for a subagent that had not begun", () => {
+		expect(out().hold).toEqual({ ended: 0, requests: 0 });
+		expect(out().back).toEqual({ on: { later: "red red-hand high Bearer key-of-red" }, routes: ["settled call model effort"] });
+	});
+
+	it("asks once where an older dev3 saved two accounts of one provider, and leaves it a file it can run on", () => {
+		expect(out().carried).toEqual({
+			sheet: [{ key: "account:fake-blue", why: "choose", suggested: "green", options: ["blue", "green"] }], before: 0,
+			on: { w: "green blue-hand medium Bearer key-of-green", s: "green blue-hand medium Bearer key-of-green" }, olderBuildReads: { worker: "green api", scout: "green api" },
+		});
+	});
+
+	it("holds only the subagent whose account ran out, and one answer moves it to another account of the provider", () => {
+		expect(out().spare).toEqual({
+			asked: { why: "limit", ended: ["job first", "job third"], requests: 0 }, chosen: "green",
+			on: { first: "blue blue-hand medium Bearer key-of-blue", second: "green blue-hand medium Bearer key-of-green", third: "red red-hand medium Bearer key-of-red" },
+		});
 	});
 
 	it("starts nothing when the parent finds the work already done, and shows both requests in the chat", () => {

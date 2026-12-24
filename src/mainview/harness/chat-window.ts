@@ -65,7 +65,7 @@ export function withTail(window: ChatWindow | null, tail: ChatTail, following: b
 }
 
 function withRuns(window: ChatWindow, more: HarnessRunFacts): ChatWindow {
-	return { ...window, runs: { starts: { ...window.runs.starts, ...more.starts }, accounts: { ...window.runs.accounts, ...more.accounts }, stats: { ...window.runs.stats, ...more.stats }, mcp: { ...window.runs.mcp, ...more.mcp } } };
+	return { ...window, runs: { starts: { ...window.runs.starts, ...more.starts }, accounts: { ...window.runs.accounts, ...more.accounts }, stats: { ...window.runs.stats, ...more.stats }, mcp: { ...window.runs.mcp, ...more.mcp }, topics: { ...window.runs.topics, ...more.topics } } };
 }
 
 type StoredPage = Extract<HarnessHistoryPage, { status: "ok" }>;
@@ -163,7 +163,7 @@ function pruneRuns(window: ChatWindow): ChatWindow {
 	const kept = new Set(ordered.filter(([, at], index) => (at <= to || (ordered[index - 1]?.[1] ?? "") <= to) && (ordered[index + 1] === undefined || ordered[index + 1][1] > from)).map(([id]) => id));
 	if (kept.size === ordered.length) return window;
 	const only = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([id]) => kept.has(id)));
-	return { ...window, runs: { starts: only(runs.starts), accounts: only(runs.accounts), stats: only(runs.stats), mcp: only(runs.mcp) } };
+	return { ...window, runs: { starts: only(runs.starts), accounts: only(runs.accounts), stats: only(runs.stats), mcp: only(runs.mcp), topics: only(runs.topics) } };
 }
 
 /** Which end of the window holds more rows off screen: the one to let go of when the running turn needs room. */

@@ -23,16 +23,20 @@
  * An `env` value of ENV_UNSET takes the variable away from the child, the inherited one included. Bun has no such value
  * and refuses to start a process with it.
  *
+ * In a QA scope an agent program is swapped for its synthetic or refusing stand-in (shared/qa-scope.ts).
+ *
  * RULE: Never use Bun.spawn / Bun.spawnSync directly — always use these.
  */
 
 import { ENV_UNSET } from "../shared/agent-accounts";
+import { isQaScope, qaAgentsFirst, qaScopedCommand } from "../shared/qa-scope";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
 import { DEV3_HOME } from "./paths";
 
 function childEnv(overrides: Record<string, string | undefined> = {}): Record<string, string | undefined> {
 	const env = { ...process.env, ...overrides };
 	for (const [key, value] of Object.entries(overrides)) if (value === ENV_UNSET) delete env[key];
+	if (isQaScope()) env.PATH = qaAgentsFirst(env.PATH);
 	return env;
 }
 
@@ -47,7 +51,7 @@ function withDefaults(opts?: any) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
-	const proc = Bun.spawn(cmd, withDefaults(opts));
+	const proc = Bun.spawn(qaScopedCommand(cmd), withDefaults(opts));
 	const registration = registerCurrentPreparationSpawn(proc.pid, cmd, proc.exited);
 	if (registration?.cancelled) {
 		try {
@@ -70,7 +74,7 @@ const SLOW_SPAWN_SYNC_MS = 250;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawnSync(cmd: string[], opts?: any) {
 	const startedAt = Date.now();
-	const result = Bun.spawnSync(cmd, withDefaults(opts));
+	const result = Bun.spawnSync(qaScopedCommand(cmd), withDefaults(opts));
 	const elapsedMs = Date.now() - startedAt;
 	if (elapsedMs >= SLOW_SPAWN_SYNC_MS) {
 		import("./logger")

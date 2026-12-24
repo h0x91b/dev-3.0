@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { DISCUSSION_TOOL, type HarnessDiscussion } from "../../../shared/harness-discussions";
 import HarnessConversationView from "../../components/HarnessConversationView";
+import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { _resetDiscussionStore } from "../discussion-store";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
@@ -45,7 +46,7 @@ class Observer {
 
 async function show(over: Partial<HarnessConversation> = {}, props: object = {}) {
 	request.getHarnessConversation.mockResolvedValue(conversation(over));
-	const view = render(<I18nProvider><HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} {...props} /></I18nProvider>);
+	const view = render(<I18nProvider><HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} {...props} /><ConfirmHost /></I18nProvider>);
 	await screen.findByText("Plan it");
 	await screen.findByText(QUOTE, { selector: "[data-reply-entry] *" });
 	await act(async () => {
@@ -56,8 +57,8 @@ async function show(over: Partial<HarnessConversation> = {}, props: object = {})
 }
 
 /** Right-clicks the quoted words, selected. */
-async function openMenu() {
-	const node = screen.getByText(QUOTE).firstChild as Text;
+async function openMenu(quote = QUOTE) {
+	const node = screen.getByText(quote, { selector: "[data-reply-quote] *" }).firstChild as Text;
 	const range = document.createRange();
 	range.selectNodeContents(node);
 	act(() => {
@@ -75,7 +76,7 @@ beforeEach(() => {
 	// happy-dom lays nothing out: without a width the layer would place no card.
 	vi.stubGlobal("ResizeObserver", Observer);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
-	for (const each of ["discussHarnessReply", "replyHarnessDiscussion", "resolveHarnessDiscussion", "retryHarnessDiscussion"]) request[each].mockReset().mockResolvedValue({ ok: true, discussionId: "d-1" });
+	for (const each of ["discussHarnessReply", "replyHarnessDiscussion", "resolveHarnessDiscussion", "removeHarnessDiscussion", "retryHarnessDiscussion"]) request[each].mockReset().mockResolvedValue({ ok: true, discussionId: "d-1" });
 	request.listHarnessSkills.mockResolvedValue({ scope: "own", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: false, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue(null);
@@ -139,6 +140,86 @@ describe("discussing text of a reply", () => {
 	});
 });
 
+describe("discussing a reply while its turn still runs", () => {
+	const run = (event: object) => push({ runId: "run-2", ...event });
+	const LIVE = "exponential backoff";
+	async function longTurn() {
+		await show();
+		run({ kind: "turn-started", prompt: "Go on", at: "2026-12-22T11:00:00.000Z" });
+		run({ kind: "assistant-delta", delta: `It retries with **${LIVE}** twice.` });
+		return screen.findByText(LIVE, { selector: "[data-reply-quote] *" });
+	}
+	const secondReply = () => {
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a2", ended: 1 });
+		run({ kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "sleep 600" } });
+		run({ kind: "tool-ended", toolCallId: "t1", result: { text: "", isError: false } });
+		run({ kind: "assistant-delta", delta: "Now the second reply." });
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a3", ended: 2 });
+		run({ kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "sleep 600" } });
+	};
+
+	it("sends the question about a finished reply under the id it is stored as", async () => {
+		const user = userEvent.setup();
+		await longTurn();
+		secondReply();
+		await user.click(within(await openMenu(LIVE)).getByRole("menuitem", { name: "Discuss inline" }));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why twice?{Enter}");
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith(expect.objectContaining({ text: "Why twice?", anchor: expect.objectContaining({ entryId: "a2", quote: LIVE, before: "Itretrieswith" }) })));
+	});
+
+	it("offers the other actions on text still streaming, and lets go of the menu when that text is drawn anew", async () => {
+		await longTurn();
+		const menu = await openMenu(LIVE);
+		expect(within(menu).getAllByRole("menuitem", { hidden: false }).map((item) => item.getAttribute("aria-disabled"))).toEqual([null, null, null, "true"]);
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a2", ended: 1 });
+		await waitFor(() => expect(screen.queryByRole("menu", { name: "Text actions" })).toBeNull());
+	});
+
+	it("says why a message not stored yet cannot be discussed, and offers it in the open menu once it is", async () => {
+		const user = userEvent.setup();
+		await longTurn();
+		run({ kind: "thinking-delta", delta: "Which tool next?" });
+		const item = within(await openMenu(LIVE)).getByTestId("chat-text-discuss");
+		expect(item).toHaveAttribute("aria-disabled", "true");
+		expect(item).toHaveTextContent("When the agent finishes this message");
+		await user.click(item);
+		expect(screen.queryByTestId("harness-discussion-new")).toBeNull();
+		secondReply();
+		await waitFor(() => expect(screen.getByTestId("chat-text-discuss")).not.toHaveAttribute("aria-disabled"));
+		expect(screen.queryByTestId("chat-text-discuss-waits")).toBeNull();
+	});
+
+	it("keeps one thread on its words when the live reply becomes the stored one", async () => {
+		// happy-dom gives text no boxes, and a thread without any reads as lost.
+		vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+			return (this.startContainer.isConnected && !this.collapsed ? [new DOMRect(-100, 0, 100, 20)] : []) as unknown as DOMRectList;
+		});
+		await longTurn();
+		secondReply();
+		const discussions = [thread({ anchor: { entryId: "a2", quote: LIVE, before: "", after: "", nth: 0 } })];
+		run({ kind: "discussions", discussions });
+		expect(await screen.findAllByTestId("harness-discussion")).toHaveLength(1);
+		const stored: HarnessTranscriptMessage[] = [
+			...messages,
+			{ id: "u2", at: "2026-12-22T11:00:00.000Z", role: "user", text: "Go on" },
+			{ id: "a2", at: "2026-12-22T11:00:01.000Z", role: "assistant", blocks: [{ kind: "text", text: `It retries with **${LIVE}** twice.` }] },
+		];
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, discussions }));
+		run({ kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.queryByText("Now the second reply.")).toBeNull());
+		await screen.findByText(LIVE, { selector: "[data-reply-entry=a2] *" });
+		await act(async () => {
+			for (const measure of [...resized]) measure();
+			await new Promise((done) => requestAnimationFrame(done));
+		});
+		expect(screen.getAllByTestId("harness-discussion")).toHaveLength(1);
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
+	});
+});
+
 describe("a discussion's card", () => {
 	it("shows the thread with the answer as Markdown and takes a follow-up", async () => {
 		const user = userEvent.setup();
@@ -164,6 +245,51 @@ describe("a discussion's card", () => {
 		expect(request.resolveHarnessDiscussion).toHaveBeenLastCalledWith(expect.objectContaining({ resolved: false }));
 	});
 
+	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		await user.click(screen.getByRole("button", { name: "Resolve and remove" }));
+		const ask = await screen.findByRole("dialog", { name: "Remove this discussion for good?" });
+		expect(ask).toHaveTextContent("cannot be reopened");
+		expect(ask).toHaveTextContent("until the next compaction");
+		// Enter on a mis-click keeps the thread.
+		await waitFor(() => expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove this discussion for good?" })).toBeNull());
+		expect(request.removeHarnessDiscussion).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Resolve and remove" }));
+		await user.click(await screen.findByRole("button", { name: "Remove for good" }));
+		await waitFor(() => expect(request.removeHarnessDiscussion).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", discussionId: "d-1" }));
+		push({ kind: "discussions", discussions: [] });
+		for (const gone of ["harness-discussion", "harness-discussion-marker", "harness-discussion-mark"]) expect(screen.queryByTestId(gone)).toBeNull();
+		await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus());
+		expect(localStorage.getItem("dev3-harness-discussions") ?? "").not.toContain("d-1");
+	});
+
+	it("cannot be removed while the agent works on it, and says when it can", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread({ busy: true })] });
+		const button = screen.getByRole("button", { name: "Resolve and remove" });
+		expect(button).toHaveAttribute("aria-disabled", "true");
+		await user.click(button);
+		expect(screen.queryByRole("dialog", { name: "Remove this discussion for good?" })).toBeNull();
+		expect(screen.getByTestId("harness-discussion-remove-wait")).toHaveTextContent("once the agent has finished");
+		push({ kind: "discussions", discussions: [thread()] });
+		expect(screen.queryByTestId("harness-discussion-remove-wait")).toBeNull();
+		expect(button).not.toHaveAttribute("aria-disabled");
+	});
+
+	it("keeps the thread and says why when the removal failed", async () => {
+		const user = userEvent.setup();
+		request.removeHarnessDiscussion.mockRejectedValueOnce(new Error("offline"));
+		await show({ discussions: [thread({ resolvedAt: at })] });
+		await user.click(screen.getByTestId("harness-discussion-marker"));
+		await user.click(screen.getByRole("button", { name: "Remove" }));
+		await user.click(await screen.findByRole("button", { name: "Remove for good" }));
+		expect(await screen.findByText("Not done: offline")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-discussion")).toBeInTheDocument();
+	});
+
 	it("offers Ask again for a message without an answer, and says why", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread({ messages: [{ ...thread().messages[0], state: "failed", error: "provider down" }] })] });
@@ -175,6 +301,25 @@ describe("a discussion's card", () => {
 	it("says the text is gone rather than pointing at other words", async () => {
 		await show({ discussions: [thread({ anchor: { ...thread().anchor, quote: "not there" } })] });
 		expect(await screen.findByTestId("harness-discussion-lost")).toHaveTextContent("no longer in the reply");
+	});
+
+	it("finds its words again when the reply is drawn anew inside the same block, as a theme change does", async () => {
+		vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+			return (this.collapsed ? [] : [new DOMRect(-100, 0, 100, 20)]) as unknown as DOMRectList;
+		});
+		const made = vi.spyOn(document, "createRange");
+		await show({ discussions: [thread()] });
+		await screen.findByTestId("harness-discussion");
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
+		const block = screen.getByText(QUOTE, { selector: "[data-reply-entry] *" });
+		await act(async () => {
+			// happy-dom leaves ranges on the removed node; a browser folds them onto the block, which stays connected.
+			for (const { value } of made.mock.results) (value as Range).setStart(block, 0), (value as Range).collapse(true);
+			block.replaceChildren(document.createTextNode(QUOTE));
+			for (const run of [...resized]) run();
+			await new Promise((done) => requestAnimationFrame(done));
+		});
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
 	});
 
 	it("waits for the page its reply is on", async () => {
@@ -193,6 +338,15 @@ describe("the main conversation", () => {
 		expect(within(screen.getByTestId("harness-stream")).queryByText(/Discussion d-1|Why 30|reply_in_discussion/)).toBeNull();
 		expect(screen.queryByTestId("harness-discussion-trace")).toBeNull();
 		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+	});
+
+	it("leaves no trace of a removed discussion above the work it led to, in a window that was open or a fresh one", async () => {
+		const work = asked({ kind: "text", text: "I changed the config." }, call);
+		await show({ messages: work, discussions: [thread()] });
+		expect(screen.getByTestId("harness-discussion-trace")).toBeInTheDocument();
+		push({ kind: "discussions", discussions: [] });
+		expect(screen.queryByTestId("harness-discussion-trace")).toBeNull();
+		expect(screen.getByText("I changed the config.")).toBeInTheDocument();
 	});
 
 	it("names the discussion above what else its turn did, and opens it from there", async () => {

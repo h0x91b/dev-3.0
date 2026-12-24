@@ -17,14 +17,17 @@ export function subscribeTmuxWindowsChanged(taskId: string, onChange: () => void
 	return () => window.removeEventListener(WINDOWS_CHANGED_EVENT, listener);
 }
 
-/** Open a new tmux window in the task's session and refresh its navigators at once. */
-export async function openTmuxWindow(taskId: string): Promise<void> {
+/** Open a new tmux window in the task's session and refresh its navigators at once. False when none was created. */
+export async function openTmuxWindow(taskId: string): Promise<boolean> {
+	let opened = true;
 	try {
 		await api.request.tmuxNewWindow({ taskId });
 	} catch {
-		// Same contract as before: a failed new-window is silent; the poll stays truthful.
+		// A failed new-window is silent; the poll stays truthful.
+		opened = false;
 	}
 	notifyTmuxWindowsChanged(taskId);
+	return opened;
 }
 
 /** Give a window a sticky name; "" hands it back to automatic naming. Refreshes its navigators. */
@@ -38,8 +41,8 @@ export async function renameTmuxWindow(taskId: string, windowId: string, name: s
 
 /**
  * Close one tmux window — `windowId`, or the active one when omitted. The agent's
- * window only goes after the user agreed, to that same window; the backend never
- * closes the last window. The one close path for the header button and the tabs.
+ * window only goes after the user agreed, to that same window; the backend keeps a
+ * primary terminal's last window. The one close path for the header button and the tabs.
  */
 export async function closeTmuxWindow(taskId: string, windowId: string | undefined, t: TFunction): Promise<void> {
 	try {

@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { parse as parseYaml } from "yaml";
+import { ARTIFACT_SKILL_NAMES, isArtifactsOffEnv } from "../../shared/artifacts-switch";
 import { DEV3_SKILL_NAMES, HARNESS_SKILL_NAMES } from "../../shared/dev3-skill-names";
 import type { HarnessSkillInfo, HarnessSkillSource } from "../../shared/types";
 import { isInsideDir, readInstructionFile } from "./instruction-files";
@@ -297,15 +298,19 @@ export function skillScope(policy: Pick<HarnessSkillPolicy, "worktree" | "foreig
  * task it just read, and this is the last hop before pi.
  */
 export function turnSkills<T extends { name: string; disableModelInvocation?: boolean }>(
-	request: { cwd: string; foreignCode: boolean; skillPaths?: string[]; contextChoices?: { hiddenSkills: readonly string[] } },
+	request: { cwd: string; foreignCode: boolean; skillPaths?: string[]; contextChoices?: { hiddenSkills: readonly string[] }; taskEnv?: Record<string, string> },
 	extra: readonly T[] = [],
 	home?: string,
 ): (LoaderSkill | T)[] {
 	const own = loaderSkills(harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode }).skills);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
 	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
-	return [...own, ...extra.filter((skill) => !names.has(skill.name) && !CLAIMED_SOURCE.test(skill.name))].map((skill) =>
+	// Artifacts turned off: their skills become the user's alone, so `/skill:dev3-artifact` still works.
+	const userOnly: ReadonlySet<string> = new Set(isArtifactsOffEnv(request.taskEnv) ? ARTIFACT_SKILL_NAMES : []);
+	return [...own, ...extra.filter((skill) => !names.has(skill.name) && !CLAIMED_SOURCE.test(skill.name))].map((skill) => {
 		// One its own file or its source keeps from the agent already stays as it is.
-		hidden.has(skill.name) && !skill.disableModelInvocation ? { ...skill, disableModelInvocation: true, explicit: true as const, hiddenHere: true as const } : skill,
-	);
+		if (skill.disableModelInvocation) return skill;
+		if (hidden.has(skill.name)) return { ...skill, disableModelInvocation: true, explicit: true as const, hiddenHere: true as const };
+		return userOnly.has(skill.name) ? { ...skill, disableModelInvocation: true } : skill;
+	});
 }

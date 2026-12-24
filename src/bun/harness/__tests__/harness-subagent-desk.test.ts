@@ -8,7 +8,7 @@ import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
 import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
-import type { PreparedSubagent } from "../subagent-routing";
+import type { PreparedSubagent, SubagentSpawn } from "../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
 import { type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
 import { type HeldSubagent, isSubagentHeld } from "../subagent-held";
@@ -337,17 +337,15 @@ describe("SubagentDesk routes", () => {
 		expect(liveSubagents(readLedger(dir))).toEqual([]);
 	});
 
-	it("stops the wait for the user with the child, and gives back what Auto kept for one that never started", async () => {
+	it("stops the wait for the user with the child", async () => {
 		const { desk, launch, tick, turns, states } = setup();
 		const hand = byHand();
-		const unused = vi.fn();
-		launch("waits", {}, { routes: { prepare: hand.prepare, unused } });
+		launch("waits", {}, { routes: { prepare: hand.prepare } });
 		await tick();
 		desk.stop("task-1", "cancelled");
 		expect(hand.aborted("waits")).toBe(true);
 		hand.settle("waits");
 		await tick();
-		expect(unused).toHaveBeenCalledWith("run-1:sub:1");
 		expect(turns).toHaveLength(0);
 		expect(states()).toEqual([]);
 	});
@@ -368,13 +366,31 @@ describe("SubagentDesk routes", () => {
 	it("frees the slot at once when the route no longer works, with the problem the user reads", async () => {
 		const { launch, tick, ends, states } = setup({ running: 1 });
 		const failed = vi.fn();
-		launch("gone", {}, { routes: { open: async () => ({ ok: false, code: "unavailable", problem: { code: "signed-out", account: "Red", provider: "fake" }, message: "its account is signed out" }), failed } });
+		launch("gone", {}, { routes: { open: async () => ({ ok: false, routeAgain: false, code: "unavailable", problem: { code: "signed-out", account: "Red", provider: "fake" }, message: "its account is signed out" }), failed } });
 		launch("next");
 		await tick();
 		await tick();
 		expect(ends()[0].details).toMatchObject({ label: "gone", outcome: "error", error: "its account is signed out", problem: { code: "signed-out", account: "Red", provider: "fake" } });
 		expect(failed).not.toHaveBeenCalled();
 		expect(states()).toEqual(["next:running"]);
+	});
+
+	it("waits for another account when only its own fails it, frees the slot meanwhile, and begins once", async () => {
+		const { launch, tick, ends, states, turns } = setup({ running: 1 });
+		const asked = Promise.withResolvers<void>();
+		const prepare = vi.fn(async ({ queued }: SubagentSpawn) => {
+			if (queued) await asked.promise;
+			return { ok: true as const, route: queued ? { ...RED, accountId: "green" } : RED, images: [] };
+		});
+		launch("moved", {}, { routes: { prepare, open: async (route) => (route.accountId === "green" ? { ok: true, worker: {} as never } : { ok: false, routeAgain: true, code: "unavailable", problem: { code: "limit", account: "Red" }, message: "at its limit" }) } });
+		launch("next");
+		await tick();
+		await tick();
+		expect(states()).toEqual(["moved:setup", "next:running"]);
+		expect(prepare.mock.calls[1][0].queued).toEqual(RED);
+		asked.resolve();
+		await tick();
+		expect([states(), ends(), turns.length]).toEqual([["moved:queued", "next:running"], [], 1]);
 	});
 
 	it("reports a provider's refusal of the route, and what the provider says of the account's limits", async () => {

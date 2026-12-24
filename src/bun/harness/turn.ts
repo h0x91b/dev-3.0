@@ -27,6 +27,8 @@ import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinne
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
 import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import { MIN_LABELLED_ANSWER_CHARS, namedTopics, withoutTopicLine } from "../../shared/harness-answer-topics";
+import { LEVEL_NOTE_EXTENSION, levelNoteExtension, levelNoteMessage } from "./level-notes";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
@@ -38,7 +40,7 @@ import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
@@ -48,6 +50,8 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
+import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
+import { eraseLeftOver, type OpenSession } from "./discussion-erase";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
@@ -62,6 +66,7 @@ import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSION, imageGenExtension } from "./image-gen-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
+import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, withBackground } from "./background-bash";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -290,15 +295,22 @@ export function projectSessionEvent(event: { type: string } & Record<string, unk
 	}
 }
 
+/** Makes pi send what its session holds now. */
+function refreshContext(session: AgentSession): void {
+	const refresh = (session as unknown as { _refreshFinalizedContext?: () => void })._refreshFinalizedContext;
+	if (typeof refresh !== "function") throw new Error("This pi build cannot change a chat's context between turns");
+	refresh.call(session);
+}
+
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
-function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string } {
+function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string; topics?: string[] } {
 	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string }[];
 	const last = assistantOnly ? [...messages].reverse().find((message) => message.role === "assistant") : messages[messages.length - 1];
 	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
-	return {
-		text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join(""),
-		stopReason: last?.stopReason,
-	};
+	const written = content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
+	const text = withoutTopicLine(written);
+	const topics = last?.role === "assistant" && last.stopReason === "stop" && text.length >= MIN_LABELLED_ANSWER_CHARS ? namedTopics(written) : [];
+	return { text, stopReason: last?.stopReason, ...(topics.length ? { topics } : {}) };
 }
 
 /** Priced and billed from this turn's own model and credentials, so a parent never guesses a child's (review 2665 W4). */
@@ -376,6 +388,8 @@ export interface HarnessTurnHooks {
 	generateImage?: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => Promise<HarnessImageGenReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
+	/** Runs background commands on the host; without it, or in a subagent's own turn, `bash` has no such flag. */
+	runCommand?: HarnessCommandHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
 	launchSubagent?: HarnessSubagentHost;
 }
@@ -400,7 +414,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent, runCommand } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -448,6 +462,9 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
+	/** What goes to the agent right before a steer, by the steer's id: its words, and the message pi queues. */
+	const steerNotes = new Map<string, string>();
+	const queuedNotes = new Map<string, object>();
 	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
 	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
@@ -476,6 +493,8 @@ export function startHarnessTurn(
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
+	// Nobody could wake a subagent for a command that outlives it.
+	const commands = request.subagent || request.compact ? undefined : runCommand;
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -516,6 +535,7 @@ export function startHarnessTurn(
 			contextMessages: session?.messages.length ?? 0,
 			lastStopReason: last.stopReason,
 			lastText: last.text,
+			...(last.topics && !request.subagent ? { topics: last.topics } : {}),
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent: promptSent && !(undone && outcome !== "settled"),
@@ -781,7 +801,13 @@ export function startHarnessTurn(
 			const opened = sessionManager;
 			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir, ended));
 			if (finished) return;
+			try {
+				if (!request.subagent) eraseLeftOver(request.sessionDir, opened as unknown as OpenSession, request.taskId);
+			} catch {
+				// The next turn tries again: a disk that refuses must not stop this one.
+			}
 		}
+		const openSession = sessionManager as unknown as OpenSession;
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -888,6 +914,8 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				// Before every handler that reads what a compaction summarizes.
+				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
@@ -912,6 +940,7 @@ export function startHarnessTurn(
 							},
 						]
 					: []),
+				...(commands ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
@@ -924,6 +953,7 @@ export function startHarnessTurn(
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
+				...(request.levelNote && !request.subagent && !request.compact ? [{ name: LEVEL_NOTE_EXTENSION, factory: levelNoteExtension(request.levelNote) }] : []),
 				// The host offers it to a coordinator's primary conversation only; a compaction gets the tool but no digest.
 				...(request.taskWatch && callTaskWatch && !request.subagent
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
@@ -942,7 +972,7 @@ export function startHarnessTurn(
 				...(request.subagent
 					? []
 					: [
-							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger, removedDiscussionsOf(request.sessionDir, openSession)) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
@@ -973,9 +1003,8 @@ export function startHarnessTurn(
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
 			return;
 		}
-		const bash = pi.createBashTool(request.cwd, {
-			spawnHook: (context) => ({ ...context, env: bashEnv(context.env, request) }),
-		});
+		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: bashEnv(context.env, request) }) };
+		const bash = commands ? withBackground(pi, request.cwd, bashOptions, commands) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
@@ -1040,10 +1069,8 @@ export function startHarnessTurn(
 		/** The user's clicks in the Context tab, between the last turn and this message: what they took out is not in its request. */
 		let choicesApplied = false;
 		const applyContextChoices = (live: AgentSession) => {
-			const refresh = (live as unknown as { _refreshFinalizedContext?: () => void })._refreshFinalizedContext;
-			if (typeof refresh !== "function") throw new Error("This pi build cannot change a chat's context between turns");
 			if (!skills.applyChoices(skillContext(live), live.sessionManager as unknown as SkillSessionWriter, request.contextChoices?.skills ?? {})) return;
-			refresh.call(live);
+			refreshContext(live);
 			choicesApplied = true;
 			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
 		};
@@ -1252,6 +1279,14 @@ export function startHarnessTurn(
 				else if (!partial) mark("partial");
 			}
 			onEvent(projected);
+			// pi stores the message right after this returns, in the same step: a microtask later its entry is the newest.
+			if (event.type === "message_end" && event.message.role === "assistant" && !request.subagent) {
+				const { timestamp } = event.message;
+				queueMicrotask(() => {
+					const entry = sessionManager.getLeafEntry();
+					if (entry?.type === "message" && entry.message.role === "assistant" && entry.message.timestamp === timestamp) onEvent({ type: MESSAGE_STORED, entryId: entry.id });
+				});
+			}
 		});
 		// Headless until H4b brings host UI: extensions see no UI, so confirm/select get pi's defaults.
 		await session.bindExtensions({});
@@ -1361,6 +1396,7 @@ export function startHarnessTurn(
 	}
 
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		if (steer.levelNote) steerNotes.set(steer.id, steer.levelNote);
 		if (steer.spend?.length) spends.set(steer.id, steer.spend);
 		steering = steering.then(async () => {
 			if (finished || aborted || recalled.has(steer.id)) return;
@@ -1394,8 +1430,9 @@ export function startHarnessTurn(
 		agent.steeringMode = "all";
 		const waiting = agent.peekQueuedMessages();
 		if (held < 0 && !waiting.includes(message as (typeof waiting)[number])) return false;
+		const note = queuedNotes.get(id);
 		agent.clearSteeringQueue();
-		for (const other of waiting) if (other !== message) enqueue(other);
+		for (const other of waiting) if (other !== message && other !== note) enqueue(other);
 		steerMessages.delete(id);
 		recalled.add(id);
 		return true;
@@ -1422,6 +1459,12 @@ export function startHarnessTurn(
 				steerIds.set(message, tagging);
 				steerMessages.set(tagging, message);
 				if (interrupting && agentSteers.has(tagging)) return void heldAgentSteers.push(message);
+				const words = steerNotes.get(tagging);
+				if (words) {
+					const note = { role: "custom" as const, ...levelNoteMessage(words), timestamp: Date.now() };
+					queuedNotes.set(tagging, note);
+					queue(note as typeof message);
+				}
 			}
 			queue(message);
 		};

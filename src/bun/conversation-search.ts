@@ -1,9 +1,12 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { readTranscriptWindow } from "./transcript-window";
 import { homedir } from "node:os";
+import { dirname } from "node:path";
 import type { TaskStatus } from "../shared/types";
+import { withoutTopicLine } from "../shared/harness-answer-topics";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
 import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { hideRemovedWords } from "./harness/discussion-erase";
 import { isHarnessSessionFile } from "./harness/ledger";
 import { storedImageOf } from "./harness/stored-images";
 import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
@@ -432,6 +435,7 @@ const dev3Locator: TranscriptLocator = {
 		const content = readFileSafe(filePath);
 		if (!content) return [];
 		const units: string[] = [];
+		const shown = hideRemovedWords(dirname(filePath));
 		for (const line of content.split("\n")) {
 			if (!line.trim()) continue;
 			let entry: { type?: unknown; message?: { role?: unknown; content?: unknown } };
@@ -443,7 +447,8 @@ const dev3Locator: TranscriptLocator = {
 			const role = entry.message?.role;
 			if (entry.type !== "message" || (role !== "user" && role !== "assistant")) continue;
 			const text = textFromBlocks(withoutStoredImages(entry.message?.content), (type) => type === "text");
-			if (text.trim()) units.push(text);
+			const kept = role === "user" ? shown(text) : withoutTopicLine(text);
+			if (kept.trim()) units.push(kept);
 		}
 		return units;
 	},

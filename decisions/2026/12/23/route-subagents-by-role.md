@@ -1,5 +1,10 @@
 # A dev3 Agent subagent's executor comes from its role, resolved on the host
 
+> **Superseded in part** by [one-subagent-account-per-provider](../24/one-subagent-account-per-provider.md): the
+> agent may name a model and effort for one call when the user asked for it, and a role no longer holds an account or
+> Auto. The account follows from the model's provider. "The parent names a role and nothing else" and "Auto" below no
+> longer hold; the rest does.
+
 ## Context
 
 A dev3 Agent parent could name a model for a child, but the child always ran on the parent's account. A person with several subscriptions could not put one model in charge and have another account's model do the work, and nothing stopped a parent from spending on a model the user never chose.

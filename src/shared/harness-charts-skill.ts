@@ -288,7 +288,7 @@ dev3 draws two fences as real, interactive graphics inside your reply, in the us
   missing. If the values are estimates, say so in the title.
 - The numbers in the examples below are made up: copy the shape, never the data.
 - A report with several charts stays in the reply, one chart per finding.
-- Filters, a form or live data, a page for other people, or an artifact the user asked for: a dev3 artifact.
+- Filters, a form or live data, a page for other people, or an artifact the user asked for: a dev3 artifact, unless this project turned them off.
 - One legible chart is usually enough. Say the takeaway in one sentence; never repeat its numbers in prose or a table.
 - How visual to be is the user's response style (\`[dev3] Response style\`, newest wins).
 

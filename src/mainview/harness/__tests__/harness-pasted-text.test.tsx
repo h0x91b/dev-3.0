@@ -10,6 +10,7 @@ import { _resetComposerImages } from "../composer-images";
 import { _resetComposerPastes, trayPaste } from "../composer-pastes";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	editHarnessMessage: vi.fn(),

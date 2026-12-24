@@ -1,7 +1,7 @@
 /**
- * The local gate is lint plus affected suites; the full suite is CI's.
+ * The local gate is lint plus `test:quick`; every other test is CI's.
  * Both halves live in prose and YAML, so nothing else notices when one drifts.
- * decisions/2026/12/22/local-related-tests-full-suite-on-ci.md
+ * decisions/2026/12/24/quick-local-tests-only.md
  */
 import { describe, expect, it } from "vitest";
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
@@ -30,7 +30,7 @@ const numberedGates = section("AGENTS.md", "### Verification gates")
 	.filter((line) => /^(\d+\.| {3}-) /.test(line))
 	.join("\n");
 
-describe("local verification asks for affected suites, never a blanket run", () => {
+describe("local verification asks for test:quick, never a blanket run", () => {
 	it.each([
 		["AGENTS.md gates", numberedGates],
 		["CONTRIBUTING.md before a PR", section("CONTRIBUTING.md", "## Before opening a PR")],
@@ -44,9 +44,13 @@ describe("local verification asks for affected suites, never a blanket run", () 
 		expect(text.match(BLANKET_RUN)?.[0], "a blanket local run is back in a required step").toBeUndefined();
 	});
 
-	it("still requires lint, affected suites and CI on the PR head", () => {
+	it("requires one lint, test:quick and CI on the PR head, and leaves wide suites to CI", () => {
 		expect(numberedGates).toContain("bun run lint");
-		expect(numberedGates).toMatch(/suites affected by your change/);
+		expect(numberedGates).toMatch(/Before `git push`.*`bun run lint` once.*`bun run test:quick`/);
+		expect(numberedGates).toMatch(/Contract, CI-only .* and wide suites run on CI only/);
+		expect(numberedGates).toMatch(/Red CI:.*only the failed test/);
+		expect(section("CONTRIBUTING.md", "## Before opening a PR")).toContain("bun run test:quick");
+		expect(read(".github/pull_request_template.md")).toContain("bun run test:quick");
 		expect(numberedGates).toMatch(/Before the PR merges.*GitHub Actions.*current head SHA.*a merge by hand waits for it first/);
 	});
 

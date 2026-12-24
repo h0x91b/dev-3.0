@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageOfferState, MessageOfferView } from "../../../shared/message-offers";
 import { ToolCardChain } from "../../harness-slots/tool-renderers";
@@ -130,6 +131,7 @@ describe("OfferCard", () => {
 	});
 
 	it("re-reads when the recipient moves on, not while it streams", async () => {
+		startAutoClock();
 		render(card());
 		await ready();
 		const event = (kind: string, taskId = "t2") => act(() => void window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: { projectId: "p2", taskId, runId: "r", kind } })));
@@ -165,11 +167,20 @@ describe("OfferCard", () => {
 			expect(button).toHaveAccessibleDescription(/straight into its Claude session. It does not answer permission prompts/);
 			expect(screen.queryByTestId("offer-copy")).toBeNull();
 			fireEvent.click(button);
-			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not taken up yet."));
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Waits for the end of the agent's current turn."));
 			expect(screen.getByTestId("offer-status")).not.toHaveClass("text-success-strong");
 			expect(screen.queryByTestId("offer-send")).toBeNull();
 			expect(copyText).not.toHaveBeenCalled();
 			expect(openTask).not.toHaveBeenCalled();
+		});
+
+		it.each<[MessageOfferState, string]>([
+			[{ kind: "queued", at: "", after: "step" }, "Sent. The agent reads it after its current step."],
+			[{ kind: "sent", mode: "started", at: "", read: true }, "Read by the agent."],
+		])("tells a working Claude's progress as it is: %j", async (state, says) => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("direct", state));
+			render(card());
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(says));
 		});
 
 		it("sends to a terminal with no direct connection with the same one button, and does not call it accepted", async () => {

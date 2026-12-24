@@ -95,7 +95,7 @@ describe("buildClaudeHooks", () => {
 			for (const group of groups) {
 				for (const entry of group.hooks) {
 					expect(entry.type).toBe("command");
-					expect(entry.command).toMatch(/task move --status|hook claude-stop-failure|hook claude-prompt|hook claude-session-start|hook claude-turn-ended|hook claude-post-tool|hook claude-pre-tool/);
+					expect(entry.command).toMatch(/task move --status|hook claude-stop-failure|hook claude-prompt|hook claude-session-start|hook claude-turn-ended|hook claude-post-tool|hook claude-pre-tool|hook claude-permission-wait/);
 					expect(entry.command).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
 				}
 			}
@@ -497,6 +497,8 @@ describe("POSIX hook output (byte-identical contract)", () => {
 		expect(hooks.PermissionRequest[0].hooks[0].command).toBe(
 			`${DEV3_CLI} hook claude-permission || ${DEV3_CLI} task move --status user-questions || [ $? -eq 2 ]`,
 		);
+		// Exit 2 from a CLI without this subcommand would deny the call.
+		expect(hooks.PermissionRequest[0].hooks[1]).toEqual({ type: "command", command: `${DEV3_CLI} hook claude-permission-wait || true`, timeout: 86_400 });
 		expect(hooks.Stop[0].hooks[0].command).toBe(
 			`${DEV3_CLI} hook claude-turn-ended --stop-target review-by-ai || [ $? -eq 2 ]`,
 		);
@@ -523,6 +525,7 @@ describe("Windows hook output", () => {
 		expect(hooks.PreToolUse[0].hooks[0].command).toBe(`${cli} hook claude-pre-tool --tolerate-app-offline`);
 		expect(hooks.PostToolUse[0].hooks[0].command).toBe(`${cli} hook claude-post-tool --tolerate-app-offline`);
 		expect(hooks.PermissionRequest[0].hooks[0].command).toBe(`${cli} hook claude-permission --tolerate-app-offline`);
+		expect(hooks.PermissionRequest[0].hooks[1].command).toBe(`${cli} hook claude-permission-wait --tolerate-app-offline`);
 		expect(hooks.Stop[0].hooks[0].command).toBe(
 			`${cli} hook claude-turn-ended --stop-target review-by-ai --tolerate-app-offline`,
 		);

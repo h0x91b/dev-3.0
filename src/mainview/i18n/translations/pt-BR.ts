@@ -25,6 +25,7 @@ import fileExplorer from "./pt-BR/fileExplorer";
 import harness from "./pt-BR/harness";
 import imageGen from "./pt-BR/imageGen";
 import messageOffer from "./pt-BR/messageOffer";
+import permissionCard from "./pt-BR/permissionCard";
 import userProfile from "./pt-BR/userProfile";
 
 const ptBR: TranslationRecord & Record<string, string> = {
@@ -54,6 +55,7 @@ const ptBR: TranslationRecord & Record<string, string> = {
 	...harness,
 	...imageGen,
 	...messageOffer,
+	...permissionCard,
 	...userProfile,
 };
 

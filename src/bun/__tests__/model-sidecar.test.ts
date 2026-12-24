@@ -616,6 +616,33 @@ describe("restarting after a failed start", () => {
 		expect(status.lastError).toBeUndefined();
 	});
 
+	it("comes back by itself after dying on its own, backing off while it keeps dying", async () => {
+		const deaths: Array<(code: number) => void> = [];
+		h.spawnMock.mockImplementation(() => ({ ...liveProcess(), exited: new Promise<number>((resolve) => deaths.push(resolve)) }));
+		stubHttp([], () => true);
+		const { ensureModelSidecar, getModelSidecarStatus, modelSidecarDiedAt, RESTART_STABLE_MS } = await freshModule();
+		const status = () => getModelSidecarStatus();
+		const start = ensureModelSidecar();
+		await advanceUntil(() => status().running);
+		await start;
+		expect(modelSidecarDiedAt()).toBeNull();
+
+		// A SIGTERM from outside: bifrost exits with 0, exactly as in the incident.
+		deaths[0](0);
+		await advanceUntil(() => status().restart?.attempt === 1, 1_000);
+		expect(modelSidecarDiedAt()).toBeGreaterThan(Date.now() - 1_000);
+		await advanceUntil(() => status().running, 6_000);
+
+		deaths[1](0);
+		await advanceUntil(() => status().restart?.attempt === 2, 1_000);
+		await advanceUntil(() => status().running, 11_000);
+
+		await vi.advanceTimersByTimeAsync(RESTART_STABLE_MS);
+		deaths[2](0);
+		await advanceUntil(() => status().restart?.attempt === 1, 1_000);
+		expect(h.spawnMock).toHaveBeenCalledTimes(3);
+	});
+
 	it("drops the queued restart when the user stops the proxy, and never restarts after the app starts quitting", async () => {
 		failUntil(Number.POSITIVE_INFINITY);
 		for (const how of ["stop", "quit"] as const) {

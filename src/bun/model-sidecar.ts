@@ -63,6 +63,8 @@ const OUTPUT_LINES = 40;
  *  dir without its datasheets) ends by itself, and nobody should have to click. */
 export const RESTART_BACKOFF_FIRST_MS = 5_000;
 export const RESTART_BACKOFF_MAX_MS = 120_000;
+/** A proxy that lived this long before it died starts its backoff over; one that keeps dying sooner backs off further. */
+export const RESTART_STABLE_MS = 60_000;
 
 interface RunningSidecar {
 	pid: number;
@@ -85,6 +87,7 @@ let startAborted = false;
 let stoppingPid: number | undefined;
 let shuttingDown = false;
 let lastError: string | undefined;
+let diedAt: number | null = null;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let restartAttempt = 0;
 let nextRestartAt: number | undefined;
@@ -356,6 +359,7 @@ async function launchOnce(binary: string, env: Record<string, string>, sessionKe
 
 	let exited = false;
 	let self: RunningSidecar | undefined;
+	const launchedAt = Date.now();
 	void proc.exited.then((code) => {
 		exited = true;
 		if (startingPid === proc.pid) {
@@ -370,6 +374,9 @@ async function launchOnce(binary: string, env: Record<string, string>, sessionKe
 			running = null;
 			lastError = `The model proxy exited on its own (code ${code}).\n${buffer.text()}`.trim();
 			log.warn("Model proxy exited", { pid: proc.pid, code });
+			diedAt = Date.now();
+			if (Date.now() - launchedAt >= RESTART_STABLE_MS) restartAttempt = 0;
+			scheduleRestart();
 		}
 	});
 	void pumpStream(proc.stdout, buffer.push);
@@ -419,12 +426,16 @@ export function restartBackoffMs(attempt: number): number {
 	return Math.min(RESTART_BACKOFF_MAX_MS, RESTART_BACKOFF_FIRST_MS * 2 ** Math.max(0, attempt - 1));
 }
 
-/** Drop a queued automatic restart. Stop and quit call it; so do tests. */
-export function cancelScheduledRestart(): void {
+function clearRestartTimer(): void {
 	if (restartTimer) clearTimeout(restartTimer);
 	restartTimer = null;
-	restartAttempt = 0;
 	nextRestartAt = undefined;
+}
+
+/** Drop a queued automatic restart. Stop and quit call it; so do tests. */
+export function cancelScheduledRestart(): void {
+	clearRestartTimer();
+	restartAttempt = 0;
 }
 
 /** Try again later, for as long as the app runs — unless there is nothing a
@@ -436,7 +447,7 @@ function scheduleRestart(): void {
 	restartAttempt += 1;
 	const delay = restartBackoffMs(restartAttempt);
 	nextRestartAt = Date.now() + delay;
-	log.warn("Model proxy did not start — restarting with backoff", { attempt: restartAttempt, delayMs: delay });
+	log.warn("Model proxy is down — restarting with backoff", { attempt: restartAttempt, delayMs: delay });
 	restartTimer = setTimeout(() => {
 		restartTimer = null;
 		nextRestartAt = undefined;
@@ -459,7 +470,8 @@ export async function ensureModelSidecar(): Promise<{ baseUrl: string; sessionKe
 		starting = startSidecar()
 			.then(
 				(instance) => {
-					cancelScheduledRestart();
+					// The attempt count stays: a proxy that dies right after every start must keep backing off.
+					clearRestartTimer();
 					return instance;
 				},
 				(err: unknown) => {
@@ -646,6 +658,11 @@ export async function restartModelSidecar(): Promise<ModelSidecarStatus> {
 		log.warn("Model proxy restart failed", { error: String(err) });
 	}
 	return getModelSidecarStatus();
+}
+
+/** When a running proxy last ended without dev3 stopping it: agents ended in the same moment share its cause. */
+export function modelSidecarDiedAt(): number | null {
+	return diedAt;
 }
 
 export function getModelSidecarStatus(): ModelSidecarStatus {

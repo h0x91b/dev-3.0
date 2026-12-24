@@ -1,4 +1,5 @@
 import { harnessConversationKey } from "../../shared/harness-chats";
+import { startAutoClock } from "../../../test-auto-clock";
 import { setTaskDockSeat } from "../task-panels/dock-store";
 import { describe, expect, it, vi } from "vitest";
 import { BROWSER_HANDLED_ACTIONS, handleMenuAction } from "../menuRouter";
@@ -79,6 +80,7 @@ describe("handleMenuAction — term-close-pane", () => {
 
 describe("handleMenuAction — task-sound probes", () => {
 	it("plays the client sound through the same call the board moves use", async () => {
+		startAutoClock();
 		const sounds = await import("../task-sounds");
 		const spy = vi.spyOn(sounds, "playTaskCompletionSound").mockReturnValue(true);
 		await handleMenuAction("debug-play-sound-completed", ctx);

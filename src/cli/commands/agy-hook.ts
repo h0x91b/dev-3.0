@@ -1,5 +1,6 @@
 import { AGY_HOOK_EVENTS, type AgyHookEvent } from "../../shared/agent-hooks";
 import { skillBodyFor } from "../../shared/agent-skill-content";
+import { projectArtifactsOff } from "../artifacts-off";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 import { withUserProfile } from "../user-profile-section";
@@ -53,7 +54,7 @@ async function reportStoppedOnError(socketPath: string, context: CliContext): Pr
  * worktree dev3 owns, where a task always runs in the worktree protocol mode.
  */
 function sessionStartOutput(context: CliContext, dev3Home?: string): string {
-	return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: withUserProfile(skillBodyFor("agy", "worktree"), context, dev3Home) } }] });
+	return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: withUserProfile(skillBodyFor("agy", "worktree", projectArtifactsOff(context.projectId, dev3Home)), context, dev3Home) } }] });
 }
 
 /**

@@ -6,7 +6,7 @@ description: How to test and verify work in the dev-3.0 repo — which vitest co
 # verify-changes — testing and verification in dev-3.0
 
 The verification gates live in `AGENTS.md` and apply whether or not you read this file:
-locally, lint plus the suites your change affects, repeated after a rebase only where new `main`
+locally, lint once plus `bun run test:quick`, repeated after a rebase only where new `main`
 commits overlap your change (command and exceptions: `docs/agents/delivery.md`, "Opening a PR"),
 with one lint at a time per worktree; on GitHub Actions,
 the full suite green on the PR's head before it merges (auto-merge on an authorized PR is armed
@@ -31,26 +31,30 @@ seconds, not minutes. CI keeps the classic compiler as the final judge; `CI=1 bu
 its check, for the rare case where the two disagree. A second lint in the same worktree is safe: it
 shares the running one's result, or replaces it when files changed (the older one exits 1 and says so).
 
-## Picking the affected suites
-
-The file you edited is the start, not the set:
-
-1. Its own tests, in the nearest `__tests__/`.
-2. Siblings and consumers — `git grep -l "<ModuleName>" -- '*.test.ts' '*.test.tsx'`. Search the
-   path too when you change a doc, a workflow, a script or a fixture: some tests read it as data.
-3. CI-only files covering it: check the same hits against `test-tiers.ts` and name them by path.
-   A file that takes over 5 s stays with CI unless your change is in its area; name the ones you
-   skipped in your report.
-4. Contract tests, when a shared contract moved (RPC schema, exit codes, on-disk format, prompts).
+## What to run locally
 
 ```bash
-bunx vitest run src/mainview/components/__tests__/TaskCard.test.tsx src/mainview/components/__tests__/TaskCardSeq.test.tsx
-bunx vitest run --config vitest.config.bun.ts src/bun/__tests__/git-worktree.test.ts
+bun run test:quick                      # the change against origin/main, uncommitted files included
+bun run test:quick src/bun/duration.ts  # as if only these files had changed
 ```
 
-Always pass a path: without one, vitest runs the whole config. If a change is so wide that the
-affected set is most of the repo, run the closest suites and let CI answer for the rest — say so
-in the PR. The whole-suite commands stay available for a deliberate manual run:
+It runs the tests you changed and the tests named after each changed file (`TaskCard.tsx`:
+`TaskCard.test.tsx`, `TaskCardSeq.test.tsx`) in the closest `__tests__/`, with 2 workers. After 60 s
+it stops its own processes. It names what it left out.
+
+| Exit | Meaning | Do |
+|---|---|---|
+| 0 | all of it passed | push |
+| 1 | a test failed, or vitest ended without a full report | fix, or rerun |
+| 2 | out of time, nothing failed | push; CI runs the rest |
+
+Do not add contract, CI-only or wide suites by hand: agents share one Mac, and CI runs every test in
+a few minutes. While you write a test, running that one file by path is fine. When you change a file
+some test reads as data (a doc, a workflow, a fixture), run that test by path.
+
+**Red CI:** reproduce only the failed test, `bunx vitest run [--config <config>] <file> -t "<name>"`.
+
+The whole-suite commands stay available for a deliberate manual run:
 
 ```bash
 bun run test          # fast tier: mainview + bun + cli in parallel, CI-only files skipped
@@ -90,11 +94,12 @@ second run of a file is two to three times cheaper. CI does not use it. If you s
 workers (`test-workers.ts`); more buys almost no wall time.
 
 **The harness contract suite.** `harness-contract.test.ts` runs its scenarios as separate bun
-processes with real workers, so runs from several agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
-`test-workers.ts`: locally a quarter of the cores, 2 to 4; on CI three per core.
-`DEV3_TEST_CONTRACT_SCENARIOS=<n>` overrides both. The file takes about 3 minutes at 4, over 10
-on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
-raise the number to hurry it, because that starves everyone's workers into timeouts.
+processes with real workers, so runs from several agents stack. Locally the runs alive share the machine: one alone takes up to 1.5 scenarios per core,
+three take a third of that each, re-read every second (`fixtures/adaptive-pool.ts`); a swamped
+machine leaves a quarter of the cores. CI runs a fixed two per core. `resolveContractScenarios()` in
+`test-workers.ts` holds the numbers and `DEV3_TEST_CONTRACT_SCENARIOS=<n>` fixes one, but raising it
+only makes every run fail sooner. The file takes 1 to 4 minutes, over 10 on a swamped machine, and
+prints nothing meanwhile: run it in the background.
 
 **Contract scenarios in memory.** `harness/__tests__/in-memory/*.test.ts` run scenarios of the same
 driver inside vitest: the real pi, turn, worker code and conversations, with a worker and a provider
@@ -109,6 +114,8 @@ production order, so the test costs no wall time. `startAutoClock()` does it for
 test. Time stands still while a file call is pending, so file IO is fine; processes and sockets are
 not. Those, and checks halfway through a wait, take `startManualClock()` and step it with
 `vi.advanceTimersByTimeAsync`.
+When you move a "not yet" check to a fake clock, set the delay in the source to 0 once and make
+sure the test fails. `user-event` does not pause between actions here (`test-user-event.ts`).
 
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another

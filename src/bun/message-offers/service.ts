@@ -9,13 +9,13 @@ import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOffe
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
-import { ACTIVE_STATUSES } from "../../shared/types";
+import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, parseSeqRef, withQualifiedTaskRef } from "../cli-socket/task-resolution";
-import type { ClaudeInboxState } from "../../shared/claude-inbox";
+import { CLAUDE_WITHIN_TURN, type ClaudeInboxState } from "../../shared/claude-inbox";
 import { claudeInboxTarget, deliverToClaude, recordClaudeInboxAcks } from "../claude-inbox";
 import * as data from "../data";
-import type { HarnessOfferCall, HarnessOfferHost, HarnessOfferReply } from "../harness/offer-tool";
+import type { HarnessOfferCall, HarnessOfferReply } from "../harness/offer-tool";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
@@ -42,7 +42,7 @@ async function offersDir(source: OfferSource): Promise<string> {
 }
 
 /** One turn's `offer_task_message` calls: they share the turn's limit. */
-export function offerHost(source: OfferSource): HarnessOfferHost {
+export function offerHost(source: OfferSource): { call: (call: HarnessOfferCall) => Promise<HarnessOfferReply> } {
 	let made = 0;
 	return {
 		async call(call) {
@@ -94,7 +94,7 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 	if (block) throw new Error(`${name} ${BLOCKED[block]}`);
 	const target = await bindTarget(project.id, task, typeof call.agent === "string" && call.agent.trim() ? call.agent.trim() : undefined);
 	const check = await checkTarget(task, target);
-	if (target.kind === "terminal" && check.verdict.kind === "blocked" && check.verdict.reason === "approval-open") throw new Error(`${name} shows a prompt in its terminal, and a message cannot answer it: ask the user to open that task`);
+	if (target.kind === "terminal" && check.verdict.kind === "blocked" && check.verdict.reason === "approval-open") throw new Error(`${name} shows a prompt in its terminal, and a message cannot answer it: call show_permission_requests, or ask the user to open that task`);
 	if (check.verdict.kind === "blocked") throw new Error(`${name} ${BLOCKED[check.verdict.reason]}`);
 	if (check.verdict.kind === "changed") throw new Error(`${name} moved on just now: look at it again`);
 	const answers = typeof call.answers === "string" && call.answers ? call.answers : undefined;
@@ -167,7 +167,7 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 			conversationId: offer.target.kind === "chat" ? offer.target.conversationId : offer.target.taskId,
 			seq: task?.seq ?? 0,
 			variantIndex: task?.variantIndex ?? null,
-			title: visibleApprovalText(task?.title ?? "").replace(/\s+/g, " "),
+			title: visibleApprovalText(task ? getTaskTitle(task) : "").replace(/\s+/g, " "),
 			agent: agent && visibleApprovalText(agent),
 			...(offer.target.kind === "terminal" ? { terminal: task ? terminalRoute(task) : ("manual" as const) } : {}),
 		},
@@ -265,8 +265,8 @@ async function recordOfferAck(receipt: OfferReceipt, state: ClaudeInboxState, de
 	if (last?.n !== n || last.result.kind === "sent" || last.result.kind === "not-sent") return;
 	const at = new Date().toISOString();
 	const results: Record<ClaudeInboxState, AttemptResult> = {
-		queued: { kind: "queued", at },
-		started: { kind: "sent", mode: "started", at },
+		queued: { kind: "queued", at, ...(detail === CLAUDE_WITHIN_TURN ? { after: "step" as const } : {}) },
+		started: { kind: "sent", mode: "started", at, ...(last.result.kind === "queued" || detail === CLAUDE_WITHIN_TURN ? { read: true as const } : {}) },
 		dropped: { kind: "not-sent", reason: "dropped" },
 		refused: { kind: "not-sent", reason: "changed" },
 		altered: { kind: "unknown" },

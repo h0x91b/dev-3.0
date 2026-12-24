@@ -470,6 +470,35 @@ export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTab
 }
 
 /**
+ * True when the main agent provably exited and every pane of the terminal is an idle shell:
+ * nothing is lost by replacing it. A dev server, a log tail or another agent in any pane says no.
+ */
+export async function taskLeftWithIdleShells(task: Task): Promise<boolean> {
+	if (await taskMainAgentLiveness(task) !== "exited") return false;
+	let roots: number[];
+	try {
+		if (taskTerminalBackendIdentity(task) === "native") {
+			const read = await nativeTaskPaneCommandsStrict(task.id);
+			if (read.kind !== "read") return false;
+			roots = read.panes.map((pane) => pane.shellPid);
+		} else {
+			const rows = await tmux.listPanes(PANE_ID_PID_FORMAT, { target: taskSessionName(task.id), scope: "session", socket: task.tmuxSocket ?? DEFAULT_TMUX_SOCKET });
+			roots = rows.map((row) => row.panePid);
+		}
+	} catch {
+		return false;
+	}
+	const table = await processTable();
+	return roots.length > 0 && roots.every((pid) => isIdleShell(table, pid));
+}
+
+/** A bare shell running nothing but what a prompt keeps in the background: its own workers and gitstatusd. */
+function isIdleShell(table: ProcessTable, pid: number, depth = 0): boolean {
+	return depth < MAX_WRAPPER_DEPTH && isHandedOverShell(table, pid) && (table.childrenOf.get(pid) ?? []).every((child) =>
+		binaryName(table.cmdlines.get(child)?.trim().split(/\s+/)[0]).startsWith("gitstatusd") || isIdleShell(table, child, depth + 1));
+}
+
+/**
  * The pane the author lives in now, or a refusal. The recorded agent process still
  * running proves it outright. If it is gone, the only other acceptable answer is the
  * same conversation resumed somewhere NEW (another pane or tmux server) and running

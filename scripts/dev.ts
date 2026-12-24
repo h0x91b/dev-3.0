@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import electrobunConfig from "../electrobun.config";
 import { WORKER_ENTRIES } from "./build-cli";
 import { binaryCacheLayout, restoreElectrobunBinaries, storeElectrobunBinaries } from "./electrobun-binary-cache";
-import { type QaScopeMode, qaScopeResetHint, qaScopeRoot, seedQaScope, stopQaScopeTmux } from "./qa-scope";
+import { type QaScopeMode, qaLaunchEnv, qaScopeResetHint, qaScopeRoot, seedQaScope, stopQaScopeTmux } from "./qa-scope";
 import { stripPowerShell7ModulePathsInPlace } from "./windows-powershell-env";
 
 /** Lazy: `import.meta.dir` is a Bun-runtime value, absent when tests import this. */
@@ -43,14 +43,19 @@ export function linuxHasWebkit(exists: (path: string) => boolean = existsSync): 
  * Electrobun's Linux window is GTK over WebKitGTK, so it cannot open without a
  * display or without libwebkit2gtk-4.1 (WSL without WSLg, SSH, containers). Those
  * hosts fall back to the headless server instead of failing the whole dev loop.
+ *
+ * A QA scope is driven from a browser, so it opens no window over the user's screen, and WebKit
+ * writes nothing to `~/Library`. `DEV3_DEV_HEADLESS=0` asks for the window anyway.
  */
 export function devShell(
 	argv: readonly string[],
 	env: Record<string, string | undefined>,
 	platform: NodeJS.Platform,
 	hasWebkit: () => boolean,
+	scoped = false,
 ): { shell: DevShell; reason: string | null } {
 	if (argv.includes("--headless") || env.DEV3_DEV_HEADLESS === "1") return { shell: "headless", reason: "requested" };
+	if (scoped && env.DEV3_DEV_HEADLESS !== "0") return { shell: "headless", reason: "QA scope" };
 	if (platform !== "linux") return { shell: "desktop", reason: null };
 	if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return { shell: "headless", reason: "no DISPLAY or WAYLAND_DISPLAY" };
 	if (!hasWebkit()) return { shell: "headless", reason: `${WEBKIT_LIB} not found` };
@@ -96,12 +101,9 @@ export function devPlan(mode: DevMode, execPath: string, shell: DevShell = "desk
  */
 export function devRunEnv(
 	mode: DevMode,
-	source: { staticCode: string | null; port0: string | undefined; qaScope?: Record<string, string> },
+	source: { staticCode: string | null; port0: string | undefined },
 ): Record<string, string> {
 	const env: Record<string, string> = { DEV3_FRESH_START: "1" };
-	// QA scoping applies to both entry points: `--start` reuses the last build and
-	// is just as capable of clicking another task's completion dialog.
-	Object.assign(env, source.qaScope ?? {});
 	if (mode !== "dev") return env;
 	if (source.staticCode) env.DEV3_REMOTE_STATIC_CODE = source.staticCode;
 	// `${DEV3_PORT0:-0}`: 0 means "pick a free port".
@@ -133,6 +135,20 @@ export function headlessRunEnv(root: string, port0: string | undefined): Record<
 	};
 }
 
+/** The app's whole environment: the caller's own, or in a QA scope a clean one that names no real home. */
+export function devProcessEnv(
+	mode: DevMode,
+	shell: DevShell,
+	source: { root: string; staticCode: string | null; parent: Record<string, string | undefined>; qaScope?: Record<string, string> },
+): Record<string, string | undefined> {
+	const { qaScope, parent, staticCode, root } = source;
+	return {
+		...(qaScope ? qaLaunchEnv(qaScope, parent) : parent),
+		...devRunEnv(mode, { staticCode, port0: parent.DEV3_PORT0 }),
+		...(shell === "headless" ? headlessRunEnv(root, parent.DEV3_PORT0) : {}),
+	};
+}
+
 /**
  * Opt-in for the desktop run. The plain `bun run dev` is the main local dev flow and
  * must keep showing the real board; only a run that explicitly asks gets a
@@ -155,12 +171,12 @@ export function qaScopeMode(
 	throw new Error(`[dev] unknown QA scope mode ${JSON.stringify(requested)} — use "seeded" or "virgin"`);
 }
 
-function runOrExit(step: DevStep): void {
+function runOrExit(step: DevStep, env: Record<string, string | undefined>): void {
 	const result = Bun.spawnSync(step.command, {
 		cwd: repoRoot(),
 		stdout: "inherit",
 		stderr: "inherit",
-		env: process.env,
+		env,
 	});
 	if (result.exitCode !== 0) {
 		console.error(`[dev] ${step.label} failed (exit ${result.exitCode})`);
@@ -168,12 +184,13 @@ function runOrExit(step: DevStep): void {
 	}
 }
 
-function readDevWebCode(): string | null {
+/** Asked with the real HOME on purpose: the agent that opens the page reads the same code. */
+function readDevWebCode(scopeMode: QaScopeMode | null): string | null {
 	const result = Bun.spawnSync([process.execPath, "scripts/dev-web-code.ts"], {
 		cwd: repoRoot(),
 		stdout: "pipe",
 		stderr: "inherit",
-		env: process.env,
+		env: { ...process.env, DEV3_QA_SCOPE: scopeMode ?? "0" },
 	});
 	if (result.exitCode !== 0) {
 		console.warn("[dev] dev web access code unavailable — the browser UI will need the rotating token");
@@ -271,7 +288,8 @@ function signalPids(pids: number[], signal: NodeJS.Signals | number): void {
 
 function main(): void {
 	const mode: DevMode = process.argv.includes("--start") ? "start" : "dev";
-	const { shell, reason } = devShell(process.argv, process.env, process.platform, linuxHasWebkit);
+	const requestedScope = qaScopeMode(process.argv, process.env);
+	const { shell, reason } = devShell(process.argv, process.env, process.platform, linuxHasWebkit, requestedScope !== null);
 	if (reason) console.log(`[dev] headless (${reason}): serving the UI through dev3 remote, not a desktop window`);
 	// Only the desktop shell runs electrobun; a fresh worktree has none of its binaries.
 	const binaryCache = shell === "desktop" ? binaryCacheLayout(repoRoot()) : null;
@@ -281,13 +299,6 @@ function main(): void {
 		const restored = restoreElectrobunBinaries(binaryCache, electrobunConfig.build.bunVersion);
 		if (restored.length > 0) console.log(`[dev] electrobun binaries restored from ${binaryCache.cacheRoot}: ${restored.join(", ")}`);
 	}
-	for (const step of devPlan(mode, process.execPath, shell)) runOrExit(step);
-	if (binaryCache) {
-		// After the build on purpose: only binaries that just worked are worth keeping.
-		const stored = storeElectrobunBinaries(binaryCache);
-		if (stored.length > 0) console.log(`[dev] electrobun binaries saved to ${binaryCache.cacheRoot}: ${stored.join(", ")}`);
-	}
-
 	let qaScope: Record<string, string> | undefined;
 	// Headless defaults to a throwaway board: the real one usually belongs to an
 	// installed `dev3 remote` on the same machine. `DEV3_QA_SCOPE=0` opts back in.
@@ -295,16 +306,24 @@ function main(): void {
 	if (scopeMode) {
 		const root = qaScopeRoot(repoRoot(), scopeMode);
 		qaScope = seedQaScope(root, scopeMode);
-		console.log(`[dev] QA scope (${scopeMode}): DEV3_HOME=${qaScope.DEV3_HOME} — real ~/.dev3.0 untouched`);
+		console.log(`[dev] QA scope (${scopeMode}): HOME=${qaScope.HOME}, real home untouched, real agent programs refused`);
+		console.log("[dev] the shell's own agent folders, logins and API keys are dropped, CLAUDE_CONFIG_DIR included");
 		console.log(`[dev] reset this scope with: ${qaScopeResetHint(root, qaScope)}`);
 	}
+	const baseEnv = qaScope ? qaLaunchEnv(qaScope, process.env) : process.env;
+	for (const step of devPlan(mode, process.execPath, shell)) runOrExit(step, baseEnv);
+	if (binaryCache && !qaScope) {
+		// After the build on purpose: only binaries that just worked are worth keeping.
+		const stored = storeElectrobunBinaries(binaryCache);
+		if (stored.length > 0) console.log(`[dev] electrobun binaries saved to ${binaryCache.cacheRoot}: ${stored.join(", ")}`);
+	}
 
-	const env = devRunEnv(mode, {
-		staticCode: mode === "dev" ? readDevWebCode() : null,
-		port0: process.env.DEV3_PORT0,
+	const env = devProcessEnv(mode, shell, {
+		root: repoRoot(),
+		staticCode: mode === "dev" ? readDevWebCode(scopeMode) : null,
+		parent: process.env,
 		qaScope,
 	});
-	if (shell === "headless") Object.assign(env, headlessRunEnv(repoRoot(), process.env.DEV3_PORT0));
 
 	const command = shell === "headless" ? headlessCommand(process.execPath) : [process.execPath, ELECTROBUN_BIN, "dev"];
 	const child = Bun.spawn(command, {
@@ -312,7 +331,7 @@ function main(): void {
 		stdout: "inherit",
 		stderr: "inherit",
 		stdin: "inherit",
-		env: { ...process.env, ...env },
+		env,
 	});
 
 	// The scoped tmux server outlives the app, and nothing else would ever stop it.

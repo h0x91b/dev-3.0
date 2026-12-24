@@ -584,7 +584,7 @@ describe("SpawnAgentModal", () => {
 		const alert = await vi.waitFor(() => screen.getByRole("alert"));
 		expect(alert.textContent).toMatch(/tmux error/);
 		// The failure must be reachable, not just visible.
-		expect(alert).toHaveFocus();
+		await vi.waitFor(() => expect(alert).toHaveFocus());
 		// Cause unknown → the agent-install hint is the honest guess.
 		expect(alert.textContent).toMatch(/Check the agent is installed/);
 	});

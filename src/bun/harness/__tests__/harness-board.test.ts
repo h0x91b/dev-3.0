@@ -28,7 +28,7 @@ describe("harness board moves (H4a)", () => {
 	});
 
 	it("waits in Has Questions, with one badge, while the user has yet to say who does a subagent role", () => {
-		expect(harnessBoardMove({ kind: "setup", roles: ["worker", "scout"] }, "in-progress")).toEqual({ status: "user-questions", attention: "Choose who does the worker and scout subagents" });
+		expect(harnessBoardMove({ kind: "setup", roles: ["worker", "scout"] }, "in-progress")).toEqual({ status: "user-questions", attention: "Choose who runs the worker and scout subagents" });
 		expect(harnessBoardMove({ kind: "setup", roles: ["worker"] }, "completed")).toBeNull();
 		expect(harnessBoardMove({ kind: "payment" }, "in-progress")).toEqual({ status: "user-questions", attention: expect.stringContaining("an API key would now pay") });
 	});

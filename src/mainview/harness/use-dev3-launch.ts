@@ -52,14 +52,10 @@ interface Row {
 	configId: string | null;
 }
 
-function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerAccount[], lists: AccountModelList[], { accountId, configId }: Row, needsImages: boolean): Dev3Launch {
+function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerAccount[], lists: AccountModelList[], { accountId, configId }: Row): Dev3Launch {
 	const model = launchModelOf(configId);
 	const current = launchAccount(accounts, state, accountId);
-	const all = modelEntries(lists, current.account ? { accountId: current.account.id, model } : null);
-	const entries = needsImages ? all.flatMap((entry) => {
-		const routes = entry.routes.filter((route) => route.option.images);
-		return routes.length ? [{ ...entry, routes }] : [];
-	}) : all;
+	const entries = modelEntries(lists, current.account ? { accountId: current.account.id, model } : null);
 	const entry = model ? (entries.find((candidate) => candidate.key === modelKey(model)) ?? null) : null;
 	const route = launchRoute(entry, current, model);
 	const models = entries.map((candidate): LiveModel => {
@@ -90,13 +86,13 @@ function useAccountLists(enabled: boolean): { state: HarnessAccountsState | null
 }
 
 /** `ownOnly`: only the default account's models count, for a setting that stores no account. */
-export function useDev3Launch(enabled: boolean, row: Row, { ownOnly = false, needsImages = false }: { ownOnly?: boolean; needsImages?: boolean } = {}): Dev3Launch {
+export function useDev3Launch(enabled: boolean, row: Row, { ownOnly = false }: { ownOnly?: boolean } = {}): Dev3Launch {
 	const { state, accounts, lists } = useAccountLists(enabled);
 	const { accountId, configId } = row;
 	return useMemo(() => {
 		const own = ownOnly ? launchAccount(accounts, state, accountId).account?.id : undefined;
-		return launchOf(state, accounts, ownOnly ? lists.filter((list) => list.account.id === own) : lists, { accountId, configId }, needsImages);
-	}, [state, accounts, lists, accountId, configId, ownOnly, needsImages]);
+		return launchOf(state, accounts, ownOnly ? lists.filter((list) => list.account.id === own) : lists, { accountId, configId });
+	}, [state, accounts, lists, accountId, configId, ownOnly]);
 }
 
 export function dev3LaunchProblem(launch: Dev3Launch, preview: HarnessAutoPreview | null): LaunchProblem | null {
@@ -111,5 +107,5 @@ export function useDev3LaunchBlocked(rows: ReadonlyArray<Pick<LaunchVariant, "ag
 		const model = launchModelOf(row.configId);
 		return model && isAutoAccountId(row.accountId) ? { model, thinkingLevel: row.harnessThinkingLevel } : null;
 	}));
-	return dev3Rows.some((row, index) => dev3LaunchProblem(launchOf(state, accounts, lists, row, false), previews[index]) !== null);
+	return dev3Rows.some((row, index) => dev3LaunchProblem(launchOf(state, accounts, lists, row), previews[index]) !== null);
 }

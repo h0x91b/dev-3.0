@@ -54,8 +54,12 @@ function keep(key: string, change: Kept): void {
 	map.delete(key);
 	map.set(key, next);
 	while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string);
+	store();
+}
+
+function store(): void {
 	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify([...map]));
+		localStorage.setItem(STORAGE_KEY, JSON.stringify([...all()]));
 	} catch {
 		// Storage off or full: the choice lasts as long as this window.
 	}
@@ -69,6 +73,13 @@ export function discussionOpen(taskId: string, discussion: HarnessDiscussion): b
 }
 export function keepDiscussionOpen(taskId: string, discussion: HarnessDiscussion, open: boolean): void {
 	keep(replyKey(taskId, discussion.id), { open: { open, resolved: !!discussion.resolvedAt } });
+}
+
+/** Nothing of a removed thread stays in this window. */
+export function forgetDiscussion(taskId: string, discussionId: string): void {
+	const key = replyKey(taskId, discussionId);
+	replies.delete(key);
+	if (all().delete(key)) store();
 }
 
 /** Whether the agent wrote in the thread since its card was last on screen. */

@@ -43,9 +43,10 @@ export type MessageOfferState =
 	| { kind: "changed"; reason: OfferChangeReason }
 	| { kind: "blocked"; reason: OfferBlockReason }
 	| { kind: "sending" }
-	/** It waits in Claude's own queue for the current turn to end, and may still be dropped. */
-	| { kind: "queued"; at: string }
-	| { kind: "sent"; mode: OfferSentMode; at: string }
+	/** Claude works and has not read it: it goes in after the current step (`after`), else when the turn ends. May still be dropped. */
+	| { kind: "queued"; at: string; after?: "step" }
+	/** `read`: it had waited, and now the conversation holds it. */
+	| { kind: "sent"; mode: OfferSentMode; at: string; read?: true }
 	/** Typed into its terminal with an Enter; the agent has not reported it yet, and some never do. Never sent again. */
 	| { kind: "typed"; at: string }
 	/** dev3 cannot tell whether it arrived: never sent again. `unsubmitted`: the text was typed, the Enter was not. */

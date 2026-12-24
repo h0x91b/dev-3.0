@@ -1,6 +1,6 @@
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
-import { claudeToolHookFields } from "./claude-tool-fields";
+import { claudeToolHookFields, finishedCallDigest } from "./claude-tool-fields";
 
 /**
  * `dev3 hook claude-post-tool-failed`: Claude's PostToolUseFailure. The call is over, so
@@ -23,6 +23,7 @@ export async function handleClaudePostToolFailed(
 			taskId: context.taskId,
 			...(context.projectId ? { projectId: context.projectId } : {}),
 			...fields,
+			...finishedCallDigest(rawInput),
 		}, { timeoutMs: 3_000, connectAttempts: 2, retryDelayMs: 50 });
 		if (!response.ok) process.stderr.write(`dev3 tool failure hook: ${response.error || "request failed"}\n`);
 	} catch (error) {

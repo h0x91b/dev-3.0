@@ -27,6 +27,8 @@
  * env is set before this shim evaluates (the `dev3 remote` handler does that).
  */
 
+import { BUILD_CHANNEL, BUILD_COMMIT, BUILD_VERSION } from "../shared/build-info.generated";
+
 const isHeadless = process.env.DEV3_HEADLESS === "1";
 
 // ── Stubs ──
@@ -76,15 +78,15 @@ const stubPaths = {
 const stubUpdater = {
 	localInfo: {
 		async version(): Promise<string> {
-			const m = await import("../shared/build-info.generated");
-			return m.BUILD_VERSION;
+			return BUILD_VERSION;
 		},
 		async hash(): Promise<string> {
-			const m = await import("../shared/build-info.generated");
-			return m.BUILD_COMMIT;
+			return BUILD_COMMIT;
 		},
+		// The baked channel wins, so the environment can never move a release build to another feed.
+		// "unknown" matches no feed: self-update refuses a build that cannot name its channel.
 		async channel(): Promise<string> {
-			return process.env.DEV3_CHANNEL || "prod";
+			return BUILD_CHANNEL || process.env.DEV3_CHANNEL || "unknown";
 		},
 	},
 	async checkForUpdate(): Promise<never> {

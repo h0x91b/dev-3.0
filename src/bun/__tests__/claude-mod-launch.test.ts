@@ -118,7 +118,7 @@ describe("a Claude launch", () => {
 		const watching = async () => readFileSync(join((await flag())!.split(" ")[1]!, "hooks/register.js"), "utf8").includes("session.state");
 		expect(await watching()).toBe(false);
 		expect(buildClaudeMod({ lifecycleShadow: false })).toEqual(buildClaudeMod());
-		expect(JSON.stringify(buildClaudeMod())).not.toMatch(/lifecycle|session\.(state|stop|end|load)|turn\./);
+		expect(JSON.stringify(buildClaudeMod())).not.toMatch(/lifecycle|session\.(state|stop|load)|note\(/);
 		vi.mocked(loadSettings).mockResolvedValue({ claudeLifecycleShadow: true } as never);
 		expect(await watching()).toBe(true);
 		vi.mocked(hookCliSupports).mockImplementation(async (method) => method !== CLAUDE_LIFECYCLE_REPORT);

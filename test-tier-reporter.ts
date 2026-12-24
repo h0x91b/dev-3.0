@@ -100,7 +100,31 @@ export default class TestTierReporter implements Reporter {
 }
 
 /**
- * Adds the reporter next to whatever vitest resolved (default or agent, github-actions on
+ * Vitest can end with code 0 and no report: a worker that runs out of memory leaves the main process
+ * with nothing to wait for, and the files still queued never run. Such a run must not look green.
+ */
+export class ReportGuard implements Reporter {
+	private reported = true;
+
+	constructor(private readonly host: Pick<NodeJS.Process, "once" | "exitCode"> = process) {}
+
+	onTestRunStart(): void {
+		if (!this.reported) return;
+		this.reported = false;
+		this.host.once("exit", () => {
+			if (this.reported) return;
+			process.stderr.write("\nVitest ended before its report: some test files did not run. Treat this run as failed.\n");
+			this.host.exitCode ||= 1;
+		});
+	}
+
+	onTestRunEnd(): void {
+		this.reported = true;
+	}
+}
+
+/**
+ * Adds both reporters next to whatever vitest resolved (default or agent, github-actions on
  * CI, or what `--reporter` asked for). Setting `reporters` in the config would replace them.
  */
 export function testTierPlugin(repoRoot: string) {
@@ -109,7 +133,7 @@ export function testTierPlugin(repoRoot: string) {
 		configureVitest({ vitest }: { vitest: { config: { reporters: unknown[] } } }) {
 			// Vitest calls this once per project on one list of reporters, and loads this module anew for each.
 			const added = vitest.config.reporters.some((reporter) => (reporter as object).constructor.name === TestTierReporter.name);
-			if (!added) vitest.config.reporters.push(new TestTierReporter(repoRoot));
+			if (!added) vitest.config.reporters.push(new TestTierReporter(repoRoot), new ReportGuard());
 		},
 	};
 }

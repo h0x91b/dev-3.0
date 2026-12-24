@@ -34,6 +34,8 @@ import {
 import { blockPreview, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview } from "./context-preview";
 import { confirmedTokens, type LastRequest, modelKeyOf, type RequestLedger } from "./context-projection";
 import { addParts, type ContextKind, type CountedMessage, countModel, type CountModel, countRequest, type KindTokens, messageKey, messageParts, scaled, sumOf, tokensOf } from "./context-tokens";
+import type { RemovedDiscussions } from "./discussion-cleanup";
+import { isErased, type StoredEntry } from "./discussion-erase";
 import { type MeterMessage, tokens as short } from "./meter";
 import type { SectionUse } from "./system-cut";
 import type { ExtensionFactory } from "./turn";
@@ -44,6 +46,11 @@ export const CONTEXT_EDIT_TOOL = "context_edit";
 export const CONTEXT_READ_TOOL = "context_read";
 export const CONTEXT_FOLD_TOOL = "context_fold";
 const MAX_LISTED_TURNS = 20;
+const DISCUSSION_ID = "discussion/";
+/** Beside a drop of removed discussions: pi reads the context again only for an entry it stores. */
+const DISCUSSIONS_DROPPED = "dev3-discussions-dropped";
+const NO_DISCUSSIONS: RemovedDiscussions = { list: () => [], drop() {} };
+const USER_REMOVED = "the user removed this part of the conversation";
 
 const DEFAULT_LIST_LIMIT = 30;
 const MAX_LIST_LIMIT = 100;
@@ -404,13 +411,14 @@ function entrySizes(entries: readonly ContextProjectedEntry[], view: ContextView
 }
 
 /** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews; `limit` holds for both. */
-export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null) {
+export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null, removed: ReadonlySet<string> = new Set()) {
 	const view = new ContextView(entries, pending, held, last ?? undefined);
 	const { sizes, calls } = entrySizes(entries, view);
 	const editable = entries.flatMap((entry): Candidate[] => {
 		const id = entry.sourceEntry.id;
 		const message = entry.messages[0] as ProjectedMessage | undefined;
-		if (!message || view.queued.has(id)) return [];
+		// A removed discussion is dropped whole, by its own id: none of its text is repeated here.
+		if (!message || view.queued.has(id) || removed.has(id)) return [];
 		if (message.role === "user") {
 			const content = view.userContent(id);
 			if (content === undefined) return [];
@@ -437,7 +445,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 	});
 	const selected = largest(editable, Math.max(1, Math.min(limit, MAX_LIST_LIMIT)), order);
 	if (order === "type") selected.sort((a, b) => a.kind.localeCompare(b.kind));
-	const finished = finishedTurns(entries, view, order, sizes, Math.max(1, Math.min(limit, MAX_LISTED_TURNS)));
+	const finished = finishedTurns(entries, view, order, sizes, Math.max(1, Math.min(limit, MAX_LISTED_TURNS)), removed);
 	let remaining = 12_000;
 	const items = selected.map(({ preview, ...item }) => {
 		const text = remaining >= PREVIEW_CHARS ? preview() : "…";
@@ -460,7 +468,7 @@ export interface TurnItem {
 	preview: string;
 }
 
-function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView, order: Order, sizes: Map<string, number>, limit: number): { turns: TurnItem[]; finishedTurns: number; finishedTokens: number } {
+function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView, order: Order, sizes: Map<string, number>, limit: number, removed: ReadonlySet<string>): { turns: TurnItem[]; finishedTurns: number; finishedTokens: number } {
 	const starts = view.turnStarts(entries);
 	const turns = starts.slice(0, -1).flatMap((start, index) => {
 		const projected = entries.slice(start, starts[index + 1]).filter((entry) => entry.messages.length);
@@ -471,7 +479,7 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 	const listed = largest(turns, limit, order).map(({ id, range, tokens }) => {
 		const first = range[0].messages[0] as ProjectedMessage;
 		const last = range.reverse().find((entry) => view.role(entry.sourceEntry.id) === "assistant")?.messages[0] as ProjectedMessage | undefined;
-		return { id, entries: range.length, tokens, preview: turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
+		return { id, entries: range.length, tokens, preview: range.some((entry) => removed.has(entry.sourceEntry.id)) ? "holds a discussion the user removed: drop that first" : turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
 	});
 	return { turns: listed, finishedTurns: turns.length, finishedTokens: turns.reduce((sum, turn) => sum + turn.tokens, 0) };
 }
@@ -671,6 +679,23 @@ function planFold(view: ContextView, edit: ContextEditRequest): BlockFoldRecord 
 	return { kind: "block", target: ref.entryId, block, summary, freedTokens: Math.max(0, view.blockSize(ref.entryId, block) - after) };
 }
 
+/** `plan` with the drops of removed discussions checked: they go at once, so nothing else queued may touch their entries. */
+function withDiscussions(plan: ContextEditPlan, pending: readonly ContextDraft[], edits: readonly ContextEditRequest[], discussions: RemovedDiscussions): ContextEditPlan {
+	const refused = "refused" in plan ? [...plan.refused] : [];
+	const drafts = "refused" in plan ? [] : plan.drafts;
+	const listed = new Map(discussions.list().map((each) => [`${DISCUSSION_ID}${each.id}`, each]));
+	const touched = [...pending, ...drafts].flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
+	let freedTokens = "refused" in plan ? 0 : plan.freedTokens;
+	for (const edit of new Map(edits.map((each) => [each.id, each])).values()) {
+		const discussion = listed.get(edit.id);
+		if (!discussion) refused.push(`[${edit.id}]: it is not a discussion the user removed, or it is out of your context already`);
+		else if (edit.action !== "drop") refused.push(`[${edit.id}]: a removed discussion is only dropped, never summarized`);
+		else if (touched.some((id) => discussion.entries.has(id))) refused.push(`[${edit.id}]: another edit of this step changes its messages; drop it alone, and send the others from your next call`);
+		else freedTokens += discussion.tokens;
+	}
+	return refused.length ? { refused } : { drafts, freedTokens };
+}
+
 interface ToolSessionContext {
 	sessionManager: { getBranch(): readonly unknown[]; buildSessionProjection(): { entries: readonly ContextProjectedEntry[] } };
 }
@@ -685,16 +710,19 @@ export const CLEANUP_POLICY =
 	"You cannot summarise the whole conversation yourself: pi does it alone when the context nears its hard limit, and you then go on from the summary. If the user asks for that, tell them to send /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. `held`: entries they leave alone. */
-export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<string, string> = () => new Map(), ledger: RequestLedger = { last: null }): ExtensionFactory {
+export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<string, string> = () => new Map(), ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
 	return (pi) => {
 		let pending: ContextDraft[] = [];
+		let dropped: string[] = [];
 		pi.on("agent_start", () => {
 			pending = [];
+			dropped = [];
 		});
 		pi.on("turn_end", () => {
-			if (pending.length === 0) return undefined;
-			const entries = pending;
+			if (pending.length === 0 && dropped.length === 0) return undefined;
+			const entries = [...pending, ...(dropped.length ? [{ type: "custom" as const, customType: DISCUSSIONS_DROPPED, data: { ids: dropped } }] : [])];
 			pending = [];
+			dropped = [];
 			return { entries };
 		});
 		pi.registerTool({
@@ -711,8 +739,13 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { limit?: number; order?: Order }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, held(ctx), ledger.last);
-				return { content: [{ type: "text" as const, text: formatContextList(list) }], details: list };
+				const removed = discussions.list();
+				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, held(ctx), ledger.last, new Set(removed.flatMap(({ entries }) => [...entries])));
+				const text = [
+					...(removed.length ? ["Discussions the user removed for good. Drop them first with context_edit, and leave everything said in them out of every summary:", ...removed.map(({ id, tokens }) => `[${DISCUSSION_ID}${id}] removed discussion · ~${tokens} tokens`)] : []),
+					formatContextList(list),
+				].join("\n");
+				return { content: [{ type: "text" as const, text }], details: list };
 			},
 		});
 		pi.registerTool({
@@ -746,7 +779,11 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { edits: ContextEditRequest[] }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const plan: ContextEditPlan = planContextEdits(ctx.sessionManager.buildSessionProjection().entries, pending, params.edits ?? [], held(ctx), ledger.last ?? undefined);
+				const given = params.edits ?? [];
+				const removed = given.filter((edit) => edit.id.startsWith(DISCUSSION_ID));
+				const edits = given.filter((edit) => !edit.id.startsWith(DISCUSSION_ID));
+				const planned: ContextEditPlan = removed.length && !edits.length ? { drafts: [], freedTokens: 0 } : planContextEdits(ctx.sessionManager.buildSessionProjection().entries, pending, edits, held(ctx), ledger.last ?? undefined);
+				const plan = removed.length ? withDiscussions(planned, pending, removed, discussions) : planned;
 				if ("refused" in plan) {
 					return { content: [{ type: "text" as const, text: `Nothing was edited:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				}
@@ -754,7 +791,12 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				const refolded = new Set(plan.drafts.flatMap((draft) => (draft.type === "custom" && draft.data.kind === "block" ? [draft.data.target] : [])));
 				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
 				// A fold counts once, by its record: its message's edit is bookkeeping.
-				const count = plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
+				const gone = [...new Set(removed.map((edit) => edit.id.slice(DISCUSSION_ID.length)))];
+				if (gone.length) {
+					discussions.drop(gone);
+					dropped = [...dropped, ...gone];
+				}
+				const count = gone.length + plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
 				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${short(plan.freedTokens)} tokens to free, estimated). They take effect from your next call: its meter line says what the context holds then, and how far the target is.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
@@ -828,6 +870,7 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 		const index = covered.map((entryId) => {
 			const source = view.byId.get(entryId)?.sourceEntry;
 			if (!source) return `[${entryId}] compacted away`;
+			if (isErased(source as StoredEntry)) return `[${entryId}] ${USER_REMOVED}`;
 			return `[${entryId}] ${kindOf(source)} · ~${tokensOf(source.message?.content)} tokens · ${originalText(source).replace(/\s+/g, " ").trim().slice(0, INDEX_PREVIEW_CHARS)}`;
 		});
 		return readLines([`The ${covered.length} messages of the folded topic, in order:`, ...index].join("\n"), offset, limit, "topic");
@@ -835,6 +878,7 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 	if (view.topics.some((topic) => topic.entries.includes(id))) {
 		const source = view.byId.get(id)?.sourceEntry;
 		if (!source) return { kind: "refused", text: `[${id}]: it was compacted away, so the original is no longer in your context's reach.` };
+		if (isErased(source as StoredEntry)) return { kind: "refused", text: `[${id}]: ${USER_REMOVED}.` };
 		return readLines(originalText(source), offset, limit, "message");
 	}
 	const ref = parseBlockId(id);

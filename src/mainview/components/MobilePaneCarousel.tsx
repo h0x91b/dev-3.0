@@ -40,7 +40,7 @@ function prefersReducedMotion(): boolean {
 	return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; refreshKey?: number; children: ReactNode }) {
+function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; refreshKey?: number | string | null; children: ReactNode }) {
 	const t = useT();
 	const [info, setInfo] = useState<PaneInfo>({ count: 0, activeIndex: 0, zoomed: false, labels: [], paneIds: [] });
 	const [dragDx, setDragDx] = useState(0);
@@ -158,7 +158,7 @@ function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; 
 			if (cancelled) return;
 			const wantZoom = !zoomedOnEntryRef.current;
 			const res = await navigate(wantZoom ? { zoom: true } : undefined);
-			if (res && res.count > 1) zoomedOnEntryRef.current = true;
+			if (!cancelled && res && res.count > 1) zoomedOnEntryRef.current = true;
 		};
 		void tick();
 		const id = setInterval(tick, PANE_POLL_MS);
