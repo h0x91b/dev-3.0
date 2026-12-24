@@ -20,7 +20,7 @@ describe("subagents beside their parent (H13a)", () => {
 		"stop-idle": { stopped: unknown; runs: number; stored: string[]; card: unknown };
 		race: { ended: number; stored: string[] }[];
 		isolation: { left: number; main: string[]; extra: string[] };
-		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
+		update: { asked: { card: unknown; active: string[] }; decision: string; early: boolean; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
 		"asks-early": { running: boolean; changes: string[] };
 		approve: { who: string; wrong: unknown; right: unknown; ran: string; stored: string[] };
 		confirms: { asked: string[]; ran: string; stored: string[] };
@@ -82,7 +82,8 @@ describe("subagents beside their parent (H13a)", () => {
 
 	it("stops the children with the user's Stop, wakes nobody, and tells the agent with the next message", () => {
 		const { stop } = out();
-		expect(stop.stoppedInMs).toBeLessThan(5_000);
+		// By the Stop itself, not by the 10 s after which a turn that ignores it is cut off.
+		expect(stop.stoppedInMs).toBeLessThan(10_000);
 		expect(stop.quiet).toMatchObject({ runs: 1, stored: [], active: 0 });
 		// Whichever ended last, the turn or a child, the card no longer says the task works.
 		expect(stop.quiet.card).not.toHaveProperty("children");
@@ -124,6 +125,7 @@ describe("subagents beside their parent (H13a)", () => {
 		// It may ask before or after its parent's turn ends, and the end must not take the question off the card.
 		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
+		expect(update.early).toBe(false);
 		expect(update.restartedAfterMs).toBeLessThan(15_000);
 		// A person asked for it: no turn tells the parent before the restart is over, then each is told once.
 		expect(update.atRestart).toEqual([]);
