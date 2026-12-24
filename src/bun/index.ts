@@ -69,6 +69,7 @@ import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
 import { killModelSidecarNow } from "./model-sidecar";
 import { installAgentSkills } from "./agent-skills";
+import { installAgentKillGuard } from "./agent-kill-guard";
 import { retireLowBattery } from "./low-battery";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
 import { healClaudeAccountDirs, syncCodexAccountRules } from "./agent-accounts";
@@ -241,6 +242,7 @@ scheduleReportPreviousHostCrashes();
 			viewsDir: PATHS.VIEWS_FOLDER,
 			commit: BUILD_COMMIT,
 		}, log);
+		installAgentKillGuard();
 	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).

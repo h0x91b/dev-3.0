@@ -27,7 +27,7 @@ import * as repoConfig from "../repo-config";
 import * as pty from "../pty-server";
 import { SESSION_OVERVIEW_FORMAT, tmux } from "../tmux";
 import { tmuxRestartImpact } from "../tmux-restart-impact";
-import { describeRestoreFailures, RESTORE_STAGGER_MS, restoreTaskSessions, tasksToRestore, type RestoreOutcome, type RestoreTarget } from "../tmux-restart-restore";
+import { RESTORE_STAGGER_MS, restoreTaskSessions, tasksToRestore, type RestoreOutcome, type RestoreTarget } from "../tmux-restart-restore";
 import { createTmuxServerNotice } from "../tmux-server-notice";
 import { setTmuxBeigeTone, setTmuxPaneDimming, setTmuxPaneTitles, tmuxThemeFor, writeTmuxConfigs, type TmuxTheme } from "../tmux/config";
 import { clampBeigeTone } from "../../shared/beige-palette";
@@ -56,7 +56,8 @@ import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restar
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
-import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
+import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
+import { pushRestoreSummary } from "./restore-summary";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
@@ -1015,17 +1016,7 @@ async function resumeAfterRestart(target: RestoreTarget): Promise<RestoreOutcome
 async function restoreAfterRestart(targets: RestoreTarget[]): Promise<void> {
 	const summary = await restoreTaskSessions(targets, { resume: resumeAfterRestart, staggerMs: RESTORE_STAGGER_MS });
 	log.info("Task sessions restored after the tmux restart", { total: summary.total, resumed: summary.resumed, failed: summary.failed.map((f) => ({ taskId: f.taskId.slice(0, 8), reason: f.reason })) });
-	const params = { resumed: summary.resumed, total: summary.total };
-	if (summary.failed.length === 0) {
-		pushCliToast({ taskId: null, projectId: null, level: "success", message: `Task sessions resumed: ${summary.resumed} of ${summary.total}.`, messageKey: "terminal.restoreDone", messageParams: params });
-		return;
-	}
-	const failed = describeRestoreFailures(summary.failed);
-	pushCliToast({
-		taskId: null, projectId: null, level: "error", durationMs: 30_000,
-		message: `Task sessions resumed: ${summary.resumed} of ${summary.total}. Not resumed — ${failed}`,
-		messageKey: "terminal.restorePartial", messageParams: { ...params, failed },
-	});
+	pushRestoreSummary(summary);
 }
 
 /**

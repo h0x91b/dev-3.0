@@ -3,6 +3,7 @@
 // paths in the prompt while still sourcing the user's own config.
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import { AGENT_BIN_DIR } from "./agent-kill-guard";
 import { defaultStyle, shellPromptSource } from "../shared/shell-prompt-styles";
 import { loadSettingsSync } from "./settings";
 import { dev3TempPath } from "./temp-paths";
@@ -45,6 +46,8 @@ const ZSHENV = `\
 const ZPROFILE = `\
 # dev3: forward to user's .zprofile
 [[ -f "$HOME/.zprofile" ]] && ZDOTDIR="$HOME" source "$HOME/.zprofile"
+# macOS path_helper has just moved the system directories first: put the kill guard back before them
+[[ -n "$DEV3_TASK_ID" && -d "${AGENT_BIN_DIR}" ]] && path=("${AGENT_BIN_DIR}" $path)
 `;
 
 // Forward to user's .zlogin (login shells, after .zshrc)

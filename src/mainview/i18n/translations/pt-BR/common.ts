@@ -722,6 +722,17 @@ const common = {
 	"openIn.deepLinkCopied": "Copiado!",
 
 	// GitHub CLI warning banner
+	"agentLoss.title_one": "{count} agente parou de repente",
+	"agentLoss.title_other": "{count} agentes pararam ao mesmo tempo",
+	"agentLoss.causeSignal": "Causa provável: um comando como pkill ou killall, que encerra programas pelo nome.",
+	"agentLoss.causeTerminals": "Causa provável: todos os terminais deles foram fechados ao mesmo tempo.",
+	"agentLoss.causeUnknown": "O dev3 não conseguiu identificar a causa.",
+	"agentLoss.saved": "As conversas deles estão salvas.",
+	"agentLoss.resume": "Retomar todos",
+	"agentLoss.resuming": "Retomando…",
+	"agentLoss.dismiss": "Dispensar",
+	"agentLoss.failed": "Não foi possível retomar os agentes: {error}",
+
 	"ghWarning.titleNotInstalled": "A CLI do GitHub (gh) não está instalada",
 	"ghWarning.titleNotAuthenticated": "A CLI do GitHub (gh) não está autenticada",
 	"ghWarning.messageNotInstalled": "Alguns recursos não funcionam sem ela: detecção automática de PR, promoção da tarefa para \"Revisão do PR\" e detecção de merge pelo GitHub. Instale o gh e execute `gh auth login` para ativá-los.",

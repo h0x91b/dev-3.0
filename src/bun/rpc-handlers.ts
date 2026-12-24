@@ -113,6 +113,7 @@ import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation
 import { harnessSubagentRoleHandlers } from "./rpc-handlers/harness-subagent-roles";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
+import { agentLossHandlers } from "./rpc-handlers/agent-loss";
 import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 
 export const handlers = withCodeErrorLog({
@@ -124,6 +125,7 @@ export const handlers = withCodeErrorLog({
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,
 	...messageOfferHandlers,
+	...agentLossHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,

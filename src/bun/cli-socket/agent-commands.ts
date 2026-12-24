@@ -191,6 +191,7 @@ export const agentHandlers: Record<string, Handler> = {
 			return { moved: false };
 		}
 		if (!verdict) return { moved: false };
+		(await import("../agent-exit-probe")).probeAgentExitsSoon();
 		log.info("Launched agent exited", { taskId: task.id.slice(0, 8), verdict, exitCode });
 		// Before the card moves: the pane still shows what the agent printed.
 		const stillCurrent = await recordLaunchFailure(project, task, { exitCode, sessionId, neverStarted: verdict === "early" }, (payload) => getPushMessage()?.("taskUpdated", payload));

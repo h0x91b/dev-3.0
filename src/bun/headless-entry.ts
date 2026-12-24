@@ -1,3 +1,4 @@
+import { installAgentKillGuard } from "./agent-kill-guard";
 import { recordHarnessShutdown } from "./harness/run-turn";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -215,7 +216,10 @@ if (headlessViews) {
 // Not from a source checkout, though: there `process.execPath` IS the `bun`
 // binary, so this used to aim the shared name at bun and every `dev3` command
 // on the machine died with `Script not found "tasks"`. See managed-cli-guard.ts.
-if (managedCliWriteAllowed(process.execPath, DEV3_HOME)) ensureDev3CliSymlink(DEV3_HOME, process.execPath);
+if (managedCliWriteAllowed(process.execPath, DEV3_HOME)) {
+	ensureDev3CliSymlink(DEV3_HOME, process.execPath);
+	installAgentKillGuard();
+}
 
 // ── Resolve shell PATH + LANG + key gh config vars (same as GUI entry) ──
 process.env.SHELL = getUserShell();

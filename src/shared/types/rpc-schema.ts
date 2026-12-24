@@ -1,6 +1,7 @@
 import type { HarnessImageGenView } from "../image-gen";
 import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
+import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
@@ -1791,6 +1792,20 @@ export type AppRPCSchema = {
 				params: void;
 				response: { ok: true; restoring: number };
 			};
+			/** Many agents ended at once and nobody dealt with it yet; also pushed as `agentLossNotice`. */
+			getAgentLossNotice: {
+				params: void;
+				response: AgentLossNotice | null;
+			};
+			/** Resume every agent of the notice in the background, a few at a time; 0 when it is gone or already resuming. */
+			resumeLostAgents: {
+				params: { id: string };
+				response: { resuming: number };
+			};
+			dismissAgentLossNotice: {
+				params: { id: string };
+				response: void;
+			};
 			checkGhAvailable: {
 				params: void;
 				response: { available: boolean; notInstalled: boolean };
@@ -3095,6 +3110,8 @@ export type AppRPCSchema = {
 			staleAgentPath: { agentId: string; agentName: string; path: string; command: string };
 			/** agents.json was unreadable; see AgentsStoreNotice. Also served by getAgentsStoreNotice. */
 			agentsStoreNotice: AgentsStoreNotice;
+			/** The notice about many agents ending at once appeared, changed or was dealt with (null). */
+			agentLossNotice: { notice: AgentLossNotice | null };
 			cliToast: {
 				taskId: string | null;
 				projectId: string | null;

@@ -24,12 +24,20 @@ vi.mock("../scheduled-message-author", () => ({
 	taskMainAgentLiveness: vi.fn(async () => "exited"),
 	processTable: vi.fn(async () => ({ parentOf: new Map(), childrenOf: new Map(), cmdlines: new Map() })),
 }));
+vi.mock("../agent-loss-live", () => ({ agentLoss: { observe: vi.fn(), wasAlive: vi.fn(() => true) } }));
+vi.mock("../agent-session-receipts", () => ({ latestAgentLaunch: vi.fn(() => null) }));
+vi.mock("../native-task-panes", () => ({ nativeTaskPanesAlive: vi.fn() }));
+vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: () => "tmux" }));
+vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { hasSession: vi.fn(async () => true) } }));
 vi.mock("../rpc-handlers", () => ({ getPushMessage: vi.fn(() => H.push) }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 import * as data from "../data";
+import { agentLoss } from "../agent-loss-live";
+import { latestAgentLaunch } from "../agent-session-receipts";
+import { tmux } from "../tmux";
 import { processTable, taskMainAgentLiveness } from "../scheduled-message-author";
-import { agentExitDecision, applyDecision, isAgentExitCandidate, startAgentExitProbe, stopAgentExitProbe } from "../agent-exit-probe";
+import { agentExitDecision, applyDecision, isAgentExitCandidate, probeAgentExitsSoon, startAgentExitProbe, stopAgentExitProbe } from "../agent-exit-probe";
 
 const project = { id: "p1", name: "P", path: "/x/repo" } as never;
 const FLAG = "2026-11-13T10:00:00.000Z";
@@ -169,5 +177,65 @@ describe("probe tick", () => {
 		expect(H.stored.get("t2")?.agentExitedAt).toBeUndefined();
 		expect(H.stored.get("t3")?.agentExitedAt).toBeUndefined();
 		expect(data.updateTaskWith).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe.skipIf(process.platform === "win32")("what the mass-death tracker is told", () => {
+	const observe = vi.mocked(agentLoss.observe);
+	beforeEach(() => {
+		observe.mockClear();
+		vi.mocked(tmux.hasSession).mockReset().mockResolvedValue(true);
+		vi.mocked(latestAgentLaunch).mockReturnValue(null);
+	});
+	async function pass() {
+		startAgentExitProbe();
+		await vi.waitFor(() => expect(observe).toHaveBeenCalled());
+		return Object.fromEntries(observe.mock.calls[0][0].map((seen) => [seen.agent.taskId, seen]));
+	}
+
+	it("tells a leftover shell, a vanished terminal and a live agent apart", async () => {
+		for (const id of ["shell", "gone", "live", "asleep"]) H.stored.set(id, task({ id, hibernated: id === "asleep" }) as never);
+		vi.mocked(taskMainAgentLiveness).mockImplementation(async (t) => (t.id === "shell" ? "exited" : t.id === "live" ? "alive" : "unknown"));
+		vi.mocked(tmux.hasSession).mockResolvedValue(false);
+		vi.mocked(latestAgentLaunch).mockReturnValue({ id: "l", record: { exitedAt: 5, exitCode: 143 } } as never);
+		const seen = await pass();
+		expect(seen.shell).toMatchObject({ health: "dead", terminalGone: false, exitCode: 143, working: true });
+		expect(seen.gone).toMatchObject({ health: "dead", terminalGone: true });
+		expect(seen.live).toMatchObject({ health: "alive" });
+		expect(seen.asleep).toBeUndefined();
+	});
+
+	it("does not take a tmux that fails to answer for dead terminals", async () => {
+		H.stored.set("t1", task() as never);
+		vi.mocked(taskMainAgentLiveness).mockResolvedValue("unknown");
+		vi.mocked(tmux.hasSession).mockRejectedValue(new Error("timeout"));
+		expect((await pass()).t1.health).toBe("unknown");
+	});
+
+	it("tells nothing from a pass that could not check every task", async () => {
+		H.stored.set("t1", task() as never);
+		vi.mocked(taskMainAgentLiveness).mockRejectedValue(new Error("ps"));
+		startAgentExitProbe();
+		await vi.waitFor(() => expect(taskMainAgentLiveness).toHaveBeenCalled());
+		await new Promise((r) => setTimeout(r, 20));
+		expect(observe).not.toHaveBeenCalled();
+	});
+
+	it("looks again seconds after a crash, but only where the probe runs", async () => {
+		vi.useFakeTimers();
+		try {
+			probeAgentExitsSoon();
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(observe).not.toHaveBeenCalled();
+			startAgentExitProbe();
+			await vi.advanceTimersByTimeAsync(0);
+			observe.mockClear();
+			probeAgentExitsSoon();
+			probeAgentExitsSoon();
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(observe).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

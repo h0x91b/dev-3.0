@@ -98,6 +98,20 @@ describe("agent env — FORCE_HYPERLINK", () => {
 		}
 	});
 
+	it.skipIf(process.platform === "win32")("puts the kill guard before every other pkill on an agent's PATH, once", () => {
+		const before = process.env.PATH;
+		try {
+			process.env.PATH = "/usr/bin:/bin";
+			const first = buildAgentEnv({}, "t1").PATH;
+			expect(first.split(":")[0]).toMatch(/\/agent-bin$/);
+			// dev3 started from an agent's own shell inherits that PATH.
+			process.env.PATH = first;
+			expect(buildAgentEnv({}, "t1").PATH).toBe(first);
+		} finally {
+			process.env.PATH = before;
+		}
+	});
+
 	it("keeps the opt-in out of buildAgentEnv, whose output outranks project env", () => {
 		expect(buildAgentEnv({}, "t1")).not.toHaveProperty("FORCE_HYPERLINK");
 	});
