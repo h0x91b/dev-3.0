@@ -6,6 +6,7 @@ import { type HarnessSubagentRole, isSubagentRole } from "../../shared/harness-s
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
+import { PERMISSION_TOOL } from "../../shared/permission-requests";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
@@ -184,8 +185,8 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
-		...(toolName === OFFER_TOOL && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),
 		...(imageGen ? { imageGen } : {}),
+		...((toolName === OFFER_TOOL || toolName === PERMISSION_TOOL) && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),
 		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }

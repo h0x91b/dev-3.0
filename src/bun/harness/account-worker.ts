@@ -36,7 +36,7 @@ import type {
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
-import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
+import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandHost, HarnessCommandReply } from "./background-bash";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
@@ -197,7 +197,7 @@ interface LiveTurn {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
 	onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
-	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
+	onOffer?: (call: HarnessCardCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
 	onSubagent?: HarnessSubagentHost;
 	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
@@ -498,8 +498,8 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** A turn's `offer_task_message` call; a turn without a handler is refused, never hung. */
-	private answerOffer(runId: string, callId: string, call: HarnessOfferCall): void {
+	/** A turn's `offer_task_message` or `show_permission_requests` call; a turn without a handler is refused, never hung. */
+	private answerOffer(runId: string, callId: string, call: HarnessCardCall): void {
 		const handler = this.live.get(runId)?.onOffer;
 		const reply = handler
 			? handler(call).catch((error: unknown): HarnessOfferReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))

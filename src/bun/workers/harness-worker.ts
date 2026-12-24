@@ -38,7 +38,7 @@ import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harn
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
-import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
+import { type HarnessCardCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
@@ -51,7 +51,6 @@ const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
-const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 /** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
 const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 	"image",
@@ -60,6 +59,7 @@ const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 	undefined,
 	(message) => post({ type: "image-gen-cancel", ...message }),
 );
+const offerCalls = new HostCalls<HarnessCardCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
 const commandCalls = new HostCalls<HarnessCommandCall, HarnessCommandReply>("command", (message) => post({ type: "background-command", ...message }), (error) => ({ ok: false, error }));
@@ -456,7 +456,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				runCommand: (call: HarnessCommandCall) => commandCalls.call(runId, call),
 			}),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
-			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
+			...(request.request.messageOffers ? { callOffer: (call: HarnessCardCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
 			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
 			prepareRuntime: async (runtime) => {

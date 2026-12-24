@@ -241,7 +241,7 @@ export default {
   `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
   return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`; an element
   that draws nothing hides the call, so never return one. `output` and the strings in `args` are cut to 8,000 characters,
-  half from each end. `ask_user` and `offer_task_message` cannot be listed: their cards take the user's own word.
+  half from each end. `ask_user`, `offer_task_message` and `show_permission_requests` cannot be listed: their cards take the user's own word.
 - **`harnessPanels`** — `{ id, title, order?, when?, component }`: a side panel in the task's dock. dev3 adds a ⇧⌘P
   command "Open ‹title›", shown only on a dev3 task whose window has room for the dock (not a narrow or immersive
   one), and only when `when({ projectId, taskId, locale })` returns

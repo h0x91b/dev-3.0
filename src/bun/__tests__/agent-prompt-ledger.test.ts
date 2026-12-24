@@ -190,6 +190,16 @@ describe("AgentPromptLedger — Claude prompts gate their pane", () => {
 		expect(ledger.isPromptOpen("task", "%1")).toBe(false);
 	});
 
+	it("an interrupting denial closes that agent's prompt and leaves the other's", () => {
+		const ledger = new AgentPromptLedger();
+		ledger.claudePermissionRequest(tool("Bash", undefined, { agentId: "agent-a" }));
+		ledger.claudePermissionRequest(tool("Bash"));
+		ledger.claudeAgentInterrupted("task", "s1", "agent-a");
+		expect(ledger.isPromptOpen("task", "%1")).toBe(true);
+		ledger.claudeAgentInterrupted("task", "s1", null);
+		expect(ledger.isPromptOpen("task", "%1")).toBe(false);
+	});
+
 	it("keys a PermissionRequest with no PreToolUse by its tool, and its PostToolUse still closes it", () => {
 		const ledger = new AgentPromptLedger();
 		ledger.claudePermissionRequest(tool("ExitPlanMode"));
