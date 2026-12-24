@@ -39,6 +39,8 @@ The file you edited is the start, not the set:
 2. Siblings and consumers — `git grep -l "<ModuleName>" -- '*.test.ts' '*.test.tsx'`. Search the
    path too when you change a doc, a workflow, a script or a fixture: some tests read it as data.
 3. CI-only files covering it: check the same hits against `test-tiers.ts` and name them by path.
+   A file that takes over 5 s stays with CI unless your change is in its area; name the ones you
+   skipped in your report.
 4. Contract tests, when a shared contract moved (RPC schema, exit codes, on-disk format, prompts).
 
 ```bash
@@ -80,14 +82,11 @@ fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TE
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 
-**The machine-wide queue.** Local vitest runs from every agent share one CPU budget (`test-cpu-queue.ts`).
-A run that prints `[dev3 tests] waiting for the machine-wide test CPU budget` is queued behind
-another agent's run, not hung — it starts on its own. Do not work around it with `DEV3_TEST_QUEUE=off`
-unless the holder it names is stuck.
+**Many agents, one machine.** Runs never wait for each other. A local run by path takes at most 4
+workers (`test-workers.ts`); more buys almost no wall time.
 
 **The harness contract suite.** `harness-contract.test.ts` runs its scenarios as separate bun
-processes with real workers, and the queue counts the whole file as one token, so runs from several
-agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
+processes with real workers, so runs from several agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
 `test-workers.ts`: locally a quarter of the cores, 2 to 4; on CI three per core.
 `DEV3_TEST_CONTRACT_SCENARIOS=<n>` overrides both. The file takes about 3 minutes at 4, over 10
 on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
