@@ -7,7 +7,7 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_STACK_GAP, CARD_WIDTH, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, markDiscussionSeen, newDiscussionOf, replyDraftOf } from "./discussion-store";
+import { discussionOpen, discussionUnread, forgetDiscussion, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, markDiscussionSeen, newDiscussionOf, replyDraftOf } from "./discussion-store";
 import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
 import { HarnessIcon } from "./HarnessIcon";
 import { StreamRow } from "./StreamRow";
@@ -72,11 +72,12 @@ interface LayerProps {
 	onDraftSend: (text: string) => Promise<void>;
 	onSend: (discussionId: string, text: string) => Promise<void>;
 	onResolve: (discussion: HarnessDiscussion, resolved: boolean) => Promise<void>;
+	onRemove: (discussionId: string) => Promise<void>;
 	onRetry: (discussionId: string, messageId: string) => Promise<void>;
 }
 
 /** Paints the threads over the transcript: the marked words, the cards, their leaders and the folded ones' markers. */
-const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRetry }: LayerProps) {
+const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
 	const t = useT();
 	const [layout, setLayout] = useState<Layout>(NOWHERE);
 	/** The thread the user is in: its card keeps its place. Pointing at one only lights it up, so nothing moves under the pointer. */
@@ -334,6 +335,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								onFold={() => fold(discussion, false)}
 								onSend={(text) => onSend(discussion.id, text)}
 								onResolve={(resolved) => onResolve(discussion, resolved)}
+								onRemove={() => onRemove(discussion.id)}
 								onRetry={(messageId) => onRetry(discussion.id, messageId)}
 							/>
 						</div>
@@ -412,8 +414,9 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions = NONE, messages, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[] } {
 	const t = useT();
+	const discussions = known ?? NONE;
 	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
 	/** The words on their way: the card of their thread can come back before the request does, and then it stands for the draft. */
 	const [sending, setSending] = useState<string | null>(null);
@@ -471,6 +474,13 @@ export function useDiscussions({ projectId, taskId, discussions = NONE, messages
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
 		bring(discussion.id);
 	}, [projectId, taskId, announce, bring, hold, t]);
+	const remove = useCallback(async (discussionId: string) => {
+		hold();
+		await api.request.removeHarnessDiscussion({ projectId, taskId, discussionId });
+		forgetDiscussion(taskId, discussionId);
+		announce(t("harness.discussionRemovedAnnounce"));
+		composerInput.current?.focus({ preventScroll: true });
+	}, [projectId, taskId, announce, composerInput, hold, t]);
 	const retry = useCallback(async (discussionId: string, messageId: string) => {
 		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });
 	}, [projectId, taskId]);
@@ -502,9 +512,10 @@ export function useDiscussions({ projectId, taskId, discussions = NONE, messages
 	}, [discussions, loaded, announce, t]);
 
 	const layer = (
-		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRetry={retry} />
+		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
 	);
-	return { layer, start: writable ? start : undefined, show };
+	const standing = useCallback((parts: readonly HarnessDiscussionPart[]) => parts.filter((part) => !part.removed && (!known || known.some((each) => each.id === part.id))), [known]);
+	return { layer, start: writable ? start : undefined, show, standing };
 }
 
 /** Where a turn the user started from a discussion shows in the main conversation, when it did more than answer there. */

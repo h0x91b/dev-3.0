@@ -4747,6 +4747,120 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		}
 	},
 
+	/**
+	 * Discussions the user removed for good, on the requests really sent and the files really written: kept until a
+	 * compaction or the agent's own cleanup, in neither its summary request nor any later one, and gone from the disk then.
+	 */
+	async "removed-discussions"() {
+		setOwnHarnessEnabled(true);
+		type Step = string | { calls: { name: string; args: unknown }[] } | { status: number };
+		const steps: Step[] = [];
+		let summary: Step = "SUMMARY of the plan";
+		const own = startFakeOpenAI({
+			scripted: ["fake-bash"],
+			bashReply: async (n) => {
+				const step = own.requests[n - 1].tools.length === 0 ? summary : (steps.shift() ?? "ok");
+				return typeof step === "string" ? { text: step } : step;
+			},
+		});
+		const accountDir = join(workDir, "removed-agent");
+		mkdirSync(accountDir, { recursive: true });
+		writeFileSync(join(accountDir, "models.json"), fakeModelsJson(own.baseUrl));
+		writeFileSync(join(accountDir, "auth.json"), "{}");
+		// pi keeps 20k recent tokens by default, which would leave this short history nothing to compact.
+		writeFileSync(join(accountDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const home = join(workDir, "removed-home");
+		const project = { id: "p-removed", path: join(workDir, "removed-project") };
+		const task = { id: "t-removed", worktreePath: worktree, accountId: "contract" };
+		const pushes: HarnessConversationEvent[] = [];
+		const workers: HarnessAccountWorker[] = [];
+		/** A dev3 of its own: a second one is the first after a restart. */
+		const boot = () => {
+			const worker = spawnWorker({}, {}, undefined, WORKER_PATH, accountDir);
+			workers.push(worker);
+			return new HarnessConversations({
+				saveAccount: async () => {},
+				dev3Home: home,
+				harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+				defaultModel: () => ({ provider: "fake", id: "fake-bash" }),
+				account: async (id) => ({ id, agentDir: accountDir }),
+				worker: () => worker,
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async () => {},
+				reconcile: async () => {},
+				liveTask: async () => task,
+			});
+		};
+		const dir = harnessTaskDataDir(home, project, task.id);
+		let dev3 = boot();
+		const ended = () => pushes.filter((push) => push.kind === "turn-ended").length;
+		/** Runs `act`, waits for its turn, and returns the raw requests it sent. */
+		const turn = async (act: () => Promise<unknown>, ...script: Step[]) => {
+			steps.push(...script);
+			const [from, before] = [own.requests.length, ended()];
+			await act();
+			await waitFor(() => ended() > before, "the turn's end");
+			await waitFor(() => !steps.length, "the script's end");
+			return own.requests.slice(from).map((each) => ({ summary: each.tools.length === 0, raw: each.raw }));
+		};
+		const say = (text: string, ...script: Step[]) => turn(() => dev3.send(project, task, text), ...script);
+		const files = () => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => ({ name: entry.name, text: readFileSync(join(entry.parentPath, entry.name), "utf8") }));
+		const holding = (word: string) => files().filter(({ text }) => text.includes(word)).map(({ name }) => name.replace(/^.*_dev3-.*\.jsonl$/, "session")).sort();
+		const discuss = async (secret: string) => {
+			const view = await dev3.conversation(project, task);
+			const reply = [...view.messages].reverse().find((message) => message.role === "assistant") as { id: string };
+			let id = "";
+			steps.push({ calls: [{ name: "reply_in_discussion", args: { discussionId: "$id", text: `${secret}-ANSWER` } }] });
+			const answerStep = steps[steps.length - 1] as { calls: { args: { discussionId: string } }[] };
+			const before = ended();
+			id = (await dev3.discuss(project, task, { anchor: { entryId: reply.id, quote: `${secret}-QUOTE`, before: "", after: "", nth: 0 }, text: `${secret}-QUESTION`, messageId: crypto.randomUUID() })).discussionId;
+			answerStep.calls[0].args.discussionId = id;
+			await waitFor(() => ended() > before && !steps.length, "the discussion's turn");
+			return id;
+		};
+		try {
+			await say("Plan the client", "PLAN: a 30-second timeout");
+			const first = await discuss("ALPHA");
+			await say("Go on", "going on");
+			const answered = (await dev3.conversation(project, task)).discussions;
+			const before = await say("Any news?", "none");
+			await dev3.removeDiscussion(project, task, first);
+			const shown = JSON.stringify(await dev3.conversation(project, task));
+			const waiting = await say("And now?", "still none");
+			const waitingFiles = holding("ALPHA");
+
+			// The compaction the provider refuses takes nothing; dev3 then restarts before the next one.
+			summary = { status: 400 };
+			const refused = await turn(() => dev3.compact(project, task, ""));
+			const refusedFiles = holding("ALPHA");
+			await Promise.all(workers.map((worker) => worker.terminate()));
+			dev3 = boot();
+			const restarted = await say("After the restart", "back");
+			summary = "SUMMARY of the plan";
+			const compacted = await turn(() => dev3.compact(project, task, ""));
+			const compactedFiles = holding("ALPHA");
+			const after = await say("What was the plan?", "a timeout");
+
+			// The agent's own cleanup drops it, from what context_list names.
+			const second = await discuss("BETA");
+			await say("More work", "done more");
+			await dev3.removeDiscussion(project, task, second);
+			const cleaned = await say("Clean up", { calls: [{ name: "context_list", args: {} }] }, { calls: [{ name: "context_edit", args: { edits: [{ id: `discussion/${second}`, action: "replace", text: "BETA kept" }] } }] }, { calls: [{ name: "context_edit", args: { edits: [{ id: `discussion/${second}`, action: "drop" }] } }] }, "clean");
+			const cleanedFiles = holding("BETA");
+			const end = await dev3.conversation(project, task);
+			return {
+				answered, shown, before, waiting, waitingFiles, refused, refusedFiles, restarted, compacted, compactedFiles, after, cleaned, cleanedFiles,
+				discussions: end.discussions,
+				errors: pushes.flatMap((push) => (push.kind === "turn-ended" && "error" in push && push.error ? [push.error] : [])),
+				compactions: files().flatMap(({ text }) => text.split("\n")).filter((line) => line.startsWith('{"type":"compaction"')).length,
+			};
+		} finally {
+			await Promise.all(workers.map((worker) => worker.terminate()));
+			own.stop();
+		}
+	},
+
 	async conversation() {
 		// The H2b service end to end: the composer's account and model, two messages, the transcript.
 		setOwnHarnessEnabled(true);

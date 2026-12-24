@@ -19,7 +19,7 @@ A comment on part of a dev3 Agent reply went to the main conversation, so a side
 - **A turn that only answered is not shown in the main conversation** (`discussionTranscript`). When it did more, that work shows under a line that names the thread.
 - **The composer's Send joins a turn a card started** (`sendOrQueue`): the window may not know of that turn yet, and refusing the message there would show an error for a race the user cannot see.
 - **No automatic resend.** A stopped, failed or silent turn leaves the message with "Ask again".
-- **Resolve is the user's.** A late answer is stored in the resolved thread with a mark for new text; a follow-up opens the thread again. The agent is not told about Resolve.
+- **Resolve is the user's.** Since 2026-12-24 a thread can also be removed for good, which erases its ledger records: `decisions/2026/12/24/discussion-resolve-and-remove.md`. A late answer is stored in the resolved thread with a mark for new text; a follow-up opens the thread again. The agent is not told about Resolve.
 - **The anchor** (`src/mainview/harness/discussion-anchor.ts`) is the message id, the quote, its place among equal quotes and the text around it, all compared without whitespace. Marks, leaders and cards are an overlay; the reply gets only inline spacing. When the words are not found, the card says so and points at nothing.
 - **Layout** (`discussion-layout.ts`): cards in the margin from `MARGIN_MIN_WIDTH`, otherwise under the block. Cards never overlap, and the one in use keeps its place.
 

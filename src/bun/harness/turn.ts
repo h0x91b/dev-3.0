@@ -48,6 +48,8 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
+import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
+import { eraseLeftOver, type OpenSession } from "./discussion-erase";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
@@ -289,6 +291,13 @@ export function projectSessionEvent(event: { type: string } & Record<string, unk
 	} catch {
 		return { type: event.type, unserializable: true };
 	}
+}
+
+/** Makes pi send what its session holds now. */
+function refreshContext(session: AgentSession): void {
+	const refresh = (session as unknown as { _refreshFinalizedContext?: () => void })._refreshFinalizedContext;
+	if (typeof refresh !== "function") throw new Error("This pi build cannot change a chat's context between turns");
+	refresh.call(session);
 }
 
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
@@ -786,7 +795,13 @@ export function startHarnessTurn(
 			const opened = sessionManager;
 			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir, ended));
 			if (finished) return;
+			try {
+				if (!request.subagent) eraseLeftOver(request.sessionDir, opened as unknown as OpenSession, request.taskId);
+			} catch {
+				// The next turn tries again: a disk that refuses must not stop this one.
+			}
 		}
+		const openSession = sessionManager as unknown as OpenSession;
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
 
@@ -893,6 +908,8 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				// Before every handler that reads what a compaction summarizes.
+				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
@@ -948,7 +965,7 @@ export function startHarnessTurn(
 				...(request.subagent
 					? []
 					: [
-							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger, removedDiscussionsOf(request.sessionDir, openSession)) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
@@ -1045,10 +1062,8 @@ export function startHarnessTurn(
 		/** The user's clicks in the Context tab, between the last turn and this message: what they took out is not in its request. */
 		let choicesApplied = false;
 		const applyContextChoices = (live: AgentSession) => {
-			const refresh = (live as unknown as { _refreshFinalizedContext?: () => void })._refreshFinalizedContext;
-			if (typeof refresh !== "function") throw new Error("This pi build cannot change a chat's context between turns");
 			if (!skills.applyChoices(skillContext(live), live.sessionManager as unknown as SkillSessionWriter, request.contextChoices?.skills ?? {})) return;
-			refresh.call(live);
+			refreshContext(live);
 			choicesApplied = true;
 			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
 		};

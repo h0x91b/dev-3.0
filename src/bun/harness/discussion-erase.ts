@@ -12,7 +12,8 @@ import { APPROVAL_MESSAGE_TYPE } from "./approvals";
 import { FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord } from "./context-fold";
 import { discussionText, removedDiscussions, threadsIn } from "./discussions";
 import { INBOX_LOG_FILE, type InboxLogRecord, inboxTextHash, readInboxLog, removeInboxMessages } from "./inbox";
-import { appendLedger, isHarnessSessionFile, LEDGER_FILE, type LedgerRecord, readLedger } from "./ledger";
+import { appendLedger, currentConversation, isHarnessSessionFile, LEDGER_FILE, type LedgerRecord, readLedger } from "./ledger";
+import { READ_ONLY_TOOLS } from "./subagents";
 import { recordedTexts } from "./user-parts";
 
 /** What an erased entry is: pi, every reader here and an older dev3 pass it by. */
@@ -21,9 +22,9 @@ export const ERASED_ENTRY_TYPE = "dev3-erased";
 export const REMOVED_NOTE_TYPE = "dev3-discussion-removed";
 export const REMOVED_NOTE = "[dev3] The user removed the side discussion this work came from. The work itself stays.";
 
+/** The context tools whose results repeat text of other entries. */
+const CONTEXT_COPIES = new Set(["context_list", "context_read"]);
 const RETRY_NOTES = new Set(["dev3-retry", "dev3-crash-continuation"]);
-/** A turn that only looked things up for its answer leaves nothing worth keeping without it. */
-const LOOKS_ONLY = new Set(["read", "grep", "find", "ls"]);
 
 type Block = { type?: string; text?: unknown; id?: unknown; name?: unknown; arguments?: { discussionId?: unknown } };
 export interface StoredEntry {
@@ -36,7 +37,7 @@ export interface StoredEntry {
 	targetId?: string;
 	content?: unknown;
 	replacement?: { content?: unknown } | null;
-	message?: { role?: string; content?: unknown; toolCallId?: unknown; provider?: string; model?: string; usage?: unknown };
+	message?: { role?: string; content?: unknown; toolCallId?: unknown; toolName?: unknown; details?: unknown; provider?: string; model?: string; usage?: unknown };
 }
 
 /** What happens to one entry. `words`: exactly these texts leave it. `calls`: these tool calls do, and its thinking. */
@@ -123,7 +124,8 @@ export function planErase(entries: readonly StoredEntry[], source: DiscussionSou
 		turn = null;
 		const calls = work.flatMap(callsOf);
 		const answers = new Set(calls.filter((call) => names(call, true)).map((call) => call.id));
-		if (work.every((entry) => entry.customType !== APPROVAL_MESSAGE_TYPE) && calls.every((call) => answers.has(call.id) || LOOKS_ONLY.has(String(call.name)))) {
+		// A turn that only looked things up for its answer leaves nothing worth keeping without it.
+		if (work.every((entry) => entry.customType !== APPROVAL_MESSAGE_TYPE) && calls.every((call) => answers.has(call.id) || READ_ONLY_TOOLS.includes(String(call.name)))) {
 			for (const entry of [opened, ...work]) set(entry, DROP);
 			return;
 		}
@@ -184,10 +186,27 @@ function planCopies(entries: readonly StoredEntry[], plan: Map<string, Erasure>,
 			plan.set(entry.id, DROP);
 		}
 	}
+	planToolCopies(entries, plan, find);
 	for (const entry of entries) {
 		if (entry.customType !== FOLD_ENTRY_TYPE || !entry.id || !isBlockFoldRecord(entry.data)) continue;
 		const target = plan.get(entry.data.target);
 		if (target?.kind === "drop" || target?.kind === "note" || unfolded.has(entry.data.target)) plan.set(entry.id, DROP);
+	}
+}
+
+/** The lines a context tool wrote about an entry: `[id] kind · size · preview`, a block's id with its number. */
+const LISTED = /^\[([^\]/\s]+)(?:\/b\d+)?\] .*$/gm;
+
+/** What the agent's context tools repeated of the planned entries: previews in a list, a folded original read back. */
+function planToolCopies(entries: readonly StoredEntry[], plan: Map<string, Erasure>, find: (text: string) => string[]): void {
+	const reads = new Map<unknown, string>();
+	for (const entry of entries) for (const call of callsOf(entry)) if (call.name === "context_read") reads.set(call.id, String((call.arguments as { id?: unknown } | undefined)?.id ?? ""));
+	for (const entry of entries) {
+		if (!entry.id || plan.has(entry.id) || entry.message?.role !== "toolResult" || !CONTEXT_COPIES.has(String(entry.message.toolName))) continue;
+		const texts = textsOf(entry.message.content);
+		const whole = plan.has(reads.get(entry.message.toolCallId) ?? "");
+		const words = whole ? texts.filter(Boolean) : texts.flatMap((text) => [...find(text), ...[...text.matchAll(LISTED)].flatMap(([line, id]) => (plan.has(id) ? [line] : []))]);
+		if (words.length) plan.set(entry.id, { kind: "words", words: [...new Set(words)] });
 	}
 }
 
@@ -205,7 +224,9 @@ export function erasedEntry<T extends StoredEntry>(entry: T, erasure: Erasure): 
 	if (erasure.kind === "note") return { type: "custom_message", ...headOf(entry), customType: REMOVED_NOTE_TYPE, content: REMOVED_NOTE, display: false } as unknown as T;
 	if (erasure.kind === "words") {
 		if (entry.type === "context_edit") return { ...entry, replacement: { ...entry.replacement, content: cutContent(entry.replacement?.content, erasure.words) } };
-		return { ...entry, message: { ...entry.message, content: cutContent(entry.message?.content, erasure.words) } };
+		// A tool's details repeat its text for the view.
+		const { details: _details, ...message } = entry.message ?? {};
+		return { ...entry, message: { ...message, content: cutContent(message.content, erasure.words) } };
 	}
 	const bare = withoutReplay(entry.message as { content?: unknown });
 	const content = blocksOf(bare.content).filter((block) => !(block.type === "toolCall" && erasure.calls.has(block.id)));
@@ -300,6 +321,13 @@ export interface OpenSession {
 	fileEntries: StoredEntry[];
 	byId: Map<string, StoredEntry>;
 	getSessionFile(): string | undefined;
+	buildSessionProjection(): { entries: readonly { sourceEntry: { id: string }; messages: readonly unknown[] }[] };
+}
+
+/** The planned entries the model is sent now, as themselves or as what an edit put in their place. */
+export function sentNow(session: OpenSession, plan: ErasePlan): string[] {
+	const edited = new Set([...plan.keys()].flatMap((id) => session.byId.get(id)?.targetId ?? []));
+	return session.buildSessionProjection().entries.flatMap(({ sourceEntry: { id }, messages }) => (messages.length > 0 && (plan.has(id) || edited.has(id)) ? [id] : []));
 }
 
 export const discussionSource = (dir: string): DiscussionSource => ({ records: readLedger(dir), log: readInboxLog(dir) });
@@ -347,7 +375,10 @@ export function eraseLeftOver(dir: string, session: OpenSession, taskId: string)
 	const restarted = records.map((record) => record.type).lastIndexOf("new-conversation");
 	const old = new Set(records.slice(0, restarted + 1).flatMap((record) => (record.type === "discussion-removed" && waiting.has(record.id) ? [record.id] : [])));
 	const compacted = session.fileEntries.flatMap((entry) => (entry.type === "compaction" ? [Date.parse(entry.timestamp ?? "")] : []));
-	const due = new Set(records.slice(restarted + 1).flatMap((record) => (record.type === "discussions-left-out" && (record.by === "cleanup" || compacted.some((at) => at >= Date.parse(record.at))) ? record.ids.filter((id) => waiting.has(id)) : [])));
+	// What a compaction before the click took, or no turn ever sent: erasing it changes no request.
+	const unsent = [...waiting].filter((id) => !old.has(id) && sentNow(session, planErase(session.fileEntries, source, new Set([id]))).length === 0);
+	const left = records.slice(restarted + 1).flatMap((record) => (record.type === "discussions-left-out" && (record.by === "cleanup" || compacted.some((at) => at >= Date.parse(record.at))) ? record.ids.filter((id) => waiting.has(id)) : []));
+	const due = new Set([...left, ...unsent]);
 	if (due.size > 0) eraseDiscussions(dir, session, [...due]);
 	if (old.size === 0) return;
 	for (const name of readdirSync(dir)) {
@@ -368,10 +399,5 @@ export function hideRemovedWords(dir: string): (text: string) => string {
 	return (text) => cutWords(text, find(text));
 }
 
-export const waitingToErase = (records: readonly LedgerRecord[]): string[] => [...removedDiscussions(records)].flatMap(([id, { erased }]) => (erased ? [] : [id]));
-
-/** `content` without the words of `ids`: for a copy the agent is about to store. */
-export const contentWithout = (content: unknown, source: DiscussionSource, ids: ReadonlySet<string>): unknown => {
-	const find = wordsFinder(ids, source);
-	return cutContent(content, [...new Set(textsOf(content).flatMap(find))]);
-};
+/** The current conversation's removed threads whose text is still stored. */
+export const waitingToErase = (records: LedgerRecord[]): string[] => [...removedDiscussions(currentConversation(records))].flatMap(([id, { erased }]) => (erased ? [] : [id]));

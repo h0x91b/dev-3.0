@@ -6,7 +6,7 @@
  * or a paste's header, the user's own words and the task's description can never become a card or a chip.
  */
 import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
-import { removedDiscussionPart } from "../../shared/harness-discussions";
+import { DISCUSSION_TOOL, removedDiscussionPart } from "../../shared/harness-discussions";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
@@ -156,10 +156,28 @@ interface RecordedTurn {
 
 /** The log, with nothing of a thread the user removed: until its text is erased, no view may show it. */
 function withoutRemoved(ledger: readonly LedgerRecord[], log: ReadonlyMap<string, InboxLogRecord>): ReadonlyMap<string, InboxLogRecord> {
-	const removed = new Set(ledger.flatMap((record) => (record.type === "discussion-removed" ? [record.id] : [])));
+	const removed = removedIds(ledger);
 	if (removed.size === 0) return log;
 	return new Map([...log].map(([id, record]) => [id, record.discussion && removed.has(record.discussion.id) ? { ...record, discussion: removedDiscussionPart(record.discussion.id) } : record]));
 }
+
+/** `text` without the messages of removed threads. */
+function standingText(text: string, records: readonly InboxLogRecord[]): string {
+	if (!records.some((record) => record.discussion?.removed)) return text;
+	return (recordedTexts(text, records) ?? []).filter((piece, index) => piece && !records[index].discussion?.removed).join(INBOX_SEPARATOR);
+}
+
+/** A reply without the agent's answers in removed threads: the view gets the call, never its words. */
+function withoutRemovedAnswers(message: HarnessTranscriptMessage, removed: ReadonlySet<string>): HarnessTranscriptMessage {
+	if (message.role !== "assistant" || !message.blocks.some((block) => block.kind === "tool" && block.name === DISCUSSION_TOOL)) return message;
+	return { ...message, blocks: message.blocks.map((block) => {
+		if (block.kind !== "tool" || block.name !== DISCUSSION_TOOL) return block;
+		const id = String((block.args as { discussionId?: unknown } | null)?.discussionId);
+		return removed.has(id) ? { ...block, args: { discussionId: id } } : block;
+	}) };
+}
+
+const removedIds = (ledger: readonly LedgerRecord[]) => new Set(ledger.flatMap((record) => (record.type === "discussion-removed" ? [record.id] : [])));
 
 function recordedTurns(ledger: readonly LedgerRecord[], recorded: ReadonlyMap<string, InboxLogRecord>): RecordedTurn[] {
 	const log = withoutRemoved(ledger, recorded);
@@ -181,7 +199,7 @@ function recordedTurns(ledger: readonly LedgerRecord[], recorded: ReadonlyMap<st
 			const pastes = recorded.some((entry) => entry.pieces?.length) ? joinedPieces(recorded) : undefined;
 			turns.push({ ...window, ...(pastes ? { pastes } : {}), split: (message) => {
 				const parts = splitRecordedPrompt(message.text, recorded);
-				return parts && { ...message, parts };
+				return parts && { ...message, text: standingText(message.text, recorded), parts };
 			} });
 		} else if (Array.isArray(record.prompt) && record.prompt.length) {
 			const pieces = record.prompt;
@@ -211,7 +229,7 @@ function steerTurn(record: Extract<LedgerRecord, { type: "steer" }>, end: Extrac
 	// Another agent's message keeps its sender card, and a notice its own part, as it would in a turn of its own.
 	if (sent.origin || noticePartOf(sent)) return { ...window, split: (message) => {
 		const parts = splitRecordedPrompt(message.text, [sent]);
-		return parts && { ...message, parts, steered: true };
+		return parts && { ...message, text: standingText(message.text, [sent]), parts, steered: true };
 	} };
 	return { ...window, split: (message) => (splitPieces(message.text, [sent], INBOX_SEPARATOR) ? { ...message, steered: true } : null) };
 }
@@ -232,9 +250,10 @@ export function withUserParts(
 ): HarnessTranscriptMessage[] {
 	const turns = recordedTurns(ledger, log);
 	if (turns.length === 0) return messages;
+	const removed = removedIds(ledger);
 	let next = 0;
 	return messages.map((message) => {
-		if (message.role !== "user") return message;
+		if (message.role !== "user") return removed.size ? withoutRemovedAnswers(message, removed) : message;
 		const at = Date.parse(message.at);
 		for (let index = next; index < turns.length; index++) {
 			if (!inWindow(at, turns[index])) continue;

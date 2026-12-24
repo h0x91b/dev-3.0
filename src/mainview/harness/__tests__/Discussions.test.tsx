@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { DISCUSSION_TOOL, type HarnessDiscussion } from "../../../shared/harness-discussions";
 import HarnessConversationView from "../../components/HarnessConversationView";
+import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { _resetDiscussionStore } from "../discussion-store";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
@@ -45,7 +46,7 @@ class Observer {
 
 async function show(over: Partial<HarnessConversation> = {}, props: object = {}) {
 	request.getHarnessConversation.mockResolvedValue(conversation(over));
-	const view = render(<I18nProvider><HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} {...props} /></I18nProvider>);
+	const view = render(<I18nProvider><HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} {...props} /><ConfirmHost /></I18nProvider>);
 	await screen.findByText("Plan it");
 	await screen.findByText(QUOTE, { selector: "[data-reply-entry] *" });
 	await act(async () => {
@@ -75,7 +76,7 @@ beforeEach(() => {
 	// happy-dom lays nothing out: without a width the layer would place no card.
 	vi.stubGlobal("ResizeObserver", Observer);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
-	for (const each of ["discussHarnessReply", "replyHarnessDiscussion", "resolveHarnessDiscussion", "retryHarnessDiscussion"]) request[each].mockReset().mockResolvedValue({ ok: true, discussionId: "d-1" });
+	for (const each of ["discussHarnessReply", "replyHarnessDiscussion", "resolveHarnessDiscussion", "removeHarnessDiscussion", "retryHarnessDiscussion"]) request[each].mockReset().mockResolvedValue({ ok: true, discussionId: "d-1" });
 	request.listHarnessSkills.mockResolvedValue({ scope: "own", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: false, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue(null);
@@ -164,6 +165,51 @@ describe("a discussion's card", () => {
 		expect(request.resolveHarnessDiscussion).toHaveBeenLastCalledWith(expect.objectContaining({ resolved: false }));
 	});
 
+	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		await user.click(screen.getByRole("button", { name: "Resolve and remove" }));
+		const ask = await screen.findByRole("dialog", { name: "Remove this discussion for good?" });
+		expect(ask).toHaveTextContent("cannot be reopened");
+		expect(ask).toHaveTextContent("until the next compaction");
+		// Enter on a mis-click keeps the thread.
+		await waitFor(() => expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove this discussion for good?" })).toBeNull());
+		expect(request.removeHarnessDiscussion).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Resolve and remove" }));
+		await user.click(await screen.findByRole("button", { name: "Remove for good" }));
+		await waitFor(() => expect(request.removeHarnessDiscussion).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", discussionId: "d-1" }));
+		push({ kind: "discussions", discussions: [] });
+		for (const gone of ["harness-discussion", "harness-discussion-marker", "harness-discussion-mark"]) expect(screen.queryByTestId(gone)).toBeNull();
+		await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus());
+		expect(localStorage.getItem("dev3-harness-discussions") ?? "").not.toContain("d-1");
+	});
+
+	it("cannot be removed while the agent works on it, and says when it can", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread({ busy: true })] });
+		const button = screen.getByRole("button", { name: "Resolve and remove" });
+		expect(button).toHaveAttribute("aria-disabled", "true");
+		await user.click(button);
+		expect(screen.queryByRole("dialog", { name: "Remove this discussion for good?" })).toBeNull();
+		expect(screen.getByTestId("harness-discussion-remove-wait")).toHaveTextContent("once the agent has finished");
+		push({ kind: "discussions", discussions: [thread()] });
+		expect(screen.queryByTestId("harness-discussion-remove-wait")).toBeNull();
+		expect(button).not.toHaveAttribute("aria-disabled");
+	});
+
+	it("keeps the thread and says why when the removal failed", async () => {
+		const user = userEvent.setup();
+		request.removeHarnessDiscussion.mockRejectedValueOnce(new Error("offline"));
+		await show({ discussions: [thread({ resolvedAt: at })] });
+		await user.click(screen.getByTestId("harness-discussion-marker"));
+		await user.click(screen.getByRole("button", { name: "Remove" }));
+		await user.click(await screen.findByRole("button", { name: "Remove for good" }));
+		expect(await screen.findByText("Not done: offline")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-discussion")).toBeInTheDocument();
+	});
+
 	it("offers Ask again for a message without an answer, and says why", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread({ messages: [{ ...thread().messages[0], state: "failed", error: "provider down" }] })] });
@@ -193,6 +239,15 @@ describe("the main conversation", () => {
 		expect(within(screen.getByTestId("harness-stream")).queryByText(/Discussion d-1|Why 30|reply_in_discussion/)).toBeNull();
 		expect(screen.queryByTestId("harness-discussion-trace")).toBeNull();
 		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+	});
+
+	it("leaves no trace of a removed discussion above the work it led to, in a window that was open or a fresh one", async () => {
+		const work = asked({ kind: "text", text: "I changed the config." }, call);
+		await show({ messages: work, discussions: [thread()] });
+		expect(screen.getByTestId("harness-discussion-trace")).toBeInTheDocument();
+		push({ kind: "discussions", discussions: [] });
+		expect(screen.queryByTestId("harness-discussion-trace")).toBeNull();
+		expect(screen.getByText("I changed the config.")).toBeInTheDocument();
 	});
 
 	it("names the discussion above what else its turn did, and opens it from there", async () => {

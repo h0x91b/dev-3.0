@@ -1234,6 +1234,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; discussionId: string; resolved: boolean };
 				response: { ok: true };
 			};
+			/** Resolves a discussion and removes it for good: it leaves every view now, and the agent's context at the next compaction. */
+			removeHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string };
+				response: { ok: true };
+			};
 			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
 			retryHarnessDiscussion: {
 				params: { taskId: string; projectId: string; discussionId: string; messageId: string };

@@ -83,7 +83,7 @@ import { loadPictures, readQuestionPicture } from "./question-pictures";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotices, discussionsAfter, discussionsView, discussionThreads, leftToAnswer, newDiscussionId, unansweredRead } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotices, discussionsAfter, discussionsView, discussionThreads, leftToAnswer, newDiscussionId, removedDiscussions, unansweredRead } from "./discussions";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { returnLostSteers } from "./lost-steers";
@@ -2430,6 +2430,22 @@ export class HarnessConversations {
 		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: discussionId, resolved });
 		if (resolved) this.pushDiscussions(project, task);
 		else this.discussionChanged(project, task);
+	}
+
+	/**
+	 * The user's Resolve and remove: the thread shows nowhere from now on and cannot come back. The agent's context keeps it
+	 * until the next compaction or cleanup, which erases it (`discussion-cleanup.ts`). Refused while the agent has it in hand.
+	 */
+	async removeDiscussion(project: StorageProject & { id: string }, task: ConversationTask, discussionId: string): Promise<void> {
+		const { dir, records } = this.discussionLedger(project, task);
+		if (removedDiscussions(records).has(discussionId)) return;
+		const thread = discussionThreads(records).find((each) => each.id === discussionId);
+		if (!thread) throw new Error("That discussion is no longer part of this conversation");
+		const claimed = this.claimed.get(task.id);
+		const busy = this.discussionsView(task.id, dir, records).find((each) => each.id === discussionId)?.busy;
+		if (busy || thread.messages.some((message) => "notice" in message && claimed?.has(message.notice))) throw new Error("The agent is still working on this discussion: remove it once it is done");
+		appendLedger(dir, { type: "discussion-removed", at: new Date().toISOString(), id: discussionId });
+		this.pushDiscussions(project, task);
 	}
 
 	/** The user's Ask again on a message whose turn ended without an answer: it goes once more, under a new notice id. */

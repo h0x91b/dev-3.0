@@ -141,7 +141,7 @@ function isBusy(thread: Pick<DiscussionThread, "messages" | "resolvedAt">, conte
 		if (!own(message)) return false;
 		const taken = context.runs.get(message.notice);
 		// A resolved thread sends nothing: what never left it can go with it.
-		if (taken === undefined) return !message.answered && !thread.resolvedAt && discussionWaits(stateOf(message, context));
+		if (taken === undefined) return !message.answered && !thread.resolvedAt && discussionWaits({ ...message, ...stateOf(message, context) });
 		const run = lastRunOf(context.starts, context.ends, taken);
 		return context.live.runId === run || context.live.pending.has(message.notice) || (context.approval && !!context.ends.get(run)?.parked);
 	});
