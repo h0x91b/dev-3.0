@@ -3,13 +3,14 @@
  * Every time of the product's policy is divided by SCALE, so a 45 s block meets its 60 s limit in seconds.
  * decisions/2026/12/24/harness-worker-silence-limit.md
  */
-import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openLoopbackGate } from "./fixtures/loopback-gate";
 import { DEFAULT_WORKER_POLICY, type HarnessWorkerNote } from "../account-worker";
 import type { HarnessTurnResult } from "../protocol";
+import { TestPrograms } from "./test-programs";
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/watchdog-driver.ts");
@@ -33,20 +34,24 @@ interface Report {
 	answersAgain: boolean;
 	alive: boolean;
 	notes: HarnessWorkerNote[];
+	pool?: { workers: boolean[]; again: string };
 }
 
 const posix = process.platform !== "win32";
-const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop"];
+const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop", "pool"];
 const reports = new Map<string, Report>();
+/** The other machines each scenario asked for, and was refused. */
+const reachedOut: Record<string, string[]> = {};
 let root = "";
 
-function run(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
-	return new Promise((done, fail) => {
-		const child = spawn("bun", args, { cwd: REPO, env, stdio: ["ignore", "ignore", "pipe"] });
-		let stderr = "";
-		child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-		child.on("close", (code) => (code === 0 ? done() : fail(new Error(`${args.join(" ")} exited ${code}: ${stderr}`))));
-	});
+const programs = new TestPrograms();
+
+async function run(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+	const { code, stderr } = await programs.run("bun", args, { cwd: REPO, env });
+	if (code !== 0) {
+		await programs.stop();
+		throw new Error(`${args.join(" ")} exited ${code}: ${stderr}`);
+	}
 }
 
 beforeAll(async () => {
@@ -57,16 +62,24 @@ beforeAll(async () => {
 		const dir = join(root, scenario);
 		const [home, tmp] = ["home", "tmp"].map((name) => join(dir, name));
 		for (const path of [home, tmp]) mkdirSync(path, { recursive: true });
-		await run([DRIVER, scenario, join(chunk, "pi-sdk.js"), dir, String(SCALE)], { ...process.env, HOME: home, TMPDIR: tmp, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" });
+		const gate = await openLoopbackGate();
+		await run([DRIVER, scenario, join(chunk, "pi-sdk.js"), dir, String(SCALE)], { ...process.env, ...gate.env, HOME: home, TMPDIR: tmp, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" });
+		gate.close();
+		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
 		reports.set(scenario, JSON.parse(readFileSync(join(dir, "result.json"), "utf8")));
 	}));
 }, 240_000);
 
-afterAll(() => {
+afterAll(async () => {
+	await programs.stop();
 	if (root) rmSync(root, { recursive: true, force: true });
 });
 
 const kinds = (report: Report) => report.notes.map((note) => note.kind);
+
+it("reaches no other machine from any scenario", () => {
+	expect(reachedOut).toEqual({});
+});
 
 it("allows a minute of silence, and says so after ten seconds", () => {
 	expect(DEFAULT_WORKER_POLICY).toMatchObject({ heartbeatCheckMs: 5_000, notRespondingMs: 10_000, silenceLimitMs: 60_000, loadWindowMs: 120_000 });
@@ -117,6 +130,16 @@ describe("a worker that never comes back", () => {
 		expect(report.syncLate).toBe(false);
 		expect([report.neighbour.outcome, report.blocker.outcome, report.alive]).toEqual(["settled", "settled", true]);
 	});
+});
+
+it("leaves a chat in another worker of the account alone when one hangs, and the ended chat goes on", () => {
+	const report = reports.get("pool")!;
+	expect(report.blocker).toMatchObject({ outcome: "interrupted", stopCause: "unresponsive-worker" });
+	expect(report.neighbour.outcome).toBe("settled");
+	expect(report.commandEnd).toEqual(["child", "shell"]);
+	expect(report.pool).toEqual({ workers: [true, false], again: "settled" });
+	const killed = report.notes.find((note) => note.kind === "killed")!;
+	expect(killed.chats.map((chat) => chat.taskId)).toEqual(["task-blocker"]);
 });
 
 it("stops one chat of a silent worker at once, with its command, and leaves the other", () => {

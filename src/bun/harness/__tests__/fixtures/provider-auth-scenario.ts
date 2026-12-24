@@ -144,6 +144,17 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(() => true) };
 	});
+	// Image generation's own renewal: the host reads auth.json after it.
+	await scene("renew-sign-in", async (w) => {
+		const [a, b] = [w.spawn(), w.spawn()];
+		const good = await a.renewSignIn("openai-codex");
+		const untouched = w.calls();
+		w.store(w.oauth(STALE, "refresh-1", Date.now() + 1_000));
+		const ready = await Promise.all([a.renewSignIn("openai-codex"), b.renewSignIn("openai-codex")]);
+		const renewed = { calls: w.calls(), access: w.names.get(w.stored().access), refresh: w.stored().refresh };
+		w.store(w.oauth(STALE, "refresh-9", Date.now() - 1_000));
+		return { good, untouched, ready, renewed, refused: await a.renewSignIn("openai-codex") };
+	});
 	await scene("early-openai", async (w) => {
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };

@@ -1,12 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { cp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
 import { qualifyPathsFor } from "../shared/path-refs";
 import { writerOnly } from "./path-ref-resolve";
 import { liveProjectDataDir, liveStorage } from "./project-storage-live";
 import type { Project, ProjectFocus, Task, TaskHistoryChange, TaskHistoryEntry, TaskMovement, TaskOrigin, TaskPriority, TaskStatus, TaskType, TipState } from "../shared/types";
-import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, getTaskOverview, getTaskTitle, isCoordinatorTask, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
+import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, getTaskOverview, getTaskTitle, isCoordinatorTask, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
 import {
 	decodeTerminalBackend,
 	isTerminalBackendIdentity,
@@ -18,6 +18,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME, OPS_DIR } from "./paths";
 import { serializeTaskIndex, taskIndexPath } from "../shared/task-context-index";
 import { atomicWriteFile } from "./atomic-write";
+import { shareBoardWrite, type UnsavedBoard } from "./board-change-queue";
 import { readBoard, resetBoardCache, writeBoard } from "./board-file-cache";
 import { detectClonePaths } from "./cow-clone";
 import { withFileLock } from "./file-lock";
@@ -26,7 +27,7 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId, savedDev3Config } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
@@ -103,6 +104,18 @@ export async function withTasksLock<T>(project: Project, fn: () => Promise<T>): 
 	}
 }
 
+/**
+ * As {@link withTasksLock}, but changes that wait at the same moment share one write. Only for an `fn` that loads and
+ * saves through the board it is given and does nothing after the save: the file changes later.
+ */
+async function withSharedTasksWrite<T>(project: Project, fn: (board: UnsavedBoard) => Promise<T>): Promise<T> {
+	for (;;) {
+		const file = tasksFile(project);
+		const outcome = await shareBoardWrite(file, async (board) => (tasksFile(project) === file ? { value: await fn(board) } : null));
+		if (outcome) return outcome.value;
+	}
+}
+
 export function deriveTaskBaseBranch(project: Project, existingBranch?: string | null): string {
 	const normalizedExistingBranch = existingBranch?.trim()
 		.replace(/^refs\/remotes\//, "")
@@ -110,9 +123,9 @@ export function deriveTaskBaseBranch(project: Project, existingBranch?: string |
 	return normalizedExistingBranch || project.defaultBaseBranch;
 }
 
-async function ensureDir(filePath: string): Promise<void> {
+function ensureDir(filePath: string): void {
 	const dir = filePath.slice(0, filePath.lastIndexOf("/"));
-	await mkdir(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true });
 }
 
 // ---- Read cache (inode/mtime/size keyed) ----
@@ -148,13 +161,14 @@ function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
 }
 
-async function cacheLookup<T>(
+/** The stat is synchronous for the reason given at `identityOf` in board-file-cache.ts. */
+function cacheLookup<T>(
 	cache: Map<string, FileCacheEntry<T>>,
 	file: string,
-): Promise<{ hit: T[] | null; stat: FileIdentity | null }> {
+): { hit: T[] | null; stat: FileIdentity | null } {
 	let fileStat: FileIdentity;
 	try {
-		const st = await stat(file, { bigint: true });
+		const st = statSync(file, { bigint: true });
 		fileStat = { mtimeNs: st.mtimeNs, size: st.size, ino: st.ino };
 	} catch {
 		return { hit: null, stat: null };
@@ -195,7 +209,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 	const useCache = !options?.strict && !options?.persistMigrations;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = await cacheLookup(projectsCache, PROJECTS_FILE);
+		const { hit, stat: st } = cacheLookup(projectsCache, PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -223,7 +237,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 					project.builtinColumnAgents = {
 						"review-by-ai": {
 							agentId: legacy.agentId ?? DEFAULT_REVIEW_AGENT_ID,
-							configId: legacy.configId ?? DEFAULT_REVIEW_CONFIG_ID,
+							configId: legacy.configId ?? "",
 							prompt: legacy.reviewPrompt ?? "",
 						},
 					};
@@ -263,7 +277,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 
 async function rawSaveProjects(projects: Project[]): Promise<void> {
 	log.debug("Saving projects", { count: projects.length, file: PROJECTS_FILE });
-	await ensureDir(PROJECTS_FILE);
+	ensureDir(PROJECTS_FILE);
 	await backupProjectsDaily().catch((err) => {
 		log.warn("Failed to write daily projects backup (non-fatal)", { err });
 	});
@@ -342,7 +356,7 @@ async function rawLoadAllVirtualProjects(options?: { strict?: boolean }): Promis
 	const useCache = !options?.strict;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = await cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
+		const { hit, stat: st } = cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -366,7 +380,7 @@ async function rawLoadAllVirtualProjects(options?: { strict?: boolean }): Promis
 }
 
 async function rawSaveVirtualProjects(projects: Project[]): Promise<void> {
-	await ensureDir(VIRTUAL_PROJECTS_FILE);
+	ensureDir(VIRTUAL_PROJECTS_FILE);
 	await atomicWriteFile(VIRTUAL_PROJECTS_FILE, JSON.stringify(projects, null, 2));
 	virtualProjectsCache.delete(VIRTUAL_PROJECTS_FILE);
 	log.info(`Saved ${projects.length} virtual project(s)`);
@@ -744,7 +758,7 @@ const normalizeTasks = (tasks: Task[]): string[] => [...backfillTaskFields(tasks
 async function readTaskFile(
 	project: Project,
 	options?: { strict?: boolean; persistMigrations?: boolean },
-): Promise<{ tasks: Task[]; dirty: boolean }> {
+): Promise<{ tasks: readonly Task[]; dirty: boolean }> {
 	const file = tasksFile(project);
 	// Strict without migrations is a read-back of what is really on disk.
 	const readBack = !!options?.strict && !options.persistMigrations;
@@ -824,19 +838,16 @@ function needsDev3ChoiceBackfill(task: Task): boolean {
 	return isDev3Variant(task) && !parseDev3ConfigId(task.configId);
 }
 
-/** Gives such rows the variant their legacy files describe; an account already on the task stays. */
-function backfillDev3Choices(tasks: readonly Task[], choiceOf: (taskId: string) => LegacyHarnessChoice): number {
+/** Replaces such rows by ones with the variant their legacy files describe; an account already on the task stays. */
+function backfillDev3Choices(tasks: Task[], choiceOf: (taskId: string) => LegacyHarnessChoice): number {
 	let count = 0;
-	for (const task of tasks) {
-		if (!needsDev3ChoiceBackfill(task)) continue;
-		const choice = choiceOf(task.id);
-		task.configId = choice.configId;
-		if (!task.accountId && choice.accountId) {
-			task.accountId = choice.accountId;
-			if (choice.accountLabel) task.accountLabel = choice.accountLabel;
-		}
+	tasks.forEach((task, i) => {
+		if (!needsDev3ChoiceBackfill(task)) return;
+		const { configId, accountId, accountLabel } = choiceOf(task.id);
+		const takesAccount = !task.accountId && accountId;
+		tasks[i] = { ...task, configId, ...(takesAccount ? { accountId, ...(accountLabel ? { accountLabel } : {}) } : {}) };
 		count++;
-	}
+	});
 	return count;
 }
 
@@ -907,7 +918,7 @@ function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
  */
 async function readLegacyHarnessFile(project: Project, fresh: boolean): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
-	const { hit, stat: st } = await cacheLookup(legacyHarnessCache, file);
+	const { hit, stat: st } = cacheLookup(legacyHarnessCache, file);
 	if (hit && !fresh) return { records: hit as LegacyHarnessRecord[], needsEnvelope: false };
 	if (!st) return null;
 	try {
@@ -936,10 +947,16 @@ async function stampLegacyHarnessRecords(project: Project, ids: readonly string[
 /**
  * Every task record of a project, never filtered, legacy harness records not yet imported included. The setting's
  * filter sits in {@link loadTasks} and {@link getTask}; mutators read through here, so a hidden task is always
- * written back, and their read is what persists the import.
+ * written back, and their read is what persists the import. The array is the caller's own, its tasks are the frozen
+ * cached ones: a mutator puts a changed copy into the array.
  */
-async function rawLoadTasks(project: Project, options?: { strict?: boolean; persistMigrations?: boolean }): Promise<Task[]> {
-	const board = await readTaskFile(project, options);
+async function rawLoadTasks(
+	project: Project,
+	/** `unsaved`: a change of a shared write also sees what the changes before it did; everyone else reads the file. */
+	options?: { strict?: boolean; persistMigrations?: boolean; unsaved?: UnsavedBoard },
+): Promise<Task[]> {
+	const unsaved = options?.unsaved;
+	const board = unsaved?.tasks ? { tasks: unsaved.tasks, dirty: false } : await readTaskFile(project, options);
 	const legacy = await readLegacyHarnessFile(project, !!options?.persistMigrations);
 	const choiceOf = legacyHarnessChoiceReader(project);
 	const { imported, toStamp } = legacy
@@ -950,7 +967,7 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 	let dirty = board.dirty || (imported.length > 0 && !!options?.persistMigrations);
 	// Persisted reads only: a pure read never transforms cached values. Done once, since a backfilled row parses.
 	if (options?.persistMigrations) {
-		const backfilled = backfillDev3Choices(board.tasks, choiceOf);
+		const backfilled = backfillDev3Choices(tasks, choiceOf);
 		if (backfilled > 0) {
 			log.info("Gave dev3 tasks without a mode their legacy variant", { projectId: project.id, count: backfilled });
 			dirty = true;
@@ -971,32 +988,37 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 	if (options?.persistMigrations && Array.isArray(project.customColumns)) {
 		const validCustomColumnIds = new Set(project.customColumns.map((c) => c.id));
 		let danglingCount = 0;
-		for (const t of tasks) {
-			if (t.customColumnId != null && !validCustomColumnIds.has(t.customColumnId)) {
-				t.customColumnId = null;
-				danglingCount++;
-			}
-		}
+		tasks.forEach((t, i) => {
+			if (t.customColumnId == null || validCustomColumnIds.has(t.customColumnId)) return;
+			tasks[i] = { ...t, customColumnId: null };
+			danglingCount++;
+		});
 		if (danglingCount > 0) {
 			log.info("Cleared dangling customColumnId on tasks", { projectId: project.id, count: danglingCount });
 			dirty = true;
 		}
 	}
 
-	if (dirty && options?.persistMigrations) await rawSaveTasks(project, tasks);
+	if (dirty && options?.persistMigrations) await rawSaveTasks(project, tasks, unsaved);
 	// tasks.json first: a crash in between finds the records already on the board and only stamps them.
-	if ((toStamp.length > 0 || legacy?.needsEnvelope) && options?.persistMigrations) await stampLegacyHarnessRecords(project, toStamp);
+	if ((toStamp.length > 0 || legacy?.needsEnvelope) && options?.persistMigrations) {
+		await unsaved?.flush();
+		await stampLegacyHarnessRecords(project, toStamp);
+	}
 	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
 	return tasks;
 }
 
-async function rawSaveTasks(
-	project: Project,
-	tasks: Task[],
-): Promise<void> {
+async function rawSaveTasks(project: Project, tasks: Task[], unsaved?: UnsavedBoard): Promise<void> {
+	if (!unsaved) return writeTasks(project, tasks);
+	const saved = [...tasks];
+	unsaved.put(saved, () => writeTasks(project, saved));
+}
+
+async function writeTasks(project: Project, tasks: Task[]): Promise<void> {
 	const file = tasksFile(project);
 	log.debug("Saving tasks", { projectId: project.id, count: tasks.length });
-	await ensureDir(file);
+	ensureDir(file);
 	await writeHourlyTasksBackup(project, file, TASK_BACKUPS_DIR).catch((err) => {
 		log.warn("Failed to write hourly tasks backup (non-fatal)", { projectId: project.id, err });
 	});
@@ -1052,7 +1074,8 @@ async function writeHourlyTasksBackup(project: Project, filePath: string, dirNam
  * `experimentalOwnHarness` is off. Every RPC list, socket command, poller and
  * scheduler reads here. A consumer that would lose data or mislead a decision by
  * not seeing a hidden task reads {@link loadTasksUnfiltered} instead — the
- * classification is pinned by `task-visibility-callers.test.ts`.
+ * classification is pinned by `task-visibility-callers.test.ts`. The tasks are shared by all readers and frozen;
+ * {@link getTask} returns a copy of its own.
  */
 export async function loadTasks(project: Project): Promise<Task[]> {
 	return (await rawLoadTasks(project)).filter((task) => !isHiddenHarnessTask(task));
@@ -1141,6 +1164,7 @@ export async function addTask(
 		accountId?: string | null;
 		bedrockProfile?: string | null;
 		harnessThinkingLevel?: string | null;
+		harnessPayment?: Task["harnessPayment"];
 		seq?: number;
 		/** Overrides the title derived from the description (blank-description drafts). */
 		title?: string;
@@ -1221,11 +1245,12 @@ export async function addTask(
 			variantIndex,
 			agentId: extras?.agentId ?? null,
 			configId: extras && isDev3Variant(extras) && isCoordinatorTask(extras)
-				? coordinatorDev3Config(extras.configId ?? (extras.foreignCode ? savedDev3Config(loadSettingsSync()) : null))
+				? coordinatorDev3Config(extras.configId, loadSettingsSync(), extras.foreignCode)
 				: extras?.configId ?? null,
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),
 			...(extras?.harnessThinkingLevel != null ? { harnessThinkingLevel: extras.harnessThinkingLevel } : {}),
+			...(extras?.harnessPayment !== undefined ? { harnessPayment: extras.harnessPayment } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(status === "in-progress" ? { lifecycleStartedAt: now } : {}),
@@ -1316,15 +1341,18 @@ export async function updateTask(
 	options?: {
 		ifStatus?: string;
 		ifStatusNot?: string;
+		/** Asked under the lock, on the card as every write before this one left it. False writes nothing. */
+		stillWanted?: (task: Task) => boolean;
 	},
 ): Promise<Task> {
-	return withTasksLock(project, async () => {
+	return withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task", summarizeTaskUpdate(taskId, updates));
-		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
+		if (options?.stillWanted && !options.stillWanted(tasks[idx])) return { ...tasks[idx] };
 		const { task: updatedTask, changed } = applyTaskUpdate(tasks, idx, updates, options);
-		if (changed) await rawSaveTasks(project, tasks);
+		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return updatedTask;
 	});
 }
@@ -1332,21 +1360,24 @@ export async function updateTask(
 export async function updateTaskWith<T>(
 	project: Project,
 	taskId: string,
-	/** Gets the target and the project's whole task list, both read under the lock. */
-	mutator: (task: Task, tasks?: readonly Task[]) => Promise<{ updates: Partial<Task>; result: T }> | { updates: Partial<Task>; result: T },
+	/**
+	 * Gets the target and the project's whole task list, both read under the lock. Synchronous: one that waited for
+	 * something held by the caller of another change in the same write would wait for good.
+	 */
+	mutator: (task: Task, tasks?: readonly Task[]) => { updates: Partial<Task>; result: T },
 	options?: {
 		ifStatus?: string;
 		ifStatusNot?: string;
 	},
 ): Promise<{ task: Task; result: T }> {
-	return withTasksLock(project, async () => {
+	return withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task with mutator", { projectId: project.id, taskId });
-		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
-		const { updates, result } = await mutator(tasks[idx], tasks);
+		const { updates, result } = mutator(tasks[idx], tasks);
 		const { task, changed } = applyTaskUpdate(tasks, idx, updates, options);
-		if (changed) await rawSaveTasks(project, tasks);
+		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return { task, result };
 	});
 }
@@ -1363,9 +1394,9 @@ async function updateTasks(
 	apply: (task: Task) => Task | null,
 	wholeGroup: boolean,
 ): Promise<Task[]> {
-	return withTasksLock(project, async () => {
+	return withSharedTasksWrite(project, async (unsaved) => {
 		log.info(`Setting task ${op}`, { taskId, projectId: project.id });
-		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const target = tasks.find((task) => task.id === taskId);
 		if (!target) throw new Error(`Task not found: ${taskId}`);
 
@@ -1381,7 +1412,7 @@ async function updateTasks(
 			changed.push(tasks[i]);
 		}
 
-		if (changed.length > 0) await rawSaveTasks(project, tasks);
+		if (changed.length > 0) await rawSaveTasks(project, tasks, unsaved);
 		log.info(`Task ${op} set`, { taskId, changed: changed.length, projectId: project.id });
 		return changed;
 	});
@@ -1440,14 +1471,14 @@ export async function setTaskTerminalBackend(
 	if (!isTerminalBackendIdentity(backend)) {
 		throw new Error(`Unsupported terminal backend identity: ${String(backend)}`);
 	}
-	return withTasksLock(project, async () => {
+	return withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Setting task terminal backend", { taskId, backend, projectId: project.id });
-		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
-		if (tasks[idx][TERMINAL_BACKEND_FIELD] === backend) return tasks[idx];
+		if (tasks[idx][TERMINAL_BACKEND_FIELD] === backend) return { ...tasks[idx] };
 		const { task: updated, changed } = applyTaskUpdate(tasks, idx, { [TERMINAL_BACKEND_FIELD]: backend });
-		if (changed) await rawSaveTasks(project, tasks);
+		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return updated;
 	});
 }
@@ -1482,10 +1513,9 @@ export async function getTask(
 	project: Project,
 	taskId: string,
 ): Promise<Task> {
-	const tasks = await loadTasks(project);
-	const task = tasks.find((t) => t.id === taskId);
-	if (!task) throw new Error(`Task not found: ${taskId}`);
-	return task;
+	const task = (await rawLoadTasks(project)).find((t) => t.id === taskId);
+	if (!task || isHiddenHarnessTask(task)) throw new Error(`Task not found: ${taskId}`);
+	return { ...task };
 }
 
 /**
@@ -1681,12 +1711,12 @@ function applyTaskUpdate(
 	}
 	// Authoritative guard check (runs inside the file lock).
 	if (isStatusGuardBlocked(currentTask.status, options)) {
-		return { task: currentTask, changed: false };
+		return { task: { ...currentTask }, changed: false };
 	}
 	// An empty patch carries no information — bumping `updatedAt` for it would be
 	// the only reason to write, and nothing displays a timestamp nobody changed.
 	if (Object.keys(updates).length === 0) {
-		return { task: currentTask, changed: false };
+		return { task: { ...currentTask }, changed: false };
 	}
 	const now = new Date().toISOString();
 	// A move to a different RENDERED column happens either when the builtin status
@@ -1810,8 +1840,8 @@ export async function addTaskFocusMs(
 	byHour: Record<string, number> = {},
 ): Promise<void> {
 	if (!(ms > 0)) return;
-	return withTasksLock(project, async () => {
-		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+	return withSharedTasksWrite(project, async (unsaved) => {
+		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) return;
 		const focusByHour = { ...(tasks[idx].focusByHour ?? {}) };
@@ -1823,7 +1853,7 @@ export async function addTaskFocusMs(
 			focusMs: (tasks[idx].focusMs ?? 0) + Math.round(ms),
 			...(Object.keys(focusByHour).length > 0 ? { focusByHour } : {}),
 		};
-		await rawSaveTasks(project, tasks);
+		await rawSaveTasks(project, tasks, unsaved);
 	});
 }
 
@@ -1906,7 +1936,7 @@ async function rawLoadPreferences(): Promise<Preferences> {
 }
 
 async function rawSavePreferences(prefs: Preferences): Promise<void> {
-	await ensureDir(PREFERENCES_FILE);
+	ensureDir(PREFERENCES_FILE);
 	await writeFile(PREFERENCES_FILE, JSON.stringify(prefs, null, 2));
 }
 
@@ -1966,7 +1996,7 @@ async function rawLoadTipState(): Promise<TipState> {
 }
 
 async function rawSaveTipState(state: TipState): Promise<void> {
-	await ensureDir(TIP_STATE_FILE);
+	ensureDir(TIP_STATE_FILE);
 	await Bun.write(TIP_STATE_FILE, JSON.stringify(state, null, 2));
 }
 
@@ -2005,7 +2035,7 @@ export async function resetTipState(): Promise<TipState> {
 const LAST_ROUTE_FILE = `${DEV3_HOME}/last-route.json`;
 
 export async function saveLastRoute(route: string): Promise<void> {
-	await ensureDir(LAST_ROUTE_FILE);
+	ensureDir(LAST_ROUTE_FILE);
 	await writeFile(LAST_ROUTE_FILE, route, "utf-8");
 }
 

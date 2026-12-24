@@ -14,8 +14,7 @@ import { isSameAgentProcess, readAgentProcessSignature } from "./agent-process-s
 import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesState } from "./native-task-panes";
 import { DEFAULT_TMUX_SOCKET, PANE_ID_PID_FORMAT, PANE_START_COMMAND_FORMAT, SERVER_IDENTITY_FORMAT, taskSessionName, tmux } from "./tmux";
-import { launchDialect } from "../shared/platform-launch";
-import { dev3TaskTempPath } from "./temp-paths";
+import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "./launch-script-paths";
 import type { SenderEvidence } from "./sender-evidence";
 import { createLogger } from "./logger";
 
@@ -231,8 +230,8 @@ export async function captureScheduledMessageAuthor(
  * The agent running in `paneId` right now: the non-shell child of its launch
  * script (through a wrapper script, see {@link launchedAgentPid}), or the same
  * agent started again by hand in the shell it handed over to.
- * `no-agent` only on proof, that shell running no such agent; a setup script
- * still running or a failed `ps` is `unknown`.
+ * `no-agent` only on proof, that shell being the pane root and running no such agent; any shell
+ * below the script, a setup script still running or a failed `ps` is `unknown`.
  */
 export async function readPaneAgentIdentity(task: Task, paneId: string, options: { generation?: boolean } = {}): Promise<AgentIdentity> {
 	if (process.platform === "win32") return unproven("unsupported", AGENT_IDENTITY_UNSUPPORTED_DETAIL);
@@ -250,7 +249,7 @@ export async function paneAgentProcess(task: Task, paneId: string): Promise<{ co
 	if (!table.cmdlines.has(root.rootPid)) return null;
 	const pid = isHandedOverShell(table, root.rootPid)
 		? relaunchedAgentPid(task, paneId, table, root.rootPid)
-		: launchedAgentPid(task, paneId, table, root.rootPid);
+		: launchedAgentPid(task, paneId, table, root.rootPid, "launch-only");
 	const command = typeof pid === "number" ? table.cmdlines.get(pid) : undefined;
 	return typeof pid === "number" && command ? { command, pid } : null;
 }
@@ -263,28 +262,27 @@ async function agentInPane(task: Task, paneId: string, root: PaneRoot, table: Pr
 		if (!relaunched) return unproven("no-agent", `the agent in pane ${paneId} has exited`);
 		return identityOf(task, paneId, root, relaunched, withGeneration);
 	}
-	const agentPid = launchedAgentPid(task, paneId, table, root.rootPid);
+	const agentPid = launchedAgentPid(task, paneId, table, root.rootPid, "launch-only");
 	if (!agentPid) return unproven("unknown", `no agent process is running in pane ${paneId} yet`);
 	return identityOf(task, paneId, root, agentPid, withGeneration);
 }
 
 /**
  * Does `paneId` run an agent right now — a live non-shell child of its launch script?
- * A bare shell at the root is what an exited agent leaves: whatever runs in it, a dev
- * server or the agent started again by hand, is not the agent a message may follow.
+ * A bare shell, at the root or below the script, is what an exited agent leaves: whatever runs
+ * in it, a dev server or the agent started again by hand, is not the agent a message may follow.
  */
 async function paneRunsAgent(task: Task, paneId: string): Promise<PaneRoot | null> {
 	const root = await paneRoot(task, paneId);
 	if (!root) return null;
 	const table = await processTable();
 	if (!table.cmdlines.has(root.rootPid) || isHandedOverShell(table, root.rootPid)) return null;
-	return launchedAgentPid(task, paneId, table, root.rootPid) ? root : null;
+	return launchedAgentPid(task, paneId, table, root.rootPid, "launch-only") ? root : null;
 }
 
 /** The task's launch scripts (no-setup `run`, setup `cmd`): the start command of its main agent pane names one. */
 function mainLaunchScripts(task: Task): string[] {
-	const ext = launchDialect().scriptExtension;
-	return [dev3TaskTempPath(task.id, `run${ext}`), dev3TaskTempPath(task.id, `cmd${ext}`)];
+	return [launchRunScriptPath(task.id), setupAgentScriptPath(task.id)];
 }
 
 /**
@@ -315,7 +313,7 @@ async function taskSessionAgentCandidates(task: Task, recorded: string[], panele
 
 /**
  * The panes of the task that run an agent right now, or null when that cannot be told.
- * A pane counts when its launch script has a non-shell child; stale records and shell splits never do.
+ * A pane counts when it runs its agent, launched or started again by hand; stale records and shell splits never do.
  * Why the candidates are chosen this way: decisions/2026/11/11/pr-watch-subscriber-without-process-link.md.
  */
 export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
@@ -349,7 +347,7 @@ export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
 			if (typeof relaunchedAgentPid(task, paneId, table, root.rootPid) === "number") live.push(paneId);
 			continue;
 		}
-		if (launchedAgentPid(task, paneId, table, root.rootPid)) live.push(paneId);
+		if (launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched")) live.push(paneId);
 	}
 	return live;
 }
@@ -412,15 +410,25 @@ function agentBehind(table: ProcessTable, pid: number): number | null {
 /**
  * The agent process under a pane's running launch script: its non-shell child, or, when the agent
  * command is a shell script that does not `exec`, the first non-shell process below that script.
- * A shell child running anything else (a setup script) is never looked through.
+ * A shell child running anything else (a setup script) is never looked through, except
+ * dev3's own nested launch scripts (`cmd`, `original-cmd`): the native root runs `run`, not them.
+ * `include-relaunched` also finds the agent started again by hand in the bare shell that replaced
+ * the innermost script. That proves liveness only: its conversation may be a new one, so an
+ * identity or a message address is `launch-only`.
  */
-function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number): number | null {
+function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number, mode: "launch-only" | "include-relaunched"): number | null {
 	const children = table.childrenOf.get(rootPid) ?? [];
 	const direct = children.find((pid) => !isShell(table, pid));
 	if (direct !== undefined) return direct;
+	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
+	const script = children.find((pid) => table.cmdlines.get(pid)?.split(/\s+/).some((word) => nested.includes(word)));
+	if (script !== undefined) return launchedAgentPid(task, paneId, table, script, mode);
 	const launched = launchedCommand(task, paneId);
 	const wrapper = launched ? children.find((pid) => runsLaunched(table, pid, launched)) : undefined;
-	return wrapper === undefined ? null : agentBehind(table, wrapper);
+	if (wrapper !== undefined) return agentBehind(table, wrapper);
+	const shell = mode === "include-relaunched" ? children.find((pid) => isHandedOverShell(table, pid)) : undefined;
+	const relaunched = shell === undefined ? null : relaunchedAgentPid(task, paneId, table, shell);
+	return typeof relaunched === "number" ? relaunched : null;
 }
 
 /**
@@ -441,6 +449,7 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
  * `exited` is proof, not absence of evidence: the pane's launch script has been
  * replaced by the interactive shell it hands over to only after the agent ends,
  * and that shell runs no agent the user started again by hand.
+ * A shell below the script can only prove `alive`: a failed setup script leaves one too.
  * Anything a probe cannot establish — no pane id, tmux or `ps` failing, a setup
  * script still running, Windows (no `ps`) — is `unknown`, because the watchdog
  * tears the terminal down on `exited`.
@@ -457,7 +466,7 @@ export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTab
 		const relaunched = relaunchedAgentPid(task, paneId, table, root.rootPid);
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
-	return launchedAgentPid(task, paneId, table, root.rootPid) ? "alive" : "unknown";
+	return launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched") ? "alive" : "unknown";
 }
 
 /**

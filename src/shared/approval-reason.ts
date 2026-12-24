@@ -13,6 +13,8 @@ export interface ApprovalReason {
 }
 
 export const APPROVAL_REASON_MAX_LENGTH = 500;
+/** Shorter, so a quote and a reason still fit one dialog. */
+export const USER_WORDS_MAX_LENGTH = 200;
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
 
@@ -33,6 +35,12 @@ export function normalizeApprovalReason(raw: unknown): string | null {
 	if (!text) return null;
 	const chars = [...text];
 	return chars.length > APPROVAL_REASON_MAX_LENGTH ? `${chars.slice(0, APPROVAL_REASON_MAX_LENGTH - 1).join("").trimEnd()}…` : text;
+}
+
+/** The user's words that closed the task (`--user-asked`), above the agent's own reason. */
+export function withUserWords(words: string, reason: unknown): string {
+	const own = normalizeApprovalReason(reason);
+	return `The user said: “${words}”${own ? `\n${own}` : ""}`;
 }
 
 /** The `reason` socket param as a dialog field, or nothing when none was given. */

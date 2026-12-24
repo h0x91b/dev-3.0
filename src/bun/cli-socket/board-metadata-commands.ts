@@ -145,7 +145,7 @@ export const boardMetadataHandlers: Record<string, Handler> = {
 		const { project, task } = await resolveReviewTask(taskId, params.projectId as string | undefined);
 		const resolved = resolveReviewCommentId(task.review, ref);
 		if ("error" in resolved) throw new Error(resolved.error);
-		const { task: updated } = await data.updateTaskWith(project, task.id, async (current) => ({
+		const { task: updated } = await data.updateTaskWith(project, task.id, (current) => ({
 			updates: { review: resolveReviewComment(current.review, resolved.id, by, reply) },
 			result: undefined,
 		}));
@@ -161,7 +161,7 @@ export const boardMetadataHandlers: Record<string, Handler> = {
 		const { project, task } = await resolveReviewTask(taskId, params.projectId as string | undefined);
 		const resolved = resolveReviewCommentId(task.review, ref);
 		if ("error" in resolved) throw new Error(resolved.error);
-		const { task: updated } = await data.updateTaskWith(project, task.id, async (current) => ({
+		const { task: updated } = await data.updateTaskWith(project, task.id, (current) => ({
 			updates: { review: reopenReviewComment(current.review, resolved.id) },
 			result: undefined,
 		}));
@@ -180,7 +180,7 @@ export const boardMetadataHandlers: Record<string, Handler> = {
 		const { project, task } = await resolveReviewTask(taskId, params.projectId as string | undefined);
 		const resolved = resolveReviewCommentId(task.review, ref);
 		if ("error" in resolved) throw new Error(resolved.error);
-		const { task: updated } = await data.updateTaskWith(project, task.id, async (current) => ({
+		const { task: updated } = await data.updateTaskWith(project, task.id, (current) => ({
 			updates: { review: replyToReviewComment(current.review, resolved.id, { body, author }) },
 			result: undefined,
 		}));

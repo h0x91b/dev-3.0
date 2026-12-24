@@ -2645,7 +2645,7 @@ describe("ui.show-image", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		vi.mocked(getPushMessage).mockReturnValue(pushFn as never);
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(task);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
 			return { task: { ...task, ...updates }, result } as never;
 		});
 	}
@@ -2924,7 +2924,7 @@ describe("ui.show-artifact", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		vi.mocked(getPushMessage).mockReturnValue(pushFn as never);
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(task);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
 			return { task: { ...task, ...updates }, result } as never;
 		});
 
@@ -3180,7 +3180,7 @@ describe("ui.show-artifact", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		vi.mocked(getPushMessage).mockReturnValue(pushFn as never);
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(task);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
 			return { task: { ...task, ...updates }, result } as never;
 		});
 		vi.mocked(loadSettings).mockReturnValueOnce({ focusMode: true } as never);
@@ -3968,7 +3968,7 @@ describe("note.* — the socket adapter", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		vi.mocked(getPushMessage).mockReturnValue(null);
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(task);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
 			return { task: { ...task, ...updates }, result } as never;
 		});
 	}
@@ -4019,7 +4019,7 @@ describe("cross-board note and overview refs", () => {
 		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
 		vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === "proj-2" ? [writer] : [target]));
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(target);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(target);
 			return { task: { ...target, ...updates }, result } as never;
 		});
 		vi.mocked(getPushMessage).mockReturnValue(null);
@@ -4859,7 +4859,7 @@ describe("events.list — the board's memory channel", () => {
 describe("review.*", () => {
 	function wireReviewTask(task: Task): void {
 		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
-			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(task);
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
 			return { task: { ...task, ...updates }, result } as never;
 		});
 	}

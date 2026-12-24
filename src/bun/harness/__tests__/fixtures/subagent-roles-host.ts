@@ -4,6 +4,7 @@
  * roles, their sheet, the pinned routes and the chat's images are the real ones; only the providers are scripted.
  * `P:<scenario>` is a parent's prompt, `C:<scenario>:<name>` a child's.
  */
+import "./exit-with-parent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -69,7 +70,7 @@ for (const id of ACCOUNTS) {
 const workers = Object.fromEntries(ACCOUNTS.map((id) => [id, new HarnessAccountWorker({
 	accountId: id, agentDir: agentDir(id), chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 })])) as Record<AccountId, HarnessAccountWorker>;
 
 /** Both accounts carry one name: only the id tells them apart. */
@@ -130,7 +131,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 					setupChanged: (items: SubagentSetupItem[]) => { sheets.push(items); asked([...new Set(items.map((item) => item.role))]); },
 				};
 				return {
-					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet),
+					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet, routed.id),
 					unused: (id) => routing.unused(id), failed: (route, end) => routing.failed(route, end),
 				};
 			},

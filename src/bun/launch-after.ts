@@ -1,6 +1,7 @@
 import type { AgentMessageSource, LaunchAfter, LaunchAfterUntil, LaunchVariant, Project, Task } from "../shared/types";
 import { AUTO_ACCOUNT_ID } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, isDev3Variant, onAutoSubscription } from "../shared/dev3-agent";
+import { pickedEarlier } from "../shared/launch-payment";
 import { isHarnessThinkingLevel } from "../shared/harness-conversation";
 import { isCoordinatorTask } from "../shared/types/task-type";
 import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../shared/preparation-failure";
@@ -100,6 +101,7 @@ export function prerequisiteVariant(prereq: Task, withLogin = true): LaunchVaria
 		...(accountId !== undefined ? { accountId } : {}),
 		...(bedrockProfile !== undefined ? { bedrockProfile } : {}),
 		...(effort ? { harnessThinkingLevel: effort } : {}),
+		...(typeof accountId === "string" && !ranOnAuto && isDev3Variant(prereq) ? { harnessPayment: prereq.harnessPayment ? { ...prereq.harnessPayment, declined: undefined } : null } : {}),
 	};
 }
 
@@ -210,7 +212,7 @@ async function launchDirectly(project: Project, task: Task, variant: LaunchVaria
  * ran on, checked now. The login (account, AWS profile) only when `withLogin`: an agent never picks one.
  */
 export async function launchVariantFor(project: Project, task: Task, cond: LaunchAfter, withLogin: boolean, satisfiedById?: string): Promise<LaunchVariant | null> {
-	if (cond.variant) return cond.variant;
+	if (cond.variant) return pickedEarlier(cond.variant);
 	// The waiting task's own stored agent (a reset task) and a coordinator's preset outrank the prerequisite's.
 	if (task.agentId != null || isCoordinatorTask(task)) return null;
 	const prereq = satisfyingMember(cond, prerequisiteMembers(cond, await data.loadTasks(project)), satisfiedById);
@@ -224,7 +226,7 @@ export async function launchVariantFor(project: Project, task: Task, cond: Launc
 		log.warn("Start-after cannot reuse the prerequisite's agent or account", { ...ids, error: String(err) });
 	}
 	if (inherited.accountId === undefined) return null;
-	const { accountId: _account, ...withoutAccount } = inherited;
+	const { accountId: _account, harnessPayment: _payment, ...withoutAccount } = inherited;
 	try {
 		return await validateLaunchVariant(withoutAccount);
 	} catch (err) {

@@ -93,6 +93,8 @@ interface Served {
 	websocket?: { message(socket: Socket, message: string): void };
 }
 const servers = new Map<string, Served>();
+/** Other machines the running scenario asked for: refused here, and named by `staysHere`. */
+const reachedOut = new Set<string>();
 
 /** What a socket does to a response: aborting the request cuts it short, before or during its body. */
 async function answer(served: Served, request: Request): Promise<Response> {
@@ -128,6 +130,7 @@ class MemoryWebSocket extends EventTarget {
 
 	private async open(target: URL, request: Request): Promise<void> {
 		const served = servers.get(target.host);
+		if (target.hostname !== "127.0.0.1") reachedOut.add(target.host);
 		let upgraded = false;
 		// `upgrade` is a header no Request may carry in Node.
 		const asked = new Proxy(request, { get: (real, key) => (key === "headers" ? { get: (name: string) => real.headers.get(name === "upgrade" ? "x-memory-upgrade" : name) } : Reflect.get(real, key, real)) });
@@ -174,14 +177,13 @@ function installBun(): void {
 	};
 	const present = (globalThis as { Bun?: object }).Bun ?? {};
 	(globalThis as { Bun?: unknown }).Bun = Object.assign(present, bun);
-	const network = globalThis.fetch;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input, init);
 		const { host, hostname } = new URL(request.url);
 		const served = servers.get(host);
 		if (served) return answer(served, request);
-		if (hostname === "127.0.0.1") throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED ${host}`), { code: "ECONNREFUSED" }) });
-		return network(input, init);
+		if (hostname !== "127.0.0.1") reachedOut.add(host);
+		throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED ${host}`), { code: "ECONNREFUSED" }) });
 	}) as typeof fetch;
 	globalThis.WebSocket = MemoryWebSocket as unknown as typeof WebSocket;
 }
@@ -225,6 +227,8 @@ function mockThreads(): void {
 	vi.doMock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 	vi.doMock("bun:ffi", () => ({ dlopen: () => ({ symbols: {} }), FFIType: {}, suffix: "dylib" }));
 	vi.doMock("bun:jsc", () => ({ heapStats: () => ({ objectTypeCounts: {} }) }));
+	// Here the fixture is no program of its own: the test run it would end with is this very process.
+	vi.doMock("./exit-with-parent", () => ({}));
 	// They patch `child_process` for the whole process: one worker's would act on every other's.
 	vi.doMock("../../worker-spawn-env", () => ({ inheritWorkerEnvInSpawns: () => {} }));
 	vi.doMock("../../worker-command-watch", async (original) => ({ ...(await original<object>()), watchWorkerCommands: () => {} }));
@@ -247,6 +251,7 @@ function enter(name: string, args: (chunkPath: string, workDir: string) => strin
 		mockThreads();
 		installed = true;
 	}
+	reachedOut.clear();
 	vi.resetModules();
 	return workDir;
 }
@@ -255,11 +260,19 @@ let installed = false;
 /** As a result file: what JSON drops is dropped here too. */
 const asFile = (output: unknown): unknown => JSON.parse(JSON.stringify(output));
 
-/** Runs one scenario of `contract-driver.ts` here and returns what it observed. */
-export async function runScenarioInMemory(scenario: string): Promise<unknown> {
+/** Fails a scenario that asked for any other machine than `refused`, or no longer asks for one of those. */
+function staysHere(scenario: string, refused: string[]): void {
+	const asked = [...reachedOut].sort();
+	if (asked.join() !== [...refused].sort().join()) throw new Error(`scenario ${scenario} asked for ${asked.join(", ") || "no other machine"}, expected ${refused.join(", ") || "none"}`);
+}
+
+/** Runs one scenario of `contract-driver.ts` here and returns what it observed. `refused`: the real addresses it asks for, in vain. */
+export async function runScenarioInMemory(scenario: string, refused: string[] = []): Promise<unknown> {
 	const workDir = enter(scenario, (chunkPath, dir) => [scenario, chunkPath, dir]);
 	try {
-		return asFile(await (await import("./contract-driver")).observeScenario());
+		const output = asFile(await (await import("./contract-driver")).observeScenario());
+		staysHere(scenario, refused);
+		return output;
 	} finally {
 		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 	}
@@ -269,7 +282,9 @@ export async function runScenarioInMemory(scenario: string): Promise<unknown> {
 export async function runAsyncSubagentsInMemory(): Promise<unknown> {
 	const workDir = enter("async-subagents", (chunkPath, dir) => [chunkPath, dir, "live"]);
 	try {
-		return asFile(await (await import("./subagent-async-host")).runPhase());
+		const output = asFile(await (await import("./subagent-async-host")).runPhase());
+		staysHere("async-subagents", []);
+		return output;
 	} finally {
 		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 	}

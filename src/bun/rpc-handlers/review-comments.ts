@@ -26,7 +26,7 @@ async function mutateReview(
 ): Promise<Task> {
 	log.info(`→ ${name}`, { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
-	const { task } = await data.updateTaskWith(project, params.taskId, async (current) => ({
+	const { task } = await data.updateTaskWith(project, params.taskId, (current) => ({
 		updates: { review: mutate(current.review) },
 		result: undefined,
 	}));

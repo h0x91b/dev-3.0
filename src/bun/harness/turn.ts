@@ -34,6 +34,7 @@ import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutM
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
+import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
@@ -58,11 +59,12 @@ import { responseStyleInstruction, responseStyleReminder, responseStyleUsesBlock
 import { HARNESS_UI_BLOCKS_SKILL_NAME } from "../../shared/harness-ui-blocks-skill";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
+import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSION, imageGenExtension } from "./image-gen-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
-import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -223,6 +225,9 @@ export function harnessLoaderSources(extensionPaths: string[] = []) {
 	};
 }
 
+/** From a request's body to the turn's context list: by then the request is on its way. */
+const MANIFEST_AFTER_REQUEST_MS = 100;
+
 /** Tools whose step may load a skill's text or take one out. */
 const CONTEXT_CHANGING_TOOL = /^(?:skill_|context_|read$)/;
 
@@ -367,6 +372,8 @@ export interface HarnessTurnHooks {
 	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores an `offer_task_message` call on the host; without it, or without `request.messageOffers`, the tool does not exist. */
 	callOffer?: HarnessOfferHost["call"];
+	/** Makes an `image_gen` call's one request on the host; without it, or without `request.imageGen`, the tool does not exist. */
+	generateImage?: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => Promise<HarnessImageGenReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
@@ -393,7 +400,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -652,12 +659,13 @@ export function startHarnessTurn(
 			} as never);
 			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
 			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError, ...timed });
-			const details = outcome.result.details as { patch?: unknown } | undefined;
+			const details = outcome.result.details as { patch?: unknown; imageGen?: unknown } | undefined;
+			const kept = { ...(typeof details?.patch === "string" ? { patch: details.patch } : {}), ...(details?.imageGen ? { imageGen: details.imageGen } : {}) };
 			ran.push({
 				id,
 				name: call.name,
 				args: call.arguments,
-				result: { content: outcome.result.content, ...(typeof details?.patch === "string" ? { details: { patch: details.patch } } : {}) },
+				result: { content: outcome.result.content, ...(Object.keys(kept).length ? { details: kept } : {}) },
 				isError: outcome.isError,
 				...timed,
 			});
@@ -677,6 +685,17 @@ export function startHarnessTurn(
 		// Who is signed in, read once. Unread, no provider counts as signed in; pi keeps the reason itself.
 		await modelRuntime.getAvailable().catch(() => {});
 		providerAuth = guardAuth?.(modelRuntime);
+		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
+		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		const whose = request.subagent ? "This subagent's role runs" : request.subscriptionOnly ? "Auto runs this chat" : "This chat runs";
+		const unpaid = request.model ? !subscriptions.has(request.model.provider) : request.subscriptionOnly;
+		if ((request.subscriptionOnly || request.keepSubscription) && unpaid) {
+			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
+			return;
+		}
+		if (request.subscriptionOnly || (request.keepSubscription && !request.model)) holdToSubscription(modelRuntime as never, whose);
+		// A key picked on purpose pays its own provider; what a subscription pays for as the turn starts stays with it.
+		else if (!request.subagent && subscriptions.size > 0) holdToSubscription(modelRuntime as never, whose, new Set(subscriptions));
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;
@@ -698,14 +717,6 @@ export function startHarnessTurn(
 			finish("settled", undefined, { text, stopReason: reply.stopReason });
 			return;
 		}
-		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
-		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
-		const whose = request.subagent ? "This subagent's role runs" : "Auto runs this chat";
-		if (request.subscriptionOnly && !(request.model && subscriptions.has(request.model.provider))) {
-			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
-			return;
-		}
-		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never, whose);
 		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
 		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
 		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
@@ -786,8 +797,9 @@ export function startHarnessTurn(
 		const caps = readContextCaps(agentDir);
 		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		const accountModels = modelLookup(modelRuntime);
 		/** The window a model runs on without the user's own token limits, from the account's list: a session's copy may already be lowered. */
-		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(modelRuntime.getModel(model.provider, model.id) ?? model).contextWindow;
+		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(accountModels.get(model.provider, model.id) ?? model).contextWindow;
 		/** The user's own token limits as they act on a model; null without any. */
 		const budgetFor = (model: { provider: string; id: string; contextWindow: number }): ActingBudget | null => {
 			if (!request.contextBudget) return null;
@@ -804,14 +816,15 @@ export function startHarnessTurn(
 		};
 		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
 			const slash = modelKey?.indexOf("/") ?? -1;
-			const model = request.contextBudget && modelKey && slash > 0 ? modelRuntime.getModel(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
+			const model = request.contextBudget && modelKey && slash > 0 ? accountModels.get(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
 			const budget = model && budgetFor(model);
 			return budget ? limitsOfBudget(budget) : limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
 		};
 		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
-		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && (request.contextBudget || astraKey(modelKey)) ? { window: contextWindow } : {}) }));
+		/** The model runs on token counts, not percents: its limits entry names their window, which on ChatGPT's Astra may drop during a turn. */
+		const inTokens = (modelKey: string | null, contextWindow: number) => request.contextBudget !== undefined || astraKey(modelKey) || !!modelFamily(modelKey, contextWindow, false, request.contextLimits)?.targetTokens;
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && inTokens(modelKey, contextWindow) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -819,7 +832,7 @@ export function startHarnessTurn(
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(onWindow), limitsFor, ownCompaction) },
+			compaction: { modelOverrides: accountModels.forAll((models) => hardLimitOverrides(models.map(onWindow), limitsFor, ownCompaction)) },
 		};
 		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
@@ -917,6 +930,9 @@ export function startHarnessTurn(
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion) }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
+				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
+					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]
+					: []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				// After the MCP extension: it asks that one when its servers are ready.
@@ -985,7 +1001,7 @@ export function startHarnessTurn(
 		if (request.approvals) guardTools(session);
 		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
-		guardRequestSize(pi, session, runsOwnWindow);
+		guardRequestSize(pi, session, (model) => inTokens(`${model.provider}/${model.id}`, model.contextWindow));
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
 		const pinMeterLimits = (live: AgentSession) => {
 			if (!meterNow || !meterBefore || !live.model) return;
@@ -1035,7 +1051,8 @@ export function startHarnessTurn(
 		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
 		const sendSkills = (live: AgentSession) => {
-			if (request.subagent) return;
+			// The whole list is still to come, and it reads the skills then.
+			if (request.subagent || manifestDue) return;
 			try {
 				const text = skillsText(skills.list(skillContext(live)));
 				if (text === skillsSent) return;
@@ -1046,8 +1063,17 @@ export function startHarnessTurn(
 			}
 		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
-		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
+		// Due from the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
+		/** Built while the provider answers, so the user's message does not wait for a list only the user reads. */
+		let manifestDue = false;
+		let manifestTimer: ReturnType<typeof setTimeout> | undefined;
+		const sendDueManifest = () => {
+			clearTimeout(manifestTimer);
+			if (!manifestDue || finished || !session) return;
+			manifestDue = false;
+			sendManifest(session);
+		};
 		const listsContext = !manifestSent;
 		listAgain = () => {
 			if (!listsContext || !manifestSent || finished || !session) return;
@@ -1103,6 +1129,10 @@ export function startHarnessTurn(
 		session.agent.onPayload = async (body, model) => {
 			const sent = await payload?.(body, model);
 			usage.requested();
+			if (manifestDue) {
+				clearTimeout(manifestTimer);
+				manifestTimer = setTimeout(sendDueManifest, MANIFEST_AFTER_REQUEST_MS);
+			}
 			return sent;
 		};
 		const response = session.agent.onResponse;
@@ -1165,7 +1195,9 @@ export function startHarnessTurn(
 				sendSkills(session);
 			}
 			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
-			if (event.type === "agent_start" && session) sendManifest(session);
+			if (event.type === "agent_start" && !manifestSent) manifestDue = true;
+			// A reply that is here before the timer, or a run that ends without one.
+			if ((event.type === "message_start" && event.message.role === "assistant") || event.type === "turn_end" || event.type === "agent_end") sendDueManifest();
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);

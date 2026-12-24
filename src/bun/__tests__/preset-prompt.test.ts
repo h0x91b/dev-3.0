@@ -431,6 +431,6 @@ describe("board cleanup brief", () => {
 		expect(BOARD_CLEANUP_PROMPT).toContain("Get exact task/action approval in chat BEFORE destructive requests");
 		expect(BOARD_CLEANUP_PROMPT).toContain("Re-read selected targets, re-check preservation/runtime");
 		expect(BOARD_CLEANUP_PROMPT).toContain("stop if changed");
-		expect(BOARD_CLEANUP_PROMPT).toContain("Publish report + own durable");
+		expect(BOARD_CLEANUP_PROMPT).toContain("Give the report + own durable");
 	});
 });

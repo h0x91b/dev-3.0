@@ -126,6 +126,31 @@ describe("withFileLock — stale lock recovery", () => {
 	});
 });
 
+describe("withFileLock — a live holder slower than the stale threshold", () => {
+	it("keeps its lock fresh for every other process", async () => {
+		const filePath = path.join(tmpDir, "test.json");
+		await withFileLock(filePath, async () => {
+			const taken = fs.statSync(filePath + ".lock").mtimeMs;
+			await vi.waitFor(() => expect(fs.statSync(filePath + ".lock").mtimeMs).toBeGreaterThan(taken + 200), { timeout: 5_000 });
+		}, { staleThreshold: 100 });
+		expect(fs.existsSync(filePath + ".lock")).toBe(false);
+	});
+
+	it("is not broken by its own process when no renewal got through", async () => {
+		const filePath = path.join(tmpDir, "test.json");
+		const order: string[] = [];
+		let second: Promise<void> | undefined;
+		await withFileLock(filePath, async () => {
+			fs.utimesSync(filePath + ".lock", new Date(0), new Date(0));
+			second = withFileLock(filePath, async () => void order.push("second"));
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			order.push("first");
+		});
+		await second;
+		expect(order).toEqual(["first", "second"]);
+	});
+});
+
 describe("withFileLock — non-existent parent directory", () => {
 	it("creates parent directories and acquires lock when parent dir does not exist", async () => {
 		const deepPath = path.join(tmpDir, "deep", "nested", "dir", "tasks.json");

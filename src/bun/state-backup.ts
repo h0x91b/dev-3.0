@@ -14,7 +14,8 @@
  * docs/state-backups.md.
  */
 
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { atomicWriteFile } from "./atomic-write";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -202,7 +203,7 @@ export async function writeHourlySnapshot(
 	const backupFile = `${backupDir}/${hourlyBackupFileName(now)}`;
 
 	try {
-		await stat(backupFile);
+		statSync(backupFile);
 		return null; // This hour is already snapshotted.
 	} catch (err: any) {
 		if (err.code !== "ENOENT") throw err;

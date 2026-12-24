@@ -48,6 +48,7 @@ which one pays. There was no Auto: usage was measured only for terminal agents' 
 ## Risks
 
 - A pin, or a chat from before this, does not record who paid. An API key at its own provider still runs it.
+  Superseded by `decisions/2026/12/24/pinned-chat-asks-before-api-key-pays.md`: both record it now, and the chat asks.
 - A launch that names no model takes the account's default model, which can be on an API key.
 - A chat that had silently moved to another provider now stops until the user signs in or picks a model.
 - Readings are passive. An account nobody used in the last 5 hours is "not measured", so Auto among several accounts can

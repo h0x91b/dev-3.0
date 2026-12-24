@@ -31,6 +31,7 @@ vi.mock("../../rpc", () => ({
 	isElectrobun: false,
 	api: {
 		request: {
+			getHarnessImageGen: vi.fn(async () => null),
 			getAgents: vi.fn(),
 			saveAgents: vi.fn(),
 			getGlobalSettings: vi.fn(),
@@ -53,7 +54,6 @@ vi.mock("../../rpc", () => ({
 				.mockResolvedValue({ available: true, tmuxSupported: true, diagnostics: [] }),
 			getNewTaskTerminalBackend: vi.fn().mockResolvedValue({ backend: null }),
 			getHarnessTaskCount: vi.fn().mockResolvedValue({ count: 0 }),
-			getAppVersion: vi.fn().mockResolvedValue({ version: "0.0.0", channel: "stable", leanProtocolForcedByEnv: false }),
 			getShellAvailability: vi.fn().mockResolvedValue({
 				resolved: { path: "/bin/zsh", flavor: "zsh", requested: "auto", fellBack: false },
 				installed: { zsh: "/bin/zsh", bash: "/bin/bash", sh: "/bin/sh" },
@@ -1039,6 +1039,26 @@ describe("GlobalSettings", () => {
 
 			await openAgent(user, "Codex");
 			expect(screen.getByText("1 preset")).toBeInTheDocument();
+		});
+	});
+
+	describe("terminal line length", () => {
+		it("saves the switch in both directions", async () => {
+			setupMocks();
+			const user = userEvent.setup();
+			renderGlobalSettings("terminal");
+			await waitForLoad();
+			const toggle = screen.getByRole("switch", { name: "Limit terminal line length" });
+			const saved = () => mockedApi.request.saveGlobalSettings.mock.lastCall?.[0].terminalFullWidth;
+			expect(toggle).toHaveAttribute("aria-checked", "true");
+
+			await user.click(toggle);
+			expect(saved()).toBe(true);
+			expect(toggle).toHaveAttribute("aria-checked", "false");
+
+			await user.click(toggle);
+			expect(saved()).toBeUndefined();
+			expect(toggle).toHaveAttribute("aria-checked", "true");
 		});
 	});
 

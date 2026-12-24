@@ -1,0 +1,1 @@
+With many dev3 Agent chats open, or a few very long ones, dev3 no longer reads whole chat histories again after every turn to count tokens and cost: each chat keeps running totals and only its new lines are read. The numbers are the same as before.

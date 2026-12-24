@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, unlinkSync, mkdirSync } from "node:fs";
-import { CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliRequest, type CliResponse } from "../shared/types";
+import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliRequest, type CliResponse } from "../shared/types";
 import { socketMetaPathFor } from "../shared/socket-meta";
 import { isCliEndpointHandle } from "../shared/cli-endpoint";
 import { setClaudeInboxEndpoint } from "./claude-inbox";
@@ -113,7 +113,7 @@ export async function handleRequest(req: CliRequest, signal?: AbortSignal): Prom
 			id: req.id,
 			ok: false,
 			error: String(err instanceof Error ? err.message : err),
-			...(reason === CLI_FAILURE_WORKTREE_HALF_REMOVED ? { reason } : {}),
+			...(reason === CLI_FAILURE_WORKTREE_HALF_REMOVED || reason === CLI_FAILURE_COMPLETION_TOO_EARLY ? { reason } : {}),
 		};
 	}
 }

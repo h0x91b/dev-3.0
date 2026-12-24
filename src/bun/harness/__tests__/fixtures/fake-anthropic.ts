@@ -1,7 +1,8 @@
 /**
  * The Anthropic API on 127.0.0.1: `GET /v1/models` answers what the test set for the caller's credential, and
  * `POST /v1/messages` streams one short reply, or refuses a model the test denied. Every request is recorded with the
- * credential it came with, so a test can tell which account sent which model.
+ * credential it came with, so a test can tell which account sent which model. The newest `measured:<n>` marker of a
+ * conversation is what its reply says the context holds, the 2 answer tokens included.
  */
 
 /** What `GET /v1/models` answers for one credential. */
@@ -17,7 +18,8 @@ export interface FakeAnthropic {
 	denied: Record<string, number>;
 	/** By credential: the headers its generations answer with, and a status that refuses them. */
 	answers: Record<string, { status?: number; headers: Record<string, string> }>;
-	messages: { credential: string; bearer: boolean; model: string }[];
+	/** `summary`: pi's compaction request; `meter`: the newest dev3 meter line it carried. */
+	messages: { credential: string; bearer: boolean; model: string; summary: boolean; meter: string | null }[];
 	/** What a generation answers instead of "answered": tool calls or a text, by the conversation it carries. */
 	script?: (messages: { role: string; text: string }[]) => Promise<FakeReply | undefined>;
 	/** Per generation, every system text it carried, in order: the `system` field, then each `system` message. */
@@ -26,9 +28,9 @@ export interface FakeAnthropic {
 	stop(): void;
 }
 
-const SSE = (model: string, reply: FakeReply = "answered") =>
+const SSE = (model: string, reply: FakeReply = "answered", input = 5) =>
 	[
-		{ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } },
+		{ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: input, output_tokens: 1 } } },
 		...(typeof reply === "string"
 			? [
 					{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
@@ -68,14 +70,17 @@ export function startFakeAnthropic(): FakeAnthropic {
 			}
 			if (req.method !== "POST" || path !== "/v1/messages") return new Response("not found", { status: 404 });
 			const { model, system, messages } = (await req.json()) as { model: string; system?: unknown; messages?: { role: string; content?: unknown }[] };
-			fake.messages.push({ ...from, model });
+			const texts = (messages ?? []).map(({ content }) => textOf(content));
+			const summary = textOf(system).includes("You are a context summarization assistant");
+			const measured = summary ? undefined : [...texts.join("\n").matchAll(/\bmeasured:(\d+)/g)].pop()?.[1];
+			fake.messages.push({ ...from, model, summary, meter: texts.join("\n").match(/\[dev3 meter\][^\n]*/g)?.pop() ?? null });
 			fake.system.push([textOf(system), ...(messages ?? []).filter(({ role }) => role === "system").map(({ content }) => textOf(content))].filter(Boolean));
 			const own = fake.answers[from.credential];
 			if (own?.status) return Response.json({ type: "error", error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit." } }, { status: own.status, headers: own.headers });
 			const status = fake.denied[model];
 			if (status) return Response.json({ type: "error", error: { type: status === 404 ? "not_found_error" : "permission_error", message: `model: ${model}` } }, { status });
 			const reply = await fake.script?.((messages ?? []).map(({ role, content }) => ({ role, text: textOf(content) })));
-			return new Response(SSE(model, reply), { headers: { ...own?.headers, "content-type": "text/event-stream" } });
+			return new Response(SSE(model, reply, measured ? Number(measured) - 2 : undefined), { headers: { ...own?.headers, "content-type": "text/event-stream" } });
 		},
 	});
 	return Object.assign(fake, { baseUrl: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) });

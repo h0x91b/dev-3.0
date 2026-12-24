@@ -6,13 +6,15 @@ vi.mock("../tmux", () => ({ PEEK_PANE_FORMAT: "activity", PANE_SPLIT_LAYOUT_FORM
 vi.mock("../native-task-panes", () => ({ nativeTaskPanesState: vi.fn() }));
 vi.mock("../instance-broadcast", () => ({ discoverPeerSockets: vi.fn(() => []) }));
 vi.mock("../rpc-handlers/tmux-pty/dev-servers", () => ({ readLiveDevServerNames: vi.fn(async () => []) }));
+vi.mock("../scheduled-message-author", () => ({ liveAgentPaneIds: vi.fn() }));
 
-import { readAutoHibernateOutputAt } from "../auto-hibernate-activity";
+import { hasSoleLiveAgent, readAutoHibernateOutputAt } from "../auto-hibernate-activity";
 import { getNativeTaskOutputTime } from "../pty-server";
 import { tmux, PEEK_PANE_FORMAT, PANE_SPLIT_LAYOUT_FORMAT } from "../tmux";
 import { nativeTaskPanesState } from "../native-task-panes";
 import { discoverPeerSockets } from "../instance-broadcast";
 import { readLiveDevServerNames } from "../rpc-handlers/tmux-pty/dev-servers";
+import { liveAgentPaneIds } from "../scheduled-message-author";
 
 const task = { id: "task", projectId: "project", terminalBackend: "tmux", tmuxSocket: "task-socket" } as Task;
 const pane = { paneId: "%1", windowActivity: 20, agentTag: "1", dead: false };
@@ -100,5 +102,23 @@ describe("real automatic hibernation eligibility probe", () => {
 		await expect(readAutoHibernateOutputAt(task)).rejects.toThrow("unreadable server");
 		vi.mocked(tmux.listPanes).mockRejectedValueOnce(new Error("unreadable terminal"));
 		await expect(readAutoHibernateOutputAt(task)).rejects.toThrow("unreadable terminal");
+	});
+});
+
+describe("live agent check", () => {
+	it("accepts exactly one pane running an agent", async () => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(["%1"]);
+		expect(await hasSoleLiveAgent(task)).toBe(true);
+		expect(liveAgentPaneIds).toHaveBeenCalledWith(task);
+	});
+
+	it.each([[[]], [["%1", "%2"]], [null]])("rejects %j live agent panes", async panes => {
+		vi.mocked(liveAgentPaneIds).mockResolvedValue(panes);
+		expect(await hasSoleLiveAgent(task)).toBe(false);
+	});
+
+	it("treats a failed process probe as no live agent", async () => {
+		vi.mocked(liveAgentPaneIds).mockRejectedValue(new Error("ps failed"));
+		expect(await hasSoleLiveAgent(task)).toBe(false);
 	});
 });

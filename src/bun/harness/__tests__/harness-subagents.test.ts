@@ -51,6 +51,7 @@ const PARENT: HarnessTurnRequest = {
 	taskWatch: { digest: true },
 	messageOffers: true,
 	subscriptionOnly: true,
+	imageGen: true,
 };
 
 describe("subagentRequest", () => {
@@ -94,6 +95,7 @@ describe("subagentRequest", () => {
 		summarizeHandoff: "excluded",
 		// The child's own route says who pays, whatever its parent runs on (`routedRequest`).
 		subscriptionOnly: "excluded",
+		keepSubscription: "excluded",
 		// The host's switch for one run: its worker makes the child's own.
 		ended: "excluded",
 		retries: "excluded",
@@ -149,6 +151,7 @@ describe("subagentRequest", () => {
 		// Watching delegated tasks is the coordinator's own job: a child gets neither the tool nor the digest.
 		taskWatch: "excluded",
 		messageOffers: "excluded",
+		imageGen: "own",
 		subagent: "own",
 	};
 
@@ -157,6 +160,12 @@ describe("subagentRequest", () => {
 		if (kind === "copied") expect(request[key]).toEqual(PARENT[key]);
 		else if (kind === "excluded") expect(request[key]).toBeUndefined();
 		else expect(request[key]).not.toEqual(PARENT[key]);
+	});
+
+	it("lets a worker draw and never a scout", () => {
+		const drawing = (role: "worker" | "scout") => subagentRequest(PARENT, "1", { task: "t", role }, undefined).imageGen;
+		expect([drawing("worker"), drawing("scout")]).toEqual([true, undefined]);
+		expect(subagentRequest({ ...PARENT, imageGen: undefined }, "1", { task: "t", role: "worker" }, undefined)).not.toHaveProperty("imageGen");
 	});
 
 	it("hides from a child only the skills the user took off the parent's list", () => {

@@ -35,6 +35,7 @@ import type {
 	WorkerToHost,
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
@@ -71,6 +72,8 @@ export const DEFAULT_WORKER_POLICY: HarnessWorkerPolicy = {
 
 /** A thread stuck in native code ignores its end until that code returns: the host then goes on without it. */
 const TERMINATE_GRACE_MS = 2_000;
+/** A turn that has not started this long after its worker was picked, or never will, stops counting as one of its turns. */
+const HOLD_MS = 60_000;
 /** A synchronous command's share of the silence its worker is allowed. */
 const SYNC_COMMAND_SHARE = 5 / 6;
 
@@ -129,6 +132,8 @@ export interface HarnessAccountWorkerOptions {
 	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
 	onCatalogError?: (reason: string) => void;
 	onHealth?: (note: HarnessWorkerNote) => void;
+	/** Asked when it falls idle: `surplus` ends it at once, `keep` lets it outlive its idle time. */
+	pool?: { surplus: () => boolean; keep: () => boolean };
 }
 
 /** The bundled pi's version, from the package.json the chunk build writes beside it; empty when unreadable. */
@@ -194,6 +199,9 @@ interface LiveTurn {
 	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
 	onSubagent?: HarnessSubagentHost;
+	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
+	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
+	imageGen: Map<string, AbortController>;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -252,6 +260,10 @@ export class HarnessAccountWorker {
 	private tainted = false;
 	/** Set by `retire()`: finish the live turns, then stop. */
 	private retireReason: string | null = null;
+	private takesHeld = false;
+	/** By chat, the turns given to this worker that have not started. */
+	private readonly holds = new Map<string, ReturnType<typeof setTimeout>[]>();
+	private readonly pool: HarnessAccountWorkerOptions["pool"];
 	private beatsSinceCheck = 0;
 	private silentChecks = 0;
 	private lastMessageAt = performance.now();
@@ -261,6 +273,8 @@ export class HarnessAccountWorker {
 	private graceTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly gone = Promise.withResolvers<void>();
 	private codeLoads = 0;
+	/** Set while the pi chunk of a `warmUp` loads. */
+	private onWarm: (() => void) | null = null;
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private statsWaiters: ((stats: HarnessWorkerStats) => void)[] = [];
@@ -275,6 +289,7 @@ export class HarnessAccountWorker {
 		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
 		this.onHealth = options.onHealth;
+		this.pool = options.pool;
 		const workerData: HarnessWorkerData = {
 			chunkPath: options.chunkPath,
 			agentDir: options.agentDir,
@@ -308,6 +323,8 @@ export class HarnessAccountWorker {
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "ask-user") this.answerAskUser(message.runId, message.callId, message.call);
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen") this.answerImageGen(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
@@ -315,8 +332,11 @@ export class HarnessAccountWorker {
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
-			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "loading-code") {
+				this.codeLoads = message.depth;
+				if (message.depth === 0) this.warmed();
+			}
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe" || message.type === "renew-sign-in") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -332,6 +352,76 @@ export class HarnessAccountWorker {
 
 	get liveTurnCount(): number {
 		return this.live.size;
+	}
+
+	/** Its turns, those given to it and not started yet included. */
+	get load(): number {
+		let held = 0;
+		for (const each of this.holds.values()) held += each.length;
+		return this.live.size + held;
+	}
+
+	/** The chats behind `load`: one with its subagents counts once, since they cannot be split over workers. */
+	get chatCount(): number {
+		return new Set([...this.holds.keys(), ...[...this.live.values()].map(({ taskId }) => taskId)]).size;
+	}
+
+	/** Nothing waits for it, not even a model list. */
+	get idle(): boolean {
+		return this.unused && this.modelWaiters.size === 0 && this.requestWaiters.size === 0;
+	}
+
+	private get unused(): boolean {
+		return this.live.size === 0 && this.signIns.size === 0 && this.holds.size === 0;
+	}
+
+	/** Whether a turn of `chat`, or one of its subagents, runs here or is about to. */
+	serves(chat: string): boolean {
+		if (this.holds.has(chat)) return true;
+		for (const turn of this.live.values()) if (turn.taskId === chat) return true;
+		return false;
+	}
+
+	/** Counts a turn of `chat` from the moment its worker is picked: its model is still to be settled before it starts. */
+	hold(chat: string): void {
+		this.clearIdleTimer();
+		const timer = setTimeout(() => {
+			this.dropHold(chat, timer);
+			if (this.unused && !this.exited && !this.stopping) this.onIdle();
+		}, HOLD_MS);
+		this.holds.set(chat, [...(this.holds.get(chat) ?? []), timer]);
+	}
+
+	private clearHolds(): void {
+		for (const timers of this.holds.values()) for (const timer of timers) clearTimeout(timer);
+		this.holds.clear();
+	}
+
+	/** Whether `chat` had one. */
+	private dropHold(chat: string, timer = this.holds.get(chat)?.[0]): boolean {
+		if (!timer) return false;
+		clearTimeout(timer);
+		const rest = (this.holds.get(chat) ?? []).filter((each) => each !== timer);
+		if (rest.length) this.holds.set(chat, rest);
+		else this.holds.delete(chat);
+		return true;
+	}
+
+	/** Loads pi before a turn asks for it; `done` is not called when the worker ends first. */
+	warmUp(done: () => void): void {
+		this.onWarm = done;
+		this.send({ op: "load" });
+	}
+
+	/** Still loading pi after `warmUp`. */
+	get starting(): boolean {
+		return this.onWarm !== null && this.isAlive;
+	}
+
+	private warmed(): void {
+		const done = this.onWarm;
+		this.onWarm = null;
+		if (this.isAlive) done?.();
 	}
 
 	/** Its thread has said nothing for `notRespondingMs`: a new turn is better off in another worker. */
@@ -360,12 +450,14 @@ export class HarnessAccountWorker {
 		onOffer?: LiveTurn["onOffer"],
 		onDiscussion?: LiveTurn["onDiscussion"],
 		onSubagent?: LiveTurn["onSubagent"],
+		onImageGen?: LiveTurn["onImageGen"],
 	): Promise<HarnessTurnResult> {
+		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
 			return Promise.resolve({ ...interruptedResult(request.runId, this.exitReason, this.exitCause), promptSent: false });
 		}
-		if (this.retireReason) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
+		if (this.retireReason && !(held && this.takesHeld)) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
 		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		this.clearIdleTimer();
 		this.turnsStarted += 1;
@@ -373,7 +465,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -410,6 +502,21 @@ export class HarnessAccountWorker {
 			: Promise.resolve<HarnessOfferReply>({ ok: false, error: "not available in this conversation" });
 		void reply.then((answer) => {
 			if (!this.exited) this.send({ op: "message-offer-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's `image_gen` call; a turn without a handler is refused, never hung. */
+	private answerImageGen(runId: string, callId: string, call: HarnessImageGenCall): void {
+		const turn = this.live.get(runId);
+		const controller = new AbortController();
+		turn?.imageGen.set(callId, controller);
+		const failed = (text: string, sent: boolean): HarnessImageGenReply => ({ result: { state: "failed", reason: sent ? "unknown" : "off", sent }, text: `No image: ${text}` });
+		const reply = turn?.onImageGen
+			? turn.onImageGen(call, controller.signal).catch((error: unknown) => failed(`dev3 failed (${String((error as Error)?.message ?? error).slice(0, 200)}). Do not repeat the call: tell the user.`, true))
+			: Promise.resolve(failed("not available in this conversation", false));
+		void reply.then((answer) => {
+			turn?.imageGen.delete(callId);
+			if (!this.exited) this.send({ op: "image-gen-reply", callId, reply: answer });
 		});
 	}
 
@@ -538,6 +645,12 @@ export class HarnessAccountWorker {
 		if (reply.type === "sign-out" && reply.error) throw new Error(reply.error);
 	}
 
+	/** Whether the provider's stored sign-in is good to send with, renewed under pi's own lock when it was about to run out. */
+	async renewSignIn(providerId: string): Promise<boolean> {
+		const reply = await this.request((requestId) => ({ op: "renew-sign-in", requestId, providerId }));
+		return reply.type === "renew-sign-in" && reply.ready;
+	}
+
 	/** Runs one sign-in; resolves when it ends. A live sign-in keeps the worker from its idle stop. */
 	signIn(
 		loginId: string,
@@ -588,7 +701,7 @@ export class HarnessAccountWorker {
 		if (!entry) return;
 		this.signIns.delete(loginId);
 		entry.resolve(result);
-		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
+		if (this.unused && !this.exited) this.onIdle();
 	}
 
 	/** The worker's JS heap after a full GC, and the turns it has finished. */
@@ -600,10 +713,16 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** Stops the worker once its live turns finish (at once if it has none); it takes no new turn meanwhile. */
-	retire(reason: string): void {
+	/**
+	 * Stops the worker once its live turns finish (at once if it has none); it takes no new turn meanwhile, except one
+	 * it was picked for already when `takesHeld`.
+	 */
+	retire(reason: string, takesHeld = false): void {
 		this.retireReason = reason;
-		if (this.live.size === 0 && this.signIns.size === 0) void this.terminate(reason);
+		this.takesHeld = takesHeld;
+		if (!takesHeld) this.clearHolds();
+		if (takesHeld ? this.idle : this.live.size === 0 && this.signIns.size === 0) void this.terminate(reason);
+		else if (this.unused) this.armIdleTimer();
 	}
 
 	/** Ends the worker: every live turn resolves `interrupted` with `reason`. */
@@ -755,10 +874,11 @@ export class HarnessAccountWorker {
 		const turn = this.live.get(runId);
 		if (!turn) return;
 		this.live.delete(runId);
+		for (const request of turn.imageGen.values()) request.abort();
 		turn.clearDeadlines();
 		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
-		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
+		if (this.unused && !this.exited) this.onIdle();
 	}
 
 	private onIdle(): void {
@@ -768,6 +888,8 @@ export class HarnessAccountWorker {
 			void this.terminate("recycled after a turn whose abort hung");
 		} else if (this.turnsStarted >= this.policy.maxTurns) {
 			void this.terminate(`recycled after ${this.turnsStarted} turns`);
+		} else if (this.pool?.surplus() && this.idle) {
+			void this.terminate("the pool is over its maximum");
 		} else {
 			this.armIdleTimer();
 		}
@@ -776,7 +898,9 @@ export class HarnessAccountWorker {
 	private armIdleTimer(): void {
 		this.clearIdleTimer();
 		this.idleTimer = setTimeout(() => {
-			if (this.live.size === 0 && this.signIns.size === 0) void this.terminate("stopped after its idle timeout");
+			if (!this.unused) return;
+			if (this.pool?.keep() && !this.retireReason) this.armIdleTimer();
+			else void this.terminate("stopped after its idle timeout");
 		}, this.policy.idleTimeoutMs);
 	}
 
@@ -787,6 +911,7 @@ export class HarnessAccountWorker {
 
 	private stopTimers(): void {
 		this.clearIdleTimer();
+		this.clearHolds();
 		if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 		this.heartbeatTimer = null;
 	}

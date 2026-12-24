@@ -31,6 +31,7 @@ import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
 import { markAgentPane } from "../../agent-prompt";
 import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
+import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
 import { clearSetupExitCode, clearSetupHandoff, dev3TaskTempPath, setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "../../temp-paths";
 import { beginForeignSetup, isSetupPending, stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
 import { cancelSetupRestore } from "./setup-restore-gate";
@@ -178,16 +179,6 @@ async function persistInitialAgentPaneId(
 
 	log.warn("Could not capture initial agent pane ID", { taskId: task.id.slice(0, 8) });
 	return null;
-}
-
-/** The script a setup-wrapped launch runs in the agent's own pane; only that pane's start command names it. */
-export function setupAgentScriptPath(taskId: string): string {
-	return `${dev3TaskTempPath(taskId)}-cmd${launchDialect().scriptExtension}`;
-}
-
-/** The script the session's first pane runs; with a setup script that pane is the setup wrapper. */
-export function launchRunScriptPath(taskId: string): string {
-	return dev3TaskTempPath(taskId, `run${launchDialect().scriptExtension}`);
 }
 
 const STALE_ACCOUNT_NOTICE_WINDOW_MS = 60_000;
@@ -955,7 +946,7 @@ async function launchTaskPtyOnce(
 
 			log.warn("Agent binary not found, creating retry wrapper", { binaryName, installCmd });
 
-			const originalCmdPath = dev3TaskTempPath(task.id, `original-cmd${dialect.scriptExtension}`);
+			const originalCmdPath = retryAgentScriptPath(task.id);
 			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: !nativeBackend }) });
 			if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, originalCmdPath, originalCmd);
 			else await writeLaunchScript(originalCmdPath, originalCmd, { private: true });

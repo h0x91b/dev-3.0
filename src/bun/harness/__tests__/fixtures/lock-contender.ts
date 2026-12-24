@@ -5,6 +5,7 @@
  * then it "crashes" while holding: it stops touching the lock and abandons it, sometimes torn.
  * A hold is 2 ms against a 500 ms stale window, so only an abandoned lock may be taken over.
  */
+import "./exit-with-parent";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acquireRunLock, LOCK_FILE, markDev3HostThread } from "../../lock";

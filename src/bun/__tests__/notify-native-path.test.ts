@@ -94,6 +94,18 @@ describe("native notification channel routing", () => {
 		expect(push.mock.calls.map(([name]) => name)).toEqual(["webNotification"]);
 	});
 
+	it("writes a quoted reference as its chip reads: nothing in a notification is a link", () => {
+		vi.mocked(postNativeTaskNotification).mockReturnValue(true);
+		const push = vi.fn();
+		setPushMessage(push);
+
+		notifyFromCliDesktop({ task: makeTask(), body: "The agent asks: merge <pr:7> of <seq:3>?", projectName: "MyProject" });
+
+		const body = "The agent asks: merge pr:7 of seq:3?";
+		expect(postNativeTaskNotification).toHaveBeenCalledWith(expect.objectContaining({ body }));
+		expect(push).toHaveBeenCalledWith("webNotification", expect.objectContaining({ body }));
+	});
+
 	it("still mirrors a web notification to remote clients when the shim posts", () => {
 		vi.mocked(postNativeTaskNotification).mockReturnValue(true);
 		const push = vi.fn();

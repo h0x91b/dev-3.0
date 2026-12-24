@@ -36,6 +36,7 @@ import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } fro
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
 import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
@@ -49,6 +50,14 @@ const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
 const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
+/** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
+const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
+	"image",
+	(message) => post({ type: "image-gen", ...message }),
+	(error) => ({ result: { state: "failed", reason: "unknown", sent: true }, text: `No image: ${error}. Do not call image_gen again for it: it may already have counted against the user's limit.` }),
+	undefined,
+	(message) => post({ type: "image-gen-cancel", ...message }),
+);
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
 /** One live confirm open at a time across a conversation's runs here: its turn's and its subagents'. */
@@ -336,6 +345,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		offerCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "image-gen-reply") {
+		imageGenCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "discussion-reply") {
 		discussionCalls.reply(request.callId, request.reply);
 		return;
@@ -346,6 +359,11 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
+		return;
+	}
+	if (request.op === "load") {
+		// The turn that needs it tries again and reports why it failed.
+		await whileLoadingCode(loadPi).catch(() => (piModule = null));
 		return;
 	}
 	if (request.op === "models") {
@@ -361,6 +379,18 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			result = { ok: false, error: `pi did not load: ${String((error as Error)?.message ?? error)}`, durationMs: 0 };
 		}
 		post({ type: "mcp-probe", requestId: request.requestId, result });
+		return;
+	}
+	if (request.op === "renew-sign-in") {
+		let ready = false;
+		try {
+			const pi = await whileLoadingCode(loadPi);
+			const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false });
+			ready = await catalogAuth(pi, runtime, authState).ready(request.providerId);
+		} catch (error) {
+			if (!(error instanceof AccountFilesRefused)) piModule = null;
+		}
+		post({ type: "renew-sign-in", requestId: request.requestId, ready });
 		return;
 	}
 	if (request.op !== "turn") {
@@ -420,6 +450,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
+			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError, auth: catalogAuth(pi, runtime, authState) });
 				applyAnthropicFloor(runtime);
@@ -434,6 +465,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	taskWatchCalls.endRun(runId);
 	askCalls.endRun(runId);
 	offerCalls.endRun(runId);
+	imageGenCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
 	shared.runs -= 1;

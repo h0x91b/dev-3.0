@@ -24,6 +24,8 @@ export type HarnessTurnChange =
 	| { kind: "started"; open?: string[]; waits?: true }
 	/** Subagents wait until the user says who does `roles`. */
 	| { kind: "setup"; roles: string[] }
+	/** Nothing was sent: an API key would pay for a chat the user gave to a subscription. */
+	| { kind: "payment" }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
@@ -102,6 +104,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
 	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who does the ${change.roles.join(" and ")} subagents` };
+	if (change.kind === "payment") return { status: "user-questions", attention: "Nothing was sent: an API key would now pay for this chat. Choose whether to use it" };
 	if (change.kind === "started") {
 		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);

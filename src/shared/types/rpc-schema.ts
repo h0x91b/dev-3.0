@@ -1,3 +1,4 @@
+import type { HarnessImageGenView } from "../image-gen";
 import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
@@ -124,6 +125,10 @@ export interface CliRequest {
 
 /** A teardown that left the task folder behind after git dropped its link. */
 export const CLI_FAILURE_WORKTREE_HALF_REMOVED = "worktree-half-removed";
+/** The agent asked to complete work the user has not reacted to yet. */
+export const CLI_FAILURE_COMPLETION_TOO_EARLY = "completion-too-early";
+
+export type CliFailureReason = typeof CLI_FAILURE_WORKTREE_HALF_REMOVED | typeof CLI_FAILURE_COMPLETION_TOO_EARLY;
 
 export interface CliResponse {
 	id: string;
@@ -131,7 +136,7 @@ export interface CliResponse {
 	data?: unknown;
 	error?: string;
 	/** Machine-readable cause of a failure, for the few the CLI gives their own exit code. */
-	reason?: typeof CLI_FAILURE_WORKTREE_HALF_REMOVED;
+	reason?: CliFailureReason;
 }
 
 // ---- RPC schema ----
@@ -1055,6 +1060,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** Why a coordinator could not start on dev3 Agent with this mode and model now; null when it can, or while that is not known. */
+			getCoordinatorDev3Block: {
+				params: { configId: string };
+				response: import("../coordinator-launch").CoordinatorDev3Block | null;
+			};
 			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
 			previewHarnessAutoAccount: {
 				params: import("../harness-usage").HarnessAutoRequest;
@@ -1081,6 +1091,11 @@ export type AppRPCSchema = {
 			setHarnessContextBudget: {
 				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
 				response: HarnessContextBudgetSaved;
+			};
+			/** The user's answer to `HarnessComposerState.payment`: yes stores that a key may pay for this chat and sends what waits. */
+			answerHarnessPayment: {
+				params: { projectId: string; taskId: string; accountId: string; provider: string | null; useKey: boolean };
+				response: HarnessComposerState;
 			};
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {
@@ -1239,6 +1254,12 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** Image generation as Settings shows it; null while dev3 Agent is off. */
+			getHarnessImageGen: { params: Record<string, never>; response: HarnessImageGenView | null };
+			/** The user's own change; the host refuses an account that cannot generate. */
+			setHarnessImageGen: { params: { enabled: boolean; accountId: string | null }; response: HarnessImageGenView };
+			/** A generated original from dev3's media library, by id; null when gone. */
+			readHarnessGeneratedImage: { params: { imageId: string }; response: { dataUrl: string | null } };
 			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
 			getHarnessMediaUrl: {
 				params: { taskId: string; projectId: string; src: string };
@@ -1715,7 +1736,7 @@ export type AppRPCSchema = {
 			};
 			getAppVersion: {
 				params: void;
-				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean };
+				response: { version: string; channel: string; buildChannel: string };
 			};
 			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
 			getRuntimeVersions: {

@@ -1,4 +1,5 @@
 import { lastTurn } from "../extra-agent-exit-state";
+import { DEFAULT_AGENTS } from "../../shared/types";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
@@ -3612,6 +3613,21 @@ describe("handlers.moveTask", () => {
 		await expect(moveTaskIf(move, (fresh) => fresh.status !== "review-by-user")).resolves.toMatchObject({ status: "review-by-user" });
 		expect(data.updateTask).not.toHaveBeenCalled();
 		await expect(moveTaskIf(move, (fresh) => fresh.status === "review-by-user")).resolves.toMatchObject({ status: "user-questions" });
+	});
+
+	it("asks the guard again under the board's lock, and does nothing more for a move called off there", async () => {
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(task);
+		let wanted = true;
+		vi.mocked(data.updateTask).mockImplementationOnce(async (_project, _id, _updates, options) => {
+			wanted = false;
+			expect(options?.stillWanted?.(task)).toBe(false);
+			return { ...task };
+		});
+		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", ifStatus: "review-by-user" } as const;
+		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
+		expect(data.updateTask).toHaveBeenCalledTimes(1);
 	});
 
 	it("todo → in-progress: creates worktree + PTY", async () => {
@@ -9946,7 +9962,6 @@ describe("handlers.getAppVersion", () => {
 			version: "0.3.0",
 			channel: "beta",
 			buildChannel: "dev",
-			leanProtocolForcedByEnv: process.env.DEV3_LEAN_PROTOCOL === "1",
 		});
 	});
 });
@@ -19572,12 +19587,29 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.objectContaining({
 				taskDescription: expect.stringContaining("Review all changes on this branch"),
 			}),
 			expect.anything(),
 		);
+	});
+
+	it.each([
+		["EU, never configured", "eu", undefined, "claude-auto-opus5-xhigh"],
+		["Japan, never configured", "jp", undefined, "claude-auto-opus48-xhigh"],
+		["US, never configured", "us", undefined, "claude-auto-opus5-xhigh"],
+		["EU, Opus 5.6 picked by hand", "eu", "claude-auto-opus56-xhigh", "claude-auto-opus56-xhigh"],
+	] as const)("picks the AI Review preset for Bedrock: %s", async (_name, geo, configId, expected) => {
+		mockedGetAllAgents.mockReturnValue(DEFAULT_AGENTS.map((a) => (a.id === "builtin-claude" ? { ...a, llmProvider: "bedrock", providerConfig: { bedrock: { geo } } } : a)));
+		const project = makeProject(configId ? { builtinColumnAgents: { "review-by-ai": { agentId: "builtin-claude", configId, prompt: "" } } } : {});
+		vi.mocked(repoConfig.resolveProjectConfig).mockResolvedValue(project);
+		try {
+			await triggerColumnAgentIfNeeded("review-by-ai", project, makeTask({ status: "review-by-ai", worktreePath: "/tmp/wt" }));
+			expect(agents.resolveCommandForAgent).toHaveBeenCalledWith("builtin-claude", expected, expect.anything(), expect.anything());
+		} finally {
+			mockedGetAllAgents.mockReturnValue([]);
+		}
 	});
 
 	it("uses custom prompt when provided", async () => {
@@ -19647,7 +19679,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.anything(),
 			expect.anything(),
 		);
@@ -21089,9 +21121,9 @@ describe("handlers.tmuxWindowNavigate", () => {
 	const HOST = "mybox";
 
 	// One list-windows row: window_id, index, active, panes, activity, bell, host_short, window_name, @dev3_window_name, pane_title.
-	function row(id: string, active: string, name: string, title = HOST, extra: { panes?: number; activity?: number; bell?: string; customName?: string } = {}): string {
+	function row(id: string, active: string, name: string, title = HOST, extra: { panes?: number; activity?: number; bell?: string; customName?: string; layout?: string } = {}): string {
 		const index = id.slice(1);
-		return [id, index, active, String(extra.panes ?? 1), String(extra.activity ?? 100), extra.bell ?? "0", HOST, name, extra.customName ?? "", title].join(SEP);
+		return [id, index, active, String(extra.panes ?? 1), String(extra.activity ?? 100), extra.bell ?? "0", HOST, name, extra.customName ?? "", extra.layout ?? "0000,80x24,0,0,1", title].join(SEP);
 	}
 	const lay = (...rows: string[]) => rows.join("\n");
 
@@ -21151,6 +21183,21 @@ describe("handlers.tmuxWindowNavigate", () => {
 		mockLayouts([lay(row("@1", "1", "a"), row("@2", "0", "b", HOST, { panes: 3, activity: 555, bell: "1" }))]);
 		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });
 		expect(res.windows[1]).toMatchObject({ panes: 3, activity: 555, bell: true, index: 2 });
+	});
+
+	it.each([
+		["a single pane", "b25d,220x50,0,0,1", false],
+		["stacked panes", "0000,220x50,0,0[220x25,0,0,1,220x24,0,26,2]", false],
+		["panes side by side", "0000,220x50,0,0{132x50,0,0,1,87x50,133,0,2}", true],
+		["a side-by-side split nested in a stack", "0000,220x50,0,0[220x25,0,0,1,220x24,0,26{110x24,0,26,2,109x24,111,26,3}]", true],
+		["a single pane (tmux 3.8)", '{"V":2,"L":{"t":"p","w":200,"h":50,"x":0,"y":0,"a":true,"i":0,"I":"%0"}}', false],
+		["stacked panes (tmux 3.8)", '{"V":2,"L":{"t":"v","w":200,"h":50,"x":0,"y":0,"c":[{"t":"p","w":200,"h":25,"x":0,"y":0,"l":0,"i":0,"I":"%0"},{"t":"p","w":200,"h":24,"x":0,"y":26,"a":true,"i":1,"I":"%1"}]}}', false],
+		["a nested side-by-side split (tmux 3.8)", '{"V":2,"L":{"t":"v","w":200,"h":50,"x":0,"y":0,"c":[{"t":"p","w":200,"h":25,"x":0,"y":0,"l":1,"i":0,"I":"%0"},{"t":"h","w":200,"h":24,"x":0,"y":26,"c":[{"t":"p","w":100,"h":24,"x":0,"y":26,"l":0,"i":1,"I":"%1"},{"t":"p","w":99,"h":24,"x":101,"y":26,"a":true,"i":2,"I":"%2"}]}]}}', true],
+	])("reports whether %s sit left and right, from the zoom-independent layout", async (_name, layout, sideBySide) => {
+		mockLayouts([lay(row("@1", "1", "a", HOST, { layout }))]);
+		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });
+		expect(res.windows[0].sideBySide).toBe(sideBySide);
+		expect(calls().find((argv) => argv.includes("list-windows"))?.join(" ")).toContain("#{window_layout}");
 	});
 
 	it("step next: selects the next window then re-reads", async () => {

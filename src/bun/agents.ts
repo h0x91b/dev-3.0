@@ -8,6 +8,7 @@ import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
+import { isUneditedPreset } from "../shared/shipped-preset";
 import { DEV3_AGENT_ID, withDev3Agent } from "../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 export { skillInvocationPrefix } from "../shared/types";
@@ -41,7 +42,7 @@ import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile, profilePromptFileName } from "./agent-system-prompt-file";
 import { loadProfileSection } from "./user-profile-store";
 import { WINDOWS_COMMAND_LINE_LIMIT } from "../shared/agent-command-line-budget";
-import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
+import { skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
 import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
@@ -182,6 +183,13 @@ function retiredDefaultFor(agentId: string, configId: string): RetiredPresetDefa
 	return retiredByKey.get(`${agentId}::${configId}`);
 }
 
+/** What dev3 shipped on a preset before moving it to another model without a version bump, which would reset the
+ *  user's edits too. Only a stored row that still matches this in full follows the new default. */
+const RETIRED_SHIPPED_PRESETS: Record<string, Pick<AgentConfiguration, "model" | "groupLabel" | "name">> = {
+	"codex-plan": { model: "gpt-6-sol", groupLabel: "GPT-6 Sol", name: "GPT-6 Sol Plan [High]" },
+	"codex-plan-then-bypass": { model: "gpt-6-sol", groupLabel: "GPT-6 Sol", name: "GPT-6 Sol Plan → Bypass [High]" },
+};
+
 /** Merge stored agents with defaults. Missing defaults are added; stored versions win.
  *  Stored order is preserved (user can drag-reorder agents and configs).
  *  Newly added defaults (agents or configs) are appended at the end so they
@@ -227,6 +235,9 @@ function mergeAgentWithDefault(
 	function mergeConfig(storedCfg: AgentConfiguration): AgentConfiguration {
 		const defCfg = defConfigById.get(storedCfg.id);
 		if (!defCfg) return storedCfg; // user-created config, keep as-is
+
+		const retiredPreset = RETIRED_SHIPPED_PRESETS[storedCfg.id];
+		if (retiredPreset && isUneditedPreset(storedCfg, { ...defCfg, ...retiredPreset })) return defCfg;
 
 		const storedVersion = storedCfg.version ?? 0;
 		const defVersion = defCfg.version ?? 0;
@@ -652,8 +663,6 @@ export interface CommandOptions {
 	 *  --append-system-prompt; Codex: `-c developer_instructions=...`).
 	 *  Used for review agents that rely on hooks instead of system-prompt instructions. */
 	skipSystemPrompt?: boolean;
-	/** Global `leanAgentProtocol` setting, read by the async launch path. The env flag still applies on top. */
-	leanProtocol?: boolean;
 	/** The user profile block (`loadProfileSection`), "" when it is off. Set by the async launch path. */
 	userProfile?: string;
 	/** Global `agentRateLimitTracking` setting; agy's statusLine hook reads quota only while it is on. */
@@ -752,7 +761,7 @@ export async function resolveAgentCommandDetails(
 	const adapter = getAgentAdapter(baseCmd, agent.agentFamily);
 
 	const profile = options?.skipSystemPrompt ? "" : options?.userProfile ?? "";
-	const bareProtocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree", options?.leanProtocol);
+	const bareProtocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree");
 	const protocol = bareProtocol && profile
 		? { body: `${bareProtocol.body}\n\n${profile}`, fileName: profilePromptFileName(bareProtocol.fileName, options?.foreignCode === true) }
 		: bareProtocol;
@@ -853,20 +862,15 @@ const PROFILE_FROM_HOOK_COMMANDS = new Set(["agy", "copilot"]);
 /** Room left on a Windows line for what the wrapper adds, before the user profile is dropped. */
 const PROFILE_LINE_MARGIN = 500;
 
-/** The protocol this launch injects and its own file name (`claude`, `claude-shared-folder-lean`, …),
- *  or undefined for an adapter that injects none. Lean (the setting or `DEV3_LEAN_PROTOCOL=1`)
- *  names the full body of the same mode, written first. */
+/** The protocol this launch injects and its own file name (`claude`, `claude-shared-folder`, …),
+ *  or undefined for an adapter that injects none. */
 function launchProtocol(
 	adapter: { command: string; skillFamily?: SkillFamily },
 	mode: ProtocolMode,
-	leanBySetting?: boolean,
 ): { body: string; fileName: string } | undefined {
 	if (!adapter.skillFamily) return undefined;
-	const base = mode === "worktree" ? adapter.command : `${adapter.command}-${mode}`;
-	const full = skillBodyFor(adapter.skillFamily, mode);
-	if (leanBySetting !== true && process.env.DEV3_LEAN_PROTOCOL !== "1") return { body: full, fileName: base };
-	const fullProtocolPath = ensureAgentSystemPromptFile(base, full);
-	return { body: leanSkillBodyFor(adapter.skillFamily, mode) + leanProtocolReference(fullProtocolPath), fileName: `${base}-lean` };
+	const fileName = mode === "worktree" ? adapter.command : `${adapter.command}-${mode}`;
+	return { body: skillBodyFor(adapter.skillFamily, mode), fileName };
 }
 
 /** Every raw arg a launch adds beyond the preset's own: the selected backend's
@@ -1503,7 +1507,6 @@ export async function resolveCommandForAgent(
 	fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
 	const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
-		leanProtocol: settings.leanAgentProtocol === true,
 		userProfile: await loadProfileSection(options?.foreignCode === true),
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
 	});
@@ -1678,7 +1681,6 @@ export async function resolveCommandForProject(
 		fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
 		const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
-		leanProtocol: settings.leanAgentProtocol === true,
 		userProfile: await loadProfileSection(options?.foreignCode === true),
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
 	});

@@ -243,6 +243,21 @@ export function refUri(ref: TaskPrRef): string {
 }
 
 /**
+ * Text for a place that cannot hold a link (an accessible name, a tab, an OS notification):
+ * every reference reads as its chip does, `seq:115` rather than `<seq:115>`.
+ */
+export function plainRefs(text: string): string {
+	let out = "";
+	let cursor = 0;
+	for (const { ref, raw, start, end } of findRefsInText(text)) {
+		if (!raw.startsWith("<")) continue;
+		out += text.slice(cursor, start) + refUri(ref);
+		cursor = end;
+	}
+	return cursor === 0 ? text : out + text.slice(cursor);
+}
+
+/**
  * Does a project match a written qualifier? An id prefix (≥ 4 chars) or the
  * project's name, case-insensitively — the name is a lenient fallback for
  * hand-written references, never what dev3 emits.

@@ -20,7 +20,6 @@ import {
 	armedDraftFiresOn,
 	buildTaskDialogSubject,
 	DEFAULT_REVIEW_AGENT_ID,
-	DEFAULT_REVIEW_CONFIG_ID,
 	DEFAULT_REVIEW_PROMPT,
 	getPreparingStageProgress,
 	getTaskTitle,
@@ -32,6 +31,8 @@ import {
 } from "../../shared/types";
 import { completionAskAbsorbsMergeOffer, voidAgentRequestsForTask } from "../agent-requests";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { defaultReviewConfigId } from "../../shared/review-default";
+import { getAllAgents } from "../agents";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
 import { clonePaths } from "../cow-clone";
@@ -149,6 +150,8 @@ export interface LifecycleExecutionContext {
 	task: Task;
 	event: LifecycleEvent;
 	nextState: LifecycleState;
+	/** Asked again under the board's lock when the card's column is written: the wait for that lock can outlast the wish. */
+	stillWanted?: (task: Task) => boolean;
 	hooks: LifecycleExecutorHooks;
 	completedDiffStats?: CompletedDiffStats;
 	stateTask?: Task;
@@ -1086,7 +1089,7 @@ async function columnAgentConfig(
 		return {
 			config: {
 				agentId: configured?.agentId || DEFAULT_REVIEW_AGENT_ID,
-				configId: configured?.configId || DEFAULT_REVIEW_CONFIG_ID,
+				configId: configured?.configId || defaultReviewConfigId(await getAllAgents()),
 				prompt: configured?.prompt || DEFAULT_REVIEW_PROMPT,
 			},
 			paneTitle: "AI Review",
@@ -1753,11 +1756,14 @@ export async function executeLifecycleEffect(
 					...(effect.guards?.ifStatus ? { ifStatus: effect.guards.ifStatus } : {}),
 					...(effect.guards?.ifStatusNot ? { ifStatusNot: effect.guards.ifStatusNot } : {}),
 				};
+			const { stillWanted } = ctx;
+			let calledOff = false;
+			const options = { ...guards, ...(stillWanted ? { stillWanted: (current: Task) => !(calledOff = !stillWanted(current)) } : {}) };
 			const expectedRunId = effect.expectedRunId;
 			const write = (): Promise<Task | null> => expectedRunId
 				? writeIfRunCurrent(ctx.project, ctx.task.id, expectedRunId, updates)
-				: Object.keys(guards).length > 0
-					? data.updateTask(ctx.project, ctx.task.id, updates, guards)
+				: Object.keys(options).length > 0
+					? data.updateTask(ctx.project, ctx.task.id, updates, options)
 					: data.updateTask(ctx.project, ctx.task.id, updates);
 			const stuckTask = ctx.task;
 			const written = effect.retry
@@ -1769,7 +1775,7 @@ export async function executeLifecycleEffect(
 				return { stop: true };
 			}
 			const persisted = written;
-			const accepted = persisted.status === effect.column.status
+			const accepted = !calledOff && persisted.status === effect.column.status
 				&& (persisted.customColumnId ?? null) === effect.column.customColumnId;
 			if (!accepted) {
 				ctx.task = persisted;

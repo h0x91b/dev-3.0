@@ -1,4 +1,4 @@
-/** What the app log keeps of a silent, killed or crashed account worker: enough to explain it later, nothing private. */
+/** What the app log keeps of a started, silent, killed or crashed account worker: enough to explain it later, nothing private. */
 import { createHash } from "node:crypto";
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 import { createLogger } from "../logger";
@@ -40,6 +40,10 @@ const SAYS: Record<HarnessWorkerNote["kind"], string> = {
 	"chat-stopped": "Stopped a chat of a dev3 Agent worker that is not responding",
 	"commands-ended": "Ended the commands of stopped dev3 Agent chats",
 };
+
+/** `workers`: how many live now, this one included. More than one shows that chats run in a pool. */
+export const logWorkerStarted = (accountId: string, workers: number, maximum: number): void =>
+	log.info("Started a dev3 Agent worker", { account: anonymousAccount(accountId), workers, maximum });
 
 /** One worker's log; made with the worker, so each silence is measured from its own start. */
 export function workerHealthLog(): (note: HarnessWorkerNote) => void {

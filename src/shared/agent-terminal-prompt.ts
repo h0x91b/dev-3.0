@@ -58,6 +58,14 @@ export function isDev3EnvelopeText(text: string): boolean {
 	return DEV3_ENVELOPE_TAGS.some((tag) => firstLine.startsWith(tag));
 }
 
+/**
+ * True when any line opens a dev3 tag, or the one named. A harness may put its own line above what dev3 sent
+ * ("The dev3-inbox plugin sent a message:"), and the receipt for it can be spent or expired.
+ */
+export function carriesDev3Message(text: string, tag = "[a-z-]+"): boolean {
+	return new RegExp(`^[ \\t]*<dev3-${tag}>`, "mu").test(text);
+}
+
 /** A pseudo-XML tag opening the first line: `<task-notification>`, `<command-name>`, … */
 const MACHINE_TAG_RE = /^<[a-z][a-z0-9-]*>/u;
 

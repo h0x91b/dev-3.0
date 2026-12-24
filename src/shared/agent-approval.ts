@@ -45,6 +45,8 @@ export interface AgentApprovalStatus {
 	taskStatus: TaskStatus;
 	/** Present when `answered`: the request was voided because its run ended — nobody answered it. */
 	stale?: boolean;
+	/** Present with `stale` when new work for the task withdrew the request: the task itself goes on. */
+	newWork?: boolean;
 	/** `reset` only: whether the task still has a run to reset. */
 	resetNeeded?: boolean;
 }

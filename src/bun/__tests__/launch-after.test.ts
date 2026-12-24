@@ -490,6 +490,9 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		const pinned = task({ id: "a", agentId: "claude", configId: "opus", accountId: "b", accountPick: pick, sessionState: { panes: [{ accountId: "other" }] } as never });
 		expect(prerequisiteVariant(pinned)).toEqual({ agentId: "claude", configId: "opus", accountId: "b" });
 		expect(prerequisiteVariant(routed, false)).toEqual({ agentId: "claude", configId: "opus" });
+		// dev3's own agent takes over what paid too: a key that replaced the subscription since is asked about.
+		const paid = { accountId: "b", kind: "subscription" as const, at: "x" };
+		expect(prerequisiteVariant(task({ id: "a", agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "b", harnessPayment: paid }))).toMatchObject({ accountId: "b", harnessPayment: paid });
 		expect(prerequisiteVariant(task({ id: "a", agentId: "claude", configId: null, accountId: null }))).toEqual({ agentId: "claude", configId: null, accountId: null });
 		expect(prerequisiteVariant(task({ id: "a", agentId: "bedrock", configId: null, bedrockProfile: "prod" }))).toEqual({ agentId: "bedrock", configId: null, bedrockProfile: "prod" });
 	});

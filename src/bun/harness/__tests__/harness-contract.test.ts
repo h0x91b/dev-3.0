@@ -12,7 +12,6 @@ import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -25,6 +24,8 @@ import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, 
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import type { SubagentDetails } from "../subagents";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
+import { openLoopbackGate } from "./fixtures/loopback-gate";
+import { TestPrograms } from "./test-programs";
 import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -146,17 +147,9 @@ type Scenario = (typeof SCENARIOS)[number];
 let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
-
-function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ code: number | null; stderr: string }> {
-	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
-		let stderr = "";
-		child.stderr.on("data", (chunk) => {
-			stderr += String(chunk);
-		});
-		child.on("close", (code) => done({ code, stderr }));
-	});
-}
+const programs = new TestPrograms();
+/** The other machines each scenario asked for, and was refused. */
+const reachedOut: Partial<Record<Scenario, string[]>> = {};
 
 function output<T>(scenario: Scenario): T {
 	const value = results.get(scenario);
@@ -167,7 +160,7 @@ function output<T>(scenario: Scenario): T {
 beforeAll(async () => {
 	root = mkdtempSync(join(tmpdir(), "dev3-harness-contract-"));
 	chunkDir = join(root, "harness");
-	const build = await run("bun", ["scripts/build-harness-chunk.ts", chunkDir], REPO);
+	const build = await programs.run("bun", ["scripts/build-harness-chunk.ts", chunkDir], { cwd: REPO });
 	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
 	// Each is a bun process of about 500 MB with workers of its own: too many at once starve the machine until turns fail.
 	const waiting = [...SCENARIOS];
@@ -179,18 +172,32 @@ beforeAll(async () => {
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
 		// Bun caches a worker's transpiled code with `process.env.HOME` written into it, so a shared cache gives every
 		// scenario the first one's HOME.
-		const env = { ...process.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
-		const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
-		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
+		const gate = await openLoopbackGate();
+		const env = { ...process.env, ...gate.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
+		const outcome = await programs.run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], { cwd: REPO, env });
+		gate.close();
+		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
+		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}${gate.tried.size ? `, refused ${[...gate.tried].join(", ")}` : ""}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		return next();
 	};
-	await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+	try {
+		await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+	} catch (error) {
+		await programs.stop();
+		throw error;
+	}
 	// A capped run on a machine other agents load takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
 }, process.env.CI ? 300_000 : 1_800_000);
 
-afterAll(() => {
+afterAll(async () => {
+	// A beforeAll that ran out of time leaves its scenarios running.
+	await programs.stop();
 	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+it("reaches no other machine from any scenario", () => {
+	expect(reachedOut).toEqual({});
 });
 
 describe("permissions on someone else's code", () => {
@@ -282,6 +289,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			picked: ready("claude-fable-5-2"),
 			pickedOlder: ready("claude-opus-5-5"),
 			pickedOnly: ready("claude-fable-5-2"),
+			// Picked on a subscription, and only a key is left: the conversation never reaches it.
+			onKeyNow: { result: { state: "failed", error: "payment" }, sent: [] },
+			onItsKey: ready("claude-opus-5-6"),
 		});
 	});
 
@@ -2066,7 +2076,7 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 });
 
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
-	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[] };
+	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[]; beforeManifest: string[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
 		runningAsRoot: boolean;
 	};
@@ -2121,6 +2131,8 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("names what the turn loaded in one context list: dev3's parts, the global and project files, pi's remainder", () => {
 		const { fresh } = out();
 		expect(fresh.manifests).toHaveLength(1);
+		// Built at the run's start, it would come before the user's message is stored and sent, and hold it up.
+		expect(fresh.beforeManifest).toEqual(expect.arrayContaining(["agent_start", "message_end"]));
 		const items = fresh.manifests[0].items;
 		const system = items.filter((item) => item.section === "system");
 		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol"]));

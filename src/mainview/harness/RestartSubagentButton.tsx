@@ -1,4 +1,5 @@
 import { createContext, useContext, useRef, useState } from "react";
+import { plainRefs } from "../../shared/task-refs";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -33,7 +34,7 @@ export function RestartSubagentButton({ projectId, taskId, subagentId, label }: 
 			type="button"
 			className={SMALL_ACTION}
 			aria-disabled={busy || undefined}
-			aria-label={t(asked ? "subagentRoles.restartSentLabel" : "subagentRoles.restartLabel", { label })}
+			aria-label={t(asked ? "subagentRoles.restartSentLabel" : "subagentRoles.restartLabel", { label: plainRefs(label) })}
 			title={asked ? undefined : t("subagentRoles.restartHint")}
 			onMouseDown={(event) => event.preventDefault()}
 			onClick={() => void restart()}

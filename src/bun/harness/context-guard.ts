@@ -1,6 +1,6 @@
 /**
  * Checks a whole request, the history plus what was just added to it, before it leaves (GPT-6.3 Astra on a ChatGPT
- * sign-in, and any model under the user's own token limits). pi checks the history alone before a new message joins it, so the two together could pass every limit.
+ * sign-in, Claude on a 1M window, and any model under the user's own token limits). pi checks the history alone before a new message joins it, so the two together could pass every limit.
  */
 import { answerReserve } from "../../shared/harness-context-budget";
 import type { PiModule } from "./turn";
