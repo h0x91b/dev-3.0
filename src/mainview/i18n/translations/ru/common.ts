@@ -780,6 +780,19 @@ const common = {
 	"openIn.deepLinkCopied": "Скопировано!",
 
 	// GitHub CLI warning banner
+	"agentLoss.title_one": "Разом остановился {count} агент",
+	"agentLoss.title_few": "Разом остановились {count} агента",
+	"agentLoss.title_many": "Разом остановились {count} агентов",
+	"agentLoss.title_other": "Разом остановились {count} агента",
+	"agentLoss.causeSignal": "Вероятная причина: команда вроде pkill или killall, которая завершает программы по имени.",
+	"agentLoss.causeTerminals": "Вероятная причина: все их терминалы закрылись одновременно.",
+	"agentLoss.causeUnknown": "Причину dev3 определить не смог.",
+	"agentLoss.saved": "Их разговоры сохранены.",
+	"agentLoss.resume": "Возобновить всех",
+	"agentLoss.resuming": "Возобновляем…",
+	"agentLoss.dismiss": "Скрыть",
+	"agentLoss.failed": "Не удалось возобновить агентов: {error}",
+
 	"ghWarning.titleNotInstalled": "GitHub CLI (gh) не установлен",
 	"ghWarning.titleNotAuthenticated": "GitHub CLI (gh) не авторизован",
 	"ghWarning.messageNotInstalled": "Без него некоторые функции не будут работать: автоматическое обнаружение PR, перевод задачи в статус «Ревью PR» и определение слияния через GitHub. Установите gh и выполните `gh auth login`.",

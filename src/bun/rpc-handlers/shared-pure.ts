@@ -15,6 +15,7 @@ import {
 	launchDialect,
 	posixEscapeForDoubleQuotes,
 } from "../../shared/platform-launch";
+import { AGENT_BIN_DIR } from "../agent-kill-guard";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { hookCliFilePath } from "../hook-cli-capability";
@@ -594,7 +595,9 @@ export function buildAgentEnv(extraEnv: Record<string, string>, taskId: string):
 	// `delimiter`, not ":" — Windows separates PATH entries with ";", and one wrong
 	// separator makes the whole variable unparsable for the agent we just launched.
 	const pathWithDev3 = currentPath.includes(dev3Bin) ? currentPath : `${dev3Bin}${delimiter}${currentPath}`;
-	return { ...extraEnv, DEV3_TASK_ID: taskId, PATH: pathWithDev3 };
+	// The kill guard must come before the system pkill and killall; Windows has neither.
+	const path = process.platform === "win32" || pathWithDev3.startsWith(`${AGENT_BIN_DIR}${delimiter}`) ? pathWithDev3 : `${AGENT_BIN_DIR}${delimiter}${pathWithDev3}`;
+	return { ...extraEnv, DEV3_TASK_ID: taskId, PATH: path };
 }
 
 /**

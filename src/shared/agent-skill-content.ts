@@ -65,7 +65,12 @@ ${projectPrecedence("the shared-folder rules above")}
 `,
 };
 
-const skillHeader = (mode: ProtocolMode): string => SKILL_TITLE + SKILL_WORKSPACE[mode];
+// Every body carries it, lean and harness included. Why: decisions/2026/12/24/agent-kill-guard-and-mass-death-recovery.md.
+const SKILL_KILL_RULE = `
+**Stop only processes you started, by pid** (\`kill <pid>\`), never by name or pattern: no \`pkill\`, \`killall\`, \`taskkill /IM\` or \`ps | grep | kill\`. Other agents and dev3 run here too.
+`;
+
+const skillHeader = (mode: ProtocolMode): string => SKILL_TITLE + SKILL_WORKSPACE[mode] + SKILL_KILL_RULE;
 
 // Agents that inject no protocol at launch read only the installed SKILL.md, which is
 // the worktree text, so a shared-folder task's prompt carries the folder rules itself.
@@ -127,8 +132,6 @@ The title is auto-generated from the description's first 80 characters. If it en
 
 **Respect user-edited titles.** If \`dev3 current\` marks one \`(user-edited — do NOT rename)\`, skip the rename and never pass \`--force\`.
 
-\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
-
 Labels, same session-start pass: \`dev3 label list\` first and reuse existing ones, aiming for **1-2 meaningful labels**; no good fit → create **one short reusable label** (\`dev3 label create "name"\`) and attach it at once. \`dev3 label add <id> [<id>...]\` attaches them — creating without attaching does **not** complete this step. Keep existing labels: no near-duplicates or workflow-state labels (\`in-progress\`, \`review\`, \`blocked\`).
 
 ## Task priority
@@ -154,6 +157,8 @@ const SKILL_REVIEW_TASK_AND_DESCRIPTION = `
 ## Editing a description never reaches a running agent
 
 \`--type\` is the ONLY flag that tells a live agent anything. The description is the launch prompt and is never re-delivered, so \`dev3 task update --description\` on a running task changes the board only. Correcting a live brief takes both: the \`--description\` edit for the record, and \`dev3 message --task <id> --subject "brief updated"\`. Not yet started → the edit alone.
+
+\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
 `;
 
 const SKILL_CUSTOM_COLUMNS = `
@@ -345,7 +350,7 @@ For ANY question about project configuration — setup/dev/cleanup scripts, clon
 const SKILL_PANES = `
 ## Panes — for what the user wants to watch
 
-\`dev3 pane run\` puts one command in a pane beside yours, where the user sees it live. **Your own shell is the default.** Open a pane in two cases: the user asked to watch something run ("run the build on the right"), or the process must outlive your turn — a watcher or log tail. Everything else stays inline — builds, tests, checks — however long they take.
+\`dev3 pane run\` puts one command in a pane beside yours, where the user sees it live. **Your own shell is the default.** Open a pane in two cases: the user asked to watch something run, or the process must outlive your turn — a watcher or log tail. Everything else stays inline, however long it takes.
 
 \`\`\`bash
 dev3 pane list                                 # which backend you are on — never assume, tmux is absent on Windows
@@ -356,9 +361,9 @@ dev3 pane close <run-id>                       # close that pane (kills the comm
 
 The outcome line distinguishes **still running** from **finished, exit code N** — never read a quiet tail as finished. Runs are non-interactive: stdin is closed. The canonical dev server is \`dev3 dev-server start\`, not a pane run.
 
-**Closing panes is your job, not the user's.** \`dev3 pane close <run-id>\` the moment you have read what you came for — per run, and again before ending a turn. Auto-close (exit 0 after ${PANE_RUN_AUTO_CLOSE_SECONDS}s, a failure after ${Math.round(PANE_RUN_FAILED_AUTO_CLOSE_SECONDS / 60)} min) is only a backstop. Closing keeps the output in the run's log.
+**Closing panes is your job, not the user's.** \`dev3 pane close <run-id>\` the moment you have read what you came for — per run, and again before ending a turn. Auto-close (exit 0 after ${PANE_RUN_AUTO_CLOSE_SECONDS}s, a failure after ${Math.round(PANE_RUN_FAILED_AUTO_CLOSE_SECONDS / 60)} min) is only a backstop.
 
-Reading the SCREEN of a pane you did not start ("look at the error on the right") is **tmux-only today**: \`dev3 peek --pane <N>\` returns a tail on tmux, only the pane summary on native. On tmux you may also drive tmux directly for layout work the user asks for (rename / swap / move windows, resize) — load \`/dev3-tmux\`. On native those commands do not exist.
+Reading the SCREEN of a pane you did not start ("look at the error on the right") is **tmux-only today**: \`dev3 peek --pane <N>\` returns a tail on tmux, only the pane summary on native. On tmux only, layout work the user asks for (rename, swap, resize) goes through \`/dev3-tmux\`.
 `;
 
 const SKILL_SCRATCH_TASK = `

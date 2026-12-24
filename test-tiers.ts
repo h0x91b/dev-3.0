@@ -65,6 +65,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/mainview/utils/__tests__/imageDataUrlCache.test.tsx": { basis: "ci", why: "2.3 s, 11 tests at 205 ms (CI)" },
 	},
 	bun: {
+		"src/bun/__tests__/agent-kill-guard.test.ts": { basis: "macos-spawn", why: "27.8 s, 20 tests at 1.4 s (macOS under load)" },
 		"src/bun/__tests__/agent-message-log-watch.test.ts": { basis: "ci", why: "3.9 s, 5 tests at 770 ms (CI)" },
 		"src/bun/__tests__/agents-agent-dir-account-env.test.ts": { basis: "ci", why: "2.6 s, 9 tests at 284 ms (CI)" },
 		"src/bun/__tests__/agents-agy-account-env.test.ts": { basis: "ci", why: "2.9 s, 13 tests at 222 ms (CI)" },

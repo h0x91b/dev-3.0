@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENT_BIN_DIR, installAgentKillGuard } from "../agent-kill-guard";
 import { dev3ShellPromptEnv, PROMPT_FILE, SHELL_INIT_DIR, writeShellInit, ZSH_PROMPT_ENGINE } from "../shell-init";
 import { parsePreviewOutput, PREVIEW_RENDER_SCRIPT } from "../shell-prompt-preview";
 import { SHELL_PROMPT_STYLES } from "../../shared/shell-prompt-styles";
@@ -323,4 +324,19 @@ describe("dev3 zsh prompt and a slow git", () => {
 		expect(Number(enter)).toBeLessThan(1);
 		expect(counters).toBe("1");
 	}, 70_000);
+});
+
+describe("the kill guard in a login zsh", () => {
+	const zsh = spawnSync("zsh", ["-c", "true"]).status === 0;
+	const firstPkill = (env: Record<string, string>) => {
+		writeShellInit({});
+		const home = mkdtempSync(join(tmpdir(), "guard-login-"));
+		return spawnSync("zsh", ["-lc", "command -v pkill"], { encoding: "utf8", env: { HOME: home, ZDOTDIR: SHELL_INIT_DIR, PATH: `${AGENT_BIN_DIR}:/usr/bin:/bin`, ...env } }).stdout.trim();
+	};
+
+	// macOS path_helper moves /usr/bin ahead of everything inherited, and Codex runs its commands in a login shell.
+	it.skipIf(!zsh || process.platform === "win32")("stays ahead of the system pkill inside a task", () => {
+		installAgentKillGuard();
+		expect(firstPkill({ DEV3_TASK_ID: "t1" })).toBe(`${AGENT_BIN_DIR}/pkill`);
+	});
 });
