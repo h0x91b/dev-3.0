@@ -12,7 +12,7 @@ Two costs, both unrelated to the statusline work itself (~10 ms, ~37 MB):
 
 ## Decision
 
-- `src/cli/entry.ts` is the compiled entry. For exactly `statusline` / `statusline --account` (`statusline-argv.ts`, the two commands `rate-limit-monitor.ts` writes) it imports only the epipe guard and `commands/statusline.ts`; everything else does `await import("./main")`, which is unchanged and still the source entry for `bun src/cli/main.ts`.
+- `src/cli/entry.ts` is the compiled entry. For exactly `statusline`, `statusline --account` and `statusline --capture-only` (`statusline-argv.ts`, the three commands `rate-limit-monitor.ts` writes) it imports only the epipe guard and `commands/statusline.ts`; everything else does `await import("./main")`, which is unchanged and still the source entry for `bun src/cli/main.ts`.
 - `scripts/build-cli.ts` `cliCompileArgs()` compiles it with `--splitting`, so dynamically imported modules become chunks loaded on demand. The packaged e2e scripts use the same function.
 - `main.ts` dispatches `statusline` before context detection too, for the non-fast-path spellings.
 Result: 0.01 s / 38 MB for dev3's part; every other command 0.1 s / 87 MB → 0.06 s / 62 MB.

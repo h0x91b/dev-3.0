@@ -1034,7 +1034,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								<button
 									type="button"
 									onClick={() => { setOpsFolder(null); setOpsFolderConflict(false); setOpsRepo(null); opsInspectRef.current++; setOpsInspecting(false); }}
-									className="px-3 py-2 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active transition-colors flex-shrink-0"
+									className="secondary-lift px-3 py-2 border rounded-xl text-fg-2 text-sm transition-colors flex-shrink-0"
 								>
 									{t("ops.create.workDirReset")}
 								</button>
@@ -1042,7 +1042,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							<button
 								type="button"
 								onClick={handlePickOpsFolder}
-								className="px-3 py-2 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active transition-colors flex-shrink-0"
+								className="secondary-lift px-3 py-2 border rounded-xl text-fg-2 text-sm transition-colors flex-shrink-0"
 							>
 								{t("ops.create.workDirPick")}
 							</button>

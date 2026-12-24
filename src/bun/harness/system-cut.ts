@@ -13,6 +13,7 @@ import { holdsProfileRecords } from "../../shared/user-profile";
 /** dev3's own pi sections. */
 export const PROFILE_SECTION = "dev3_profile";
 export const NOTES_SECTION = "dev3_notes";
+export const PROGRESS_SECTION = "dev3_progress";
 
 /** Superseded text past this share of the window goes at once, at the cost of one full read of the conversation. */
 export const MAX_SUPERSEDED_SHARE = 0.1;

@@ -1,4 +1,4 @@
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, parseDev3ConfigId } from "./dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
 import type { CodingAgent, GlobalSettings, LaunchVariant, Task } from "./types";
 
 export const DEFAULT_COORDINATOR_AGENT_ID = "builtin-claude";
@@ -25,19 +25,20 @@ export function coordinatorLaunchDefault(
 type DialogSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "experimentalOwnHarness">;
 
 /** Resolve a new native coordinator's own choice, never a mode for an existing conversation. */
-export function coordinatorDev3Config(configId: string | null | undefined, foreignCode = false, defaultConfigId?: string): string {
+export function coordinatorDev3Config(configId: string | null | undefined, defaultConfigId?: string): string {
 	const picked = parseDev3ConfigId(configId);
 	if (configId != null && !picked) throw new Error("Select a dev3 mode.");
 	const model = (picked ?? parseDev3ConfigId(defaultConfigId))?.model ?? null;
-	return dev3ConfigId(foreignCode ? DEV3_MODE_ASK_CHANGES : picked?.mode ?? DEV3_MODE_NEVER_ASK, model);
+	return dev3ConfigId(picked?.mode ?? DEV3_MODE_NEVER_ASK, model);
 }
 
-/** Inherit the default model. Only an explicit pick on this launch overrides the coordinator mode. */
-export function migrationDev3Mode(settings: DialogSettings, coordinator: boolean, foreignCode = false): string {
+/** Inherit the default model. Only an explicit pick on this launch overrides the coordinator mode. A review starts on the Settings preset, else Bypass. */
+export function migrationDev3Mode(settings: DialogSettings, coordinator: boolean, review = false): string {
 	const own = launchDefault(settings, true);
 	const native = own.agentId === DEV3_AGENT_ID ? own.configId : undefined;
-	if (!coordinator && !foreignCode) return native ?? DEV3_MODE_ASK_CHANGES;
-	return coordinatorDev3Config(null, foreignCode, native);
+	if (review) return savedDev3Config(settings);
+	if (!coordinator) return native ?? DEV3_MODE_ASK_CHANGES;
+	return coordinatorDev3Config(null, native);
 }
 
 /**
@@ -49,11 +50,8 @@ export function coordinatorDialogDefault(
 	agents: readonly CodingAgent[],
 	settings: DialogSettings,
 	dev3Offered: boolean,
-	task: Partial<Pick<Task, "agentId" | "configId" | "foreignCode">> = {},
+	task: Partial<Pick<Task, "agentId" | "configId" | "status" | "foreignCode" | "foreignBypass">> = {},
 ): LaunchVariant | null {
 	if (!dev3Offered || (settings.experimentalOwnHarness !== true && !isDev3Variant(task))) return coordinatorLaunchDefault(agents, settings);
-	const configId = isDev3Variant(task) && parseDev3ConfigId(task.configId)
-		? coordinatorDev3Config(task.configId, task.foreignCode)
-		: migrationDev3Mode(settings, true, task.foreignCode);
-	return { agentId: DEV3_AGENT_ID, configId };
+	return { agentId: DEV3_AGENT_ID, configId: storedDev3Config(task) ?? migrationDev3Mode(settings, true, task.foreignCode) };
 }

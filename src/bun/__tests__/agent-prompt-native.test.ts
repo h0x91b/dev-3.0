@@ -275,6 +275,27 @@ describe("sendPromptToNativeAgentPane — another app process owns the lease", (
 	});
 });
 
+describe("sendPromptToNativePane — telling the caller that a held text landed", () => {
+	it("says so after the local Enter, and answers peer-process when another process holds the text", async () => {
+		const { terminal, writes } = fakeTerminal("writer");
+		vi.mocked(nativePaneTerminal).mockReturnValue(terminal);
+		const landed = vi.fn();
+		await sendPromptToNativePane(task(), NATIVE_FIRST_PANE_ID, "done", { hold: true, landed });
+		expect(landed).not.toHaveBeenCalled();
+		flushHeldAgentMessagesForTask(TASK_ID);
+		await vi.advanceTimersByTimeAsync(AGENT_PROMPT_ENTER_DELAY_MS);
+		expect(writes).toEqual(["done", "\r"]);
+		expect(landed).toHaveBeenCalledTimes(1);
+
+		vi.mocked(nativePaneTerminal).mockReturnValue(fakeTerminal("observer").terminal);
+		vi.mocked(resolvePaneOwner).mockResolvedValue({ kind: "peer", pid: 4242, endpoint: "/sock/4242.sock" });
+		await expect(sendPromptToNativePane(task(), NATIVE_FIRST_PANE_ID, "done", { hold: true, landed })).resolves.toMatchObject({ status: "held", reason: "peer-process" });
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS * 3);
+		expect(landed).toHaveBeenCalledTimes(1);
+		resetAgentMessageHolds();
+	});
+});
+
 describe("sendPromptToNativePane — a release check cannot cross to another process", () => {
 	it("refuses a peer-owned pane instead of forwarding, so the check is never skipped", async () => {
 		const { terminal, writes } = fakeTerminal("observer");

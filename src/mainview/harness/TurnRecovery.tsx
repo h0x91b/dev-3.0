@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { HarnessRecovery } from "../../shared/harness-conversation";
-import { useT } from "../i18n";
+import { providerFailureDetails } from "../../shared/harness-provider-failure";
+import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
+import { providerFailureHint, providerFailureTitle } from "./provider-failure";
 import { TOUCH_TARGET } from "./touch-target";
 
 const titles = {
@@ -24,10 +26,14 @@ interface Props {
 	signedIn: boolean;
 	refresh: () => Promise<void>;
 	focusComposer: () => void;
+	/** The account the failed run was sent on. */
+	account?: string | null;
+	openAccounts: () => void;
 }
 
-export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer }: Props) {
+export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts }: Props) {
 	const t = useT();
+	const [locale] = useLocale();
 	const sending = useRef(false);
 	const mounted = useRef(true);
 	useEffect(() => {
@@ -36,15 +42,26 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	}, []);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
-	const { reason, runId, action, retries } = recovery;
+	const { reason, runId, action, retries, failure: cause, nothingRan, kept } = recovery;
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), 1_500);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	const aboutAccount = cause && ["sign-in", "account-changed", "access"].includes(cause.kind);
 	const hint = () => {
 		if (failure) return failure;
-		if (action === "review") return t("harness.reviewBeforeRetry");
+		if (kept) return t("harness.messageKept");
+		if (action === "review") return nothingRan ? t("harness.nothingRan") : t("harness.reviewBeforeRetry");
+		if (cause) return "";
 		if (reason === "auth") return t("harness.retrySignIn");
 		if (reason === "rejected") return t("harness.checkRequest");
 		if (retries >= 3) return t("harness.retriesExhausted");
 		return t("harness.retryHint");
 	};
+	const next = hint();
+	const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailure(t("harness.copyFailed")));
 	const recover = async () => {
 		if (sending.current || blocked) return;
 		if (!signedIn) return setFailure(t("harness.retrySignIn"));
@@ -66,14 +83,18 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 			<div className="flex min-w-0 flex-[1_1_16rem] items-start gap-2">
 				<HarnessIcon name="triangle-alert" className="mt-0.5 size-4 shrink-0 text-danger-strong" />
 				<div className="space-y-0.5 text-pretty">
-					<h3 className="font-semibold">{t(titles[reason])}</h3>
-					<p>{hint()}</p>
+					<h3 className="font-semibold">{cause ? providerFailureTitle(t, cause) : t(titles[reason])}</h3>
+					{cause && <p>{providerFailureHint(t, locale, cause)}</p>}
+					{next && <p>{next}</p>}
+					{aboutAccount && account && <p className="text-fg-2">{t("harness.failureAccount")} <span className="streamer-private">{account}</span></p>}
 				</div>
 			</div>
-			<div className="dev3-ui">
+			<div className="dev3-ui flex flex-wrap items-center gap-2">
 				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={recover}>
 					{action === "review" ? t("harness.writeFollowUp") : t("harness.retryTurn")}
 				</button>
+				{aboutAccount && cause.kind !== "access" && <button type="button" className={TOUCH_TARGET} onClick={openAccounts}>{t("harness.openAccounts")}</button>}
+				{cause && <button type="button" className={`ghost ${TOUCH_TARGET}`} onClick={() => copy(providerFailureDetails(cause))}>{copied ? t("harness.copied") : t("harness.failureCopy")}</button>}
 			</div>
 		</div>
 	);

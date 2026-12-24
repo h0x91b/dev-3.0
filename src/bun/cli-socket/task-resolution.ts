@@ -434,7 +434,8 @@ export function messageVariantIndex(params: Record<string, unknown>): number | u
 /**
  * Turn the CLI's `sourceTaskId` (set when `dev3 message` ran inside a worktree)
  * into the envelope metadata. Returns null for human-sent messages, an unknown
- * sender or a self-reminder. A message to another agent of a mixed task still needs a reply address.
+ * sender or a self-reminder. A message to another agent of a mixed task still needs a reply address,
+ * and so does one that sets a reply reminder: its recipient has to learn how to resolve it.
  */
 export async function resolveAgentMessageSource(
 	params: Record<string, unknown>,
@@ -452,7 +453,8 @@ export async function resolveAgentMessageSource(
 	if (!found) return null;
 	const self = found.task.id === targetTaskId;
 	const mixed = (!!found.task.harnessChats?.length && isOwnHarnessEnabled()) || hasExternalAgents(found.task);
-	if (self && (!mixed || !message || (message === "scheduled" && params.agentHandle == null))) return null;
+	const awaitsResult = self && params.agentHandle != null && params.remindInMs !== undefined;
+	if (self && !awaitsResult && (!mixed || !message || (message === "scheduled" && params.agentHandle == null))) return null;
 	// A dev3 task speaks only with proof, so its sender is always checked.
 	const identity: Pick<AgentMessageSource, "agent" | "chatId" | "agentUnavailable" | "dev3Agent"> = mixed || isDev3Variant(found.task) ? await senderIdentity(found.task, params) : {};
 	const primary = speaksForTask(found.task, identity);
@@ -468,7 +470,7 @@ export async function resolveAgentMessageSource(
 		title: getTaskTitle(found.task),
 		projectId: found.task.projectId,
 		...identity,
-		...(isCoordinatorTask(found.task) && primary ? { role: "coordinator" as const } : {}),
+		...(isCoordinatorTask(found.task) && primary && !(self && !mixed) ? { role: "coordinator" as const } : {}),
 	};
 }
 

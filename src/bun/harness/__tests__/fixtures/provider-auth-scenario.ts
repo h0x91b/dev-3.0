@@ -1,0 +1,299 @@
+/** The `provider-auth` contract scenario: the real host and worker on a fake ChatGPT that checks every token. */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { chunkPiVersion, type HarnessAccountWorker } from "../../account-worker";
+import { HarnessConversations } from "../../conversation";
+import { readLedger } from "../../ledger";
+import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import { writePng } from "./png";
+import { chatgptToken, type FakeCodexAuth, startFakeCodexAuth } from "./fake-codex-auth";
+
+interface Env {
+	workDir: string;
+	worktree: string;
+	chunkPath: string;
+	spawnWorker(agentDir: string, env: Record<string, string>, workerPath: string): HarnessAccountWorker;
+}
+
+const MODEL = "gpt-6.2-sol";
+const DAY = 86_400_000;
+const STALE = chatgptToken("stale");
+const FRESH = chatgptToken("fresh");
+
+type Provider = "openai-codex" | "openai";
+
+export async function providerAuthScenario(env: Env): Promise<Record<string, unknown>> {
+	setOwnHarnessEnabled(true);
+	const out: Record<string, unknown> = {};
+	/** Everything the host pushed or stored, in every case, searched for anything a credential is made of. */
+	const leaks: string[] = [];
+	let scanned = 0;
+
+	/** One account on one fake, with as many host "windows" and workers as a case needs. */
+	const world = (name: string, provider: Provider = "openai-codex") => {
+		const fake = startFakeCodexAuth();
+		const dir = join(env.workDir, `auth-${name}`);
+		const agentDir = join(dir, "agent");
+		const cwd = join(dir, "worktree");
+		for (const path of [agentDir, cwd]) mkdirSync(path, { recursive: true });
+		const authFile = join(agentDir, "auth.json");
+		const store = (credential: unknown) => writeFileSync(authFile, JSON.stringify({ [provider]: credential }));
+		const oauth = (access: string, refresh: string, expires = Date.now() + 9 * DAY) => ({ type: "oauth", access, refresh, expires, clientId: "client-1" });
+		store(oauth(STALE, "refresh-1"));
+		fake.exchanges.set("refresh-1", { access: FRESH, refresh: "refresh-2" });
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl: provider === "openai" ? `${fake.origin}/v1` : `${fake.origin}/backend-api` } } }));
+		const workers: HarnessAccountWorker[] = [];
+		const spawn = () => {
+			const worker = env.spawnWorker(agentDir, { CONTRACT_AUTH_ORIGIN: fake.origin }, resolve(import.meta.dir, "auth-worker.ts"));
+			workers.push(worker);
+			return worker;
+		};
+		const project = { id: `p-${name}`, path: join(dir, "project") };
+		const attention: unknown[] = [];
+		const pushed: HarnessConversationEvent[][] = [];
+		const host = (worker = spawn()) => {
+			const pushes: HarnessConversationEvent[] = [];
+			pushed.push(pushes);
+			const conversations = new HarnessConversations({
+				saveAccount: async () => {},
+				dev3Home: join(dir, "home"),
+				harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Work ChatGPT", email: null, signedIn: true }], activeId: "contract" }),
+				defaultModel: () => ({ provider, id: MODEL }),
+				account: async (id) => ({ id, agentDir }),
+				worker: () => worker,
+				push: (event) => void pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(env.chunkPath),
+				turnStatus: async (_ids, change) => void attention.push(change),
+				reconcile: async () => {},
+				liveTask: async (ids) => task(ids.taskId),
+			});
+			const task = (id: string) => ({ id, worktreePath: cwd, accountId: "contract" });
+			const view = async (id: string) => {
+				const { recovery, messages } = await conversations.conversation(project, task(id));
+				const failed = messages.flatMap((message) => (message.role === "assistant" && message.error ? [{ failure: message.failure ?? null }] : []));
+				return { recovery: recovery ?? null, users: messages.filter((message) => message.role === "user").length, failed };
+			};
+			const ended = async (id: string, runId: string) => {
+				for (let i = 0; i < 3_000 && !pushes.some((push) => push.runId === runId && push.kind === "turn-ended"); i++) await Bun.sleep(20);
+				const end = pushes.find((push) => push.runId === runId && push.kind === "turn-ended") as { outcome: string; error?: string; failure?: unknown } | undefined;
+				const ledger = readLedger(harnessTaskDataDir(join(dir, "home"), project, id));
+				const record = ledger.find((entry) => entry.type === "run-end" && entry.runId === runId) as { failure?: unknown; error?: string } | undefined;
+				return { outcome: end?.outcome ?? "none", error: end?.error ?? null, failure: end?.failure ?? null, recorded: record?.failure ?? null };
+			};
+			return {
+				pushes,
+				view,
+				send: async (id: string, text: string, images: { data: string; mimeType: string }[] = []) => ended(id, (await conversations.send(project, task(id), text, { images })).runId),
+				/** The way a task's first message and another agent's arrive. */
+				deliver: async (id: string, text: string) => {
+					conversations.enqueue(project, task(id), text);
+					for (let i = 0; i < 3_000 && !pushes.some((push) => push.taskId === id && push.kind === "turn-ended"); i++) await Bun.sleep(20);
+					return ended(id, pushes.find((push) => push.taskId === id && push.kind === "turn-ended")?.runId ?? "");
+				},
+				retry: async (id: string) => {
+					const before = pushes.length;
+					const runId = (await conversations.conversation(project, task(id))).recovery?.runId ?? "";
+					if (!(await conversations.retry(project, task(id), runId))) return null;
+					for (let i = 0; i < 3_000 && !pushes.slice(before).some((push) => push.kind === "turn-ended"); i++) await Bun.sleep(20);
+					return pushes.slice(before).flatMap((push) => (push.kind === "turn-ended" ? [push.outcome] : []))[0] ?? "none";
+				},
+			};
+		};
+		/** The calls since the last look, as `kind status token`, model listings apart. */
+		const names = new Map([[STALE, "stale"], [FRESH, "fresh"]]);
+		const label = (token: string) => names.get(token) ?? token;
+		const calls = (kinds: (kind: string) => boolean = (kind) => kind !== "models") => fake.calls.splice(0).filter((call) => kinds(call.kind)).map((call) => `${call.kind} ${call.status} ${label(call.token)}`);
+		const scan = () => {
+			const home = join(dir, "home");
+			const files = existsSync(home) ? readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()) : [];
+			const texts = [["pushes", JSON.stringify(pushed)], ["attention", JSON.stringify(attention)], ...files.map((entry) => [entry.name, readFileSync(join(entry.parentPath, entry.name), "utf8")])];
+			for (const [where, text] of texts) {
+				scanned++;
+				for (const secret of [STALE, FRESH, "refresh-1", "refresh-2", "refresh-9", "refresh_token", "invalid_grant"]) if (text.includes(secret)) leaks.push(`${name}: ${where} holds ${secret.slice(0, 13)}`);
+			}
+		};
+		return { scan, fake, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
+	};
+	const scene = async (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => {
+		const w = world(name, provider);
+		try {
+			out[name] = await run(w);
+		} catch (error) {
+			out[name] = { threw: String((error as Error)?.stack ?? error) };
+		} finally {
+			await w.stop();
+			w.scan();
+		}
+	};
+	const refuseAlways = (fake: FakeCodexAuth) => fake.exchanges.clear();
+
+	await scene("early", async (w) => {
+		const host = w.host();
+		const first = await host.send("t", "hello");
+		const calls = w.calls();
+		const second = await host.send("t", "again");
+		return { first, calls, second, after: w.calls(), view: await host.view("t"), rotated: w.stored().refresh };
+	});
+	await scene("early-list", async (w) => {
+		w.fake.openLists = false;
+		const host = w.host();
+		return { first: await host.send("t", "hello"), calls: w.calls(() => true) };
+	});
+	await scene("early-openai", async (w) => {
+		const host = w.host();
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	}, "openai");
+	await scene("concurrent", async (w) => {
+		const [a, b] = [w.host(), w.host()];
+		const ends = await Promise.all([a.send("t1", "one"), a.send("t2", "two"), b.send("t3", "three"), b.send("t4", "tool")]);
+		const calls = w.calls((kind) => kind === "token");
+		return { outcomes: ends.map((end) => end.outcome), refreshes: calls, effects: w.effects(), rotated: w.stored().refresh };
+	});
+	await scene("rotated-elsewhere", async (w) => {
+		const host = w.host();
+		w.fake.beforeReject = () => {
+			w.fake.beforeReject = null;
+			w.fake.accepted.add(FRESH);
+			w.store(w.oauth(FRESH, "refresh-2"));
+		};
+		return { end: await host.send("t", "hello"), refreshes: w.calls((kind) => kind === "token") };
+	});
+	await scene("refused", async (w) => {
+		refuseAlways(w.fake);
+		const host = w.host();
+		const first = await host.send("t", "hello");
+		const calls = w.calls();
+		const view = await host.view("t");
+		const reloaded = await w.host().view("t");
+		const second = await host.send("t", "still there?");
+		const again = w.calls();
+		// The user signs in to the same account again, and presses Retry.
+		w.fake.accepted.add(FRESH);
+		w.store(w.oauth(FRESH, "refresh-9"));
+		const retried = await host.retry("t");
+		return { first, calls, view, reloaded, second, again, retried, afterRetry: w.calls(), last: await host.view("t"), attention: w.attention.filter((change) => (change as { kind: string }).kind === "ended") };
+	});
+	/** The two shapes of the reported incident: a delivered message, then one whose picture pi made smaller. */
+	const signInAgain = (w: ReturnType<typeof world>) => {
+		w.fake.accepted.add(FRESH);
+		w.store(w.oauth(FRESH, "refresh-9"));
+	};
+	await scene("delivered", async (w) => {
+		refuseAlways(w.fake);
+		const host = w.host();
+		const first = await host.deliver("t", "hello");
+		const view = await host.view("t");
+		signInAgain(w);
+		return { first, view, retried: await host.retry("t"), last: await host.view("t") };
+	});
+	await scene("resized-image", async (w) => {
+		refuseAlways(w.fake);
+		const host = w.host();
+		const file = join(w.cwd, "wide.png");
+		writePng(file, 2_600);
+		const first = await host.send("t", "look", [{ data: readFileSync(file).toString("base64"), mimeType: "image/png" }]);
+		const view = await host.view("t");
+		signInAgain(w);
+		return { first, view, retried: await host.retry("t"), last: await host.view("t") };
+	});
+	await scene("refresh-down", async (w) => {
+		w.fake.tokenDown = 503;
+		const host = w.host();
+		const first = await host.send("t", "hello");
+		const view = await host.view("t");
+		w.fake.tokenDown = null;
+		w.calls();
+		return { first, view, retried: await host.retry("t"), refreshes: w.calls((kind) => kind === "token"), last: await host.view("t") };
+	});
+	await scene("expired", async (w) => {
+		w.store(w.oauth(STALE, "refresh-1", Date.now() - DAY));
+		refuseAlways(w.fake);
+		const host = w.host();
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	});
+	await scene("other-account", async (w) => {
+		const other = chatgptToken("other", "acc-2", "user-2");
+		w.names.set(other, "other");
+		const host = w.host();
+		w.fake.beforeReject = () => {
+			w.fake.accepted.add(other);
+			w.store(w.oauth(other, "refresh-other"));
+		};
+		return { first: await host.send("t", "hello"), calls: w.calls((kind) => kind === "websocket" || kind === "sse"), view: await host.view("t") };
+	});
+	await scene("became-key", async (w) => {
+		const host = w.host();
+		w.names.set("sk-paid", "key");
+		w.fake.beforeReject = () => {
+			w.fake.accepted.add("sk-paid");
+			w.store({ type: "api_key", key: "sk-paid" });
+		};
+		return { first: await host.send("t", "hello"), calls: w.calls((kind) => kind === "sse"), view: await host.view("t") };
+	}, "openai");
+	await scene("rejected-key", async (w) => {
+		w.store({ type: "api_key", key: "sk-dead" });
+		const host = w.host();
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	}, "openai");
+	await scene("always-401", async (w) => {
+		const host = w.host();
+		w.fake.beforeReject = () => w.fake.accepted.clear();
+		w.fake.exchanges.set("refresh-1", { access: chatgptToken("dud"), refresh: "refresh-2" });
+		w.names.set(chatgptToken("dud"), "dud");
+		const real = w.fake.accepted.add.bind(w.fake.accepted);
+		w.fake.accepted.add = (token) => (token === chatgptToken("dud") ? w.fake.accepted : real(token));
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	});
+	await scene("denied", async (w) => {
+		w.fake.accepted.add(STALE);
+		w.fake.deny = { status: 403, body: { error: { message: "Forbidden for authentication reasons", code: "forbidden" } } };
+		const host = w.host();
+		return { first: await host.send("t", "hello"), refreshes: w.calls((kind) => kind === "token"), view: await host.view("t") };
+	});
+	const resetsAt = Math.floor(Date.now() / 1000) + 7_200;
+	await scene("rate-limit", async (w) => {
+		w.fake.accepted.add(STALE);
+		w.fake.deny = { status: 429, body: { error: { message: "Too many requests", code: "rate_limit_exceeded" } }, headers: { "Retry-After": "900" } };
+		const host = w.host();
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	});
+	await scene("usage-limit", async (w) => {
+		w.fake.accepted.add(STALE);
+		w.fake.deny = { status: 429, body: { error: { message: "The usage limit has been reached", type: "usage_limit_reached", plan_type: "Plus", resets_at: resetsAt } } };
+		const host = w.host();
+		return { first: await host.send("t", "hello"), view: await host.view("t"), resetsAt: new Date(resetsAt * 1000).toISOString() };
+	});
+	await scene("partial", async (w) => {
+		w.fake.accepted.add(STALE);
+		const host = w.host();
+		return { first: await host.send("t", "partial-401"), calls: w.calls(), view: await host.view("t"), retried: await host.retry("t") };
+	});
+	await scene("after-tool", async (w) => {
+		w.fake.accepted.add(STALE);
+		const host = w.host();
+		return { first: await host.send("t", "tool-late-401"), effects: w.effects(), calls: w.calls(), view: await host.view("t") };
+	});
+	await scene("models", async (w) => {
+		w.fake.openLists = false;
+		const worker = w.spawn();
+		const listed = await worker.models();
+		const calls = w.calls(() => true);
+		return { calls, unconfirmed: listed.filter((model) => model.unconfirmed).length, count: listed.length };
+	});
+	await scene("models-after-sign-in", async (w) => {
+		w.fake.openLists = false;
+		refuseAlways(w.fake);
+		const worker = w.spawn();
+		const before = (await worker.models()).filter((model) => model.unconfirmed).length;
+		const first = w.calls(() => true);
+		await worker.models();
+		const backedOff = w.calls(() => true);
+		w.fake.accepted.add(FRESH);
+		w.store(w.oauth(FRESH, "refresh-9"));
+		const after = (await worker.models()).filter((model) => model.unconfirmed).length;
+		return { before, first, backedOff, after, asked: w.calls(() => true) };
+	});
+	return { ...out, leaks: { found: leaks, scanned } };
+}

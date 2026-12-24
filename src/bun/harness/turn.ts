@@ -7,6 +7,7 @@
  */
 import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
@@ -21,7 +22,9 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { confirmedTokens, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders } from "./meter";
+import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
+import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
@@ -29,25 +32,30 @@ import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
+import { holdToSubscription } from "./account-model";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
-import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
+import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
+import { chatImageNames } from "./chat-images";
+import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
-import { ToolCallAborts } from "./tool-abort";
-import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
+import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
-import { branchForEdit, undoUnsentEdit } from "./edit";
+import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
@@ -75,12 +83,19 @@ export interface HarnessTurnHandle {
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
+	/** Its time to answer starts anew when it is shown, and stands still while something else of the chat asks first. */
+	showConfirm(confirmId: string, shown: boolean): void;
 	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
 	steer(steer: HarnessSteer): boolean;
+	/**
+	 * The user's Escape for their pending steers `ids`: stops what the turn does in the foreground, and the same run goes on
+	 * with every steer of theirs. Does nothing once pi took them all, or while the user has a decision to make.
+	 */
+	interruptForSteer(ids: string[]): Promise<HarnessSteerInterruptOutcome>;
 	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
 	cancelSteer(id: string): "cancelled" | "taken";
-	/** The user's Abort of one running call, of this turn or of its live child `subagentId`; the turn goes on. */
-	abortToolCall(toolCallId: string, subagentId?: string): HarnessToolAbortOutcome;
+	/** The user's Abort of one running call; the turn goes on. */
+	abortToolCall(toolCallId: string): HarnessToolAbortOutcome;
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -172,8 +187,6 @@ export type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLo
 		? G
 		: never
 	: never;
-
-export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
 
 /**
  * dev3's cancel guard, loaded first in every turn. pi stops a run only once it exists, and
@@ -334,15 +347,17 @@ export interface HarnessTurnHooks {
 	onBatch?: (leaf: string) => void;
 	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
 	onSession?: (session: object) => void;
-	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
+	/** Wraps work that loads code or moves a chat's images and may block the thread for seconds (the heartbeat's load window). */
 	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
 	/** Shows a gated batch to the user while the turn waits (H4b-2b); without it a gated batch parks at once. */
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** Renews a rejected sign-in during this turn's requests, and says why the last one failed (`provider-auth.ts`). */
+	guardAuth?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => { last(): HarnessProviderFailure | undefined };
 	/** The largest window the account's own list names for a model (GPT-6.3 Astra on ChatGPT). */
 	listedMaxWindow?: (provider: string, id: string) => number | undefined;
-	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
+	/** Shared by a conversation's runs, its subagents' too: one live confirm open at a time. Absent: the turn makes its own. */
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
 	callTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
@@ -352,6 +367,8 @@ export interface HarnessTurnHooks {
 	callOffer?: HarnessOfferHost["call"];
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
+	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
+	launchSubagent?: HarnessSubagentHost;
 }
 
 /**
@@ -374,11 +391,27 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
 	let turnAt = Date.now();
+	/** Working updates are for the user, whom a subagent never talks to. */
+	const cadence = request.subagent ? undefined : request.progress;
+	const quiet = new QuietClock();
+	let endBackoff: (() => void) | undefined;
+	let firstCall = true;
+	/** The reminder of the call being made; null when none is due. The first call of a run, a resumed one too, never has it. */
+	const remind = (branch: readonly unknown[], cleaning: boolean): string | null => {
+		const first = firstCall;
+		firstCall = false;
+		if (!cadence || first || cleaning || request.compact || request.progressReminders === false) return null;
+		const silence = silenceOf(branch as Parameters<typeof silenceOf>[0], turnAt, stampOf);
+		const { sinceUpdate, sinceMark } = quiet.read();
+		if (!reminderDue(silence, sinceMark, cadence)) return null;
+		quiet.reminded();
+		return progressReminder(silence.batches, span(sinceUpdate));
+	};
 	/** Set once the turn can note where a crash may continue from. */
 	let stamped: () => void = () => {};
 	let session: AgentSession | null = null;
@@ -406,9 +439,21 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
+	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
+	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
+	/** The user's steers cut in: from here until pi takes them, nothing else of the turn may start. */
+	let interrupting = false;
+	/** A model request or its tool batch is under way: what an interrupt aborts. Between two, pi polls the steers itself. */
+	let stepping = false;
+	/** What an interrupt keeps out of pi's queue: only the user's own steers may cut in, these take the next step. */
+	const heldAgentSteers: Parameters<AgentSession["agent"]["steer"]>[0][] = [];
+	/** Questions the turn blocks on until the user answers. */
+	const openQuestions = new Set<string>();
+	/** The approved batch dev3 runs ahead of the first request. */
+	let approvedStep: AbortController | null = null;
 	const cancel = new AbortController();
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
@@ -420,7 +465,7 @@ export function startHarnessTurn(
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
-	const children = request.subagent ? null : new SubagentPool(undefined, request.planned?.leaf);
+	const launch = request.subagent ? undefined : launchSubagent;
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -433,6 +478,7 @@ export function startHarnessTurn(
 		markStopped = resolve;
 	});
 
+	let providerAuth: ReturnType<NonNullable<typeof guardAuth>> | undefined;
 	const finish = (outcome: HarnessTurnResult["outcome"], error?: string, summary?: ReturnType<typeof lastAssistantText>): void => {
 		if (finished) return;
 		finished = true;
@@ -466,6 +512,8 @@ export function startHarnessTurn(
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
+		const failure = outcome === "error" ? providerAuth?.last() : undefined;
+		if (failure) result.failure = failure;
 		const mcpProblems = discovery?.problems();
 		if (mcpProblems?.length) result.mcp = mcpProblems;
 		mcp?.recorder.close();
@@ -473,10 +521,8 @@ export function startHarnessTurn(
 			resolveDone(result);
 			return;
 		}
-		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
-		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
+		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
 			if (closeError) result.error ??= closeError;
-			if (children?.hung) result.childrenHung = true;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
@@ -484,7 +530,7 @@ export function startHarnessTurn(
 	};
 
 	// The live confirm (H4b-2b): one at a time, settled exactly once, by the user's matching answer or else as `park`.
-	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: LiveConfirmAnswer) => void } | null = null;
+	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: Exclude<LiveConfirmAnswer, "interrupted">) => void; show: (shown: boolean) => void } | null = null;
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
@@ -495,9 +541,10 @@ export function startHarnessTurn(
 					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
 					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
+						if (interrupting) return resolve("interrupted");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
-						const settle = (answer: LiveConfirmAnswer) => {
+						const settle = (answer: Exclude<LiveConfirmAnswer, "interrupted">) => {
 							if (waiting?.confirmId !== confirmId) return;
 							waiting = null;
 							clearTimeout(timer);
@@ -507,11 +554,17 @@ export function startHarnessTurn(
 						};
 						// Stop pressed while the user is asked: what was asked parks, nothing runs.
 						const onAbort = () => settle("park");
-						waiting = { confirmId, argsHashes: calls.map((call) => call.argsHash), settle };
-						timer = setTimeout(() => settle("park"), liveConfirmMs);
+						const show = (shown: boolean) => {
+							clearTimeout(timer);
+							timer = shown ? setTimeout(() => settle("park"), liveConfirmMs) : undefined;
+						};
+						waiting = { confirmId, argsHashes: calls.map((call) => call.argsHash), settle, show };
+						show(true);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
 					}));
+					const answered = quiet.hold();
+					void asked.then(answered, answered);
 					return request.subagent ? asked.finally(() => onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false })) : asked;
 				}
 			: undefined;
@@ -548,12 +601,14 @@ export function startHarnessTurn(
 		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
 		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
 		const ran: ApprovalDetails["ran"] = [];
+		const step = new AbortController();
+		approvedStep = step;
 		// An MCP call runs only on the approval it parked under, never on a server switched off or replaced since.
 		const launches = mcp?.launches ?? [];
 		const stale = new Set(decision.calls.filter((record) => staleMcpCall(record, launches)).map((record) => record.toolCallId));
 		// This runs before MCP's own startup wait: an approved MCP call waits for its server's tools to register.
 		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
-		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
+		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, AbortSignal.any([cancel.signal, step.signal]));
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 		const records = new Map(decision.calls.map((record) => [record.toolCallId, record]));
 		// Each call is bound before the first one runs.
@@ -561,6 +616,10 @@ export function startHarnessTurn(
 		for (const { call, hash } of approved) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
+			if (step.signal.aborted) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: APPROVED_INTERRUPTED_TEXT }] }, isError: true });
+				continue;
+			}
 			if (stale.has(call.id)) {
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: STALE_MCP_CALL_TEXT }] }, isError: true });
 				continue;
@@ -585,7 +644,7 @@ export function startHarnessTurn(
 				// The session's own hooks, as for a call the model makes: `approvedTool` holds it to what was approved.
 				beforeToolCall: live.agent.beforeToolCall,
 				afterToolCall: live.agent.afterToolCall,
-				signal: cancel.signal,
+				signal: AbortSignal.any([cancel.signal, step.signal]),
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
 			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
@@ -613,6 +672,7 @@ export function startHarnessTurn(
 			return;
 		}
 		await prepareRuntime?.(modelRuntime);
+		providerAuth = guardAuth?.(modelRuntime);
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;
@@ -636,6 +696,12 @@ export function startHarnessTurn(
 		}
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
 		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		const whose = request.subagent ? "This subagent's role runs" : "Auto runs this chat";
+		if (request.subscriptionOnly && !(request.model && subscriptions.has(request.model.provider))) {
+			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
+			return;
+		}
+		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never, whose);
 		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
 		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
 		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
@@ -678,6 +744,7 @@ export function startHarnessTurn(
 			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
 			return;
 		}
+		keepImagesBeside(sessionManager, request.sessionDir);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;
@@ -693,6 +760,12 @@ export function startHarnessTurn(
 			!canContinue(sessionManager, request.continuation, request.cwd))) {
 			finish("error", "The interrupted work could not be verified");
 			return;
+		}
+		// A planned restart and a crash continuation are checked against the very file they were written for.
+		if (existing && !request.planned && !request.continuation) {
+			const opened = sessionManager;
+			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir));
+			if (finished) return;
 		}
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
@@ -770,7 +843,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
@@ -800,48 +873,24 @@ export function startHarnessTurn(
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => askUser?.(call) ?? Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" })) }]),
-				...(children
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
+					if (!askUser) return Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" });
+					// Held before the question leaves: the answer can come before this thread runs again.
+					const answered = quiet.hold();
+					const blocks = call.action === "ask" && call.wait ? call.toolCallId : null;
+					if (blocks) openQuestions.add(blocks);
+					return askUser(call).finally(() => {
+						if (blocks) openQuestions.delete(blocks);
+						answered();
+					});
+				}) }]),
+				...(launch
 					? [
 							{
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
-									parent: request,
-									pool: children,
+									launch: (call) => launch(call).finally(quiet.hold()),
 									parentSessionFile: () => sessionFile,
-									emit: onEvent,
-									aborts,
-									thinkingLevels: (wanted) => {
-										const known = modelRuntime.getModel(wanted.provider, wanted.id);
-										return known ? pi.getSupportedThinkingLevels(known) : undefined;
-									},
-									modelLabel: (wanted) => modelRuntime.getModel(wanted.provider, wanted.id)?.name,
-									startChild: (child, onChildEvent, source) => {
-										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
-										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
-											onSession,
-											onBatch: undefined,
-											whileLoadingCode,
-											prepareRuntime,
-											listedMaxWindow: hooks.listedMaxWindow,
-											// Shared: one card open at a time across the turn and its children.
-											confirmQueue,
-											// Wrapped: the child asks through the parent's card, labelled with who is asking.
-											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => {
-												if (message.type === "confirm") mark("partial");
-												onConfirm({ ...message, subagent: source });
-											} : undefined,
-											// Never: watching delegated tasks is the coordinator's own job, not a one-shot child's.
-											callTaskWatch: undefined,
-											// Never: a child's question is its answer to the parent.
-											askUser: undefined,
-											// Never: a button that speaks for the user is the user's own chat's to offer.
-											callOffer: undefined,
-											// Never: the threads belong to the conversation, and a child sees none.
-											replyInDiscussion: undefined,
-										};
-										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
-									},
 								}),
 							},
 						]
@@ -850,9 +899,10 @@ export function startHarnessTurn(
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
 						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
-				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
+				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
+				...(launch ? [{ name: "dev3-chat-images", factory: chatImageNames() }] : []),
 				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
@@ -878,9 +928,10 @@ export function startHarnessTurn(
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
+					const progress = remind(branch, cleaning);
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...(progress ? { progress } : {}) });
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
@@ -915,7 +966,7 @@ export function startHarnessTurn(
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [aborts.wrap(bash as never) as typeof bash],
-			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
+			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {
@@ -928,6 +979,7 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
+		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
 		guardRequestSize(pi, session, runsOwnWindow);
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
@@ -976,12 +1028,12 @@ export function startHarnessTurn(
 			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
 		};
 		let skillsSent = "";
-		const skillsText = (live: AgentSession) => JSON.stringify(contextSkillItems(skills.list(skillContext(live)), fileSize));
+		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
 		const sendSkills = (live: AgentSession) => {
 			if (request.subagent) return;
 			try {
-				const text = skillsText(live);
+				const text = skillsText(skills.list(skillContext(live)));
 				if (text === skillsSent) return;
 				skillsSent = text;
 				onEvent({ type: CONTEXT_SKILLS_EVENT, items: JSON.parse(text) });
@@ -1003,7 +1055,8 @@ export function startHarnessTurn(
 			manifestSent = true;
 			tools.changed = false;
 			try {
-				skillsSent = skillsText(session);
+				const listed = skills.list(skillContext(session));
+				skillsSent = skillsText(listed);
 				onEvent({
 					type: CONTEXT_MANIFEST_EVENT,
 					manifest: contextManifest({
@@ -1021,13 +1074,13 @@ export function startHarnessTurn(
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
-						skills: skills.list(skillContext(session)),
+						skills: listed,
 						tools: session.getAllTools(),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
 						mcpProblems: tools.problems(true),
 						mcpSecrets: request.mcpSecrets ?? [],
-						subagentRoles: children ? SUBAGENT_ROLES : [],
+						subagentRoles: launch ? SUBAGENT_ROLES : [],
 						extensions: request.trustedExtensions ?? [],
 						messages: [
 							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
@@ -1041,10 +1094,17 @@ export function startHarnessTurn(
 				onEvent({ type: CONTEXT_MANIFEST_FAILED_EVENT, error: String((err as Error)?.message ?? err).slice(0, 300) });
 			}
 		};
+		const usage = new UsageMeter(onEvent);
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);
+			usage.response(model.provider, info.headers);
 			return response?.(info, model);
+		};
+		const streamEvent = session.agent.onProviderStreamEvent;
+		session.agent.onProviderStreamEvent = (data, model) => {
+			usage.streamEvent(data);
+			return streamEvent?.(data, model);
 		};
 		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
 		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
@@ -1089,6 +1149,7 @@ export function startHarnessTurn(
 		};
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "agent_start" && session) sendManifest(session);
+			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
 			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
@@ -1102,12 +1163,16 @@ export function startHarnessTurn(
 				delivered.push(steerId);
 				steerPendingPoint = true;
 				onEvent({ type: STEER_DELIVERED, steerId });
+				if (!agentSteers.has(steerId)) steersLanded();
 			}
+			// pi stores the message right after this returns, in the same step: the spend is kept exactly when the results are.
+			if (event.type === "message_end" && message?.role === "user" && session) keepSpend(session, message);
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
 			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
+				endBackoff?.();
 				mark("attempt");
 				retryPending = false;
 				onEvent({ type: "retry_dispatched" });
@@ -1115,6 +1180,7 @@ export function startHarnessTurn(
 			if (event.type === "auto_retry_start") {
 				mark("waiting", Number(projected.attempt), Date.now() + event.delayMs);
 				retryPending = true;
+				endBackoff = quiet.hold();
 			}
 			const streamed = event.type === "message_update" && "delta" in event.assistantMessageEvent && !!event.assistantMessageEvent.delta;
 			if (!partial && (streamed || event.type === "tool_execution_start")) {
@@ -1125,6 +1191,8 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
+				usage.ended(reply);
+				if (visibleUpdate(reply)) quiet.updated();
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
@@ -1181,18 +1249,28 @@ export function startHarnessTurn(
 		const prepare = session.agent.prepareNextTurnWithContext;
 		if (prepare && hooks.onBatch && !request.subagent) {
 			const notify = hooks.onBatch;
-			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
-			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
+			const agent = session.agent;
+			/** Waits at a complete, stored batch for as long as a restart needs it. */
+			const batchBoundary = async () => {
 				const leaf = sessionManager.getLeafId();
-				if (leaf && turn.toolResults.length && !parked && !aborted && completeBatch(sessionManager)) {
-					await new Promise<void>(resolve => {
-						nextStep = resolve;
-						notify(leaf);
-					});
-					nextStep = undefined;
-					if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
-				}
+				if (!leaf || parked || aborted || !completeBatch(sessionManager)) return;
+				await new Promise<void>(resolve => {
+					nextStep = resolve;
+					notify(leaf);
+				});
+				nextStep = undefined;
+			};
+			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
+			agent.prepareNextTurnWithContext = async (turn, signal) => {
+				if (turn.toolResults.length) await batchBoundary();
+				if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
 				return prepare(turn, signal);
+			};
+			// A batch the user's Escape cut short ends pi's loop: the steers go in a new one, which skips the hook above.
+			const goOn = agent.continue.bind(agent);
+			agent.continue = async () => {
+				if (interrupting) await batchBoundary();
+				if (!cancel.signal.aborted) await goOn();
 			};
 		}
 		if (request.planned) {
@@ -1223,7 +1301,18 @@ export function startHarnessTurn(
 		else finish(aborted ? "aborted" : "settled");
 	};
 
+	/** What the subagents whose results `message` carries spent, as the session's own `usage` entries. */
+	function keepSpend(live: AgentSession, message: object): void {
+		const steerId = steerIds.get(message);
+		const key = steerId ?? "";
+		const spent = spends.get(key);
+		if (!spent) return;
+		spends.delete(key);
+		for (const { provider, model, usage } of spent) live.sessionManager.appendUsage(SUBAGENT_USAGE_KIND, provider, model, usage);
+	}
+
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		if (steer.spend?.length) spends.set(steer.id, steer.spend);
 		steering = steering.then(async () => {
 			if (finished || aborted || recalled.has(steer.id)) return;
 			// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
@@ -1244,6 +1333,8 @@ export function startHarnessTurn(
 		const buffered = early.findIndex((each) => each.id === id);
 		if (buffered >= 0) early.splice(buffered, 1);
 		const message = steerMessages.get(id);
+		const held = message ? heldAgentSteers.indexOf(message as (typeof heldAgentSteers)[number]) : -1;
+		if (held >= 0) heldAgentSteers.splice(held, 1);
 		// Never in pi's queue (still loading, on its way in, refused, or never handed here): it can no longer go.
 		if (!message || !session || !enqueue) {
 			recalled.add(id);
@@ -1253,7 +1344,7 @@ export function startHarnessTurn(
 		const agent = session.agent;
 		agent.steeringMode = "all";
 		const waiting = agent.peekQueuedMessages();
-		if (!waiting.includes(message as (typeof waiting)[number])) return false;
+		if (held < 0 && !waiting.includes(message as (typeof waiting)[number])) return false;
 		agent.clearSteeringQueue();
 		for (const other of waiting) if (other !== message) enqueue(other);
 		steerMessages.delete(id);
@@ -1281,9 +1372,46 @@ export function startHarnessTurn(
 				if (recalled.has(tagging)) return;
 				steerIds.set(message, tagging);
 				steerMessages.set(tagging, message);
+				if (interrupting && agentSteers.has(tagging)) return void heldAgentSteers.push(message);
 			}
 			queue(message);
 		};
+	}
+
+	/** Whether pi still has any of the user's own steers (of `ids`, when given) to take. */
+	function userSteersWait(ids?: readonly string[]): boolean {
+		if (!session) return false;
+		session.agent.steeringMode = "all";
+		return session.agent.peekQueuedMessages().some((message) => {
+			const id = steerIds.get(message);
+			return id !== undefined && !agentSteers.has(id) && (!ids || ids.includes(id));
+		});
+	}
+
+	/**
+	 * Where an interrupt may abort, and where the aborted step ends. Left to itself pi would take the steers after an
+	 * aborted tool batch and then cut the request that answers them; ended here, the session continues with a fresh signal.
+	 */
+	function watchSteps(live: AgentSession): void {
+		const { prepareRequest, finishTurn } = live.agent;
+		live.agent.prepareRequest = async (next, signal) => {
+			stepping = true;
+			// Asked for between two steps, and pi took nothing there: this request must not go out ahead of the steers.
+			if (interrupting && userSteersWait()) live.agent.abort();
+			return (await prepareRequest?.(next, signal)) ?? undefined;
+		};
+		live.agent.finishTurn = async (turn, signal) => {
+			const decision = await finishTurn?.(turn, signal);
+			stepping = false;
+			return interrupting && userSteersWait() ? { action: "end" } : (decision ?? undefined);
+		};
+	}
+
+	/** pi took the user's steers: the turn is an ordinary one again, and what waited behind them takes the next step. */
+	function steersLanded(): void {
+		if (!interrupting) return;
+		interrupting = false;
+		for (const message of heldAgentSteers.splice(0)) enqueue?.(message);
 	}
 
 	run().catch((error) => finish(aborted ? "aborted" : "error", describe(error)));
@@ -1296,8 +1424,6 @@ export function startHarnessTurn(
 			aborted = true;
 			cancel.abort();
 			nextStep?.();
-			// Children first, with half the grace: the parent's stop is theirs too, and it waits for them.
-			void children?.stopAll(graceMs / 2);
 			if (!session) {
 				finish("aborted");
 				return "aborted";
@@ -1326,17 +1452,43 @@ export function startHarnessTurn(
 			else queueSteer(session, steer);
 			return true;
 		},
+		async interruptForSteer(ids) {
+			// A steer handed over just before Escape may still be on its way into pi.
+			await steering;
+			if (finished || aborted) return "not-running";
+			if (waiting || parked || waitsForUser || openQuestions.size > 0) return "waits-for-user";
+			if (early.some((steer) => ids.includes(steer.id))) return "next";
+			if (!session || !userSteersWait(ids)) return "taken";
+			if (!interrupting) {
+				interrupting = true;
+				for (const message of session.agent.peekQueuedMessages()) {
+					if (agentSteers.has(steerIds.get(message) ?? "")) heldAgentSteers.push(message);
+				}
+				const kept = session.agent.peekQueuedMessages().filter((message) => !heldAgentSteers.includes(message));
+				session.agent.clearSteeringQueue();
+				for (const message of kept) enqueue?.(message);
+			}
+			if (approvedStep) approvedStep.abort();
+			else if (session.isRetrying) session.abortRetry();
+			else if (stepping) session.agent.abort();
+			else return "next";
+			return "interrupting";
+		},
 		cancelSteer(id) {
+			// Its interrupt is under way: taken back now, the work it stopped would have stopped for nothing.
+			if (interrupting && !agentSteers.has(id) && userSteersWait([id])) return "taken";
 			return unqueueSteer(id) ? "cancelled" : "taken";
 		},
-		abortToolCall(toolCallId, subagentId) {
+		abortToolCall(toolCallId) {
 			if (finished) return "not-running";
-			if (subagentId) return children?.abortToolCall(subagentId, toolCallId) ?? "not-running";
 			return aborts.abort(toolCallId);
+		},
+		showConfirm(confirmId, shown) {
+			if (waiting?.confirmId === confirmId) waiting.show(shown);
 		},
 		answerConfirm(answer) {
 			const now = waiting;
-			if (!now || now.confirmId !== answer.confirmId) return children?.answerConfirm(answer) ?? false;
+			if (!now || now.confirmId !== answer.confirmId) return false;
 			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
 			if (!same) return false;
 			now.settle(answer.run ? "run" : "deny");

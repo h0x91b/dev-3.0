@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
-import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
-import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, withoutDev3Agent } from "../../shared/dev3-agent";
+import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
@@ -109,10 +110,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// (e.g. clearing `accountId` before updating `agentId`) compose instead of overwriting.
 	const variantsRef = useRef<LaunchVariant[]>(variants);
 	variantsRef.current = variants;
+	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	// Seeded from the request: the target's own priority, or the requesting task's
 	// when it never had one (issue #1496). Editable — this launch is the moment to
 	// decide how urgent the new task is.
-	const [priority, setPriority] = useState<TaskPriority>(request.defaultPriority);
+	const [priority, setPriority] = useState<TaskPriority>(request.draft?.priority ?? request.defaultPriority);
 	const [launching, setLaunching] = useState(false);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
@@ -150,7 +152,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				// A requester's suggestion only preselects; one naming an agent that has
 				// since disappeared falls back to the default rather than an empty picker.
 				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
-				const initial = [applyLaunchRestrictions(request.spawn?.choice ?? suggested ?? defaultVariant(a, gs), request.foreignCode)];
+				const draft = request.draft?.variants.filter((variant) => a.some((agent) => agent.id === variant.agentId)) ?? [];
+				const initial = draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)];
 				variantsRef.current = initial;
 				setVariants(initial);
 			}).catch(() => {
@@ -242,12 +245,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		return () => clearInterval(id);
 	}, [autoApproveAt]);
 
-	// Mirror every pick back to the pending request, so an auto-approval that
-	// fires while the user is away launches with what they last selected.
+	// Mirror every pick back to the pending request: an auto-approval that fires while the user
+	// is away launches it, and a dialog drawn again after a reload starts from it.
 	function reportChoice(next: AgentLaunchChoice) {
-		// `held` keeps this alive for the interaction that did the holding: its own
-		// click races the hold reaching the bun side, and the timer may still fire.
-		if (!autoApproveAt && !held) return;
 		api.request.updateAgentLaunchChoice({ requestId: request.requestId, launch: next }).catch(() => {});
 	}
 
@@ -263,6 +263,12 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		variantsRef.current = next;
 		setVariants(next);
 		reportChoice({ variants: next, ...(request.spawn ? {} : { priority }) });
+	}
+
+	function removeVariant(index: number, button: HTMLElement) {
+		moveFocusOffRemoved(button);
+		dropKey(index);
+		updateVariants((prev) => prev.filter((_, i) => i !== index));
 	}
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
@@ -481,7 +487,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						<div className="space-y-2">
 							{variants.map((variant, index) => (
 								<div
-									key={index}
+									key={rowKeys[index]}
 									// A single launch is not a group and gets no rails: the row
 									// chrome (#N, remove) appears only once there is a second
 									// variant to tell apart.
@@ -499,10 +505,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									)}
 									<AgentConfigPicker
 										idPrefix={`agent-launch-${index}`}
+										launching={launching}
 										agents={agents}
 										agentId={variant.agentId}
 										configId={variant.configId}
-										foreignCode={request.foreignCode}
+										dev3StartConfigId={request.foreignCode ? savedDev3Config(globalSettings) : undefined}
 										agentAvailability={agentAvailability}
 										onChange={(next) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, ...next } : v)),
@@ -539,7 +546,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									{variants.length > 1 && (
 										<button
 											type="button"
-											onClick={() => updateVariants(variants.filter((_, i) => i !== index))}
+											data-row-remove
+											onClick={(e) => removeVariant(index, e.currentTarget)}
 											disabled={launching}
 											className={`flex h-[34px] w-6 items-center justify-center text-fg-muted hover:text-danger disabled:opacity-50 ${pressFeedback}`}
 											title={t("launch.removeVariant")}
@@ -560,7 +568,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								<button
 									type="button"
 									data-testid="agent-launch-add-variant"
-									onClick={() => updateVariants([...variants, applyLaunchRestrictions(defaultVariant(agents, globalSettings), request.foreignCode)])}
+									data-row-add
+									onClick={() => updateVariants([...variants, defaultVariant(agents, globalSettings)])}
 									disabled={launching}
 									className={`text-accent hover:text-accent-emphasis text-sm font-medium disabled:opacity-50 ${pressFeedback}`}
 								>

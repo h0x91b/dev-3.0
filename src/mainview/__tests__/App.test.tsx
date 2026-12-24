@@ -301,7 +301,7 @@ import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } fr
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
-import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
+import { LAUNCH_REQUESTED_EVENT, TASK_CLOSED_EVENT, moveTaskToStatus, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -5534,6 +5534,50 @@ it("digits follow the order just chosen, before the host has stored it", async (
 					approved: false, attachedRepo: null
 				});
 			});
+		});
+	});
+
+	// The sidebar row, context menu and app menu close a task without navigating themselves.
+	describe("a task the user closed", () => {
+		const close = (taskId: string) => act(async () => {
+			window.dispatchEvent(new CustomEvent(TASK_CLOSED_EVENT, { detail: { taskId } }));
+		});
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([{ id: "p1", name: "Alpha", path: "/a" }] as never);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t1" }),
+			});
+		});
+		afterEach(() => localStorage.removeItem("dev3-task-open-mode"));
+
+		it.each([["split", "true"], ["fullscreen", "false"]])("leaves its open screen for the %s home", async (mode, taskView) => {
+			localStorage.setItem("dev3-task-open-mode", mode);
+			await renderApp();
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "t1");
+			await close("t1");
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-view", taskView);
+		});
+
+		it("leaves the screen alone when another task is open", async () => {
+			await renderApp();
+			await close("t2");
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "t1");
+		});
+
+		it("leaves through a real move while the server is still tearing down", async () => {
+			vi.mocked(api.request.moveTask).mockImplementationOnce(() => new Promise(() => {}));
+			await renderApp();
+			await act(async () => {
+				void moveTaskToStatus({
+					task: { id: "t1", projectId: "p1", status: "in-progress", worktreePath: null } as never,
+					project: { id: "p1", name: "Alpha", path: "/a" } as never,
+					newStatus: "completed",
+					dispatch: vi.fn(),
+					t: ((key: string) => key) as never,
+				});
+			});
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
 		});
 	});
 

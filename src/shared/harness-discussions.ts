@@ -3,6 +3,7 @@
  * thread. The host derives them from the ledger (`src/bun/harness/discussions.ts`); the view only paints them.
  * decisions/2026/12/22/margin-discussions.md
  */
+import type { HarnessProviderFailure } from "./harness-provider-failure";
 import { REVIEW_CHAT_EXCERPT_LIMIT } from "./review";
 
 /** The tool the agent answers a thread with: its call never shows as a step of the main conversation. */
@@ -40,6 +41,8 @@ export interface HarnessDiscussionMessage {
 	state?: HarnessDiscussionState;
 	/** Why its turn failed, when the turn said. */
 	error?: string;
+	/** What the provider refused, when that is why. */
+	failure?: HarnessProviderFailure;
 }
 
 export interface HarnessDiscussion {

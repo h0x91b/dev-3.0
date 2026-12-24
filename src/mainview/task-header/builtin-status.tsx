@@ -1,9 +1,9 @@
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from "react";
 import type { TaskCompletionOwner, TaskPriority, TaskStatus } from "../../shared/types";
-import { ACTIVE_STATUSES, getAllowedTransitions, isCoordinatorTask, resolveTaskCompareBaseBranch, taskCompletionOwner } from "../../shared/types";
+import { getAllowedTransitions, isCoordinatorTask, resolveTaskCompareBaseBranch, taskCompletionOwner } from "../../shared/types";
 import { isTestFile } from "../../shared/test-files";
-import { getTaskOpenMode, taskClosedHomeRoute } from "../state";
+import { getTaskOpenMode } from "../state";
 import { api } from "../rpc";
 import { useT, type TranslationKey } from "../i18n";
 import { toast } from "../toast";
@@ -147,18 +147,6 @@ function StatusItem() {
 	const [quickCompleting, setQuickCompleting] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
-	// Terminal moves await a git preflight. If the user switches tasks while it
-	// runs, the old task's callback must not overwrite that newer selection.
-	const latestTaskIdRef = useRef(task.id);
-	const mountedRef = useRef(true);
-	latestTaskIdRef.current = task.id;
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-		};
-	}, []);
-
 	// Crossing the narrow breakpoint must not strand an open menu — it renders as a
 	// sheet on narrow and an anchored popover on desktop.
 	useEffect(() => {
@@ -218,13 +206,6 @@ function StatusItem() {
 				? { screen: "task", projectId: project.id, taskId: task.id }
 				: { screen: "project", projectId: project.id, activeTaskId: task.id });
 		};
-		// Terminal moves leave the task screen immediately (worktree teardown runs
-		// in the background); other moves keep the panel and show a spinner.
-		const leaveScreen = terminal || !ACTIVE_STATUSES.includes(newStatus);
-		const navigateHomeIfTaskStillSelected = () => {
-			if (!mountedRef.current || latestTaskIdRef.current !== task.id) return;
-			navigate(taskClosedHomeRoute(project.id, getTaskOpenMode()));
-		};
 		await moveTaskToStatus({
 			task,
 			project,
@@ -237,11 +218,6 @@ function StatusItem() {
 			// revert and toast if the RPC fails.
 			revertOnFailure: !terminal,
 			onMovingChange: terminal ? undefined : (moving) => setMovingStatus(moving),
-			// Land on the user's home surface: fullscreen open-mode → the board, split
-			// open-mode → the split task view with nothing selected. Non-terminal moves
-			// wait for the server, so a reverted move doesn't kick the user off the task.
-			afterOptimistic: terminal && leaveScreen ? navigateHomeIfTaskStillSelected : undefined,
-			onSuccess: !terminal && leaveScreen ? navigateHomeIfTaskStillSelected : undefined,
 		});
 	}
 

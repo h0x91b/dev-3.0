@@ -15,15 +15,18 @@ import type { Handler } from "./shared";
 import { resolveTaskAcrossProjects } from "./task-resolution";
 
 /**
- * These switches change how every task of the project runs, so only the user
- * (no task context) and coordinators may flip them - the same rule as
- * `dev3 epic create`. Any other agent asks the user.
+ * Settings that reach beyond one task change only for the user (no task context)
+ * and coordinators - the same rule as `dev3 epic create`. Any other agent asks the user.
  */
-async function assertMayChangeProjectSetting(params: Record<string, unknown>, key: string): Promise<void> {
+export async function isUserOrCoordinator(params: Record<string, unknown>): Promise<boolean> {
 	const ref = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
-	if (!ref) return;
+	if (!ref) return true;
 	const found = await resolveTaskAcrossProjects(ref);
-	if (found && isCoordinatorTask(found.task) && await primarySender(found.task, params)) return;
+	return !!found && isCoordinatorTask(found.task) && !!await primarySender(found.task, params);
+}
+
+async function assertMayChangeProjectSetting(params: Record<string, unknown>, key: string): Promise<void> {
+	if (await isUserOrCoordinator(params)) return;
 	throw new Error(
 		`${PROJECT_SETTING_FORBIDDEN_PREFIX}Only the user or a coordinator task can change ${key}. Ask the user to switch it in Project Settings, or to run this command from a terminal outside any task.`,
 	);
