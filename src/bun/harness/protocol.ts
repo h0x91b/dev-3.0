@@ -61,6 +61,8 @@ export interface HarnessTurnRequest {
 	continuation?: import("./ledger").ContinuationPoint;
 	worktreeIdentity?: string;
 	retrySince?: string;
+	/** A long retry: go on from what the session holds of the turn that began at `since` (ISO), with no new message. */
+	goOn?: { since: string };
 	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
 	checkpoint?: true;
 	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */

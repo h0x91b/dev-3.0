@@ -10,7 +10,7 @@ import { loadAutomations, recordRunOutcomes } from "./automations-data";
 import * as data from "./data";
 import { approvalSummary } from "./harness/approvals";
 import { harnessTurnFailure, type HarnessTurnChange } from "./harness/board";
-import { latestRun, pendingApproval, readLedger } from "./harness/ledger";
+import { latestRun, openRetryWait, pendingApproval, readLedger } from "./harness/ledger";
 import { runLockLive } from "./harness/lock";
 import { questionState } from "./harness/questions";
 import { liveSubagents } from "./harness/subagent-state";
@@ -35,7 +35,7 @@ export function runOutcomeOf(task: Task, dir: string, asksWhoPays: boolean): Aut
 	const run = latestRun(records);
 	const end = run?.end;
 	const failure = end ? harnessTurnFailure({ kind: "ended", outcome: end.outcome, stopCause: end.stopCause, error: end.error, failure: end.failure }) : null;
-	const live = runLockLive(dir) || !!run?.planned || liveSubagents(records).length > 0;
+	const live = runLockLive(dir) || !!run?.planned || !!openRetryWait(records) || liveSubagents(records).length > 0;
 	const done = !live && (run?.marked("completed") || (!!end && !failure && end.outcome !== "aborted"));
 
 	const [question] = questionState(records).open;
