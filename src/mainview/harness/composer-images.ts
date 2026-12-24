@@ -115,6 +115,11 @@ export function messageImageUrl(projectId: string, taskId: string, entryId: stri
 	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
 }
 
+/** A generated original, from dev3's media library. */
+export function generatedImageUrl(imageId: string): Promise<AttachmentRead> {
+	return imageReads.read(`generated/${imageId}`, () => api.request.readHarnessGeneratedImage({ imageId }).then((answer) => answer.dataUrl));
+}
+
 /** What a question showed as its option `index`. */
 export function questionPictureUrl(projectId: string, taskId: string, questionId: string, index: number): Promise<AttachmentRead> {
 	return imageReads.read(`${taskId}/question/${questionId}/${index}`, () => api.request.readHarnessQuestionPicture({ projectId, taskId, questionId, index }).then((answer) => answer.dataUrl));

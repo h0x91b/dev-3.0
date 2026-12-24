@@ -20,7 +20,7 @@ else, so never compact them by deleting it.
 
 2026-12-21 — Built-in harness = "dev3 Agent"; own Agents section. Record `dev3-agent-user-facing-name`.
 
-2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. Bible §5, yaml `harness_conversation`, record `same-task-harness-chats`.
+2026-12-21 — Chat tabs share a task; the primary is chosen explicitly. Record `same-task-harness-chats`.
 
 2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
 
@@ -771,3 +771,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
 2026-12-23 — dev3 Agent launch: Model lists every account's models; the Account field below picks who runs it (Auto by usage, subscriptions, API keys). Rejected: a footer pill. `dev3-auto-account-by-usage`.
+2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.

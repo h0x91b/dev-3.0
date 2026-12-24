@@ -1,9 +1,11 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
+import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { useLocale } from "../i18n";
 import { ToolCard, type ToolCardProps } from "../harness/HarnessBlocks";
+import { ImageGenCard } from "../harness/ImageGenCard";
 import { OfferCard } from "../harness/OfferCard";
 import { SubagentCard, SubagentLaunch } from "../harness/SubagentCard";
 import { CordisContext } from "../plugins/react";
@@ -21,6 +23,8 @@ function HostCard(props: ToolCardProps) {
 	if (props.name === OFFER_TOOL && props.result?.offerId) {
 		return <OfferCard offerId={props.result.offerId} reserve={typeof props.args.message === "string" ? props.args.message : ""} projectId={props.projectId} taskId={props.taskId} />;
 	}
+	// Held back, or a result dev3 did not write: the ordinary card says what happened.
+	if (props.name === IMAGE_GEN_TOOL && (props.state === "running" || props.result?.imageGen)) return <ImageGenCard {...props} />;
 	if (props.name !== SUBAGENT_TOOL) return <ToolCard {...props} />;
 	return props.state === "running" || props.result?.subagentStarted ? <SubagentLaunch {...props} /> : <SubagentCard {...props} />;
 }
