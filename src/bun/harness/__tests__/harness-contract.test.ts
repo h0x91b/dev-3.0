@@ -2076,7 +2076,7 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 });
 
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
-	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[] };
+	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[]; beforeManifest: string[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
 		runningAsRoot: boolean;
 	};
@@ -2131,6 +2131,8 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("names what the turn loaded in one context list: dev3's parts, the global and project files, pi's remainder", () => {
 		const { fresh } = out();
 		expect(fresh.manifests).toHaveLength(1);
+		// Built at the run's start, it would come before the user's message is stored and sent, and hold it up.
+		expect(fresh.beforeManifest).toEqual(expect.arrayContaining(["agent_start", "message_end"]));
 		const items = fresh.manifests[0].items;
 		const system = items.filter((item) => item.section === "system");
 		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol"]));

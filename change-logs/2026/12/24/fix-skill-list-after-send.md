@@ -1,0 +1,1 @@
+dev3 Agent sends your message sooner when a chat starts a turn: the list for the Context tab is built after the request is on its way, and skill files that did not change are not read again. The agent gets the same skills as before.

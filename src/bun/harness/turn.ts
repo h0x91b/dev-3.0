@@ -225,6 +225,9 @@ export function harnessLoaderSources(extensionPaths: string[] = []) {
 	};
 }
 
+/** From a request's body to the turn's context list: by then the request is on its way. */
+const MANIFEST_AFTER_REQUEST_MS = 100;
+
 /** Tools whose step may load a skill's text or take one out. */
 const CONTEXT_CHANGING_TOOL = /^(?:skill_|context_|read$)/;
 
@@ -1047,7 +1050,8 @@ export function startHarnessTurn(
 		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
 		const sendSkills = (live: AgentSession) => {
-			if (request.subagent) return;
+			// The whole list is still to come, and it reads the skills then.
+			if (request.subagent || manifestDue) return;
 			try {
 				const text = skillsText(skills.list(skillContext(live)));
 				if (text === skillsSent) return;
@@ -1058,8 +1062,17 @@ export function startHarnessTurn(
 			}
 		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
-		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
+		// Due from the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
+		/** Built while the provider answers, so the user's message does not wait for a list only the user reads. */
+		let manifestDue = false;
+		let manifestTimer: ReturnType<typeof setTimeout> | undefined;
+		const sendDueManifest = () => {
+			clearTimeout(manifestTimer);
+			if (!manifestDue || finished || !session) return;
+			manifestDue = false;
+			sendManifest(session);
+		};
 		const listsContext = !manifestSent;
 		listAgain = () => {
 			if (!listsContext || !manifestSent || finished || !session) return;
@@ -1115,6 +1128,10 @@ export function startHarnessTurn(
 		session.agent.onPayload = async (body, model) => {
 			const sent = await payload?.(body, model);
 			usage.requested();
+			if (manifestDue) {
+				clearTimeout(manifestTimer);
+				manifestTimer = setTimeout(sendDueManifest, MANIFEST_AFTER_REQUEST_MS);
+			}
 			return sent;
 		};
 		const response = session.agent.onResponse;
@@ -1177,7 +1194,9 @@ export function startHarnessTurn(
 				sendSkills(session);
 			}
 			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
-			if (event.type === "agent_start" && session) sendManifest(session);
+			if (event.type === "agent_start" && !manifestSent) manifestDue = true;
+			// A reply that is here before the timer, or a run that ends without one.
+			if ((event.type === "message_start" && event.message.role === "assistant") || event.type === "turn_end" || event.type === "agent_end") sendDueManifest();
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);

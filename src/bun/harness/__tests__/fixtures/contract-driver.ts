@@ -175,6 +175,8 @@ interface TurnObservation {
 	childEvents: HarnessConversationEvent[];
 	/** Every context list the turn sent, as it crossed the wire. */
 	manifests: unknown[];
+	/** Every event type the host had when the first context list came. */
+	beforeManifest: string[];
 	/** Every newer skills list it sent after that. */
 	skills: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
@@ -265,12 +267,13 @@ async function observe(
 	const toolResults: string[] = [];
 	const children = childHost(worker, req);
 	const manifests: unknown[] = [];
+	const beforeManifest: string[] = [];
 	const skills: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
-		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
+		if (event.type === CONTEXT_MANIFEST_EVENT && manifests.push(event.manifest) === 1) beforeManifest.push(...Object.keys(events));
 		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
@@ -296,7 +299,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, skills, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -3528,7 +3531,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
 			const before = fake.requests.length;
 			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
-			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests };
+			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests, beforeManifest: observed.beforeManifest };
 		};
 		const fresh = await turn({ sessionId: "global-session" });
 		const resumed = await turn({ sessionId: "global-session", prompt: "again" });
