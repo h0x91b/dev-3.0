@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { HarnessIcon } from "../../harness/HarnessIcon";
+import "../raised-action.css";
 import "./sign-in-actions.css";
 
 /**
@@ -24,7 +25,7 @@ export default function SignInChoiceButton({
 	testId?: string;
 }) {
 	return (
-		<button type="button" disabled={disabled} autoFocus={autoFocus} onClick={onClick} data-testid={testId} className="sign-in-action sign-in-choice">
+		<button type="button" disabled={disabled} autoFocus={autoFocus} onClick={onClick} data-testid={testId} className="raised-action sign-in-choice">
 			<span className="sign-in-choice-mark" aria-hidden="true">
 				{icon}
 			</span>

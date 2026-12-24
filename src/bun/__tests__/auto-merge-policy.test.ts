@@ -47,8 +47,8 @@ describe("auto-merge policy in the shipped protocol", () => {
 		}
 	});
 
-	it("reaches the coordinator brief, but not a project without pull requests", () => {
-		expect(COORDINATOR_PROMPT).toContain("MERGE GRANTED? Base requires checks: child arms auto-merge with PR, no re-ask.");
+	it("states the rule in the coordinator brief too, but not in a project without pull requests", () => {
+		expect(COORDINATOR_PROMPT).toContain("MERGE AUTHORIZED? Base requires checks: child arms auto-merge at once, else waits for green. Respect holds, no re-ask.");
 		expect(COORDINATOR_PROMPT).toContain("A launch approval grants nothing");
 		expect(GITLESS_COORDINATOR_PROMPT).not.toContain("auto-merge");
 	});

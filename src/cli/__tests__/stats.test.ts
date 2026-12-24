@@ -352,6 +352,21 @@ describe("dev3 stats prices", () => {
 	});
 });
 
+describe("a usage scan that outlasts the socket timeout", () => {
+	it.each(["usage", "prices"])("stats %s says the scan goes on and to retry, instead of a socket error", async (subcommand) => {
+		mockSend.mockRejectedValue(new Error("Socket timeout (30s)"));
+		await expect(handleStats(subcommand, args(), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
+		expect(stderr).toContain("still reading the agent logs");
+		expect(stderr).toContain("run the same command again");
+		expect(stderr).not.toContain("Socket timeout");
+	});
+
+	it("leaves every other failure as it is", async () => {
+		mockSend.mockRejectedValue(new Error("APP_NOT_RUNNING"));
+		await expect(handleStats("usage", args(), SOCKET, CTX)).rejects.toThrow("APP_NOT_RUNNING");
+	});
+});
+
 describe("dev3 approvals list", () => {
 	it("prints pending requests, filtered by --project", async () => {
 		mockSend.mockResolvedValue(ok({ requests: [approval(), approval({ requestId: "r2", projectId: PROJECT_B })] }));

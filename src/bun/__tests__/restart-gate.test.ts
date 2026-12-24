@@ -48,6 +48,26 @@ describe("restart gate", () => {
 		expect(g.state().phase).toBe("restarting");
 	});
 
+	it("names the conversations it waits for, and holds for dev3's own jobs without counting them as chats", async () => {
+		const { g } = gate();
+		const own = g.admit("harness:p1:t1")!;
+		const added = g.admit("harness:p2:t2_chat_c9")!;
+		const delivery = g.hold("pane-turn:t3:%4");
+		const perform = restarted();
+		expect(g.requestRestart({ source: "update", perform })).toEqual({ state: "deferred", working: 2 });
+		expect(g.state()).toMatchObject({
+			working: 2,
+			other: 1,
+			chats: [{ projectId: "p1", taskId: "t1", chatId: null }, { projectId: "p2", taskId: "t2", chatId: "c9" }],
+		});
+		own.release();
+		added.release();
+		expect(g.state()).toMatchObject({ phase: "waiting", working: 0, chats: [], other: 1 });
+		expect(perform).not.toHaveBeenCalled();
+		delivery.release();
+		await vi.waitFor(() => expect(perform).toHaveBeenCalledOnce());
+	});
+
 	it("new work while waiting extends the wait", async () => {
 		const { g } = gate();
 		const a = g.admit("harness:p1:t1")!;
@@ -98,7 +118,7 @@ describe("restart gate", () => {
 		const resumed = vi.fn();
 		a.release();
 		expect(g.admit("harness:p1:t1")).toBeNull();
-		g.whenUnsealed("harness:p1:t1", resumed);
+		g.whenReopened("harness:p1:t1", resumed);
 		await vi.waitFor(() => expect(g.isSealed()).toBe(false));
 		expect(resumed).toHaveBeenCalledOnce();
 		expect(g.state()).toMatchObject({ phase: "idle", failure: { message: "swap failed" } });
@@ -159,7 +179,7 @@ describe("restart gate", () => {
 	it("restartWhenIdle hands the caller the result or the count it waits for", async () => {
 		const { g } = gate();
 		expect(await restartWhenIdle("update", async () => ({ restarting: false, message: "x", ok: true }), g)).toEqual({ result: { restarting: false, message: "x", ok: true } });
-		const a = g.admit("k")!;
+		const a = g.admit("harness:p1:t1")!;
 		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1, drafts: 0, typing: false, underWay: false });
 		expect(await restartWhenIdle("update", restarted(), g)).toEqual({ waiting: 1, drafts: 0, typing: false, underWay: false });
 		a.release();

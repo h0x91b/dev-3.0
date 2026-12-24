@@ -1,5 +1,7 @@
 # Peer messages reach a Claude session through the mod, or not at all
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/reply-reminders-end-by-explicit-resolution.md`: only a final reply with `--resolve <id>` marks a reminder (`resolvingMessageIds`), and one waiting in Claude's queue no longer holds the deadline back.
+
 ## Context
 
 `dev3 message` typed its text into the recipient's pane after a quiet window. Typing collides with drafts, menus and paste limits (#1495, #1608, #1642, #2281, #2342). Claude Code sessions started with dev3's mod ([send-to-claude-terminal-through-a-mod](send-to-claude-terminal-through-a-mod.md)) can take a message through Claude's own API instead.

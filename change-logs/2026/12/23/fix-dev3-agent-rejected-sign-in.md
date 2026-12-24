@@ -1,0 +1,3 @@
+Short: Revoked sign-ins renew themselves
+
+dev3 Agent now renews a ChatGPT or other subscription sign-in that the provider rejects before its saved expiry, and sends your message again, instead of failing every message until you sign in again. When it cannot be renewed, the chat says the same thing at once and in the history: sign in again and to which account, no access for this account, too many requests, or a used-up plan with the time it resets when the provider gives one. It no longer says that steps may have run when none did, Retry works after you sign in, and Copy details copies the facts without any token or personal data. Thanks to the person who reported it.

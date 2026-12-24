@@ -79,7 +79,7 @@ export default function UpdatePopoverSimulatorModal({ onClose }: { onClose: () =
 						type="button"
 						onClick={() => void load()}
 						disabled={loading}
-						className="flex-shrink-0 px-3 py-1.5 text-xs rounded-lg bg-raised hover:bg-raised-hover text-fg border border-edge transition-colors disabled:opacity-50"
+						className="secondary-lift flex-shrink-0 px-3 py-1.5 text-xs rounded-lg bg-raised hover:bg-raised-hover text-fg border border-edge transition-colors disabled:opacity-50"
 					>
 						{t("updateSim.refresh")}
 					</button>

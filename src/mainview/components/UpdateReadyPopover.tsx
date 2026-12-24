@@ -64,12 +64,10 @@ interface UpdateReadyPopoverProps {
 	version: string;
 	changelog?: UpdateChangelog | null;
 	restarting: boolean;
-	/**
-	 * Agents working right now. A WARNING, never a gate: this is an explicit manual
-	 * action, but a supervisor-owned restart can interrupt those agents. The button
-	 * stays live while the warning exposes that choice. 0 renders nothing.
-	 */
+	/** Terminal agents working right now: never a gate, so they are told apart from the chats that are. 0 renders nothing. */
 	workingTasks?: number;
+	/** A headless box: its supervisor can end those terminals with the restart, so the line warns. */
+	interruptsTerminals?: boolean;
 	/**
 	 * True on a headless `dev3 remote` box, where the restart hands the live
 	 * Cloudflare tunnel and the port to the new build — so the public URL and this
@@ -81,12 +79,12 @@ interface UpdateReadyPopoverProps {
 	agentsWorking?: number;
 	/** Set while a requested restart waits for that many chats; the panel offers Cancel instead of Restart. */
 	waitingForAgents?: number | null;
-	/** The chats are done; the restart waits for 30 s without typing. */
-	waitingForTyping?: boolean;
+	/** What that restart waits for now, in a sentence. */
+	waitingText?: string;
 	/** Nobody types; unsent chat input in this many windows or tabs holds the restart. */
 	waitingForDrafts?: number;
-	/** Where this window holds that input, so it can be found (`UnsentDraftList`). */
-	draftSpots?: ReactNode;
+	/** The row that opens the chats holding the restart (`RestartBlockerList`). */
+	blockers?: ReactNode;
 	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
 	onDiscardDrafts?: () => void;
 	onCancelRestart?: () => void;
@@ -107,12 +105,13 @@ export default function UpdateReadyPopover({
 	changelog,
 	restarting,
 	workingTasks = 0,
+	interruptsTerminals = false,
 	keepsRemoteLink = false,
 	agentsWorking = 0,
 	waitingForAgents = null,
-	waitingForTyping = false,
+	waitingText,
 	waitingForDrafts = 0,
-	draftSpots,
+	blockers,
 	onDiscardDrafts,
 	onCancelRestart,
 	onRestart,
@@ -126,7 +125,7 @@ export default function UpdateReadyPopover({
 	// that describes the build on offer. A manifest without one renders exactly as before.
 	const { core, channel, sha } = parseDisplayVersion(version);
 	return (
-		<div className="w-72 glass-float border border-edge rounded-xl shadow-2xl p-4 space-y-3">
+		<div data-flyout-host className="w-80 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto glass-float border border-edge rounded-xl shadow-2xl p-4 space-y-3">
 			<div className="flex items-center gap-2">
 				<UpdateReadyIcon className="w-5 h-5 text-accent flex-shrink-0" />
 				<div>
@@ -143,26 +142,28 @@ export default function UpdateReadyPopover({
 				</div>
 			</div>
 			<UpdateWhatsNew version={version} changelog={changelog} onSeeAllChanges={onSeeAllChanges} />
+			{(waitingForAgents !== null || agentsWorking > 0 || workingTasks > 0) && (
+				<div className="space-y-2.5 border-t border-edge pt-2.5">
+					{waitingForAgents !== null ? (
+						<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">{waitingText}</p>
+					) : agentsWorking > 0 && (
+						<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
+							{t.plural("update.agentsWorkingNote", agentsWorking)}
+						</p>
+					)}
+					{(waitingForAgents !== null || agentsWorking > 0) && blockers}
+					{workingTasks > 0 && (interruptsTerminals ? (
+						<p className="text-fg-2 text-xs flex items-start gap-1.5">
+							<span aria-hidden="true">⚠️</span>
+							<span>{t.plural("update.workingTasksWarning", workingTasks)}</span>
+						</p>
+					) : (
+						<p className="text-fg-3 text-xs" data-testid="update-terminal-agents-note">{t.plural("update.terminalAgentsNote", workingTasks)}</p>
+					))}
+				</div>
+			)}
 			{keepsRemoteLink && (
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
-			)}
-			{waitingForAgents !== null ? (
-				<>
-					<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">
-						{waitingForDrafts > 0 ? t.plural("update.waitingDraftsBody", waitingForDrafts) : waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents)}
-					</p>
-					{waitingForDrafts > 0 ? draftSpots : <p className="text-fg-3 text-xs" data-testid="update-drafts-hold-note">{t("update.draftsHoldNote")}</p>}
-				</>
-			) : agentsWorking > 0 && (
-				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
-					{t.plural("update.agentsWorkingNote", agentsWorking)}
-				</p>
-			)}
-			{workingTasks > 0 && (
-				<p className="text-fg-2 text-xs flex items-start gap-1.5">
-					<span aria-hidden="true">⚠️</span>
-					<span>{t.plural("update.workingTasksWarning", workingTasks)}</span>
-				</p>
 			)}
 			{preview ? (
 				// Preview mimics the auto-shown toast layout (restart-with-countdown +
@@ -198,7 +199,7 @@ export default function UpdateReadyPopover({
 						type="button"
 						onClick={onCancelRestart}
 						data-testid="update-cancel-restart"
-						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
+						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium secondary-lift rounded-lg text-fg border transition-colors"
 					>
 						{t("update.cancelRestart")}
 					</button>

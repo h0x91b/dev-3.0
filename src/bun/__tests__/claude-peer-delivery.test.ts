@@ -60,7 +60,7 @@ import { holdMessageForPane, sendPromptToAgentPane, sendPromptToPane } from "../
 import { sendPromptToNativePane } from "../agent-prompt-native";
 import { resetTypedPromptClaims, typedPromptClaimCount } from "../agent-typed-prompt-claims";
 import { resetClaudeInboxForTests, setClaudeInboxEndpoint } from "../claude-inbox";
-import { CLAUDE_CONNECT_WAIT_MS, CLAUDE_LATE_WORD_MS, CLAUDE_UNSURE_AFTER_MS, deliverClaudePeerMessage, replyMayStillArrive, resetClaudePeerDeliveryForTests, resolveClaudePeerRoute, settleEndedClaudeSessions } from "../claude-peer-delivery";
+import { CLAUDE_CONNECT_WAIT_MS, CLAUDE_LATE_WORD_MS, CLAUDE_UNSURE_AFTER_MS, deliverClaudePeerMessage, resetClaudePeerDeliveryForTests, resolveClaudePeerRoute, settleEndedClaudeSessions } from "../claude-peer-delivery";
 import { noteClaudeModLaunch } from "../claude-mod-launch";
 import { DEV3_HOME } from "../paths";
 import { pushCliAttention } from "../rpc-handlers/shared";
@@ -80,6 +80,21 @@ let session: FakeClaudeSession;
 const task = () => world.task as Task;
 const send = (text: string, opts: Parameters<typeof sendMessageImmediately>[4] = {}) => sendMessageImmediately(task(), text, null, COORDINATOR, { subject: "s", ...opts });
 const scheduled = (over: Partial<ScheduledMessage> = {}): ScheduledMessage => ({ id: crypto.randomUUID(), text: "later", at: new Date(0).toISOString(), target: { kind: "agent" }, source: COORDINATOR, ...over });
+
+const REMINDER_ID = "33333333-3333-4333-8333-333333333333";
+const proven = (paneId: string, agentProcess: string) => ({ paneId, sessionId: null, paneToken: "srv", agentProcess });
+const ANSWERER = { taskId: "sender-task", agent: proven("%9", "9@t") };
+const reminder = () => scheduled({
+	id: REMINDER_ID, origin: "dev3", source: undefined, author: proven("%1", "4242@then"),
+	replyReminder: { recipient: { taskId: "sender-task", projectId: "proj-1", seq: 7, agent: ANSWERER.agent }, subject: "q", delayMs: 1, sentAt: new Date(0).toISOString() },
+} as Partial<ScheduledMessage>);
+const pendingReminders = () => (task().scheduledMessages ?? []).filter((m) => m.replyReminder);
+/** The final reply, sent while Claude is busy, so it waits in Claude's queue. */
+const resolving = () => {
+	world.task = { ...task(), scheduledMessages: [reminder()] };
+	session.work();
+	return send("the answer", { resolves: { id: REMINDER_ID, from: ANSWERER } });
+};
 
 function expectNothingTyped() {
 	for (const typed of [holdMessageForPane, sendPromptToAgentPane, sendPromptToPane, sendPromptToNativePane]) expect(typed).not.toHaveBeenCalled();
@@ -412,42 +427,36 @@ describe("nobody can tell whether Claude still runs (Windows)", () => {
 		expect(outcomes()).toEqual(["unconfirmed"]);
 	});
 
-	it("lets a reminder fire once its reply is that uncertain, and a late word still ends it", async () => {
-		const waiting = scheduled({ origin: "dev3", source: undefined, replyReminder: { recipient: { taskId: "sender-task", projectId: "proj-1", seq: 7 }, subject: "q", delayMs: 1, sentAt: new Date(0).toISOString() } } as Partial<ScheduledMessage>);
-		world.task = { ...task(), scheduledMessages: [waiting] };
-		const sent = await send("the answer", { from: { taskId: "sender-task", paneId: "%1" } });
-		expect(replyMayStillArrive(sent.messageId)).toBe(true);
+	it("still ends the reminder on a late word, hours after nobody expected one", async () => {
+		await resolving();
 		await later(CLAUDE_UNSURE_AFTER_MS + 1_000);
-		expect(replyMayStillArrive(sent.messageId)).toBe(false);
-		expect(task().scheduledMessages).toHaveLength(1);
+		expect(pendingReminders()).toHaveLength(1);
 		await session.nextStep();
-		await vi.waitFor(() => expect(task().scheduledMessages).toEqual([]));
+		await vi.waitFor(() => expect(pendingReminders()).toEqual([]));
 	});
 });
 
-describe("a reply that waits in Claude's queue, and the reminder it answers", () => {
-	const reminder = () => scheduled({
-		origin: "dev3", source: undefined,
-		replyReminder: { recipient: { taskId: "sender-task", projectId: "proj-1", seq: 7 }, subject: "q", delayMs: 1, sentAt: new Date(0).toISOString() },
-	} as Partial<ScheduledMessage>);
-	const pendingReminders = () => (task().scheduledMessages ?? []).filter((m) => m.replyReminder);
-	const reply = async () => {
-		world.task = { ...task(), scheduledMessages: [reminder()] };
-		session.work();
-		await send("the answer", { from: { taskId: "sender-task", paneId: "%1" } });
-	};
-
-	it("ends the reminder only when Claude read it, and does not fire it meanwhile", async () => {
-		await reply();
+describe("a final reply that waits in Claude's queue, and the reminder it resolves", () => {
+	it("ends the reminder only when Claude read it", async () => {
+		const sent = await resolving();
+		expect(sent.resolution).toEqual({ id: REMINDER_ID, state: "on-delivery" });
 		expect(pendingReminders()).toHaveLength(1);
-		await fireScheduledMessage(project, task(), pendingReminders()[0]!, { late: false });
-		expect(session.submissions).toHaveLength(1);
 		await session.nextStep();
 		await vi.waitFor(() => expect(pendingReminders()).toEqual([]));
 	});
 
+	it("does not mute the deadline: the reminder goes out once and the late reply is still read", async () => {
+		await resolving();
+		await fireScheduledMessage(project, task(), pendingReminders()[0]!, { late: false });
+		expect(session.submissions).toHaveLength(2);
+		await session.nextStep();
+		await vi.waitFor(() => expect(pendingReminders()).toEqual([]));
+		expect(session.read.filter((text) => text.includes("the answer"))).toHaveLength(1);
+		expect(session.read.filter((text) => text.includes("No final reply"))).toHaveLength(1);
+	});
+
 	it.each(["Esc", "the session's end"])("keeps the reminder when the reply was lost to %s", async (how) => {
-		await reply();
+		await resolving();
 		if (how === "Esc") session.pressEsc();
 		else {
 			world.alive = false;
@@ -455,13 +464,13 @@ describe("a reply that waits in Claude's queue, and the reminder it answers", ()
 			await settleEndedClaudeSessions();
 		}
 		await vi.waitFor(() => expect(appendAgentMessageLogReceipt).toHaveBeenCalled());
-		await vi.waitFor(() => expect(pendingReminders()[0]!.replyReminder!.answeredBy).toBeUndefined());
 		expect(pendingReminders()).toHaveLength(1);
 	});
 
 	it("ends the reminder at once when Claude took the reply at once", async () => {
 		world.task = { ...task(), scheduledMessages: [reminder()] };
-		await send("the answer", { from: { taskId: "sender-task", paneId: "%1" } });
+		const sent = await send("the answer", { resolves: { id: REMINDER_ID, from: ANSWERER } });
+		expect(sent.resolution).toEqual({ id: REMINDER_ID, state: "resolved" });
 		expect(pendingReminders()).toEqual([]);
 	});
 });

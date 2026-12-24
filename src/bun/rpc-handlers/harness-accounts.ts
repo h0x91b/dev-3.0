@@ -21,6 +21,7 @@ import {
 	setDefaultHarnessAccount,
 	writeHarnessContextLimits,
 } from "../harness/accounts";
+import { forgetUsageReadings } from "../harness/usage-readings";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
 import { getPushMessage } from "./shared";
@@ -32,6 +33,7 @@ function defaultDeps(): SignInDeps {
 		push: (state) => getPushMessage()?.("harnessSignInChanged", state),
 		accountsChanged: (accountId) => {
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
+			forgetUsageReadings(accountId, deps.root);
 			getPushMessage()?.("harnessAccountsChanged", {});
 			relookUpEmails(accountId);
 		},
@@ -133,6 +135,7 @@ export const harnessAccountsHandlers = {
 		await signIns.closeForAccount(params.accountId);
 		await stopHarnessAccountWorker(params.accountId, "its dev3 harness account was removed");
 		removeHarnessAccount(params.accountId, deps.root);
+		forgetUsageReadings(params.accountId, deps.root);
 		return changed();
 	},
 	/**
@@ -150,6 +153,7 @@ export const harnessAccountsHandlers = {
 			// Even a sign-out that rejects may have removed the entry ("still refused", review 2599 DW1): refresh anyway.
 			// A turn worker on the account still holds the signed-out credential in memory.
 			retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
+			forgetUsageReadings(params.accountId, deps.root);
 			changed();
 		}
 		return listHarnessAccounts(deps.root);

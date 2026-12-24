@@ -48,6 +48,28 @@ describe("readHarnessImage", () => {
 	});
 });
 
+describe("getHarnessMediaUrl", () => {
+	const url = (src: unknown) => harnessConversationHandlers.getHarnessMediaUrl({ projectId: "p1", taskId: "t1", src } as never);
+
+	it("mints a link that names no file, only for a player's file in the task's own worktree", async () => {
+		writeFileSync(join(worktree, "tone.mp3"), "ID3 tone");
+		writeFileSync(join(worktree, "..", "other.mp3"), "ID3 other task");
+		symlinkSync(join(worktree, "..", "other.mp3"), join(worktree, "leak.mp3"));
+		const link = await url("tone.mp3");
+		expect(link?.url.endsWith(link.path)).toBe(true);
+		expect(link?.url).not.toContain(worktree);
+		for (const src of ["leak.mp3", "../other.mp3", "shot.png", "secret.png", 7]) expect(await url(src)).toBeNull();
+	});
+
+	it("mints nothing while the setting is off, and refuses a terminal task", async () => {
+		writeFileSync(join(worktree, "tone.mp3"), "ID3 tone");
+		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", worktreePath: worktree } as never);
+		await expect(url("tone.mp3")).rejects.toThrow(/Only a harness task/);
+		setOwnHarnessEnabled(false);
+		expect(await url("tone.mp3")).toBeNull();
+	});
+});
+
 describe("answerHarnessQuestion", () => {
 	it("passes on picks, an option with a remark, or the user's words, and refuses an answer with none of them", async () => {
 		const answer = vi.spyOn(HarnessConversations.prototype, "answer").mockResolvedValue({ answered: true });

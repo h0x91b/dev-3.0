@@ -1,7 +1,6 @@
 /**
  * The user's Abort of one running tool call, inside its turn's worker: the call gets its own AbortController, linked
- * to the turn's, so aborting it cancels only its own work (pi's bash kills its process group, a subagent stops its
- * child turn) while its siblings and the turn go on. Only tools whose `execute` honours its signal are offered.
+ * to the turn's, so aborting it cancels only its own work (pi's bash kills its process group) while its siblings and the turn go on. Only tools whose `execute` honours its signal are offered.
  * Design: `decisions/2026/12/21/abort-one-tool-call.md`. The pi module is never imported here.
  */
 import { ABORTABLE_TOOLS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
@@ -12,6 +11,9 @@ export const USER_ABORT_REASON = "dev3-user-aborted-tool-call";
 /** What the model reads after a user-aborted call's partial output: never a cue to run it again. */
 export const USER_ABORTED_NOTE =
 	"[dev3] The user aborted this tool call while it was running. Its work was cancelled; any output above is partial. Do not run it again unless the user asks.";
+
+/** The result of a call a cancelled turn never ran. */
+export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
 
 /** The `details` key a user-aborted result carries, in the live event and the stored session alike. */
 export const USER_ABORTED_DETAIL = "dev3UserAborted";

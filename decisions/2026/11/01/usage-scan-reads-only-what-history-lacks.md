@@ -1,5 +1,7 @@
 # Usage scan reads only what the history lacks
 
+Superseded on 2026-12-24 by `decisions/2026/12/24/usage-history-sqlite-off-main-thread.md`: the scan runs in a worker, and the per-file stamps live in the history database, so the in-memory map, its invalidation and the retry are gone. What counts as an unchanged file still holds.
+
 ## Context
 
 `getAgentUsage` (`src/bun/rpc-handlers/agent-usage.ts`) read and parsed every Claude and Codex transcript synchronously on every call. With 4.4 GB of transcripts that kept the app unreachable for 20–80 s, so other socket calls timed out and `dev3 stats usage --since 7d` hit the CLI's 30 s limit. The Stats page makes the same call.

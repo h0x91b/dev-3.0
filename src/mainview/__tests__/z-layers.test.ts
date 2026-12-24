@@ -14,6 +14,7 @@ const ABOVE_TOAST: Record<string, number[]> = {
 	"components/AgentAccountIndicator.tsx": [10000],
 	"components/CompletionOwnerMenu.tsx": [9999],
 	"components/ControlMenu.tsx": [10000, 10001],
+	"components/Dev3AccountField.tsx": [10000],
 	"components/FavoritesMenu.tsx": [10000],
 	"components/FileExplorer.tsx": [10000, 10001],
 	"components/HeaderFlyoutPanel.tsx": [1200],

@@ -1,3 +1,5 @@
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/async-subagents.md`: a `subagent` call ends as it starts the child, so only `bash` is abortable. The child has a stop of its own, and a call inside it is bound by the child's id alone.
+
 # Abort one running tool call, not the turn
 
 ## Context

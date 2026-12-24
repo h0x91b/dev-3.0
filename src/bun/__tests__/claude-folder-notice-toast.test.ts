@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync as spawnSyncNode } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../shared/types";
+import { createSpawnMock } from "./git-test-helpers";
 
 // The switch preview and the add notice only read the env; a refused folder must not toast from them
 // (the fallback toast belongs to the launch). Runs the real resolver over a repo that tracks the login.
@@ -47,10 +48,7 @@ describe("Claude folder reads raise no fallback toast", () => {
 		vi.doMock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 		vi.doMock("../spawn", async (importOriginal) => ({
 			...(await importOriginal<typeof import("../spawn")>()),
-			spawnSync: (cmd: string[], opts: { cwd: string; env?: Record<string, string> }) => {
-				const res = spawnSyncNode(cmd[0], cmd.slice(1), { cwd: opts.cwd, env: { ...process.env, ...opts.env } });
-				return { exitCode: res.status, stdout: res.stdout, stderr: res.stderr };
-			},
+			spawn: createSpawnMock().spawn,
 		}));
 		// The allow check keeps every folder on macOS; the refusal, and so the toast, happens elsewhere.
 		Object.defineProperty(process, "platform", { value: "linux" });

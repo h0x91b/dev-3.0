@@ -712,7 +712,7 @@ describe("task.move — agent-initiated launch approval", () => {
 			pushFn.mockClear();
 			const foreign = requestAgentLaunchApproval({ ...req, task: { ...target, foreignCode: true } });
 			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.objectContaining({
-				foreignCode: true, suggested: { agentId: DEV3_AGENT_ID, configId: "dev3-ask-changes" },
+				foreignCode: true, suggested: { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK },
 			})));
 			resolveAgentRequest(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].requestId, { approved: false });
 			await foreign;
@@ -737,6 +737,40 @@ describe("task.move — agent-initiated launch approval", () => {
 		} finally {
 			vi.mocked(loadSettings).mockReturnValue(base as never);
 			setOwnHarnessEnabled(false);
+		}
+	});
+
+	it("never lets an agent's suggestion loosen permissions on someone else's code past Settings or the task's own mode", async () => {
+		const ASK = "dev3-ask-changes|model=mock/x";
+		const NEVER = "dev3-never-ask|model=mock/x";
+		vi.mocked(getPushMessage).mockReturnValue(null);
+		const base = { updateChannel: "stable", taskSortOrder: "oldest-first", agentLaunchAutoApproveMinutes: 0 };
+		const preset = (configId: string | null) => ({ ...base, ...(configId ? { defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: configId } : {}) });
+		const launched = async (task: Partial<Task>, saved: string | null, configId = NEVER) => {
+			const target = makeTask(task);
+			setupBoard(target);
+			vi.mocked(loadSettings).mockReturnValue(preset(saved) as never);
+			vi.mocked(launchTaskWithAgentChoice).mockClear().mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+			await requestAgentLaunchApproval({
+				project: makeProject(), task: target, targetStatus: "in-progress", preApproved: true,
+				requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" },
+				suggested: { agentId: "builtin-dev3", configId },
+			});
+			return vi.mocked(launchTaskWithAgentChoice).mock.calls[0][0].choice.variants[0].configId;
+		};
+		try {
+			expect(await launched({ foreignCode: true }, null)).toBe(NEVER);
+			expect(await launched({ foreignCode: true }, "dev3-ask-changes")).toBe(ASK);
+			expect(await launched({ foreignCode: true, agentId: "builtin-dev3", configId: "dev3-ask-changes" }, null)).toBe(ASK);
+			// An old chat being reopened: Never ask is stored, Ask is what it ran in.
+			const old = { foreignCode: true, status: "completed", agentId: "builtin-dev3", configId: "dev3-never-ask" } as const;
+			expect(await launched(old, null)).toBe(ASK);
+			expect(await launched({ ...old, foreignBypass: true }, "dev3-ask-changes")).toBe(NEVER);
+			// Tightening is always allowed, and own code is not touched.
+			expect(await launched({ foreignCode: true }, null, ASK)).toBe(ASK);
+			expect(await launched({}, "dev3-ask-changes")).toBe(NEVER);
+		} finally {
+			vi.mocked(loadSettings).mockReturnValue(base as never);
 		}
 	});
 

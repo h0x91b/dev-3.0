@@ -67,7 +67,17 @@ describe("UpdateReadyPopover", () => {
 });
 
 describe("UpdateReadyPopover — restart context", () => {
-	function renderWith(props: { workingTasks?: number; keepsRemoteLink?: boolean }) {
+	it("puts what's new above what the restart waits for", () => {
+		render(
+			<I18nProvider>
+				<UpdateReadyPopover version="1.45.2" changelog={CHANGELOG} restarting={false} waitingForAgents={1} waitingText="waits" blockers={<span>row</span>} onRestart={() => {}} onSeeAllChanges={() => {}} />
+			</I18nProvider>,
+		);
+		const news = screen.getByText("What's new in v1.45.2");
+		for (const later of ["waits", "row"]) expect(news.compareDocumentPosition(screen.getByText(later)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	function renderWith(props: { workingTasks?: number; interruptsTerminals?: boolean; keepsRemoteLink?: boolean }) {
 		return render(
 			<I18nProvider>
 				<UpdateReadyPopover
@@ -88,9 +98,15 @@ describe("UpdateReadyPopover — restart context", () => {
 		expect(screen.queryByText(/public link/)).toBeNull();
 	});
 
-	it("warns about working agents but leaves the explicit restart action enabled", () => {
-		renderWith({ workingTasks: 3 });
-		expect(screen.getByText(/3 agents are working/)).toBeInTheDocument();
+	it("says working terminal agents do not hold a desktop restart, without a warning", () => {
+		renderWith({ workingTasks: 8 });
+		expect(screen.getByTestId("update-terminal-agents-note")).toHaveTextContent("8 terminal agents are also working. They do not hold the restart.");
+		expect(screen.queryByText(/interrupt/)).toBeNull();
+	});
+
+	it("warns that a headless restart can interrupt terminal agents but leaves the explicit action enabled", () => {
+		renderWith({ workingTasks: 3, interruptsTerminals: true });
+		expect(screen.getByText(/3 terminal agents are working/)).toBeInTheDocument();
 		expect(screen.getByText(/can interrupt them/)).toBeInTheDocument();
 		const restart = screen.getByRole("button", { name: "Restart to Update" });
 		expect((restart as HTMLButtonElement).disabled).toBe(false);
@@ -98,7 +114,7 @@ describe("UpdateReadyPopover — restart context", () => {
 
 	it("uses the singular for one agent", () => {
 		renderWith({ workingTasks: 1 });
-		expect(screen.getByText(/1 agent is working/)).toBeInTheDocument();
+		expect(screen.getByText(/1 terminal agent is also working/)).toBeInTheDocument();
 	});
 
 	it("promises the public link survives on a headless box — 'restart' on a phone otherwise reads as losing the link", () => {

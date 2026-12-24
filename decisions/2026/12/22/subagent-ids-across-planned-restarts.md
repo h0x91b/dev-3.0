@@ -1,3 +1,5 @@
+> Superseded on 2026-12-23 by `decisions/2026/12/23/async-subagents.md`: the host numbers a run's children from the ledger, which a restart keeps, so new ids are plain again. Ids of the form `<leaf>.<n>` stay in old sessions.
+
 # Subagent ids name the planned restart they follow
 
 ## Context

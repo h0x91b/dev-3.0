@@ -5,7 +5,7 @@
  * never leaves the machine.
  */
 import { describe, it, expect } from "vitest";
-import { redactPaths } from "../analytics";
+import { redactPaths } from "../redact-paths";
 
 describe("redactPaths", () => {
 	it("keeps the basename and drops the directory tree above it", () => {
@@ -23,6 +23,24 @@ describe("redactPaths", () => {
 			.toBe("at …/app.js:1:2");
 		expect(redactPaths("views://mainview/assets/index-abc123.js"))
 			.toBe("…/index-abc123.js");
+	});
+
+	it.each([
+		["https://media.test/acme/clip.mp4?sig=SECRET#frag", "…"],
+		["https://media.test/clip.mp4?next=/a/SECRET", "…"],
+		["https://media.test/it's(SECRET)?sig=SECRET", "…"],
+		["wss://host.test/rpc?token=SECRET", "…"],
+		["load 'https://media.test/SECRET.js'", "load '…'"],
+		["blob:https://media.test/SECRET", "blob:…"],
+	])("keeps nothing of a web address: %s", (text, expected) => {
+		expect(redactPaths(text)).toBe(expected);
+	});
+
+	it("keeps the file name of our own script in a stack line, without its query", () => {
+		const { origin } = window.location;
+		expect(redactPaths(`at x (${origin}/assets/index-abc.js:1:2)`)).toBe("at x (…/index-abc.js:1:2)");
+		expect(redactPaths(`${origin}/assets/index-abc.js?token=SECRET`)).toBe("…/index-abc.js");
+		expect(redactPaths(`${origin}/file/SECRET/notes.txt`)).toBe("…");
 	});
 
 	it("redacts every path in one string, not just the first", () => {

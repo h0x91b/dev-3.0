@@ -107,7 +107,9 @@ export function testTierPlugin(repoRoot: string) {
 	return {
 		name: "dev3-test-tiers",
 		configureVitest({ vitest }: { vitest: { config: { reporters: unknown[] } } }) {
-			vitest.config.reporters.push(new TestTierReporter(repoRoot));
+			// Vitest calls this once per project on one list of reporters, and loads this module anew for each.
+			const added = vitest.config.reporters.some((reporter) => (reporter as object).constructor.name === TestTierReporter.name);
+			if (!added) vitest.config.reporters.push(new TestTierReporter(repoRoot));
 		},
 	};
 }

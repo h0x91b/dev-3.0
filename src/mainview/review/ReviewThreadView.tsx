@@ -97,7 +97,7 @@ export function ReviewThreadView({
 									<button
 										type="button"
 										onClick={onCancelEdit}
-										className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center rounded-md border border-edge bg-base px-3 text-xs font-semibold text-fg-2 transition-colors hover:bg-elevated-hover"
+										className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center secondary-lift rounded-md border px-3 text-xs font-semibold text-fg-2 transition-colors"
 									>
 										{t("infoPanel.diffCommentCancel")}
 									</button>
@@ -143,7 +143,7 @@ export function ReviewThreadView({
 												className={`${SECONDARY_BUTTON} ${
 													comment.sentAt
 														? "border-success/40 bg-success/10 text-success"
-														: "border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+														: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 												}`}
 											>
 												<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
@@ -163,7 +163,7 @@ export function ReviewThreadView({
 												onStartEdit(comment.id);
 											}}
 											aria-label={t("infoPanel.diffReviewEdit")}
-											className="inline-flex h-7 items-center justify-center rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover"
+											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
 										>
 											{t("infoPanel.diffReviewEdit")}
 										</button>
@@ -252,7 +252,7 @@ function ReviewReplyField({ mode, onSubmit }: { mode: "reply" | "addition"; onSu
 				type="submit"
 				disabled={!trimmed || sending}
 				data-testid="inline-comment-reply-send"
-				className={`${SECONDARY_BUTTON} shrink-0 border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted`}
+				className={`${SECONDARY_BUTTON} shrink-0 secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted`}
 			>
 				<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{"\uf1d8"}</span>
 				<span>{sending

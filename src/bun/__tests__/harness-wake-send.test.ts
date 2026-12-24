@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
@@ -58,6 +58,9 @@ function setTask(over: Partial<Task> = {}) {
 	writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
 	stored = { id: "t1", projectId: "p1", agentId: "builtin-dev3", accountId: "a1", accountLabel: "A", status: "user-questions", worktreePath: worktree, hibernated: true, ...over } as Task;
 }
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-wake-send-"));

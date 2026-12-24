@@ -1,6 +1,6 @@
 import { encodeAgentHandle, chatAgentHandle } from "./agent-handle";
 import type { AgentMessageOrigin } from "./agent-message-log";
-import { replyReminderRecipientRef } from "./reply-reminder";
+import { replyReminderDeliveryTime, replyReminderRecipientRef } from "./reply-reminder";
 import type { ScheduledMessage } from "./types";
 
 const PREVIEW_CHARS = 160;
@@ -28,8 +28,10 @@ export interface ReplyReminderListing {
 	id: string;
 	/** `counting`: due at {@link at}. `not-started`: the scheduled message it follows was not delivered yet. */
 	state: "counting" | "not-started";
-	/** ISO instant, UTC; null until it is counting. */
+	/** The exact deadline, an ISO instant in UTC; null until it is counting. */
 	at: string | null;
+	/** When dev3 delivers it: {@link at} rounded up to the shared five-minute mark. */
+	deliveredAt: string | null;
 	delayMs: number;
 	recipient: {
 		/** As `<seq:N>`, plus the variant or the addressed agent. */
@@ -88,6 +90,7 @@ export function toReplyReminderListing(
 				id,
 				state: waiting ? "not-started" : "counting",
 				at: waiting ? null : at,
+				deliveredAt: waiting ? null : new Date(replyReminderDeliveryTime(new Date(at).getTime())).toISOString(),
 				delayMs: reminder.delayMs,
 				recipient: {
 					ref: replyReminderRecipientRef(recipient, viewer.projectId),

@@ -191,6 +191,8 @@ rounded-xl | hover:bg-accent-hover | transition-colors
 px-3 py-1.5 | bg-elevated text-fg | text-sm
 rounded-lg | transition-colors
 ```
+On a dialog, panel or diff add `secondary-lift` (`index.css`): those fills are darker than the surface there, so an
+enabled button would look disabled. It sets fill and edge only, and only while the button is enabled.
 
 **Ghost:**
 ```

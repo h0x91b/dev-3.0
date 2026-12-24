@@ -104,7 +104,7 @@ export function PrConversationBlock({
 						className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors ${
 							showResolved
 								? "border-accent/40 bg-accent/15 text-accent"
-								: "border-edge bg-base text-fg-2 hover:bg-elevated-hover"
+								: "secondary-lift text-fg-2"
 						}`}
 					>
 						{t("infoPanel.prShowResolved", { count: String(resolvedCount) })}
@@ -118,7 +118,7 @@ export function PrConversationBlock({
 					aria-label={t("infoPanel.prRefresh")}
 					title={t("infoPanel.prRefresh")}
 					data-testid="pr-comments-refresh"
-					className={`header-anim inline-flex h-6 w-6 items-center justify-center rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted${refreshing ? " hdr-rescan-busy" : ""}`}
+					className={`header-anim inline-flex h-6 w-6 items-center justify-center secondary-lift rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted${refreshing ? " hdr-rescan-busy" : ""}`}
 				>
 					<RescanIcon className="w-3.5 h-3.5" />
 				</button>
@@ -130,7 +130,7 @@ export function PrConversationBlock({
 						rel="noreferrer"
 						aria-label={t("infoPanel.prOpenOnGithub")}
 						title={t("infoPanel.prOpenOnGithub")}
-						className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover hover:text-accent"
+						className="inline-flex h-6 w-6 items-center justify-center secondary-lift rounded-md border text-fg-2 transition-colors hover:text-accent"
 					>
 						<span aria-hidden="true" className="text-xs leading-none" style={{ fontFamily: NERD_FONT }}>
 							{EXTERNAL_LINK_GLYPH}
@@ -145,7 +145,7 @@ export function PrConversationBlock({
 					<button
 						type="button"
 						onClick={onRefresh}
-						className="inline-flex h-6 items-center rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover"
+						className="inline-flex h-6 items-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
 					>
 						{t("infoPanel.prRetry")}
 					</button>

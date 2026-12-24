@@ -2,6 +2,7 @@ import type { GlobalSettings } from "../../../shared/types";
 import { ownHarnessOn } from "../../../shared/own-harness";
 import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
 import type { TFunction } from "../../i18n";
+import { SubagentRoleList } from "../../harness/SubagentRoleList";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -28,6 +29,13 @@ export default function Dev3AgentSettingsSection({
 		<SettingsSection title={t("settings.dev3AgentSection")} description={t("settings.dev3AgentSectionDesc")}>
 			<SettingsEntry anchor="harness-response-style">
 				<HarnessResponseStyleSetting t={t} value={globalSettings.harnessResponseStyle} onChange={onResponseStyleChange} />
+			</SettingsEntry>
+			<SettingsEntry anchor="harness-subagent-roles">
+				<div data-testid="harness-subagent-roles">
+					<p className="block text-fg text-sm font-semibold mb-2">{t("subagentRoles.title")}</p>
+					<p className="text-fg-3 text-sm mb-3">{t("subagentRoles.settingsDesc")}</p>
+					<SubagentRoleList ids={null} />
+				</div>
 			</SettingsEntry>
 			<SettingsEntry anchor="harness-auto-copy-selection">
 				<div data-testid="harness-auto-copy-selection">

@@ -8,20 +8,24 @@
  * that changes any of these behaviours fails here, not in a user's task.
  */
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
+import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { HarnessContextItem, HarnessContextManifest } from "../../../shared/harness-context";
+import { resolveContractScenarios } from "../../../../test-workers";
+import type { HarnessContextItem, HarnessContextManifest, HarnessContextSkill } from "../../../shared/harness-context";
 import type { HarnessContextChoicesState } from "../../../shared/harness-context-choices";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
+import type { SubagentDetails } from "../subagents";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
+import { TestPrograms } from "./test-programs";
+import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -65,6 +69,7 @@ const SCENARIOS = [
 	"prompt-images",
 	"image-refusal",
 	"foreign-trust",
+	"foreign-bypass",
 	"global-agents",
 	"trusted-tier",
 	"project-skills",
@@ -77,7 +82,8 @@ const SCENARIOS = [
 	"refusal",
 	"task-turn",
 	"conversation",
-	"claude-default",
+	"account-routing",
+	"account-auto",
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
@@ -88,7 +94,8 @@ const SCENARIOS = [
 	"approvals",
 	"live-approvals",
 	"subagents",
-	"subagent-confirms",
+	"async-subagents",
+	"subagent-roles",
 	"subagent-restart",
 	"memory",
 	"memory-leak",
@@ -111,20 +118,19 @@ const SCENARIOS = [
 	"context-fold-block",
 	"context-fold-topic",
 	"abort-compact-fold",
-	"skill-lifecycle",
+	"ui-blocks-catalog",
 	"context-choices",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
 	"context-limits",
-	"system-context",
 	"no-agent-compact",
 	"context-boundary",
 	"context-boundary-turns",
-	"astra-chatgpt",
-	"context-budget",
+	"provider-auth-wire",
 	"luna-compact",
 	"steer",
+	"steer-interrupt",
 	"recall-steer",
 	"agent-steer",
 	"mcp",
@@ -140,17 +146,7 @@ type Scenario = (typeof SCENARIOS)[number];
 let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
-
-function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ code: number | null; stderr: string }> {
-	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
-		let stderr = "";
-		child.stderr.on("data", (chunk) => {
-			stderr += String(chunk);
-		});
-		child.on("close", (code) => done({ code, stderr }));
-	});
-}
+const programs = new TestPrograms();
 
 function output<T>(scenario: Scenario): T {
 	const value = results.get(scenario);
@@ -161,9 +157,9 @@ function output<T>(scenario: Scenario): T {
 beforeAll(async () => {
 	root = mkdtempSync(join(tmpdir(), "dev3-harness-contract-"));
 	chunkDir = join(root, "harness");
-	const build = await run("bun", ["scripts/build-harness-chunk.ts", chunkDir], REPO);
+	const build = await programs.run("bun", ["scripts/build-harness-chunk.ts", chunkDir], { cwd: REPO });
 	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
-	// Each is a bun process of about 500 MB: all at once they starve a 4-core runner until turns fail.
+	// Each is a bun process of about 500 MB with workers of its own: too many at once starve the machine until turns fail.
 	const waiting = [...SCENARIOS];
 	const next = async (): Promise<void> => {
 		const scenario = waiting.shift();
@@ -171,17 +167,57 @@ beforeAll(async () => {
 		const workDir = mkdtempSync(join(root, `${scenario}-`));
 		// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
-		const env = { ...process.env, HOME: join(workDir, "home") };
-		const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
+		// Bun caches a worker's transpiled code with `process.env.HOME` written into it, so a shared cache gives every
+		// scenario the first one's HOME.
+		const env = { ...process.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
+		const outcome = await programs.run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], { cwd: REPO, env });
 		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		return next();
 	};
-	await Promise.all(Array.from({ length: Math.max(8, availableParallelism() * 3) }, next));
-}, 300_000);
+	try {
+		await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+	} catch (error) {
+		await programs.stop();
+		throw error;
+	}
+	// A capped run on a machine other agents load takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
+}, process.env.CI ? 300_000 : 1_800_000);
 
-afterAll(() => {
+afterAll(async () => {
+	// A beforeAll that ran out of time leaves its scenarios running.
+	await programs.stop();
 	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("permissions on someone else's code", () => {
+	it("runs bypass only where a launch or the person put it, through a restart, and never on an old chat's hidden one", () => {
+		const result = output<Record<string, unknown>>("foreign-bypass");
+		const asked = { mode: "dev3-ask-changes", asked: true, ran: 0 };
+		const free = { mode: "dev3-never-ask", asked: false, ran: 1 };
+		expect(result).toEqual({
+			// A chat from before the mark: Never ask stored, Ask enforced, also after a restart.
+			old: asked,
+			oldRestarted: asked,
+			// Another model picked by hand does not turn it on.
+			oldOtherModel: asked,
+			launched: free,
+			launchedRestarted: free,
+			// Off, on, and off again by hand, each kept over a restart.
+			switchedToAsk: asked,
+			switchedToAskRestarted: asked,
+			switchedToBypass: free,
+			switchedToBypassRestarted: free,
+			neighbour: asked,
+			ordinary: free,
+			ordinaryAsk: asked,
+			// Switched while a card waits: that batch stays the person's to answer, the next one runs freely.
+			pending: { stillAsked: true, ranBeforeAnswer: 0, ranAfterDeny: 0, next: free },
+			// The rest of the foreign-code rules do not read the mode.
+			guards: { evilLoaded: false, branchInstructions: false, foreignTurns: true },
+			strayErrors: [],
+		});
+	});
 });
 
 describe("the built chunk", () => {
@@ -243,6 +279,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			picked: ready("claude-fable-5-2"),
 			pickedOlder: ready("claude-opus-5-5"),
 			pickedOnly: ready("claude-fable-5-2"),
+			// Picked on a subscription, and only a key is left: the conversation never reaches it.
+			onKeyNow: { result: { state: "failed", error: "payment" }, sent: [] },
+			onItsKey: ready("claude-opus-5-6"),
 		});
 	});
 
@@ -1187,7 +1226,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
 				const summary = run.counts.find((count) => count.summary);
 				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
-				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_000);
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_200);
 			}
 		});
 
@@ -1673,17 +1712,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.undone).toBe(1);
 	});
 
-	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
-		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
+	it("runs a subagent at its route's effort, or its model's default, and never at its parent's (H13b)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; started: string[]; childFiles: number } }>("thinking-level");
 		expect(subagents.outcome).toBe("settled");
-		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
-		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
-		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
-			'subagent (error): thinkingLevel "max" is not available on fake/fake-reasoning; supported levels: off, minimal, low, medium, high',
-			'subagent (error): thinkingLevel "high" is not available on fake/fake-text; supported levels: off',
-		]);
-		expect(subagents.toolResults.filter((line) => line.startsWith("subagent: done"))).toHaveLength(2);
-		// A refused call takes no spawn number, starts nothing and writes no session (review 2682 N1).
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:medium"]);
 		expect(subagents.started).toEqual([":sub:1", ":sub:2"]);
 		expect(subagents.childFiles).toBe(2);
 	});
@@ -1734,14 +1766,15 @@ describe("the user's Abort of one running call", () => {
 		late: string;
 		ends: { toolName: string; isError: boolean; userAborted: boolean; text: string }[];
 		childEnds: { isError: boolean; userAborted: boolean }[];
+		children: { outcome: string; stopCause?: string }[];
 		models: string[];
 		lastParentRaw: string;
 		stored: { toolName: string; isError: boolean; userAborted: boolean }[];
 		settledAfterAbortMs: number;
 	};
 	type Out = {
-		parent: Part & { wrongRun: string; wrongCall: string; first: string; duplicate: string; subagent: string };
-		nested: Part & { inner: string; parentLongAliveAfterChild: boolean; long: string; childOutcome: string };
+		parent: Part & { wrongRun: string; wrongCall: string; first: string; duplicate: string; launch: string; stopped: number };
+		nested: Part & { inner: string; parentLongAliveAfterChild: boolean; long: string };
 		otherChat: { outcome: string; toolResults: string[] };
 		canaryAlive: boolean;
 	};
@@ -1749,7 +1782,7 @@ describe("the user's Abort of one running call", () => {
 	// Calls end in whatever order their work allows on a loaded box: compare what ended, not the order.
 	const ended = (part: Part) => part.ends.map((end) => `${end.toolName} error=${end.isError} aborted=${end.userAborted}`).sort();
 
-	it("kills the aborted bash's and subagent's whole process trees, and only theirs", () => {
+	it("kills the aborted bash's and the stopped subagent's whole process trees, and only theirs", () => {
 		const { parent, nested, canaryAlive, otherChat } = out();
 		for (const part of [parent, nested]) {
 			expect(Object.values(part.aliveBefore)).toEqual([true, true, true, true]);
@@ -1761,7 +1794,9 @@ describe("the user's Abort of one running call", () => {
 
 	it("acts only on the live call it names: another run, an unknown id, a repeat and a late click abort nothing", () => {
 		const { parent } = out();
-		expect(parent).toMatchObject({ wrongRun: "not-running", wrongCall: "not-running", first: "aborting", subagent: "aborting", late: "not-running" });
+		expect(parent).toMatchObject({ wrongRun: "not-running", wrongCall: "not-running", first: "aborting", late: "not-running" });
+		// The launch itself is over at once: what the user stops is the subagent.
+		expect(parent).toMatchObject({ launch: "not-running", stopped: 1, children: [{ outcome: "aborted", stopCause: "user-aborted" }] });
 		// The first Abort settled the call before the second click arrived: nothing is left to abort.
 		expect(["aborting", "not-running"]).toContain(parent.duplicate);
 	});
@@ -1769,22 +1804,21 @@ describe("the user's Abort of one running call", () => {
 	it("settles each aborted call once, with partial output and an explicit note; siblings finish; the parent goes on", () => {
 		const { parent } = out();
 		expect(parent.outcome).toBe("settled");
-		expect(ended(parent)).toEqual(["bash error=false aborted=false", "bash error=false aborted=false", "bash error=true aborted=true", "subagent error=true aborted=true"]);
+		expect(ended(parent)).toEqual(["bash error=false aborted=false", "bash error=false aborted=false", "bash error=true aborted=true", "subagent error=false aborted=false"]);
 		const aborted = parent.ends.filter((end) => end.userAborted);
 		expect(aborted.find((end) => end.toolName === "bash")?.text).toContain("long-started");
-		expect(aborted.find((end) => end.toolName === "subagent")?.text).toContain("the user aborted it");
-		expect(parent.ends.filter((end) => !end.isError).map((end) => end.text).sort()).toEqual(["sibling-a-ok\n", "sibling-b-ok\n"]);
+		expect(parent.ends.filter((end) => !end.isError && end.toolName === "bash").map((end) => end.text).sort()).toEqual(["sibling-a-ok\n", "sibling-b-ok\n"]);
 		// The session file stores the calls in batch order: the long bash and the subagent first.
-		expect(parent.stored.map((entry) => entry.userAborted)).toEqual([true, true, false, false]);
+		expect(parent.stored.map((entry) => entry.userAborted)).toEqual([true, false, false, false]);
 		// One more model call with every result and the note, and nothing run again.
 		expect(parent.models.filter((model) => model === "fake-abort-batch")).toHaveLength(2);
-		expect(parent.lastParentRaw.match(/The user aborted this tool call/g)).toHaveLength(2);
+		expect(parent.lastParentRaw.match(/The user aborted this tool call/g)).toHaveLength(1);
 		expect(parent.lastParentRaw.match(/sleep 600 & echo/g)).toHaveLength(1);
 	});
 
 	it("aborts a call inside a subagent alone: the child answers, the parent's own long call keeps running until aborted", () => {
 		const { nested } = out();
-		expect(nested).toMatchObject({ inner: "aborting", parentLongAliveAfterChild: true, long: "aborting", childOutcome: "settled", outcome: "settled" });
+		expect(nested).toMatchObject({ inner: "aborting", parentLongAliveAfterChild: true, long: "aborting", children: [{ outcome: "settled" }], outcome: "settled" });
 		expect(nested.childEnds).toEqual([{ isError: true, userAborted: true }]);
 		expect(ended(nested)).toEqual(["bash error=false aborted=false", "bash error=false aborted=false", "bash error=true aborted=true", "subagent error=false aborted=false"]);
 	});
@@ -1963,7 +1997,7 @@ describe("features the chunk must carry", () => {
 	});
 
 	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {
-		const out = output<{ data: string; vision: string; visionRaw: string[]; blind: string; blindRaw: string[]; users: unknown[]; blindUsers: unknown[]; stored: boolean }>("prompt-images");
+		const out = output<{ data: string; vision: string; visionRaw: string[]; blind: string; blindRaw: string[]; users: unknown[]; blindUsers: unknown[]; stored: boolean; tallNoted: boolean; tallUsers: unknown[] }>("prompt-images");
 		expect(out.vision).toBe("settled");
 		const visionUser = out.visionRaw.find((message) => message.includes("what is this")) ?? "";
 		expect(visionUser).toContain(`data:image/png;base64,${out.data}`);
@@ -1975,6 +2009,9 @@ describe("features the chunk must carry", () => {
 		const image = { index: 0, mimeType: "image/png", bytes: Buffer.from(out.data, "base64").length, width: 8, height: 8 };
 		expect(out.users).toEqual([{ text: "what is this", images: [image] }]);
 		expect(out.blindUsers).toEqual([{ text: "", images: [image] }]);
+		// pi notes a resize inside the stored prompt: the view shows, and matches by, the words the user sent.
+		expect(out.tallNoted).toBe(true);
+		expect(out.tallUsers).toEqual([{ text: "a tall one", sizes: [2000, 8] }]);
 	});
 });
 
@@ -2101,7 +2138,7 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("sends no context list for a subagent's turn, and lists the subagent roles on the parent's", () => {
 		const { subagent } = out();
 		expect(subagent.manifests).toHaveLength(1);
-		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
+		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout", "vision"]);
 	});
 
 	it("marks a foreign-code turn's list, without the branch's own files", () => {
@@ -2553,6 +2590,8 @@ describe("account models (H8)", () => {
 		models: string[];
 		names: Record<string, string>;
 		astraLevels: string[] | null;
+		catalogOnly: string[];
+		unconfirmed: number;
 		codexRequests: { url: string; authorization: string; accountId: string }[];
 		access: string;
 		hiddenError?: string;
@@ -2577,72 +2616,77 @@ describe("account models (H8)", () => {
 		});
 	});
 
+	it("marks a provider with no live list as named by a catalog only, and one whose list was read as neither", () => {
+		const { catalogOnly, unconfirmed } = output<AccountModels>("account-models");
+		expect(catalogOnly).toEqual(["fake"]);
+		expect(unconfirmed).toBe(0);
+	});
+
 	it("gives a turn the same list, so a model the backend hides is not configured", () => {
 		expect(output<AccountModels>("account-models").hiddenError).toMatch(/model openai-codex\/gpt-6-luna is not configured/);
 	});
 });
 
-describe("a direct Claude account with no model picked", () => {
-	type Sent = { shown: string[]; outcome: string; sent: string[]; bearer: boolean[] };
-	type Out = {
-		cases: Record<string, Sent>;
-		begun: Sent[];
-		fresh: Sent;
-		keptNew: Sent;
-		heldFable: Sent;
-		unnamedSent: string[];
-		noMetadata: Sent & { asked: number };
-		mixed: Record<string, string[]>;
-		refused404: Sent;
-		refused403: Sent;
-	};
-	const out = () => output<Out>("claude-default");
-	const FABLE = "claude-fable-5-2";
-	const OPUS56 = "claude-opus-5-6";
-	const OPUS55 = "claude-opus-5-5";
-	const ran = (model: string, bearer = false): Sent => ({ shown: [`anthropic/${model}`], outcome: "settled", sent: [model], bearer: [bearer] });
+describe("a model picked together with its account", () => {
+	it("sends each next message on the picked account's own credential and model, never the one under way", () => {
+		const { refused, steps } = output<{ refused: string | null; steps: { credential: string; model: string }[][] }>("account-routing");
+		expect(refused).toBe("openai/gpt-6.2-sol is not available on that account");
+		expect(steps).toEqual([
+			[{ credential: "token-a", model: "gpt-6.3-astra" }],
+			[{ credential: "token-b", model: "gpt-6.2-sol" }],
+			[{ credential: "sk-ant-oat01-c", model: "claude-opus-5-6" }],
+			[{ credential: "token-a", model: "gpt-6.3-astra" }],
+			[{ credential: "token-b", model: "gpt-6.3-astra" }],
+		]);
+	});
+});
 
-	it("sends Opus 5.6 where the account's list has it, on a key and on a subscription, and shows that model", () => {
-		expect(out().cases).toMatchObject({ key: ran(OPUS56), oauth: ran(OPUS56, true) });
+describe("Auto, from a launch to the wire", () => {
+	type Launch = [string[] | string, string[]];
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; removed: string; stored: string[] }>("account-auto");
+	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
+
+	it("guesses nothing while no compatible subscription has a reading", () => {
+		expect(auto().unread).toMatch(/no recent usage/);
 	});
 
-	it("sends Opus 5.5 where the list lacks 5.6 or says nothing: denied, late, empty, malformed", () => {
-		const { cases } = out();
-		for (const name of ["without56", "denied", "timeout", "empty", "malformed"]) expect({ [name]: cases[name] }).toEqual({ [name]: ran(OPUS55) });
-		for (const name of ["oauthWithout56", "unauthorized"]) expect({ [name]: cases[name] }).toEqual({ [name]: ran(OPUS55, true) });
-		expect(out().noMetadata).toEqual({ ...ran(OPUS55), asked: 0 });
-		expect(out().unnamedSent).toEqual([OPUS55]);
+	it("sends a picked account's turn on that account, an API key included, and keeps only a subscription's numbers", () => {
+		const { pins, readings, stored } = auto();
+		expect(pins).toEqual([["one", "two", "paid"], ["sk-ant-api03-paid claude-opus-5-6", ONE, TWO]]);
+		expect(readings).toEqual([["five_hour 80"], ["five_hour 10"], null]);
+		expect(stored).toEqual(["capturedAt", "windows"]);
 	});
 
-	it("sends nothing where the account lists neither Opus, until a model is picked", () => {
-		const { neither, neitherPicked } = out().cases;
-		expect(neither).toEqual({ shown: [], outcome: "HarnessModelChoiceError", sent: [], bearer: [] });
-		expect(neitherPicked).toEqual({ ...ran(FABLE), shown: [] });
+	it("starts on the subscription with the most room, whatever the accounts are called", () => {
+		expect(auto().lowest).toEqual([["two"], [TWO]]);
 	});
 
-	it("sends Fable only when it was picked, is the account's startup model, or already ran the chat", () => {
-		const { cases, heldFable } = out();
-		expect(cases.picked.sent).toEqual([FABLE]);
-		expect(cases.startup).toEqual(ran(FABLE));
-		expect(heldFable.sent).toEqual([FABLE]);
+	it("sends nothing on usage that is old, reset since or not kept, while a pinned account still runs", () => {
+		const { old, reset, untracked, pinnedUnmeasured } = auto().unreliable;
+		for (const refused of [old, reset, untracked]) expect(refused).toEqual([expect.stringMatching(/no recent usage.*does not guess/), []]);
+		expect(pinnedUnmeasured).toEqual([["two"], [TWO]]);
 	});
 
-	it("keeps a chat's model across restarts and list changes, and gives a new chat the new default", () => {
-		const { begun, fresh, keptNew } = out();
-		expect(begun.map((turn) => turn.sent)).toEqual([[OPUS55], [OPUS55]]);
-		expect(fresh).toEqual(ran(OPUS56));
-		expect(keptNew.sent).toEqual([OPUS56]);
+	it("spreads variants that start together", () => {
+		expect(auto().burst).toEqual([["two", "one", "two"], [ONE, TWO, TWO]]);
 	});
 
-	it("sends a refused generation once and to no other model", () => {
-		for (const refused of [out().refused404, out().refused403]) expect(refused).toMatchObject({ outcome: "error", sent: [OPUS56] });
+	it("runs a GPT model on the ChatGPT sign-in of an account that also holds a Claude one", () => {
+		expect(auto().mixed).toEqual([["one"], ["chatgpt-one gpt-6.3-astra"]]);
 	});
 
-	it("keeps the default of an account that also holds another sign-in", () => {
-		const { openai, bedrock, bedrockBeside } = out().mixed;
-		expect(openai[0]).toMatch(/^openai\//);
-		expect(bedrock[0]).toMatch(/^amazon-bedrock\//);
-		expect(bedrockBeside).toEqual(bedrock);
+	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
+		expect(auto().spent).toEqual([["one"], [ONE]]);
+		expect(auto().none).toEqual([expect.stringMatching(/at its limit until/), []]);
+	});
+
+	it("keeps a refusal over the late answer to an older request, until a newer request is answered", () => {
+		expect(auto().overlap).toEqual({ afterLateAnswer: { refused: true, used: 100 }, afterNewAnswer: { refused: false, used: 30 } });
+	});
+
+	it("drops the readings of changed sign-ins, and refuses a launch on a removed account", () => {
+		expect(auto().signedInAgain).toEqual({});
+		expect(auto().removed).toMatch(/was removed/);
 	});
 });
 
@@ -2744,32 +2788,28 @@ describe("a conversation a newer pi continued (H3b)", () => {
 });
 
 describe("one-shot subagents (H9)", () => {
-	type Stored = { isError: boolean; toolCallId?: string; details: Record<string, unknown> & { usage: Record<string, number> } };
+	type Child = SubagentDetails;
 	type Req = { model: string; tools: string[]; system: boolean };
 	interface Out {
-		basic: { outcome: string; lastText: string; requests: Req[]; stored: Stored[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; subagentEvents: ({ type: string } & Record<string, unknown>)[] };
-		scout: { outcome: string; requests: Req[]; stored: Stored[] };
-		parallel: { outcome: string; settledAfterFirstChildMs: number; stored: Stored[] };
-		abort: { outcome: string; settledAfterChildMs: number; repeated: { outcome: string; settledAfterChildMs: number }[]; childModelRequests: number; stats: { liveSessions: number } };
-		approvals: { outcome: string; parentParked: unknown; stored: Stored[]; toolResults: string[]; ran: boolean };
-		ask: { outcome: string; stored: Stored[]; childToolTexts: string[]; ghost: boolean };
-		unsigned: { stored: Stored[]; childRequests: number; strays: string[] };
-		catalog: { stored: Stored[]; strays: string[] };
+		basic: { outcome: string; lastText: string; requests: Req[]; children: Child[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; childEvents: HarnessConversationEvent[] };
+		scout: { outcome: string; requests: Req[]; children: Child[] };
+		approvals: { outcome: string; parentParked: unknown; children: Child[]; ran: boolean };
+		ask: { outcome: string; children: Child[]; childToolTexts: string[]; ghost: boolean };
+		unsigned: { children: Child[]; childRequests: number; strays: string[] };
+		catalog: { children: Child[]; strays: string[] };
 	}
 	const out = () => output<Out>("subagents");
 
-	it("hands the parent only the child's final answer, with its usage", () => {
+	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
 		const { basic } = out();
 		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: done after \d+ messages\n\n\[subagent "child 0" · settled · \d+ s · \d+ in \/ \d+ out tokens/);
-		expect(basic.stored).toHaveLength(1);
-		const [child] = basic.stored;
-		expect(child.isError).toBe(false);
-		expect(child.details).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
-		expect(child.details.subagentId).toEqual(expect.any(String));
+		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does the worker role\. Its result will come in a \[dev3\] message of its own/);
+		expect(basic.children).toHaveLength(1);
+		const [child] = basic.children;
+		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
 		// The fake's models carry no prices, and its key is per token (review 2665 W4).
-		expect(child.details.usage).toEqual({ input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
-		expect(child.details.usage.input).toBeGreaterThan(0);
+		expect(child.usage).toEqual({ input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
+		expect(child.usage.input).toBeGreaterThan(0);
 	});
 
 	it("gives the child a clean context, no ask_user and no subagent tool, and the parent's task env plus DEV3_SUBAGENT", () => {
@@ -2790,26 +2830,23 @@ describe("one-shot subagents (H9)", () => {
 
 	it("stores the child in subagents/, with a header pointing back at the parent; nothing new beside the task's own session", () => {
 		const { basic } = out();
-		expect(basic.stored[0].details.sessionFile).toMatch(/^subagents\/[^/]+_sub-basic-sub-[0-9a-f]{16}\.jsonl$/);
-		expect(basic.childFiles).toHaveLength(1);
+		expect(basic.children[0].sessionFile).toMatch(/^subagents\/[^/]+_sub-basic-sub-[0-9a-f]{16}\.jsonl$/);
+		expect(basic.childFiles.filter((name) => name.endsWith(".jsonl"))).toHaveLength(1);
 		expect(basic.childHeader?.parentSession).toBe(`../${basic.parentFile}`);
 		expect(basic.topLevelFiles.some((name) => name.includes("-sub-"))).toBe(false);
 	});
 
-	it("tells the host on the parent's run when the child starts, what its tools do, and how it ended (H9 slice 3)", () => {
+	it("tells the views on the parent's run when the child starts, what its tools do, and how it ended (H9 slice 3)", () => {
 		const { basic } = out();
-		const [child] = basic.stored;
-		const events = basic.subagentEvents;
+		const [child] = basic.children;
+		const events = basic.childEvents;
 		// The id is the child's run, never the provider's call id, which the call carries alongside (review 2676 W1).
-		expect(child.details.subagentId).toMatch(/:sub:1$/);
-		expect(child.details.toolCallId).toBe(child.toolCallId);
-		expect(child.details.subagentId).not.toBe(child.toolCallId);
-		expect(events[0]).toMatchObject({ type: "subagent_start", subagentId: child.details.subagentId, toolCallId: child.toolCallId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
-		// The session id the host keeps to read the child's transcript while it runs.
-		expect(child.details.sessionFile).toContain(`_${events[0].sessionId}.jsonl`);
-		expect(events.slice(1, -1).map((event) => (event.event as { type: string }).type)).toEqual(expect.arrayContaining(["tool_execution_start", "tool_execution_end"]));
-		for (const event of events.slice(1, -1)) expect(event).toMatchObject({ type: "subagent_event", subagentId: child.details.subagentId, event: { toolName: "bash" } });
-		expect(events[events.length - 1]).toEqual({ type: "subagent_end", subagentId: child.details.subagentId, outcome: "settled", usage: child.details.usage, durationMs: child.details.durationMs });
+		expect(child.subagentId).toMatch(/:sub:1$/);
+		expect(child.subagentId).not.toBe(child.toolCallId);
+		expect(events[0]).toMatchObject({ kind: "subagent-started", subagentId: child.subagentId, toolCallId: child.toolCallId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+		expect(events.map((event) => event.kind).filter((kind) => kind !== "subagent-tool-progress")).toEqual(["subagent-started", "subagent-tool-started", "subagent-tool-ended", "subagent-ended"]);
+		for (const event of events) expect(event).toMatchObject({ subagentId: child.subagentId });
+		expect(events[events.length - 1]).toMatchObject({ kind: "subagent-ended", outcome: "settled", durationMs: child.durationMs });
 	});
 
 	it("gives a scout only read, grep, find and ls", () => {
@@ -2817,70 +2854,45 @@ describe("one-shot subagents (H9)", () => {
 		const child = scout.requests.filter((r) => r.model === "fake-bash");
 		expect(child.length).toBeGreaterThan(0);
 		for (const r of child) expect([...r.tools].sort()).toEqual(["find", "grep", "ls", "read"]);
-		expect(scout.stored[0].details).toMatchObject({ role: "scout", outcome: "settled" });
+		expect(scout.children[0]).toMatchObject({ role: "scout", outcome: "settled" });
 	});
 
-	it("runs the subagent calls of one message in parallel, never more than four at once (review 2665 N8)", () => {
-		const { parallel } = out();
-		expect(parallel.outcome).toBe("settled");
-		expect(parallel.stored.map((s) => s.details.outcome)).toEqual(Array(5).fill("settled"));
-		// Each child waits 5 s for its model: four start at once, the fifth only when a slot frees.
-		const queued = parallel.stored.map((s) => s.details.queuedMs as number).sort((a, b) => a - b);
-		expect(queued.slice(0, 4).every((ms) => ms < 1_000)).toBe(true);
-		expect(queued[4]).toBeGreaterThanOrEqual(4_000);
-		// One after the other would take 25 s from the first child's model request.
-		expect(parallel.settledAfterFirstChildMs).toBeLessThan(14_000);
-	});
-
-	it("stops the child with the parent's Stop, and leaves no session behind once collected", () => {
-		const { abort } = out();
-		expect(abort.outcome).toBe("aborted");
-		expect(abort.childModelRequests).toBe(1);
-		// The child's bash sleeps 5 s once its model request is answered: a parent that waited for it would settle later.
-		expect(abort.settledAfterChildMs).toBeLessThan(FAKE_SLEEP_MS);
-		expect(abort.repeated.map((run) => run.outcome)).toEqual(["aborted", "aborted", "aborted"]);
-		// Four Stops made eight sessions; the memory scenario's own allowance for what the GC has not collected yet.
-		expect(abort.stats.liveSessions).toBeLessThanOrEqual(2);
-	});
-
-	it("with approvals on, a child's changing call waits for the user and does not run; the parent is told", () => {
+	it("with approvals on, a child's changing call waits for the user and does not run; its end says which", () => {
 		const { approvals } = out();
 		expect(approvals.ran).toBe(false);
 		expect(approvals.outcome).toBe("settled");
 		expect(approvals.parentParked).toBeNull();
-		expect(approvals.stored[0].details.notRun).toEqual([
+		expect(approvals.children[0].notRun).toEqual([
 			{ name: "bash", summary: expect.stringContaining("park-proof.txt"), gated: true },
 			{ name: "read", summary: "read: README.md", gated: false },
 		]);
-		expect(approvals.toolResults.join("\n")).toContain("waited for the user's approval and did not run");
-		expect(approvals.toolResults.join("\n")).toContain("and these waited with them: read: README.md");
 	});
 
 	it("a call merely named ask_user does not let a child's gated sibling run (review 2665 B1)", () => {
 		const { ask } = out();
 		expect(ask.childToolTexts.join("\n")).not.toContain("independent-work");
 		expect(ask.ghost).toBe(false);
-		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo independent-work >> ghost-proof.txt", gated: true }]));
+		expect(ask.children[0].notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo independent-work >> ghost-proof.txt", gated: true }]));
 		// A child has no ask_user: in Ask mode its own call to one is an unknown tool, gated like any other, so it parks too (review 2665 D4).
-		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "ask_user", summary: "ask_user", gated: true }]));
+		expect(ask.children[0].notRun).toEqual(expect.arrayContaining([{ name: "ask_user", summary: "ask_user", gated: true }]));
 	});
 
 	it("refuses a child model the account is not signed in to, before any request (review 2665 W2)", () => {
 		const { unsigned } = out();
-		expect(unsigned.stored[0].isError).toBe(true);
-		expect(unsigned.stored[0].details.error).toBe("model google/gemini-4-argon is not signed in for this account");
+		expect(unsigned.children[0].outcome).toBe("error");
+		expect(unsigned.children[0].error).toBe("model google/gemini-4-argon is not signed in for this account");
 		expect(unsigned.childRequests).toBe(0);
 		// Refused before the child's session file or extensions exist (review 2665 D2).
-		expect(unsigned.stored[0].details.sessionFile).toBeUndefined();
+		expect(unsigned.children[0].sessionFile).toBeUndefined();
 		expect(unsigned.strays).toEqual([]);
 	});
 
 	it("resolves a child model only the account's live ChatGPT list has, and bills it as the subscription it is (review 2665 B2, W4)", () => {
 		const { catalog } = out();
-		expect(catalog.stored[0].details.error ?? "").not.toMatch(/not configured|not signed in/);
+		expect(catalog.children[0].error ?? "").not.toMatch(/not configured|not signed in/);
 		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
 		expect(catalog.strays).toContain("/backend-api/codex/responses");
-		expect(catalog.stored[0].details.usage).toMatchObject({ billing: "subscription" });
+		expect(catalog.children[0].usage).toMatchObject({ billing: "subscription" });
 	});
 });
 
@@ -2888,7 +2900,7 @@ describe("subagents across an app update (issue 2918)", () => {
 	interface Phase {
 		outcome: string;
 		next: string | null;
-		results: { id: string; outcome: string; error: string | null; file: string | null }[];
+		results: { id: string; outcome?: string; error: string | null; file: string | null; told: number }[];
 		started: string[];
 		runs: number;
 		digests: Record<string, string>;
@@ -2905,12 +2917,16 @@ describe("subagents across an app update (issue 2918)", () => {
 	}
 	const out = () => output<Out>("subagent-restart");
 
-	it("starts every child of a reply that two updates interrupt, in batches and alone, as an unbroken reply does", () => {
+	it("starts every child of a reply that two updates interrupt, and brings each result exactly once, as an unbroken reply does", () => {
 		// 14 children, an update, 4 + 4 + 1 + 1, another update, 4 + 4, then 4 for the next message.
-		expect([out().work, out()["first-update"], out()["second-update"], out()["same-build"]].map((phase) => [phase.results.length, phase.childRequests])).toEqual([[14, 14], [24, 10], [36, 12], [36, 36]]);
+		const updated = [out().work, out()["first-update"], out()["second-update"]];
+		expect([...updated, out()["same-build"]].map((phase) => phase.results.length)).toEqual([14, 24, 36, 36]);
+		// One launched after the update was asked for, and not begun yet, runs in the next dev3: once in all.
+		expect(updated.map((phase) => phase.childRequests).reduce((sum, requests) => sum + requests)).toBe(36);
+		expect(out()["same-build"].childRequests).toBe(36);
 		for (const phase of [out()["second-update"], out()["same-build"]]) {
-			expect(phase).toMatchObject({ outcome: "settled", next: "settled", runs: 2 });
-			expect(phase.results.filter((result) => result.outcome !== "settled")).toEqual([]);
+			expect(phase).toMatchObject({ outcome: "settled", next: "settled" });
+			expect(phase.results.filter((result) => result.outcome !== "settled" || result.told !== 1)).toEqual([]);
 		}
 	});
 
@@ -2943,52 +2959,119 @@ describe("subagents across an app update (issue 2918)", () => {
 	});
 });
 
-describe("subagent live confirms (H9 slice 2)", () => {
-	interface Live {
-		outcome: string;
-		asked: { label: string | null; calls: string[] }[];
-		closed: string[];
-		overlapped: number;
-		ran: number;
-		ghost: boolean;
-		waits: string[];
+describe("subagents by role, each on the account the user chose (H13b)", () => {
+	type Ran = Record<string, string>;
+	interface Out {
+		team: {
+			sheet: { role: string; jobs: string[] }[]; waiting: { states: string[]; card: object; requests: number };
+			afterCancel: { ended: string[]; waiting: string[]; sheets: number }; told: string; problems: object[]; queued: string[]; ranOn: Ran; scouts: number; leaks: number; parentOn: string[]; routes: string[]; toldAccount: boolean;
+		};
+		directions: { own: Ran; other: Ran; from: string[] };
+		unavailable: { gone: Record<string, { outcome: string; problem: object | null }>; goneOn: Ran; spent: Record<string, string>; spentOn: string[]; wasRefused: string[]; spentFailure: string[] };
+		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
+		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
+		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+		steered: { outcome: string; ms: number; between: { states: string[]; ended: number; setup: string[] }; first: string[]; last: string[]; on: Ran; childRequests: number; ended: string[]; outcomes: string[] };
 	}
-	const out = () => output<{ answered: Live; stopped: Live }>("subagent-confirms");
+	const out = () => output<Out>("subagent-roles");
 
-	it("has each child's turn say when it waits for the user and when it stopped, which pauses its idle deadline (review 2674 D1)", () => {
-		const { answered } = out();
-		// Four asks, each a waiting/done pair from the child that asked.
-		expect(answered.waits.filter((wait) => wait.endsWith(":waiting"))).toHaveLength(4);
-		expect(answered.waits.filter((wait) => wait.endsWith(":done"))).toHaveLength(4);
-		for (const id of new Set(answered.waits.map((wait) => wait.slice(0, wait.lastIndexOf(":"))))) {
-			const own = answered.waits.filter((wait) => wait.startsWith(`${id}:`));
-			expect(own).toEqual(own.map((_, index) => `${id}:${index % 2 === 0 ? "waiting" : "done"}`));
-		}
+	it("leaves a subagent on another account, and one waiting for its role, alone when the user's Escape sends a steer", () => {
+		const { steered } = out();
+		expect(steered.outcome).toBe("interrupting");
+		expect(steered.ms).toBeLessThan(2_200);
+		expect(steered.between).toEqual({ states: expect.arrayContaining(["job dig:running", "job fix:setup"]), ended: 0, setup: ["worker"] });
+		expect(steered.first).toEqual(["STEER now"]);
+		// Each result reaches the parent once, on the account its own route was fixed to.
+		expect([...steered.last].sort()).toEqual(["STEER now", "dig:settled", "fix:settled"]);
+		expect(steered.on).toEqual({ dig: "blue blue-hand medium Bearer key-of-blue", fix: "blue blue-hand high Bearer key-of-blue" });
+		expect(steered.childRequests).toBe(2);
+		expect(steered.ended).toEqual(["job dig:settled:blue", "job fix:settled:blue"]);
+		expect(new Set(steered.outcomes)).toEqual(new Set(["settled"]));
 	});
 
-	it("asks through the parent's confirm, labelled with the subagent, one card at a time", () => {
-		const { answered } = out();
-		expect(answered.outcome).toBe("settled");
-		expect(answered.overlapped).toBe(0);
-		expect(answered.asked).toHaveLength(4);
-		expect(answered.asked.every((ask) => ask.label === "child 0" || ask.label === "child 1")).toBe(true);
-		expect(answered.closed).toEqual(["child 0:deny", "child 0:run", "child 1:deny", "child 1:deny"]);
+	it("asks once for each missing role, however many jobs wait on it, and calls no provider meanwhile", () => {
+		const { sheet, waiting } = out().team;
+		expect(sheet).toEqual([{ role: "worker", jobs: ["job w1", "job w2", "job w3"] }, { role: "scout", jobs: ["job s1", "job s2"] }]);
+		expect(waiting.states).toHaveLength(5);
+		expect(waiting.states.every((state) => state.endsWith(":setup"))).toBe(true);
+		expect(waiting).toMatchObject({ requests: 0, card: { kind: "ended", waits: true } });
 	});
 
-	it("runs exactly what the user approved for that subagent, and nothing it declined", () => {
-		const { answered } = out();
-		expect(answered.ran).toBe(1);
-		expect(answered.ghost).toBe(false);
+	it("cancels one role's jobs only, tells the parent, and does not ask again when it starts another", () => {
+		const { afterCancel, told, scouts, ranOn } = out().team;
+		expect(afterCancel).toEqual({ ended: ["job s1:aborted", "job s2:aborted", "job s3:aborted"], waiting: ["worker"], sheets: 0 });
+		expect(told).toContain("The user cancelled the scout setup");
+		expect(scouts).toBe(0);
+		expect(Object.keys(ranOn).sort()).toEqual(["w1", "w2", "w3", "w4"]);
 	});
 
-	it("parks what is open when the parent stops, and never shows the confirm that waited behind it", () => {
-		const { stopped } = out();
-		expect(stopped.outcome).toBe("aborted");
-		expect(stopped.asked).toHaveLength(1);
-		// The two children race to the card: whichever asked first is the one parked.
-		expect(stopped.asked[0].label).toMatch(/^child [01]$/);
-		expect(stopped.closed).toEqual([`${stopped.asked[0].label}:parked`]);
-		expect(stopped.ran).toBe(0);
+	it("runs each job on the chosen account's own provider and key, with its effort, while the parent stays where it was", () => {
+		const { ranOn, parentOn, leaks, problems } = out().team;
+		for (const name of ["w1", "w2"]) expect(ranOn[name]).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(parentOn).toEqual(["red red-lead"]);
+		expect(problems).toEqual([{}, {}]);
+		expect(leaks).toBe(0);
+	});
+
+	it("keeps a queued job on the choice it was started with, and gives new work the changed one, on its model's own effort", () => {
+		const { queued, ranOn, routes } = out().team;
+		expect(queued).toEqual(["job w1:running", "job w2:running", "job w3:queued"]);
+		expect(ranOn.w3).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(ranOn.w4).toBe("red red-hand medium Bearer key-of-red");
+		expect(routes).toEqual(["blue high shared", "blue high shared", "blue high shared", "red null shared"]);
+	});
+
+	it("never tells an agent the name of an account", () => {
+		expect(out().team.toldAccount).toBe(false);
+	});
+
+	it("works in the other direction too, by a chat's own choice, without touching another chat", () => {
+		expect(out().directions).toEqual({ own: { w: "red red-hand medium Bearer key-of-red" }, other: { w: "blue blue-hand medium Bearer key-of-blue" }, from: ["chat", "shared"] });
+	});
+
+	it("ends only the job whose account signed out while it waited, frees its slot, and moves nothing to the other account", () => {
+		const { gone, goneOn } = out().unavailable;
+		expect(gone).toEqual({
+			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", provider: "fake" } },
+		});
+		expect(goneOn).not.toHaveProperty("second");
+	});
+
+	it("reports a spent quota as that job's own failure, with no try on another account", () => {
+		expect(out().unavailable).toMatchObject({ spent: { "job broke": "error", "job fine": "settled" }, spentOn: ["blue"], wasRefused: ["blue"], spentFailure: ["job broke: usage-limit 402 before-reply"] });
+	});
+
+	it("gives vision on another account the image its parent named, and nothing else of the chat", () => {
+		const { on, seen, hidden, leaks, ended } = out().vision;
+		expect(on.look).toMatch(/^blue /);
+		expect({ seen, hidden, leaks }).toEqual({ seen: true, hidden: false, leaks: false });
+		expect(ended["job alien"]).toBe("error: img-000000000000 is not in this chat");
+	});
+
+	it("lets scout and vision read, and write nothing even when they try", () => {
+		const { tools, wrote } = out().vision;
+		expect(tools).toEqual({ look: ["find", "grep", "ls", "read"], dig: ["find", "grep", "ls", "read"] });
+		expect(wrote).toEqual([]);
+	});
+
+	it("shows one question at a time across accounts, and a hidden one does not run out of time", () => {
+		expect(out().asks).toMatchObject({ first: "job one", second: "job two", decided: true, ran: "two\n", notRun: ["job one:1", "job two:0"], on: { one: expect.stringMatching(/^blue /), two: expect.stringMatching(/^red /) } });
+	});
+
+	it("restarts through the parent, once for two clicks, and does only what is left on a one-time replacement", () => {
+		const { clicks, sheet, work, on, routes, defaults, stale } = out().restart;
+		expect([...clicks].sort()).toEqual([false, true]);
+		expect(sheet).toEqual([{ role: "worker", replaces: true, jobs: ["job rest"] }]);
+		expect(work).toBe("part-one\npart-two\n");
+		expect(on.rest).toMatch(/^red /);
+		expect(routes).toEqual(["job half blue shared", "job rest red attempt"]);
+		expect(defaults).toEqual(["blue", null]);
+		expect(stale).toBe(false);
+	});
+
+	it("starts nothing when the parent finds the work already done, and shows both requests in the chat", () => {
+		expect(out().restart).toMatchObject({ second: true, started: 2, restarted: 2, rows: ["job half", "job rest"] });
 	});
 });
 
@@ -3579,6 +3662,105 @@ describe("dev3 harness Bedrock AWS profile sign-in", () => {
 	});
 });
 
+describe("the user's Escape with a steer pending", () => {
+	interface Escape { outcome: string; requestMs: number; shown: string[] }
+	interface Summary { runs: number; outcomes: string[]; delivered: string[]; requests: number }
+	interface Out {
+		streaming: Summary & { before: string[]; escape: Escape; repeated: string; users: string[][]; images: number[]; after: string[]; story: string[] };
+		batch: Summary & { escape: Escape; alive: boolean[]; results: string[]; last: { role: string; text: string }; story: string[] };
+		tray: Summary & { steered: number[]; escape: Escape; lateFlush: string[]; oldRun: string; nextRuns: boolean; users: string[]; left: string[] };
+		stale: Summary & { twice: string[]; late: string; otherRun: string; queueOnly: string; stillRunning: boolean };
+		approval: Summary & { escape: string; undecided: { open: boolean; ran: boolean; requests: number; delivered: number }; decided: boolean; ran: string; users: string[] };
+		question: Summary & { escape: string; stillOpen: number };
+		backoff: Summary & { escape: Escape };
+		deaf: Summary & { escape: Escape; overlap: boolean };
+		stop: { outcome: string; whileHeld: Summary & { held: boolean; items: string[] }; users: string[]; after: Summary };
+		races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[];
+		children: Record<"beside" | "asking", { outcome: string; childStillAsks: boolean; survived: boolean; results: number; steers: number; runs: number; outcomes: string[]; ended: string[] }>;
+		early: Summary & { outcome: string; last: string[] };
+		crash: Summary & { outcome: string; items: string[] };
+	}
+	const out = () => output<Out>("steer-interrupt");
+
+	it("cuts in for a queued message steered from the tray, once, and leaves the turn that follows alone", () => {
+		const { tray } = out();
+		expect(tray).toMatchObject({ steered: [0], lateFlush: [], oldRun: "not-running", nextRuns: true, left: [], runs: 2, requests: 4, outcomes: ["settled", "settled"], delivered: ["TAB one"] });
+		expect(tray.escape.outcome).toBe("interrupting");
+		expect(tray.escape.requestMs).toBeLessThan(2_200);
+		expect(tray.users).toEqual(["work", "TAB one", "TAB two"]);
+	});
+
+	it("cuts a streaming reply short and answers every steer of the user's in the same run, in order, once", () => {
+		const { streaming } = out();
+		expect(streaming.before).toEqual(["you:TAB words", "agent:PEER words~", "steer:STEER one", "steer:STEER two"]);
+		expect(streaming.escape).toMatchObject({ outcome: "interrupting", shown: ["you:TAB words", "agent:PEER words~", "steer:STEER one!", "steer:STEER two!"] });
+		expect(streaming.repeated).toBe("taken");
+		const [first, second, third, fourth] = streaming.users;
+		expect(first).toEqual(["first"]);
+		expect(second).toEqual(["first", "STEER one", expect.stringMatching(/^STEER two\n\nPasted text[\s\S]*pasted text/)]);
+		// The peer's message takes the next natural step, the Tab row the next run: neither was let in early.
+		expect(third).toEqual([...second, "PEER words"]);
+		expect(fourth).toEqual([...third, "TAB words"]);
+		expect(streaming).toMatchObject({ requests: 4, runs: 2, outcomes: ["settled", "settled"], images: [0, 1, 0], after: [] });
+		expect(streaming.story.slice(0, 5)).toEqual(["user:first", "agent:half a reply!", "user:STEER one~", "user:STEER two~", "agent:tool"]);
+	});
+
+	it("kills a long command with its children, keeps finished results, and gives every call one", () => {
+		const { batch } = out();
+		expect(batch.escape.outcome).toBe("interrupting");
+		expect(batch.alive).toEqual([false, false]);
+		expect(batch.results).toEqual(["quick\n", expect.stringContaining("Command aborted"), expect.stringContaining("Command aborted")]);
+		expect(batch.last).toEqual({ role: "user", text: "STEER bash" });
+		expect(batch).toMatchObject({ requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER bash"] });
+	});
+
+	it("never stops the answer: a repeated, late, foreign or queue-only Escape does nothing", () => {
+		const { stale } = out();
+		expect(stale.twice[0]).toBe("interrupting");
+		expect(["interrupting", "taken"]).toContain(stale.twice[1]);
+		expect(stale).toMatchObject({ late: "taken", otherRun: "not-running", queueOnly: "taken", stillRunning: true, runs: 2, outcomes: ["settled", "settled"], delivered: ["STEER stale"] });
+	});
+
+	it("leaves an approval and a blocking question to the user, and is neither", () => {
+		const { approval, question } = out();
+		expect(approval).toMatchObject({ escape: "waits-for-user", undecided: { open: true, ran: false, requests: 1, delivered: 0 }, decided: true, ran: "ran\n", users: ["work", "STEER gated"], runs: 1, outcomes: ["settled"] });
+		expect(question).toMatchObject({ escape: "waits-for-user", stillOpen: 1, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER asking"] });
+	});
+
+	it("cuts a retry's backoff short, and waits for a tool that takes no notice", () => {
+		const { backoff, deaf } = out();
+		expect(backoff).toMatchObject({ escape: { outcome: "interrupting" }, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER backoff"] });
+		expect(deaf).toMatchObject({ escape: { outcome: "interrupting" }, overlap: false, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER deaf"] });
+	});
+
+	it("yields to the Stop button, which hands the steer back to the held queue", () => {
+		const { stop } = out();
+		expect(stop.outcome).toBe("interrupting");
+		expect(stop.whileHeld).toMatchObject({ held: true, items: ["you:STEER stopped"], requests: 1, outcomes: ["aborted"], delivered: [] });
+		expect(stop.users).toEqual(["work", "STEER stopped"]);
+		expect(stop.after.outcomes).toEqual(["aborted", "settled"]);
+	});
+
+	it("delivers once and gets an answer whatever step boundary it races", () => {
+		const { races } = out();
+		expect(races).toHaveLength(36);
+		for (const race of races) expect(race).toMatchObject({ delivered: 1, answered: true });
+		expect(races.flatMap((race) => race.outcomes).filter((outcome) => outcome !== "settled")).toEqual([]);
+	});
+
+	it("leaves subagents at work, one that asks the user included", () => {
+		const { beside, asking } = out().children;
+		for (const child of [beside, asking]) expect(child).toMatchObject({ outcome: "interrupting", survived: true, results: 1, steers: 1, runs: 2, outcomes: ["settled", "settled"], ended: ["settled"] });
+		expect(asking.childStillAsks).toBe(true);
+	});
+
+	it("goes with the first request of a run still starting, and back to the queue once when the worker dies", () => {
+		const { early, crash } = out();
+		expect(early).toMatchObject({ last: ["work", "STEER early"], runs: 1, outcomes: ["settled"], delivered: ["STEER early"] });
+		expect(crash).toMatchObject({ outcome: "interrupting", items: ["you:STEER crashed"], requests: 1, outcomes: ["interrupted"], delivered: [] });
+	});
+});
+
 describe("taking a pending steer back against a real pi", () => {
 	interface RecallOut {
 		between: { steered: string; recall: { status: string; message?: { text: string; pastes: string[] } }; queueAfterRecall: number; reached: boolean; requests: number; delivered: string[]; undelivered: boolean; runs: number; stored: string[] };
@@ -4140,6 +4322,7 @@ describe("what a coordinator still owes, in the real model request (real worker,
 
 interface WatchHostStep {
 	outcome: string;
+	system: string;
 	digests: string[];
 	boards: number;
 	userText: string;
@@ -4184,6 +4367,21 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().plainTask.digests).toEqual([]);
 	});
 
+	it("sends the priority rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
+		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(COORDINATOR_PRIORITY_RULES), step).toHaveLength(2);
+		for (const step of ["migratedSide", "plainTask"]) {
+			expect(out()[step].system, step).toContain("Task Lifecycle Protocol");
+			expect(out()[step].system, step).not.toContain("== PRIORITY ==");
+		}
+	});
+
+	it("shows the model each task's current priority on the board, P3 where none is set, the most urgent first", () => {
+		const rows = out().report.userText.split("\n").filter((line) => /^<seq:\d+> /.test(line)).map((line) => line.split(/\s+/).slice(0, 2).join(" "));
+		expect(rows).toContain("<seq:2> P3");
+		expect(rows.indexOf("<seq:6> P0")).toBeGreaterThanOrEqual(0);
+		expect(rows.indexOf("<seq:6> P0")).toBeLessThan(rows.indexOf("<seq:2> P3"));
+	});
+
 	it("keeps chatting when the backend cannot be read: no new digest, the tool reports why", () => {
 		expect(out().broken.outcome).toBe("settled");
 		expect(out().broken.digests).toHaveLength(1);
@@ -4192,137 +4390,128 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 	});
 });
 
-describe("skill lifecycle: what each operation really sends", () => {
-	type Turn = { outcome: string; error: string | null; tools: string[]; raw: string[][]; schemas: string[] };
+describe("the inline UI catalog in a chat whose style uses blocks", () => {
+	type Turn = { outcome: string; tools: string[]; raw: string[][]; listed: HarnessContextSkill | null };
 	type Out = {
-		bodies: Record<"alpha" | "beta" | "gamma", string>; changed: string;
-		main: Turn[]; batch: Turn; ways: Turn[]; pinned: Turn[]; pinnedCompact: string; folded: Turn[]; auto: Turn; autoOrder: string[];
-		spoofed: Turn[]; budget: Turn[]; stale: Turn[]; gone: Turn[]; branch: Turn; stopped: string; resumed: Turn;
+		main: Record<"first" | "edit" | "fold" | "rich", Turn>; restarted: Turn; otherModel: Turn; otherAccount: Turn; compacted: Turn; again: Turn; auto: Turn; autoOrder: string[];
+		styles: Record<"minimal" | "balanced" | "back" | "forth", Turn>; minimalAfter: Turn; unloaded: Turn; byUser: Turn[]; hidden: Turn;
+		before: { last: string[]; next: Turn }; oldRead: Turn; updated: Turn[]; foreign: Turn; tiny: Turn; spawned: { model: string; raw: string[] }[];
 	};
-	const out = () => output<Out>("skill-lifecycle");
-	/** How many copies of a body one request carries: its whole text, not its name. */
-	const copies = (raw: string[], body: string) => raw.join("\n").split(JSON.stringify(body).slice(1, -1)).length - 1;
-	const notes = (raw: string[]) => raw.filter((message) => message.includes("[dev3] Skills after your context was cleaned up"));
-	const kept = (before: string[], after: string[]) => {
-		const index = before.findIndex((message, i) => message !== after[i]);
-		return index < 0 ? before.length : index;
+	const out = () => output<Out>("ui-blocks-catalog");
+	const line = (text: string) => JSON.stringify(text).slice(1, -1);
+	const CURRENT = line("One or two blocks in a reply is plenty.");
+	const count = (raw: string[], text: string) => raw.join("\n").split(text).length - 1;
+	/** Copies of the current catalog in each request of the turns. */
+	const copies = (...turns: Turn[]) => turns.flatMap((turn) => turn.raw.map((raw) => count(raw, CURRENT)));
+	const each = (n: number, ...turns: Turn[]) => {
+		for (const turn of turns) expect(turn).toMatchObject({ outcome: "settled" });
+		expect(copies(...turns).length).toBeGreaterThan(0);
+		expect(new Set(copies(...turns))).toEqual(new Set([n]));
 	};
-	const all = (turns: Turn[]) => turns.flatMap((turn) => turn.raw);
-	/** Every request starts with the whole previous one, byte for byte. */
-	const expectAppendOnly = (requests: string[][]) => {
-		for (let i = 1; i < requests.length; i++) expect(kept(requests[i - 1], requests[i]), `request ${i}`).toBe(requests[i - 1].length);
+	const appended = (requests: string[][]) => {
+		for (let i = 1; i < requests.length; i++) expect(requests[i].slice(0, requests[i - 1].length), `request ${i}`).toEqual(requests[i - 1]);
 	};
+	const lastTool = (turn: Turn) => turn.tools[turn.tools.length - 1];
 
-	it("only appends on load, repeat, status, unload and reload, across a restart, with the same tools and system prompt", () => {
-		const { main, bodies } = out();
-		const requests = all(main);
-		const cut = requests.findIndex((raw, i) => i > 0 && kept(requests[i - 1], raw) < requests[i - 1].length);
-		// The one cut is the agent's own edit of an older result.
-		expect(main[1].raw.indexOf(requests[cut])).toBe(4);
-		expectAppendOnly(requests.slice(0, cut));
-		expectAppendOnly(requests.slice(cut));
-		expect(new Set(main.flatMap((turn) => turn.schemas)).size).toBe(1);
-		expect(new Set(requests.map((raw) => raw[0])).size).toBe(1);
-		for (const raw of requests) for (const body of Object.values(bodies)) expect(copies(raw, body)).toBeLessThanOrEqual(1);
+	it("is in the very first request, whole and once, with no tool call, and is only ever appended", () => {
+		const { main, restarted } = out();
+		const body = HARNESS_UI_BLOCKS_SKILL_CONTENT.split(/\n---\n/)[1].trim();
+		expect(count(main.first.raw[0], line(body))).toBe(1);
+		each(1, main.first);
+		appended(main.first.raw);
+		appended([...main.rich.raw, ...restarted.raw]);
 	});
 
-	it("answers a repeat and a reload with a line, never a second copy", () => {
-		const { main } = out();
-		expect(main[0].tools[1]).toMatch(/^skill_load: Loaded alpha \(~\d+ tokens\)\.\n<skill name="alpha"/);
-		expect(main[0].tools[2]).toMatch(/^skill_load: alpha is already loaded: .* so nothing was added\.$/);
-		expect(main[0].tools[4]).toContain("Nothing was erased");
-		expect(main[0].tools[5]).toContain("alpha: not loaded · unloaded, but ~");
-		expect(main[0].tools[6]).toMatch(/^skill_load: alpha is in force again: .* so nothing was added\.$/);
-		expect(main[1].tools[0]).toContain("alpha is already loaded");
+	it("stays there once through the agent's edit and fold, a restart, and a model and account switch", () => {
+		const { main, restarted, otherModel, otherAccount } = out();
+		each(1, main.edit, main.fold, main.rich, restarted, otherModel, otherAccount);
+		expect(main.fold.tools[1]).toMatch(/^context_fold: /);
+		expect(main.fold.raw[main.fold.raw.length - 1].join("")).not.toContain("filler, read");
 	});
 
-	it("lets an unloaded copy leave with the agent's own edit, no earlier than that edit, and keeps the reactivated one", () => {
-		const { main, batch, bodies } = out();
-		const [before, after] = [main[1].raw[3], main[1].raw[4]];
-		expect([copies(before, bodies.alpha), copies(before, bodies.beta)]).toEqual([1, 1]);
-		expect([copies(after, bodies.alpha), copies(after, bodies.beta)]).toEqual([1, 0]);
-		expect(before[kept(before, after)]).toContain("filler-output-line-1");
-		expect(main[1].tools[4]).toContain("beta: not loaded · ~");
-		expect(copies(main[1].raw[main[1].raw.length - 1], bodies.beta)).toBe(1);
-		// Two loads in one message add one body, and a reload in the very message that edits is seen by the eviction.
-		for (const raw of batch.raw.slice(2)) expect(copies(raw, bodies.alpha)).toBe(1);
-		expect(batch.tools[batch.tools.length - 1]).toContain("alpha: loaded · ");
+	it("comes back once after /compact, and with the next reply after pi's own compaction inside a run", () => {
+		const { compacted, again, auto, autoOrder } = out();
+		each(1, compacted, again, auto);
+		appended([...compacted.raw, ...again.raw]);
+		expect(autoOrder).toEqual(["dev3.response-style", "dev3.skills", "compaction", "dev3.response-style", "dev3.skills"]);
 	});
 
-	it("counts the user's /skill and a whole read as loaded, a partial read not, and refuses what the catalog does not offer", () => {
-		const { ways, bodies } = out();
-		const [invoked, read, partial, refused] = ways;
-		for (const turn of [invoked, read]) expect(turn.raw.map((raw) => copies(raw, bodies.alpha)).pop()).toBe(1);
-		expect(invoked.tools[0]).toContain("already loaded");
-		expect(read.tools[1]).toContain("already loaded");
-		expect(partial.tools[1]).toContain("not loaded (only part of its file was read)");
-		expect(partial.tools[2]).toContain("Loaded alpha");
-		expect(refused.tools[0]).toContain("only the user can invoke it");
-		for (const tool of refused.tools.slice(1, 4)) expect(tool).toMatch(/not a skill in your catalog|Validation failed/);
-		expect(all([refused]).join("")).not.toMatch(/SECRET-BODY|ALPHA-BODY/);
+	it("follows the style: not under Minimal, added once by a switch, never a second time, and not put back after a cut", () => {
+		const { styles, minimalAfter } = out();
+		each(0, styles.minimal, minimalAfter);
+		each(1, styles.balanced, styles.back, styles.forth);
+		appended([...styles.minimal.raw, ...styles.balanced.raw, ...styles.back.raw, ...styles.forth.raw]);
+		expect(minimalAfter.listed).toMatchObject({ text: "none" });
+		expect(minimalAfter.listed).not.toHaveProperty("always");
 	});
 
-	it("puts a pinned skill back once after each compaction, and never an unpinned or unloaded one", () => {
-		const { pinned, pinnedCompact, bodies } = out();
-		expect(pinnedCompact).toBe("settled");
-		expect(pinned[0].tools[2]).toContain("Not pinned");
-		const [, after, next, unloaded, end] = pinned;
-		for (const raw of all([after, next, unloaded])) expect([copies(raw, bodies.alpha), copies(raw, bodies.beta), notes(raw).length]).toEqual([1, 0, 1]);
-		expect(after.tools[0]).toContain("alpha: loaded, pinned");
-		expectAppendOnly(all([after, next]));
-		for (const raw of end.raw) expect([copies(raw, bodies.alpha), notes(raw).length]).toEqual([0, 0]);
+	it("says so in skill_status and in the Context tab from the first turn on", () => {
+		const { main, compacted } = out();
+		for (const turn of [main.first, main.edit, main.fold, compacted]) expect(lastTool(turn)).toMatch(/^skill_status: dev3-ui-blocks: loaded · ~\d+ tokens in context, from dev3, which keeps it here for the user's response style$/);
+		for (const turn of [main.first, main.rich, compacted]) {
+			expect(turn.listed).toMatchObject({ source: "dev3", text: "loaded", always: true });
+			expect(turn.listed?.present).toBeGreaterThan(1_500);
+			expect(turn.listed?.present).toBeLessThan(2_200);
+			expect(turn.listed).not.toHaveProperty("pinned");
+		}
 	});
 
-	it("does not offer a pinned text for editing, and puts it back at the boundary of a fold that took it", () => {
-		const { folded, bodies } = out();
-		expect(folded[1].tools[0]).not.toContain("skill_load: Loaded gamma");
-		for (const raw of all(folded).slice(1)) expect(copies(raw, bodies.gamma)).toBe(1);
-		expect(folded[1].tools[2]).toContain("gamma: loaded, pinned");
+	it("cannot be let go of by the agent, and leaves for good when the user unloads or hides it", () => {
+		const { unloaded, byUser, hidden } = out();
+		each(1, unloaded);
+		expect(unloaded.tools[0]).toContain("dev3-ui-blocks stays");
+		each(0, ...byUser, hidden);
+		expect(lastTool(byUser[1])).toContain("dev3-ui-blocks: not loaded");
+		expect(byUser[1].listed).not.toHaveProperty("always");
 	});
 
-	it("puts pins and the style back with one reply after pi's own compaction inside a run", () => {
-		const { auto, autoOrder, bodies } = out();
-		expect(autoOrder).toEqual(["dev3.response-style", "compaction", "dev3.response-style", "dev3.skills"]);
-		for (const raw of auto.raw.slice(1)) expect(copies(raw, bodies.alpha)).toBe(1);
-		expect(auto.tools[auto.tools.length - 1]).toContain("alpha: loaded, pinned");
+	it("joins a chat from an older build with its next message, behind an unchanged prefix, and replaces a text it read", () => {
+		const { before, oldRead, updated } = out();
+		each(1, before.next);
+		appended([before.last, ...before.next.raw]);
+		each(0, oldRead);
+		each(1, ...updated);
+		expect(count(oldRead.raw[oldRead.raw.length - 1], "OLDER-WORDS")).toBe(1);
+		appended([oldRead.raw[oldRead.raw.length - 1], updated[0].raw[0]]);
+		// The agent's own cleanup takes the old text along.
+		expect(count(updated[1].raw[0], "OLDER-WORDS")).toBe(0);
 	});
 
-	it("pins and loads nothing from text that looks like a receipt, in a tool's output or a summary", () => {
-		const { spoofed, bodies } = out();
-		for (const turn of spoofed) expect(turn.tools[turn.tools.length - 1]).toMatch(/^skill_status: alpha: not loaded · ~\d+ tokens to load$/);
-		for (const raw of all(spoofed)) expect([copies(raw, bodies.alpha), notes(raw).length]).toEqual([0, 0]);
+	it("is there on someone else's code, but not in a subagent or a window too small for it", () => {
+		const { foreign, tiny, spawned } = out();
+		each(1, foreign);
+		each(0, tiny);
+		const child = spawned.filter((each) => each.model === "fake-text");
+		expect(child.length).toBeGreaterThan(0);
+		for (const { raw } of child) expect(count(raw, CURRENT)).toBe(0);
+	});
+});
+
+describe("a sign-in the provider rejects, on real sockets", () => {
+	it("falls back from the refused WebSocket, renews once and is back on the WebSocket", () => {
+		const { early } = output<{ early: { first: { outcome: string }; calls: string[]; after: string[] } }>("provider-auth-wire");
+		expect(early.first.outcome).toBe("settled");
+		expect(early.calls).toEqual(["websocket 401 stale", "sse 401 stale", "token 200 refresh-1", "websocket 200 fresh"]);
+		expect(early.after).toEqual(["websocket 200 fresh"]);
+	});
+});
+
+describe("subagents beside their parent, on a dev3 that dies and in the worker's memory", () => {
+	interface Out {
+		crash: { stored: string[] };
+		afterCrash: { recovered: boolean; stored: string[]; childCalls: number; active: number };
+		liveSessions: number;
+	}
+	const out = () => output<Out>("async-subagents");
+
+	it("reports a child its dev3 died with as interrupted, once, and never runs it again", () => {
+		expect(out().crash.stored).toEqual(["quick:settled"]);
+		expect(out().afterCrash).toEqual({ recovered: false, stored: ["quick:settled", "slow:interrupted"], childCalls: 0, active: 0 });
 	});
 
-	it("restores what fits a smaller budget and names the rest once, with no loop", () => {
-		const { budget, bodies } = out();
-		for (const raw of all(budget.slice(1))) expect([copies(raw, bodies.alpha), copies(raw, bodies.gamma), notes(raw).length]).toEqual([1, 0, 1]);
-		expect(notes(budget[1].raw[0])[0]).toContain("gamma was pinned but is not restored: the pinned skills' budget has no room");
-		expect(notes(budget[3].raw[0])[0]).not.toContain("gamma was pinned");
-		expectAppendOnly(all(budget.slice(1, 3)));
-		expectAppendOnly(all(budget.slice(3)));
-	});
-
-	it("never loads a changed, user-only or vanished file by itself", () => {
-		const { stale, gone, bodies, changed } = out();
-		expect(stale[1].tools[0]).toContain("beta: outdated, pinned");
-		for (const raw of stale[2].raw) expect([copies(raw, bodies.beta), copies(raw, changed)]).toEqual([0, 0]);
-		expect(notes(stale[2].raw[0])[0]).toContain("its file changed since you loaded it");
-		expect(copies(stale[3].raw[stale[3].raw.length - 1], changed)).toBe(1);
-		for (const raw of stale[4].raw) expect(copies(raw, changed)).toBe(0);
-		expect(notes(stale[4].raw[0])[0]).toContain("only the user can invoke it");
-		expect(stale[4].tools[0]).toContain("only the user can invoke it");
-		for (const raw of all(gone)) expect([copies(raw, bodies.gamma), notes(raw).length]).toEqual([0, 1]);
-		expect(notes(gone[0].raw[0])[0]).toContain("no longer in your catalog");
-		expect(gone[0].tools[2]).toContain("gamma is unloaded and unpinned");
-	});
-
-	it("follows the branch, and a stored body outlives an aborted turn and its worker", () => {
-		const { branch, stopped, resumed, bodies } = out();
-		expect(branch.tools[0]).toContain("None of the");
-		expect(branch.tools[1]).toContain("Loaded alpha");
-		expect(stopped).toBe("aborted");
-		expect(resumed.tools[0]).toContain("already loaded");
-		for (const raw of resumed.raw) expect(copies(raw, bodies.alpha)).toBe(1);
+	it("keeps no child session alive in the worker", () => {
+		// The conservative GC may still hold one, as in the memory scenario.
+		expect(out().liveSessions).toBeLessThanOrEqual(2);
 	});
 });
 
@@ -4430,294 +4619,5 @@ describe("context choices: what a click in the Context tab makes the next reques
 		expect(host.afterRestart.chosen).toMatchObject({ hiddenSkills: ["beta"], skills: {} });
 		for (const raw of host.fresh) expect(copies(raw, bodies.alpha)).toBe(0);
 		expect(skill(host.context.items, "beta")).toMatchObject({ hidden: true });
-	});
-});
-
-describe("the user's own token limits", () => {
-	type Run = { alone: number[]; outcome: string; meter: string | null; limits: { soft: number; compactsAt: number | null; target: number; window: number; shown?: number }[] };
-	interface Out {
-		most: Record<string, unknown>;
-		points: Record<"below" | "cleanup" | "last" | "compact", Run>;
-		reserve: Record<"earlierBelow" | "earlier" | "laterBelow" | "later" | "model" | "off" | "unset", Run>;
-		wide: Run;
-		small: Pick<Run, "outcome" | "limits">;
-		steps: { name: string; cache: string[]; records: number; meter: string | null }[];
-		late: { outcome: string; error: string | null; compactions: number[]; requests: { input: number; summary: boolean }[] };
-	}
-	const out = () => output<Out>("context-budget");
-
-	it("lists the most a ChatGPT sign-in may give GPT-6.3 Astra, and who says so", () => {
-		expect(out().most).toEqual({ "gpt-6.3-astra": { tokens: 872_000, from: "listed" }, "gpt-6.2-sol": null });
-	});
-
-	it("cleans up from the chosen point and compacts on reaching the chosen one, not a token before", () => {
-		const { below, cleanup, last, compact } = out().points;
-		expect([below.meter?.includes("cleanup on"), cleanup.meter?.includes("cleanup on until the context reads 14% (100k)")]).toEqual([false, true]);
-		expect([below.alone, cleanup.alone, last.alone, compact.alone]).toEqual([[], [], [], [300_000]]);
-	});
-
-	it("lets pi's own reserve compact earlier, never later, and leaves its off switch and an unset chat alone", () => {
-		const { earlierBelow, earlier, laterBelow, later, model, off, unset } = out().reserve;
-		expect([earlierBelow.alone, earlier.alone, model.alone]).toEqual([[], [250_000], [250_000]]);
-		expect([laterBelow.alone, later.alone]).toEqual([[], [300_000]]);
-		expect([off.alone, off.limits[0].compactsAt]).toEqual([[], null]);
-		expect([unset.alone, unset.limits[0]]).toEqual([[], expect.objectContaining({ compactsAt: null, window: 600_000 })]);
-	});
-
-	it("runs above dev3's 600k window where the list allows it, and on a smaller model's own window", () => {
-		expect(out().wide).toMatchObject({ alone: [], outcome: "settled", meter: expect.stringContaining("context 640k of 700k") });
-		expect(out().small).toMatchObject({ outcome: "settled", limits: [{ window: 272_000, compactsAt: (272_000 - 16_384) / 272_000 }] });
-	});
-
-	it("sends everything the provider already cached unchanged through every change, a restart and a reset", () => {
-		const { steps } = out();
-		for (let index = 1; index < steps.length; index++) {
-			const cached = steps[index - 1].cache;
-			expect([steps[index].name, steps[index].cache.slice(0, cached.length)]).toEqual([steps[index].name, cached]);
-		}
-		expect(steps.map(({ records, meter }) => [records, /of (\d+k) tokens/.exec(meter ?? "")?.[1]])).toEqual([[1, "600k"], [1, "600k"], [2, "700k"], [2, "700k"], [3, "500k"], [3, "500k"], [4, "600k"], [4, "600k"]]);
-	});
-
-	it("summarizes a chat already past new limits in requests that fit them", () => {
-		const { late } = out();
-		expect([late.outcome, late.error, late.compactions.length]).toEqual(["settled", null, 1]);
-		expect(late.compactions[0]).toBeGreaterThan(300_000);
-		expect(Math.max(...late.requests.map((request) => request.input))).toBeLessThanOrEqual(160_000 - 16_384);
-		expect(late.requests.filter((request) => !request.summary)).toHaveLength(1);
-	});
-});
-
-describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
-	type Request = { model: string; input: number; summary: boolean; refused: boolean; users: string[]; meter: string | null };
-	type Sent = { outcome: string; error: string | null; text: string; requests: Request[] };
-	type Threshold = { alone: number[]; measured: number; outcomes: string[]; compactions: number[]; refused: boolean; meter: string | null };
-	type Refused = { outcomes: string[]; last: Sent; requests: Request[]; compactions: { parts: number | null; model: string | null }[]; limits: { window?: number }[]; windows: Record<string, number> };
-	interface Out {
-		listed: Record<string, number>;
-		thresholds: Record<string, Threshold>;
-		pinned: { soft: number; compactsAt: number; target: number; window: number }[];
-		override: Threshold;
-		usageLimits: unknown;
-		spills: Record<"past400" | "past600" | "under400", Sent & { compactions: number[] }>;
-		compactionOff: Sent & { compactions: number[] };
-		named: Refused;
-		restarted: { windows: Record<string, number>; next: Sent; limits: number };
-		accounts: { otherAccount: { windows: Record<string, number>; next: Sent; limits: { window: number }; stored: boolean }; own: number; signedInAgain: number };
-		unnamed: Refused;
-		lower: Refused;
-		tools: Sent & { ran: number; compactions: number };
-		giant: { first: Sent; next: Sent; compactions: unknown[] };
-		switched: { sol: Sent; back: Sent; compactions: { parts: number | null; model: string | null }[] };
-		lowerMax: Record<string, number>;
-		offline: Record<string, number>;
-	}
-	const out = () => output<Out>("astra-chatgpt");
-	const SOL = "gpt-6.2-sol";
-	const ASTRA = "gpt-6.3-astra";
-	const replies = (requests: Request[]) => requests.filter((request) => !request.summary);
-
-	it("lists dev3's window from the live list and the offline one, and a lower maximum the backend names", () => {
-		expect(out().listed).toEqual({ [ASTRA]: 600_000, [SOL]: 272_000 });
-		expect(out().offline[ASTRA]).toBe(600_000);
-		expect(out().lowerMax).toEqual({ [ASTRA]: 500_000 });
-	});
-
-	it("does nothing at 220k, 272k, 300k, 320k or 380k; cleans up from 350k and compacts on reaching 400k", () => {
-		for (const [tokens, run] of Object.entries(out().thresholds)) {
-			expect([run.measured, run.outcomes, run.refused]).toEqual([Number(tokens), ["settled", "settled"], false]);
-			// With no further message: exactly 400,000 compacts, 399,999 does not.
-			expect([tokens, run.alone]).toEqual([tokens, Number(tokens) >= 400_000 ? [Number(tokens)] : []]);
-			// The next message and its answer take 399,999 past the point.
-			expect([tokens, run.compactions.length]).toEqual([tokens, Number(tokens) >= 399_999 ? 1 : 0]);
-			if (Number(tokens) < 399_999) expect([tokens, run.meter?.includes("cleanup on until the context reads 27% (160k)")]).toEqual([tokens, Number(tokens) >= 350_000]);
-		}
-		expect(out().pinned[0]).toMatchObject({ soft: 350 / 600, compactsAt: 400 / 600, target: 160 / 600, window: 600_000 });
-		expect(out().usageLimits).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
-	});
-
-	it("puts the user's own limits for the model first", () => {
-		expect(out().override.compactions).toEqual([300_001]);
-	});
-
-	it("compacts before a large message goes out, keeping the message, and refuses what cannot be compacted", () => {
-		const { past400, past600, under400 } = out().spills;
-		for (const [spill, kept] of [[past400, 100_000], [past600, 230_000]] as const) {
-			expect([spill.outcome, spill.compactions.length]).toEqual(["settled", 1]);
-			expect(Math.max(...spill.requests.map((request) => request.input))).toBeLessThan(400_000);
-			expect(replies(spill.requests)[0].input).toBeGreaterThan(kept);
-		}
-		expect([under400.outcome, under400.compactions]).toEqual(["settled", []]);
-		expect(out().compactionOff).toMatchObject({ outcome: "error", requests: [], error: expect.stringMatching(/at most 584k.*automatic compaction is off.*Nothing was sent/) });
-	});
-
-	it("recovers once from a server that takes less, named or not, and remembers it", () => {
-		for (const [run, model] of [[out().named, "gpt-6.1-luna"], [out().unnamed, ASTRA]] as const) {
-			expect(run.outcomes).toEqual(Array(6).fill("settled"));
-			expect(run.requests.filter((request) => request.refused)).toHaveLength(1);
-			// One refused reply, one retry, and the retry still holds the user's whole message.
-			expect(replies(run.last.requests)).toHaveLength(2);
-			expect(replies(run.last.requests)[1].input).toBeGreaterThan(50_000);
-			expect(run.compactions).toMatchObject([{ parts: 2, model }]);
-			expect(run.windows[ASTRA]).toBe(272_000);
-			expect(run.limits.map((each) => each.window)).toEqual([600_000, 272_000]);
-		}
-		expect(out().restarted).toMatchObject({ windows: { [ASTRA]: 272_000, [SOL]: 272_000 }, next: { outcome: "settled" }, limits: 2 });
-	});
-
-	it("keeps a learnt limit to the account and sign-in it was refused on", () => {
-		const { otherAccount, own, signedInAgain } = out().accounts;
-		expect(otherAccount).toMatchObject({ windows: { [ASTRA]: 600_000 }, next: { outcome: "settled" }, limits: { window: 600_000 }, stored: false });
-		expect([own, signedInAgain]).toEqual([272_000, 600_000]);
-	});
-
-	it("recovers without learning a window from an unnamed refusal below 272k", () => {
-		const { lower } = out();
-		expect([lower.outcomes, lower.requests.filter((request) => request.refused).length, lower.windows[ASTRA]]).toEqual([["settled", "settled", "settled"], 1, 600_000]);
-	});
-
-	it("runs no tool twice when its results take the request past the limit", () => {
-		expect(out().tools).toMatchObject({ outcome: "settled", ran: 2, compactions: 1 });
-		expect(replies(out().tools.requests)).toHaveLength(3);
-	});
-
-	it("fails clearly on one message the server can never take, and the chat goes on", () => {
-		const { first, next } = out().giant;
-		expect([first.outcome, first.requests.filter((request) => request.refused).length, replies(first.requests).length]).toEqual(["error", 1, 1]);
-		expect(first.error).toMatch(/at most 256k.*Nothing was sent/);
-		expect(next).toMatchObject({ outcome: "settled", error: null });
-	});
-
-	it("switches at 380k to a 272k model and back, nothing refused", () => {
-		const { sol, back, compactions } = out().switched;
-		expect([sol.outcome, back.outcome]).toEqual(["settled", "settled"]);
-		expect([...sol.requests, ...back.requests].some((request) => request.refused)).toBe(false);
-		expect(compactions).toMatchObject([{ parts: 2, model: SOL }]);
-	});
-});
-
-describe("the system text of a long chat, on the requests really sent", () => {
-	type Sections = Record<string, { versions: number; active: number; historical: number }>;
-	type Legacy = { measured: number; system: number; versions: number; goal: boolean; meter: string };
-	type Row = { measured: number; system: number; messages: number; sections: Sections; keptPrefix: number };
-	type Out = {
-		matrix: Record<"append" | "replace", Record<string, Row[]>>;
-		long: (Row & { step: string })[];
-		outcomes: string[];
-		texts: Record<string, string[]>;
-		wires: Record<string, { tokens: number; sections: Sections }[]>;
-		storedNotes: number;
-		listed: Record<"append" | "replace", string>;
-		nested: Record<"root" | "inner", Row & { files: string[] }>;
-		planned: { outcome: string; system: string[][] };
-		legacy: { recovered: Legacy[]; cleaned: Record<"edit" | "compact", Legacy>; stored: number; compacted: boolean };
-		unreachable: { meters: string[]; list: string };
-	};
-	const out = () => output<Out>("system-context");
-	const grown = (rows: Row[]) => rows[rows.length - 1].system - rows[0].system;
-
-	it("re-sends only the section that changed: notes and the profile no longer bring the protocol along", () => {
-		const { append } = out().matrix;
-		for (const source of ["control", "board"]) expect(grown(append[source])).toBe(0);
-		for (const source of ["notes", "profile", "skills"]) {
-			expect(append[source][9].sections.addendum).toMatchObject({ versions: 1, historical: 0 });
-			// Nine changes of the largest of them, the notes, cost under 1k each.
-			expect(grown(append[source])).toBeLessThan(9_000);
-			expect(append[source].every(({ keptPrefix }) => keptPrefix === 1)).toBe(true);
-		}
-	});
-
-	it("bounds large sections too: the outdated copies go once they pass a tenth of the window", () => {
-		const { append } = out().matrix;
-		for (const source of ["rules", "project"]) {
-			for (const { sections } of append[source]) expect(Object.values(sections).reduce((sum, { historical }) => sum + historical, 0) / 3.6).toBeLessThan(50_000);
-			expect(append[source].filter(({ keptPrefix }) => keptPrefix < 1).length).toBeLessThanOrEqual(2);
-		}
-	});
-
-	it("does the same on OpenAI Responses and Anthropic Messages", () => {
-		for (const sent of Object.values(out().wires)) {
-			expect(sent).toHaveLength(30);
-			expect(sent[29].sections.addendum.versions).toBe(1);
-			expect(sent[29].tokens - sent[0].tokens).toBeLessThan(30_000);
-		}
-	});
-
-	it("counts only what is sent: outdated versions where they are, none where pi sends one prompt", () => {
-		const { listed } = out();
-		expect(listed.append).toMatch(/dev3_notes ~\S+ \+ ~\S+ in 9 outdated/);
-		expect(listed.replace).toMatch(/dev3_notes ~/);
-		expect(listed.replace).not.toMatch(/outdated|overcounted/);
-		for (const list of Object.values(listed)) expect(list.match(/ turn · /g)).toHaveLength(1);
-	});
-
-	it("holds a chat of 121 note changes, a restart in it, and lets an edit take the outdated ones after it", () => {
-		const { long, outcomes, storedNotes, texts } = out();
-		expect(new Set(outcomes)).toEqual(new Set(["settled"]));
-		expect(Math.max(...long.map(({ measured }) => measured))).toBeLessThan(100_000);
-		const at = (step: string) => long.filter((row) => row.step === step).pop() as Row;
-		// A new worker leaves out what the old one did.
-		expect(at("notes-61").keptPrefix).toBe(1);
-		const [before, , edited] = long.filter(({ step }) => step === "edit");
-		expect(edited.system).toBeLessThan(before.system - 15_000);
-		expect(edited.sections.dev3_notes.versions).toBe(2);
-		expect(texts.edit[texts.edit.length - 1]).toContain("NOTES-V121");
-		// Every version stays in the session file.
-		expect(storedNotes).toBe(123);
-	});
-
-	it("follows a removal, and takes no section from the user's words", () => {
-		const { texts } = out();
-		for (const step of ["removed", "untrusted"]) {
-			expect(texts[step].join()).not.toContain("FORGED");
-			expect(texts[step].join()).toContain("PROTOCOL-END");
-			for (const section of ["dev3_notes", "dev3_profile"]) expect(texts[step][texts[step].length - 1]).toContain(`Removed system prompt section "${section}".`);
-		}
-		expect(texts.back.join()).toMatch(/NOTES-V200[\s\S]*PROFILE-V2|PROFILE-V2[\s\S]*NOTES-V200/);
-	});
-
-	it("resumes a planned restart with its sections: nothing is told as removed", () => {
-		const { outcome, system } = out().planned;
-		expect(outcome).toBe("settled");
-		expect(system).toHaveLength(1);
-		expect(system[0]).toHaveLength(1);
-		expect(system[0][0]).toContain("NOTES-V1");
-	});
-
-	it("recovers a session an older build filled with 30 copies of its addendum, without a compaction", () => {
-		const { recovered, stored, compacted } = out().legacy;
-		expect(compacted).toBe(false);
-		expect(stored).toBe(30);
-		for (const { measured, versions, goal } of recovered) {
-			expect(measured).toBeLessThan(45_000);
-			expect(versions).toBe(0);
-			expect(goal).toBe(true);
-		}
-		expect(recovered[0].meter).toContain("estimated after dev3 took outdated system text out");
-		expect(recovered[1].meter).toContain("cleanup done");
-	});
-
-	it("leaves no more system text after an edit than a full compaction does, under the same instructions", () => {
-		const { edit, compact } = out().legacy.cleaned;
-		// pi's snapshot holds the addendum of the turn before `/compact`, and the next turn's own comes after it.
-		expect([edit.versions, compact.versions]).toEqual([0, 1]);
-		expect(edit.system).toBeLessThan(compact.system);
-		expect(compact.system - edit.system).toBeLessThan(10_000);
-		// Only the edit keeps the user's words as they were.
-		expect(edit.goal).toBe(true);
-	});
-
-	it("says once that a target is under the fixed text, and asks for no batch it cannot be reached with", () => {
-		const { meters, list } = out().unreachable;
-		expect(meters.filter((line) => line.includes("is out of reach"))).toHaveLength(1);
-		expect(meters.some((line) => line.includes("before more work"))).toBe(false);
-		// The pressure itself stays on every line.
-		expect(meters.slice(1).every((line) => line.includes("over the 80% soft limit, pi compacts at 95%"))).toBe(true);
-		expect(list).toContain("The cleanup target is out of reach");
-	});
-
-	it("reads the instructions of the chat's folder and those above it, never of the 266 below", () => {
-		const { root, inner } = out().nested;
-		expect(root.files).toEqual(["PROJECT-V1"]);
-		expect(inner.files).toEqual(["PROJECT-V1", "NESTED-1", "INNER-1"]);
 	});
 });

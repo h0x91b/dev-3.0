@@ -6,6 +6,7 @@ import { DEV3_AGENT } from "../../../shared/dev3-agent";
 const mocks = vi.hoisted(() => ({
 	spawnVariants: vi.fn(),
 	getAgentLiveModels: vi.fn(),
+	listHarnessModels: vi.fn(),
 	listHarnessAccounts: vi.fn(),
 	getAgents: vi.fn(),
 	getGlobalSettings: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("../../rpc", () => ({
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
 			getAgentRateLimits: vi.fn().mockResolvedValue(null),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
+			updateAgentLaunchChoice: vi.fn().mockResolvedValue(undefined),
 			markAgentRequestShown: vi.fn().mockResolvedValue({ autoApproveAt: null }),
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
@@ -34,12 +36,13 @@ vi.mock("../../rpc", () => ({
 
 import AgentLaunchRequestModal from "../AgentLaunchRequestModal";
 import LaunchVariantsModal from "../LaunchVariantsModal";
+import { _resetHarnessModels } from "../../harness/model-lists";
 import { I18nProvider } from "../../i18n";
 import { setDialogKeyboardGuardClock } from "../../utils/dialog-keyboard-guard";
 
 const levels = ["off", "low", "medium", "high"];
-const astra = { selector: "amazon-bedrock/astra", provider: "amazon-bedrock", id: "astra", name: "Astra", thinkingLevels: levels, isDefault: true };
-const opus = { selector: "anthropic/opus", provider: "anthropic", id: "opus", name: "Opus", thinkingLevels: levels };
+const astra = { provider: "amazon-bedrock", id: "astra", name: "Astra", thinkingLevels: levels, isDefault: true };
+const opus = { provider: "anthropic", id: "opus", name: "Opus", thinkingLevels: levels };
 const astraConfig = "dev3-ask-changes|model=amazon-bedrock/astra";
 const opusConfig = "dev3-ask-changes|model=anthropic/opus";
 const settings = {
@@ -93,6 +96,7 @@ let releaseOpusList: () => Promise<void>;
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetHarnessModels();
 	mocks.spawnVariants.mockResolvedValue([]);
 	mocks.getAgents.mockResolvedValue(agents);
 	mocks.getGlobalSettings.mockResolvedValue(settings);
@@ -105,10 +109,9 @@ beforeEach(() => {
 	});
 	let release: (value: unknown) => void = () => {};
 	const opusList = new Promise((resolve) => (release = resolve));
-	releaseOpusList = () => act(async () => release({ status: "resolved", models: [opus] }));
-	mocks.getAgentLiveModels.mockImplementation(({ agentId, accountId }: { agentId: string; accountId?: string }) =>
-		accountId === "acct-max" ? opusList : Promise.resolve({ status: "resolved", models: agentId === DEV3_AGENT.id ? [astra] : [] }),
-	);
+	releaseOpusList = () => act(async () => release([opus]));
+	mocks.getAgentLiveModels.mockResolvedValue({ status: "unknown" });
+	mocks.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => (accountId === "acct-max" ? opusList : Promise.resolve([astra])));
 });
 
 describe.each(dialogs)("$name - a favorite waiting on another account, and removed rows", ({ open, launch }) => {
@@ -127,7 +130,7 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 	async function applyFavoriteIn(user: ReturnType<typeof userEvent.setup>, n: number) {
 		await user.click(within(row(n)).getByRole("button", { name: "Favorites" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
-		await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-max" }));
+		await waitFor(() => expect(mocks.listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-max" }));
 	}
 
 	it("drops a favorite that was waiting in the removed row instead of applying it to the next one", async () => {
@@ -180,93 +183,37 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
 	}
 
-	it("announces no switch when the list answers after Launch was sent", async () => {
-		mocks.spawnVariants.mockReturnValue(new Promise(() => {}));
+	it("blocks Launch while nobody is known to serve the favorite, then moves it to the one subscription that does", async () => {
 		const { user, sent } = await openWithRows(1);
 		await applyFavoriteInOnlyRow(user);
-		await user.click(screen.getByRole("button", { name: launch }));
+		expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Checking your accounts…");
+		expect(screen.getByRole("button", { name: launch })).toBeDisabled();
 		await releaseOpusList();
-		expect(sent()[0].configId).toBe(astraConfig);
-		expect(mocks.toastInfo).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: launch }));
+		expect(sent()[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
 	});
 
-	it("does not apply an account removed while its list was loading", async () => {
+	it("never launches a favorite whose account was removed while its list was loading", async () => {
 		const { user, sent } = await openWithRows(1);
 		await applyFavoriteInOnlyRow(user);
 		const { accounts } = await mocks.listHarnessAccounts();
 		mocks.listHarnessAccounts.mockResolvedValue({ accounts: [accounts[0]], defaultId: "acct-bedrock" });
 		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
 		await releaseOpusList();
-		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("not available on this account")));
+		await waitFor(() => expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("None of your accounts offers opus."));
+		expect(screen.getByRole("button", { name: launch })).toBeDisabled();
+		expect(sent()).toBeUndefined();
+	});
+
+	it("never takes another provider's model of the same id for the favorite", async () => {
+		mocks.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => (accountId === "acct-max" ? [{ ...opus, provider: "openrouter" }] : [astra]));
+		const { user, sent } = await openWithRows(1);
+		await waitFor(() => expect(mocks.listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-max" }));
+		await applyFavoriteInOnlyRow(user);
+		expect(mocks.toastInfo).toHaveBeenCalledWith("opus is not available right now, so the favorite was not applied.");
 		await user.click(screen.getByRole("button", { name: launch }));
 		expect(sent()[0].configId).toBe(astraConfig);
 	});
-
-	it.each(["still loading", "failed"])("applies a favorite clicked while the account list is %s", async (state) => {
-		const accounts = await mocks.listHarnessAccounts();
-		mocks.listHarnessAccounts.mockReset().mockResolvedValue(accounts);
-		// Both the picker and the dialog's launch gate read the list on open.
-		for (let i = 0; i < 2; i++) mocks.listHarnessAccounts.mockImplementationOnce(() => (state === "failed" ? Promise.reject(new Error("offline")) : new Promise(() => {})));
-		const { user, sent } = await openWithRows(1);
-		await applyFavoriteInOnlyRow(user);
-		await releaseOpusList();
-		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("Switched to the Claude Max"), expect.anything()));
-		await user.click(screen.getByRole("button", { name: launch }));
-		expect(sent()[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
-	});
-
-	it("never applies the model through another provider the target account also has", async () => {
-		const { user, sent } = await openWithRows(1);
-		mocks.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ ...opus, provider: "openrouter", selector: "openrouter/opus" }] });
-		await applyFavoriteInOnlyRow(user);
-		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("not available on this account")));
-		await user.click(screen.getByRole("button", { name: launch }));
-		expect(sent()[0].configId).toBe(astraConfig);
-	});
-});
-
-it("applies a favorite whose list answered during a launch that then failed", async () => {
-	let fail: (error: Error) => void = () => {};
-	mocks.spawnVariants.mockReturnValue(new Promise((_, reject) => (fail = reject)));
-	const user = userEvent.setup();
-	dialogs[0].open();
-	await screen.findByLabelText("Effort");
-	await user.click(screen.getByRole("button", { name: "Favorites" }));
-	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
-	await user.click(screen.getByRole("button", { name: "Launch" }));
-	await releaseOpusList();
-	expect(mocks.toastInfo).not.toHaveBeenCalled();
-	await act(async () => fail(new Error("boom")));
-	await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("Switched to the Claude Max"), expect.anything()));
-	await user.click(screen.getByRole("button", { name: "Launch" }));
-	expect(mocks.spawnVariants.mock.calls[1][0].variants[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
-});
-
-it("keeps the newest favorite's answer when an older one answers later during a launch that fails", async () => {
-	const gpt = { ...opus, selector: "openai-codex/gpt", provider: "openai-codex", id: "gpt", name: "GPT" };
-	const accounts = await mocks.listHarnessAccounts();
-	mocks.listHarnessAccounts.mockResolvedValue({ ...accounts, accounts: [...accounts.accounts, { id: "acct-gpt", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth" }], createdAt: 3 }] });
-	const lists = mocks.getAgentLiveModels.getMockImplementation()!;
-	let releaseGpt: (value: unknown) => void = () => {};
-	const gptList = new Promise((resolve) => (releaseGpt = resolve));
-	mocks.getAgentLiveModels.mockImplementation((params: { accountId?: string }) => (params.accountId === "acct-gpt" ? gptList : lists(params)));
-	let fail: (error: Error) => void = () => {};
-	mocks.spawnVariants.mockReturnValue(new Promise((_, reject) => (fail = reject)));
-	const user = userEvent.setup();
-	const gptFavorite = { agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt", uses: 0, lastUsedAt: 2, harnessThinkingLevel: "medium" };
-	const both = { ...settings, favorites: [...settings.favorites!, gptFavorite] } as GlobalSettings;
-	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={agents} globalSettings={both} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
-	await screen.findByLabelText("Effort");
-	for (const name of [/opus/i, /gpt/i]) {
-		await user.click(screen.getByRole("button", { name: "Favorites" }));
-		await user.click(await screen.findByRole("menuitemradio", { name }));
-	}
-	await user.click(screen.getByRole("button", { name: "Launch" }));
-	await act(async () => releaseGpt({ status: "resolved", models: [gpt] }));
-	await releaseOpusList();
-	await act(async () => fail(new Error("boom")));
-	await user.click(await screen.findByRole("button", { name: "Launch" }));
-	expect(mocks.spawnVariants.mock.calls[1][0].variants[0]).toMatchObject({ configId: gptFavorite.configId, accountId: "acct-gpt" });
 });
 
 it.each([false, true])("applies a dev3 favorite from another agent's row, unless its account was removed meanwhile (removed: %s)", async (removed) => {
@@ -275,18 +222,19 @@ it.each([false, true])("applies a dev3 favorite from another agent's row, unless
 	const user = userEvent.setup();
 	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={[claude, DEV3_AGENT]} globalSettings={onClaude} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
 	await user.click(await screen.findByRole("button", { name: "Favorites" }));
-	expect(document.getElementById("variant-0-harness")).toHaveTextContent("Claude");
-	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalled());
+	await waitFor(() => expect(mocks.listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-max" }));
 	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
-	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-max" }));
 	if (removed) {
 		const { accounts } = await mocks.listHarnessAccounts();
 		mocks.listHarnessAccounts.mockResolvedValue({ accounts: [accounts[0]], defaultId: "acct-bedrock" });
 		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
 	}
 	await releaseOpusList();
-	await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalled());
-	expect(mocks.toastInfo.mock.calls[0][0]).toContain(removed ? "not available on this account" : "Switched to the Claude Max");
+	if (removed) {
+		await waitFor(() => expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("None of your accounts offers opus."));
+		expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
+		return;
+	}
 	await user.click(screen.getByRole("button", { name: "Launch" }));
-	expect(mocks.spawnVariants.mock.calls[0][0].variants[0]).toMatchObject(removed ? { agentId: claude.id, configId: "c-default" } : { configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
+	expect(mocks.spawnVariants.mock.calls[0][0].variants[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
 });

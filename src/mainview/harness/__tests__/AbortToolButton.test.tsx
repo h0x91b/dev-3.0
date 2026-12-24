@@ -3,7 +3,7 @@ import type { HarnessConversationEvent } from "../../../shared/harness-conversat
 import { I18nProvider } from "../../i18n";
 import { ToolAbortRunContext } from "../AbortToolButton";
 import { InToolStepContext, ToolCard, type ToolCardProps, type ToolState } from "../HarnessBlocks";
-import { SubagentCard } from "../SubagentCard";
+import { activeSubagentItem, SubagentDetail } from "../SubagentCard";
 import { _resetSubagentLive, applySubagentEvent } from "../subagent-live";
 
 const request = vi.hoisted(() => ({ abortHarnessToolCall: vi.fn(), getHarnessSubagentTranscript: vi.fn() }));
@@ -125,41 +125,31 @@ describe("Abort on one running tool call", () => {
 	});
 });
 
-describe("Abort on a subagent and on its own steps", () => {
-	const push = (event: Record<string, unknown>) => act(() => applySubagentEvent({ ...ids, runId: "run-1", ...event } as HarnessConversationEvent));
-	const subagent: ToolCardProps = { id: "call_s", name: "subagent", args: { task: "slow", label: "slow child" }, state: "running", ...ids };
-	const view = (props: ToolCardProps = subagent) => (
-		<I18nProvider>
-			<ToolAbortRunContext.Provider value="run-1">
-				<SubagentCard {...props} />
-			</ToolAbortRunContext.Provider>
-		</I18nProvider>
-	);
+describe("Abort on one step of a subagent", () => {
+	const push = (event: Record<string, unknown>) => act(() => applySubagentEvent({ ...ids, runId: "child-run", ...event } as HarnessConversationEvent));
 
-	it("aborts the child as the parent's call, and one step of the child by its own id", async () => {
-		push({ kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "slow child", role: "worker", model: "fake/m", modelLabel: null, task: "slow", startedAt: "x" });
+	it("names the child and its own run, never the parent's turn", async () => {
+		const child = { handle: "s1", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "slow child", role: "worker" as const, model: "fake/m", modelLabel: null, task: "slow", startedAt: "x" };
+		push({ kind: "subagent-started", ...child });
 		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "sleep 600" } });
 		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c2", name: "read", args: { path: "a" } });
-		const { rerender } = render(view());
-		const card = screen.getByTestId("harness-subagent");
-		const header = within(card).getAllByTestId("harness-tool-abort")[0];
-		expect(header).toHaveAccessibleName("Abort this call: slow child");
-		fireEvent.click(within(card).getByRole("button", { expanded: false }));
-		const step = row("call_s/c1");
-		expect(abortOf("call_s/c1")).not.toBeNull();
-		expect(within(row("call_s/c2")).queryByTestId("harness-tool-abort")).toBeNull();
-		fireEvent.click(within(step).getByTestId("harness-tool-abort"));
-		await act(async () => {});
-		expect(request.abortHarnessToolCall).toHaveBeenLastCalledWith({ ...ids, runId: "run-1", toolCallId: "c1", subagentId: "run-1:sub:1" });
-		fireEvent.click(header);
-		await act(async () => {});
-		expect(request.abortHarnessToolCall).toHaveBeenLastCalledWith({ ...ids, runId: "run-1", toolCallId: "call_s" });
-
-		push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "sub-started", isError: true, userAborted: true } });
-		expect(row("call_s/c1").dataset.state).toBe("aborted");
+		render(
+			<I18nProvider>
+				<ToolAbortRunContext.Provider value="run-1">
+					<SubagentDetail {...activeSubagentItem({ ...child, state: "running" }, "p1", "t1")} />
+				</ToolAbortRunContext.Provider>
+			</I18nProvider>,
+		);
+		const aborts = screen.getAllByTestId("harness-tool-abort");
+		expect(aborts).toHaveLength(1);
+		const step = aborts[0].closest("[data-tool-call-id]") as HTMLElement;
+		expect(step.dataset.tool).toBe("bash");
+		fireEvent.click(aborts[0]);
+		await settle();
+		expect(request.abortHarnessToolCall).toHaveBeenCalledWith({ ...ids, runId: "child-run", toolCallId: "c1", subagentId: "run-1:sub:1" });
+		push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "x", isError: true, userAborted: true } });
+		expect(step.dataset.state).toBe("aborted");
 		push({ kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "aborted" });
-		rerender(view({ ...subagent, state: "aborted", result: { text: "stopped", isError: true, userAborted: true, subagent: { subagentId: "run-1:sub:1", cardId: "run-1:sub:1", label: "slow child", role: "worker", model: "fake/m", modelLabel: null, outcome: "aborted", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: true, billing: "api" }, durationMs: 900, notRun: 0 } } }));
-		expect(screen.getByTestId("harness-subagent-verdict")).toHaveTextContent("Aborted");
-		expect(within(screen.getByTestId("harness-subagent")).queryByTestId("harness-tool-abort")).toBeNull();
+		expect(screen.queryByTestId("harness-tool-abort")).toBeNull();
 	});
 });

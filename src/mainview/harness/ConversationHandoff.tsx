@@ -17,6 +17,7 @@ export const HANDOFF_SLOW_AFTER_MS = 90_000;
 const FAILURE_REASONS: Record<string, TranslationKey> = {
 	source: "harness.handoffErrorSource",
 	account: "harness.handoffErrorAccount",
+	payment: "harness.handoffErrorPayment",
 	model: "harness.handoffErrorModel",
 	summary: "harness.handoffErrorSummary",
 	cancelled: "harness.handoffErrorCancelled",

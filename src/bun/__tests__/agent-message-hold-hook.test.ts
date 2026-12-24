@@ -100,6 +100,16 @@ describe("claimHeldAgentMessagesForHook - the hook mailbox", () => {
 		expect(delivered).not.toHaveBeenCalled();
 	});
 
+	it("tells the sender a message landed only when the hook confirms it", async () => {
+		const landed = vi.fn();
+		holdAgentMessage(KEY, hookable("one", { landed }).message, {});
+		const claim = await claimHeldAgentMessagesForHook(KEY, 9_000);
+		expect(landed).not.toHaveBeenCalled();
+		acknowledgeHookClaim(claim!.claimId);
+		acknowledgeHookClaim(claim!.claimId);
+		expect(landed).toHaveBeenCalledTimes(1);
+	});
+
 	it("puts an unconfirmed claim in front of messages held since", async () => {
 		const first = hookable("one");
 		holdAgentMessage(KEY, first.message, {});

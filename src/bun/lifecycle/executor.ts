@@ -119,6 +119,7 @@ import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import { reclaimRefusalFlags } from "./reclaim-refusal";
+import { takeEarlyQuestionsBadge } from "../early-questions-badge";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
 import { invalidateTaskLaunches } from "../task-launch-generation";
 import { forgetLaunchedRun, launchedRun, noteLaunchedRun, PREPARED_PERSIST_FAILED_REASON } from "./launched-runs";
@@ -1951,7 +1952,7 @@ export async function executeLifecycleEffect(
 			emitTaskSound(effect.status, ctx.task.id, effect.batchId);
 			return {};
 		case "raiseQuestionsAttention":
-			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: "", kind: "questions" });
+			if (!takeEarlyQuestionsBadge(ctx.task.id)) pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: "", kind: "questions" });
 			return {};
 		case "push":
 			pushEffect(effect, ctx);

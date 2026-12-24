@@ -70,6 +70,9 @@ Homebrew path — one zip you extract and run. Every tagged release carries it:
 no tmux and no WSL involved. The `dev3` CLI ships inside the bundle at
 `Resources\app\cli\dev3.exe`; there is no standalone Windows CLI tarball yet.
 
+dev3 cannot yet prove which terminal agent sent a message on Windows. Such an agent's messages arrive,
+but they carry no reply command, and its `dev3 message --resolve` does not end the other agent's reminder.
+
 Testing `main` instead? The rolling [`canary`](https://github.com/h0x91b/dev-3.0/releases/tag/canary)
 pre-release carries `canary-win-x64-dev-3.0-canary.zip`, rebuilt from `main` and deliberately not
 marked "Latest" — canary builds are not tested releases.

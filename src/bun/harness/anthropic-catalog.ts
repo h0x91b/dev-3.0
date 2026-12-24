@@ -4,7 +4,8 @@
  * a chat with no model runs only an Opus the account may use. Decisions: `decisions/2026/12/22/dev3-agent-opus-5-6-default.md`,
  * `decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`.
  */
-import { CHATGPT_CATALOG_RETRY_MS, CHATGPT_CATALOG_TTL_MS, type CatalogModel, type CatalogRuntime } from "./chatgpt-catalog";
+import { askWithRenewal, CHATGPT_CATALOG_TTL_MS, type CatalogModel, type CatalogRuntime, listBacksOff } from "./chatgpt-catalog";
+import type { CatalogAuth } from "./provider-auth";
 
 export const ANTHROPIC_PROVIDER = "anthropic";
 
@@ -19,6 +20,7 @@ const FETCH_TIMEOUT_MS = 3_000;
 export interface AnthropicCatalogState {
 	cache?: { ids: ReadonlySet<string>; fetchedAt: number };
 	failedAt?: number;
+	failedToken?: string;
 }
 
 type FloorRuntime = Pick<CatalogRuntime, "getModels" | "registerProvider">;
@@ -69,25 +71,35 @@ export function anthropicUnlisted(state: AnthropicCatalogState, model: { provide
 	return model.provider === ANTHROPIC_PROVIDER && state.cache !== undefined && !offers(state.cache.ids, model.id);
 }
 
+/** The account's own list was asked for and never read, so its Claude models are pi's catalog, not its own. */
+export function anthropicUnconfirmed(state: AnthropicCatalogState, model: { provider: string }): boolean {
+	return model.provider === ANTHROPIC_PROVIDER && state.cache === undefined && state.failedAt !== undefined;
+}
+
+/** The account's own list was read, so what it says about a Claude model is the account's answer. */
+export const anthropicConfirmed = (state: AnthropicCatalogState, model: { provider: string }): boolean => model.provider === ANTHROPIC_PROVIDER && state.cache !== undefined;
+
 /** For a listing: reads what the account may use and adds the floor models it lists. A list that cannot be read adds none. */
 export async function applyAnthropicCatalog(
 	runtime: CatalogRuntime,
 	state: AnthropicCatalogState,
-	options: { fetch?: typeof fetch; now?: () => number; onError?: (error: unknown) => void } = {},
+	options: { fetch?: typeof fetch; now?: () => number; onError?: (error: unknown) => void; auth?: CatalogAuth } = {},
 ): Promise<void> {
 	const now = options.now ?? Date.now;
 	if (!(await runtime.listCredentials()).some((entry) => entry.providerId === ANTHROPIC_PROVIDER)) return;
 	const stale = !state.cache || now() - state.cache.fetchedAt > CHATGPT_CATALOG_TTL_MS;
-	const backingOff = state.failedAt !== undefined && now() - state.failedAt < CHATGPT_CATALOG_RETRY_MS;
-	if (stale && !backingOff) {
+	const { auth } = options;
+	if (stale && !(await listBacksOff(ANTHROPIC_PROVIDER, state, now(), auth))) {
 		try {
+			if (auth && !(await auth.ready(ANTHROPIC_PROVIDER))) throw new Error("Anthropic model list: the account has no usable sign-in");
 			const token = (await runtime.getAuth(ANTHROPIC_PROVIDER))?.auth.apiKey;
 			const baseUrl = runtime.getProvider(ANTHROPIC_PROVIDER)?.baseUrl;
 			if (!token || !baseUrl) throw new Error("Anthropic model list: the account has no usable sign-in");
-			state.cache = { ids: await fetchAnthropicModelIds({ baseUrl, token, fetch: options.fetch }), fetchedAt: now() };
+			state.cache = { ids: await askWithRenewal(ANTHROPIC_PROVIDER, token, auth, (each) => fetchAnthropicModelIds({ baseUrl, token: each, fetch: options.fetch })), fetchedAt: now() };
 			state.failedAt = undefined;
 		} catch (error) {
 			state.failedAt = now();
+			state.failedToken = await auth?.stored(ANTHROPIC_PROVIDER);
 			options.onError?.(error);
 		}
 	}

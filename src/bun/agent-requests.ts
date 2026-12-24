@@ -93,6 +93,8 @@ interface PendingAgentRequest {
 	heldByUser?: boolean;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
 	launchChoice?: AgentLaunchChoice;
+	/** What the user composed so far in the dialog, unlike `launchChoice` never what the asker suggested. */
+	launchDraft?: AgentLaunchChoice;
 }
 
 const pendingByRequestId = new Map<string, PendingAgentRequest>();
@@ -373,6 +375,17 @@ export function setAgentRequestLaunchChoice(requestId: string, launch: AgentLaun
 	return true;
 }
 
+/** The dialog reports its pick: an auto-approval launches it, and a dialog drawn again starts from it. */
+export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunchChoice): void {
+	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
+}
+
+/** The task a pending launch request is about; null once it is answered. */
+export function pendingLaunchTarget(requestId: string): { taskId: string; projectId: string } | null {
+	const entry = pendingByRequestId.get(requestId);
+	return entry?.kind === "launch" ? { taskId: entry.taskId, projectId: entry.projectId } : null;
+}
+
 /**
  * Every pending request of a kind that still has nobody to answer it.
  *
@@ -423,10 +436,17 @@ export function setAgentLaunchDialog(request: AgentLaunchRequest): void {
 	if (entry?.kind === "launch") entry.launchDialog = request;
 }
 
+/** The dialog as a client that has none must draw it now: its deadline and what the user composed included. */
+export function agentLaunchDialog(requestId: string): AgentLaunchRequest | null {
+	const entry = pendingByRequestId.get(requestId);
+	if (!entry?.launchDialog) return null;
+	return { ...entry.launchDialog, autoApproveAt: entry.autoApproveAt, ...(entry.launchDraft ? { draft: entry.launchDraft } : {}) };
+}
+
 export function pendingAgentLaunchDialogs(): AgentLaunchRequest[] {
 	return [...pendingByRequestId.values()].flatMap((entry) => {
-		if (!entry.launchDialog) return [];
-		const request = { ...entry.launchDialog, autoApproveAt: entry.autoApproveAt };
+		const request = agentLaunchDialog(entry.requestId);
+		if (!request) return [];
 		if (request.spawn && entry.launchChoice?.variants[0]) request.spawn = { ...request.spawn, choice: entry.launchChoice.variants[0] };
 		const resumeAccountId = entry.launchChoice?.resumeAccountId;
 		if (request.resume && resumeAccountId !== undefined) request.resume = { ...request.resume, accountId: resumeAccountId };

@@ -41,6 +41,11 @@
 
 .diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__button--secondary {
 	color: rgb(var(--text-secondary));
+}
+
+/* An enabled `secondary-lift` button brings its own fill and edge (index.css). */
+.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__button--secondary:not(.secondary-lift),
+.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__button--secondary:disabled {
 	background: rgb(var(--surface-base));
 	border-color: rgb(var(--border-default));
 }

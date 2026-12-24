@@ -332,6 +332,8 @@ The full catalog of the inline UI block: a fenced block tagged `dev3` holding st
 
 **Who asks to complete a child:** the child does; the coordinator asks only for finished children that never asked. The rule is in the brief and in the shared protocol, so it also reaches a coordinator with an older saved brief: dev3 Agent on its next turn, Claude, Codex, omp, pi, Copilot and agy on launch or resume, Cursor and OpenCode only on a fresh launch, Gemini through its skill file. See [`children-request-their-own-completion`](decisions/2026/12/22/children-request-their-own-completion.md).
 
+**Working by task priority:** `COORDINATOR_PRIORITY_RULES` is part of both built-in briefs, so every agent gets it at a coordinator's launch, on a type change, from `--print-role` and from this skill. A dev3 Agent coordinator also has it in its system prompt on every turn, so a migrated, compacted or older one follows it without a new brief. A terminal coordinator that already runs keeps its saved brief until `/dev3-coordinator` prints the current one. A custom brief gets nothing added. See [`coordinators-work-by-task-priority`](decisions/2026/12/23/coordinators-work-by-task-priority.md).
+
 For Gemini CLI specifically, dev-3.0 installs these managed skills only via the shared `~/.agents/skills/` alias. Gemini also discovers `~/.gemini/skills/`, but duplicating the same skill name in both user-scope directories triggers same-tier conflict warnings and the alias already has precedence.
 
 omp does not read that shared `~/.agents/skills/` alias; it reads `~/.omp/agent/skills/` plus the

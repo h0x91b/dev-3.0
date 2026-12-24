@@ -19,6 +19,7 @@
  * `useEscapeKey` themselves.
  */
 import { claimEscape } from "../escape-claims";
+import { claimPopup } from "../popup-presence";
 
 interface OverlayLayer {
 	el: HTMLElement;
@@ -53,7 +54,13 @@ function syncListener() {
 
 /** Push a panel onto the stack. Returns the unregister function. */
 export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void, { passive = false }: { passive?: boolean } = {}): () => void {
-	const layer: OverlayLayer = { el, onDismiss, release: claimEscape(), stamp: ++lastStamp, passive };
+	const releaseEscape = claimEscape();
+	const releasePopup = passive ? undefined : claimPopup();
+	const release = () => {
+		releaseEscape();
+		releasePopup?.();
+	};
+	const layer: OverlayLayer = { el, onDismiss, release, stamp: ++lastStamp, passive };
 	layers.push(layer);
 	syncListener();
 	return () => {

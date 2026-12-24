@@ -23,20 +23,31 @@ export interface SpawnTargets {
 	bun: { spawn: unknown; spawnSync: unknown } | undefined;
 }
 
-export function inheritWorkerEnvInSpawns(targets: SpawnTargets, env: NodeJS.ProcessEnv = process.env): void {
+/**
+ * A synchronous command holds the thread of every chat on the account, and cannot be ended from outside: it gets
+ * `limitMs` at most, short of the host's silence limit, and then fails with `ETIMEDOUT` like any timed-out command.
+ */
+function withLimit(options: unknown, limitMs: number | undefined): unknown {
+	if (!limitMs || typeof options !== "object" || options === null) return options;
+	const { timeout } = options as { timeout?: number };
+	return timeout && timeout > 0 && timeout <= limitMs ? options : { ...options, timeout: limitMs, killSignal: "SIGKILL" };
+}
+
+export function inheritWorkerEnvInSpawns(targets: SpawnTargets, env: NodeJS.ProcessEnv = process.env, syncLimitMs: () => number | undefined = () => undefined): void {
 	const cp = targets.childProcess;
 	const execSync = cp.execSync as AnyFn;
+	const sync = (options: unknown) => withLimit(withEnv(options, env), syncLimitMs());
 	// execSync(command, options?)
 	cp.execSync = function (command: unknown, options?: unknown) {
-		return execSync.call(this, command, withEnv(options, env));
+		return execSync.call(this, command, sync(options));
 	};
 	// execFileSync / spawnSync (file, args?, options?)
 	for (const name of ["execFileSync", "spawnSync"] as const) {
 		const original = cp[name] as AnyFn;
 		cp[name] = function (file: unknown, args?: unknown, options?: unknown) {
 			// Node takes `args` as null/undefined with options after it; only an object in that slot is the options.
-			if (Array.isArray(args) || args == null) return original.call(this, file, args, withEnv(options, env));
-			return original.call(this, file, withEnv(args, env));
+			if (Array.isArray(args) || args == null) return original.call(this, file, args, sync(options));
+			return original.call(this, file, sync(args));
 		};
 	}
 	const bun = targets.bun;
@@ -45,8 +56,9 @@ export function inheritWorkerEnvInSpawns(targets: SpawnTargets, env: NodeJS.Proc
 	for (const name of ["spawn", "spawnSync"] as const) {
 		const original = bun[name] as AnyFn;
 		bun[name] = function (this: unknown, cmd: unknown, options?: unknown) {
-			if (Array.isArray(cmd)) return original.call(this, cmd, withEnv(options, env));
-			return original.call(this, withEnv(cmd, env));
+			const filled = name === "spawnSync" ? sync : (own: unknown) => withEnv(own, env);
+			if (Array.isArray(cmd)) return original.call(this, cmd, filled(options));
+			return original.call(this, filled(cmd));
 		};
 	}
 }
