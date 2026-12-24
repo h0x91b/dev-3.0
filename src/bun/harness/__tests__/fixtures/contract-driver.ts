@@ -47,7 +47,7 @@ import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript"
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
-import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
+import { editUserProfile, loadProfileSection, loadTurnProfile, loadUserProfile } from "../../../user-profile-store";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
@@ -4957,6 +4957,67 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return { models, before, after, runs, pushes };
+	},
+
+	/** The hidden topic line and the level note, through the host service, the real worker and pi's own steering queue. */
+	async "answer-topics"() {
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const home = join(workDir, "topics-home");
+		const project = { id: "p-topics", path: join(workDir, "topics-project") };
+		const task = { id: "t-topics", worktreePath: worktree, accountId: "contract" };
+		if (!DEV3_HOME.startsWith(workDir)) throw new Error(`this scenario writes a user profile, and ${DEV3_HOME} is not its own`);
+		await editUserProfile({ type: "addTopic", name: "Backend", level: "working" });
+		const [{ id: backend }] = (await editUserProfile({ type: "addTopic", name: "SQL", level: "expert" })).topics;
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home: home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-topics" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => task,
+			turnContext: async () => {
+				const { section, topics } = await loadTurnProfile(false);
+				return { profileTopics: topics, appendSystemPrompt: [{ part: "profile", text: section }] };
+			},
+		});
+		const ended = (runId: string) => pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+		const send = async (text: string) => {
+			const { runId } = await conversations.send(project, task, text);
+			await waitFor(() => ended(runId), `the end of "${text}"`);
+			return runId;
+		};
+		const level = async (value: "expert" | "working", undo?: true) => {
+			await editUserProfile({ type: "setLevel", id: backend, level: value });
+			conversations.levelSet(project, task, { topicId: backend, level: value, written: "working", ...(undo ? { undo } : {}) });
+		};
+		const first = await send("explain");
+		await level("expert");
+		await send("again");
+		await send("once more");
+		// Undone after the agent heard it, and told with a steer into the running turn.
+		const { runId } = await conversations.send(project, task, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "tool-started"), "the bash call");
+		await level("working", true);
+		const steered = await conversations.steer(project, task, "steer: and this");
+		await waitFor(() => ended(runId), "the steered turn's end");
+		const view = await conversations.conversation(project, task);
+		const last = view.messages[view.messages.length - 1];
+		const out = {
+			first, steered: steered.mode, view, topics: (await loadUserProfile()).topics.map((topic) => topic.id),
+			markdown: await conversations.replyMarkdown(project, task, view.sessionId, last.id),
+			pushed: JSON.stringify(pushes),
+			stored: readFileSync(findHarnessSessionFile(harnessTaskDataDir(home, project, task.id), view.sessionId) as string, "utf8").includes("dev3-topics: Backend"),
+			requests: fake.requests.filter((r) => r.model === "fake-topics").map((r) => ({ system: r.system, talk: r.raw.map((raw) => JSON.parse(raw) as { role: string; content: unknown }).filter(({ role }) => role === "user" || role === "tool").map(({ content }) => (typeof content === "string" ? content : (content as { text?: string }[]).map(({ text }) => text ?? "").join(""))).filter((text) => !text.startsWith("[dev3 meter]")) })),
+		};
+		await worker.terminate();
+		return out;
 	},
 
 	async steer() {

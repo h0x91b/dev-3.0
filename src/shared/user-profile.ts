@@ -1,3 +1,5 @@
+import { ANSWER_TOPICS_RULE, type HarnessAnswerTopic, MAX_ANSWER_TOPICS } from "./harness-answer-topics";
+
 /**
  * The shared user profile: how well the person knows each topic, and how they like answers. Pure and clock-injected,
  * so the app, the CLI hooks and the tests use one set of rules. An agent has exactly one write, `applyAgentLevel`;
@@ -54,6 +56,8 @@ export interface AnswerPreferences {
 export interface UserProfile {
 	version: 1;
 	enabled: boolean;
+	/** The person turned off the topic and level under dev3 Agent answers. */
+	answerLabels?: false;
 	/** The first notification, which explains what the profile is, was sent. */
 	introduced?: true;
 	topics: ProfileTopic[];
@@ -86,7 +90,7 @@ function topicKey(name: string): string {
 	return name.toLowerCase().replace(/[\s_./&-]+/g, "");
 }
 
-export function findTopic(profile: UserProfile, name: string): ProfileTopic | undefined {
+export function findTopic(profile: { readonly topics: readonly ProfileTopic[] }, name: string): ProfileTopic | undefined {
 	const key = topicKey(name);
 	return profile.topics.find((topic) => topicKey(topic.name) === key)
 		?? profile.topics.find((topic) => topic.aliases?.some((alias) => topicKey(alias) === key));
@@ -136,6 +140,7 @@ export function parseUserProfile(raw: unknown): UserProfile {
 	return {
 		version: 1,
 		enabled: file.enabled !== false,
+		...(file.answerLabels === false ? { answerLabels: false as const } : {}),
 		...(file.introduced === true ? { introduced: true as const } : {}),
 		topics: file.topics.flatMap(parseTopic),
 		preferences: parsePreferences(file.preferences),
@@ -195,12 +200,15 @@ export function applyAgentLevel(profile: UserProfile, input: AgentLevelInput, no
 	return { profile: withTopic(profile, topic), outcome: { status: "changed", topic, previous: known.level } };
 }
 
-/** Everything the person can do on the profile page. */
+/** Everything the person can do on the profile page and under a dev3 Agent answer. */
 export type UserProfileEdit =
 	| { type: "enable"; enabled: boolean }
 	| { type: "erase" }
 	| { type: "addTopic"; name: string; level: KnowledgeLevel }
 	| { type: "setLevel"; id: string; level: KnowledgeLevel }
+	/** Undo of a `setLevel`: the whole earlier record comes back, unless the topic is no longer as `current` says. */
+	| { type: "restoreTopic"; topic: ProfileTopic; current: ProfileTopic }
+	| { type: "answerLabels"; shown: boolean }
 	| { type: "rename"; id: string; name: string }
 	| { type: "deleteTopic"; id: string }
 	| { type: "merge"; from: string; into: string }
@@ -210,15 +218,25 @@ export type UserProfileEdit =
 	| { type: "preferences"; preferences: Partial<AnswerPreferences> }
 	| { type: "markSeen" };
 
+/** What the card under a dev3 Agent answer does to a topic. */
+export type AnswerLevelEdit = Extract<UserProfileEdit, { type: "setLevel" | "restoreTopic" }>;
+
 /** A refused edit; `code` picks the message the page shows. */
 export class ProfileEditError extends Error {
-	constructor(readonly code: "bad-name" | "duplicate" | "full" | "gone" | "stale") {
+	constructor(readonly code: "bad-name" | "duplicate" | "full" | "gone" | "stale" | "changed") {
 		super(`user-profile:${code}`);
 	}
 }
 
 function setByPerson(topic: ProfileTopic, level: KnowledgeLevel, now: number): ProfileTopic {
 	return { id: topic.id, name: topic.name, ...(topic.aliases ? { aliases: topic.aliases } : {}), level, setBy: "person", levelAt: now };
+}
+
+/** Whether two records say the same, both as the stored file would. */
+export function sameTopic(a: unknown, b: unknown): boolean {
+	const [one] = parseTopic(a);
+	const [other] = parseTopic(b);
+	return !!one && !!other && JSON.stringify(one) === JSON.stringify(other);
 }
 
 export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, now: number, newId: string): UserProfile {
@@ -242,7 +260,7 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 		case "enable":
 			return { ...profile, enabled: edit.enabled === true };
 		case "erase":
-			return { ...emptyUserProfile(), enabled: profile.enabled, ...(profile.introduced ? { introduced: true as const } : {}) };
+			return { ...emptyUserProfile(), enabled: profile.enabled, ...(profile.answerLabels === false ? { answerLabels: false as const } : {}), ...(profile.introduced ? { introduced: true as const } : {}) };
 		case "addTopic": {
 			const name = freeName(edit.name);
 			if (profile.topics.length >= MAX_TOPICS) throw new ProfileEditError("full");
@@ -250,6 +268,16 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 		}
 		case "setLevel":
 			return withTopic(profile, setByPerson(get(edit.id), checkedLevel(edit.level), now));
+		case "restoreTopic": {
+			const topic = get(String(edit.current?.id));
+			const [earlier] = parseTopic(edit.topic);
+			if (earlier?.id !== topic.id || !sameTopic(topic, edit.current)) throw new ProfileEditError("changed");
+			return withTopic(profile, earlier);
+		}
+		case "answerLabels": {
+			const { answerLabels: _answerLabels, ...rest } = profile;
+			return edit.shown === true ? rest : { ...rest, answerLabels: false };
+		}
 		case "rename": {
 			const topic = get(edit.id);
 			const name = freeName(edit.name, topic.id);
@@ -331,9 +359,10 @@ function levelLines(topics: readonly ProfileTopic[]): string[] {
 /**
  * The block in an agent's starting prompt, or "" when the profile is off. Preferences come first, then the most
  * recently changed topics while they fit. Someone else's code reads the levels but not the free-text note, and is
- * not told to record. No reason ever goes in: another agent wrote it.
+ * not told to record. No reason ever goes in: another agent wrote it. `namesTopics`: a dev3 Agent chat, whose answers
+ * name their topics in a hidden line. A terminal would print it.
  */
-export function profilePromptSection(profile: UserProfile, options: { foreignCode: boolean }): string {
+export function profilePromptSection(profile: UserProfile, options: { foreignCode: boolean; namesTopics?: boolean }): string {
 	if (!profile.enabled) return "";
 	const newest = [...profile.topics].sort((a, b) => b.levelAt - a.levelAt);
 	const render = (topics: readonly ProfileTopic[]): string => {
@@ -347,6 +376,7 @@ export function profilePromptSection(profile: UserProfile, options: { foreignCod
 			...(known.length ? known : [NOTHING_RECORDED]),
 			...(hidden ? [`${hidden} more: dev3 user-profile`] : []),
 			...(options.foreignCode ? [] : SECTION_RECORDING),
+			...(options.namesTopics && topics.length && profile.answerLabels !== false ? [ANSWER_TOPICS_RULE] : []),
 		].join("\n");
 	};
 	if (options.foreignCode && !newest.length && !preferenceLines(profile.preferences, true).length) return "";
@@ -368,6 +398,19 @@ export function profileReminder(section: string | undefined, pinned: readonly st
 export function commandWithoutProfile(command: string): string {
 	const at = command.indexOf(PROFILE_SECTION_HEADING);
 	return at < 0 ? command : `${command.slice(0, at)}[user profile and the rest of the command left out]`;
+}
+
+/** The topics a turn's answer may name: none while the profile, or the label under answers, is off. */
+export const answerTopicsOf = (profile: UserProfile): ProfileTopic[] => (profile.enabled && profile.answerLabels !== false ? profile.topics : []);
+
+/** The topics an answer named, as the profile it was written with holds them: unknown names dropped, each topic once. */
+export function knownAnswerTopics(names: readonly string[], topics: readonly ProfileTopic[]): HarnessAnswerTopic[] {
+	const known = new Map<string, HarnessAnswerTopic>();
+	for (const name of names) {
+		const topic = findTopic({ topics }, name);
+		if (topic && !known.has(topic.id)) known.set(topic.id, { id: topic.id, level: topic.level });
+	}
+	return [...known.values()].slice(0, MAX_ANSWER_TOPICS);
 }
 
 /** Drops the block from a prompt file dev3 wrote; the block is always last. */

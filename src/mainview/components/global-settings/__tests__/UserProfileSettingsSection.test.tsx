@@ -48,6 +48,17 @@ describe("the profile page", () => {
 		expect(row).toHaveTextContent("New");
 	});
 
+	it("switches the topic labels under dev3 Agent answers, on by default", async () => {
+		await open([sql]);
+		const label = "Show topics and levels under dev3 Agent answers";
+		expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(screen.getByRole("switch", { name: label }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "false"));
+		fireEvent.click(screen.getByRole("switch", { name: label }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "true"));
+		expect(edits()).toEqual([{ type: "answerLabels", shown: false }, { type: "answerLabels", shown: true }]);
+	});
+
 	it("changes a level, which makes it the person's own", async () => {
 		await open([sql]);
 		fireEvent.change(screen.getByLabelText("Level for sql"), { target: { value: "expert" } });

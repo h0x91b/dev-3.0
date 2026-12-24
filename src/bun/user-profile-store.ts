@@ -8,6 +8,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import {
 	applyAgentLevel,
+	answerTopicsOf,
 	applyProfileEdit,
 	editRemovesData,
 	emptyUserProfile,
@@ -16,6 +17,7 @@ import {
 	USER_PROFILE_FILE_NAME,
 	type AgentLevelInput,
 	type AgentLevelOutcome,
+	type ProfileTopic,
 	type UserProfile,
 	type UserProfileEdit,
 } from "../shared/user-profile";
@@ -60,7 +62,7 @@ export async function recordAgentLevel(input: AgentLevelInput, canNotify: boolea
 	});
 }
 
-/** The person's own change, from the profile page only. */
+/** The person's own change, from the app's window only: the profile page, or the card under a dev3 Agent answer. */
 export async function editUserProfile(edit: UserProfileEdit): Promise<UserProfile> {
 	const profile = await mutate((before) => {
 		const next = applyProfileEdit(before, edit, Date.now(), randomUUID());
@@ -77,5 +79,16 @@ export async function loadProfileSection(foreignCode: boolean): Promise<string> 
 	} catch (err) {
 		log.warn("User profile left out of the prompt: it cannot be read", { error: String(err) });
 		return "";
+	}
+}
+
+/** What a dev3 Agent turn starts with, from one read: the prompt block, and the topics its answer may name. */
+export async function loadTurnProfile(foreignCode: boolean): Promise<{ section: string; topics: ProfileTopic[] }> {
+	try {
+		const profile = await loadUserProfile();
+		return { section: profilePromptSection(profile, { foreignCode, namesTopics: true }), topics: answerTopicsOf(profile) };
+	} catch (err) {
+		log.warn("User profile left out of a dev3 Agent turn: it cannot be read", { error: String(err) });
+		return { section: "", topics: [] };
 	}
 }

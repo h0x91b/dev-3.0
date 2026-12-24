@@ -246,9 +246,9 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (mine !== generation.current) return;
 			if (historyOnly) {
 				if (history !== historyGeneration.current || previousRun !== active.current || conversation.runningRunId !== previousRun) return;
-				const { messages, truncated, runStarts, runStats, sessionId, earlierPrompts } = conversation;
+				const { messages, truncated, runStarts, runStats, runTopics, sessionId, earlierPrompts } = conversation;
 				setState((current) => current.status === "ready"
-					? { ...current, conversation: { ...current.conversation, sessionId, messages, truncated, earlierPrompts, runStarts, runStats } }
+					? { ...current, conversation: { ...current.conversation, sessionId, messages, truncated, earlierPrompts, runStarts, runStats, runTopics } }
 					: current);
 				return;
 			}

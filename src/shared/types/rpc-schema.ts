@@ -1,5 +1,5 @@
 import type { HarnessImageGenView } from "../image-gen";
-import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
+import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
@@ -340,6 +340,11 @@ export type AppRPCSchema = {
 				response: UserProfile;
 			};
 			/** The person's own change on the profile page. Never reachable from the CLI. */
+			/** The user's change under an answer of this chat, or its Undo: the profile first, then the chat's agent hears of it. */
+			setAnswerLevel: {
+				params: { projectId: string; taskId: string; edit: AnswerLevelEdit; written?: KnowledgeLevel };
+				response: UserProfile;
+			};
 			editUserProfile: {
 				params: { edit: UserProfileEdit };
 				response: UserProfile;

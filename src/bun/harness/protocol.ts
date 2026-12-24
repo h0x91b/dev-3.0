@@ -120,6 +120,8 @@ export interface HarnessTurnRequest {
 	progressReminders?: false;
 	/** The agent's open and newly dismissed questions (`questionNoteExtension`). Omitted: no note. */
 	questionNote?: HarnessQuestionNote;
+	/** What the user's level changes under answers ask of the agent (`level-notes.ts`). Omitted: nothing new. */
+	levelNote?: string;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
@@ -231,7 +233,10 @@ export interface HarnessTurnResult {
 	/** Messages in the session's context after the turn. */
 	contextMessages: number;
 	lastStopReason?: string;
+	/** Without the hidden topic line. */
 	lastText: string;
+	/** The names that line held, when the turn ended on an answer long enough for a label. */
+	topics?: string[];
 	activeTools: string[];
 	durationMs: number;
 	stopCause?: HarnessStopCause;
@@ -257,6 +262,8 @@ export interface HarnessSteer {
 	from?: "agent";
 	/** What the subagents whose results it carries spent: kept in the session as pi takes it. */
 	spend?: HarnessSpend[];
+	/** Told right before it, as a run's opening `levelNote` is. */
+	levelNote?: string;
 }
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */

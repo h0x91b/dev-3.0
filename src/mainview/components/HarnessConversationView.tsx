@@ -1,4 +1,6 @@
 import "../harness/conversation.css";
+import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics } from "../harness/AnswerTopics";
+import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
@@ -602,6 +604,8 @@ export interface AgentMessageProps {
 	turnStats?: HarnessTurnStats;
 	/** Its turn is the newest that ended: the footer shows at rest, not only on hover. */
 	newestTurn?: boolean;
+	/** The profile topics its turn's answer named, when this is the last message it wrote. */
+	topics?: HarnessAnswerTopic[];
 	/** Approved MCP servers its turn could not use, when this is the last message it wrote. */
 	mcpProblems?: HarnessMcpProblem[];
 	/** The Markdown its turn wrote, when this is the turn's last message: "Copy as Markdown" goes under it. */
@@ -643,7 +647,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 
 const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
 
-const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, topics, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -718,9 +722,10 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 				{mcpProblems && mcpProblems.length > 0 && <McpTurnNote problems={mcpProblems} />}
 				{(turnStats || copyText) && (
 					// The turn's own line: Copy first, where the eye leaves the reply, then its figures.
-					<div className="flex min-h-7 items-center gap-2" data-testid="harness-turn-actions">
+					<div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2" data-testid="harness-turn-actions">
 						{copyText && <CopyButton text={copyText} label={t("harness.copyAsMarkdown")} testId="harness-copy-reply" className={`-ms-1.5 ${copyResting ? "" : TURN_ACTION_REVEAL}`} />}
 						{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
+						{topics && !stopped && !error && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
 					</div>
 				)}
 			</article>
@@ -1307,6 +1312,23 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		return onShownReply(copies, messages, discussed.hidden);
 	}, [messages, discussed, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
 
+	// What the card under an answer may do: it writes as the user, so only where the composer could.
+	const rewriteNow: AnswerActions["rewrite"] = runningNow !== null || readyConversation?.runningPrompt ? "running" : !readyConversation?.composer.choice || readyConversation.newerVersion || hibernated || payment || dockedApproval || readyConversation.handoff?.state === "preparing" ? "unavailable" : "ready";
+	const { onSending } = paging;
+	const answerActions = useMemo<AnswerActions>(() => ({
+		projectId, taskId, rewrite: rewriteNow, onHidden: focusComposer,
+		send: async (text) => {
+			const landed = onSending();
+			try {
+				const result = await api.request.sendHarnessMessage({ projectId, taskId, text });
+				if ("busy" in result) toast.info(t("userProfile.answer.running"));
+				else if ("runId" in result) landed();
+			} catch (err) {
+				toast.error(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+			}
+		},
+	}), [projectId, taskId, rewriteNow, focusComposer, onSending, t]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -1370,6 +1392,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const turnEnds = onShownReply(runLastMessages(messages, runStarts, running), messages, discussed.hidden);
 	const runStats = { ...windowRuns?.stats, ...state.conversation.runStats };
 	const runMcp = { ...windowRuns?.mcp, ...state.conversation.runMcp };
+	const runTopics = { ...windowRuns?.topics, ...state.conversation.runTopics };
 	if (hasNewer) for (const end of turnEnds.keys()) if (cutAtEnd(messages, end)) turnEnds.delete(end);
 	const newestEnded = hasNewer ? null : [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
@@ -1507,6 +1530,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					taskId={taskId}
 					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
 					newestTurn={turnEnds.get(index) === newestEnded}
+					topics={turnEnds.has(index) ? runTopics[turnEnds.get(index) as string] : undefined}
 					mcpProblems={turnEnds.has(index) ? runMcp[turnEnds.get(index) as string] : undefined}
 					{...replyCopy(index, run?.last ?? index)}
 				/>
@@ -1562,6 +1586,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
+					<AnswerActionsContext.Provider value={answerActions}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
@@ -1627,6 +1652,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
 						</div>
 					)}
+					</AnswerActionsContext.Provider>
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>

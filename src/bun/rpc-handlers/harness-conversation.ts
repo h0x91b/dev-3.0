@@ -293,6 +293,12 @@ export async function harnessTask(params: { projectId: string; taskId: string })
 	return loaded;
 }
 
+/** The user changed their level under an answer: this chat's agent hears of it beside their next message. */
+export async function tellAnswerLevel(ids: { projectId: string; taskId: string }, change: Parameters<HarnessConversations["levelSet"]>[2]): Promise<void> {
+	const { project, task } = await harnessTask(ids);
+	conversations.levelSet(project, task, change);
+}
+
 /**
  * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn.
  * `first` is the task's description, which goes ahead of anything queued while it started.

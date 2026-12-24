@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
@@ -132,6 +133,7 @@ const SCENARIOS = [
 	"context-boundary-turns",
 	"provider-auth-wire",
 	"luna-compact",
+	"answer-topics",
 	"steer",
 	"steer-interrupt",
 	"recall-steer",
@@ -526,6 +528,26 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(child.flatMap((call) => call.meters.map(said))).toEqual([null]);
 		expect(system(child[0])[0]).not.toContain("silently check it");
 		expect(out.shown).not.toContain("check the current user profile");
+	});
+
+	it("shows no word of the hidden topic line, records the known topics of an answer, and tells a changed level beside the next message once", () => {
+		const out = output<{ first: string; steered: string; topics: string[]; view: HarnessConversation; markdown: string; pushed: string; stored: boolean; requests: { system: string; talk: string[] }[] }>("answer-topics");
+		expect(out.requests[0].system).toContain(ANSWER_TOPICS_RULE);
+		expect(out.stored).toBe(true);
+		for (const shown of [JSON.stringify(out.view), out.markdown, out.pushed]) expect(shown).not.toMatch(/dev3-topics:|<!--/);
+		expect(out.markdown).toMatch(/Done\.$/);
+		// Backend twice and an unknown name: two topics, the main one first, at the level the answer was written for.
+		expect(out.view.runTopics?.[out.first]).toEqual([{ id: out.topics[0], level: "working" }, { id: out.topics[1], level: "expert" }]);
+		expect(Object.values(out.view.runTopics ?? {}).map((topics) => topics[0].level)).toEqual(["working", "expert", "expert", "expert"]);
+		const notes = out.requests.map(({ talk }) => talk.filter((text) => text.startsWith("[dev3] Under one of your answers")));
+		expect(notes.map((each) => each.length)).toEqual([0, 1, 1, 1, 2]);
+		const second = out.requests[1].talk;
+		expect(second.slice(-2)).toEqual(["again", expect.stringContaining("- Backend: now expert (that answer was written for working).")]);
+		// The steer and its note land together, in one more request.
+		expect(out.steered).toBe("steered");
+		expect(out.requests).toHaveLength(5);
+		expect(out.requests[4].talk.slice(-2)).toEqual([expect.stringContaining("- Backend: the change is undone, the level is working again."), "steer: and this"]);
+		expect(out.view.messages.flatMap((message) => (message.role === "user" ? [message.text] : []))).toEqual(["explain", "again", "once more", "work on it", "steer: and this"]);
 	});
 
 	it("appends a changed profile where the model takes system updates in place, and leaves no version of it once it is off", () => {

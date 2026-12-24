@@ -27,6 +27,8 @@ import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinne
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
 import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import { MIN_LABELLED_ANSWER_CHARS, namedTopics, withoutTopicLine } from "../../shared/harness-answer-topics";
+import { LEVEL_NOTE_EXTENSION, levelNoteExtension, levelNoteMessage } from "./level-notes";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
@@ -301,14 +303,14 @@ function refreshContext(session: AgentSession): void {
 }
 
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
-function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string } {
+function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string; topics?: string[] } {
 	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string }[];
 	const last = assistantOnly ? [...messages].reverse().find((message) => message.role === "assistant") : messages[messages.length - 1];
 	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
-	return {
-		text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join(""),
-		stopReason: last?.stopReason,
-	};
+	const written = content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
+	const text = withoutTopicLine(written);
+	const topics = last?.role === "assistant" && last.stopReason === "stop" && text.length >= MIN_LABELLED_ANSWER_CHARS ? namedTopics(written) : [];
+	return { text, stopReason: last?.stopReason, ...(topics.length ? { topics } : {}) };
 }
 
 /** Priced and billed from this turn's own model and credentials, so a parent never guesses a child's (review 2665 W4). */
@@ -460,6 +462,9 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
+	/** What goes to the agent right before a steer, by the steer's id: its words, and the message pi queues. */
+	const steerNotes = new Map<string, string>();
+	const queuedNotes = new Map<string, object>();
 	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
 	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
@@ -530,6 +535,7 @@ export function startHarnessTurn(
 			contextMessages: session?.messages.length ?? 0,
 			lastStopReason: last.stopReason,
 			lastText: last.text,
+			...(last.topics && !request.subagent ? { topics: last.topics } : {}),
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent: promptSent && !(undone && outcome !== "settled"),
@@ -947,6 +953,7 @@ export function startHarnessTurn(
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
+				...(request.levelNote && !request.subagent && !request.compact ? [{ name: LEVEL_NOTE_EXTENSION, factory: levelNoteExtension(request.levelNote) }] : []),
 				// The host offers it to a coordinator's primary conversation only; a compaction gets the tool but no digest.
 				...(request.taskWatch && callTaskWatch && !request.subagent
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
@@ -1389,6 +1396,7 @@ export function startHarnessTurn(
 	}
 
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		if (steer.levelNote) steerNotes.set(steer.id, steer.levelNote);
 		if (steer.spend?.length) spends.set(steer.id, steer.spend);
 		steering = steering.then(async () => {
 			if (finished || aborted || recalled.has(steer.id)) return;
@@ -1422,8 +1430,9 @@ export function startHarnessTurn(
 		agent.steeringMode = "all";
 		const waiting = agent.peekQueuedMessages();
 		if (held < 0 && !waiting.includes(message as (typeof waiting)[number])) return false;
+		const note = queuedNotes.get(id);
 		agent.clearSteeringQueue();
-		for (const other of waiting) if (other !== message) enqueue(other);
+		for (const other of waiting) if (other !== message && other !== note) enqueue(other);
 		steerMessages.delete(id);
 		recalled.add(id);
 		return true;
@@ -1450,6 +1459,12 @@ export function startHarnessTurn(
 				steerIds.set(message, tagging);
 				steerMessages.set(tagging, message);
 				if (interrupting && agentSteers.has(tagging)) return void heldAgentSteers.push(message);
+				const words = steerNotes.get(tagging);
+				if (words) {
+					const note = { role: "custom" as const, ...levelNoteMessage(words), timestamp: Date.now() };
+					queuedNotes.set(tagging, note);
+					queue(note as typeof message);
+				}
 			}
 			queue(message);
 		};

@@ -141,6 +141,7 @@ export const FAKE_UNSUITABLE: Record<string, string> = {
 export const FAKE_MODELS = [
 	"fake-bash",
 	"fake-text",
+	"fake-topics",
 	"fake-markdown",
 	"fake-think",
 	"fake-ext",
@@ -198,6 +199,9 @@ export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	);
 	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
+
+/** An explanation that ends in dev3's hidden topic line, the line cut across two chunks. */
+export const FAKE_TOPICS_REPLY = [`${"The queue keeps the order. ".repeat(30)}Done.`, "\n\n<!-- dev3-", "topics: Backend, Cooking, backend, SQL -->"];
 
 /** A reply exercising the Markdown view, including what it must neutralise; streamed one chunk at a time. */
 export const FAKE_MARKDOWN_REPLY = [
@@ -693,6 +697,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						: toolCalls([{ name: "bash", args: { command: `sleep ${FAKE_STEER_TOOL_MS / 1000}; echo slept` } }]);
 			} else if (body.model === "fake-think" && !afterTool) {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
+			} else if (body.model === "fake-topics") {
+				parts = !afterTool && messageText(messages[promptIndex]).startsWith("work") ? toolCalls([{ name: "bash", args: { command: "sleep 1" } }]) : text(...FAKE_TOPICS_REPLY);
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (body.model === "fake-mcp") {
