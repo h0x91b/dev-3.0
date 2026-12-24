@@ -6,6 +6,7 @@
  * or a paste's header, the user's own words and the task's description can never become a card or a chip.
  */
 import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
+import { removedDiscussionPart } from "../../shared/harness-discussions";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
@@ -60,15 +61,22 @@ function withImages(parts: HarnessUserPart[], images: number | undefined): Harne
 	return at < 0 ? [{ kind: "text", text: "", images }, ...parts] : parts.map((part, index) => (index === at ? { ...part, images } : part));
 }
 
-/** The pieces of `text` when it is exactly these recorded messages, in order; null when any piece differs. */
-export function splitRecordedPrompt(text: string, records: readonly InboxLogRecord[]): HarnessUserPart[] | null {
+/** Each recorded message's own text in `text`, when it is exactly these messages in order; null when any piece differs. */
+export function recordedTexts(text: string, records: readonly InboxLogRecord[]): string[] | null {
 	const worded = withWords(records);
 	const texts = worded.length ? splitPieces(text, worded, INBOX_SEPARATOR) : text ? null : [];
 	if (!texts) return null;
 	const first = records.indexOf(worded[0]);
+	return records.map((_, index) => texts[index - first] ?? "");
+}
+
+/** The pieces of `text` when it is exactly these recorded messages, in order; null when any piece differs. */
+export function splitRecordedPrompt(text: string, records: readonly InboxLogRecord[]): HarnessUserPart[] | null {
+	const texts = recordedTexts(text, records);
+	if (!texts) return null;
 	let pasted = 0;
 	return records.flatMap((record, index): HarnessUserPart[] => {
-		const piece = texts[index - first] ?? "";
+		const piece = texts[index];
 		if (record.origin) return [record.origin, ...envelopeTrailer(piece)];
 		const notice = noticePartOf(record);
 		if (notice) return [notice];
@@ -146,7 +154,15 @@ interface RecordedTurn {
 	pastes?: PromptPiece[];
 }
 
-function recordedTurns(ledger: readonly LedgerRecord[], log: ReadonlyMap<string, InboxLogRecord>): RecordedTurn[] {
+/** The log, with nothing of a thread the user removed: until its text is erased, no view may show it. */
+function withoutRemoved(ledger: readonly LedgerRecord[], log: ReadonlyMap<string, InboxLogRecord>): ReadonlyMap<string, InboxLogRecord> {
+	const removed = new Set(ledger.flatMap((record) => (record.type === "discussion-removed" ? [record.id] : [])));
+	if (removed.size === 0) return log;
+	return new Map([...log].map(([id, record]) => [id, record.discussion && removed.has(record.discussion.id) ? { ...record, discussion: removedDiscussionPart(record.discussion.id) } : record]));
+}
+
+function recordedTurns(ledger: readonly LedgerRecord[], recorded: ReadonlyMap<string, InboxLogRecord>): RecordedTurn[] {
+	const log = withoutRemoved(ledger, recorded);
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of ledger) if (record.type === "run-end") ends.set(record.runId, record);
 	const turns: RecordedTurn[] = [];

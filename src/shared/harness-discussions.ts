@@ -51,6 +51,8 @@ export interface HarnessDiscussion {
 	messages: HarnessDiscussionMessage[];
 	/** When the user resolved it; a late answer still arrives, and it stays resolved. */
 	resolvedAt?: string;
+	/** The agent has a message of it in hand, or work it began with one: it cannot be removed yet. */
+	busy?: true;
 }
 
 /** A thread's message as the agent read it: only the host makes this part, from its own record. */
@@ -62,7 +64,11 @@ export interface HarnessDiscussionPart {
 	entryId: string;
 	quote: string;
 	text: string;
+	/** The user removed the thread: the part says only that a message of one was here. */
+	removed?: true;
 }
+
+export const removedDiscussionPart = (id: string): HarnessDiscussionPart => ({ kind: "discussion", id, messageId: "", entryId: "", quote: "", text: "", removed: true });
 
 export const discussionNeedsRetry = (message: HarnessDiscussionMessage): boolean => message.state === "stopped" || message.state === "failed" || message.state === "silent";
 export const discussionWaits = (message: HarnessDiscussionMessage): boolean => message.state === "sending" || message.state === "approval" || message.state === "answering";
