@@ -693,7 +693,7 @@ void disableAppNap();
 // Diagnostic: log whenever the Bun event loop is blocked for >500ms.
 // Silent during normal operation — only fires on stalls (e.g. accidental
 // sync I/O, GC pauses, runaway regex).
-startLoopMonitor();
+startLoopMonitor(threadScheduling);
 
 // The renderer half of the same idea: a wedged window cannot report itself, so we
 // judge the silence between its heartbeats from here. See renderer-watchdog.ts.
