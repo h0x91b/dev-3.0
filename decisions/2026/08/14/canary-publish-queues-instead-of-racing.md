@@ -1,5 +1,7 @@
 # Canary publishing queues instead of racing
 
+> Superseded on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: the workflow-level queue is gone, because a stuck run held every newer commit. Only the publishing job is serialized.
+
 ## Context
 
 `canary-publish.yml` deliberately had no `concurrency:` block: its header argued that "a cron

@@ -9,6 +9,8 @@ const NETWORK_LINES = [
 	"Failed to download core dependencies for linux-x64: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()", // 34686171813
 	' output: [ null, "Processing: /Users/runner/work/dev-3.0/dev-3.0/build/canary-macos-x64/dev-3.0-canary.app\\nerror is Error Domain=NSURLErrorDomain Code=-1005 \\"The network connection was lost.\\"', // 42396871249
 	'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1001 "The request timed out."', // 40661864794
+	'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1202 "The certificate for this server is invalid."', // 51144029523
+	"hdiutil: create failed - Resource busy", // 51181763073
 	'  code: "ECONNRESET"', // 40669536003
 	"/Users/runner/work/dev-3.0/dev-3.0/build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib: A timestamp was expected but was not found.", // 50981346593
 	"::error::uploading canary-win-x64-dev-3.0-canary.zip failed: HTTP 502: Server Error (https://api.github.com/repos/h0x91b/dev-3.0/releases/assets/709022182)", // 41814991416
