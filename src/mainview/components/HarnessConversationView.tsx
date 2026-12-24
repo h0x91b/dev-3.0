@@ -1418,8 +1418,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		// Never the index: the page slides as messages arrive, and an index in the key would mount every row again.
 		const key = message.id;
 		if (message.role === "user") {
+			const traced = onlyDiscussions(message.parts) ? discussions.standing(message.parts) : null;
+			if (traced?.length === 0) return null;
 			speaker("you");
-			if (onlyDiscussions(message.parts)) return <DiscussionTrace key={key} {...timeOf(message.at)} parts={message.parts} entries={message.id} onShow={discussions.show} />;
+			if (traced) return <DiscussionTrace key={key} {...timeOf(message.at)} parts={traced} entries={message.id} onShow={discussions.show} />;
 			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {

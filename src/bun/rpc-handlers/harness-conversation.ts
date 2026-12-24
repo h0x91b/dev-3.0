@@ -631,6 +631,11 @@ export const harnessConversationHandlers = {
 		await conversations.resolveDiscussion(project, task, params.discussionId, params.resolved === true);
 		return { ok: true as const };
 	},
+	async removeHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string }) {
+		const { project, task } = await harnessTask(params);
+		await conversations.removeDiscussion(project, task, params.discussionId);
+		return { ok: true as const };
+	},
 	async retryHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; messageId: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);

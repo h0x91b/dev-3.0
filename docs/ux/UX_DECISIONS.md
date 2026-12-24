@@ -708,3 +708,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
 2026-12-24 — dev3 accounts: named by who pays, typed name beside. `name-accounts-by-their-sign-in`.
 2026-12-24 — Automations: Agent = Default agent or the launch picker; API-key consent is a checkbox there; history shows outcome and why not started. Rejected: a status screen. `automations-on-dev3-agent`.
+2026-12-24 — `Resolve and remove`: destructive ghost beside Resolve, anchored confirm; off while the agent works on it. Rejected: undo toast, modal. `discussion-resolve-and-remove`.

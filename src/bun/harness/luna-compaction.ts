@@ -44,6 +44,12 @@ export function lunaCompaction(pi: PiModule, runtime: Runtime, session: () => Se
 	return (ext) => {
 		ext.on("session_before_compact", async (event, ctx) => {
 			restoreFiles(event);
+			const { preparation: { messagesToSummarize, turnPrefixMessages, previousSummary, firstKeptEntryId, tokensBefore, fileOps } } = event;
+			// Only removed discussions were left to summarize (`discussion-cleanup.ts`): nothing to ask a model for.
+			if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0) {
+				const modified = [...new Set([...fileOps.written, ...fileOps.edited])].sort();
+				return { compaction: { summary: previousSummary ?? "There is no earlier work to carry over.", firstKeptEntryId, tokensBefore, details: { readFiles: [...fileOps.read].filter((path) => !modified.includes(path)).sort(), modifiedFiles: modified, dev3Parts: 0 } } };
+			}
 			const live = session();
 			if (!live || !ctx.model || ctx.model.api === "pi-virtual") return;
 			const newest = newestLuna(ctx.model, runtime.getAvailableSnapshot());

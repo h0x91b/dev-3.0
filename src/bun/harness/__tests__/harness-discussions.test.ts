@@ -91,6 +91,34 @@ describe("discussions read from the ledger", () => {
 	});
 });
 
+describe("a thread the user removed", () => {
+	const removed = (id = "d-1") => ({ type: "discussion-removed", at, id }) as LedgerRecord;
+	const busy = (records: LedgerRecord[], live: { runId: string | null; pending: ReadonlySet<string> } = idle) => discussionsView(records, live)[0]?.busy ?? false;
+
+	it("shows nowhere, sends nothing, is owed nothing, and its id is not used again", () => {
+		const records = [opened(), opened("d-2"), start("r1", { inbox: ["n-d-2"] }), removed(), resolved(false)];
+		expect(discussionsView(records, idle).map((each) => each.id)).toEqual(["d-2"]);
+		expect(discussionNotices(records)).toEqual([]);
+		expect(leftToAnswer(records, "r1", new Set())).toEqual(["d-2"]);
+		const blank = { type: "discussion-blank", at, id: "d-1" } as LedgerRecord;
+		expect(newDiscussionId([blank, removed()], vi.fn().mockReturnValueOnce("1").mockReturnValueOnce("2"))).toBe("d-2");
+	});
+
+	it("cannot be removed while the agent has it in hand, whatever it answered already", () => {
+		const taken = [opened(), start("r1", { inbox: ["n-d-1"] })];
+		const live = { runId: "r1", pending: new Set<string>() };
+		expect(busy([opened()])).toBe(true);
+		expect(busy([opened(), resolved()])).toBe(false);
+		expect(busy(taken, live)).toBe(true);
+		expect(busy([...taken, resolved(), replied("r1", ["n-d-1"])], live)).toBe(true);
+		expect(busy([...taken, replied("r1", ["n-d-1"]), end("r1")])).toBe(false);
+		expect(busy([...taken, end("r1", { outcome: "error" })])).toBe(false);
+		expect(busy([...taken, end("r1"), start("r2")], { runId: "r2", pending: new Set() })).toBe(false);
+		// Its own run stopped at a call the user has not decided on.
+		expect(busy([...taken, replied("r1", ["n-d-1"]), end("r1", { parked: { calls: [] } })])).toBe(true);
+	});
+});
+
 describe("reply_in_discussion", () => {
 	const load = (reply: HarnessDiscussionReply) => {
 		let tool: { name: string; exposure: string; execute: (id: string, params: object) => Promise<object> } | undefined;
@@ -318,6 +346,25 @@ describe("discussions in a conversation", () => {
 		expect((await view())[0].messages.map((each) => each.from)).toEqual(["user", "agent"]);
 		await conversations.retryDiscussion(project, task, discussionId, message.id);
 		expect(readLedger(dir()).filter((record) => record.type === "discussion-notice")).toHaveLength(1);
+	});
+
+	it("removes a thread for good, once the agent is done with it, and tells every window", async () => {
+		const { discussionId } = await open();
+		await running();
+		await expect(conversations.removeDiscussion(project, task, discussionId)).rejects.toThrow("still working");
+		expect((await view())[0].busy).toBe(true);
+		await reply({ toolCallId: "c1", discussionId, text: "Peak latency" });
+		await finish();
+		expect((await view())[0]).not.toHaveProperty("busy");
+		pushes.length = 0;
+		// Both windows press at once.
+		await Promise.all([conversations.removeDiscussion(project, task, discussionId), conversations.removeDiscussion(project, task, discussionId)]);
+		expect(pushes).toMatchObject([{ kind: "discussions", discussions: [] }]);
+		expect(await view()).toEqual([]);
+		expect(readLedger(dir()).filter((record) => record.type === "discussion-removed")).toHaveLength(1);
+		await expect(conversations.resolveDiscussion(project, task, discussionId, false)).rejects.toThrow("no longer part");
+		await expect(conversations.discussionMessage(project, task, { discussionId, text: "Back?", messageId: randomUUID() })).rejects.toThrow("no longer part");
+		expect(requests).toHaveLength(1);
 	});
 
 	it("shows a chat from before discussions with none", async () => {

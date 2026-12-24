@@ -193,6 +193,14 @@ export type LedgerRecord =
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
+	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
+	| { type: "discussion-removed"; at: string; id: string }
+	/** Written before a compaction's summary is asked for, or as the agent's cleanup drops them: these threads are not in it. */
+	| { type: "discussions-left-out"; at: string; ids: string[]; by?: "cleanup" }
+	/** Their text is gone from the session, this ledger and the message log. */
+	| { type: "discussions-erased"; at: string; ids: string[] }
+	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
+	| { type: "discussion-blank"; at: string; id: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it, fixed for its whole life: a later setting never moves it. */
