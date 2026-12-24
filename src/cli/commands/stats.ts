@@ -76,6 +76,22 @@ async function request<T>(socketPath: string, method: string, what: string, para
 	return resp.data as T;
 }
 
+/**
+ * The first scan after an install or update reads every agent log and can outlast the
+ * socket timeout. The app finishes it anyway, and a repeated command joins it.
+ */
+async function whileScanning<T>(reply: Promise<T>): Promise<T> {
+	try {
+		return await reply;
+	} catch (error) {
+		if (!(error instanceof Error) || !error.message.startsWith("Socket timeout")) throw error;
+		exitError(
+			"dev3 is still reading the agent logs, so there are no usage numbers yet.",
+			"The scan continues in the app. The first one after an update can take several minutes; run the same command again shortly.",
+		);
+	}
+}
+
 /** A task counts when anything happened to it at or after `since`. */
 export function productivityEventActiveSince(event: ProductivityStatEvent, since: string): boolean {
 	const sinceMs = Date.parse(since);
@@ -166,7 +182,7 @@ async function usage(args: ParsedArgs, socketPath: string, context: CliContext |
 		exitUsage("dev3 stats usage --project needs --task: daily usage is recorded per agent and day, not per project.");
 	}
 	const since = readSince(args);
-	const report = await request<AgentUsageReport>(socketPath, "stats.usage", "stats usage", since ? { since } : {});
+	const report = await whileScanning(request<AgentUsageReport>(socketPath, "stats.usage", "stats usage", since ? { since } : {}));
 	const days = since ? report.days.filter((d) => usageDayOverlapsSince(d, since)) : report.days;
 
 	if (args.flags.json === "true") {
@@ -313,7 +329,7 @@ async function prices(args: ParsedArgs, socketPath: string): Promise<void> {
 	rejectPositionals(args, "dev3 stats prices [--model <id> ...] [--json]");
 	const asked = args.repeated?.model ?? (args.flags.model === undefined ? [] : [args.flags.model]);
 	if (asked.some((m) => m === "true" || !m.trim())) exitUsage("--model needs a model id, e.g. --model claude-opus-5-5");
-	const resp = await sendRequest(socketPath, "stats.prices", asked.length ? { models: asked.map((m) => m.trim()) } : {});
+	const resp = await whileScanning(sendRequest(socketPath, "stats.prices", asked.length ? { models: asked.map((m) => m.trim()) } : {}));
 	if (!resp.ok) {
 		if ((resp.error ?? "").startsWith("Unknown method:")) {
 			exitError(resp.error!, "The running dev3 app is older than this CLI and has no `stats prices`. Update or restart the app, then retry.");

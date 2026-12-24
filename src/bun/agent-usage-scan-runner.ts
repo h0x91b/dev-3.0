@@ -49,6 +49,7 @@ export function runAgentUsageScan(job: AgentUsageScanJob): Promise<AgentUsageSca
 		}
 		return executeAgentUsageScan(job);
 	});
-	lastScan = scan.catch(() => {});
+	// The Stats page only leaves its usage figures out, so the reason has to be in the log.
+	lastScan = scan.catch((error) => log.error("Usage scan failed", { error: String(error) }));
 	return scan;
 }
