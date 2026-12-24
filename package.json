@@ -93,7 +93,7 @@
 		"echarts": "6.1.0",
 		"electrobun": "1.18.1",
 		"fuzzysort": "^3.1.0",
-		"ghostty-web": "file:patches/ghostty-web/ghostty-web-0.4.0-dev3.1.tgz",
+		"ghostty-web": "file:patches/ghostty-web/ghostty-web-0.4.0-dev3.2.tgz",
 		"ignore": "7.0.8",
 		"js-toml": "1.1.0",
 		"marked": "^18.0.6",

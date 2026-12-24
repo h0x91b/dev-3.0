@@ -1,5 +1,7 @@
 # Zero reused terminal WASM pages
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/terminal-page-cell-count-overflow.md`: the package is now `0.4.0-dev3.2` with two more source patches, and the loaders require that version.
+
 ## Context
 
 Right-docked artifact geometry changes resize the adjacent terminal; display return can also trigger refit or PTY redraw. October WebContent samples show sustained computation under WebSocket dispatch, but do not identify the function or prove those incidents share this defect. The pinned ghostty-web 0.4.0 core assumes page allocations are zeroed, although Zig's WASM allocator reuses dirty freed blocks.
