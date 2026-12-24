@@ -30,14 +30,15 @@ import { HarnessPaymentQuestionError } from "../chat-payment";
 import { APPROVAL_DETAIL_LIMIT } from "../approval-view";
 import { type HarnessSubagentHost, type SubagentDetails, subagentHandle } from "../subagents";
 import { TOOL_PROGRESS_MS } from "../tool-progress";
-import { fixedRoutes } from "./fixtures/fixed-routes";
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, type LedgerRecord, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
+import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
 import { handClock } from "./fixtures/hand-clock";
+import { holdSubagent } from "../subagent-held";
 import { tokensOf } from "../context-tokens";
 import { writeContextManifest } from "../context-store";
 import { RestartGate } from "../../restart-gate";
@@ -1278,6 +1279,19 @@ describe("harness conversations", () => {
 			["p1", 4_200, 2],
 			["p4", undefined, 0],
 		]);
+	});
+
+	it("starts a subagent a restart held back on the Claude folder the task has now", async () => {
+		const { runId, taskId } = { runId: "run-1:sub:1", taskId: task.id };
+		const request = { runId, taskId, sessionId: "s-held", prompt: "look", foreignCode: false, claudeDir: "/old/.claude" } as HarnessTurnRequest;
+		holdSubagent(taskDir(), { spawn: { childId: runId, label: "probe", role: "worker" }, route: FIXED_ROUTE, wallMs: 60_000, taskTruncated: false, request });
+		appendLedger(taskDir(), subagentStarted(runId, "s-held"));
+		const { worker } = fakeWorker();
+		const { conversations } = service({ turnContext: async () => ({ claudeDir: "/new/.claude" }), subagentRoutes: { chat: () => fixedRoutes(async () => worker), userSpoke: () => {} } });
+		await conversations.drain(project, task);
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0]).toMatchObject({ runId, claudeDir: "/new/.claude" });
+		release();
 	});
 
 	it("reads a subagent's transcript by its start record while it works, and one an older dev3 ran from the parent's stored result (H9 slice 3)", async () => {
