@@ -73,6 +73,7 @@ export {
 	addVirtualShellPane,
 } from "./rpc-handlers/tmux-pty";
 
+import { withCodeErrorLog } from "./handler-code-errors";
 import { appHandlers } from "./rpc-handlers/app-handlers";
 import { terminalPathHandlers } from "./rpc-handlers/terminal-paths";
 import { fileExplorerHandlers } from "./rpc-handlers/file-explorer";
@@ -113,7 +114,7 @@ import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
 import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 
-export const handlers = {
+export const handlers = withCodeErrorLog({
 	...secretHandlers,
 	...harnessConversationHandlers,
 	...harnessSubagentRoleHandlers,
@@ -153,4 +154,4 @@ export const handlers = {
 	...epicsHandlers,
 	...userProfileHandlers,
 	...heldAgentMessageHandlers,
-};
+});
