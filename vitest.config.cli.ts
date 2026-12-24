@@ -18,6 +18,7 @@ export default defineConfig({
 		exclude: [...configDefaults.exclude, ...tierExcludes("cli")],
 		root: "src/cli",
 		globals: true,
+		setupFiles: ["./test-setup.ts"],
 		globalSetup: [fileURLToPath(new URL("./test-global-setup.ts", import.meta.url))],
 	},
 });
