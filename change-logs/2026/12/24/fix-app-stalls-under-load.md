@@ -1,0 +1,1 @@
+dev-3.0 stays responsive on a Mac that agents keep busy: the app's own thread now runs ahead of the tests and builds they start, and starting a Claude, Codex or agy task no longer freezes the window while git answers. When the app does stall, its log says why.

@@ -80,6 +80,7 @@ import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange
 import { openLogsDirectory } from "./menu-actions";
 import { disableAppNap } from "./app-nap";
 import { startLoopMonitor } from "./loop-monitor";
+import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
@@ -166,6 +167,10 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 		setRunningPeerNotice(handoff.conflicts);
 	}
 }
+
+// ── macOS: this thread answers every click, key and terminal, so it must not wait behind agents' work ──
+const threadScheduling = await bindThreadScheduling(process.platform);
+raiseAppThread(threadScheduling);
 
 // After the handoff: a relaunch that exits there must not add a crash file or prune a real crashed run's.
 await redirectHostStderr({ appBuild: LAUNCH_BUILD });
@@ -688,7 +693,7 @@ void disableAppNap();
 // Diagnostic: log whenever the Bun event loop is blocked for >500ms.
 // Silent during normal operation — only fires on stalls (e.g. accidental
 // sync I/O, GC pauses, runaway regex).
-startLoopMonitor();
+startLoopMonitor(threadScheduling);
 
 // The renderer half of the same idea: a wedged window cannot report itself, so we
 // judge the silence between its heartbeats from here. See renderer-watchdog.ts.

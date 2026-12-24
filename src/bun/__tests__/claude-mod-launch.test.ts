@@ -10,6 +10,8 @@ vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn
 vi.mock("../hook-cli-capability", () => ({ hookCliSupports: vi.fn() }));
 vi.mock("../claude-version", () => ({ detectClaudeVersion: vi.fn() }));
 vi.mock("../settings", async (original) => ({ ...(await original<typeof import("../settings")>()), loadSettings: vi.fn() }));
+// Its git calls are not what these tests count.
+vi.mock("../claude-config-git", () => ({ excludeTaskClaudeSettings: vi.fn() }));
 vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn(() => ({ exitCode: 1, stdout: "", stderr: "" })) }));
 
 import { readClaudeInboxLink, writeClaudeInboxLink } from "../../shared/claude-inbox";

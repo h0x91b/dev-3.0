@@ -13,19 +13,20 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-// Real git, through the wrapper's synchronous shape.
+// Real git through the async wrapper's shape; `killedBy` makes git end by a signal, with no answer.
+const { git } = vi.hoisted(() => ({ git: { killedBy: null as string | null } }));
 vi.mock("../spawn", async () => {
-	const { spawnSync: nodeSpawnSync } = await import("node:child_process");
-	const { GIT_CONFIG_ISOLATION: isolation } = await import("./git-test-helpers");
+	const { createSpawnMock } = await import("./git-test-helpers");
+	const real = createSpawnMock();
 	return {
-		spawnSync: (cmd: string[], opts?: { cwd?: string }) => {
-			const res = nodeSpawnSync(cmd[0]!, cmd.slice(1), { cwd: opts?.cwd, env: { ...process.env, ...isolation } });
-			return { exitCode: res.status, stdout: res.stdout, stderr: res.stderr };
-		},
+		spawn: (cmd: string[], opts?: Record<string, unknown>) =>
+			git.killedBy
+				? { stdout: new Blob([]).stream(), stderr: new Blob([]).stream(), exited: Promise.resolve(137), signalCode: git.killedBy }
+				: real.spawn(cmd, opts),
 	};
 });
 
-import { excludeClaudeRuntimeState, excludeTaskAgyConfig, isGitIndexed, excludeTaskClaudeSettings, excludeTaskCodexHooks } from "../claude-config-git";
+import { excludeClaudeRuntimeState, excludeTaskAgyConfig, isGitIndexed, isGitTracked, excludeTaskClaudeSettings, excludeTaskCodexHooks } from "../claude-config-git";
 import { GIT_CONFIG_ISOLATION } from "./git-test-helpers";
 
 const ENV = {
@@ -66,13 +67,13 @@ afterEach(() => {
 });
 
 describe("excludeTaskClaudeSettings", () => {
-	it("hides dev3's settings file in a task worktree, so the branch reads as clean", () => {
+	it("hides dev3's settings file in a task worktree, so the branch reads as clean", async () => {
 		const worktree = join(root, "wt");
 		sh(`git worktree add -q -b task "${worktree}"`, repo);
 		writeTaskSettings(worktree);
 		expect(sh("git status --porcelain", worktree)).toContain(".claude/");
 
-		excludeTaskClaudeSettings(worktree);
+		await excludeTaskClaudeSettings(worktree);
 
 		expect(sh("git status --porcelain", worktree)).toBe("");
 		expect(readFileSync(join(repo, ".git", "info", "exclude"), "utf-8")).toContain("/.claude/settings.local.json");
@@ -81,15 +82,15 @@ describe("excludeTaskClaudeSettings", () => {
 		expect(sh("git status --porcelain -uall", worktree).trim()).toBe("?? .claude/agents.md");
 	});
 
-	it("anchors the Claude and Codex rules at the task folder inside the repo", () => {
+	it("anchors the Claude and Codex rules at the task folder inside the repo", async () => {
 		const sub = join(repo, "packages", "app");
 		mkdirSync(sub, { recursive: true });
 		writeTaskSettings(sub);
 
-		excludeTaskClaudeSettings(sub);
+		await excludeTaskClaudeSettings(sub);
 
 		writeTaskCodexHooks(sub);
-		excludeTaskCodexHooks(sub);
+		await excludeTaskCodexHooks(sub);
 
 		const exclude = readFileSync(join(repo, ".git", "info", "exclude"), "utf-8");
 		expect(exclude).toContain("/packages/app/.claude/settings.local.json");
@@ -97,36 +98,36 @@ describe("excludeTaskClaudeSettings", () => {
 		expect(sh("git status --porcelain -uall", repo)).toBe("");
 	});
 
-	it("adds nothing when the repo tracks the file", () => {
+	it("adds nothing when the repo tracks the file", async () => {
 		const tracked = join(root, "tracked");
 		mkdirSync(tracked);
 		sh("git init -q -b main", tracked);
 		writeTaskSettings(tracked);
 		sh("git add .claude/settings.local.json && git commit -q -m settings", tracked);
 
-		excludeTaskClaudeSettings(tracked);
+		await excludeTaskClaudeSettings(tracked);
 
 		expect(readFileSync(join(tracked, ".git", "info", "exclude"), "utf-8")).not.toContain("settings.local.json");
 	});
 
-	it("does nothing outside a git repo, for every exclude helper", () => {
+	it("does nothing outside a git repo, for every exclude helper", async () => {
 		const plain = join(root, "plain");
 		writeTaskSettings(plain);
 		writeTaskCodexHooks(plain);
-		expect(() => excludeTaskClaudeSettings(plain)).not.toThrow();
-		expect(() => excludeTaskCodexHooks(plain)).not.toThrow();
-		expect(() => excludeTaskAgyConfig(plain)).not.toThrow();
+		await expect(excludeTaskClaudeSettings(plain)).resolves.toBeUndefined();
+		await expect(excludeTaskCodexHooks(plain)).resolves.toBeUndefined();
+		await expect(excludeTaskAgyConfig(plain)).resolves.toBeUndefined();
 	});
 });
 
 describe("excludeTaskCodexHooks", () => {
-	it("hides dev3's Codex hooks file in a task worktree, so the branch reads as clean", () => {
+	it("hides dev3's Codex hooks file in a task worktree, so the branch reads as clean", async () => {
 		const worktree = join(root, "wt");
 		sh(`git worktree add -q -b task "${worktree}"`, repo);
 		writeTaskCodexHooks(worktree);
 		expect(sh("git status --porcelain", worktree)).toContain(".codex/");
 
-		excludeTaskCodexHooks(worktree);
+		await excludeTaskCodexHooks(worktree);
 
 		expect(sh("git status --porcelain", worktree)).toBe("");
 		expect(readFileSync(join(repo, ".git", "info", "exclude"), "utf-8")).toContain("/.codex/hooks.json");
@@ -138,14 +139,14 @@ describe("excludeTaskCodexHooks", () => {
 		const second = join(root, "wt-b");
 		sh(`git worktree add -q -b task-b "${second}"`, repo);
 		writeTaskCodexHooks(second);
-		excludeTaskCodexHooks(second);
+		await excludeTaskCodexHooks(second);
 
 		const rules = readFileSync(join(repo, ".git", "info", "exclude"), "utf-8").split("\n").filter((line) => line === "/.codex/hooks.json");
 		expect(rules).toHaveLength(1);
 		expect(sh("git status --porcelain", second)).toBe("");
 	});
 
-	it("adds nothing when the repo tracks the file, which stays visible once modified", () => {
+	it("adds nothing when the repo tracks the file, which stays visible once modified", async () => {
 		const tracked = join(root, "tracked");
 		mkdirSync(tracked);
 		sh("git init -q -b main", tracked);
@@ -153,7 +154,7 @@ describe("excludeTaskCodexHooks", () => {
 		sh("git add .codex/hooks.json && git commit -q -m hooks", tracked);
 		writeFileSync(join(tracked, ".codex", "hooks.json"), "{\"hooks\":{\"Stop\":[]}}\n");
 
-		excludeTaskCodexHooks(tracked);
+		await excludeTaskCodexHooks(tracked);
 
 		expect(readFileSync(join(tracked, ".git", "info", "exclude"), "utf-8")).not.toContain("hooks.json");
 		expect(sh("git status --porcelain", tracked).trim()).toBe("M .codex/hooks.json");
@@ -161,13 +162,13 @@ describe("excludeTaskCodexHooks", () => {
 });
 
 describe("excludeClaudeRuntimeState", () => {
-	it("still excludes a pinned config dir's runtime state", () => {
+	it("still excludes a pinned config dir's runtime state", async () => {
 		const configDir = join(repo, ".claude");
 		mkdirSync(join(configDir, "projects"), { recursive: true });
 		writeFileSync(join(configDir, "history.jsonl"), "{}\n");
 		writeFileSync(join(configDir, "projects", "x.jsonl"), "{}\n");
 
-		excludeClaudeRuntimeState(configDir, ["dev3"]);
+		await excludeClaudeRuntimeState(configDir, ["dev3"]);
 
 		expect(sh("git status --porcelain -uall", repo)).toBe("");
 		expect(readFileSync(join(repo, ".git", "info", "exclude"), "utf-8")).toContain("/.claude/history.jsonl");
@@ -181,12 +182,12 @@ describe("excludeTaskAgyConfig", () => {
 		writeFileSync(join(dir, ".agents", "skills", "dev3", "SKILL.md"), "skill\n");
 	}
 
-	it("hides the hooks file and the dev3 skill, so the branch reads as clean", () => {
+	it("hides the hooks file and the dev3 skill, so the branch reads as clean", async () => {
 		const worktree = join(root, "wt-agy");
 		sh(`git worktree add -q -b task-agy "${worktree}"`, repo);
 		writeAgyConfig(worktree);
 
-		excludeTaskAgyConfig(worktree);
+		await excludeTaskAgyConfig(worktree);
 
 		expect(sh("git status --porcelain", worktree)).toBe("");
 		const exclude = readFileSync(join(repo, ".git", "info", "exclude"), "utf-8");
@@ -199,14 +200,14 @@ describe("excludeTaskAgyConfig", () => {
 		expect(sh("git status --porcelain -uall", worktree).trim()).toBe("?? .agents/rules/mine.md");
 	});
 
-	it("adds no rule for a tracked hooks file, and excludes only what the launch wrote", () => {
+	it("adds no rule for a tracked hooks file, and excludes only what the launch wrote", async () => {
 		const tracked = join(root, "tracked-agy");
 		mkdirSync(tracked);
 		sh("git init -q -b main", tracked);
 		writeAgyConfig(tracked);
 		sh("git add .agents/hooks.json && git commit -q -m hooks", tracked);
 
-		excludeTaskAgyConfig(tracked);
+		await excludeTaskAgyConfig(tracked);
 
 		const exclude = readFileSync(join(tracked, ".git", "info", "exclude"), "utf-8");
 		expect(exclude).not.toContain("hooks.json");
@@ -218,7 +219,7 @@ describe("excludeTaskAgyConfig", () => {
 		sh("git init -q -b main", only);
 		writeAgyConfig(only);
 
-		excludeTaskAgyConfig(only, { hooks: false, skill: true });
+		await excludeTaskAgyConfig(only, { hooks: false, skill: true });
 
 		const onlyExclude = readFileSync(join(only, ".git", "info", "exclude"), "utf-8");
 		expect(onlyExclude).not.toContain("hooks.json");
@@ -227,7 +228,7 @@ describe("excludeTaskAgyConfig", () => {
 });
 
 describe("isGitIndexed", () => {
-	it("counts a tracked file whether or not it is still on disk, and nothing else", () => {
+	it("counts a tracked file whether or not it is still on disk, and nothing else", async () => {
 		const dir = join(root, "indexed");
 		mkdirSync(join(dir, ".agents"), { recursive: true });
 		sh("git init -q -b main", dir);
@@ -235,11 +236,44 @@ describe("isGitIndexed", () => {
 		writeFileSync(join(dir, "loose.txt"), "x\n");
 		sh("git add .agents/hooks.json && git commit -q -m hooks", dir);
 
-		expect(isGitIndexed(join(dir, ".agents", "hooks.json"))).toBe(true);
-		expect(isGitIndexed(join(dir, "loose.txt"))).toBe(false);
+		expect(await isGitIndexed(join(dir, ".agents", "hooks.json"))).toBe(true);
+		expect(await isGitIndexed(join(dir, "loose.txt"))).toBe(false);
 
 		rmSync(join(dir, ".agents"), { recursive: true });
-		expect(isGitIndexed(join(dir, ".agents", "hooks.json"))).toBe(true);
-		expect(isGitIndexed(join(dir, ".agents", "skills", "dev3", "SKILL.md"))).toBe(false);
+		expect(await isGitIndexed(join(dir, ".agents", "hooks.json"))).toBe(true);
+		expect(await isGitIndexed(join(dir, ".agents", "skills", "dev3", "SKILL.md"))).toBe(false);
+	});
+});
+
+describe("git calls that share a repo or get no answer", () => {
+	it("keeps every rule when launches of one repo run at the same time", async () => {
+		const trees = ["a", "b", "c", "d"].map((name) => {
+			const dir = join(repo, "packages", name);
+			mkdirSync(dir, { recursive: true });
+			writeTaskSettings(dir);
+			writeTaskCodexHooks(dir);
+			return dir;
+		});
+
+		await Promise.all(trees.flatMap((dir) => [excludeTaskClaudeSettings(dir), excludeTaskCodexHooks(dir)]));
+
+		expect(sh("git status --porcelain -uall", repo)).toBe("");
+	});
+
+	it("never reads a killed git as 'not tracked': the check throws and no rule is written", async () => {
+		writeTaskSettings(repo);
+		const before = readFileSync(join(repo, ".git", "info", "exclude"), "utf-8");
+		git.killedBy = "SIGKILL";
+		try {
+			await expect(isGitTracked(join(repo, ".claude", "settings.local.json"))).rejects.toThrow("SIGKILL");
+			await expect(excludeTaskClaudeSettings(repo)).resolves.toBeUndefined();
+		} finally {
+			git.killedBy = null;
+		}
+		expect(readFileSync(join(repo, ".git", "info", "exclude"), "utf-8")).toBe(before);
+
+		// Not remembered as done: the next launch writes it.
+		await excludeTaskClaudeSettings(repo);
+		expect(sh("git status --porcelain", repo)).toBe("");
 	});
 });
