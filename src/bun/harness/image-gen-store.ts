@@ -15,7 +15,7 @@ const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "
 
 export type ImageGenRecord = { at: string; key: string; fingerprint: string; runId: string } & (
 	| { state: "sent"; accountId: string }
-	| ({ state: "done"; image: HarnessGeneratedImage; inputs: HarnessImageGenInput[]; account: string; workspace?: true; requestId?: string } & HarnessImageGenOrigin)
+	| ({ state: "done"; image: HarnessGeneratedImage; inputs: HarnessImageGenInput[]; account: string; accountId?: string; workspace?: true; requestId?: string } & HarnessImageGenOrigin)
 	| { state: "failed"; reason: HarnessImageGenFailure; limitId?: HarnessImageGenLimit; resetsAt?: number; requestId?: string }
 );
 

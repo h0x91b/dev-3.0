@@ -386,16 +386,16 @@ const facts = () => within(screen.getByTestId("harness-subagent-facts")).getAllB
 describe("SubagentCard: who did the work", () => {
 	it("names role, model, account and effort in the details, with the account masked in streamer mode", () => {
 		render(detail(working({ role: "vision", modelLabel: "Model M", route })));
-		expect(facts()).toEqual(["Vision", "Model M (fake/m)", "me@example.com", "High"]);
-		expect(screen.getByText("me@example.com")).toHaveClass("streamer-private");
+		expect(facts()).toEqual(["Vision", "Model M (fake/m)", "fake · “me@example.com”", "High"]);
+		expect(screen.getByText("“me@example.com”")).toHaveClass("streamer-private");
 		expect(screen.getByText("Read-only")).toBeInTheDocument();
 	});
 
 	it("says Default for the model's own effort, Auto when dev3 chose the account, and that a replacement was for once", () => {
 		const { rerender } = render(detail(working({ route: { ...route, thinkingLevel: null, auto: true } })));
-		expect(facts()).toEqual(["Scout", "Model M (fake/m)", "me@example.com · Auto", "Default"]);
+		expect(facts()).toEqual(["Scout", "Model M (fake/m)", "fake · “me@example.com” · Auto", "Default"]);
 		rerender(detail(working({ route: { ...route, from: "attempt" } })));
-		expect(facts()[2]).toBe("me@example.com · for this attempt only");
+		expect(facts()[2]).toBe("fake · “me@example.com” · for this attempt only");
 	});
 
 	it("reads no steps of one whose executor is not settled, and says so", () => {

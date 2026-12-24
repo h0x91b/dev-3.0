@@ -107,7 +107,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	const dir = harnessTaskDataDir(dev3Home, project, id);
 	const deps: ConversationDeps = {
 		restartGate: gate, dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
 		worker: workers.place,

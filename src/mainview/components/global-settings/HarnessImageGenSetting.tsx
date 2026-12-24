@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { HarnessImageGenAccount, HarnessImageGenView } from "../../../shared/image-gen";
+import { type HarnessImageGenAccount, type HarnessImageGenView, IMAGE_GEN_PROVIDER } from "../../../shared/image-gen";
+import HarnessAccountName, { accountDetail } from "../../harness/HarnessAccountName";
+import { accountOrdinal } from "../../harness/model-routes";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
@@ -79,6 +81,8 @@ export default function HarnessImageGenSetting({ t }: { t: TFunction }) {
 					>
 						{view.accounts.map((account) => {
 							const active = account.id === picked?.id;
+							const provider = account.unusable === "no-subscription" ? null : IMAGE_GEN_PROVIDER;
+							const ownName = accountDetail(t, account, provider);
 							const note = account.unusable ? t(UNUSABLE[account.unusable]) : active && !view.explicit ? t("imageGen.setting.preselected") : null;
 							return (
 								<button
@@ -99,8 +103,8 @@ export default function HarnessImageGenSetting({ t }: { t: TFunction }) {
 										{active ? <span className="w-2 h-2 rounded-full bg-accent" /> : null}
 									</span>
 									<span className="min-w-0">
-										<span className="block truncate text-fg text-sm font-semibold streamer-private">{account.label}</span>
-										{account.email && account.email !== account.label && <span className="block truncate text-fg-3 text-xs streamer-private">{account.email}</span>}
+										<span className="block text-fg text-sm font-semibold [overflow-wrap:anywhere]"><HarnessAccountName account={account} provider={provider} ordinal={accountOrdinal(view.accounts, account, provider)} ownName={false} /></span>
+										{ownName && <span className="block truncate text-fg-3 text-xs streamer-private">{ownName}</span>}
 										{note && <span className="block text-fg-3 text-xs mt-0.5">{note}</span>}
 										{account.workspace && <span className="block text-warning-strong text-xs mt-0.5">{t("imageGen.setting.workspace")}</span>}
 									</span>

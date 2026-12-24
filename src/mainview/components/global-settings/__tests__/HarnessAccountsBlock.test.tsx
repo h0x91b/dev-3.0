@@ -113,8 +113,27 @@ describe("HarnessAccountsBlock", () => {
 		expect(within(first).getByText("Claude")).toBeTruthy();
 		expect(within(first).getByText("Default")).toBeTruthy();
 		const second = screen.getByTestId("harness-account-a2");
-		expect(within(second).getByText("Gemini")).toBeTruthy();
-		expect(within(second).getByText(/API key/)).toBeTruthy();
+		expect(second).toHaveTextContent("KeysGemini API key · no email or team known");
+	});
+
+	it("shows no automatic name, only the sign-ins, and offers a name of the user's own that can be taken back", async () => {
+		const user = userEvent.setup();
+		const claude = { provider: "anthropic", type: "oauth" as const, email: "me@acme.test", team: { kind: "team" as const, name: "Acme" } };
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ defaultId: "a1", accounts: [{ id: "a1", label: "ChatGPT", signIns: [claude], createdAt: 1 }, { id: "a2", label: "Work", signIns: [claude], createdAt: 2 }] });
+		mockedApi.request.renameHarnessAccount.mockResolvedValue(ACCOUNTS);
+		renderBlock();
+		const automatic = await screen.findByTestId("harness-account-a1");
+		expect(automatic).not.toHaveTextContent("ChatGPT");
+		expect([...automatic.querySelectorAll(".streamer-private")].map((part) => part.textContent)).toEqual(["me@acme.test", "Acme (team)"]);
+		await user.click(within(automatic).getByTitle("Name this account"));
+		expect(within(automatic).getByRole("textbox")).toHaveValue("");
+		await user.keyboard("{Enter}");
+		expect(mockedApi.request.renameHarnessAccount).not.toHaveBeenCalled();
+		const typed = screen.getByTestId("harness-account-a2");
+		await user.click(within(typed).getByRole("button", { name: /^Rename/ }));
+		await user.clear(within(typed).getByRole("textbox"));
+		await user.keyboard("{Enter}");
+		expect(mockedApi.request.renameHarnessAccount).toHaveBeenCalledWith({ accountId: "a2", label: "" });
 	});
 
 	it("makes another account the default on click", async () => {
@@ -129,7 +148,7 @@ describe("HarnessAccountsBlock", () => {
 		const user = userEvent.setup();
 		mockedApi.request.signOutHarnessProvider.mockResolvedValue(ACCOUNTS);
 		renderBlock();
-		await user.click(await screen.findByRole("button", { name: "Sign out of Gemini" }));
+		await user.click(await screen.findByRole("button", { name: "Sign out of Gemini API key" }));
 		await waitFor(() => expect(mockedApi.request.signOutHarnessProvider).toHaveBeenCalledWith({ accountId: "a2", providerId: "google" }));
 		expect(vi.mocked(confirm).mock.calls[0][0]).toMatchObject({ danger: true });
 	});
@@ -138,7 +157,7 @@ describe("HarnessAccountsBlock", () => {
 		const user = userEvent.setup();
 		vi.mocked(confirm).mockResolvedValueOnce(false);
 		renderBlock();
-		await user.click(await screen.findByRole("button", { name: "Remove Keys" }));
+		await user.click(await screen.findByRole("button", { name: "Remove Gemini API key · no email or team known · “Keys”" }));
 		expect(mockedApi.request.removeHarnessAccount).not.toHaveBeenCalled();
 	});
 });
@@ -276,10 +295,10 @@ describe("HarnessSignInModal", () => {
 		mockedApi.request.openHarnessSignIn.mockResolvedValue({ ...SESSION, accountId: "a1", isNew: false });
 		renderBlock();
 		const row = await screen.findByTestId("harness-account-a1");
-		await user.click(within(row).getByRole("button", { name: "Add a sign-in to Personal" }));
-		const title = await screen.findByRole("heading", { name: "Add a sign-in to Personal" });
+		await user.click(within(row).getByRole("button", { name: "Add a sign-in to Claude · no email or team known · “Personal”" }));
+		const title = await screen.findByRole("heading", { name: "Add a sign-in to Claude · no email or team known · “Personal”" });
 		const masked = title.querySelector(".streamer-private");
-		expect(masked?.textContent).toBe("Personal");
+		expect(masked?.textContent).toBe("“Personal”");
 	});
 
 	const AWS_PROMPT: HarnessSignInState = {

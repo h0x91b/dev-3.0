@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { HarnessRecovery } from "../../shared/harness-conversation";
+import type { HarnessRecovery, HarnessRunAccount } from "../../shared/harness-conversation";
+import { RunAccountName } from "./HarnessAccountName";
 import { providerFailureDetails } from "../../shared/harness-provider-failure";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -27,7 +28,7 @@ interface Props {
 	refresh: () => Promise<void>;
 	focusComposer: () => void;
 	/** The account the failed run was sent on. */
-	account?: string | null;
+	account?: HarnessRunAccount | null;
 	openAccounts: () => void;
 }
 
@@ -87,7 +88,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 					<h3 className="font-semibold">{cause ? providerFailureTitle(t, cause) : t(titles[reason])}</h3>
 					{cause && <p>{providerFailureHint(t, locale, cause)}</p>}
 					{next && <p>{next}</p>}
-					{aboutAccount && account && <p className="text-fg-2">{t("harness.failureAccount")} <span className="streamer-private">{account}</span></p>}
+					{aboutAccount && account && <p className="text-fg-2">{t("harness.failureAccount")} <RunAccountName run={account} /></p>}
 				</div>
 			</div>
 			<div className="dev3-ui flex flex-wrap items-center gap-2">

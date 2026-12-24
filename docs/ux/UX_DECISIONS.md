@@ -682,7 +682,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, no "Runs in" on New Task. `dev3-harness-is-a-launch-variant`.
-2026-12-18 — dev3 composer: one settings chip replaces the account/model line; popover = every account's models, then accounts serving the pick (`chat-model-first-picker`), effort slider (Default = reset), Context limits row, text size. Rejected: separate controls, four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
+2026-12-18 — dev3 composer: one settings chip; popover = every account's models, accounts serving the pick (`chat-model-first-picker`), effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests bundled in one CLI call (`--task a,b,c`) share one checklist modal, per-row exclude; unbundled keep the pager. `batch-agent-approvals`.
@@ -703,5 +703,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
 2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
-2026-12-23 — dev3 Agent launch: Model lists every account's models; the Account field below picks who runs it (Auto by usage, subscriptions, API keys). Rejected: a footer pill. `dev3-auto-account-by-usage`.
+2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
+2026-12-24 — dev3 accounts: named by who pays, typed name beside. `name-accounts-by-their-sign-in`.

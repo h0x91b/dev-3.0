@@ -675,13 +675,20 @@ export interface HarnessTurnStats {
 
 export interface HarnessComposerAccount {
 	id: string;
+	/** The stored name. Never shown on its own: `harness-account-label.ts` names an account. */
 	label: string;
-	/** The email its sign-in carries, to tell two accounts of one provider apart; null when none does. */
-	email: string | null;
+	named?: "auto" | "user";
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
-	/** What it is signed in with, each with its own email: one account can hold two people's sign-ins. */
+	/** What it is signed in with, each with its own owner: one account can hold two people's sign-ins. */
 	signIns?: HarnessSignIn[];
+}
+
+/** The account a run was sent on, and the provider that served it. `label` names it once it is removed. */
+export interface HarnessRunAccount {
+	accountId: string;
+	provider: string | null;
+	label: string;
 }
 
 export interface HarnessComposerChoice {
@@ -740,7 +747,7 @@ export interface HarnessComposerState {
 	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3
 	 * never stamped (a pre-#2578 pi account).
 	 */
-	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
+	account: { id: string; label: string | null; named?: "auto" | "user"; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignIn[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 	/** The chat waits for the user: an API key would now pay for what they gave to a subscription. */
@@ -873,7 +880,7 @@ export interface HarnessConversation {
 	 * The account each run was sent on, by run id, as its label (the stored one once removed): the transcript marks where
 	 * it changed. A run from before the conversation could change account has none.
 	 */
-	runAccounts?: Record<string, string>;
+	runAccounts?: Record<string, HarnessRunAccount>;
 	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
 	runStats: Record<string, HarnessTurnStats>;
 	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */

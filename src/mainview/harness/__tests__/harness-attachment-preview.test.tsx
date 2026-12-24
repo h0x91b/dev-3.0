@@ -48,7 +48,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
-		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }

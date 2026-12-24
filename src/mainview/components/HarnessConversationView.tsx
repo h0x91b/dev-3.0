@@ -1,7 +1,7 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -36,6 +36,7 @@ import type { Route } from "../state";
 import { openMcpSettings } from "../harness/mcp-settings";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
+import { HarnessAccountsContext, harnessAccountText, RunAccountName } from "../harness/HarnessAccountName";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
@@ -236,6 +237,7 @@ function withImageRows(rows: readonly MessageRow[], total: number): { rows: Mess
 }
 
 const NO_SUBAGENTS: readonly HarnessActiveSubagent[] = [];
+const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 const NO_RESTARTS: readonly string[] = [];
 
 interface UserMessageProps {
@@ -1071,7 +1073,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const runAccounts = useMemo(() => ({ ...windowRuns?.accounts, ...newestAccounts }), [windowRuns, newestAccounts]);
 	const accountSwitches = useMemo(() => accountDividers(messages, runStarts, runAccounts), [messages, runStarts, runAccounts]);
 	// A reply on another account or model starts its own step group, under its divider.
-	const switches = useMemo(() => new Map([...dividers, ...accountSwitches]), [dividers, accountSwitches]);
+	const switches = useMemo(() => new Set([...dividers.keys(), ...accountSwitches.keys()]), [dividers, accountSwitches]);
 	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
 		() => shownLive && { ...shownLive, blocks: withoutDiscussionCalls(shownLive.blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
@@ -1236,7 +1238,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [waitingApprovalId, waitingApprovalCall, t]);
 
 	const payment = readyConversation?.composer.payment ?? null;
-	const paymentAsked = payment && !payment.declined ? payment.label : null;
+	const paymentAsked = payment && !payment.declined ? harnessAccountText(t, readyConversation?.composer.accounts?.find((account) => account.id === payment.accountId) ?? payment, payment.provider) : null;
 	useEffect(() => {
 		if (paymentAsked) setAnnouncement(t("harness.paymentAnnounce", { account: paymentAsked }));
 	}, [paymentAsked, t]);
@@ -1449,7 +1451,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						<span aria-hidden className="h-px flex-1 bg-edge" />
 						{accountSwitches.has(index) && (
 							<span data-testid="harness-account-divider">
-								{t("harness.accountChanged")} <span className="streamer-private">{accountSwitches.get(index)}</span>
+								{t("harness.accountChanged")} <RunAccountName run={accountSwitches.get(index)!} />
 							</span>
 						)}
 						{accountSwitches.has(index) && dividers.has(index) && <span aria-hidden>·</span>}
@@ -1513,6 +1515,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		: [];
 
 	return (
+		<HarnessAccountsContext.Provider value={readyConversation?.composer.accounts ?? NO_ACCOUNTS}>
 		<section
 			ref={viewRef}
 			data-testid="harness-conversation-view"
@@ -1580,7 +1583,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 										signedIn={!!composer.account?.signedIn}
 										refresh={reload}
 										focusComposer={focusComposer}
-										account={runAccounts[recovery.runId] ?? composer.account?.label}
+										account={runAccounts[recovery.runId] ?? (composer.account?.label ? { accountId: composer.account.id, label: composer.account.label, provider: composer.choice?.model?.provider ?? null } : null)}
 										openAccounts={() => navigate({ screen: "settings", section: "accounts" })}
 									/>
 								</StreamRow>
@@ -1650,6 +1653,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				history={history}
 			/>
 		</section>
+		</HarnessAccountsContext.Provider>
 	);
 }
 

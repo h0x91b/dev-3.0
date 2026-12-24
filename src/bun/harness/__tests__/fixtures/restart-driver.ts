@@ -105,7 +105,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const deps: ConversationDeps = {
 		restartGate: gate,
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true, ...(signedOut ? { signIns: [{ provider: sending ? "fake" : "other", type: "api_key" as const }] } : {}) }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", signedIn: true, ...(signedOut ? { signIns: [{ provider: sending ? "fake" : "other", type: "api_key" as const }] } : {}) }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: workers.place,

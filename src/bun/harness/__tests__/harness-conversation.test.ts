@@ -174,7 +174,7 @@ let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: stri
 
 function service(
 	over: Partial<ConversationDeps> = {},
-	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", email: null, signedIn: true }],
+	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
 	activeId: string | null = null,
 	script: FakeScript = {},
 ) {
@@ -713,8 +713,8 @@ describe("harness conversations", () => {
 
 	it("runs the variant's own account and model, and keeps a model change on the task with its mode", async () => {
 		const accounts = [
-			{ id: "acc-1", label: "One", email: null, signedIn: true },
-			{ id: "acc-2", label: "Two", email: null, signedIn: true },
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
 		];
 		const saved: string[] = [];
 		const { conversations } = service({ saveConfigId: async (_ids, change) => {
@@ -725,7 +725,7 @@ describe("harness conversations", () => {
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
 		expect(await conversations.composer(project, variant)).toMatchObject({
 			mode: "dev3-ask-changes",
-			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
+			account: { id: "acc-2", label: "Two", signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
 		});
 		const picked = { provider: "openrouter", id: "vendor/model-x" };
@@ -743,7 +743,7 @@ describe("harness conversations", () => {
 
 	it("hands the composer what the account is signed in with, never its email (review 2705 W3)", async () => {
 		const accounts: HarnessComposerAccount[] = [
-			{ id: "acc-1", label: "ChatGPT", email: "me@example.com", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] },
+			{ id: "acc-1", label: "ChatGPT", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] },
 		];
 		const { conversations } = service({}, accounts, "acc-1");
 		const { account } = await conversations.composer(project, { ...task, accountId: "acc-1" });
@@ -752,7 +752,7 @@ describe("harness conversations", () => {
 	});
 
 	it("keeps the effort on the task in its own field, reads an old task without it as the default, and runs turns with it (H8 item 4)", async () => {
-		const accounts = [{ id: "acc-2", label: "Two", email: null, signedIn: true }];
+		const accounts = [{ id: "acc-2", label: "Two", signedIn: true }];
 		const saved: (string | null)[] = [];
 		const { conversations } = service({ saveThinkingLevel: async (_ids, level) => void saved.push(level) }, accounts, "acc-2");
 		// A task written before the field existed, or by an older dev3, has no effort: the account's default.
@@ -776,9 +776,9 @@ describe("harness conversations", () => {
 
 	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
 		const accounts = [
-			{ id: "signed-out", label: "Out", email: null, signedIn: false },
-			{ id: "acc-1", label: "One", email: null, signedIn: true },
-			{ id: "acc-2", label: "Two", email: null, signedIn: true },
+			{ id: "signed-out", label: "Out", signedIn: false },
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
 		];
 		const launchedOnDefault = { ...task, accountId: null };
 		expect((await service({}, accounts, "acc-2").conversations.composer(project, launchedOnDefault)).choice).toEqual({
@@ -787,7 +787,7 @@ describe("harness conversations", () => {
 			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer(project, { ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer(project, { ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
 		expect((await service({}, accounts, null).conversations.composer(project, launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
@@ -798,15 +798,15 @@ describe("harness conversations", () => {
 	});
 
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
-		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
+		const { conversations } = service({}, [{ id: "acc-1", label: "One", signedIn: true }], "acc-1");
 		expect(await conversations.composer(project, { ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
-			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
+			account: { id: "gone", label: "Old work", signedIn: false, status: "removed" },
 			choice: null,
 		});
 		expect(await conversations.composer(project, { ...task, accountId: "pi-account" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
-			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
+			account: { id: "pi-account", label: null, signedIn: false, status: "not-harness" },
 			choice: null,
 		});
 		await expect(conversations.send(project, { ...task, accountId: "pi-account" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
@@ -815,8 +815,8 @@ describe("harness conversations", () => {
 
 	it("fixes an unfixed variant on its first turn's account: a later default change or removal never moves it (review 2582 B1)", async () => {
 		const accounts = [
-			{ id: "acc-1", label: "One", email: null, signedIn: true },
-			{ id: "acc-2", label: "Two", email: null, signedIn: true },
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
 		];
 		let activeId = "acc-1";
 		const variant: { id: string; worktreePath: string | null; accountId?: string | null; accountLabel?: string | null } = { ...task, accountId: null };
@@ -840,7 +840,7 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(project, fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(project, fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -1783,7 +1783,7 @@ describe("harness conversations", () => {
 			else if (state === "steer") appendLedger(taskDir(), { type: "steer", runId, at, inbox: "st1" });
 			else if (state === "exhausted") appendLedger(taskDir(), { type: "recovery", runId, at, state: "attempt", attempt: 3 });
 			else appendLedger(taskDir(), { type: "recovery", runId, at, state });
-			const signedOut = [{ id: "acc-1", label: "Work", email: null, signedIn: false }, { id: "acc-2", label: "Two", email: null, signedIn: true }];
+			const signedOut = [{ id: "acc-1", label: "Work", signedIn: false }, { id: "acc-2", label: "Two", signedIn: true }];
 			const { conversations } = state === "account" ? service({}, signedOut) : service();
 			expect(await conversations.recoverAtBoot(project, task).catch(() => false)).toBe(false);
 			await tick(8000);
@@ -2459,7 +2459,7 @@ describe("harness conversations", () => {
 			const { conversations } = service({}, accounts);
 			conversations.enqueue(project, task, "anyone there?");
 			await vi.waitFor(() => expect(boardChanges).toHaveLength(1));
-			accounts.push({ id: "acc-1", label: "Work", email: null, signedIn: true });
+			accounts.push({ id: "acc-1", label: "Work", signedIn: true });
 			await conversations.conversation(project, task);
 			await vi.waitFor(() => expect(requests).toHaveLength(1));
 			expect(requests[0].prompt).toBe("anyone there?");
@@ -4491,9 +4491,9 @@ describe("taking a pending steer back for editing", () => {
 
 describe("switching a conversation's account", () => {
 	const accounts: HarnessComposerAccount[] = [
-		{ id: "acc-1", label: "Work", email: null, signedIn: true },
-		{ id: "acc-2", label: "Personal", email: null, signedIn: true },
-		{ id: "acc-3", label: "Old", email: null, signedIn: false },
+		{ id: "acc-1", label: "Work", signedIn: true },
+		{ id: "acc-2", label: "Personal", signedIn: true },
+		{ id: "acc-3", label: "Old", signedIn: false },
 	];
 	const models = () => [
 		{ provider: "openai", id: "gpt-a", name: "GPT A", thinkingLevels: ["off", "low", "high"] },
@@ -4691,7 +4691,7 @@ describe("a chat Auto put on a subscription", () => {
 	const OPUS = { provider: "anthropic", id: "claude-opus-5-6" };
 	const models = () => [{ ...OPUS, name: "Opus" }];
 	const onAuto = { ...task, accountId: "acc-1", accountLabel: "Work", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, OPUS), accountPick: { reason: { code: "only" as const, short: null }, at: "x", subscriptionAccountId: "acc-1" } };
-	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", email: null, signedIn: true, signIns: [{ provider: "anthropic", type }] }];
+	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", signedIn: true, signIns: [{ provider: "anthropic", type }] }];
 	const on = (type: "oauth" | "api_key", script: FakeScript = { models, deltas: [] }) => service(undefined, as(type), "acc-1", script).conversations;
 
 	it("tells the worker and the ledger that only a subscription may pay", async () => {
@@ -4737,7 +4737,7 @@ describe("a chat on an account the user picked, when an API key would now pay", 
 	const models = () => [{ ...OPUS, name: "Opus" }];
 	const paid = (kind: "subscription" | "api", at = new Date().toISOString()) => ({ accountId: "acc-1", provider: "anthropic", kind, at });
 	const pinned: ConversationTask = { ...task, accountLabel: "Work", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, OPUS), harnessPayment: paid("subscription") };
-	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", email: null, signedIn: true, signIns: [{ provider: "anthropic", type }] }];
+	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", signedIn: true, signIns: [{ provider: "anthropic", type }] }];
 	/** The chat as the host stores it: an answer or a pick lands on it, as the board's record would. */
 	let chat: ConversationTask;
 	const on = (type: "oauth" | "api_key", script: FakeScript = { models, deltas: [] }) => service({

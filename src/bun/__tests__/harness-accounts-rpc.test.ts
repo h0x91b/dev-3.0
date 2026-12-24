@@ -18,7 +18,7 @@ vi.mock("../harness/runner", async (importOriginal) => ({
 
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { createHarnessAccountDir, harnessAccountDir, registerHarnessAccount } from "../harness/accounts";
-import { _setHarnessAccountsDeps, harnessAccountsHandlers, lookUpMissingHarnessEmails } from "../rpc-handlers/harness-accounts";
+import { _setHarnessAccountsDeps, harnessAccountsHandlers, lookUpHarnessOwners } from "../rpc-handlers/harness-accounts";
 
 let root = "";
 
@@ -66,7 +66,7 @@ describe("dev3 harness accounts RPC", () => {
 		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "sk-ant-oat-fake" } }));
 		registerHarnessAccount(id, "Claude", root);
 		expect((await harnessAccountsHandlers.listHarnessAccounts()).accounts[0].signIns).toEqual([{ provider: "anthropic", type: "oauth" }]);
-		await lookUpMissingHarnessEmails();
+		await lookUpHarnessOwners();
 		expect(pushed).toEqual(["harnessAccountsChanged"]);
 		expect((await harnessAccountsHandlers.listHarnessAccounts()).accounts[0].signIns).toEqual([{ provider: "anthropic", type: "oauth", email: "me@example.com" }]);
 		expect(fetchImpl).toHaveBeenCalledTimes(1);

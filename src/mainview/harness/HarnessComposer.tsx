@@ -419,7 +419,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const listed = composer.accounts ?? NO_ACCOUNTS;
 		// A chat can run on an account the list does not hold yet.
 		if (!choice || !account || listed.some((entry) => entry.id === account.id)) return listed;
-		return [...listed, { id: account.id, label: account.label ?? "", email: account.email, signedIn: true, signIns: account.signIns }];
+		return [...listed, { id: account.id, label: account.label ?? "", named: account.named, signedIn: true, signIns: account.signIns }];
 	}, [composer]);
 	latest.current = { choice, accounts };
 	const models = useHarnessModels(choice?.accountId ?? null);
@@ -1709,8 +1709,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				{!choice && account?.label != null && (
 					<span className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-fg-muted" data-testid="harness-account">
 						{t("harness.account")}
-						<span className="streamer-private truncate text-fg-2">
-							<HarnessAccountName t={t} label={account.label} email={account.email} signIns={account.signIns} />
+						<span className="truncate text-fg-2">
+							<HarnessAccountName account={{ ...account, label: account.label }} />
 						</span>
 					</span>
 				)}

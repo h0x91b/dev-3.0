@@ -1,11 +1,13 @@
 import { useContext, useRef } from "react";
-import { type HarnessImageGenResult, MAX_IMAGE_GEN_SOURCES } from "../../shared/image-gen";
+import { type HarnessImageGenResult, IMAGE_GEN_PROVIDER, MAX_IMAGE_GEN_SOURCES } from "../../shared/image-gen";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { AbortToolButton, ToolAbortRunContext } from "./AbortToolButton";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { HARNESS_MEASURE } from "./column";
 import { generatedImageUrl } from "./composer-images";
+import { StoredAccountName } from "./HarnessAccountName";
+import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import type { ToolCardProps } from "./HarnessBlocks";
 import { imageFacts, useNearScreen } from "./MessageImages";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
@@ -57,7 +59,6 @@ export function ImageGenCard({ id, args, result, state, projectId, taskId, abort
 	const outcome = result?.imageGen;
 	const failure = outcome?.state === "failed" ? outcome : null;
 	const sent = outcome?.state === "done" || failure?.sent === true;
-	const account = outcome?.account;
 	return (
 		<section ref={card} tabIndex={-1} className={`dev3-ui card outline-none ${HARNESS_MEASURE}`} aria-busy={state === "running"} data-testid="image-gen-card" data-state={failure ? failure.reason : outcome ? "done" : state}>
 			<div className="flex min-h-7 items-center justify-between gap-2">
@@ -75,7 +76,7 @@ export function ImageGenCard({ id, args, result, state, projectId, taskId, abort
 			{sent && (
 				<p className="mb-0 mt-2.5 text-xs text-fg-3 [overflow-wrap:anywhere]" data-testid="image-gen-sent">
 					{sources.length ? t("imageGen.sent", { files: t.plural("imageGen.files", sources.length) }) : t("imageGen.sentText")}
-					{account && <> · <span className="streamer-private">{t("imageGen.on", { account: visibleApprovalText(account) })}</span></>}
+					{outcome?.account && <> · {withAccount(t("imageGen.on", { account: ACCOUNT_SLOT }), <StoredAccountName accountId={outcome.accountId} stored={visibleApprovalText(outcome.account)} provider={IMAGE_GEN_PROVIDER} />)}</>}
 				</p>
 			)}
 			{outcome?.state === "done" && !outcome.replayed && (

@@ -9,10 +9,10 @@ const request = vi.hoisted(() => ({ getHarnessImageGen: vi.fn(), setHarnessImage
 vi.mock("../../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const ACCOUNTS = [
-	{ id: "free", label: "Free", email: null, unusable: "free-plan" as const },
-	{ id: "api", label: "API", email: null, unusable: "other-sign-in" as const },
-	{ id: "plus", label: "Plus", email: "plus@example.test" },
-	{ id: "work", label: "Work", email: null, workspace: true as const },
+	{ id: "free", label: "Free", unusable: "free-plan" as const },
+	{ id: "api", label: "API", unusable: "other-sign-in" as const },
+	{ id: "plus", label: "ChatGPT", signIns: [{ provider: "anthropic", type: "oauth" as const, email: "claude@example.test" }, { provider: "openai-codex", type: "oauth" as const, email: "plus@example.test", team: { kind: "personal" as const } }] },
+	{ id: "work", label: "Work", workspace: true as const },
 ];
 let stored: Stored | undefined;
 const Setting = () => <HarnessImageGenSetting t={useT()} />;
@@ -54,6 +54,16 @@ describe("HarnessImageGenSetting", () => {
 		expect(screen.getByTestId("harness-image-gen-account-api").textContent).toContain("This sign-in cannot generate images");
 		expect(screen.getByTestId("harness-image-gen-account-work").textContent).toContain("Company workspace: images may be billed to it");
 		expect(screen.getByTestId("harness-image-gen-account-plus").textContent).not.toContain("workspace");
+	});
+
+	it("names each account by its ChatGPT sign-in, in the list and before sending to it", async () => {
+		const user = userEvent.setup();
+		await open({ enabled: true, accountId: "work" });
+		const plus = screen.getByTestId("harness-image-gen-account-plus");
+		expect(plus).toHaveTextContent("ChatGPT (Codex) · plus@example.test · Personal");
+		expect(within(plus).getByText("plus@example.test")).toHaveClass("streamer-private");
+		await user.click(plus);
+		expect(screen.getByRole("dialog")).toHaveTextContent("ChatGPT (Codex) · plus@example.test · Personal");
 	});
 
 	it("discloses the second provider before turning on; Cancel has the focus and changes nothing", async () => {

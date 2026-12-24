@@ -181,7 +181,7 @@ const chatAgent = {
 	},
 };
 conversations._setHarnessConversationDeps({
-	harnessAccounts: async () => ({ accounts: [{ id: "acc", label: "Test", email: null, signedIn: true }], activeId: "acc" }),
+	harnessAccounts: async () => ({ accounts: [{ id: "acc", label: "Test", signedIn: true }], activeId: "acc" }),
 	defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 	account: async (id: string) => ({ id, agentDir: "/none" }),
 	worker: () => chatAgent,

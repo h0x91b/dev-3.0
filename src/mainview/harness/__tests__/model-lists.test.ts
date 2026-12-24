@@ -31,7 +31,7 @@ describe("harness model lists", () => {
 		expect(request.listHarnessModels).toHaveBeenCalledTimes(2);
 	});
 
-	const account = (id: string) => ({ id, label: id, email: null, signedIn: true });
+	const account = (id: string) => ({ id, label: id, signedIn: true });
 	const statusOf = (id: string) => harnessModelLists([account(id)])[0].status;
 
 	it("reads two accounts at a time, and tells one still read from one that failed", async () => {
@@ -90,8 +90,9 @@ describe("accountDividers", () => {
 
 	it("marks the first reply of each stretch on another account, never across a run with no account named", () => {
 		const messages = [reply(1), reply(3), reply(5), reply(7)];
-		expect(accountDividers(messages, starts, { r1: "Work", r2: "Personal", r4: "Work" })).toEqual(new Map([[1, "Personal"], [3, "Work"]]));
-		expect(accountDividers(messages, starts, { r1: "Work", r2: "Work" })).toEqual(new Map());
+		const [work, home] = ["Work", "Home"].map((label) => ({ accountId: label, provider: "anthropic", label }));
+		expect(accountDividers(messages, starts, { r1: work, r2: home, r4: work })).toEqual(new Map([[1, home], [3, work]]));
+		expect(accountDividers(messages, starts, { r1: work, r2: { ...work, provider: "openai", label: "Renamed" } })).toEqual(new Map());
 		expect(accountDividers(messages, starts, undefined)).toEqual(new Map());
 	});
 });

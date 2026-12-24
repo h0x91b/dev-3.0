@@ -74,7 +74,7 @@ function host(gate: RestartGate) {
 	const tasks = new Map<string, typeof t1>([["p1:t1", t1], ["p2:t2", t2]]);
 	return new HarnessConversations({
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 		account: async (accountId) => ({ id: accountId, agentDir: `/accounts/${accountId}` }),
 		worker: () => worker,

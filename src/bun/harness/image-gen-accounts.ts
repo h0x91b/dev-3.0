@@ -1,14 +1,12 @@
 /** dev3 accounts as image generation sees them. Only what a view may show leaves this file, apart from `imageGenSignIn`. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { harnessAccountEmail } from "../../shared/harness-accounts";
+import { chatgptTeam } from "../../shared/harness-accounts";
 import type { HarnessImageGenAccount } from "../../shared/image-gen";
 import { harnessAccountDir, listHarnessAccounts } from "./accounts";
 import { chatgptAccountId, CODEX_PROVIDER, OPENAI_PROVIDER } from "./chatgpt-catalog";
 import type { ImageGenSignIn } from "./image-gen-api";
 
-/** Plans one person pays for. Any other named plan is a workspace's, and its owner may be billed. */
-const PERSONAL_PLANS = ["free", "go", "plus", "pro", "prolite", "promax"];
 /** A token with less left than this is renewed before a request. */
 const EXPIRY_MARGIN_MS = 5 * 60_000;
 
@@ -57,11 +55,12 @@ function standing(root: string, accountId: string, now: number): Pick<HarnessIma
 	if (government === true) return { unusable: "government" };
 	if (!payer(credential.access)) return { unusable: "other-sign-in" };
 	if (endsBefore(credential, now) && !credential.refresh) return { unusable: "signed-out" };
-	return typeof plan === "string" && !PERSONAL_PLANS.includes(plan) ? { workspace: true } : {};
+	// Any plan dev3 does not know is a workspace's: its owner may be billed.
+	return chatgptTeam(plan)?.kind === "team" ? { workspace: true } : {};
 }
 
 export function imageGenAccounts(root: string, now = Date.now()): HarnessImageGenAccount[] {
-	return listHarnessAccounts(root).accounts.map((account) => ({ id: account.id, label: account.label, email: harnessAccountEmail(account), ...standing(root, account.id, now) }));
+	return listHarnessAccounts(root).accounts.map((account) => ({ id: account.id, label: account.label, ...(account.named ? { named: account.named } : {}), signIns: account.signIns, ...standing(root, account.id, now) }));
 }
 
 /** The account's sign-in as stored, or null when it cannot generate or has run out. Never an API key. */

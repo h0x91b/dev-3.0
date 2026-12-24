@@ -53,7 +53,7 @@ beforeEach(() => {
 	writeChat();
 	conversations = new HarnessConversations({
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", signedIn: true }], activeId: null }),
 		defaultModel: () => null,
 		account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 		worker: () => {
@@ -101,7 +101,8 @@ describe("a page of older history", () => {
 		expect(page.target).toBe("a10-2");
 		expect(page.messages.map((message) => message.id)).toEqual(["a9-4", "u10", "a10-1", "a10-2", "a10-3", "a10-4"]);
 		expect(page.runs.stats["run-10"]).toEqual({ durationMs: 10 });
-		expect(page.runs.accounts).toEqual({ "run-9": "Work", "run-10": "Work", "run-11": "Work" });
+		const run = { accountId: "acc-1", provider: null, label: "Work" };
+		expect(page.runs.accounts).toEqual({ "run-9": run, "run-10": run, "run-11": run });
 		expect(Object.keys(page.runs.starts)).toEqual(["run-9", "run-10", "run-11"]);
 		expect((await conversations.conversation(project, task)).runStarts["run-10"]).toBeUndefined();
 	});
