@@ -64,7 +64,10 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
+import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
+import { levelNote } from "./level-notes";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runTopics, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
@@ -238,6 +241,8 @@ interface TaskTurn {
 	window?: { contextWindow: number; name: string } | null;
 	/** The user's own token limits it runs on, as they stood when it started. */
 	contextBudget?: HarnessContextBudget;
+	/** The user's profile topics as it started. */
+	profileTopics?: readonly ProfileTopic[];
 	/** Holds an app restart off from the send until the turn's end and the queued turn after it are through. */
 	lease: Lease;
 }
@@ -604,6 +609,8 @@ export interface ChatOfferTarget {
 export type OfferDelivery = { sent: true; mode: "started" | "steered" | "answered" } | { sent: false; reason: "changed" | "busy" | "approval" | "refused"; detail?: string };
 
 export interface HarnessTurnContext {
+	/** The user's profile topics, unless the label under answers is off. */
+	profileTopics?: readonly ProfileTopic[];
 	taskEnv?: Record<string, string>;
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
@@ -928,7 +935,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -947,7 +954,7 @@ export class HarnessConversations {
 		const starts = messages.length > 0 ? runStartsBetween(ledger, messages[0].at, messages[messages.length - 1].at) : {};
 		const shown = new Set(Object.keys(starts));
 		const accounts = this.runAccountLabels(ledger, task, (await this.deps.harnessAccounts()).accounts, shown);
-		return { ...page, status: "ok", messages, runs: { starts, accounts, stats: runStats(ledger, shown), mcp: runMcpProblems(ledger, shown) } };
+		return { ...page, status: "ok", messages, runs: { starts, accounts, stats: runStats(ledger, shown), mcp: runMcpProblems(ledger, shown), topics: runTopics(ledger, shown) } };
 	}
 
 	/** The whole reply of the ended turn whose last message is `entryId`, as Markdown, however many messages it took; null when gone. */
@@ -1262,6 +1269,15 @@ export class HarnessConversations {
 		return this.turns.get(task.id)?.steers.has(filed.id) ? { mode: "steered", id: filed.id } : { mode: "queued", id: filed.id };
 	}
 
+	/**
+	 * The user set their level of a topic under an answer written for `written`, or undid it: the profile holds it already,
+	 * and the agent is told beside their next message.
+	 */
+	levelSet(project: StorageProject & { id: string }, task: ConversationTask, change: { topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }): void {
+		this.assertEnabled();
+		appendLedger(this.dir(project, task.id), { type: "level-set", at: new Date().toISOString(), id: randomUUID(), ...change });
+	}
+
 	/** What an inline task button to this chat is bound to, and what its card says about the chat now. */
 	async offerTarget(project: StorageProject & { id: string }, task: ConversationTask): Promise<ChatOfferTarget> {
 		this.assertEnabled();
@@ -1425,10 +1441,12 @@ export class HarnessConversations {
 		if (!runId || !entry.worker || !this.takesSteers(entry)) return false;
 		// Marked as someone else's code since the turn began: the turn still holds the project's skills, so `/skill:` waits for the next one.
 		if (task.foreignCode && !entry.foreignCode) return false;
-		appendLedger(this.dir(project, task.id), { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
+		const dir = this.dir(project, task.id);
+		const levels = steer.agent || steer.notice ? undefined : levelNote(readLedger(dir), entry.profileTopics);
+		appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}), ...(levels ? { levels: levels.told } : {}) });
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
-		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}) });
+		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}), ...(levels ? { levelNote: levels.text } : {}) });
 		return true;
 	}
 
@@ -2471,7 +2489,7 @@ export class HarnessConversations {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was answered" };
 		let text: string;
 		try {
-			text = checkedDiscussionText(call.text);
+			text = checkedDiscussionText(typeof call.text === "string" ? withoutTopicLine(call.text) : call.text);
 		} catch (error) {
 			return { ok: false, error: String((error as Error).message) };
 		}
@@ -2879,13 +2897,26 @@ export class HarnessConversations {
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
-		const stream = new DeltaStream((kind, delta) => {
+		let topicLine: TopicLineFilter | null = null;
+		const stream = new DeltaStream((kind, written) => {
 			if (!entry.runId) return;
+			if (kind !== "text") endText();
+			const delta = kind === "text" ? (topicLine ??= new TopicLineFilter()).add(written) : written;
+			show(kind, delta);
+		});
+		const show = (kind: StreamKind, delta: string) => {
+			if (!entry.runId || !delta) return;
 			const last = entry.message[entry.message.length - 1];
 			if (last?.kind === kind) last.text += delta;
 			else entry.message.push({ kind, text: delta });
 			this.deps.push({ ...ids, runId: entry.runId, kind: kind === "text" ? "assistant-delta" : "thinking-delta", delta });
-		});
+		};
+		/** The text written so far is a whole one: what looked like the start of a topic line and was not shows after all. */
+		const endText = () => {
+			const rest = topicLine?.end() ?? "";
+			topicLine = null;
+			show("text", rest);
+		};
 		const progress = new ToolProgress((toolCallId, tail) => {
 			if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId, tail });
 		});
@@ -2967,6 +2998,7 @@ export class HarnessConversations {
 				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
 				stream.flush();
+				endText();
 				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
@@ -3064,6 +3096,7 @@ export class HarnessConversations {
 		// this one. An edit moves the session to another branch, where that difference means nothing: it counts events.
 		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
 		const context: Promise<HarnessTurnContext> = this.deps.turnContext?.(ids) ?? Promise.resolve({});
+		void context.then((extra) => (entry.profileTopics = extra.profileTopics), () => {});
 		// Open questions keep the card on the user while the turn works and after it ends.
 		const openNow = (): { open?: string[]; waits?: true } => {
 			const open = this.openQuestions(this.dir(project, task.id));
@@ -3086,6 +3119,7 @@ export class HarnessConversations {
 		};
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
+			userWrote: !parts || parts.some((part) => part.kind === "text" || part.kind === "pasted"),
 			...(this.deps.imageGen ? { imageGen: this.deps.imageGen(ids) } : {}),
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,

@@ -15,6 +15,7 @@ import { confirm } from "../../confirm";
 import { useLocale, type TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import { profileEditError } from "../../user-profile-errors";
 import Select from "../Select";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -23,19 +24,6 @@ import SettingsToggle from "./SettingsToggle";
 const FIELD = "min-w-0 bg-raised text-fg text-sm rounded-lg px-2.5 py-1.5 border border-edge outline-none focus:border-accent";
 const BUTTON = "flex-shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium text-fg-2 hover:text-fg hover:bg-fg/5 focus-visible:ring-1 focus-visible:ring-accent motion-safe:active:scale-[0.96] transition-transform";
 const DANGER_BUTTON = `${BUTTON} hover:!text-danger hover:!bg-danger/10`;
-
-const EDIT_ERRORS = {
-	"bad-name": "userProfile.error.badName",
-	duplicate: "userProfile.error.duplicate",
-	full: "userProfile.error.full",
-	gone: "userProfile.error.gone",
-	stale: "userProfile.error.stale",
-} as const;
-
-function editError(t: TFunction, err: unknown): string {
-	const code = /user-profile:([a-z-]+)/.exec(String(err))?.[1];
-	return code && code in EDIT_ERRORS ? t(EDIT_ERRORS[code as keyof typeof EDIT_ERRORS]) : t("userProfile.saveFailed", { error: String(err) });
-}
 
 type Edit = (edit: UserProfileEdit) => Promise<boolean>;
 
@@ -62,7 +50,7 @@ function useUserProfile(t: TFunction): { profile: UserProfile | null; edit: Edit
 			setProfile(await api.request.editUserProfile({ edit: change }));
 			return true;
 		} catch (err) {
-			toast.error(editError(t, err), { source: "settings" });
+			toast.error(profileEditError(t, err), { source: "settings" });
 			return false;
 		}
 	}, [t]);
@@ -266,6 +254,11 @@ export default function UserProfileSettingsSection({ t }: { t: TFunction }) {
 						<SettingsToggle checked={profile.enabled} ariaLabel={t("userProfile.use")} onLabel={t("settings.on")} offLabel={t("settings.off")} onToggle={() => void edit({ type: "enable", enabled: !profile.enabled })} />
 						<button type="button" onClick={() => void erase()} className={DANGER_BUTTON}>{t("userProfile.erase")}</button>
 					</div>
+				</SettingsEntry>
+				<SettingsEntry anchor="user-profile-answer-labels">
+					<p className="text-sm font-semibold text-fg">{t("userProfile.answerLabels")}</p>
+					<p className="mb-2 mt-1 text-sm text-fg-3">{t("userProfile.answerLabelsDesc")}</p>
+					<SettingsToggle checked={profile.answerLabels !== false} ariaLabel={t("userProfile.answerLabels")} onLabel={t("settings.on")} offLabel={t("settings.off")} onToggle={() => void edit({ type: "answerLabels", shown: profile.answerLabels === false })} />
 				</SettingsEntry>
 			</SettingsSection>
 			<SettingsSection title={t("userProfile.topics")} description={t("userProfile.topicsDesc")}>

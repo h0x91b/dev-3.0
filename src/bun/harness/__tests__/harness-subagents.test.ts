@@ -137,6 +137,8 @@ describe("subagentRequest", () => {
 		progressReminders: "excluded",
 		// The note is about the parent's own questions to the user; a child has neither.
 		questionNote: "excluded",
+		// Nor does the user judge a child's answers by their level.
+		levelNote: "excluded",
 		handoffSummary: "excluded",
 		// What the parent's own subagents spent is the parent's to count.
 		spend: "excluded",

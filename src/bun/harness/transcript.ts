@@ -6,6 +6,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { withoutTopicLine } from "../../shared/harness-answer-topics";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
 import { base64ImageFacts } from "./image-size";
@@ -111,14 +112,18 @@ type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacte
 
 /**
  * An assistant message's text, thinking and tool calls in order, each tool with its result once it has one, and each
- * thinking block with its time when dev3 timed it (`thinkingTimes`, by pi's content index).
+ * thinking block with its time when dev3 timed it (`thinkingTimes`, by pi's content index). The hidden topic line is
+ * left out here, so no view, copy, search or plain-text reader of a transcript has it.
  */
 function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thinkingTimes?: ReadonlyMap<number, number>): HarnessBlock[] {
-	if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
+	if (typeof content === "string") content = [{ type: "text", text: content }];
 	if (!Array.isArray(content)) return [];
 	const blocks: HarnessBlock[] = [];
 	for (const [index, block] of (content as ContentBlock[]).entries()) {
-		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
+		if (block?.type === "text" && typeof block.text === "string") {
+			const text = withoutTopicLine(block.text);
+			if (text) blocks.push({ kind: "text", text });
+		}
 		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
 			const durationMs = thinkingTimes?.get(index);
 			blocks.push({

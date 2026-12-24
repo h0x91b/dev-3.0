@@ -214,6 +214,14 @@ describe("discussions in a conversation", () => {
 	let emit: (event: object) => void;
 	afterEach(() => setOwnHarnessEnabled(false));
 
+	it("shows an answer in a discussion without the hidden topic line the agent put there too", async () => {
+		const { discussionId } = await open();
+		await running();
+		await reply({ toolCallId: "c1", discussionId, text: "Because of the proxy.\n\n<!-- dev3-topics: Backend -->" });
+		expect((await view())[0].messages.slice(-1)[0]).toMatchObject({ from: "agent", text: "Because of the proxy." });
+		await finish();
+	});
+
 	it("opens one thread per message id, wakes an idle agent with it, and shows the answer there", async () => {
 		const id = randomUUID();
 		const [first, second] = await Promise.all([open("Why 30?", id), open("Why 30?", id)]);

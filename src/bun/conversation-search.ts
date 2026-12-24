@@ -3,6 +3,7 @@ import { readTranscriptWindow } from "./transcript-window";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { TaskStatus } from "../shared/types";
+import { withoutTopicLine } from "../shared/harness-answer-topics";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
 import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { hideRemovedWords } from "./harness/discussion-erase";
@@ -446,7 +447,7 @@ const dev3Locator: TranscriptLocator = {
 			const role = entry.message?.role;
 			if (entry.type !== "message" || (role !== "user" && role !== "assistant")) continue;
 			const text = textFromBlocks(withoutStoredImages(entry.message?.content), (type) => type === "text");
-			const kept = role === "user" ? shown(text) : text;
+			const kept = role === "user" ? shown(text) : withoutTopicLine(text);
 			if (kept.trim()) units.push(kept);
 		}
 		return units;

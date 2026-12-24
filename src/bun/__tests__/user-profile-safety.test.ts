@@ -67,10 +67,21 @@ it("adds no double quote to a launch line, since an odd one splits the argument 
 	expect((await loadUserProfile()).preferences.note).toBe('my 24" screen');
 });
 
+it("no agent can make the person's edits: only the app's window has them", () => {
+	const root = `${import.meta.dirname}/..`;
+	for (const file of ["cli-socket-server.ts", "cli-socket/user-profile-commands.ts", "../cli/commands/user-profile.ts"]) {
+		expect(readFileSync(`${root}/${file}`, "utf8")).not.toMatch(/editUserProfile|setAnswerLevel|restoreTopic|answerLabels/);
+	}
+});
+
 it("no code of the profile talks to telemetry", () => {
 	const root = `${import.meta.dirname}/../..`;
 	for (const file of [
 		"shared/user-profile.ts",
+		"shared/harness-answer-topics.ts",
+		"bun/harness/level-notes.ts",
+		"mainview/harness/AnswerTopics.tsx",
+		"mainview/user-profile-live.ts",
 		"bun/user-profile-store.ts",
 		"bun/rpc-handlers/user-profile.ts",
 		"bun/cli-socket/user-profile-commands.ts",

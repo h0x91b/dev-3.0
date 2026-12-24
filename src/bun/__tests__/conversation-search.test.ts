@@ -346,7 +346,7 @@ describe("searchConversations", () => {
 			[
 				JSON.stringify({ type: "session", id: `dev3-${id}` }),
 				entry("user", [{ type: "text", text: "rename the flaky lockfile helper" }]),
-				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper." }]),
+				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper.\n\n<!-- dev3-topics: Kubernetes -->" }]),
 				entry("toolResult", [{ type: "text", text: "zebras in a tool result" }]),
 			].join("\n") + "\n",
 		);
@@ -360,6 +360,8 @@ describe("searchConversations", () => {
 		expect(results.map((r) => r.taskId)).toEqual([id]);
 		expect(results[0].transcriptPaths).toEqual([join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`)]);
 		expect(search("zebras", "builtin-dev3")).toEqual([]);
+		// Nor the hidden line that names the answer's profile topics.
+		expect(search("kubernetes", "builtin-dev3")).toEqual([]);
 		expect(search("lockfile helper", "builtin-claude")).toEqual([]);
 	});
 
