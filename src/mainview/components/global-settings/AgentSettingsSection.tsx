@@ -27,6 +27,7 @@ import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, type PickerGroup } from "../../utils/agentPicker";
+import type { OfferOptions } from "../../../shared/superseded-models";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
@@ -143,8 +144,14 @@ export default function AgentSettingsSection({
 	const favorites = globalSettings.favorites ?? [];
 
 	const groups = useMemo(
-		() => filterPresetGroups(activeAgent, presetQuery),
-		[activeAgent, presetQuery],
+		() => filterPresetGroups(activeAgent, presetQuery, {
+			keepConfigIds: [
+				selection.kind === "preset" ? selection.configId : null,
+				...(globalSettings.favorites ?? []).filter((fav) => fav.agentId === activeAgent?.id).map((fav) => fav.configId),
+			],
+			pxpipeProxyEnabled: globalSettings.pxpipeProxyEnabled,
+		}),
+		[activeAgent, presetQuery, selection, globalSettings.favorites, globalSettings.pxpipeProxyEnabled],
 	);
 	const matchCount = groups.reduce((sum, group) => sum + group.configs.length, 0);
 
@@ -767,12 +774,12 @@ function looseMatch(haystack: string, needle: string): boolean {
 	return haystack.toLowerCase().includes(needle.toLowerCase()) || strip(haystack).includes(strip(needle));
 }
 
-/** The list pane's rows: the launch picker's own Model → Mode grouping, filtered. */
-function filterPresetGroups(agent: CodingAgent | undefined, query: string): PickerGroup[] {
-	const groups = buildPickerGroups(agent);
+/** The list pane's rows: the launch picker's own Model → Mode grouping, filtered.
+ *  A search reaches every preset, so one on a superseded model can still be found and edited. */
+function filterPresetGroups(agent: CodingAgent | undefined, query: string, offer: OfferOptions): PickerGroup[] {
 	const trimmed = query.trim();
-	if (!trimmed) return groups;
-	return groups
+	if (!trimmed) return buildPickerGroups(agent, null, offer);
+	return buildPickerGroups(agent, null, "all")
 		.map((group) => ({
 			label: group.label,
 			configs: group.configs.filter((config) =>

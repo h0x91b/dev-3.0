@@ -862,3 +862,14 @@ describe("AgentSettingsSection — dev3 Agent's own settings live elsewhere", ()
 		expect(document.getElementById("settings-entry-harness-response-style")).toBeNull();
 	});
 });
+
+describe("AgentSettingsSection — superseded models", () => {
+	it("leaves their presets out of the library, but a search still finds them", async () => {
+		const user = userEvent.setup();
+		renderSection();
+		expect(presetRow("claude-auto-opus55-medium")).toBeTruthy();
+		expect(presetRow("claude-auto-opus5-xhigh")).toBeNull();
+		await user.type(screen.getByLabelText("settings.presetSearchLabel"), "Opus 5, X-High");
+		expect(presetRow("claude-auto-opus5-xhigh")).toBeTruthy();
+	});
+});

@@ -10,7 +10,7 @@ const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
 // so the gating lives on the Model dropdown, not the Mode leaf.
 const COST_TRICK = /Fable 5 \(cost trick\)/;
 
-function setup(pxpipeProxyEnabled: boolean) {
+function setup(pxpipeProxyEnabled: boolean, configId = "claude-auto-fable5-medium") {
 	const onChange = vi.fn();
 	render(
 		<I18nProvider>
@@ -20,7 +20,7 @@ function setup(pxpipeProxyEnabled: boolean) {
 				agentId="builtin-claude"
 				// A plain Fable 5 preset so the cost-trick variant shows as its own
 				// gated entry in the Model dropdown.
-				configId="claude-auto-fable5-medium"
+				configId={configId}
 				onChange={onChange}
 				pxpipeProxyEnabled={pxpipeProxyEnabled}
 			/>
@@ -30,12 +30,21 @@ function setup(pxpipeProxyEnabled: boolean) {
 }
 
 describe("AgentConfigPicker — pxpipe-gated model", () => {
-	it("renders the cost-trick model disabled and does not select it while the proxy is off", async () => {
+	it("does not list the cost-trick model while the proxy is off", async () => {
 		const user = userEvent.setup();
-		const { onChange } = setup(false);
+		setup(false);
 
 		await user.click(screen.getByLabelText("Model"));
-		const option = screen.getByText(COST_TRICK);
+		expect(screen.getByRole("option", { name: /Opus 5\.6/ })).toBeTruthy();
+		expect(screen.queryByText(COST_TRICK)).toBeNull();
+	});
+
+	it("renders an already selected cost-trick model disabled while the proxy is off", async () => {
+		const user = userEvent.setup();
+		const { onChange } = setup(false, "claude-fable5-cost-trick-bypass-high");
+
+		await user.click(screen.getByLabelText("Model"));
+		const option = screen.getByRole("option", { name: COST_TRICK });
 		expect(option.closest("button")).toHaveAttribute("aria-disabled", "true");
 
 		// The padlock is the only thing that says WHY it is dead. It is drawn by

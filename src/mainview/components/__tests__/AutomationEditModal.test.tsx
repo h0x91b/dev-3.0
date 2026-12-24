@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Automation, Project } from "../../../shared/types";
+import { DEFAULT_AGENTS } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 
 vi.mock("../../rpc", () => ({
@@ -212,5 +213,18 @@ describe("AutomationEditModal — agent list order", () => {
 			const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent);
 			expect(names.slice(-3)).toEqual(["Beta", "Gamma", "Alpha"]);
 		});
+	});
+});
+
+describe("AutomationEditModal — superseded models", () => {
+	it("leaves them out of the preset list", async () => {
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce(DEFAULT_AGENTS as never);
+		const user = userEvent.setup();
+		renderCreate();
+		await user.click(screen.getByLabelText("Agent"));
+		await user.click(await screen.findByRole("option", { name: "Claude" }));
+		await user.click(screen.getByLabelText("Configuration"));
+		expect(screen.getByRole("option", { name: "Auto (Opus 5.5, Medium)" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Auto (Opus 5, Medium)" })).toBeNull();
 	});
 });
