@@ -262,7 +262,7 @@ function enter(name: string, args: (chunkPath: string, workDir: string) => strin
 	writeFileSync(chunkPath, `export * from ${JSON.stringify(resolve(__dirname, "../../pi-entry.ts"))};\n`);
 	copyFileSync(join(PI_PACKAGE, "package.json"), join(workDir, "chunk", "package.json"));
 	const home = join(workDir, "home");
-	mkdirSync(join(home, ".dev3.0"), { recursive: true });
+	mkdirSync(home);
 	Object.assign(process.env, { HOME: home, DEV3_HOME: join(home, ".dev3.0"), DEV3_TEST_ROOT: join(workDir, "dev3") });
 	process.argv = [process.argv[0], name, ...args(chunkPath, workDir)];
 	if (!installed) {
