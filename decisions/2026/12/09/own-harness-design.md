@@ -1,5 +1,7 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
+> n4 partly superseded on 2026-12-24 by `decisions/2026/12/24/harness-worker-silence-limit.md`: a silent worker is ended at 60 s, not at the second missed check, and its chats say so from 10 s.
+
 > D5 partly superseded on 2026-12-22 by `decisions/2026/12/22/canary-dev3-agent-default.md`: the setting stays off by default except in Canary builds, and an explicit opt-out has its own file.
 
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. Changing mode leaves pending approvals intact.

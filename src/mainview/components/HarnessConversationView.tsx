@@ -1307,9 +1307,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const activity = liveTurn && !quietLive ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
 	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
 	const phase = turnClock?.stats?.phase;
-	const activityLabel = liveTurn?.compact
-		? t("harness.compacting")
-		: phase?.kind === "retrying"
+	const activityLabel = phase?.kind === "not-responding"
+		? t("harness.activityNotResponding")
+		: liveTurn?.compact
+			? t("harness.compacting")
+			: phase?.kind === "retrying"
 				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts), seconds: String(Math.ceil(phase.delayMs / 1000)) })
 				: phase?.kind === "compacting"
 					? t("harness.activityCompactingContext")

@@ -10,6 +10,7 @@ import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker
 import { onExtensionsStateChanged } from "../extensions";
 import { markDev3HostThread } from "./lock";
 import { createLogger } from "../logger";
+import { workerHealthLog } from "./worker-health-log";
 
 const log = createLogger("harness");
 const logCatalogError = (reason: string) => log.warn("Could not read the ChatGPT model list; using the cached or bundled one", { reason });
@@ -104,8 +105,10 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 	for (const [other, entry] of [...workers]) if (!entry.worker.isAlive) workers.delete(other);
 	const existing = workers.get(key);
 	if (existing?.worker.isAlive) {
-		if (existing.config === config) return existing.worker;
-		existing.worker.retire("the account's settings changed");
+		const { notResponding } = existing.worker;
+		if (existing.config === config && !notResponding) return existing.worker;
+		// A silent worker keeps the turns it has, until it answers or is ended: a new one must not join them.
+		existing.worker.retire(notResponding ? "it stopped responding" : "the account's settings changed");
 		if (existing.worker.isAlive) retired.add(existing.worker);
 	}
 	// An install without pi (the optional chunk did not build) ships an empty harness/ dir.
@@ -122,6 +125,7 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
 		onCatalogError: logCatalogError,
+		onHealth: workerHealthLog(),
 	});
 	const extensionSet = account.extensionSet ?? "";
 	// One set per account at a time: the old set is what the user disabled or replaced.
@@ -155,6 +159,7 @@ export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWork
 		chunkPath: paths.chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
+		onHealth: workerHealthLog(),
 	});
 }
 

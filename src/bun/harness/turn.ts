@@ -7,6 +7,7 @@
  */
 import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
+import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
@@ -456,12 +457,13 @@ export function startHarnessTurn(
 	/** The approved batch dev3 runs ahead of the first request. */
 	let approvedStep: AbortController | null = null;
 	const cancel = new AbortController();
+	const ended = () => runEnded(request.ended);
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
 	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
-		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
+		if (request.checkpoint && !ended()) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
@@ -745,7 +747,7 @@ export function startHarnessTurn(
 			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
 			return;
 		}
-		keepImagesBeside(sessionManager, request.sessionDir);
+		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;
@@ -765,7 +767,7 @@ export function startHarnessTurn(
 		// A planned restart and a crash continuation are checked against the very file they were written for.
 		if (existing && !request.planned && !request.continuation) {
 			const opened = sessionManager;
-			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir));
+			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir, ended));
 			if (finished) return;
 		}
 		sessionFile = sessionManager.getSessionFile();
@@ -1126,7 +1128,7 @@ export function startHarnessTurn(
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted) return;
+			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted || ended()) return;
 			// pi can take early steers before the very first stream delta.
 			if (!pointUser) {
 				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");

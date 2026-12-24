@@ -41,6 +41,7 @@ import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDis
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
+import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
@@ -68,17 +69,20 @@ const sessionGone = new FinalizationRegistry<undefined>(() => {
 	sessionsCollected += 1;
 });
 
-// Before pi loads: every spawn pi makes without an env must see this account's env.
-inheritWorkerEnvInSpawns({
+let codeLoads = 0;
+
+// Before pi loads: every spawn pi makes without an env must see this account's env, and the host must hear of it.
+const spawns = {
 	childProcess: createRequire(import.meta.url)("node:child_process"),
 	bun: typeof Bun === "undefined" ? undefined : Bun,
-});
+};
+inheritWorkerEnvInSpawns(spawns, process.env, () => config.syncCommandLimitMs?.[codeLoads > 0 ? "loading" : "usual"]);
+watchWorkerCommands(spawns, (note) => post({ type: "command", ...note }));
 
 function post(message: WorkerToHost): void {
 	parentPort?.postMessage(message);
 }
 
-let codeLoads = 0;
 /** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
 async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
 	codeLoads += 1;
@@ -386,12 +390,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	// The task's own env still wins over the shell credentials handed back to its commands.
 	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
-	const { taskId, subagent } = request.request;
+	const { taskId, subagent, ended } = request.request;
 	const shared = confirmQueues.get(taskId) ?? { queue: new ConfirmQueue(), runs: 0 };
 	shared.runs += 1;
 	confirmQueues.set(taskId, shared);
 	const forward = (event: HarnessEvent) => post({ type: "event", runId, event });
-	const handle = startHarnessTurn(
+	const handle = inRun({ runId, ended }, () => startHarnessTurn(
 		pi,
 		config.agentDir,
 		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
@@ -421,7 +425,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				applyBedrockFloor(runtime);
 			},
 		},
-	);
+	));
 	live.set(runId, handle);
 	for (const steer of queued) handle.steer(steer);
 	const result = await handle.done;

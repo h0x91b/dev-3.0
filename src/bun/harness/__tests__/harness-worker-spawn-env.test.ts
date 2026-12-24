@@ -76,4 +76,19 @@ describe("inheritWorkerEnvInSpawns", () => {
 		expect(calls["Bun.spawnSync"]).toEqual([[["ls"], { cwd: "/x", env: ENV }]]);
 		expect(calls.spawn).toEqual([["ls", ["-l"]]]);
 	});
+
+	it("ends a synchronous command at the limit, keeps a shorter one of its own, and leaves the others alone", () => {
+		const seen: unknown[] = [];
+		const record = (...args: unknown[]) => { seen.push(args[args.length - 1]); };
+		const childProcess: Record<string, unknown> = { execSync: record, execFileSync: record, spawnSync: record };
+		const bun = { spawn: record as unknown, spawnSync: record as unknown };
+		inheritWorkerEnvInSpawns({ childProcess, bun }, ENV, () => 50_000);
+		const capped = { env: ENV, timeout: 50_000, killSignal: "SIGKILL" };
+		(childProcess.execSync as typeof record)("ls");
+		(childProcess.spawnSync as typeof record)("ls", [], { timeout: 90_000 });
+		(childProcess.execFileSync as typeof record)("ls", { timeout: 1_000 });
+		(bun.spawnSync as typeof record)(["ls"]);
+		(bun.spawn as typeof record)(["ls"]);
+		expect(seen).toEqual([capped, capped, { env: ENV, timeout: 1_000 }, capped, { env: ENV }]);
+	});
 });
