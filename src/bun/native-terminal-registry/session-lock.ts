@@ -37,12 +37,16 @@ export type SessionLockProcessEvidence =
 	| { status: "dead" }
 	| { status: "unknown" };
 
+/** `liveness` must stay cheap: contenders ask for it on every poll. `identity` may spawn `ps`. */
+export type SessionLockEvidenceDepth = "liveness" | "identity";
+
 export interface SessionLockProcessEvidenceAdapter {
-	inspect(pid: number): Promise<SessionLockProcessEvidence>;
+	inspect(pid: number, depth: SessionLockEvidenceDepth): Promise<SessionLockProcessEvidence>;
 }
 
 export interface SessionStateLockOptions {
 	processEvidence?: SessionLockProcessEvidenceAdapter;
+	/** Age before a live pid is checked for reuse; a dead owner is reclaimed at any age. */
 	staleAfterMs?: number;
 	timeoutMs?: number;
 	pollMs?: number;
@@ -65,8 +69,9 @@ export class SessionLockTimeoutError extends Error {
 let ownStartSignature: Promise<string> | null = null;
 
 const realProcessEvidence: SessionLockProcessEvidenceAdapter = {
-	async inspect(pid): Promise<SessionLockProcessEvidence> {
+	async inspect(pid, depth): Promise<SessionLockProcessEvidence> {
 		if (!isProcessAlive(pid)) return { status: "dead" };
+		if (depth === "liveness") return { status: "alive", startSignature: null };
 		const startSignature =
 			pid === process.pid
 				? await (ownStartSignature ??= readProcessStartSignature(pid))
@@ -151,7 +156,7 @@ function serializeLockRecord(record: SessionLockRecord): string {
 
 async function createCandidate(sessionId: string, options: ResolvedLockOptions): Promise<SessionLockRecord> {
 	const generation = randomBytes(32).toString("hex");
-	const evidence = await options.processEvidence.inspect(process.pid);
+	const evidence = await options.processEvidence.inspect(process.pid, "identity");
 	if (evidence.status === "dead" || evidence.status === "unknown") {
 		throw new Error(`cannot establish process evidence for session-state lock owner ${process.pid}`);
 	}
@@ -203,13 +208,15 @@ async function familyFiles(sessionId: string): Promise<SessionLockFamilyFile[]> 
 	return family;
 }
 
-function staleByAge(record: SessionLockRecord, options: ResolvedLockOptions): boolean {
-	return Date.now() - record.createdAtMs > options.staleAfterMs;
-}
-
-async function staleByEvidence(record: SessionLockRecord, options: ResolvedLockOptions): Promise<boolean> {
-	const evidence = await options.processEvidence.inspect(record.pid);
+/**
+ * A dead owner can never release, so its lock is stale at once. A live pid is only
+ * stale when reused, and that weaker proof (`ps` text) also has to wait out the age.
+ */
+async function isStale(record: SessionLockRecord, options: ResolvedLockOptions): Promise<boolean> {
+	const agedOut = Date.now() - record.createdAtMs > options.staleAfterMs;
+	const evidence = await options.processEvidence.inspect(record.pid, agedOut ? "identity" : "liveness");
 	if (evidence.status === "dead") return true;
+	if (!agedOut) return false;
 	if (evidence.status === "unknown" || evidence.startSignature === null || record.startSignature === "") return false;
 	return !startSignaturesMatch(record.startSignature, evidence.startSignature);
 }
@@ -239,8 +246,7 @@ async function collectStaleNoncanonical(sessionId: string, options: ResolvedLock
 			if (familyFile.member === "claim") blockingClaims.push({ path: familyFile.path, generation: null });
 			continue;
 		}
-		const stale = staleByAge(inspection.record, options) && (await staleByEvidence(inspection.record, options));
-		if (stale) await unlinkIfGeneration(familyFile.path, inspection.record.generation);
+		if (await isStale(inspection.record, options)) await unlinkIfGeneration(familyFile.path, inspection.record.generation);
 		else if (familyFile.member === "claim") {
 			blockingClaims.push({ path: familyFile.path, generation: inspection.record.generation });
 		}
@@ -285,7 +291,7 @@ async function claimStaleCanonical(
 		movedGeneration: moved.kind === "record" ? moved.record.generation : null,
 	});
 	if (moved.kind !== "record" || moved.record.generation !== observed.generation) return;
-	if (!staleByAge(moved.record, options) || !(await staleByEvidence(moved.record, options))) return;
+	if (!(await isStale(moved.record, options))) return;
 	await unlinkIfGeneration(claim, moved.record.generation);
 }
 
@@ -349,11 +355,7 @@ async function acquire(
 				if (errorCode(error) !== "EEXIST") throw error;
 			}
 			const current = await inspectLockFile(canonical);
-			if (
-				current.kind === "record" &&
-				staleByAge(current.record, options) &&
-				(await staleByEvidence(current.record, options))
-			) {
+			if (current.kind === "record" && (await isStale(current.record, options))) {
 				await claimStaleCanonical(sessionId, current.record, record.generation, options, hooks);
 				continue;
 			}
