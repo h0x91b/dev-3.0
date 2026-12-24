@@ -18,7 +18,7 @@ export interface ThreadState {
 	/** CPU time this thread has used since it started. */
 	cpuMs: number;
 	priority: number;
-	/** The highest priority macOS allows it now: 4 while the process is napped or in the background, 63 otherwise. */
+	/** The highest priority macOS allows it now: 4 in a full App Nap or in the background, 28 in a partial one, 63 otherwise. */
 	maxPriority: number;
 }
 

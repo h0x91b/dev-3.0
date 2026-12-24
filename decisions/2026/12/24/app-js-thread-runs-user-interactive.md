@@ -3,7 +3,7 @@
 ## Context
 One thread of the desktop app serves every click, keystroke, terminal byte and CLI call. It ran at the default priority (31), the same as every test and build the agents start. On a Mac with several times more runnable threads than cores, macOS then lowers the priority of a thread that keeps using CPU, and the app stalls although it has little to do.
 
-This is separate from App Nap (`app-nap-off-while-the-app-runs.md`), which froze the process for up to 94 seconds.
+This is separate from App Nap (`app-nap-off-while-the-app-runs.md`), which froze the process for up to 94 seconds. App Nap must stay fully off for this priority to hold: a partial nap caps the thread at 28.
 
 ## Investigation
 Measured in the built app with a throwaway `DEV3_HOME`, on a 16-core Mac at a load average of 45-75 from real work. The same process switched its thread between the two priorities every 5 seconds, so both saw the same load. A main-thread job of about 95 ms of CPU ran repeatedly; a client typed into a terminal and called an RPC.

@@ -10,8 +10,22 @@ The real app behaves the same. A build opened through LaunchServices and hidden 
 
 **Test it with `open`, never with `dev3 dev-server`.** A process started from a terminal does not nap at all, so the dev loop passes with or without the fix. A `caffeinate` child does not prevent the nap either.
 
+**The first option alone was not enough.** The 28 above is not a normal priority: it is the ceiling of a partial nap (`runningboardd` logs `active:N disk:Y cpu:Y`). It lies below the 31 of agents' tests and builds and also overrides the user-interactive priority of `app-js-thread-runs-user-interactive.md`; setting that priority again changes nothing. A live app fell from 46 to 28 this way, two minutes before the Mac slept, so sleep is not the cause. With `NSActivityLatencyCritical` added there is no partial nap.
+
+Two copies of the built app, opened with `open`, hidden from the start, no agent working, side by side:
+
+| | Without latency-critical | With it |
+|---|---|---|
+| Highest thread priority after 1-5 minutes | 28 | 46 |
+| Interrupt wakeups per second, minutes 1-5 | 14.6 | 13.6 |
+| CPU, minutes 1-5 | 4.6 ms/s | 3.9 ms/s |
+| Energy, minutes 1-5 | 8.5 mW | 7.6 mW |
+| Power assertions held | 0 | 0 |
+
+The cost is within noise, so the activity is held all the time instead of only while an agent works. One run, app process only: WebKit helper processes were not measured.
+
 ## Decision
-`disableAppNap()` in `src/bun/app-nap.ts` begins one `NSActivityUserInitiatedAllowingIdleSystemSleep` activity from the desktop entry and never ends it. The token is retained, because the activity ends when it is freed. A failure is logged and startup goes on.
+`disableAppNap()` in `src/bun/app-nap.ts` begins one `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical` activity from the desktop entry and never ends it. The token is retained, because the activity ends when it is freed. It ends with the process, on quit and on restart. It holds no power assertion, so the Mac sleeps as before. A failure is logged and startup goes on.
 
 ## Risks
 A hidden, idle dev3 uses somewhat more battery. The renderer is a separate WebKit process, and its own hidden-page timer throttling is unchanged.

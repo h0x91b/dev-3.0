@@ -8,8 +8,11 @@ import { createLogger } from "./logger";
 
 const log = createLogger("app-nap");
 
-/** NSActivityUserInitiatedAllowingIdleSystemSleep: no App Nap, while the Mac may still go to sleep. */
-export const ACTIVITY_OPTIONS = 0x00efffffn;
+/** Blocks the full nap (priority 4), while the Mac may still go to sleep. */
+const USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP = 0x00efffffn;
+/** Without it a hidden window still caps every thread at priority 28, below what agents run at. */
+const LATENCY_CRITICAL = 0xff00000000n;
+export const ACTIVITY_OPTIONS = USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP | LATENCY_CRITICAL;
 const REASON = "Agents and schedulers run while the window is hidden";
 
 /** Begins the activity and returns its token; 0 or null when macOS gave none. */
