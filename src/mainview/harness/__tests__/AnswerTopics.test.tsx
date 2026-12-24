@@ -19,6 +19,7 @@ const request = vi.hoisted(() => ({
 	listHarnessModels: vi.fn(async () => []),
 	listHarnessSkills: vi.fn(async () => ({ scope: "own:/w", skills: [] })),
 	listExtensions: vi.fn(async () => ({ enabled: true, extensions: [] })),
+	getAgentRateLimits: async () => null,
 	getHarnessUsage: vi.fn(async () => null),
 	getUserProfile: vi.fn(async () => host.profile),
 	setAnswerLevel: vi.fn(),
@@ -45,7 +46,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		interrupted: false, newerVersion: false, queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
 		questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
-		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
 		...over,
 	};
 }
