@@ -2137,7 +2137,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(2);
 		});
 
-		it("does not drop an agent's shared image over a dialog on screen: it raises the toast instead", async () => {
+		it("does not drop an agent's shared image over a dialog on screen: its toast comes once the dialog is answered", async () => {
 			await renderApp();
 			await requestLaunch();
 			expect(launchDialog()).toBeInTheDocument();
@@ -2148,8 +2148,13 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				}));
 			});
 			expect(screen.queryByTestId("image-viewer")).toBeNull();
-			expect(await screen.findByRole("button", { name: "#42 · Alpha · Some task — Agent shared an image" })).toBeInTheDocument();
+			const sharedToast = { name: "#42 · Alpha · Some task — Agent shared an image" };
+			expect(screen.queryByRole("button", sharedToast)).toBeNull();
 			expect(launchDialog()).toBeInTheDocument();
+
+			await userEvent.click(within(launchDialog()!).getByRole("button", { name: /decline/i }));
+			await waitFor(() => expect(launchDialog()).toBeNull());
+			expect(await screen.findByRole("button", sharedToast)).toBeInTheDocument();
 		});
 	});
 

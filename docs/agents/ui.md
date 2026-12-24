@@ -40,7 +40,7 @@ The app also runs as a headless server for a browser, where anything that needs 
 Use instead, identical on desktop and in the browser:
 
 - Confirmation: `confirm({ title, message, danger? }) => Promise<boolean>` from `src/mainview/confirm.tsx`; one host is mounted in `App.tsx`.
-- Error, info, success: `toast.error()` / `info()` / `success()` from `src/mainview/toast.tsx`.
+- Error, info, success: `toast.error()` / `info()` / `success()` from `src/mainview/toast.tsx`. News the user did not just ask for (a push, an agent, a watcher), errors included, passes `background: true`, so it waits while a popup is open. A new popup holds it by itself when it closes through `useEscapeKey`/`useOverlayLayer` or has a dialog/menu role; a full-area viewer marks its root with `data-holds-toasts`.
 - Anything richer: a React modal, like the existing `*Modal.tsx` components.
 
 OS chrome that is not a dialog is allowed: `Utils.showNotification` and the macOS menu bar (`src/shared/application-menu.ts`) are absent in browser mode. A *dialog* triggered from a menu action goes to the renderer as a push message and renders in React.

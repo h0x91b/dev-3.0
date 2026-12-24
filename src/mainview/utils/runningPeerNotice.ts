@@ -26,5 +26,5 @@ export async function maybeShowRunningPeerNotice(t: TFunction): Promise<void> {
 	}
 	const message = runningPeerMessage(t, conflicts);
 	// Sticky: the host only reports another packaged, non-guest app on the same data.
-	if (message) toast.warning(message, { durationMs: Infinity });
+	if (message) toast.warning(message, { background: true, durationMs: Infinity });
 }

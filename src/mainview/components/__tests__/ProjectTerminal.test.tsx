@@ -303,7 +303,7 @@ describe("ProjectTerminal - ending the session", () => {
 			now.mockRestore();
 		}
 		expect(onBack).toHaveBeenCalledTimes(1);
-		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { source: "terminal" });
+		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { background: true, source: "terminal" });
 		expect(screen.queryByText("Try again")).not.toBeInTheDocument();
 	});
 
@@ -341,7 +341,7 @@ describe("ProjectTerminal - ending the session", () => {
 		await screen.findByTestId("terminal-view");
 		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
 		expect(onBack).toHaveBeenCalledTimes(1);
-		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { source: "terminal" });
+		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { background: true, source: "terminal" });
 		expect(screen.queryByText("Could not open the Repo terminal")).not.toBeInTheDocument();
 	});
 

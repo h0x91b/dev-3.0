@@ -3864,6 +3864,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 		<div
 			className="h-full flex flex-col"
 			data-inline-diff="true"
+			data-holds-toasts=""
 		>
 			<div ref={toolbarRef} className="sticky top-0 z-20 border-b border-edge bg-glass-panel px-4 py-2" data-testid="inline-diff-toolbar">
 				{narrow ? (

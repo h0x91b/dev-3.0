@@ -135,6 +135,7 @@ export function showWebNotificationOrToast(
 			.filter(Boolean)
 			.join(" · ") || undefined;
 	toast[detail.level](detail.body, {
+		background: true,
 		onClick: openTask,
 		context,
 		taskId: detail.taskId || undefined,
