@@ -208,8 +208,43 @@ function reasoningTokens(message: CountedMessage, model: CountModel): number {
 	return thinking.reduce((sum, block) => sum + textTokens(String(block.thinking ?? ""), model.family), 0);
 }
 
+interface CountedOnce {
+	content: unknown;
+	parts: Readonly<KindTokens>;
+}
+
+/** Counts by model kind and message: a session's messages are asked about on every call, and never change once stored. */
+const counted = new Map<string, WeakMap<object, CountedOnce>>();
+const toolCounts = new Map<string, WeakMap<object, number>>();
+
+function countsOf<Value>(all: Map<string, WeakMap<object, Value>>, kind: string): WeakMap<object, Value> {
+	let counts = all.get(kind);
+	if (!counts) all.set(kind, (counts = new WeakMap()));
+	return counts;
+}
+
 /** One message's tokens by kind. Tool schemas are counted per request ({@link countRequest}): a later message may replace them. */
-export function messageParts(message: CountedMessage, model: CountModel): KindTokens {
+export function messageParts(message: CountedMessage, model: CountModel): Readonly<KindTokens> {
+	const counts = countsOf(counted, `${model.family}:${model.image.patch}:${model.image.most}:${model.image.perPatch}`);
+	const content = message.content ?? message.summary;
+	const known = counts.get(message);
+	if (known && known.content === content) return known.parts;
+	const parts = partsOf(message, model);
+	counts.set(message, { content, parts });
+	return parts;
+}
+
+function toolTokens(tool: ToolLike, { family }: CountModel): number {
+	const counts = countsOf(toolCounts, family);
+	let tokens = counts.get(tool);
+	if (tokens === undefined) {
+		const { name, description, parameters } = tool;
+		counts.set(tool, (tokens = textTokens(JSON.stringify({ name, description, parameters }), family) + MESSAGE_FRAME));
+	}
+	return tokens;
+}
+
+function partsOf(message: CountedMessage, model: CountModel): KindTokens {
 	const { family } = model;
 	const blocks = blocksOf(message.content ?? message.summary);
 	const text = blocks.reduce((sum, block) => sum + (typeof block.text === "string" ? textTokens(block.text, family) : 0), 0) + MESSAGE_FRAME;
@@ -266,7 +301,7 @@ export function countRequest(messages: readonly CountedMessage[], model: CountMo
 	const turnStart = model.keepsReasoning ? -1 : messages.map((message) => message.role).lastIndexOf("user");
 	let unsureReasoning = 0;
 	messages.forEach((message, index) => {
-		const parts = scaled(messageParts(message, model), scaleOf(message));
+		const parts = { ...scaled(messageParts(message, model), scaleOf(message)) };
 		if (parts.reasoning && (index < turnStart || isWithheld(message, withheld))) delete parts.reasoning;
 		else if (parts.reasoning && model.dropsReasoningAfterEdit && index >= editedFrom) {
 			unsureReasoning += parts.reasoning;
@@ -274,7 +309,7 @@ export function countRequest(messages: readonly CountedMessage[], model: CountMo
 		}
 		addParts(kinds, parts);
 		for (const tool of message.toolsRemoved ?? []) tools.delete(String(tool.name));
-		for (const { name, description, parameters } of message.toolsAdded ?? []) tools.set(String(name), textTokens(JSON.stringify({ name, description, parameters }), model.family) + MESSAGE_FRAME);
+		for (const tool of message.toolsAdded ?? []) tools.set(String(tool.name), toolTokens(tool, model));
 	});
 	if (tools.size > 0) kinds.tools = [...tools.values()].reduce((sum, tokens) => sum + tokens, 0);
 	return { kinds, total: sumOf(kinds), unsureReasoning };

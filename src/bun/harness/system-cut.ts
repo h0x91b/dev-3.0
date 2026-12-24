@@ -7,6 +7,7 @@
  * the same. The session file keeps every version; free text in a system message is never left out.
  */
 import { type CountedMessage, type CountModel, messageKey, messageParts, sumOf, textTokens } from "./context-tokens";
+import { branchFacts, firstFrom } from "./branch-facts";
 import type { CutEntry } from "./meter-cut";
 import { holdsProfileRecords } from "../../shared/user-profile";
 
@@ -110,10 +111,11 @@ function trimmed<M extends CountedMessage>(messages: readonly M[], keys: Readonl
 /** The request as `cuts` leave it. A cut whose messages a compaction took changes nothing. */
 export function withoutSuperseded<M extends CountedMessage>(messages: readonly M[], branch: readonly CutEntry[], cuts: readonly PlacedCut[]): M[] {
 	let out = [...messages];
+	const { at, systems } = branchFacts(branch);
 	for (const { from, end } of cuts) {
-		const start = from === null ? 0 : branch.findIndex((entry) => entry.id === from) + 1;
+		const start = from === null ? 0 : (at.get(from) ?? -1) + 1;
 		if (from !== null && start === 0) continue;
-		const keys = new Set(branch.slice(start, end).flatMap(({ type, message }) => (type === "message" && message?.role === "system" ? [messageKey(message)] : [])));
+		const keys = new Set(systems.slice(firstFrom(systems, start), firstFrom(systems, end)).map(({ key }) => key));
 		if (keys.size > 0) out = from === null ? led(out, keys) : trimmed(out, keys);
 	}
 	return out;
