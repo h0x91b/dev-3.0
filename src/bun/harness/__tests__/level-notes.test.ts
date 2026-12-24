@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KnowledgeLevel, ProfileTopic } from "../../../shared/user-profile";
-import type { LedgerRecord } from "../ledger";
+import { type LedgerRecord, runTopics } from "../ledger";
 import { levelNote, untoldLevels } from "../level-notes";
 
 const at = "2026-12-24T10:00:00.000Z";
@@ -52,5 +52,17 @@ describe("a level changed under an answer", () => {
 		// Changed again in Settings since: the profile in the prompt already says it.
 		expect(levelNote([records[0]], [topic("be", "Backend", "newcomer")], { fresh: true })).toBeUndefined();
 		expect(levelNote(records, [])).toBeUndefined();
+	});
+});
+
+describe("a level the agent recorded during a run", () => {
+	const guess = (runId: string, topicId: string, more: object = {}) => ({ type: "level-guess", runId, at, topicId, ...more }) as LedgerRecord;
+
+	it("comes first among the topics of that run's answer, a stopped one's too", () => {
+		const records = [start("r1"), guess("r1", "css", { first: true }), guess("r1", "be", { previous: "newcomer" }), end("r1", { topics: [{ id: "sql", level: "expert" }, { id: "be", level: "newcomer" }] }), start("r2"), guess("r2", "git"), end("r2", { outcome: "aborted" }), start("r3"), end("r3")];
+		expect(runTopics(records)).toEqual({
+			r1: [{ id: "css", guess: { first: true } }, { id: "be", level: "newcomer", guess: { previous: "newcomer" } }, { id: "sql", level: "expert" }],
+			r2: [{ id: "git", guess: {} }],
+		});
 	});
 });

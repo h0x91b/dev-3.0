@@ -5,6 +5,7 @@ import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage, printTable } from "../output";
+import { senderAgentParams } from "../sender-agent";
 import { sendRequest } from "../socket-client";
 import { flagValue, isUnknownMethod, withBooleanFlags } from "./spaces";
 
@@ -59,13 +60,13 @@ async function set(args: ParsedArgs, socketPath: string, context: CliContext | n
 		level,
 		reason,
 		...("new" in args.flags ? { isNew: true } : {}),
-		...(context?.taskId ? { sourceTaskId: context.taskId } : {}),
+		...(context?.taskId ? { sourceTaskId: context.taskId, ...senderAgentParams(context) } : {}),
 	});
 	if (!resp.ok) exitFailed(resp, "Failed to record the level");
 	const result = resp.data as { status: "changed" | "same" | "suggested" | "declined"; topic: string; level: string };
 	if ("json" in args.flags) return printJson(result);
 	process.stdout.write({
-		changed: `Recorded: ${result.topic}, ${result.level}. The user is notified, so do not mention it.\n`,
+		changed: `Recorded: ${result.topic}, ${result.level}. The user sees it and can correct it, so do not mention it.\n`,
 		same: `Already recorded: ${result.topic}, ${result.level}.\n`,
 		suggested: `The user set ${result.topic} to ${result.level} themselves, so that stays in use. Your level waits as a suggestion in their settings.\n`,
 		declined: `The user set ${result.topic} to ${result.level} and already turned your level down. Nothing changed.\n`,

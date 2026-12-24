@@ -15,6 +15,8 @@ vi.mock("../rpc-handlers", () => ({
 	setFocusMode: vi.fn(),
 	pushUserProfileNotice: (payload: unknown) => push("userProfileNotice", payload),
 }));
+const chat = vi.hoisted(() => ({ callingRun: vi.fn((): unknown => null), showLevelGuess: vi.fn(async (..._args: unknown[]) => true) }));
+vi.mock("../rpc-handlers/harness-conversation", () => chat);
 vi.mock("../cli-socket/task-resolution", () => ({ resolveTaskAcrossProjects: async (ref: string) => callers.get(ref) ?? null }));
 
 import { userProfileCommandHandlers as commands } from "../cli-socket/user-profile-commands";
@@ -32,6 +34,8 @@ beforeEach(() => {
 	rmSync(DEV3_HOME, { recursive: true, force: true });
 	mkdirSync(DEV3_HOME, { recursive: true });
 	push.mockClear();
+	chat.callingRun.mockReset().mockReturnValue(null);
+	chat.showLevelGuess.mockReset().mockResolvedValue(true);
 	callers.clear();
 	callers.set("own", { project: { id: "p1", name: "Demo" }, task: { id: "t1", seq: 7, title: "Tune" } });
 	callers.set("foreign", { project: { id: "p1" }, task: { id: "t2", seq: 8, foreignCode: true } });
@@ -58,6 +62,34 @@ describe("dev3 user-profile over the socket", () => {
 		expect(notices()[1]).toMatchObject({ level: "expert", previous: "working", first: false });
 	});
 
+	it("shows a dev3 Agent chat's record under its answer and sends no notification", async () => {
+		chat.callingRun.mockReturnValue({ taskId: "t1_chat_c1", runId: "r1" });
+		await set({ isNew: false, level: "working" });
+		await set({ topic: "git" });
+		const [first, second] = (await loadUserProfile()).topics;
+		expect(chat.showLevelGuess.mock.calls).toEqual([
+			[{ projectId: "p1", taskId: "t1_chat_c1" }, { runId: "r1", topicId: first.id, first: true }],
+			[{ projectId: "p1", taskId: "t1_chat_c1" }, { runId: "r1", topicId: second.id }],
+		]);
+		expect(notices()).toEqual([]);
+	});
+
+	it("notifies instead when the labels are off, or the chat cannot keep it", async () => {
+		chat.callingRun.mockReturnValue({ taskId: "t1", runId: "r1" });
+		chat.showLevelGuess.mockResolvedValueOnce(false);
+		await set({});
+		await editUserProfile({ type: "answerLabels", shown: false });
+		await set({ topic: "git" });
+		expect(notices()).toHaveLength(2);
+		expect(chat.showLevelGuess).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells the agent to leave a topic the person removed alone", async () => {
+		await set({});
+		await editUserProfile({ type: "deleteTopic", id: (await loadUserProfile()).topics[0].id });
+		await expect(set({ topic: "Data-bases" })).rejects.toThrow(/^user-profile-refused: The user removed this topic/);
+	});
+
 	it.each(["foreign", "nobody", ""])("refuses a write from %s and leaves no file", async (sourceTaskId) => {
 		await expect(set({ sourceTaskId })).rejects.toThrow(/^user-profile-read-only: /);
 		expect(existsSync(FILE)).toBe(false);
@@ -71,8 +103,8 @@ describe("dev3 user-profile over the socket", () => {
 	});
 
 	it("names the known topics when it refuses an unknown one", async () => {
-		await set({});
-		await expect(set({ topic: "postgres", isNew: false })).rejects.toThrow(/^user-profile-refused: .*Known topics: databases\./);
+		for (const topic of ["databases", "git", "css", "docker", "react"]) await set({ topic });
+		await expect(set({ topic: "postgres", isNew: false })).rejects.toThrow(/^user-profile-refused: .*Known topics: databases, git, css, docker, react\./);
 	});
 
 	it("hides the free-text note from someone else's code", async () => {

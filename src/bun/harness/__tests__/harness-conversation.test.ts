@@ -291,6 +291,19 @@ describe("harness conversations", () => {
 		});
 	});
 
+	it("shows a level the agent recorded during a run under that run's answer, and knows no run once it ended", async () => {
+		const { conversations } = service();
+		expect(conversations.runningRunOf(task.id)).toBeNull();
+		await conversations.send(project, task, "what is a queue?");
+		const runId = conversations.runningRunOf(task.id);
+		expect(runId).toBe(requests[0].runId);
+		conversations.levelGuessed(project, task, { runId: runId!, topicId: "be", first: true });
+		release();
+		await settledPushes();
+		expect(conversations.runningRunOf(task.id)).toBeNull();
+		expect((await conversations.conversation(project, task)).runTopics).toEqual({ [runId!]: [{ id: "be", guess: { first: true } }] });
+	});
+
 	it("refuses everything while the setting is off and writes nothing", async () => {
 		setOwnHarnessEnabled(false);
 		const { conversations } = service();

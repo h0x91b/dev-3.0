@@ -1208,10 +1208,11 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "set",
 				usage: 'dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new] [--json]',
-				summary: "Record how well the user knows a topic. It applies at once and the user is notified.",
+				summary: "Record how well the user knows a topic. It applies at once, and the user sees it and can correct it.",
 				details: [
 					"--reason  What the user asked or did. Shown to the user.",
-					"--new     Create the topic after checking that no known one fits.",
+					"--new     Create the topic after checking that no known one fits. Not needed below five topics.",
+					"A topic the user removed is refused, under any name it had (exit 61).",
 					"A level moves one step at a time and at most once a day (exit 61).",
 					"A level the user set themselves stays; yours becomes a suggestion in Settings → Profile.",
 					"Someone else's code and shells outside a task can only read (exit 60).",

@@ -22,7 +22,7 @@ import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/de
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
-import { primaryChat } from "../harness-sender";
+import { primaryChat, provenDev3Agent, sendingChatId } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
@@ -297,6 +297,27 @@ export async function harnessTask(params: { projectId: string; taskId: string })
 export async function tellAnswerLevel(ids: { projectId: string; taskId: string }, change: Parameters<HarnessConversations["levelSet"]>[2]): Promise<void> {
 	const { project, task } = await harnessTask(ids);
 	conversations.levelSet(project, task, change);
+}
+
+/** The dev3 Agent run that sent this CLI call, when the caller proves it is one: what it records shows under its answer. */
+export function callingRun(task: Task, params: Record<string, unknown>): { taskId: string; runId: string } | null {
+	const chatId = sendingChatId(task, params);
+	if (!chatId && !provenDev3Agent(task, params)) return null;
+	const taskId = harnessConversationKey(task.id, chatId);
+	const runId = conversations.runningRunOf(taskId);
+	return runId ? { taskId, runId } : null;
+}
+
+/** False when the chat cannot keep it: the caller notifies the user instead. */
+export async function showLevelGuess(ids: { projectId: string; taskId: string }, guess: Parameters<HarnessConversations["levelGuessed"]>[2]): Promise<boolean> {
+	try {
+		const { project, task } = await harnessTask(ids);
+		conversations.levelGuessed(project, task, guess);
+		return true;
+	} catch (error) {
+		log.warn("A recorded level cannot show under its answer", { taskId: ids.taskId.slice(0, 8), error: String(error) });
+		return false;
+	}
 }
 
 /**

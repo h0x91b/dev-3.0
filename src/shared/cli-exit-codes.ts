@@ -429,7 +429,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_USER_PROFILE_REFUSED",
 		code: CLI_EXIT_CODE_USER_PROFILE_REFUSED,
 		description:
-			"`dev3 user-profile set` was understood but refused, so **nothing** was recorded: the profile is off, the topic is new and `--new` was not given (the message lists the known ones), the level or topic is not valid, or an agent-set level would move more than one step or twice within a day. The message says which. Distinct from exit 60 because another topic or a later try can succeed.",
+			"`dev3 user-profile set` was understood but refused, so **nothing** was recorded: the profile is off, the topic is new and `--new` was not given while the profile holds five topics or more (the message lists the known ones), the user removed the topic, the level or topic is not valid, or an agent-set level would move more than one step or twice within a day. The message says which. Distinct from exit 60 because another topic or a later try can succeed.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN",

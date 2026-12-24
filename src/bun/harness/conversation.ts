@@ -1278,6 +1278,16 @@ export class HarnessConversations {
 		appendLedger(this.dir(project, task.id), { type: "level-set", at: new Date().toISOString(), id: randomUUID(), ...change });
 	}
 
+	/** The run this chat's agent works on now, or null. */
+	runningRunOf(taskId: string): string | null {
+		return this.turns.get(taskId)?.runId ?? null;
+	}
+
+	/** The agent recorded the user's level in a profile topic during `runId`: its answer shows it. */
+	levelGuessed(project: StorageProject & { id: string }, task: ConversationTask, guess: { runId: string; topicId: string; previous?: KnowledgeLevel; first?: true }): void {
+		appendLedger(this.dir(project, task.id), { type: "level-guess", at: new Date().toISOString(), ...guess });
+	}
+
 	/** What an inline task button to this chat is bound to, and what its card says about the chat now. */
 	async offerTarget(project: StorageProject & { id: string }, task: ConversationTask): Promise<ChatOfferTarget> {
 		this.assertEnabled();
