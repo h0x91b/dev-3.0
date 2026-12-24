@@ -3822,7 +3822,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async heartbeat() {
 		const flag = join(workDir, "spin-now");
 		const spinExt = [join(extDir, "spin.ts")];
-		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000 });
+		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000, silenceLimitMs: 4_000 });
 		// The chunk load and jiti's compile of spin.ts block the worker's thread; a healthy worker survives
 		// both, and this turn leaves the extension cached for the next one.
 		const warm = await observe(worker, request({ extensionPaths: spinExt }));
@@ -3838,10 +3838,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// 2 s checks under a 4 s limit convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
 		// outside any load. The healthy load blocks until the host has counted three, one past that limit. It runs
 		// under the product's load window: a 12 s one left ~6 s for CI stalls around the block, and CI ran out.
-		const policy = { heartbeatCheckMs: 2_000 };
+		const policy = { heartbeatCheckMs: 2_000, silenceLimitMs: 4_000 };
 		const release = join(workDir, "release-load");
 		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
 		let silentChecksSurvived = -1;

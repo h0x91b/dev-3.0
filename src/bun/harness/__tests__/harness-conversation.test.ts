@@ -1367,8 +1367,13 @@ describe("harness conversations", () => {
 		beforeEach(() => {
 			vi.useFakeTimers();
 			vi.setSystemTime(new Date("2026-12-21T12:17:21.063Z"));
+			// The backoff without its random part: `harness-retry.test.ts` covers that.
+			vi.spyOn(Math, "random").mockReturnValue(0);
 		});
-		afterEach(() => { vi.useRealTimers(); });
+		afterEach(() => {
+			vi.mocked(Math.random).mockRestore();
+			vi.useRealTimers();
+		});
 
 		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
 			const { conversations } = service({ ...deps, turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
@@ -1415,6 +1420,40 @@ describe("harness conversations", () => {
 			release();
 			await tick();
 			expect((await next.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it("stops retrying when the agent hangs a second time before any model call, and says so", async () => {
+			const { conversations } = service({}, undefined, null, { deltas: [], result: { outcome: "interrupted", stopCause: "unresponsive-worker" } });
+			await conversations.send(project, task, text);
+			release();
+			await tick(1000);
+			expect(requests).toHaveLength(2);
+			release();
+			await tick(60_000);
+			expect(requests).toHaveLength(2);
+			const { recovery } = await conversations.conversation(project, task);
+			expect(recovery).toMatchObject({ action: "retry", reason: "worker", retries: 1, hungTwice: true });
+			// The person can still send it again, and that chain starts afresh.
+			expect(await conversations.retry(project, task, recovery!.runId)).toBe(true);
+			expect(requests[2]).toMatchObject({ prompt: requests[0].prompt });
+			release();
+			await tick();
+		});
+
+		it("shows a silent worker over what the turn was at, and that again once it answers", async () => {
+			const { conversations } = service();
+			await conversations.send(project, task, "work");
+			emit({ type: "compaction_start", reason: "threshold" });
+			await tick(2000);
+			const before = phase();
+			emit({ type: "dev3_worker_silent" });
+			await tick();
+			expect(phase()).toEqual({ kind: "not-responding" });
+			emit({ type: "dev3_worker_answers" });
+			await tick(2000);
+			expect(phase()).toEqual(before);
+			release();
+			await tick();
 		});
 
 		describe("a message the session never got", () => {

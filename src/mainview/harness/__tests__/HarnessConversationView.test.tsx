@@ -1902,6 +1902,13 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
 	});
 
+	it("says why dev3 stopped retrying an agent that hung twice, and still offers Retry", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 1, hungTwice: true } }));
+		renderView();
+		expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+		expect(screen.getByText(/twice in a row before it reached the model, so dev3 stopped retrying/)).toBeVisible();
+	});
+
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 3 } }));
 		let finish!: (result: { retried: boolean }) => void;

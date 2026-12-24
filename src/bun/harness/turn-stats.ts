@@ -32,6 +32,7 @@ export class TurnStatsTracker {
 	private priced = false;
 	private phase: HarnessTurnPhase | undefined;
 	private retryDue = 0;
+	private silent = false;
 	private session: { before: HarnessUsage; now: HarnessUsage } | null = null;
 
 	constructor(
@@ -90,6 +91,11 @@ export class TurnStatsTracker {
 		if (phase?.kind === "retrying") this.retryDue = this.now() + phase.delayMs;
 	}
 
+	/** Its worker fell silent (true) or answers again (false), whatever it was at. */
+	notResponding(on: boolean): void {
+		this.silent = on;
+	}
+
 	/** The numbers so far; `final` drops the phase, which only a running turn has. */
 	snapshot(final = false): HarnessTurnStats {
 		const now = this.now();
@@ -101,7 +107,7 @@ export class TurnStatsTracker {
 			failedToolCalls: this.failedToolCalls,
 			...this.spent(),
 			subagentTokens: this.subagentTokens,
-			...(this.phase && !final ? { phase: this.phase.kind === "retrying" ? { ...this.phase, delayMs: Math.max(0, this.retryDue - now) } : this.phase } : {}),
+			...(this.silent && !final ? { phase: { kind: "not-responding" as const } } : this.phase && !final ? { phase: this.phase.kind === "retrying" ? { ...this.phase, delayMs: Math.max(0, this.retryDue - now) } : this.phase } : {}),
 		};
 	}
 

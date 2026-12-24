@@ -215,6 +215,17 @@ describe("harnessAccountWorker", () => {
 		expect(spawned.exits).toBe(exitsBefore + 1);
 	});
 
+	it("gives a new turn another worker while the account's own does not respond", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const silent = harnessAccountWorker(account);
+		vi.spyOn(silent, "notResponding", "get").mockReturnValue(true);
+		const next = harnessAccountWorker(account);
+		expect(next).not.toBe(silent);
+		expect(harnessAccountWorker(account)).toBe(next);
+	});
+
 	it("replaces an account's worker when its agent dir or env changes, and keeps it otherwise", () => {
 		setOwnHarnessEnabled(true);
 		configureHarnessRuntime(appRoot);

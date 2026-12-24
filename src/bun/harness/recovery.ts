@@ -98,6 +98,18 @@ function humanTurn(dir: string, inbox: string[], steers: string[], point: Contin
 	return human;
 }
 
+/** Its worker fell silent before the model was asked anything: nothing the next try would do differently. */
+const hungEarly = (end: Extract<LedgerRecord, { type: "run-end" }> | undefined): boolean => end?.stopCause === "unresponsive-worker" && end.stats?.modelCalls === 0;
+
+/** The runs before `start` that tried the same message and hung the same way, unbroken. */
+function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type: "run-start" }>): boolean {
+	const origin = start.checkpoint?.origin;
+	if (!origin) return false;
+	const runs = records.filter((record): record is typeof start => record.type === "run-start");
+	const previous = runs[runs.findIndex((run) => run.runId === start.runId) - 1];
+	return previous?.checkpoint?.origin === origin && hungEarly(records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === previous.runId));
+}
+
 export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
@@ -134,7 +146,8 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation ? input || undefined : undefined;
 	const returned = !!start.inbox?.length && (end?.promptSent === false || returnedSteers(records, runId).some((id) => start.inbox?.includes(id)));
 	const kept = returned || (!!unsentInput && action === "review");
-	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}) };
+	const hungTwice = action === "retry" && !answered && hungEarly(end) && hungBefore(records, start);
+	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}), ...(hungTwice ? { hungTwice: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;
@@ -148,7 +161,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
 		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
 		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
-	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !hungTwice && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
 		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
