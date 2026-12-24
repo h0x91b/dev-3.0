@@ -9,6 +9,7 @@
  * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
  */
 import { createLogger } from "./logger";
+import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
 import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
@@ -414,7 +415,7 @@ export const restartGate = new RestartGate();
 
 /**
  * A restart through the gate, for its callers: the result when it ran now, `waiting` when work holds it off (it runs
- * by itself later) or it joined one already pending.
+ * by itself later) or it joined one already pending. Card moves still under way land first.
  */
 export async function restartWhenIdle<T extends { restarting: boolean; message?: string }>(
 	source: RestartSource,
@@ -422,7 +423,11 @@ export async function restartWhenIdle<T extends { restarting: boolean; message?:
 	gate: RestartGate = restartGate,
 	options: { discardDrafts?: boolean } = {},
 ): Promise<{ result: T } | RestartWaitAnswer> {
-	const decision = gate.requestRestart({ source, perform, discardDrafts: options.discardDrafts });
+	const performSettled = async () => {
+		if (cardMovesPending()) await cardMovesSettled();
+		return perform();
+	};
+	const decision = gate.requestRestart({ source, perform: performSettled, discardDrafts: options.discardDrafts });
 	if (decision.state === "now") return { result: await decision.result };
 	const state = gate.state();
 	return { waiting: decision.working, drafts: state.drafts, typing: state.typing, underWay: state.phase === "restarting" };

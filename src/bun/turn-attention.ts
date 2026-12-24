@@ -1,6 +1,8 @@
 import type { Project, Task } from "../shared/types";
+import { onItsWay } from "./card-delivery";
 import { loadSettings } from "./settings";
-import { dropQueuedAttentionReason, getPushMessage, isNotificationSuppressed, moveTask, notifyFromCliDesktop, pushCliAttention, setFocusMode } from "./rpc-handlers";
+import { moveTerminalCard } from "./terminal-card-move";
+import { dropQueuedAttentionReason, getPushMessage, isNotificationSuppressed, notifyFromCliDesktop, pushCliAttention, setFocusMode } from "./rpc-handlers";
 
 /** A turn that stopped on the user: badge it and tell the OS, since they have likely walked away. */
 export async function raiseTurnAttention(project: Project, task: Task, reason: string): Promise<void> {
@@ -23,10 +25,11 @@ export function withdrawTurnAttention(task: Task, reason: string): void {
 }
 
 /** Raises the attention of a task whose turn failed, then parks it in Has Questions: a busy board must not eat the alert. */
-export async function parkFailedTurn(project: Project, task: Task, reason: string, usageLimit: Task["usageLimit"]): Promise<Task> {
+export async function parkFailedTurn(project: Project, stored: Task, reason: string, usageLimit: Task["usageLimit"]): Promise<Task> {
+	const task = onItsWay(stored);
 	await raiseTurnAttention(project, task, reason);
 	if (usageLimit || task.status !== "user-questions" || task.customColumnId != null) {
-		return moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit });
+		return moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit });
 	}
 	return task;
 }

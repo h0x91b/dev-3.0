@@ -528,6 +528,7 @@ vi.mock("bun:ffi", () => ({
 	CString: class {},
 }));
 
+import { noteEarlyQuestionsBadge } from "../early-questions-badge";
 import * as data from "../data";
 import { clearResourceMonitorBoost, isResourceMonitorBoosted } from "../resource-monitor";
 import * as git from "../git";
@@ -4068,6 +4069,11 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions" });
 		expect(push).toHaveBeenCalledWith("cliAttention", { taskId: "task-1", projectId: "proj-1", reason: "", kind: "questions" });
+
+		push.mockClear();
+		noteEarlyQuestionsBadge("task-1");
+		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions" });
+		expect(push, "the badge went up before the move").not.toHaveBeenCalledWith("cliAttention", expect.anything());
 
 		push.mockClear();
 		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", clientPlayedSound: true });

@@ -3332,6 +3332,22 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["CI failed"]));
 		});
 
+		it("takes an early questions badge back when its card never got to wait", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId: "p1" }) });
+			await renderApp();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "CI failed" } }));
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "", kind: "questions", beforeMoveOf: null } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "2"));
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "", kind: "questions", withdraw: true } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["CI failed"]));
+		});
+
 		it("words a questions badge itself instead of showing the empty reason", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
 			vi.mocked(api.request.getLastRoute).mockResolvedValue({

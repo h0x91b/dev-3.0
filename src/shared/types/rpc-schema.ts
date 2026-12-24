@@ -3125,8 +3125,11 @@ export type AppRPCSchema = {
 			 * `clear: true` (`dev3 attention --clear`) lowers the badge and drops
 			 * every accumulated reason instead of adding one.
 			 */
-			/** `withdraw`: take back the one bell with this `reason`; `clear`: every bell on the task. */
-			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
+			/**
+			 * `withdraw`: take back the one bell with this `reason` (with `kind: "questions"`, the questions share);
+			 * `clear`: every bell on the task. `beforeMoveOf`: see `TerminalFocusAttentionPayload`.
+			 */
+			cliAttention: { taskId: string; reason: string; kind?: "questions"; beforeMoveOf?: string | null; clear?: boolean; withdraw?: boolean };
 			/** A task's count of messages waiting behind an open agent prompt changed; 0 clears it. */
 			heldAgentMessages: { taskId: string; count: number };
 			/**

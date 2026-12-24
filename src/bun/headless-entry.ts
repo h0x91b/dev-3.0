@@ -50,6 +50,7 @@ import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
+import { cardMovesSettled } from "./pending-card-moves";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 import { setOwnHarnessEnabled } from "./harness-visibility";
@@ -667,7 +668,8 @@ function shutdown(signal: string): void {
 	accountLogins.closeAll();
 	stopTunnel();
 	// Give the focus tracker's last write a moment; never let a stuck disk hold the exit.
-	void exitAfterShutdown(Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {}));
+	const focusDone = Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {});
+	void exitAfterShutdown(Promise.all([focusDone, cardMovesSettled()]));
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));

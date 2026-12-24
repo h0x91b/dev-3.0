@@ -6,7 +6,8 @@ import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
 import type { Project, Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
-import { deliverStatus, readCard, readWhenPossible, waitABit, waitingStatus } from "./card-delivery";
+import { deliverStatus, readCard, readWhenPossible, waitingStatus } from "./card-delivery";
+import { waitABit } from "./pending-card-moves";
 import { closedQuestionReason, harnessBoardMove, harnessIdleState, turnNewerThanCard, type HarnessTurnChange } from "./harness/board";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -59,7 +60,7 @@ async function applyChange(key: string, project: Project, task: Task, change: Ha
 	const move = harnessBoardMove(change, waiting?.status ?? task.status);
 	if (!move) return { tried: Promise.resolve() };
 	const keepColumn = hookMoveKeepsCustomColumn(change.kind === "started", move.status) && (waiting?.keepColumn ?? true);
-	const tried = deliverStatus(task.id, { projectId: project.id, status: move.status, keepColumn, from: task, owns: (current) => ownsCard(current, key) });
+	const { tried } = deliverStatus(task.id, { projectId: project.id, status: move.status, keepColumn, from: task, owns: (current) => ownsCard(current, key) });
 	if (move.attention) {
 		await raiseTurnAttention(project, task, move.attention).catch((error) => log.warn("Could not raise a harness turn's attention", { taskId: task.id.slice(0, 8), error: String(error) }));
 	}
