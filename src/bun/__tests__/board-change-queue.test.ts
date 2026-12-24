@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
@@ -104,13 +104,13 @@ describe("changes that wait together", () => {
 		expect(onDisk().slice(0, 3).map((task) => task.overview ?? null)).toEqual([null, null, "three"]);
 	});
 
-	it("keep their unsaved board from whoever breaks their lock as stale, as after a Mac slept through the write", async () => {
+	it("keep their unsaved board from whoever comes in after another process broke their lock", async () => {
 		let release = () => {};
 		writes.before = () => new Promise((resolve) => { release = resolve; });
 		const stuck = updateTask(project, IDS[0], { overview: "one" });
 		await vi.waitFor(() => expect(writes.board).toBe(1));
 		writes.before = null;
-		utimesSync(`${file}.lock`, new Date(0), new Date(0));
+		rmSync(`${file}.lock`, { recursive: true });
 		const created = await addTask(project, "new");
 		expect(onDisk().map((task) => task.id)).toEqual([...IDS, created.id]);
 		await deleteTask(project, IDS[1]);

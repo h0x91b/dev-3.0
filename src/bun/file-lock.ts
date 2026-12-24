@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { utimes } from "node:fs/promises";
 import * as path from "node:path";
 import { LOCK_RETRIES, LOCK_TIMEOUT_MS } from "./file-lock-limits";
 import { createLogger } from "./logger";
@@ -8,6 +9,31 @@ const log = createLogger("file-lock");
 const DEFAULT_STALE_THRESHOLD = 10000;
 const INITIAL_RETRY_DELAY = 5;
 const MAX_RETRY_DELAY = 50;
+/** How long a holder may keep its lock fresh. Past it the lock goes stale as before, so a hung holder blocks nobody for good. */
+const MAX_HOLD_MS = 60_000;
+
+/** Locks held in this process, by when they were taken. */
+const heldSince = new Map<string, number>();
+
+/**
+ * A disk can stop answering for longer than the stale threshold in the middle of a write (16 s seen for one rename), so
+ * age alone does not prove a crash. A live holder renews its lock, which every installed version understands.
+ * See decisions/2026/12/24/live-holders-renew-file-locks.md.
+ */
+function keepFresh(lockDir: string, staleThreshold: number): () => void {
+	const since = Date.now();
+	heldSince.set(lockDir, since);
+	const timer = setInterval(() => {
+		if (Date.now() - since > MAX_HOLD_MS) return clearInterval(timer);
+		const now = new Date();
+		void utimes(lockDir, now, now).catch(() => {});
+	}, staleThreshold / 4);
+	timer.unref?.();
+	return () => {
+		clearInterval(timer);
+		if (heldSince.get(lockDir) === since) heldSince.delete(lockDir);
+	};
+}
 
 export class FileLockTimeoutError extends Error {
 	constructor(lockPath: string, timeout: number, attempts = 1) {
@@ -35,7 +61,7 @@ export interface FileLockOptions {
  * - Only one caller (across threads and processes) executes `fn` at a time
  *   for the same `filePath`.
  * - The lock is always released (via `finally`), even if `fn` throws.
- * - Stale locks (from crashed processes) are auto-broken after `staleThreshold`.
+ * - Stale locks (from crashed processes) are auto-broken after `staleThreshold`; a live holder keeps its lock fresh.
  */
 export async function withFileLock<T>(
 	filePath: string,
@@ -61,9 +87,11 @@ export async function withFileLock<T>(
 			log.warn("Lock acquisition timed out, retrying", { lockDir, timeout, attempt: attempt + 1 });
 		}
 	}
+	const stop = keepFresh(lockDir, staleThreshold);
 	try {
 		return await fn();
 	} finally {
+		stop();
 		releaseLock(lockDir);
 	}
 }
@@ -162,6 +190,8 @@ function tryBreakStaleLock(lockDir: string, staleThreshold: number): boolean {
 		// Fresh lock held by someone else — leave it alone.
 		return false;
 	}
+	// Ours and alive: only its renewal is late, as when this process was frozen or the Mac slept.
+	if (Date.now() - (heldSince.get(lockDir) ?? 0) <= MAX_HOLD_MS) return false;
 
 	// Looks stale. Atomically claim it by renaming aside to a unique graveyard.
 	const graveyard = `${lockDir}.stale.${process.pid}.${Date.now()}.${staleBreakSeq++}`;
