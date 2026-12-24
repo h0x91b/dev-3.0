@@ -45,6 +45,7 @@ import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/co
 import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
 import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
 import { MessageAttachments } from "../harness/MessageAttachments";
+import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
@@ -686,7 +687,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 			/>
 			</ItemScopeContext.Provider>
 		);
-		if (block.name === SUBAGENT_TOOL || result?.offerId) {
+		if (block.name === SUBAGENT_TOOL || block.name === IMAGE_GEN_TOOL || result?.offerId) {
 			endStep();
 			shown.push(card);
 		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });

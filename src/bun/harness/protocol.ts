@@ -7,6 +7,7 @@ import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
@@ -136,6 +137,8 @@ export interface HarnessTurnRequest {
 	taskWatch?: HarnessTaskWatchTurn;
 	/** A dev3 chat's own turn: the `offer_task_message` tool, answered by the host. */
 	messageOffers?: true;
+	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
+	imageGen?: true;
 	/** What the subagents whose results `prompt` carries spent: kept in the session beside it. */
 	spend?: HarnessSpend[];
 }
@@ -301,6 +304,8 @@ export type HostToWorker =
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
 	| { op: "sign-out"; requestId: string; providerId: string }
+	/** Renews one provider's sign-in when it is about to run out; the host then reads auth.json itself, no token is sent. */
+	| { op: "renew-sign-in"; requestId: string; providerId: string }
 	/** The user's Test connection of one approved MCP server: connect, list tools, close. */
 	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] }
 	/** The host's answer to the turn's `task-watch` call `callId`. */
@@ -309,6 +314,8 @@ export type HostToWorker =
 	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply }
 	/** The host's answer to the turn's `message-offer` call `callId`. */
 	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
+	/** The host's answer to the turn's `image-gen` call `callId`: never a credential. */
+	| { op: "image-gen-reply"; callId: string; reply: HarnessImageGenReply }
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
@@ -385,6 +392,7 @@ export type WorkerToHost =
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
 	| { type: "steer-interrupted"; requestId: string; outcome: HarnessSteerInterruptOutcome }
 	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
+	| { type: "renew-sign-in"; requestId: string; ready: boolean }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
 	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }
@@ -392,6 +400,9 @@ export type WorkerToHost =
 	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall }
 	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall }
+	/** An `image_gen` call; the host answers with `image-gen-reply`. `image-gen-cancel` stops the one still open. */
+	| { type: "image-gen"; runId: string; callId: string; call: HarnessImageGenCall }
+	| { type: "image-gen-cancel"; runId: string; callId: string }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
 	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
 	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */

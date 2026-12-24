@@ -23,6 +23,7 @@ import panes from "./ru/panes";
 import tour from "./ru/tour";
 import fileExplorer from "./ru/fileExplorer";
 import harness from "./ru/harness";
+import imageGen from "./ru/imageGen";
 import messageOffer from "./ru/messageOffer";
 import userProfile from "./ru/userProfile";
 
@@ -51,6 +52,7 @@ const ru: TranslationRecord & Record<string, string> = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...imageGen,
 	...messageOffer,
 	...userProfile,
 };

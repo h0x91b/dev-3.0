@@ -16,6 +16,7 @@ import { getTask } from "../data";
 import { taskTerminalAlive, tmuxPtyHandlers } from "../rpc-handlers/tmux-pty";
 import { settingsConfigHandlers } from "../rpc-handlers/settings-config";
 import { loadSettings } from "../settings";
+import { DEFAULT_AGENTS } from "../../shared/types";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { listAgentAccounts } from "../agent-accounts";
 import { _resetAgentRequestsForTests, createAgentRequest, resolveAgentRequest, voidAgentRequest, pendingAgentLaunchDialogs } from "../agent-requests";
@@ -356,5 +357,11 @@ describe("listCliAgents", () => {
 		const listed = await listCliAgents();
 		expect(listed).toEqual([{ id: "agent-1", name: "Fixture", configurations: [{ id: "config-1", name: "High", model: "gpt", effort: "high" }] }]);
 		expect(JSON.stringify(listed)).not.toContain("sk-secret");
+	});
+	it("leaves superseded models out of the list", async () => {
+		vi.mocked(getAllAgents).mockResolvedValue(DEFAULT_AGENTS);
+		const models = (await listCliAgents()).find((a) => a.id === "builtin-claude")!.configurations.map((c) => c.model);
+		expect(models).toContain("claude-opus-5-5[1m]");
+		expect(models).not.toContain("claude-opus-5[1m]");
 	});
 });

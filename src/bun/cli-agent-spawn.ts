@@ -1,5 +1,6 @@
 import type { AgentLaunchRequest, LaunchVariant, Project, Task } from "../shared/types";
 import { findAgentConfig } from "../shared/agent-live-models";
+import { offeredConfigurations } from "../shared/superseded-models";
 import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
 import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog } from "./agent-requests";
@@ -39,10 +40,11 @@ interface SpawnOptions {
 
 /** IDs only: presets may carry credentials in envVars, and this output lands in agent transcripts. */
 export async function listCliAgents() {
+	const { pxpipeProxyEnabled } = await loadSettings();
 	return (await getAllAgents()).map((agent) => ({
 		id: agent.id,
 		name: agent.name,
-		configurations: agent.configurations.map(({ id, name, model, effort }) => ({ id, name, model, effort })),
+		configurations: offeredConfigurations(agent, { pxpipeProxyEnabled }).map(({ id, name, model, effort }) => ({ id, name, model, effort })),
 	}));
 }
 

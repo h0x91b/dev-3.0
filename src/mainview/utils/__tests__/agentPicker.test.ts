@@ -246,6 +246,16 @@ describe("buildPickerGroups", () => {
 				"GPT-6.3 Astra",
 				"GPT-6.2 Astra",
 				"GPT-6.2 Sol",
+				"GPT-6.1 Terra",
+				"GPT-6.1 Sol",
+				"GPT-6 Luna",
+				"GPT-5.6 Luna",
+			]);
+			expect(buildPickerGroups(codexDefaults, null, "all").map((g) => g.label)).toEqual([
+				"GPT-6.3 Astra",
+				"GPT-6.2 Astra",
+				"GPT-6.2 Sol",
+				"GPT-6.1 Terra",
 				"GPT-6.1 Sol",
 				"GPT-6 Sol",
 				"GPT-6 Luna",
@@ -255,6 +265,11 @@ describe("buildPickerGroups", () => {
 				"GPT-5.6 Terra",
 				"GPT-5.5",
 			]);
+		});
+
+		it("keeps a superseded preset that is the current selection", () => {
+			const groups = buildPickerGroups(codexDefaults, null, { keepConfigIds: ["codex-6-sol-high"] });
+			expect(groups.find((g) => g.label === "GPT-6 Sol")?.configs.map((c) => c.id)).toEqual(["codex-6-sol-high"]);
 		});
 
 		it("ignores the stored order a release appended new presets to", () => {
@@ -267,7 +282,7 @@ describe("buildPickerGroups", () => {
 		});
 
 		it("keeps availability per group and never drops or invents a preset", () => {
-			const groups = buildPickerGroups(fossil, new Set(["gpt-5.5"]));
+			const groups = buildPickerGroups(fossil, new Set(["gpt-5.5"]), "all");
 			expect(groups.filter((g) => g.unavailable).map((g) => g.label)).toEqual(["GPT-5.5"]);
 			const ids = groups.flatMap((g) => g.configs.map((c) => c.id));
 			expect([...ids].sort()).toEqual(fossil.configurations.map((c) => c.id).sort());
@@ -277,6 +292,9 @@ describe("buildPickerGroups", () => {
 		it("puts the newest Claude model on top and the proxy-gated group last", () => {
 			const claudeDefaults = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
 			expect(buildPickerGroups(claudeDefaults).map((g) => g.label)).toEqual([
+				"Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 5.5", "Sonnet 5.5", "Opus 5.5", "Fable 5.1",
+			]);
+			expect(buildPickerGroups(claudeDefaults, null, "all").map((g) => g.label)).toEqual([
 				"Opus 5.6",
 				"Sonnet 5.6",
 				"Fable 5.2",

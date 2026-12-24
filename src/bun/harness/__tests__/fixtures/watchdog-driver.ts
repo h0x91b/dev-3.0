@@ -63,7 +63,7 @@ const worker = new HarnessAccountWorker({
 	agentDir,
 	accountEnv: { WATCHDOG_BLOCK: block, WATCHDOG_RELEASE: release },
 	baseEnv: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 	chunkPath,
 	quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 	policy: Object.fromEntries(Object.entries(DEFAULT_WORKER_POLICY).map(([key, value]) => [key, key.endsWith("Ms") && key !== "idleTimeoutMs" ? ms(value) : value])),

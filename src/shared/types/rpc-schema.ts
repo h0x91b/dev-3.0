@@ -1,3 +1,4 @@
+import type { HarnessImageGenView } from "../image-gen";
 import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
@@ -1244,6 +1245,12 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** Image generation as Settings shows it; null while dev3 Agent is off. */
+			getHarnessImageGen: { params: Record<string, never>; response: HarnessImageGenView | null };
+			/** The user's own change; the host refuses an account that cannot generate. */
+			setHarnessImageGen: { params: { enabled: boolean; accountId: string | null }; response: HarnessImageGenView };
+			/** A generated original from dev3's media library, by id; null when gone. */
+			readHarnessGeneratedImage: { params: { imageId: string }; response: { dataUrl: string | null } };
 			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
 			getHarnessMediaUrl: {
 				params: { taskId: string; projectId: string; src: string };

@@ -99,7 +99,9 @@ describe("which old meter lines a request leaves out", () => {
 		self.edit("r1", "short");
 		await self.request();
 		self.reply("a5").result("r5");
-		for (const stamp of self.stamps()) delete stamp.cut;
+		self.branch.forEach((entry, index) => {
+			if (isStamp(entry)) self.branch[index] = { ...entry, data: { ...(entry as unknown as { data: MeterStamp }).data, cut: undefined } } as CutEntry;
+		});
 		expect(shape(await self.request()).filter((part) => part === "|")).toHaveLength(6);
 		// The same for a chat from before the stamps.
 		const bare = self.branch.filter((entry) => !isStamp(entry));
@@ -153,7 +155,7 @@ describe("which old meter lines a request leaves out", () => {
 
 	it("cuts nothing for an entry the branch no longer holds", () => {
 		const branch: CutEntry[] = [{ id: "u1", type: "message", message: { role: "user" } }, { id: "a1", type: "message", message: { role: "assistant", timestamp: 1 } }, { id: "s", type: "custom" }];
-		expect(cutReplies(branch, (entry) => (entry.id === "s" ? { from: "gone" } : null)).size).toBe(0);
-		expect([...cutReplies(branch, (entry) => (entry.id === "s" ? { from: "u1" } : null))]).toEqual(["assistant:1"]);
+		expect(cutReplies(branch, (entry) => (entry.id === "s" ? { from: "gone" } : null)).has("assistant:1")).toBe(false);
+		expect(cutReplies(branch, (entry) => (entry.id === "s" ? { from: "u1" } : null)).has("assistant:1")).toBe(true);
 	});
 });

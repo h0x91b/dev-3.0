@@ -3,6 +3,8 @@
  * but describes the request before it, so an edit made since shows only a reply later. A projection starts from that
  * confirmed reading and adds only what changed since, counted by dev3; the next reply's usage replaces it.
  */
+import { branchFacts } from "./branch-facts";
+import { type Fold, folded } from "./branch-fold";
 import type { CountedMessage, CountModel, RequestCount } from "./context-tokens";
 import type { MeterCut } from "./meter-cut";
 import type { SectionUse, SystemCut } from "./system-cut";
@@ -37,7 +39,7 @@ export interface LastRequest extends RequestCount {
 	/** Where a cleanup aims, in tokens; null for a chat without limits. */
 	target: number | null;
 	/** What the provider's own readings say a message costs per token dev3 counts ({@link measuredScales}). */
-	scales: ReadonlyMap<string, number>;
+	scales: MeasuredScales;
 	/** The size of each meter line in it, by the key of the reply it stands before; the fresh line is not among them. */
 	lines: ReadonlyMap<string, number>;
 	/** The system text by pi section, as sent: what is in force, and older versions still in the request. */
@@ -95,49 +97,89 @@ function confirmedInput(reply: ReplyMessage, model: CountModel): number {
 
 export const modelKeyOf = (message: CountedMessage): string => `${message.provider ?? ""}/${message.model ?? ""}`;
 
+/** What came in between two readings, and what they say it cost. */
+interface Measured {
+	since: ReplyMessage[];
+	before: ReplyMessage;
+	reply: ReplyMessage;
+	/** Undefined until somebody asks; null for too little to measure. */
+	scale?: number | null;
+}
+
+interface Readings {
+	/** By a message's key, oldest first. */
+	measured: Map<string, Measured[]>;
+	before: ReplyMessage | null;
+	since: ReplyMessage[];
+	comparable: boolean;
+}
+
+const READINGS: Fold<ProjectionEntry, Readings, { model: CountModel; modelKey: string | null }> = {
+	start: () => ({ measured: new Map(), before: null, since: [], comparable: false }),
+	add(state, { type, message, content }, _index, _branch, { model, modelKey }) {
+		if (type === "compaction") state.before = null;
+		else if (type === "context_edit") state.comparable = false;
+		else if (type === "custom_message") state.since.push({ role: "custom", content });
+		if (type !== "message" || !message || failedReply(message)) return;
+		if (message.role !== "assistant") {
+			state.since.push(message);
+			if (message.role === "system") state.comparable = false;
+			return;
+		}
+		if (confirmedTokens(message) === 0 || modelKeyOf(message) !== modelKey) {
+			state.before = null;
+			return;
+		}
+		const { before, since } = state;
+		// Thinking the next turn no longer carries would read as a smaller message.
+		const lostThinking = !model.keepsReasoning && since.some(({ role }) => role === "user") && count(before?.usage?.reasoning) > 0;
+		if (before && state.comparable && !lostThinking) {
+			const measured: Measured = { since, before, reply: message };
+			for (const each of since) {
+				if (each.role === "custom") continue;
+				const key = messageKey(each);
+				const known = state.measured.get(key);
+				if (known) known.push(measured);
+				else state.measured.set(key, [measured]);
+			}
+		}
+		state.before = message;
+		state.since = [];
+		state.comparable = true;
+	},
+};
+
+function scaleOf(measured: Measured, model: CountModel): number | null {
+	if (measured.scale === undefined) {
+		const counted = measured.since.reduce((sum, each) => sum + sumOf(messageParts(each, model)), 0);
+		measured.scale = counted < MIN_MEASURED_TOKENS ? null : between((confirmedInput(measured.reply, model) - confirmedTokens(measured.before) - METER_LINE_TOKENS) / counted, MEASURED_CORRECTION);
+	}
+	return measured.scale;
+}
+
+/** Costs per token dev3 counts, by {@link messageKey}. */
+export interface MeasuredScales {
+	get: (key: string) => number | undefined;
+}
+
 /**
  * What each large message really cost, from readings the session already has: between two replies with no edit in
  * between, the request grew by exactly what came in. The factor is that growth over dev3's count of it, so one
- * provider's token density, or an image, needs no guess. Keyed by {@link messageKey}, for the message as it came in.
+ * provider's token density, or an image, needs no guess. For the message as it came in. A message is
+ * counted once its cost is asked for: a long chat holds far more than its context.
  */
-export function measuredScales(branch: readonly ProjectionEntry[], model: CountModel, modelKey: string | null): Map<string, number> {
-	const scales = new Map<string, number>();
-	let before: ReplyMessage | null = null;
-	let since: ReplyMessage[] = [];
-	let comparable = false;
-	for (const { type, message, content } of branch) {
-		if (type === "compaction") before = null;
-		else if (type === "context_edit") comparable = false;
-		else if (type === "custom_message") since.push({ role: "custom", content });
-		else if (type === "message" && message && !failedReply(message)) {
-			if (message.role !== "assistant") {
-				since.push(message);
-				if (message.role === "system") comparable = false;
-				continue;
+export function measuredScales(branch: readonly ProjectionEntry[], model: CountModel, modelKey: string | null): MeasuredScales {
+	const { measured } = folded(branch, READINGS, { model, modelKey });
+	return {
+		get(key) {
+			const known = measured.get(key) ?? [];
+			for (let index = known.length - 1; index >= 0; index--) {
+				const scale = scaleOf(known[index], model);
+				if (scale !== null) return scale;
 			}
-			if (confirmedTokens(message) === 0 || modelKeyOf(message) !== modelKey) {
-				before = null;
-				continue;
-			}
-			// Thinking the next turn no longer carries would read as a smaller message.
-			const lostThinking = !model.keepsReasoning && since.some(({ role }) => role === "user") && count(before?.usage?.reasoning) > 0;
-			const counted = since.reduce((sum, each) => sum + sumOf(messageParts(each, model)), 0);
-			if (before && comparable && !lostThinking && counted >= MIN_MEASURED_TOKENS) {
-				const scale = between((confirmedInput(message, model) - confirmedTokens(before) - METER_LINE_TOKENS) / counted, MEASURED_CORRECTION);
-				for (const each of since) if (each.role !== "custom") scales.set(messageKey(each), scale);
-			}
-			before = message;
-			since = [];
-			comparable = true;
-		}
-	}
-	return scales;
-}
-
-/** Every entry an edit changed, by message key: a measured cost no longer describes it. */
-export function editedKeys(branch: readonly ProjectionEntry[]): Set<string> {
-	const targets = new Set(branch.flatMap((entry) => (entry.type === "context_edit" && entry.targetId ? [entry.targetId] : [])));
-	return new Set(branch.flatMap((entry) => (entry.id && entry.message && targets.has(entry.id) ? [messageKey(entry.message)] : [])));
+			return undefined;
+		},
+	};
 }
 
 interface UnseenEdits {
@@ -152,18 +194,13 @@ interface UnseenEdits {
  * attempt is none of them: it targets a reply newer than the reading, which never counted it.
  */
 export function unseenEdits(branch: readonly ProjectionEntry[]): UnseenEdits {
-	let anchor = -1;
-	let from = 0;
-	branch.forEach((entry, index) => {
-		if (entry.type === "compaction") {
-			anchor = -1;
-			from = index;
-		} else if (entry.type === "message" && confirmedTokens(entry.message) > 0) anchor = from = index;
-	});
-	const at = new Map(branch.map((entry, index) => [entry.id, index]));
-	const targets = branch.slice(from).flatMap((entry) => {
+	const { at, compaction } = branchFacts(branch);
+	let anchor = branch.length - 1;
+	while (anchor > compaction && !(branch[anchor].type === "message" && confirmedTokens(branch[anchor].message) > 0)) anchor--;
+	if (anchor === compaction) anchor = -1;
+	const targets = branch.slice(Math.max(anchor, compaction, 0)).flatMap((entry) => {
 		if (entry.type !== "context_edit") return [];
-		const target = at.get(entry.targetId) ?? -1;
+		const target = at.get(entry.targetId ?? "") ?? -1;
 		return target < 0 || (anchor < 0 ? failedReply(branch[target].message) : target > anchor) ? [] : [target];
 	});
 	return { anchor, targets: [...new Set(targets)] };
@@ -190,7 +227,7 @@ const NO_LINES_OUT: LinesOut = { lines: [], counted: () => true, system: 0 };
 
 export interface CallMade {
 	request: RequestCount;
-	scales: ReadonlyMap<string, number>;
+	scales: MeasuredScales;
 	call: CallCount;
 }
 
@@ -213,7 +250,7 @@ export function countCall(
 	const from = headChanged ? 0 : editedFrom(messages, branch, unseen.targets);
 	const out = linesOut(unseen.anchor);
 	const scales = measuredScales(branch, model, modelKey);
-	const edited = editedKeys(branch);
+	const { edited } = branchFacts(branch);
 	const request = countRequest(messages, model, from, (message) => (edited.has(messageKey(message)) ? 1 : (scales.get(messageKey(message)) ?? 1)));
 	// Unscaled, so the next reading corrects the count itself.
 	const size = countRequest(messages, model, from).total;
@@ -232,7 +269,7 @@ interface Anchor {
 	messages: readonly CountedMessage[];
 	branch: readonly ProjectionEntry[];
 	model: CountModel;
-	scales: ReadonlyMap<string, number>;
+	scales: MeasuredScales;
 	reply: ReplyMessage;
 	sizeBefore: number;
 	unseen: UnseenEdits;
@@ -261,15 +298,16 @@ function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen, 
 	if (linesOut.system > 0) move(linesOut.system, undefined, -1);
 	const lines = [...messages.filter((message) => message.customType === "dev3-meter"), ...linesOut.lines];
 	const line = lines.length ? lines.reduce((sum, message) => sum + sumOf(messageParts(message, model)), 0) / lines.length : 0;
+	const { edits: made } = branchFacts(branch);
 	for (const target of unseen.targets) {
 		const { id } = branch[target];
 		const message = entryMessage(branch[target]);
 		if (!message) continue;
-		const edits = branch.flatMap((entry, index) => (entry.type === "context_edit" && entry.targetId === id ? [{ index, entry }] : []));
-		const earlier = edits.filter(({ index }) => index < unseen.anchor).pop()?.entry;
+		const edits = made.get(id ?? "") ?? [];
+		const earlier = edits.filter(({ index }) => index < unseen.anchor).pop()?.edit;
 		const measured = earlier ? undefined : scales.get(messageKey(message));
 		const was = versionTokens(message, earlier, model);
-		const is = versionTokens(message, edits[edits.length - 1].entry, model);
+		const is = versionTokens(message, edits[edits.length - 1].edit, model);
 		// A folded user message keeps its own words around the fold, at their own cost; a result becomes new text.
 		move(was, measured, -1);
 		move(is, message.role === "user" ? measured : undefined, 1);

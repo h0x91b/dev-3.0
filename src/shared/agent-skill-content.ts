@@ -510,8 +510,15 @@ const SKILL_LONG_WAIT_SHELL = `
 A command that waits for the user's approval can block 13+ minutes: give it a shell timeout of 900000 ms when your shell tool takes one.
 `;
 
+// decisions/2026/12/24/claude-saved-output-prompt.md
+const SKILL_CLAUDE_SHELL = `
+## Saved command output
+
+Read a long output Claude saved under \`tool-results/\` with Read or through stdin (\`sed -n '42,$p' < FILE\`): \`sed ... FILE\` and \`cp FILE\` count as edits and need approval.
+`;
+
 const shellNote = (family: SkillFamily): string =>
-	family === "codex" ? SKILL_CODEX_SHELL : family === "generic" ? SKILL_CODEX_SHELL + SKILL_LONG_WAIT_SHELL : "";
+	family === "claude" ? SKILL_CLAUDE_SHELL : family === "codex" ? SKILL_CODEX_SHELL : family === "generic" ? SKILL_CODEX_SHELL + SKILL_LONG_WAIT_SHELL : "";
 
 const skillCore = (mode: ProtocolMode): string =>
 	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;

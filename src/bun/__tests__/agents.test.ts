@@ -707,7 +707,23 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		// An explicit Sol pick keeps its model and the user's own override.
 		expect(updated.configurations.find((config) => config.id === "codex-6-sol-high-bypass"))
 			.toMatchObject({ model: "gpt-6-sol", envVars: { KEEP: "1" } });
-		expect(updated.configurations.find((config) => config.id === "codex-plan")?.model).toBe("gpt-6-sol");
+		expect(updated.configurations.find((config) => config.id === "codex-plan")?.model).toBe("gpt-6.2-sol");
+	});
+
+	it("moves an untouched Codex Plan preset to GPT-6.2 Sol and leaves an edited one exactly as stored", () => {
+		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
+		const shipped = (id: string, name: string) => ({
+			...codex.configurations.find((config) => config.id === id)!, name, model: "gpt-6-sol", groupLabel: "GPT-6 Sol", version: 8,
+		});
+		const plan = shipped("codex-plan", "GPT-6 Sol Plan [High]");
+		const bypass = shipped("codex-plan-then-bypass", "GPT-6 Sol Plan → Bypass [High]");
+		const merged = (configurations: AgentConfiguration[]) => mergeWithDefaults([{ ...codex, configurations }])
+			.find((agent) => agent.id === "builtin-codex")!.configurations.slice(0, configurations.length);
+
+		for (const row of merged([plan, bypass])) expect(row).toEqual(codex.configurations.find((config) => config.id === row.id));
+		const edited = [{ ...plan, model: "gpt-6.1-sol" }, { ...bypass, additionalArgs: ["--mine"] }];
+		expect(merged(edited)).toEqual(edited);
+		expect(merged([{ ...plan, name: "My plan" }])).toEqual([{ ...plan, name: "My plan" }]);
 	});
 
 	it("moves the one-release GPT-6 Sol default straight to GPT-6.3 Astra Medium", () => {
@@ -776,6 +792,7 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 			"gpt-6.3-astra": "GPT-6.3 Astra",
 			"gpt-6.2-astra": "GPT-6.2 Astra",
 			"gpt-6.2-sol": "GPT-6.2 Sol",
+			"gpt-6.1-terra": "GPT-6.1 Terra",
 			"gpt-6.1-sol": "GPT-6.1 Sol",
 			"gpt-6-sol": "GPT-6 Sol",
 			"gpt-6-astra": "GPT-6 Astra",

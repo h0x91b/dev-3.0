@@ -19,6 +19,8 @@ export interface SoftLimit {
 	/** The window these are fractions of, for limits set in tokens: the usage panel shows those. */
 	window?: number;
 }
+import { branchFacts, firstFrom } from "./branch-facts";
+import { type Fold, folded } from "./branch-fold";
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
 import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
 import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
@@ -226,25 +228,57 @@ export function lastActive(idleSeconds: number | null): string {
 
 const cutOf = (entry: CutEntry) => stampOf(entry as BranchEntry)?.cut ?? null;
 
-/** The system cuts the branch's calls made, in order. */
-const systemCuts = (branch: readonly BranchEntry[]): PlacedCut[] =>
-	branch.flatMap((entry, end) => {
-		const cut = stampOf(entry)?.system;
-		return cut ? [{ from: cut.from, end }] : [];
-	});
+interface BranchMarks {
+	/** The system cuts the branch's calls made, in order. */
+	systemCuts: PlacedCut[];
+	/** Each reply's stamp, by the reply's key. */
+	stamps: Map<string, MeterStamp>;
+	/** The stamp written since the newest reply: the call being made. */
+	pending: MeterStamp | null;
+	/** The newest stamp, answered or not. */
+	sent: MeterStamp | null;
+	/** The replies whose line named the day it was sent on. */
+	dated: { index: number; key: string; id?: string; day: string }[];
+	limits: { index: number; value: LimitsRecord }[];
+	styles: { index: number; value: string }[];
+}
+
+const MARKS: Fold<BranchEntry, BranchMarks> = {
+	start: () => ({ systemCuts: [], stamps: new Map(), pending: null, sent: null, dated: [], limits: [], styles: [] }),
+	add(marks, entry, index) {
+		if (entry.type === "custom") {
+			const stamp = stampOf(entry);
+			if (stamp) {
+				marks.pending = marks.sent = stamp;
+				if (stamp.system) marks.systemCuts.push({ from: stamp.system.from, end: index });
+			}
+			const limits = limitsRecordOf(entry);
+			if (limits) marks.limits.push({ index, value: limits });
+			const style = styleOf(entry);
+			if (style !== null) marks.styles.push({ index, value: style });
+			return;
+		}
+		if (entry.type !== "message" || entry.message?.role !== "assistant") return;
+		const reply = key(entry.message);
+		if (marks.pending && !marks.stamps.has(reply)) marks.stamps.set(reply, marks.pending);
+		marks.pending = null;
+		const { sent } = marks;
+		if (entry.message.stopReason !== "error" && sent?.text.startsWith(`time ${sent.day} `)) marks.dated.push({ index, key: reply, id: entry.id, day: sent.day });
+	},
+};
+
+const marksOf = (branch: readonly BranchEntry[]): BranchMarks => folded(branch, MARKS);
 
 /** The local day the newest line still in the context names: a failed call's line is gone, and so is a cut one or a dropped reply's. */
 function toldDay(branch: readonly BranchEntry[], cutFrom: string | null): string | null {
 	const cut = cutReplies(branch as readonly CutEntry[], cutOf, cutFrom);
-	const dropped = new Set((branch as readonly CutEntry[]).flatMap((entry) => (entry.type === "context_edit" && !entry.replacement ? [entry.targetId] : [])));
-	let day: string | null = null;
-	let sent: MeterStamp | null = null;
-	for (const entry of branch) {
-		sent = stampOf(entry) ?? sent;
-		if (entry.type !== "message" || entry.message?.role !== "assistant" || entry.message.stopReason === "error") continue;
-		if (sent?.text.startsWith(`time ${sent.day} `) && !cut.has(key(entry.message)) && !dropped.has(entry.id)) day = sent.day;
+	const { edits } = branchFacts(branch as readonly CutEntry[]);
+	const { dated } = marksOf(branch);
+	for (let index = dated.length - 1; index >= 0; index--) {
+		const reply = dated[index];
+		if (!cut.has(reply.key) && !edits.get(reply.id ?? "")?.some(({ edit }) => !edit.replacement)) return reply.day;
 	}
-	return day;
+	return null;
 }
 
 /** The stamp of a call made at `now`. `idleSeconds`: a coordinator's user, null when unknown; undefined says nothing of them. */
@@ -270,23 +304,10 @@ export function resumedTurnStart(branch: readonly unknown[], entryId: string | u
 	return stamp?.turnAt ?? prompt?.message?.timestamp ?? now;
 }
 
-/** Each reply's stamp, by the reply's key, and the one written since the newest reply: the call being made. */
-function stampsByReply(branch: readonly BranchEntry[]): { byReply: Map<string, MeterStamp>; pending: MeterStamp | null } {
-	const byReply = new Map<string, MeterStamp>();
-	let pending: MeterStamp | null = null;
-	for (const entry of branch) {
-		pending = stampOf(entry) ?? pending;
-		if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
-		if (pending && !byReply.has(key(entry.message))) byReply.set(key(entry.message), pending);
-		pending = null;
-	}
-	return { byReply, pending };
-}
-
 /** The stamp of the line that ends just before `context[end]`: the one written before the reply there, or for the call being made. */
 export function stampAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => MeterStamp | null {
-	const { byReply, pending } = stampsByReply(branch);
-	return (end) => (end < context.length ? (byReply.get(key(context[end])) ?? null) : pending);
+	const { stamps, pending } = marksOf(branch);
+	return (end) => (end < context.length ? (stamps.get(key(context[end])) ?? null) : pending);
 }
 
 const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): CleanupLimits => ({ window, soft: limits.soft, target: cleanupTargetTokens(limits.soft, window, words, limits.target) });
@@ -309,50 +330,63 @@ function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
 	return null;
 }
 
+interface CleanupPast {
+	limits: CleanupLimits;
+	state: CleanupState;
+	/** By a reply's key: the state its call's line was written with. */
+	before: Map<string, CleanupState>;
+}
+
+const CLEANUP: Fold<BranchEntry, CleanupPast, { legacy: SoftLimit; unpinned: number }> = {
+	start: ({ legacy, unpinned }) => ({ limits: cleanupLimits(legacy, 1, unpinned), state: NO_CLEANUP, before: new Map() }),
+	add(past, entry, _index, _branch, { unpinned }) {
+		if (entry.type === "message" && entry.message?.role === "assistant" && !past.before.has(key(entry.message))) past.before.set(key(entry.message), past.state);
+		const record = limitsRecordOf(entry);
+		if (record) {
+			past.limits = cleanupLimits(record, record.words ?? 1, record.shown ?? unpinned);
+			past.state = cleanupUnder(past.state, past.limits);
+			return;
+		}
+		const event = cleanupEvent(entry);
+		if (event) past.state = cleanupAfter(past.state, event, past.limits);
+	},
+};
+
 /**
  * The cleanup's state at each line, replayed over the whole branch rather than the request: a reply that crossed the
  * soft limit still counts once the agent dropped it from its context.
  */
 function cleanupAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], legacy: SoftLimit, window: number): (end: number) => CleanupState {
-	const before = new Map<string, CleanupState>();
-	const unpinned = branch.map(limitsRecordOf).find((record) => record?.shown !== undefined)?.shownBefore ?? window;
-	let limits = cleanupLimits(legacy, 1, unpinned);
-	let state = NO_CLEANUP;
-	for (const entry of branch) {
-		if (entry.type === "message" && entry.message?.role === "assistant" && !before.has(key(entry.message))) before.set(key(entry.message), state);
-		const record = limitsRecordOf(entry);
-		if (record) {
-			limits = cleanupLimits(record, record.words ?? 1, record.shown ?? unpinned);
-			state = cleanupUnder(state, limits);
-			continue;
-		}
-		const event = cleanupEvent(entry);
-		if (event) state = cleanupAfter(state, event, limits);
-	}
+	const unpinned = marksOf(branch).limits.find(({ value }) => value.shown !== undefined)?.value.shownBefore ?? window;
+	const { before, state } = folded(branch, CLEANUP, { legacy: { soft: legacy.soft, compactsAt: legacy.compactsAt, target: legacy.target }, unpinned });
 	return (end) => (end < context.length ? (before.get(key(context[end])) ?? NO_CLEANUP) : state);
 }
 
-/** The branch's entries `read` accepts, each at the index of the first shown message after it: it holds for lines from there on. */
-function placedEntries<T>(branch: readonly BranchEntry[], context: readonly MeterMessage[], read: (entry: BranchEntry) => T | null): { at: number; value: T }[] {
-	const shownAt = new Map<string, number>();
-	context.forEach((message, index) => {
-		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
+/** Where the branch's messages are that the request shows, by branch index; `at`: the first place in the request from there on. */
+function shownPlaces(branch: readonly BranchEntry[], context: readonly MeterMessage[]): { index: number; at: number }[] {
+	const { byKey } = branchFacts(branch as readonly CutEntry[]);
+	const seen = new Set<string>();
+	const places = context.flatMap((message, at) => {
+		const shown = key(message);
+		if (seen.has(shown)) return [];
+		seen.add(shown);
+		return (byKey.get(shown) ?? []).map((index) => ({ index, at }));
 	});
-	const placed: { at: number; value: T }[] = [];
-	let next = context.length;
-	for (let index = branch.length - 1; index >= 0; index--) {
-		const entry = branch[index];
-		const shown = entry.type === "message" && entry.message ? shownAt.get(key(entry.message)) : undefined;
-		if (shown !== undefined) next = Math.min(next, shown);
-		const value = read(entry);
-		if (value !== null) placed.unshift({ at: next, value });
-	}
-	return placed;
+	places.sort((a, b) => a.index - b.index);
+	for (let each = places.length - 2; each >= 0; each--) places[each].at = Math.min(places[each].at, places[each + 1].at);
+	return places;
+}
+
+/** Entries at the index of the first shown message after each: what they say holds for lines from there on. */
+function placedEntries<T>(branch: readonly BranchEntry[], context: readonly MeterMessage[], entries: readonly { index: number; value: T }[]): { at: number; value: T }[] {
+	if (entries.length === 0) return [];
+	const places = shownPlaces(branch, context);
+	return entries.map(({ index, value }) => ({ at: places[firstFrom(places, index)]?.at ?? context.length, value }));
 }
 
 /** The reminders of the line that ends just before `context[end]`; null for one sent before the first was pinned. */
 export function styleAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => string | null {
-	const placed = placedEntries(branch, context, styleOf);
+	const placed = placedEntries(branch, context, marksOf(branch).styles);
 	return (end) => {
 		let style: string | null = null;
 		for (const each of placed) if (each.at <= end) style = each.value;
@@ -365,7 +399,7 @@ export function styleAtLines(branch: readonly BranchEntry[], context: readonly M
  * Lines before the first entry were written by an older build, so they name only the crossing.
  */
 export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
-	const records = placedEntries(branch, context, limitsRecordOf);
+	const records = placedEntries(branch, context, marksOf(branch).limits);
 	const unpinned = records.find(({ value }) => value.shown !== undefined)?.value.shownBefore;
 	const shownOn = (window = unpinned) => (window !== undefined ? { shown: window } : {});
 	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, ...(typeof value.target === "number" ? { target: value.target } : {}), repeat: value.repeat === true, words: value.words ?? 1, ...shownOn(value.shown) } as LineLimits }));
@@ -435,50 +469,72 @@ const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 const key = messageKey;
 
+interface Billed {
+	/** The provider of the newest reply so far, for spend that names none of its own. */
+	provider: string | undefined;
+	/** The user's messages and everything that cost something. */
+	entries: { index: number; user: boolean; costUsd: number }[];
+}
+
+const BILLED: Fold<BranchEntry, Billed, { subscriptions: string[]; subagentTool: string | null }> = {
+	start: () => ({ provider: undefined, entries: [] }),
+	add(billed, entry, index, _branch, { subscriptions, subagentTool }) {
+		const pricing: MeterPricing = { subscriptions: new Set(subscriptions), subagentTool };
+		const message = entry.type === "message" ? entry.message : undefined;
+		const user = message?.role === "user";
+		const costUsd = message ? costOf(message, pricing, billed.provider) : entryCost(entry, pricing, billed.provider);
+		if (user || costUsd > 0) billed.entries.push({ index, user, costUsd });
+		if (message?.role === "assistant") billed.provider = message.provider;
+	},
+};
+
 /** The branch's user messages and spend that `context` does not show, each placed by its position on the branch. */
 export function meterHidden(branch: readonly BranchEntry[], context: readonly MeterMessage[], pricing: MeterPricing): MeterHidden[] {
-	const shownAt = new Map<string, number>();
-	context.forEach((message, index) => {
-		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
-	});
-	// The provider of the newest reply before each entry, for spend that names none of its own.
-	const before: (string | undefined)[] = [];
-	let provider: string | undefined;
-	for (const entry of branch) {
-		before.push(provider);
-		if (entry.type === "message" && entry.message?.role === "assistant") provider = entry.message.provider;
-	}
+	const { entries } = folded(branch, BILLED, { subscriptions: [...pricing.subscriptions].sort(), subagentTool: pricing.subagentTool });
+	const places = shownPlaces(branch, context);
 	const hidden: MeterHidden[] = [];
-	let next = context.length;
-	// Backwards, so each hidden entry knows the first shown message after it.
-	for (let index = branch.length - 1; index >= 0; index--) {
-		const entry = branch[index];
-		const message = entry.type === "message" ? entry.message : undefined;
-		const shown = message ? shownAt.get(key(message)) : undefined;
-		if (shown !== undefined) {
-			next = Math.min(next, shown);
-			continue;
-		}
-		const user = message?.role === "user";
-		const costUsd = message ? costOf(message, pricing, before[index]) : entryCost(entry, pricing, before[index]);
-		if (user || costUsd > 0) hidden.push({ at: next, user, costUsd });
+	let next = 0;
+	for (const { index, user, costUsd } of entries) {
+		while (next < places.length && places[next].index < index) next++;
+		if (places[next]?.index !== index) hidden.push({ at: places[next]?.at ?? context.length, user, costUsd });
 	}
-	return hidden.reverse();
+	return hidden;
+}
+
+interface HiddenSums {
+	at: number;
+	messages: number;
+	cost: number;
+	priced: boolean;
+}
+
+const hiddenSums = new WeakMap<readonly MeterHidden[], HiddenSums[]>();
+
+/** What the hidden entries placed at or before `end` add up to; they stand in the order of their places. */
+function hiddenUpTo(hidden: readonly MeterHidden[], end: number): HiddenSums {
+	let sums = hiddenSums.get(hidden);
+	if (!sums) {
+		sums = [];
+		let sum: HiddenSums = { at: -1, messages: 0, cost: 0, priced: false };
+		for (const { at, user, costUsd } of hidden) {
+			const paid = costUsd > 0;
+			sum = { at, messages: sum.messages + (user ? 1 : 0), cost: paid ? sum.cost + costUsd : sum.cost, priced: sum.priced || paid };
+			if (sums[sums.length - 1]?.at === at) sums[sums.length - 1] = sum;
+			else sums.push(sum);
+		}
+		hiddenSums.set(hidden, sums);
+	}
+	let found: HiddenSums = { at: -1, messages: 0, cost: 0, priced: false };
+	for (const sum of sums) {
+		if (sum.at > end) break;
+		found = sum;
+	}
+	return found;
 }
 
 /** The meter of the call whose request ends just before `context[end]`; it reads nothing at or after `end`. */
 export function meterAt(context: readonly MeterMessage[], end: number, hidden: readonly MeterHidden[], contextWindow: number | null, pricing: MeterPricing): Meter {
-	let message = 0;
-	let cost = 0;
-	let priced = false;
-	for (const entry of hidden) {
-		if (entry.at > end) continue;
-		if (entry.user) message += 1;
-		if (entry.costUsd > 0) {
-			cost += entry.costUsd;
-			priced = true;
-		}
-	}
+	let { messages: message, cost, priced } = hiddenUpTo(hidden, end);
 	let call = 1;
 	let contextTokens: number | null = null;
 	// Replies kept through a compaction measured the context before it: none counts until one newer than the summary.
@@ -728,17 +784,20 @@ export async function subscriptionProviders(listCredentials: () => Promise<reado
 
 /** Of the lines out now, those a request had sent and none had left out when the branch ended at `index`, and the system text cut since. */
 function linesOutSince(branch: readonly BranchEntry[], index: number, out: ReadonlyMap<string, MeterLine>): LinesOut {
-	const until = branch.slice(0, index + 1);
-	const earlier = cutReplies(until as readonly CutEntry[], cutOf);
-	const sent = new Set(until.flatMap(({ message }) => (message?.role === "assistant" ? [key(message)] : [])));
+	const cut = cutReplies(branch as readonly CutEntry[], cutOf);
+	const { byKey } = branchFacts(branch as readonly CutEntry[]);
+	const sent = (reply: string) => (byKey.get(reply)?.[0] ?? Number.POSITIVE_INFINITY) <= index;
 	const system = branch.slice(index + 1).reduce((sum, entry) => sum + count(stampOf(entry)?.system?.tokens), 0);
-	return { system, lines: [...out].flatMap(([reply, line]) => (sent.has(reply) && !earlier.has(reply) ? [line] : [])), counted: (reply) => !earlier.has(messageKey(reply)) };
+	return { system, lines: [...out].flatMap(([reply, line]) => (sent(reply) && !cut.hadAt(reply, index) ? [line] : [])), counted: (reply) => !cut.hadAt(messageKey(reply), index) };
 }
 
 /** Whether the newest finished reply came from another model: this one's cache holds nothing of the conversation. */
 function answeredByAnother(branch: readonly BranchEntry[], modelKey: string | null): boolean {
-	const newest = [...branch].reverse().find(({ message }) => confirmedTokens(message as CountedMessage | undefined) > 0)?.message;
-	return newest !== undefined && modelKeyOf(newest as CountedMessage) !== modelKey;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const message = branch[index].message as CountedMessage | undefined;
+		if (message && confirmedTokens(message) > 0) return modelKeyOf(message) !== modelKey;
+	}
+	return false;
 }
 
 export interface MeterOptions {
@@ -773,8 +832,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const current = options.limits?.(modelKey, window) ?? null;
 			const before = current && (options.before?.(modelKey, window) ?? current);
 			const appends = appendsSystemText(ctx.model);
-			const lines = (cutFrom: string | null = null) => {
-				const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
+			const lines = (branch: readonly BranchEntry[], cutFrom: string | null = null) => {
 				const limitsAt = before && limitsAtLines(branch, context, before, window);
 				const cut = cutReplies(branch as readonly CutEntry[], cutOf, cutFrom);
 				const shown = new Map<string, MeterLine>();
@@ -784,17 +842,19 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 					return cut.has(key(reply));
 				};
 				// After the lines are built: a line takes its timestamp from the message before it, cut or not.
-				const cutSystem = (messages: (MeterMessage | MeterLine)[]) => (appends ? withoutSuperseded(messages as CountedMessage[], branch as readonly CutEntry[], systemCuts(branch)) : (messages as CountedMessage[]));
-				return { branch, shown, out, limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
+				const cutSystem = (messages: (MeterMessage | MeterLine)[]) => (appends ? withoutSuperseded(messages as CountedMessage[], branch as readonly CutEntry[], marksOf(branch).systemCuts) : (messages as CountedMessage[]));
+				return { shown, out, limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
 			};
+			// pi walks the whole session for a branch: one before the stamp and one with it.
+			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
 			let call: CallCount | undefined;
 			let cleaning = false;
 			if (options.limits) {
 				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
-				const cutFrom = options.stamp ? editedSinceRequest(ctx.sessionManager.getBranch() as unknown as CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
-				const { branch, limits, messages, shown, out } = lines(cutFrom);
+				const cutFrom = options.stamp ? editedSinceRequest(branch as readonly CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
+				const { limits, messages, shown, out } = lines(branch, cutFrom);
 				const model = countModel(ctx.model?.id);
-				const { byReply } = stampsByReply(branch);
+				const { stamps } = marksOf(branch);
 				// All but the fresh line: it depends on this count.
 				const earlier = messages.slice(0, -1);
 				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey)) : null;
@@ -803,7 +863,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 					const since = linesOutSince(branch, anchor, out);
 					return { ...since, system: since.system + (system?.tokens ?? 0) };
 				};
-				const counted = countCall(sent, branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null, outSince, system?.from === null);
+				const counted = countCall(sent, branch, model, modelKey, (reply) => stamps.get(key(reply))?.size ?? null, outSince, system?.from === null);
 				const target = limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null;
 				const fixed = systemTokens(asOnePrompt(sent), model) + (counted.request.kinds.tools ?? 0);
 				// A count past the window itself does not describe this model: nothing is concluded from it.
@@ -814,8 +874,8 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				cleaning = limits !== null && cleanupWords(limits, limits.shown ?? window, call.now) !== null;
 				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, size(line)])), sections: sectionUse(sent, model), model, modelKey, window, target };
 			}
-			await options.stamp?.(ctx.sessionManager.getBranch(), call, cleaning);
-			return { messages: lines().messages as unknown as typeof event.messages };
+			await options.stamp?.(branch, call, cleaning);
+			return { messages: lines(options.stamp ? (ctx.sessionManager.getBranch() as unknown as BranchEntry[]) : branch).messages as unknown as typeof event.messages };
 		});
 	};
 }

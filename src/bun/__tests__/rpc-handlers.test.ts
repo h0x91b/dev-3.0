@@ -1,4 +1,5 @@
 import { lastTurn } from "../extra-agent-exit-state";
+import { DEFAULT_AGENTS } from "../../shared/types";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
@@ -19571,12 +19572,29 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.objectContaining({
 				taskDescription: expect.stringContaining("Review all changes on this branch"),
 			}),
 			expect.anything(),
 		);
+	});
+
+	it.each([
+		["EU, never configured", "eu", undefined, "claude-auto-opus5-xhigh"],
+		["Japan, never configured", "jp", undefined, "claude-auto-opus48-xhigh"],
+		["US, never configured", "us", undefined, "claude-auto-opus5-xhigh"],
+		["EU, Opus 5.6 picked by hand", "eu", "claude-auto-opus56-xhigh", "claude-auto-opus56-xhigh"],
+	] as const)("picks the AI Review preset for Bedrock: %s", async (_name, geo, configId, expected) => {
+		mockedGetAllAgents.mockReturnValue(DEFAULT_AGENTS.map((a) => (a.id === "builtin-claude" ? { ...a, llmProvider: "bedrock", providerConfig: { bedrock: { geo } } } : a)));
+		const project = makeProject(configId ? { builtinColumnAgents: { "review-by-ai": { agentId: "builtin-claude", configId, prompt: "" } } } : {});
+		vi.mocked(repoConfig.resolveProjectConfig).mockResolvedValue(project);
+		try {
+			await triggerColumnAgentIfNeeded("review-by-ai", project, makeTask({ status: "review-by-ai", worktreePath: "/tmp/wt" }));
+			expect(agents.resolveCommandForAgent).toHaveBeenCalledWith("builtin-claude", expected, expect.anything(), expect.anything());
+		} finally {
+			mockedGetAllAgents.mockReturnValue([]);
+		}
 	});
 
 	it("uses custom prompt when provided", async () => {
@@ -19646,7 +19664,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.anything(),
 			expect.anything(),
 		);

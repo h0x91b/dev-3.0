@@ -6,7 +6,7 @@ import { qualifyPathsFor } from "../shared/path-refs";
 import { writerOnly } from "./path-ref-resolve";
 import { liveProjectDataDir, liveStorage } from "./project-storage-live";
 import type { Project, ProjectFocus, Task, TaskHistoryChange, TaskHistoryEntry, TaskMovement, TaskOrigin, TaskPriority, TaskStatus, TaskType, TipState } from "../shared/types";
-import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, getTaskOverview, getTaskTitle, isCoordinatorTask, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
+import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, getTaskOverview, getTaskTitle, isCoordinatorTask, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
 import {
 	decodeTerminalBackend,
 	isTerminalBackendIdentity,
@@ -223,7 +223,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 					project.builtinColumnAgents = {
 						"review-by-ai": {
 							agentId: legacy.agentId ?? DEFAULT_REVIEW_AGENT_ID,
-							configId: legacy.configId ?? DEFAULT_REVIEW_CONFIG_ID,
+							configId: legacy.configId ?? "",
 							prompt: legacy.reviewPrompt ?? "",
 						},
 					};

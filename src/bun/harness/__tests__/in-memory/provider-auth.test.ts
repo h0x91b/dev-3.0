@@ -29,6 +29,10 @@ describe("a sign-in the provider rejects, on the real host and worker", () => {
 		expect(named("early-openai").calls).toEqual(["sse 401 stale", "token 200 refresh-1", "sse 200 fresh"]);
 	});
 
+	it("renews a sign-in for image generation once across workers, only when it is about to run out", () => {
+		expect(named("renew-sign-in")).toMatchObject({ good: true, untouched: [], ready: [true, true], renewed: { calls: ["token 200 refresh-1"], access: "fresh", refresh: "refresh-2" }, refused: false });
+	});
+
 	it("shares one renewal between the model list, four turns and two workers, and repeats no tool", () => {
 		expect(named("early-list").calls).toEqual(["models 401 stale", "token 200 refresh-1", "models 200 fresh", "websocket 200 fresh"]);
 		expect(named("concurrent")).toEqual({ outcomes: ["settled", "settled", "settled", "settled"], refreshes: ["token 200 refresh-1"], effects: 1, rotated: "refresh-2" });
