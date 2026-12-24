@@ -57,10 +57,10 @@ describe("hourly tasks backup I/O", () => {
 			await updateTask(project, fixture[i].id, { overview: `burst-${i}` });
 		}
 
-		// Zero reads of anything under tasks-backups/, and the store is read once per
-		// mutation for the mutator load — never a second time to feed the backup.
+		// Zero reads of anything under tasks-backups/, and the store is read at most once per mutation, to compare its
+		// bytes where a fresh file's stamp proves nothing — never a second time to feed the backup.
 		expect(readPaths().filter((path) => path.includes("tasks-backups"))).toEqual([]);
-		expect(readPaths().filter((path) => path === TASKS_FILE)).toHaveLength(BURST - 1);
+		expect(readPaths().filter((path) => path === TASKS_FILE).length).toBeLessThan(BURST);
 	});
 
 	it("still snapshots once per hour, from the state before that hour's first save", async () => {

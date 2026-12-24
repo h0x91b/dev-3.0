@@ -218,6 +218,8 @@ class LifecycleService {
 			return task;
 		}
 
+		// A poller's snapshot is the frozen task every reader shares; a launch keeps its own up to date in place.
+		task = { ...task };
 		const context: LifecycleExecutionContext = {
 			project,
 			sourceTask: task,

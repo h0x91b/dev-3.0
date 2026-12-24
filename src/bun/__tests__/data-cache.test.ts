@@ -120,7 +120,7 @@ describe("CLI context index", () => {
 });
 
 describe("tasks read cache", () => {
-	it("serves repeated loads from cache as independent copies, without re-reading the file", async () => {
+	it("serves repeated loads from cache in arrays of their own, without re-reading the file", async () => {
 		const project = makeProject();
 		writeTasksFile([makeTask()]);
 
@@ -134,11 +134,8 @@ describe("tasks read cache", () => {
 		// Cache hit: no second disk read.
 		expect(loadingTasksLogCount()).toBe(1);
 
-		// Cache hits return independent copies.
 		expect(second).not.toBe(first);
-		expect(second[0]).not.toBe(first[0]);
-
-		first[0].title = "mutated";
+		expect(() => { first[0].title = "mutated"; }).toThrow(TypeError);
 		first.push(makeTask({ id: "phantom" }));
 		const third = await loadTasks(project);
 		expect(third).toHaveLength(1);

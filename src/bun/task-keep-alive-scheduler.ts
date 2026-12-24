@@ -77,8 +77,10 @@ async function tick(): Promise<void> {
 async function tickProject(project: Project): Promise<void> {
 	const tasks = await data.loadTasks(project);
 	const now = Date.now();
-	for (const task of tasks) {
-		if (!task.keepAlive?.enabled) continue;
+	for (const shared of tasks) {
+		if (!shared.keepAlive?.enabled) continue;
+		// Its own copy: every patch below is mirrored into it.
+		const task = { ...shared };
 		// Inert, exactly like hibernation/draft: the property forbids nothing here.
 		if (task.hibernated || task.draft) continue;
 		if (TERMINAL_STATUSES.includes(task.status)) continue;
