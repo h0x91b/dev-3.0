@@ -42,7 +42,7 @@ const packagePath = fileURLToPath(
 	new URL("../../../../node_modules/ghostty-web/package.json", import.meta.url),
 );
 
-const GHOSTTY_VERSION = "0.4.0-dev3.1" as const;
+const GHOSTTY_VERSION = "0.4.0-dev3.2" as const;
 // The repaired package preserves the parser data contract used by existing snapshots.
 export const GHOSTTY_PARSER_ID = "ghostty-web@0.4.0" as const;
 
