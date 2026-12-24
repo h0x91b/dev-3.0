@@ -223,6 +223,25 @@ describe("a discussion's card", () => {
 		expect(await screen.findByTestId("harness-discussion-lost")).toHaveTextContent("no longer in the reply");
 	});
 
+	it("finds its words again when the reply is drawn anew inside the same block, as a theme change does", async () => {
+		vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+			return (this.collapsed ? [] : [new DOMRect(-100, 0, 100, 20)]) as unknown as DOMRectList;
+		});
+		const made = vi.spyOn(document, "createRange");
+		await show({ discussions: [thread()] });
+		await screen.findByTestId("harness-discussion");
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
+		const block = screen.getByText(QUOTE, { selector: "[data-reply-entry] *" });
+		await act(async () => {
+			// happy-dom leaves ranges on the removed node; a browser folds them onto the block, which stays connected.
+			for (const { value } of made.mock.results) (value as Range).setStart(block, 0), (value as Range).collapse(true);
+			block.replaceChildren(document.createTextNode(QUOTE));
+			for (const run of [...resized]) run();
+			await new Promise((done) => requestAnimationFrame(done));
+		});
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
+	});
+
 	it("waits for the page its reply is on", async () => {
 		await show({ discussions: [thread({ anchor: { ...thread().anchor, entryId: "older" } })] });
 		expect(screen.queryByTestId("harness-discussion")).toBeNull();

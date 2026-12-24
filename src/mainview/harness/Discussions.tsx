@@ -130,7 +130,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			let known = found.current.get(item.id);
 			const roots = replyRoots(stream, item.anchor.entryId);
 			const text = roots.map((root) => root.textContent).join("\n");
-			if (!known || known.anchor !== item.anchor || known.text !== text || known.roots.some((root, index) => root !== roots[index]) || known.ranges.some((range) => !range.startContainer.isConnected)) {
+			if (!known || known.anchor !== item.anchor || known.text !== text || known.roots.some((root, index) => root !== roots[index]) || known.ranges.some((range) => range.collapsed || !range.startContainer.isConnected)) {
 				known = { anchor: item.anchor, roots, text, ranges: anchorRanges(item.anchor, stream) };
 				found.current.set(item.id, known);
 			}
