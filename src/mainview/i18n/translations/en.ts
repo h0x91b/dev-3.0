@@ -24,6 +24,7 @@ import fileExplorer from "./en/fileExplorer";
 import harness from "./en/harness";
 import imageGen from "./en/imageGen";
 import messageOffer from "./en/messageOffer";
+import permissionCard from "./en/permissionCard";
 import userProfile from "./en/userProfile";
 
 const en = {
@@ -53,6 +54,7 @@ const en = {
 	...harness,
 	...imageGen,
 	...messageOffer,
+	...permissionCard,
 	...userProfile,
 } as const;
 

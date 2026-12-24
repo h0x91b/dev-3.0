@@ -2,7 +2,7 @@ import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 import { claudeHookPaneId } from "./claude-prompt";
 import { parseClaudeToolStatus } from "../../shared/claude-status-hook";
-import { claudeToolHookFields } from "./claude-tool-fields";
+import { claudeToolHookFields, finishedCallDigest } from "./claude-tool-fields";
 
 /**
  * The hook output that hands Claude the drained messages next to the tool result.
@@ -47,6 +47,7 @@ export async function handleClaudePostTool(
 			...(paneId ? { paneId } : {}),
 			...(toolName ? { toolName } : {}),
 			...(toolUseId ? { toolUseId } : {}),
+			...finishedCallDigest(rawInput),
 		});
 		if (!response.ok) {
 			process.stderr.write(`dev3 Claude tool hook: ${response.error || "request failed"}\n`);

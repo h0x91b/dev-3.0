@@ -6,6 +6,7 @@ import { claudeApprovals } from "../claude-approval-state";
 import { heldForOtherPane } from "./held-for-other-pane";
 import { onItsWay } from "../card-delivery";
 import { moveTerminalCard } from "../terminal-card-move";
+import { permissionRegistry } from "../permission-requests/registry";
 import { noteClaudeHook } from "../claude-lifecycle-shadow";
 import { log, type Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
@@ -45,6 +46,7 @@ export const applyClaudeHookStatus: Handler = (params) => claudeApprovals.run(St
 	const { task: stored } = await resolveTaskFromParams(params);
 	const task = onItsWay(stored);
 	noteClaudeHook({ taskId: task.id, sessionId: params.sessionId, event, agentId: params.agentId });
+	if (event === "SubagentStop" && typeof params.sessionId === "string" && typeof params.agentId === "string") permissionRegistry.agentStopped(task.id, params.sessionId, params.agentId);
 	try {
 		const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
 		const target = claudeApprovals.apply(task.id, task.status, event, {

@@ -15,7 +15,7 @@ import { resolveTaskAcrossProjects, resolveTaskFromParams, parseSeqRef, withQual
 import type { ClaudeInboxState } from "../../shared/claude-inbox";
 import { claudeInboxTarget, deliverToClaude, recordClaudeInboxAcks } from "../claude-inbox";
 import * as data from "../data";
-import type { HarnessOfferCall, HarnessOfferHost, HarnessOfferReply } from "../harness/offer-tool";
+import type { HarnessOfferCall, HarnessOfferReply } from "../harness/offer-tool";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
@@ -42,7 +42,7 @@ async function offersDir(source: OfferSource): Promise<string> {
 }
 
 /** One turn's `offer_task_message` calls: they share the turn's limit. */
-export function offerHost(source: OfferSource): HarnessOfferHost {
+export function offerHost(source: OfferSource): { call: (call: HarnessOfferCall) => Promise<HarnessOfferReply> } {
 	let made = 0;
 	return {
 		async call(call) {
@@ -94,7 +94,7 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 	if (block) throw new Error(`${name} ${BLOCKED[block]}`);
 	const target = await bindTarget(project.id, task, typeof call.agent === "string" && call.agent.trim() ? call.agent.trim() : undefined);
 	const check = await checkTarget(task, target);
-	if (target.kind === "terminal" && check.verdict.kind === "blocked" && check.verdict.reason === "approval-open") throw new Error(`${name} shows a prompt in its terminal, and a message cannot answer it: ask the user to open that task`);
+	if (target.kind === "terminal" && check.verdict.kind === "blocked" && check.verdict.reason === "approval-open") throw new Error(`${name} shows a prompt in its terminal, and a message cannot answer it: call show_permission_requests, or ask the user to open that task`);
 	if (check.verdict.kind === "blocked") throw new Error(`${name} ${BLOCKED[check.verdict.reason]}`);
 	if (check.verdict.kind === "changed") throw new Error(`${name} moved on just now: look at it again`);
 	const answers = typeof call.answers === "string" && call.answers ? call.answers : undefined;

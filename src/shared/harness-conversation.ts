@@ -42,7 +42,7 @@ export interface HarnessToolResult {
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
 	userAborted?: true;
-	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
+	/** The stored card of an `offer_task_message` or `show_permission_requests` call: it asks the host for everything it shows. */
 	offerId?: string;
 	/** An `image_gen` call's image, or why there is none. */
 	imageGen?: HarnessImageGenResult;
