@@ -145,7 +145,7 @@ const help = {
 	"help.settings.devtools.body": "Presets de teclado de la terminal y el estado de instalación del CLI dev3.",
 	"help.settings.rateLimits.title": "Seguimiento de límites",
 	"help.settings.rateLimits.body":
-		"Muestra el uso en vivo de los límites de Claude/Codex en la cabecera, para que veas venir un límite antes de que detenga a tus agentes. El porcentaje se vuelve amarillo cerca del tope; desactívalo si no quieres el indicador.",
+		"Muestra el uso en vivo de los límites de Claude/Codex en la cabecera, y los de una suscripción de Claude en los chats de dev3 Agent, para que veas venir un límite antes de que detenga a tus agentes. El porcentaje se vuelve amarillo cerca del tope; desactívalo si no quieres el indicador.",
 	"help.settings.pxpipe.title": "Proxy de ahorro de tokens",
 	"help.settings.pxpipe.body":
 		"Un proxy local experimental (pxpipe) que renderiza el contexto voluminoso como imágenes para recortar tokens de entrada — a menudo ~2× más barato, algo más lento. Desactivado por defecto; activarlo desbloquea el preset «Fable 5 (cost trick)».",

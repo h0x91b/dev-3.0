@@ -46,6 +46,7 @@ beforeEach(() => {
 	request.getHarnessConversation.mockImplementation(async () => answers.conversation);
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
 	request.listHarnessModels.mockResolvedValue([]);
+	request.getAgentRateLimits.mockResolvedValue(null);
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listRecalledHarnessSteers.mockResolvedValue([]);

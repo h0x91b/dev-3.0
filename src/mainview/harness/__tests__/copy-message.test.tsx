@@ -12,6 +12,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { HARNESS_EVENT } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	editHarnessMessage: vi.fn(),
