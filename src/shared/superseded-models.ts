@@ -1,3 +1,4 @@
+import { isUneditedPreset } from "./shipped-preset";
 import { DEFAULT_AGENTS, type AgentConfiguration, type CodingAgent } from "./types/coding-agents";
 import { LLM_PROVIDER } from "./types/model-routing";
 
@@ -31,14 +32,15 @@ export interface OfferOptions {
 	pxpipeProxyEnabled?: boolean;
 }
 
-const shippedModels = new Map(DEFAULT_AGENTS.map((agent) => [agent.id, new Map(agent.configurations.map((c) => [c.id, c.model]))]));
+const shippedPresets = new Map(DEFAULT_AGENTS.map((agent) => [agent.id, new Map(agent.configurations.map((c) => [c.id, c]))]));
 
-/** True for a built-in preset that ships on a superseded model. A user's own preset, or one whose model they changed,
- *  never is; nor is any on a third-party backend, whose regions may not serve the newer models. */
+/** True for a built-in preset that ships on a superseded model. A user's own preset, or one they edited in any
+ *  way, never is; nor is any on a third-party backend, whose regions may not serve the newer models. */
 export function isSupersededPreset(agent: CodingAgent, config: AgentConfiguration): boolean {
 	if (agent.llmProvider && agent.llmProvider !== LLM_PROVIDER.Native) return false;
 	if (!config.model || !SUPERSEDED_MODELS[agent.id]?.has(config.model)) return false;
-	return shippedModels.get(agent.id)?.get(config.id) === config.model;
+	const shipped = shippedPresets.get(agent.id)?.get(config.id);
+	return !!shipped && isUneditedPreset(config, shipped);
 }
 
 /** The agent's presets to list for a new choice, in stored order. */

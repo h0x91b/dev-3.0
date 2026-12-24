@@ -60,6 +60,17 @@ describe("offeredConfigurations", () => {
 		expect(offeredConfigurations(own)).toEqual(own.configurations);
 	});
 
+	it("keeps a hidden preset the user edited, but not one that only predates a silent change of ours", () => {
+		const opus5 = claude.configurations.find((c) => c.id === "claude-auto-opus5-xhigh")!;
+		const plan = claude.configurations.find((c) => c.id === "claude-plan-opus48")!;
+		const listed = (config: AgentConfiguration) => offeredConfigurations({ ...claude, configurations: [config] }).length === 1;
+		expect(listed({ ...opus5, additionalArgs: ["--verbose"] })).toBe(true);
+		expect(listed({ ...opus5, name: "My reviewer" })).toBe(true);
+		expect(listed({ ...opus5, envVars: { ...opus5.envVars, MINE: "1" } })).toBe(true);
+		expect(listed({ ...opus5, version: 99, appendPrompt: "", additionalArgs: [] })).toBe(false);
+		expect(listed({ ...plan, additionalArgs: ["--allow-dangerously-skip-permissions"] })).toBe(false);
+	});
+
 	it("filters on the native backend only: Bedrock regions may lack the newer models", () => {
 		expect(offeredConfigurations({ ...claude, llmProvider: "bedrock" })).toEqual(claude.configurations);
 		expect(offeredConfigurations({ ...claude, llmProvider: "anthropic" })).toEqual(offeredConfigurations(claude));

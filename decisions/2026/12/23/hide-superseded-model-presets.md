@@ -12,14 +12,14 @@ Deleting a preset from `DEFAULT_AGENTS` does the wrong thing twice. `mergeWithDe
 
 The definitions stay. `SUPERSEDED_MODELS` in `src/shared/superseded-models.ts` names the models, and `offeredConfigurations` leaves their shipped presets out of every list a user or agent picks from: `buildPickerGroups` (launch dialogs, columns, Settings), the automation and AI Review selects, and `dev3 agent list`. `findConfig`, resume, favorites and statistics read the full list as before.
 
-A hidden preset is still listed when it is the current selection or the agent's default. A user's own preset, or a shipped one whose model they changed, is never hidden. The Settings preset library reaches hidden presets through its search field.
+A hidden preset is still listed when it is the current selection or the agent's default. A user's own preset, or a shipped one they edited in any way, is never hidden (`isUneditedPreset`). The Settings preset library reaches hidden presets through its search field.
 
 Two exceptions to the filter:
 
 - **Third-party backends.** Opus 5.6 and Sonnet 5.6 have no Bedrock profile in the EU or Japan (`BEDROCK_GEO_GAPS`), so an agent on Bedrock keeps the full list.
 - **The pxpipe proxy.** All its presets run on Fable 5. They appear once the user turns the proxy on, because that switch exists only to unlock them.
 
-GPT-5.6 Terra is the second newest Terra but is hidden too: OpenAI retired it in Codex in favour of GPT-6.1 Terra, which dev3 now ships. The Codex Plan presets moved from GPT-6 Sol to GPT-6.2 Sol, and the factory AI Review from Opus 5 to Opus 5.6.
+GPT-5.6 Terra is the second newest Terra but is hidden too: OpenAI retired it in Codex in favour of GPT-6.1 Terra, which dev3 now ships. The Codex Plan presets moved from GPT-6 Sol to GPT-6.2 Sol, without a version bump: a bump resets the name, model and arguments of an edited preset too. Only a row that still equals the old shipped one moves (`RETIRED_SHIPPED_PRESETS` in `src/bun/agents.ts`). The factory AI Review moved from Opus 5 to Opus 5.6.
 
 On Bedrock, an AI Review nobody configured stays on Opus 5, the previous default: AWS may refuse Opus 5.6 to an account without its data-retention terms, and dev3 cannot see that. Japan never had an Opus 5 profile, so it runs Opus 4.8 (`defaultReviewConfigId` in `src/shared/review-default.ts`). A model the user mapped to their own Bedrock id counts as served, and a saved pick is never replaced. The old stamped default `claude-bypass-sonnet` is now read as an empty id, "never chosen", instead of being rewritten to a fixed preset. Project Settings shows the same default, because saving any setting there stores it.
 
