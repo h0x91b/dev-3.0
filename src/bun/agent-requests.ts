@@ -65,7 +65,7 @@ export interface AgentRequestRequester {
 	sameBoard?: boolean;
 }
 
-interface PendingAgentRequest {
+export interface PendingAgentRequest {
 	requestId: string;
 	kind: AgentRequestKind;
 	taskId: string;
@@ -95,10 +95,8 @@ interface PendingAgentRequest {
 	wakeGraceUsed?: boolean;
 	/** Set once a user touched the dialog: the request then only ever gets an explicit answer. */
 	heldByUser?: boolean;
-	/** Launch only: connections of the CLI calls waiting on it; when all have closed the request is withdrawn. */
-	callerSignals?: Set<AbortSignal>;
-	/** A caller with no connection (an in-process one) never gives up. */
-	unwatchedCaller?: boolean;
+	/** Launch only: the CLI calls waiting on it; when all have closed the request is withdrawn. */
+	callers?: LaunchCallers;
 	withdrawTimer?: ReturnType<typeof setTimeout>;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
 	launchChoice?: AgentLaunchChoice;
@@ -204,7 +202,7 @@ export function createAgentRequest(
 		const existing = pendingByRequestId.get(existingId);
 		if (existing) {
 			log.info("Joining existing agent request", { kind, taskId: taskId.slice(0, 8), requestId: existingId });
-			watchCaller(existing);
+			if (existing.callers) addCaller(existing.callers);
 			// A retry joins the original deadline instead of extending it — otherwise
 			// an agent that re-asks every few minutes would postpone the launch forever.
 			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt };
@@ -227,7 +225,7 @@ export function createAgentRequest(
 	};
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
-	watchCaller(entry);
+	if (kind === "launch") bindCallers(entry);
 
 	if (autoApproveAt !== null) {
 		// The timer lives here, not in the dialog: the requesting CLI is blocked on
@@ -274,7 +272,7 @@ export function markAgentRequestShown(requestId: string): number | null {
  * been in front of anybody, so it waits — the display re-arms it in full
  * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
  * dropped it) the original rule applies again, except that a launch no client ever drew
- * keeps waiting: the CLI callers that give up withdraw it ({@link watchCaller}).
+ * keeps waiting: the CLI callers that give up withdraw it ({@link LaunchCallers}).
  */
 function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
 	entry.checkDueAt = Date.now() + delayMs;
@@ -494,7 +492,15 @@ export function completionAskAbsorbsMergeOffer(taskId: string, now = Date.now())
 	return known.state === "pending" || (known.state === "answered" && known.approved) || declineSettling(taskId, now);
 }
 
-const cliCall = new AsyncLocalStorage<{ signal: AbortSignal | undefined }>();
+/** The CLI calls waiting on one launch operation, counted from its start, so a call that joins before its request exists counts. */
+export interface LaunchCallers {
+	signals: Set<AbortSignal>;
+	/** A caller with no connection (an in-process one) never gives up. */
+	unwatched: boolean;
+	request?: PendingAgentRequest;
+}
+
+const cliCall = new AsyncLocalStorage<{ signal: AbortSignal | undefined; callers?: LaunchCallers }>();
 
 /** Runs a CLI call's handler: the launch requests it creates or joins learn when its connection closes. */
 export function runAsCliCall<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
@@ -504,33 +510,45 @@ export function runAsCliCall<T>(signal: AbortSignal | undefined, fn: () => Promi
 /** How long a launch whose callers have all gone is kept: a CLI re-attaching after a dropped socket must still find it. */
 export const AGENT_REQUEST_ABANDON_GRACE_MS = 10_000;
 
-/** Counts the current CLI call as waiting on a launch; once every counted call has closed, the launch is withdrawn. */
-function watchCaller(entry: PendingAgentRequest): void {
-	if (entry.kind !== "launch") return;
+/** A new operation's callers, with the current call counted. */
+export function newLaunchCallers(): LaunchCallers {
+	const callers: LaunchCallers = { signals: new Set(), unwatched: false };
+	addCaller(callers);
+	return callers;
+}
+
+/** Runs one operation so the launch request it creates is tied to `callers`. */
+export function runWithLaunchCallers<T>(callers: LaunchCallers, run: () => Promise<T>): Promise<T> {
+	return cliCall.run({ signal: cliCall.getStore()?.signal, callers }, run);
+}
+
+/** A call joined to an operation already running (a retry, a re-attach) waits on its request too. */
+export function addCaller(callers: LaunchCallers): void {
 	const signal = cliCall.getStore()?.signal;
 	if (!signal) {
-		entry.unwatchedCaller = true;
+		callers.unwatched = true;
 		return;
 	}
-	clearTimeout(entry.withdrawTimer);
-	(entry.callerSignals ??= new Set()).add(signal);
-	if (signal.aborted) withdrawIfAbandoned(entry);
-	else signal.addEventListener("abort", () => withdrawIfAbandoned(entry), { once: true });
+	if (callers.request) clearTimeout(callers.request.withdrawTimer);
+	callers.signals.add(signal);
+	if (signal.aborted) withdrawIfAbandoned(callers);
+	else signal.addEventListener("abort", () => withdrawIfAbandoned(callers), { once: true });
 }
 
-/** A retry joined to an operation already asking (so it never calls `createAgentRequest`) is a waiting caller too. */
-export function watchLaunchCaller(taskId: string): void {
-	const requestId = requestIdByKey.get(dedupKey("launch", taskId));
-	const entry = requestId ? pendingByRequestId.get(requestId) : undefined;
-	if (entry) watchCaller(entry);
+/** The request is created: it belongs to the operation's callers, or to the current call alone. */
+function bindCallers(entry: PendingAgentRequest): void {
+	const callers = cliCall.getStore()?.callers ?? newLaunchCallers();
+	callers.request = entry;
+	entry.callers = callers;
+	withdrawIfAbandoned(callers);
 }
 
-function withdrawIfAbandoned(entry: PendingAgentRequest): void {
-	if (entry.unwatchedCaller || [...(entry.callerSignals ?? [])].some((signal) => !signal.aborted)) return;
-	clearTimeout(entry.withdrawTimer);
-	entry.withdrawTimer = setTimeout(() => {
-		log.info("Withdrawing agent request — every CLI waiting on it has gone", { requestId: entry.requestId, taskId: entry.taskId.slice(0, 8) });
-		resolveAgentRequest(entry.requestId, { approved: false, stale: true });
+function withdrawIfAbandoned({ signals, unwatched, request }: LaunchCallers): void {
+	if (!request || unwatched || [...signals].some((signal) => !signal.aborted)) return;
+	clearTimeout(request.withdrawTimer);
+	request.withdrawTimer = setTimeout(() => {
+		log.info("Withdrawing agent request — every CLI waiting on it has gone", { requestId: request.requestId, taskId: request.taskId.slice(0, 8) });
+		resolveAgentRequest(request.requestId, { approved: false, stale: true });
 	}, AGENT_REQUEST_ABANDON_GRACE_MS);
 }
 

@@ -29,7 +29,7 @@ import { resolveAgentExitTargets } from "../agent-graceful-exit";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { captureExitBinding, exitBindingRefusal, extraAgentExitDeadlineMs, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { loadSettings } from "../settings";
-import { _resetAgentRequestsForTests, resolveAgentRequest, voidAgentRequest } from "../agent-requests";
+import { AGENT_REQUEST_ABANDON_GRACE_MS, _resetAgentRequestsForTests, pendingLaunchTarget, resolveAgentRequest, runAsCliCall, voidAgentRequest } from "../agent-requests";
 
 const project = { id: "project-1", name: "Fixture", path: "/repo" } as Project;
 const task = { id: "task-1", projectId: project.id, seq: 7, title: "Fixture task", status: "in-progress", worktreePath: "/repo/wt", lifecycleStartedAt: "start-1" } as Task;
@@ -218,6 +218,32 @@ describe("dev3 agent exit — confirmation", () => {
 		await expect(retry).resolves.toMatchObject({ outcome: "scheduled" });
 		expect(push.mock.calls.filter(([event]) => event === "agentLaunchRequested")).toHaveLength(1);
 		expect(scheduleExtraAgentExit).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("a dialog whose CLI callers give up", () => {
+	it("keeps the dialog while a repeated exit after a reconnect still waits, and withdraws it once the last caller leaves", async () => {
+		const first = new AbortController();
+		const second = new AbortController();
+		const firstExit = runAsCliCall(first.signal, () => exit());
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		const requestId = push.mock.calls[0][1].requestId;
+		const repeatedExit = runAsCliCall(second.signal, () => exit());
+		vi.useFakeTimers();
+		try {
+			first.abort();
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+			expect(pendingLaunchTarget(requestId)).not.toBeNull();
+
+			second.abort();
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+			expect(pendingLaunchTarget(requestId)).toBeNull();
+			expect(push).toHaveBeenCalledWith("agentRequestResolved", expect.objectContaining({ requestId }));
+		} finally {
+			vi.useRealTimers();
+		}
+		await Promise.allSettled([firstExit, repeatedExit]);
+		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
 	});
 });
 

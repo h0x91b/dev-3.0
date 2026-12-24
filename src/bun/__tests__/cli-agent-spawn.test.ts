@@ -19,7 +19,7 @@ import { loadSettings } from "../settings";
 import { DEFAULT_AGENTS } from "../../shared/types";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { listAgentAccounts } from "../agent-accounts";
-import { _resetAgentRequestsForTests, createAgentRequest, resolveAgentRequest, voidAgentRequest, pendingAgentLaunchDialogs } from "../agent-requests";
+import { AGENT_REQUEST_ABANDON_GRACE_MS, _resetAgentRequestsForTests, createAgentRequest, resolveAgentRequest, runAsCliCall, voidAgentRequest, pendingAgentLaunchDialogs, pendingLaunchTarget } from "../agent-requests";
 const project = { id: "project-1", name: "Fixture", path: "/repo" } as Project;
 const task = { id: "task-1", projectId: project.id, seq: 1, title: "Fixture task", status: "in-progress", worktreePath: "/repo/wt", lifecycleStartedAt: "start-1" } as Task;
 const push = vi.fn();
@@ -277,6 +277,29 @@ describe("managed CLI agent spawning", () => {
 		await expect(spawnCliAgent({ ...options(), prompt: "Different" })).rejects.toThrow("Another agent spawn");
 		await answer(true); await Promise.all([first, second]);
 		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledTimes(1);
+	});
+	it("keeps the request when a second identical spawn joined before it existed, and withdraws it once the last caller leaves", async () => {
+		const first = new AbortController();
+		const second = new AbortController();
+		const firstSpawn = runAsCliCall(first.signal, () => spawnCliAgent(options()));
+		const joinedSpawn = runAsCliCall(second.signal, () => spawnCliAgent(options()));
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		const requestId = push.mock.calls[0][1].requestId;
+		vi.useFakeTimers();
+		try {
+			first.abort();
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+			expect(pendingLaunchTarget(requestId)).not.toBeNull();
+
+			second.abort();
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+			expect(pendingLaunchTarget(requestId)).toBeNull();
+			expect(push).toHaveBeenCalledWith("agentRequestResolved", expect.objectContaining({ requestId }));
+		} finally {
+			vi.useRealTimers();
+		}
+		await Promise.allSettled([firstSpawn, joinedSpawn]);
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
 	it("releases a stale spawn so the next run can request a different agent prompt", async () => {
 		const pending = spawnCliAgent(options());

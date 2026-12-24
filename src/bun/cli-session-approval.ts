@@ -3,7 +3,7 @@ import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-ba
 import type { ApprovalReason } from "../shared/approval-reason";
 import { agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../shared/external-senders";
-import { type AgentRequestRequester, createAgentRequest, getAgentRequestState, setAgentLaunchDialog, watchLaunchCaller } from "./agent-requests";
+import { type AgentRequestRequester, createAgentRequest, getAgentRequestState, setAgentLaunchDialog, addCaller, newLaunchCallers, runWithLaunchCallers, type LaunchCallers } from "./agent-requests";
 import { getTask } from "./data";
 import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
@@ -114,16 +114,17 @@ export async function sameRunAfterApproval(project: Project, task: Task, changed
  * a different request for the same task is refused rather than queued behind it.
  */
 export function perTaskJoiner(conflict: string): <T>(taskId: string, signature: string, run: () => Promise<T>) => Promise<T> {
-	const pending = new Map<string, { signature: string; result: Promise<unknown> }>();
+	const pending = new Map<string, { signature: string; result: Promise<unknown>; callers: LaunchCallers }>();
 	return <T>(taskId: string, signature: string, run: () => Promise<T>): Promise<T> => {
 		const existing = pending.get(taskId);
 		if (existing) {
 			if (existing.signature !== signature) return Promise.reject(new Error(conflict));
-			watchLaunchCaller(taskId);
+			addCaller(existing.callers);
 			return existing.result as Promise<T>;
 		}
-		const result = run();
-		pending.set(taskId, { signature, result });
+		const callers = newLaunchCallers();
+		const result = runWithLaunchCallers(callers, run);
+		pending.set(taskId, { signature, result, callers });
 		return result.finally(() => pending.delete(taskId));
 	};
 }

@@ -3,7 +3,7 @@ import { findAgentConfig } from "../shared/agent-live-models";
 import { offeredConfigurations } from "../shared/superseded-models";
 import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
-import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog, watchLaunchCaller } from "./agent-requests";
+import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog, addCaller, newLaunchCallers, runWithLaunchCallers, type LaunchCallers } from "./agent-requests";
 import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
 import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
@@ -49,7 +49,7 @@ export async function listCliAgents() {
 }
 
 type SpawnOutcome = { approved: false; stale?: boolean } | { approved: true; spawn: SpawnAgentResult };
-const pendingSpawns = new Map<string, { signature: string; result: Promise<SpawnOutcome> }>();
+const pendingSpawns = new Map<string, { signature: string; result: Promise<SpawnOutcome>; callers: LaunchCallers }>();
 
 /** Check a launch variant, account included, against the installed agents; fills in the default agent and config. */
 export async function validateLaunchVariant(choice: LaunchVariant): Promise<LaunchVariant> {
@@ -163,10 +163,11 @@ export async function spawnCliAgent(opts: SpawnOptions): Promise<SpawnOutcome> {
 	const existing = pendingSpawns.get(opts.task.id);
 	if (existing) {
 		if (existing.signature !== signature) throw new Error("Another agent spawn is pending for this task — wait for its answer first.");
-		watchLaunchCaller(opts.task.id);
+		addCaller(existing.callers);
 		return existing.result;
 	}
-	const result = performSpawn(opts);
-	pendingSpawns.set(opts.task.id, { signature, result });
+	const callers = newLaunchCallers();
+	const result = runWithLaunchCallers(callers, () => performSpawn(opts));
+	pendingSpawns.set(opts.task.id, { signature, result, callers });
 	try { return await result; } finally { pendingSpawns.delete(opts.task.id); }
 }
