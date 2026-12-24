@@ -527,7 +527,7 @@ export interface ConversationDeps {
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
-	/** Moves the task's card for a turn that started or ended (H4a). */
+	/** Moves the task's card for a turn that started or ended (H4a), in the order it is called for one task. */
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
 	reconcile: (ids: TaskIds) => Promise<void>;
@@ -644,8 +644,6 @@ export class HarnessConversations {
 	private turns = new Map<string, TaskTurn>();
 	/** The context list being written, by task. */
 	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
-	/** Each task's board moves, chained so they land in the order the turn produced them. */
-	private boardMoves = new Map<string, Promise<void>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
 	private closing = new Set<string>();
 	/** Queued messages a starting drain already put in its turn, per task: no longer the user's to take back or edit. */
@@ -898,15 +896,11 @@ export class HarnessConversations {
 		return named;
 	}
 
+	/** `move` takes changes in as they come and keeps their order itself: an alert must not wait for an earlier board write. */
 	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
 		// The card's move is the turn's last write: a restart waits for it too.
 		const lease = this.gate.hold(this.workKey(ids.projectId, ids.taskId));
-		const next = (this.boardMoves.get(ids.taskId) ?? Promise.resolve()).then(() => move(ids)).catch(() => {});
-		this.boardMoves.set(ids.taskId, next);
-		void next.then(() => {
-			lease.release();
-			if (this.boardMoves.get(ids.taskId) === next) this.boardMoves.delete(ids.taskId);
-		});
+		void Promise.resolve().then(() => move(ids)).catch(() => {}).then(() => lease.release());
 	}
 
 	/** What the ledger says about turns this view did not see: one cut short, or one a newer dev3 ran. */

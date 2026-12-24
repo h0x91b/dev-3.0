@@ -2032,21 +2032,22 @@ describe("harness conversations", () => {
 		]);
 	});
 
-	it("lands a turn's end after its start, however long the start's move takes", async () => {
+	it("reports a turn's end without waiting for its start's move, and a restart waits for both", async () => {
 		let finishStart!: () => void;
-		const landed: string[] = [];
+		const seen: string[] = [];
 		const turnStatus = async (_ids: unknown, change: HarnessTurnChange) => {
+			seen.push(change.kind);
 			if (change.kind === "started") await new Promise<void>((resolve) => (finishStart = resolve));
-			landed.push(change.kind);
 		};
-		const { conversations } = service({ turnStatus });
+		const gate = new RestartGate();
+		const { conversations } = service({ turnStatus, restartGate: gate });
 		await conversations.send(project, task, "go");
 		release();
 		await settledPushes();
-		await vi.waitFor(() => expect(finishStart).toBeTypeOf("function"));
-		expect(landed).toEqual([]);
+		await vi.waitFor(() => expect(seen).toEqual(["started", "ended"]));
+		expect(gate.working()).toBe(1);
 		finishStart();
-		await vi.waitFor(() => expect(landed).toEqual(["started", "ended"]));
+		await vi.waitFor(() => expect(gate.working()).toBe(0));
 	});
 
 	it("keeps moving the card after a move failed", async () => {

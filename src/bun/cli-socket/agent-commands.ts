@@ -189,7 +189,6 @@ export const agentHandlers: Record<string, Handler> = {
 		// A launch that started during the capture replaced this agent: its exit says nothing about the new one.
 		if (!stillCurrent) return { moved: false };
 		if (task.status !== "in-progress" || task.hibernated) return { moved: false };
-		await moveTask({ projectId: project.id, taskId: task.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 		const code = exitCode === null ? "" : ` (exit code ${exitCode})`;
 		pushCliAttention({
 			taskId: task.id,
@@ -198,6 +197,8 @@ export const agentHandlers: Record<string, Handler> = {
 				? `The agent exited before it started${code}. Its terminal shows why.`
 				: `The agent exited${code}. Its terminal shows why.`,
 		});
+		// After the alert: a busy board can refuse the move, and the user must hear of the exit anyway.
+		await moveTask({ projectId: project.id, taskId: task.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 		return { moved: true };
 	}),
 	"agent.list": async () => (await import("../cli-agent-spawn")).listCliAgents(),
@@ -422,6 +423,8 @@ export const agentHandlers: Record<string, Handler> = {
 		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
 		const agyMidTurn = harness === "agy" && event === "UserPromptSubmit" && (!hookPane || paneTurnOpen(task.id, hookPane));
 		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(hookEventStartsTurn(event) && !agyMidTurn, target);
+		// Before the move: a busy board can refuse it, and the agent waits for the user anyway.
+		if (approvalHold && (target !== null || task.status === "user-questions")) await raiseTurnAttention(project, task, `Security hold — reply "${approvalHold}" in the terminal`);
 		if (target !== null && (task.status !== target || (task.customColumnId != null && !keepCustomColumn))) {
 			updated = await moveTask({
 				taskId: task.id,
@@ -439,10 +442,6 @@ export const agentHandlers: Record<string, Handler> = {
 			rememberResumeStatus(resumeKey, resumeStatus);
 		} else if (resumeKey && clearResumeStatus && (moveAccepted || heldByOtherPane)) {
 			forgetApprovalResumeStatus(resumeKey);
-		}
-
-		if (approvalHold && updated.status === "user-questions") {
-			await raiseTurnAttention(project, updated, `Security hold — reply "${approvalHold}" in the terminal`);
 		}
 
 		if (harness === "codex" && sessionId) {

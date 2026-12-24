@@ -57,6 +57,7 @@ export {
 	handleBellAutoStatus,
 	launchTaskWithAgentChoice,
 	moveTask,
+	moveTaskIf,
 	resetTaskToTodo,
 	setTaskStartBranch,
 } from "./rpc-handlers/task-lifecycle";
