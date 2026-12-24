@@ -303,7 +303,7 @@ export function holdsProfileRecords(text: string): boolean {
 
 /** Rendered only when something is recorded: with nothing to check, the rule and the meter's reminder would be noise. */
 const SECTION_CHECK =
-	"Before every reply to the user, silently check it against this profile. Levels of the topics it touches set its depth, terms and explanations. Preferences set its structure and format throughout: tables, charts, diagrams, interactive blocks, discussion replies. The user's explicit current instructions beat the profile; its preferences beat general style and format rules; the chosen reply style decides the rest. Never guess a preference from a level. Keep the check and the note to yourself.";
+	"Before every reply to the user, silently check it against this profile. Levels of the topics it touches set its depth, terms and explanations. Preferences set its structure and format throughout: tables, charts, diagrams, interactive blocks, discussion replies. The user's explicit current instructions beat the profile; its preferences beat general style and format rules; the chosen reply style decides the rest. Artifacts and texts for other people ignore this profile. Never guess a preference from a level. Keep the check and the note to yourself.";
 /** The meter's clause for every model call of a dev3 Agent turn that carries {@link SECTION_CHECK}. It holds no profile data, so it never goes stale. */
 export const PROFILE_CHECK_REMINDER = "check the current user profile before replying: levels set depth, preferences beat this style, explicit requests beat both";
 /** Instead of it once the profile is off or empty: a chat's history can still show the old profile and the old reminders. */
