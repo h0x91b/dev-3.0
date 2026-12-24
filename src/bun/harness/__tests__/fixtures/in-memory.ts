@@ -26,6 +26,8 @@ interface Thread {
 	workerData: unknown;
 	port: EventEmitter & { postMessage(message: unknown): void };
 	timers: Set<ReturnType<typeof setInterval>>;
+	/** pi's ids of the chats it opened provider sockets for. */
+	sockets: Set<string>;
 }
 
 /** Seconds on a free machine; other agents' runs have made it a hundred times slower. */
@@ -53,7 +55,7 @@ class MemoryWorker extends EventEmitter {
 				});
 			},
 		});
-		this.inside = { id: ++instances, env: { ...options.env }, globals: new Map(), workerData: structuredClone(options.workerData), port, timers: new Set() };
+		this.inside = { id: ++instances, env: { ...options.env }, globals: new Map(), workerData: structuredClone(options.workerData), port, timers: new Set(), sockets: new Set() };
 		const source = `${pathToFileURL(String(path)).href}?thread=${this.inside.id}`;
 		this.booted = thread.run(this.inside, () => import(/* @vite-ignore */ source)).catch((error) => {
 			if (this.ended) return;
@@ -73,9 +75,11 @@ class MemoryWorker extends EventEmitter {
 		if (this.ended) return 0;
 		this.ended = true;
 		for (const timer of this.inside.timers) clearInterval(timer);
-		// pi keeps its sockets, and which chats gave up on them, per module: a new worker starts without either.
-		closeOpenAICodexWebSocketSessions();
-		resetOpenAICodexWebSocketDebugStats();
+		// pi keeps its sockets, and which chats gave up on them, per module: they end with the worker that had them.
+		for (const session of this.inside.sockets) {
+			closeOpenAICodexWebSocketSessions(session);
+			resetOpenAICodexWebSocketDebugStats(session);
+		}
 		setImmediate(() => this.emit("exit", 0));
 		return 0;
 	}
@@ -89,22 +93,22 @@ interface Socket {
 	send(text: string): void;
 }
 interface Served {
-	fetch(request: Request, server: { timeout(): void; upgrade(request: Request, options?: { data?: unknown }): boolean }): Response | undefined | Promise<Response | undefined>;
+	fetch(request: Request, server: { timeout(): void; hang(): void; upgrade(request: Request, options?: { data?: unknown }): boolean }): Response | undefined | Promise<Response | undefined>;
 	websocket?: { message(socket: Socket, message: string): void };
 }
 const servers = new Map<string, Served>();
 /** Other machines the running scenario asked for: refused here, and named by `staysHere`. */
 const reachedOut = new Set<string>();
 
-/** What a socket does to a response: aborting the request cuts it short, before or during its body. */
-async function answer(served: Served, request: Request): Promise<Response> {
+/** What a socket does to a response: aborting the request cuts it short, before or during its body. `expire`: the caller's time limit passes now. */
+async function answer(served: Served, request: Request, expire?: () => void): Promise<Response> {
 	const { signal } = request;
 	const aborted = new Promise<never>((_, reject) => {
 		const stop = () => reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
 		if (signal.aborted) stop();
 		else signal.addEventListener("abort", stop, { once: true });
 	});
-	const response = await Promise.race([served.fetch(request, { timeout: () => {}, upgrade: () => false }), aborted]);
+	const response = await Promise.race([served.fetch(request, { timeout: () => {}, hang: () => expire?.(), upgrade: () => false }), aborted]);
 	aborted.catch(() => {});
 	if (!response) throw new TypeError("the fake sent no response");
 	if (!response.body) return response;
@@ -124,6 +128,7 @@ class MemoryWebSocket extends EventTarget {
 
 	constructor(url: string, options: { headers?: Record<string, string> } = {}) {
 		super();
+		thread.getStore()?.sockets.add(new Headers(options.headers).get("session-id") ?? "");
 		const target = new URL(url);
 		void this.open(target, new Request(`http://${target.host}${target.pathname}`, { headers: { ...options.headers, "x-memory-upgrade": "websocket" } }));
 	}
@@ -134,7 +139,7 @@ class MemoryWebSocket extends EventTarget {
 		let upgraded = false;
 		// `upgrade` is a header no Request may carry in Node.
 		const asked = new Proxy(request, { get: (real, key) => (key === "headers" ? { get: (name: string) => real.headers.get(name === "upgrade" ? "x-memory-upgrade" : name) } : Reflect.get(real, key, real)) });
-		await served?.fetch(asked, { timeout: () => {}, upgrade: (_, { data } = {}) => ((this.peer.data = data), (upgraded = true)) });
+		await served?.fetch(asked, { timeout: () => {}, hang: () => {}, upgrade: (_, { data } = {}) => ((this.peer.data = data), (upgraded = true)) });
 		if (this.readyState !== 0) return;
 		if (upgraded) {
 			this.served = served;
@@ -164,7 +169,8 @@ function installBun(): void {
 	let port = 20_000;
 	const hash = Object.assign((text: string) => createHash("sha256").update(text).digest().readBigUInt64LE(0), { crc32: (bytes: Uint8Array) => zlib.crc32(bytes) });
 	const bun = {
-		sleep: (ms: number) => new Promise((done) => setTimeout(done, ms)),
+		// So short a sleep is a look at some state again, which costs nothing here.
+		sleep: (ms: number) => new Promise((done) => setTimeout(done, ms <= 20 ? 1 : ms)),
 		serve: (served: Served) => {
 			port += 1;
 			const host = `127.0.0.1:${port}`;
@@ -177,11 +183,19 @@ function installBun(): void {
 	};
 	const present = (globalThis as { Bun?: object }).Bun ?? {};
 	(globalThis as { Bun?: unknown }).Bun = Object.assign(present, bun);
+	const timeouts = new WeakMap<AbortSignal, () => void>();
+	AbortSignal.timeout = (ms) => {
+		const caller = new AbortController();
+		const expire = () => caller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+		setTimeout(expire, ms).unref();
+		timeouts.set(caller.signal, expire);
+		return caller.signal;
+	};
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input, init);
 		const { host, hostname } = new URL(request.url);
 		const served = servers.get(host);
-		if (served) return answer(served, request);
+		if (served) return answer(served, request, init?.signal ? timeouts.get(init.signal) : undefined);
 		if (hostname !== "127.0.0.1") reachedOut.add(host);
 		throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED ${host}`), { code: "ECONNREFUSED" }) });
 	}) as typeof fetch;

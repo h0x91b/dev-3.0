@@ -11,7 +11,7 @@ describe("the system text of a long chat, on the requests really sent", () => {
 	type Legacy = { measured: number; system: number; versions: number; goal: boolean; meter: string };
 	type Row = { measured: number; system: number; messages: number; sections: Sections; keptPrefix: number };
 	type Out = {
-		matrix: Record<"append" | "replace", Record<string, Row[]>>;
+		matrix: { append: Record<string, Row[]> };
 		long: (Row & { step: string })[];
 		outcomes: string[];
 		texts: Record<string, string[]>;

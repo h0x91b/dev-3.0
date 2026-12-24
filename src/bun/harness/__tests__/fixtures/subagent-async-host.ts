@@ -286,8 +286,7 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** Stops thrown at the moment children finish: each ends once, whoever won, and its result is told at most once. */
 	async race() {
-		const rounds: { ended: number; stored: string[]; outcomes: string[] }[] = [];
-		for (const [round, delay] of [0, 60, 110, 125, 140, 155, 200].entries()) {
+		return Promise.all([0, 60, 110, 125, 140, 155, 200].map(async (delay, round) => {
 			const name = `race-${round}`;
 			const it = chat(name, {
 				parent: (step) => (step === 0 ? spawn(name, ["a", "b", "c"]) : { text: "waiting" }),
@@ -303,12 +302,11 @@ const live: Record<string, () => Promise<unknown>> = {
 			await it.send("go on");
 			await it.idle(it.ends() + 1);
 			await until("told", () => it.stored().length === 3);
-			rounds.push({
+			return {
 				ended: it.records().filter((record) => record.type === "subagent-ended").length, stored: it.stored().map((each) => each.slice(0, 1)).sort(),
 				outcomes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.outcome] : [])),
-			});
-		}
-		return rounds;
+			};
+		}));
 	},
 
 	/** Two chats of one task: neither hears the other's children, and stopping one leaves the other's at work. */
@@ -523,8 +521,14 @@ export async function runPhase(): Promise<unknown> {
 		await it.conversations.drain(project, it.task, { quiet: true });
 		result = { recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 };
 	} else {
+		// Alone and first: two chats with a child each show how many workers they take.
+		const asked = Object.entries(live).filter(([name]) => phase === "live" || name === phase).sort(([one], [other]) => Number(other === "isolation") - Number(one === "isolation"));
 		const results: Record<string, unknown> = {};
-		for (const [name, run] of Object.entries(live)) if (phase === "live" || name === phase) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+		const play = async ([name, run]: (typeof asked)[number]) => { results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); }); };
+		await play(asked[0]);
+		const spawned = workers.spawned.length;
+		// Side by side: each is a chat of its own, and mostly waits.
+		await Promise.all(asked.slice(1).map(play));
 		const alive = workers.spawned.filter((worker) => worker.isAlive);
 		const sessions = async () => (await Promise.all(alive.map((worker) => worker.stats()))).reduce((sum, stats) => sum + stats.liveSessions, 0);
 		let liveSessions = await sessions();
@@ -533,7 +537,7 @@ export async function runPhase(): Promise<unknown> {
 			await Bun.sleep(200);
 			liveSessions = await sessions();
 		}
-		result = { ...results, liveSessions, workers: workers.spawned.length };
+		result = { ...results, liveSessions, workers: spawned };
 	}
 	fake.stop();
 	await workers.pool.stopAll("done");

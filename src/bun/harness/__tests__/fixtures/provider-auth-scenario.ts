@@ -35,6 +35,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 
 	/** One account on one fake, with as many host "windows" and workers as a case needs. */
 	const world = (name: string, provider: Provider = "openai-codex") => {
+		const chat = (id: string) => `${name}-${id}`;
 		const fake = startFakeCodexAuth();
 		const dir = join(env.workDir, `auth-${name}`);
 		const agentDir = join(dir, "agent");
@@ -71,6 +72,9 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 				reconcile: async () => {},
 				liveTask: async (ids) => task(ids.taskId),
 			});
+			const until = async (what: string, happened: () => boolean) => {
+				for (const deadline = performance.now() + 60_000; !happened(); await Bun.sleep(20)) if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+			};
 			const task = (id: string) => ({ id, worktreePath: cwd, accountId: "contract" });
 			const view = async (id: string) => {
 				const { recovery, messages } = await conversations.conversation(project, task(id));
@@ -78,27 +82,30 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 				return { recovery: recovery ?? null, users: messages.filter((message) => message.role === "user").length, failed };
 			};
 			const ended = async (id: string, runId: string) => {
-				for (let i = 0; i < 3_000 && !pushes.some((push) => push.runId === runId && push.kind === "turn-ended"); i++) await Bun.sleep(20);
+				await until("the turn's end", () => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"));
 				const end = pushes.find((push) => push.runId === runId && push.kind === "turn-ended") as { outcome: string; error?: string; failure?: unknown } | undefined;
 				const ledger = readLedger(harnessTaskDataDir(join(dir, "home"), project, id));
 				const record = ledger.find((entry) => entry.type === "run-end" && entry.runId === runId) as { failure?: unknown; error?: string } | undefined;
 				return { outcome: end?.outcome ?? "none", error: end?.error ?? null, failure: end?.failure ?? null, recorded: record?.failure ?? null };
 			};
+			// pi knows a chat by its id for the whole process, so no two cases may share one.
 			return {
 				pushes,
-				view,
-				send: async (id: string, text: string, images: { data: string; mimeType: string }[] = []) => ended(id, (await conversations.send(project, task(id), text, { images })).runId),
+				view: (id: string) => view(chat(id)),
+				send: async (id: string, text: string, images: { data: string; mimeType: string }[] = []) => ended(chat(id), (await conversations.send(project, task(chat(id)), text, { images })).runId),
 				/** The way a task's first message and another agent's arrive. */
-				deliver: async (id: string, text: string) => {
+				deliver: async (name: string, text: string) => {
+					const id = chat(name);
 					conversations.enqueue(project, task(id), text);
-					for (let i = 0; i < 3_000 && !pushes.some((push) => push.taskId === id && push.kind === "turn-ended"); i++) await Bun.sleep(20);
+					await until("the delivered turn's end", () => pushes.some((push) => push.taskId === id && push.kind === "turn-ended"));
 					return ended(id, pushes.find((push) => push.taskId === id && push.kind === "turn-ended")?.runId ?? "");
 				},
-				retry: async (id: string) => {
+				retry: async (name: string) => {
+					const id = chat(name);
 					const before = pushes.length;
 					const runId = (await conversations.conversation(project, task(id))).recovery?.runId ?? "";
 					if (!(await conversations.retry(project, task(id), runId))) return null;
-					for (let i = 0; i < 3_000 && !pushes.slice(before).some((push) => push.kind === "turn-ended"); i++) await Bun.sleep(20);
+					await until("the retry's end", () => pushes.slice(before).some((push) => push.kind === "turn-ended"));
 					return pushes.slice(before).flatMap((push) => (push.kind === "turn-ended" ? [push.outcome] : []))[0] ?? "none";
 				},
 			};
@@ -118,7 +125,10 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		};
 		return { scan, fake, workers, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
 	};
-	const scene = async (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => {
+	const scenes: Promise<void>[] = [];
+	/** Every case is an account, a fake and workers of its own, so they run side by side. */
+	const scene = (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => void scenes.push(play(name, run, provider));
+	const play = async (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => {
 		if (only && only !== name) return;
 		const w = world(name, provider);
 		try {
@@ -132,20 +142,20 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 	};
 	const refuseAlways = (fake: FakeCodexAuth) => fake.exchanges.clear();
 
-	await scene("early", async (w) => {
+	scene("early", async (w) => {
 		const host = w.host();
 		const first = await host.send("t", "hello");
 		const calls = w.calls();
 		const second = await host.send("t", "again");
 		return { first, calls, second, after: w.calls(), view: await host.view("t"), rotated: w.stored().refresh };
 	});
-	await scene("early-list", async (w) => {
+	scene("early-list", async (w) => {
 		w.fake.openLists = false;
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(() => true) };
 	});
 	// Image generation's own renewal: the host reads auth.json after it.
-	await scene("renew-sign-in", async (w) => {
+	scene("renew-sign-in", async (w) => {
 		const [a, b] = [w.spawn(), w.spawn()];
 		const good = await a.renewSignIn("openai-codex");
 		const untouched = w.calls();
@@ -155,18 +165,18 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		w.store(w.oauth(STALE, "refresh-9", Date.now() - 1_000));
 		return { good, untouched, ready, renewed, refused: await a.renewSignIn("openai-codex") };
 	});
-	await scene("early-openai", async (w) => {
+	scene("early-openai", async (w) => {
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
 	}, "openai");
-	await scene("concurrent", async (w) => {
+	scene("concurrent", async (w) => {
 		const [a, b] = [w.host(), w.host()];
 		const ends = await Promise.all([a.send("t1", "one"), a.send("t2", "two"), b.send("t3", "three"), b.send("t4", "tool")]);
 		const calls = w.calls((kind) => kind === "token");
 		return { outcomes: ends.map((end) => end.outcome), refreshes: calls, effects: w.effects(), rotated: w.stored().refresh };
 	});
 	// Tokens that name no account: only the noted renewal says the new one is the same sign-in.
-	await scene("two-workers", async (w) => {
+	scene("two-workers", async (w) => {
 		w.names.set("opaque-old", "old").set("opaque-new", "new");
 		w.store(w.oauth("opaque-old", "refresh-1"));
 		w.fake.exchanges.set("refresh-1", { access: "opaque-new", refresh: "refresh-2" });
@@ -176,7 +186,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		const noted = readFileSync(join(w.agentDir, RENEWALS_FILE), "utf8");
 		return { ends, calls: w.calls(), workers: w.workers.length, tokensInFile: ["opaque-old", "opaque-new", "refresh-1", "refresh-2"].filter((secret) => noted.includes(secret)) };
 	}, "openai");
-	await scene("rotated-elsewhere", async (w) => {
+	scene("rotated-elsewhere", async (w) => {
 		const host = w.host();
 		w.fake.beforeReject = () => {
 			w.fake.beforeReject = null;
@@ -185,7 +195,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		};
 		return { end: await host.send("t", "hello"), refreshes: w.calls((kind) => kind === "token") };
 	});
-	await scene("refused", async (w) => {
+	scene("refused", async (w) => {
 		refuseAlways(w.fake);
 		const host = w.host();
 		const first = await host.send("t", "hello");
@@ -205,7 +215,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		w.fake.accepted.add(FRESH);
 		w.store(w.oauth(FRESH, "refresh-9"));
 	};
-	await scene("delivered", async (w) => {
+	scene("delivered", async (w) => {
 		refuseAlways(w.fake);
 		const host = w.host();
 		const first = await host.deliver("t", "hello");
@@ -213,7 +223,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		signInAgain(w);
 		return { first, view, retried: await host.retry("t"), last: await host.view("t") };
 	});
-	await scene("resized-image", async (w) => {
+	scene("resized-image", async (w) => {
 		refuseAlways(w.fake);
 		const host = w.host();
 		const file = join(w.cwd, "wide.png");
@@ -223,7 +233,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		signInAgain(w);
 		return { first, view, retried: await host.retry("t"), last: await host.view("t") };
 	});
-	await scene("refresh-down", async (w) => {
+	scene("refresh-down", async (w) => {
 		w.fake.tokenDown = 503;
 		const host = w.host();
 		const first = await host.send("t", "hello");
@@ -232,13 +242,13 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		w.calls();
 		return { first, view, retried: await host.retry("t"), refreshes: w.calls((kind) => kind === "token"), last: await host.view("t") };
 	});
-	await scene("expired", async (w) => {
+	scene("expired", async (w) => {
 		w.store(w.oauth(STALE, "refresh-1", Date.now() - DAY));
 		refuseAlways(w.fake);
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
 	});
-	await scene("other-account", async (w) => {
+	scene("other-account", async (w) => {
 		const other = chatgptToken("other", "acc-2", "user-2");
 		w.names.set(other, "other");
 		const host = w.host();
@@ -248,7 +258,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		};
 		return { first: await host.send("t", "hello"), calls: w.calls((kind) => kind === "websocket" || kind === "sse"), view: await host.view("t") };
 	});
-	await scene("became-key", async (w) => {
+	scene("became-key", async (w) => {
 		const host = w.host();
 		w.names.set("sk-paid", "key");
 		w.fake.beforeReject = () => {
@@ -257,12 +267,12 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		};
 		return { first: await host.send("t", "hello"), calls: w.calls((kind) => kind === "sse"), view: await host.view("t") };
 	}, "openai");
-	await scene("rejected-key", async (w) => {
+	scene("rejected-key", async (w) => {
 		w.store({ type: "api_key", key: "sk-dead" });
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
 	}, "openai");
-	await scene("always-401", async (w) => {
+	scene("always-401", async (w) => {
 		const host = w.host();
 		w.fake.beforeReject = () => w.fake.accepted.clear();
 		w.fake.exchanges.set("refresh-1", { access: chatgptToken("dud"), refresh: "refresh-2" });
@@ -271,43 +281,43 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		w.fake.accepted.add = (token) => (token === chatgptToken("dud") ? w.fake.accepted : real(token));
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
 	});
-	await scene("denied", async (w) => {
+	scene("denied", async (w) => {
 		w.fake.accepted.add(STALE);
 		w.fake.deny = { status: 403, body: { error: { message: "Forbidden for authentication reasons", code: "forbidden" } } };
 		const host = w.host();
 		return { first: await host.send("t", "hello"), refreshes: w.calls((kind) => kind === "token"), view: await host.view("t") };
 	});
 	const resetsAt = Math.floor(Date.now() / 1000) + 7_200;
-	await scene("rate-limit", async (w) => {
+	scene("rate-limit", async (w) => {
 		w.fake.accepted.add(STALE);
 		w.fake.deny = { status: 429, body: { error: { message: "Too many requests", code: "rate_limit_exceeded" } }, headers: { "Retry-After": "900" } };
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
 	});
-	await scene("usage-limit", async (w) => {
+	scene("usage-limit", async (w) => {
 		w.fake.accepted.add(STALE);
 		w.fake.deny = { status: 429, body: { error: { message: "The usage limit has been reached", type: "usage_limit_reached", plan_type: "Plus", resets_at: resetsAt } } };
 		const host = w.host();
 		return { first: await host.send("t", "hello"), view: await host.view("t"), resetsAt: new Date(resetsAt * 1000).toISOString() };
 	});
-	await scene("partial", async (w) => {
+	scene("partial", async (w) => {
 		w.fake.accepted.add(STALE);
 		const host = w.host();
 		return { first: await host.send("t", "partial-401"), calls: w.calls(), view: await host.view("t"), retried: await host.retry("t") };
 	});
-	await scene("after-tool", async (w) => {
+	scene("after-tool", async (w) => {
 		w.fake.accepted.add(STALE);
 		const host = w.host();
 		return { first: await host.send("t", "tool-late-401"), effects: w.effects(), calls: w.calls(), view: await host.view("t") };
 	});
-	await scene("models", async (w) => {
+	scene("models", async (w) => {
 		w.fake.openLists = false;
 		const worker = w.spawn();
 		const listed = await worker.models();
 		const calls = w.calls(() => true);
 		return { calls, unconfirmed: listed.filter((model) => model.unconfirmed).length, count: listed.length };
 	});
-	await scene("models-after-sign-in", async (w) => {
+	scene("models-after-sign-in", async (w) => {
 		w.fake.openLists = false;
 		refuseAlways(w.fake);
 		const worker = w.spawn();
@@ -320,5 +330,6 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		const after = (await worker.models()).filter((model) => model.unconfirmed).length;
 		return { before, first, backedOff, after, asked: w.calls(() => true) };
 	});
+	await Promise.all(scenes);
 	return { ...out, leaks: { found: leaks, scanned } };
 }
