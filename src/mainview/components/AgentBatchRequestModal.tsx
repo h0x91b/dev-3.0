@@ -73,11 +73,7 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 	useEffect(() => {
 		queuedAgentRequests.batchRows = batches
 			.filter((b) => !(onScreen && b === current))
-			.flatMap((b) => {
-				const rows = b.rows.filter((r) => r.kind === "launch");
-				const arrivedAt = Math.min(...rows.map((r) => r.arrivedAt));
-				return rows.map((r) => ({ id: r.requestId, arrivedAt }));
-			});
+			.flatMap((b) => b.rows.filter((r) => r.kind === "launch").map((r) => r.requestId));
 	}, [batches, current, onScreen]);
 	useEffect(() => () => { queuedAgentRequests.batchRows = []; }, []);
 

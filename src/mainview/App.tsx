@@ -448,8 +448,7 @@ function App() {
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.
 	useEffect(() => {
-		const queued = agentRequests.filter((request) => request !== agentRequestOnScreen);
-		queuedAgentRequests.requests = queued.map((request) => ({ id: request.requestId, arrivedAt: "env" in request ? undefined : request.arrivedAt }));
+		queuedAgentRequests.requests = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
 	}, [agentRequests, agentRequestOnScreen]);
 	useEffect(() => () => { queuedAgentRequests.requests = []; }, []);
 

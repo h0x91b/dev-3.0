@@ -88,7 +88,7 @@ describe("a key held down counts as the user working", () => {
 	});
 
 	it("lists queued requests as held while a key stays down past the quiet window", () => {
-		queuedAgentRequests.requests = [{ id: "req-1" }];
+		queuedAgentRequests.requests = ["req-1"];
 		down("AltLeft", { altKey: true });
 		advance(UNSOLICITED_DIALOG_IDLE_MS * 2);
 		expect(agentRequestsHeldForInput()).toEqual(["req-1"]);

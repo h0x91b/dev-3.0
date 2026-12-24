@@ -79,8 +79,8 @@ export function msUntilTurn(since: number, bounded: boolean, boundFrom: number, 
 
 /**
  * The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window.
- * A waiter past its absolute bound is left out: its launch is released by its own bound
- * ({@link queuedIds}), and it must not release the younger requests behind it.
+ * A waiter past its absolute bound is left out: it opens on its own, and a bound it
+ * cannot use (a dialog on screen, a viewer) must not release the requests behind it.
  */
 function msUntilAnyTurn(now: number): number {
 	let soonest = Number.POSITIVE_INFINITY;
@@ -91,21 +91,11 @@ function msUntilAnyTurn(now: number): number {
 	return Number.isFinite(soonest) ? soonest : msUntilUserIdle(now);
 }
 
-/** A queued request's id; `arrivedAt` is when a launch reached the page, absent for a secret. */
-type QueuedRequest = { id: string; arrivedAt?: number };
-
 /**
  * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
  * `requests` current, `AgentBatchRequestModal` `batchRows`, the launch rows of batches not on screen.
  */
-export const queuedAgentRequests: { requests: QueuedRequest[]; batchRows: QueuedRequest[] } = { requests: [], batchRows: [] };
-
-/** The queued ids; with `now`, a launch whose bound from arrival has passed is left out: its CLI gives up soon after. */
-function queuedIds(now?: number): string[] {
-	return [...queuedAgentRequests.requests, ...queuedAgentRequests.batchRows]
-		.filter(({ arrivedAt }) => now === undefined || arrivedAt === undefined || now - arrivedAt < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS)
-		.map(({ id }) => id);
-}
+export const queuedAgentRequests: { requests: string[]; batchRows: string[] } = { requests: [], batchRows: [] };
 
 /**
  * The queued requests this page holds for its user's sake, asked at heartbeat time.
@@ -114,16 +104,16 @@ function queuedIds(now?: number): string[] {
  * Answering that stack counts as being active here, though it opens no turn.
  * A request waiting behind another dialog — one the user may have walked away from —
  * keeps its deadline, so an absent user's launches still approve themselves.
- * A launch is released once {@link LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS} has passed since it
- * arrived, a secret ahead of it or not; only a viewer holds it longer.
+ * A queued request that was never shown is held whatever its age: its CLI times out
+ * rather than auto-approve a launch the user never saw.
  */
 export function agentRequestsHeldForInput(now: number = Date.now()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
+	const queued = [...queuedAgentRequests.requests, ...queuedAgentRequests.batchRows];
 	// A viewer holds them whether or not the user is active: a launch must not approve itself unseen behind it.
-	if (owner === null && viewerHolds > 0) return queuedIds();
+	if (owner === null && viewerHolds > 0) return queued;
 	const untilTurn = owner !== null ? msUntilUserIdle(now, { includeAnswers: true }) : msUntilAnyTurn(now);
-	if (untilTurn === 0) return [];
-	return queuedIds(now);
+	return untilTurn === 0 ? [] : queued;
 }
 
 function tryTakeTurn(id: string, holdsQueue: boolean, waitForQuiet = true): boolean {
