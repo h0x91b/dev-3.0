@@ -32,7 +32,8 @@ import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
 import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
-import { type RoutedVariant, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { pickedEarlier } from "../../shared/launch-payment";
+import { rememberPayments, type RoutedVariant, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -450,11 +451,11 @@ async function debugEmitTaskSound(params: { status: "completed" | "cancelled" })
 }
 
 /** A dev3 variant's effort pick for the task patch (one that picked none keeps the task's own), and why Auto chose its account. */
-function dev3Choice(variant: RoutedVariant): Pick<Task, "harnessThinkingLevel" | "accountPick"> {
+function dev3Choice(variant: RoutedVariant): Pick<Task, "harnessThinkingLevel" | "accountPick" | "harnessPayment"> {
 	return {
 		...(variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {}),
-		// Written even when unset: a relaunch on a picked account must not keep an older Auto's reason.
-		...(isDev3Variant(variant) ? { accountPick: variant.accountPick } : {}),
+		// Written even when unset: a relaunch on a picked account must not keep an older Auto's reason or payment.
+		...(isDev3Variant(variant) ? { accountPick: variant.accountPick, harnessPayment: variant.harnessPayment } : {}),
 	};
 }
 
@@ -667,7 +668,7 @@ async function deferAutoLaunchUntilReset(
 	const at = await autoLaunchDeferral(project, variants, routes);
 	if (at == null) return null;
 	const when = new Date(Math.max(at, Date.now() + 60_000));
-	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants } });
+	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants: rememberPayments(variants) } });
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 	pushCliAttention({
 		taskId: task.id,
@@ -1496,7 +1497,7 @@ async function scheduleTaskLaunch(params: {
 		scheduledLaunch: {
 			at: at.toISOString(),
 			targetStatus: params.targetStatus,
-			variants: params.variants,
+			variants: rememberPayments(params.variants),
 		},
 	});
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
@@ -1528,7 +1529,7 @@ export async function fireScheduledLaunch(project: Project, task: Task): Promise
 		taskId: task.id,
 		projectId: project.id,
 		targetStatus: sched.targetStatus,
-		variants: sched.variants,
+		variants: sched.variants.map(pickedEarlier),
 	});
 	log.info("Scheduled launch fired", {
 		taskId: task.id.slice(0, 8),

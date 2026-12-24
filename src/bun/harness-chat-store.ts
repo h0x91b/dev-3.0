@@ -26,6 +26,7 @@ export function conversationTask(task: Task, chatId: string): Task {
 		...task, id: harnessConversationKey(task.id, chat.id), agentId: DEV3_AGENT_ID,
 		accountId: chat.accountId, accountLabel: chat.accountLabel, configId: chat.configId, foreignBypass: chat.foreignBypass,
 		harnessThinkingLevel: chat.harnessThinkingLevel,
+		harnessPayment: chat.harnessPayment,
 		harnessContextBudget: chat.harnessContextBudget,
 		// Auto placed the task's first chat, not this one.
 		accountPick: null,

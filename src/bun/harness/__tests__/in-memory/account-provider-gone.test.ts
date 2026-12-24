@@ -11,13 +11,15 @@ describe("a model whose provider the account no longer has", () => {
 	const gone = () => (observed as {
 		pins: Record<"exact" | "otherKey" | "otherSubscription" | "codexToOpenaiKey" | "codexToOpenai" | "openaiToCodex", Paid>;
 		defaults: Record<"settingsModel" | "startupModel" | "noModel", Paid>;
-		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
+		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider" | "keyAllowed", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
 		children: Record<string, object>;
 		rolePay: Record<string, { sent: Partial<Record<string, number>>; ends: string[] }>;
-		midway: object;
+		midway: Record<string, object>;
+		cleanups: Record<"onPlan" | "onKey", { sent: Paid; answer: string }>;
 	});
 	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
+	const asksAboutKey = expect.stringMatching(/^nothing: This chat was on a subscription, and an API key would now pay for it/);
 	const needsPlan = expect.stringMatching(/no (Claude|ChatGPT \(Codex\)) subscription signed in now/);
 
 	it("is never sent on another provider that has the same model id, whether a key or a subscription pays there", () => {
@@ -34,11 +36,9 @@ describe("a model whose provider the account no longer has", () => {
 		expect(gone().defaults).toEqual({ settingsModel: signedOut("Claude"), startupModel: signedOut("Claude"), noModel: ["acmeKey"] });
 	});
 
-	it("stops a running chat, its restart and its retry until the sign-in is back; a pin says nothing of who paid at that provider", () => {
-		// KNOWN WRONG (<seq:3310>): `keyOfTheSameProvider` should be refused. The chat was picked on a subscription, and dev3 must never move
-		// it to a paid key by itself, but a pin stores no payment kind to compare with. Both go out on the key: the message
-		// sent now, and the one a refused restart had left in the queue.
-		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: ["claudeKey", "claudeKey"] });
+	it("stops a running chat, its restart and its retry until the sign-in is back, and asks before a key at that provider pays", () => {
+		// `keyAllowed`: the user said yes. The message sent now goes, and the one a refused restart had left in the queue.
+		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: asksAboutKey, keyAllowed: ["claudeKey", "claudeKey"] });
 	});
 
 	it("keeps Auto on a subscription at every turn, even at the same provider, until the user picks the key by hand", () => {
@@ -51,8 +51,16 @@ describe("a model whose provider the account no longer has", () => {
 		});
 	});
 
-	it("sends no further request of Auto's running turn once its sign-in becomes a key, and compacts on the plan", () => {
-		expect(gone().midway).toEqual({ changed: ["claude"], error: expect.stringContaining("no longer on one on this account"), planBack: ["claude"], compacted: ["claude", "claude"] });
+	it.each([
+		["auto", needsPlan],
+		["pin", asksAboutKey],
+	])("sends no further request of a running turn (%s) once its sign-in becomes a key, and compacts on the plan only", (from, compactedOnKey) => {
+		expect(gone().midway[from]).toEqual({ changed: ["claude"], error: expect.stringContaining("no longer on one on this account"), planBack: ["claude"], compacted: ["claude", "claude"], compactedOnKey });
+	});
+
+	it("sends nothing on the key after the agent cleaned its context up in a turn", () => {
+		const answer = expect.stringMatching(/^Queued 1 edit/);
+		expect(gone().cleanups).toEqual({ onPlan: { sent: ["claude", "claude"], answer }, onKey: { sent: ["claude"], answer } });
 	});
 
 	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {

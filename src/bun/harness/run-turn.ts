@@ -2,6 +2,7 @@
  * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
+import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
@@ -93,6 +94,9 @@ export interface HarnessTaskTurn {
 	route?: HarnessRunRoute;
 	modelPicked?: true;
 	subscriptionOnly?: HarnessTurnRequest["subscriptionOnly"];
+	keepSubscription?: HarnessTurnRequest["keepSubscription"];
+	/** What pays for the model as the turn starts, recorded in `run-start`. */
+	payment?: PaymentKind;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
 	/** The user's own token limits this turn runs on, read as it starts. */
@@ -293,6 +297,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
+			...(turn.payment ? { payment: turn.payment } : {}),
 		});
 		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);
@@ -318,6 +323,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.edit ? { edit: turn.edit } : {}),
 			model: turn.model,
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
+			...(turn.keepSubscription ? { keepSubscription: true as const } : {}),
 			...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 			...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
 			...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
