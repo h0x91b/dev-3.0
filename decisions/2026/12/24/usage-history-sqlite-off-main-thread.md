@@ -23,7 +23,8 @@
 
 - An older version does not see v2. It rebuilds from its own v1 and the transcripts still on disk, so usage whose transcripts were deleted while only the new version ran is missing there. Nothing is lost for the new version.
 - Until v1 is removed by hand, both files occupy disk.
-- While an older version keeps rewriting v1, each rewrite costs the worker one streamed re-import.
+- While an older version keeps rewriting v1, each rewrite costs the worker one streamed re-import: about 8 s of CPU for 296 MB.
+- Transcripts over 2 GB used to fail with `ENOMEM` and were skipped. They are read now, so totals rise once by what was missing.
 - The Gemini, Cursor, Copilot, OpenCode, pi and omp collectors still read one session file at a time whole, in the worker.
 
 ## Alternatives considered

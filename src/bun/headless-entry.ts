@@ -45,6 +45,7 @@ import { describeViewsDir, headlessViewsCandidates, readBundleSidecarViewsDir, r
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { startSelfUpdateWatch, stopSelfUpdateWatch } from "./self-update-watch";
 import { VIEWS_DIR_AUTO_ENV } from "./self-update";
+import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
@@ -197,6 +198,7 @@ if (headlessViews) {
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
 	configureHarnessRuntime(resolve(workersDir, ".."));
 	configureHistorySearchWorker(resolve(workersDir, "harness-search-worker.js"));
+	configureAgentUsageWorker(resolve(workersDir, "agent-usage-worker.js"));
 }
 
 // ── Ensure ~/.dev3.0/bin/dev3 resolves to this binary ──

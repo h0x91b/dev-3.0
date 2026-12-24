@@ -81,6 +81,7 @@ import { openLogsDirectory } from "./menu-actions";
 import { disableAppNap } from "./app-nap";
 import { startLoopMonitor } from "./loop-monitor";
 import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
+import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
@@ -478,6 +479,7 @@ configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clip
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
+configureAgentUsageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "agent-usage-worker.js"));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,

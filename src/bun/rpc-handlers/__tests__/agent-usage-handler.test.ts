@@ -7,11 +7,6 @@ vi.mock("../shared", () => ({
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("../../atomic-write", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../atomic-write")>();
-	return { ...actual, atomicWriteFile: vi.fn(actual.atomicWriteFile) };
-});
-
 vi.mock("../../rate-limit-monitor", () => ({
 	getAgentRateLimitsReport: vi.fn(),
 }));
@@ -36,13 +31,14 @@ vi.mock("node:os", async (importOriginal) => ({
 	homedir: () => testHome,
 }));
 
-import { claudeBillingHook, claudeParentTranscript, getAgentUsage, getTaskAgentUsage, isSubagentTranscript, taskStartedAt } from "../agent-usage";
+import { getAgentUsage, getTaskAgentUsage, isSubagentTranscript, taskStartedAt } from "../agent-usage";
 import { taskDir } from "../../git";
 import { log } from "../shared";
 import { loadProjects, loadTasks, loadVirtualProjects } from "../../data";
-import { atomicWriteFile } from "../../atomic-write";
 import type { Project, Task } from "../../../shared/types";
 import { defaultAccountPaths } from "../../agent-accounts";
+import { claudeFormat, claudeParentTranscript } from "../../usage-transcripts";
+import { USAGE_HISTORY_FILE } from "../../usage-history-store";
 import { recordCursorHookUsage } from "../../usage-collectors/cursor";
 import { buildClaudeUsageDays, buildCodexUsageDays, newUsageState } from "../agent-usage-parse";
 
@@ -212,25 +208,24 @@ describe("getAgentUsage", () => {
 		expect((await getAgentUsage()).days.find((d) => d.source === "claude")).toMatchObject({ subscriptionCostUsd: 6, unclassifiedCostUsd: 3, apiCostUsd: 2 });
 	});
 
-	it("stamps a conversation dev3 launched on an API-key profile as API spend, its subagents too", () => {
+	it("stamps a conversation dev3 launched on an API-key profile as API spend, its subagents too", async () => {
 		const apiSession = "0c801f3a-6f0f-441c-962e-f7649b4ff0d4";
 		const otherSession = "87e221e4-6f34-446f-8a18-fe166cf6e1ed";
 		const store = join(tempRoot, "claude", "projects", "repo");
-		const owner = JSON.stringify({ type: "session-owner", accountUuid: "acc", sessionId: otherSession });
 		writeJsonl(join(store, `${otherSession}.jsonl`), [{ type: "session-owner", accountUuid: "acc", sessionId: otherSession }]);
-		const hook = claudeBillingHook(new Set([apiSession]));
-		const stamp = (file: string, text = "") => {
+		const format = claudeFormat(new Set([apiSession]));
+		const stamp = async (file: string, own?: "subscription", { begin } = format) => {
 			const state = newUsageState();
-			hook(state, file, text);
+			await begin(state, file, own);
 			return state.fileBilling;
 		};
-		expect(stamp(join(store, `${apiSession}.jsonl`))).toBe("api");
-		expect(stamp(join(store, apiSession, "subagents", "agent-a.jsonl"))).toBe("api");
-		expect(stamp(join(store, `${otherSession}.jsonl`))).toBeUndefined();
+		expect(await stamp(join(store, `${apiSession}.jsonl`))).toBe("api");
+		expect(await stamp(join(store, apiSession, "subagents", "agent-a.jsonl"))).toBe("api");
+		expect(await stamp(join(store, `${otherSession}.jsonl`))).toBeUndefined();
 		// A claude.ai login in the log outranks the launch record.
-		expect(stamp(join(store, `${apiSession}.jsonl`), owner)).toBe("subscription");
-		expect(stamp(join(store, otherSession, "subagents", "agent-b.jsonl"))).toBe("subscription");
-		expect(claudeBillingHook()(newUsageState(), join(store, `${apiSession}.jsonl`), "")).toBeUndefined();
+		expect(await stamp(join(store, `${apiSession}.jsonl`), "subscription")).toBe("subscription");
+		expect(await stamp(join(store, otherSession, "subagents", "agent-b.jsonl"))).toBe("subscription");
+		expect(await stamp(join(store, `${apiSession}.jsonl`), undefined, claudeFormat())).toBeUndefined();
 	});
 
 	it("reads the launch record from every board's panes and rereads only the transcripts it reclassifies", async () => {
@@ -426,7 +421,7 @@ describe("getAgentUsage incremental scan", () => {
 	const claudeFile = (name: string) => join(tempRoot, "claude", "projects", "repo", name);
 	/** Second-granular, so restoring it after a same-size rewrite reproduces the exact stat. */
 	const setMtime = (path: string, ms: number) => utimesSync(path, Math.floor(ms / 1000), Math.floor(ms / 1000));
-	const historyFile = () => join(tempRoot, ".dev3.0", "agent-usage-history-v1.json");
+	const historyFile = () => join(tempRoot, ".dev3.0", USAGE_HISTORY_FILE);
 
 	it("does not read a transcript last written before the since day, and a full scan still does", async () => {
 		const now = Date.now();
@@ -483,13 +478,41 @@ describe("getAgentUsage incremental scan", () => {
 	it("does not cache when the history cannot be kept", async () => {
 		const at = Date.parse("2026-10-20T12:00:00Z");
 		mkdirSync(dirname(historyFile()), { recursive: true });
-		writeFileSync(historyFile(), JSON.stringify({ version: 99 }));
+		writeFileSync(historyFile(), "not a database, and not ours to replace");
 		writeJsonl(claudeFile("done.jsonl"), [claudeEntry("done", "2026-10-20T12:00:00Z", 1_000_000)]);
 		setMtime(claudeFile("done.jsonl"), at);
 		expect(totalInput((await getAgentUsage()).days)).toBe(1_000_000);
 		writeJsonl(claudeFile("done.jsonl"), [claudeEntry("done", "2026-10-20T12:00:00Z", 9_000_000)]);
 		setMtime(claudeFile("done.jsonl"), at);
 		expect(totalInput((await getAgentUsage()).days)).toBe(9_000_000);
+	});
+
+	it("imports the v1 history beside it and leaves that file alone", async () => {
+		const v1 = join(tempRoot, ".dev3.0", "agent-usage-history-v1.json");
+		mkdirSync(dirname(v1), { recursive: true });
+		const counts = { inputTokens: 500, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+		const text = JSON.stringify({ version: 1, codex: [], claude: [["claude:pruned", { model: "claude-sonnet-4-6", timestamp: Date.parse("2026-10-20T12:00:00Z"), counts }]] });
+		writeFileSync(v1, text);
+		writeJsonl(claudeFile("live.jsonl"), [claudeEntry("live", "2026-10-20T12:00:00Z")]);
+		expect(totalInput((await getAgentUsage()).days)).toBe(1_000_500);
+		expect(readFileSync(v1, "utf8")).toBe(text);
+	});
+
+	it("still reports the v1 history when the v2 file is unusable", async () => {
+		const v1 = join(tempRoot, ".dev3.0", "agent-usage-history-v1.json");
+		mkdirSync(dirname(v1), { recursive: true });
+		const counts = { inputTokens: 500, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+		writeFileSync(v1, JSON.stringify({ version: 1, codex: [], claude: [["claude:pruned", { model: "claude-sonnet-4-6", timestamp: Date.parse("2026-10-20T12:00:00Z"), counts }]] }));
+		writeFileSync(historyFile(), "not a database, and not ours to replace");
+		expect(totalInput((await getAgentUsage()).days)).toBe(500);
+	});
+
+	it("folds a response split across read boundaries and files past the flush size", async () => {
+		const count = 21_000;
+		const padding = "é".repeat(60);
+		writeJsonl(claudeFile("big.jsonl"), Array.from({ length: count }, (_, i) => ({ ...claudeEntry(`r${i}`, "2026-10-20T12:00:00Z", 2), padding })));
+		writeJsonl(claudeFile("copy.jsonl"), [claudeEntry("r0", "2026-10-20T12:00:00Z", 2), claudeEntry(`r${count - 1}`, "2026-10-20T12:00:00Z", 2)]);
+		expect(totalInput((await getAgentUsage()).days)).toBe(count * 2);
 	});
 
 	it("reports the same days cold, warm, and after a full rescan, matching a plain fold of every file", async () => {
@@ -527,19 +550,7 @@ describe("getAgentUsage incremental scan", () => {
 		expect((await getAgentUsage()).days).toEqual(cold);
 	});
 
-	it("still counts skipped transcripts when a warm scan cannot keep the history", async () => {
-		const at = Date.parse("2026-10-20T12:00:00Z");
-		writeJsonl(claudeFile("old.jsonl"), [claudeEntry("old", "2026-10-20T12:00:00Z")]);
-		setMtime(claudeFile("old.jsonl"), at);
-		writeJsonl(claudeFile("live.jsonl"), [claudeEntry("live", "2026-10-20T12:00:00Z")]);
-		expect(totalInput((await getAgentUsage()).days)).toBe(2_000_000);
-		writeFileSync(claudeFile("live.jsonl"), `\n${JSON.stringify(claudeEntry("more", "2026-10-20T13:00:00Z"))}`, { flag: "a" });
-		// The lock is held and the history read, but the write fails (ENOSPC, EROFS…).
-		vi.mocked(atomicWriteFile).mockRejectedValueOnce(new Error("ENOSPC"));
-		expect(totalInput((await getAgentUsage()).days)).toBe(3_000_000);
-	});
-
-	it("still counts skipped transcripts when the history cannot even be locked", async () => {
+	it("still counts skipped transcripts when the history can no longer be written", async () => {
 		const at = Date.parse("2026-10-20T12:00:00Z");
 		writeJsonl(claudeFile("old.jsonl"), [claudeEntry("old", "2026-10-20T12:00:00Z")]);
 		setMtime(claudeFile("old.jsonl"), at);
@@ -567,21 +578,6 @@ describe("getAgentUsage incremental scan", () => {
 			chmodSync(claudeFile("b.jsonl"), 0o644);
 		}
 		expect(totalInput((await getAgentUsage()).days)).toBe(2_000_000);
-	});
-
-	it("rescans in full when the history is removed while a warm scan runs", async () => {
-		const at = Date.parse("2026-10-20T12:00:00Z");
-		writeJsonl(claudeFile("old.jsonl"), [claudeEntry("old", "2026-10-20T12:00:00Z")]);
-		setMtime(claudeFile("old.jsonl"), at);
-		writeJsonl(claudeFile("live.jsonl"), [claudeEntry("live", "2026-10-20T12:00:00Z")]);
-		expect(totalInput((await getAgentUsage()).days)).toBe(2_000_000);
-		writeFileSync(claudeFile("live.jsonl"), `\n${JSON.stringify(claudeEntry("more", "2026-10-20T13:00:00Z"))}`, { flag: "a" });
-		const scan = getAgentUsage();
-		rmSync(historyFile());
-		expect(totalInput((await scan).days)).toBe(3_000_000);
-		expect(totalInput((await getAgentUsage()).days)).toBe(3_000_000);
-		const history = JSON.parse(readFileSync(historyFile(), "utf8"));
-		expect(history.claude).toHaveLength(3);
 	});
 
 	it("keeps a routed model's pricing identity learned on a warm scan after the route is removed", async () => {

@@ -53,9 +53,7 @@ function timestampOf(entry: Record<string, unknown>): number | null {
 }
 
 /** A response can appear as several streaming snapshots and in several copied logs. */
-export function mergeUsageRecord(state: UsageState, key: string, next: UsageRecord): void {
-	if (state.superseded.has(key)) return;
-	const previous = state.records.get(key);
+export function combineUsageRecords(key: string, previous: UsageRecord | undefined, next: UsageRecord): UsageRecord {
 	const legacy = key.startsWith("codex-legacy:");
 	const keepPrevious = previous && (legacy ? previous.timestamp <= next.timestamp
 		: previous.timestamp > next.timestamp ||
@@ -77,7 +75,12 @@ export function mergeUsageRecord(state: UsageState, key: string, next: UsageReco
 			}
 		}
 	}
-	state.records.set(key, merged);
+	return merged;
+}
+
+export function mergeUsageRecord(state: UsageState, key: string, next: UsageRecord): void {
+	if (state.superseded.has(key)) return;
+	state.records.set(key, combineUsageRecords(key, state.records.get(key), next));
 }
 
 export function foldClaudeEntry(state: UsageState, entry: unknown): void {
@@ -198,11 +201,11 @@ export function foldCodexEntry(state: UsageState, entry: unknown): void {
 	});
 }
 
-function recordsForReport(state: UsageState): UsageRecord[] {
-	const records: UsageRecord[] = [];
+/** Streams plain records; only cumulative checkpoints are held, to be turned into increments. */
+function* recordsForReport(records: Iterable<UsageRecord>): Generator<UsageRecord> {
 	const checkpoints = new Map<string, UsageRecord[]>();
-	for (const snapshot of state.records.values()) {
-		if (!snapshot.cumulativeScope) { records.push(snapshot); continue; }
+	for (const snapshot of records) {
+		if (!snapshot.cumulativeScope) { yield snapshot; continue; }
 		const key = JSON.stringify([snapshot.cumulativeScope, snapshot.model]);
 		let group = checkpoints.get(key);
 		if (!group) checkpoints.set(key, group = []);
@@ -219,23 +222,22 @@ function recordsForReport(state: UsageState): UsageRecord[] {
 				highWater[key] = Math.max(total, highWater[key] ?? 0);
 			}
 			if (counts.inputTokens + counts.outputTokens + counts.cacheReadInputTokens + counts.cacheCreationInputTokens > 0) {
-				records.push({ ...snapshot, counts });
+				yield { ...snapshot, counts };
 			}
 		}
 	}
-	return records;
 }
 
 /** Reprice retained raw counts on every report, including newly recognised models. */
 export function finalizeUsage(
-	state: UsageState,
+	state: { records: { values(): Iterable<UsageRecord> } },
 	source: AgentUsageSource,
 	pricingId: (model: string) => string = (model) => model,
 	resolveRate: (model: string) => ModelRate | null = resolveModelRate,
 ): { days: AgentUsageDay[]; hasUnpriced: boolean } {
 	const byDate = new Map<string, AgentUsageDay>();
 	let hasUnpriced = false;
-	for (const { model, pricingModel, timestamp, counts, billing } of recordsForReport(state)) {
+	for (const { model, pricingModel, timestamp, counts, billing } of recordsForReport(state.records.values())) {
 		const d = new Date(timestamp);
 		const startMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 		const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -279,7 +281,7 @@ export function summarizeUsageByModel(
 	const byModel = new Map<string, TaskUsageTotals & { model: string }>();
 	let firstMs: number | null = null;
 	let lastMs: number | null = null;
-	for (const { model, pricingModel, timestamp, counts } of recordsForReport(state)) {
+	for (const { model, pricingModel, timestamp, counts } of recordsForReport(state.records.values())) {
 		let row = byModel.get(model);
 		if (!row) byModel.set(model, row = { model, ...emptyTotals() });
 		const { costUsd, priced } = computeTokenCostUsd(pricingModel ?? pricingId(model), counts, resolveRate);
