@@ -170,7 +170,7 @@ export function SubagentKindForm({ title, start, existing = false, renderModel, 
 							<div id={`${id}-more`} hidden={!more} className={more ? "mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5" : undefined}>
 								<p id={`${id}-project-label`} className="min-w-0 flex-1 basis-32 text-sm font-medium text-fg">{t("subagentKinds.availableIn")}</p>
 								<div className="min-w-0 flex-1 basis-56">
-									<Select id={`${id}-project`} ariaLabel={t("subagentKinds.availableIn")} value={input.projectId ?? EVERY} options={projectOptions} onChange={(projectId) => set("projectId", { projectId: projectId || null })} searchable matchOn="label" growList privateValues triggerClassName={`min-h-9 ${TOUCH_TARGET}`} />
+									<Select id={`${id}-project`} ariaLabel={t("subagentKinds.availableIn")} value={input.projectId ?? EVERY} options={projectOptions} onChange={(projectId) => set("projectId", { projectId: projectId || null })} searchable matchOn="label" growList triggerClassName={`min-h-9 ${TOUCH_TARGET}`} />
 								</div>
 							</div>
 						</div>

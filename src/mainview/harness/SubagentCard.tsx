@@ -237,14 +237,14 @@ function SubagentMeta({ view }: { view: SubagentView }) {
 /** The kind, label, verdict, scout mark and facts: the card's one line, and its tab's heading. */
 function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView; trailing?: React.ReactNode; facts?: boolean }) {
 	const t = useT();
-	const { verdict, phase, label, role } = view;
+	const { verdict, phase, label, role, own } = view;
 	const word = t(phase ? SUBAGENT_STATE[phase] : VERDICT_WORD[verdict]);
 	return (
 		<>
 			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
 			<span className={`flex min-w-0 items-center gap-2 ${facts ? "max-w-[60%] flex-none max-sm:max-w-none max-sm:flex-1" : "flex-1"}`}>
 				<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
-				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{t("harnessSubagent.kind")}</span>
+				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{own?.name ?? t("harnessSubagent.kind")}</span>
 				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{plainRefs(label)}</span>
 			</span>
 			{/* Verdict, facts and the open mark stay together at the end edge, whatever the facts hold. */}
