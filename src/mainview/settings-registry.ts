@@ -1034,6 +1034,9 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	// Written by the Default agent row when it picks dev3; that row is registered under defaultAgentId.
 	"defaultLaunchAgentId",
 	"defaultLaunchConfigId",
+	// The same for the Coordinator agent row, registered under coordinatorAgentId.
+	"coordinatorLaunchAgentId",
+	"coordinatorLaunchConfigId",
 	"hiddenControls",
 	"personalHiddenControls",
 	"simplifiedModeSource",
@@ -1171,6 +1174,8 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"coordinatorPrompt",
 	"coordinatorAgentId",
 	"coordinatorConfigId",
+	"coordinatorLaunchAgentId",
+	"coordinatorLaunchConfigId",
 	"lowBatteryEnabled",
 	"lowBatteryDisabled",
 	"lowBatteryAnnounced",

@@ -15,7 +15,7 @@ import type {
 } from "../../../shared/types";
 import { LLM_PROVIDER } from "../../../shared/types";
 import { ownHarnessOn } from "../../../shared/own-harness";
-import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
+import { coordinatorFallbackName, coordinatorStartDefault } from "../../../shared/coordinator-launch";
 import { agentKey, autoAgentFamily, isKnownAgentCommand, SELECTABLE_AGENT_FAMILIES } from "../../../shared/agent-adapters/families";
 import { randomUUID } from "../../uuid";
 import { ListEditor } from "../ListEditor";
@@ -31,6 +31,7 @@ import type { OfferOptions } from "../../../shared/superseded-models";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
+import { COORDINATOR_BLOCK_KEYS, useCoordinatorDev3Block } from "../../hooks/useCoordinatorDev3Block";
 import { useModelCatalog } from "../../hooks/useModelCatalog";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -100,7 +101,7 @@ export default function AgentSettingsSection({
 	onFocusPresetHandled,
 }: AgentSettingsSectionProps) {
 	const toggleFavorite = useToggleFavorite(onGlobalSettingsChange);
-	// dev3 may be the default agent, but it has no command or presets to edit and never coordinates.
+	// dev3 may be the default or coordinator agent, but it has no command or presets to edit.
 	const agents = useMemo(() => withoutDev3Agent(launchAgents), [launchAgents]);
 	const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
 	const [selection, setSelection] = useState<LibrarySelection>({ kind: "agent" });
@@ -124,7 +125,12 @@ export default function AgentSettingsSection({
 	const defaultAgentConfigs = selectedDefaultAgent?.id === DEV3_AGENT_ID ? [] : selectedDefaultAgent?.configurations || [];
 	// While Own harness is off a dev3 default counts as unset: say which agent launches instead.
 	const dev3DefaultParked = globalSettings.defaultLaunchAgentId === DEV3_AGENT_ID && shownDefault.agentId !== DEV3_AGENT_ID;
-	const coordinatorDefault = coordinatorLaunchDefault(agents, globalSettings);
+	const dev3On = ownHarnessOn(globalSettings);
+	const coordinatorDefault = coordinatorStartDefault(launchAgents, globalSettings, dev3On);
+	// The picker keeps showing the choice; the note under it says why another agent starts for now.
+	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDefault?.agentId === DEV3_AGENT_ID ? coordinatorDefault.configId : null);
+	const coordinatorFallback = coordinatorFallbackName(agents, globalSettings);
+	const dev3CoordinatorParked = !dev3On && globalSettings.coordinatorLaunchAgentId === DEV3_AGENT_ID;
 
 	const activeAgent = agents.find((agent) => agent.id === activeAgentId) ?? agents[0];
 	const availability = agentAvailability.find((item) => item.agentId === activeAgent?.id);
@@ -383,11 +389,10 @@ export default function AgentSettingsSection({
 				</p>
 				<p className="text-fg-3 text-sm mb-3">
 					{t("settings.coordinatorAgentDesc")}
-					{globalSettings.experimentalOwnHarness === true && <> {t("settings.coordinatorAgentDev3Note")}</>}
 				</p>
 				<AgentConfigPicker
 					idPrefix="coordinator-agent"
-					agents={agents}
+					agents={launchAgents}
 					agentId={coordinatorDefault?.agentId ?? null}
 					configId={coordinatorDefault?.configId ?? null}
 					agentAvailability={agentAvailability}
@@ -396,6 +401,16 @@ export default function AgentSettingsSection({
 						if (next.agentId) onCoordinatorDefaultChange(next.agentId, next.configId);
 					}}
 				/>
+				{dev3CoordinatorParked && (
+					<p className="text-fg-3 text-xs mt-2" data-testid="coordinator-agent-dev3-off">
+						{t("settings.coordinatorAgentDev3Off", { agent: coordinatorFallback })}
+					</p>
+				)}
+				{coordinatorBlock && (
+					<p className="text-warning-strong text-xs mt-2" role="status" data-testid="coordinator-agent-dev3-blocked">
+						{t(COORDINATOR_BLOCK_KEYS[coordinatorBlock], { agent: coordinatorFallback })}
+					</p>
+				)}
 			</div>
 			</SettingsEntry>
 			<SettingsEntry anchor="agents-editor">

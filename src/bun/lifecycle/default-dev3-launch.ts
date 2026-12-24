@@ -36,20 +36,25 @@ function withPatch({ task, event }: Adopted, patch: LifecycleTaskPatch): Adopted
  * A start from To Do that names no agent runs the Settings default. When that default is dev3, the task becomes a dev3
  * variant in the very write that starts it (the only moment it may: `applyTaskUpdate`), so no terminal path ever
  * resolves an agent with no command. While Own harness is off the dev3 default counts as unset: the terminal default runs.
+ * A coordinator follows its own setting instead (`coordinatorOnDev3`); when that is a terminal agent, `launchTaskPty` applies it.
  */
-export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): Adopted {
+export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent, coordinatorOnDev3 = false): Adopted {
 	if (!startsFromTodo(task, event)) return { task, event };
 	const agentId = event.taskPatch?.agentId ?? task.agentId;
 	if (agentId) {
 		if (agentId !== DEV3_AGENT_ID || !isCoordinatorTask(task)) return { task, event };
 		const picked = event.taskPatch?.configId ?? (isDev3Variant(task) ? task.configId : null);
-		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked ?? (task.foreignCode ? savedDev3Config(loadSettingsSync()) : null)) });
+		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked, loadSettingsSync(), task.foreignCode) });
 	}
 	// An automation's "default" is the terminal default: it predates dev3 and runs unattended.
 	if (event.preparation?.launch.label === "automation") return { task, event };
-	const launch = launchDefault(loadSettingsSync(), isOwnHarnessEnabled());
+	const settings = loadSettingsSync();
+	if (isCoordinatorTask(task)) {
+		if (!coordinatorOnDev3) return { task, event };
+		return withPatch({ task, event }, { agentId: DEV3_AGENT_ID, configId: coordinatorDev3Config(event.taskPatch?.configId, settings, task.foreignCode) });
+	}
+	const launch = launchDefault(settings, isOwnHarnessEnabled());
 	if (launch.agentId !== DEV3_AGENT_ID) return { task, event };
-	if (isCoordinatorTask(task) && !task.foreignCode) launch.configId = coordinatorDev3Config(event.taskPatch?.configId, launch.configId);
 	return withPatch({ task, event }, launch);
 }
 
@@ -102,8 +107,19 @@ async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
 	return withPatch(adopted, { accountId: routed.accountId, accountPick: routed.accountPick });
 }
 
+/** Asked only for a coordinator that starts with no agent named. */
+async function settleCoordinator(task: Task, event: LifecycleEvent): Promise<boolean> {
+	if (!isCoordinatorTask(task) || !startsFromTodo(task, event) || !isOwnHarnessEnabled() || (event.taskPatch?.agentId ?? task.agentId)) return false;
+	const [{ getAllAgents }, { coordinatorStartsOnDev3 }] = await Promise.all([import("../agents"), import("../coordinator-dev3-readiness")]);
+	const agents = await getAllAgents().catch((error: unknown) => {
+		log.warn("Could not check the coordinator agent", { taskId: task.id.slice(0, 8), error: String(error) });
+		return null;
+	});
+	return coordinatorStartsOnDev3(loadSettingsSync(), agents, task);
+}
+
 export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
-	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Launch(task, event)));
+	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Launch(task, event, await settleCoordinator(task, event))));
 	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
 	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
 	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");

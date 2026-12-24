@@ -373,6 +373,8 @@ describe("saveSettings", () => {
 			coordinatorPrompt: "Coordinate, do not code.",
 			coordinatorAgentId: "builtin-codex",
 			coordinatorConfigId: "codex-default",
+			coordinatorLaunchAgentId: "builtin-dev3",
+			coordinatorLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
 			staticAccessCode: "correct-horse-battery-staple",
 			remoteTunnel: { provider: "custom", command: "ngrok http {port} --log stdout", urlPattern: "https://\\S+" },
 			remotePort: 41234,

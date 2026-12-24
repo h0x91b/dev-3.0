@@ -208,6 +208,8 @@ export interface AgentCancellationRequest {
 export interface AgentLaunchRequest {
 	/** The task is about someone else's code: a switch to dev3 Agent in the dialog starts on the mode saved in Settings. */
 	foreignCode?: boolean;
+	/** The task is a coordinator: a switch to dev3 Agent in the dialog starts on the Coordinator agent setting. */
+	coordinator?: boolean;
 	/** CLI +Agent request: one pane, not a task/variant launch. */
 	spawn?: {
 		choice: LaunchVariant;
