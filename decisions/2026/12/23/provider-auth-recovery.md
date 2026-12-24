@@ -25,6 +25,7 @@ Why the reported token was rejected is not known: the logs hold no refresh and n
 ## Risks
 - The wrapper relies on pi internals: `runtime.streamSimple`, the runtime's credential store, and the reset of the WebSocket fallback. The `provider-auth` contract scenario fails if one of them changes.
 - For providers other than ChatGPT a token names no account dev3 can compare, so a token another process renewed counts as a changed sign-in and the user presses Retry.
+  *Superseded on 2026-12-24 for renewals dev3 makes: they are noted for every worker and process (`decisions/2026/12/24/token-renewals-noted-beside-auth-json.md`). It still holds for a token another program renewed.*
 - A real WebSocket 429 or 403 still leaves the session on SSE, as in pi.
 
 ## Alternatives considered

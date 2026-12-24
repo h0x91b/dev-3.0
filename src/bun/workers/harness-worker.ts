@@ -61,7 +61,7 @@ let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
 const anthropicCatalog: AnthropicCatalogState = {};
-const authState = providerAuthState();
+const authState = providerAuthState(config.agentDir);
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;

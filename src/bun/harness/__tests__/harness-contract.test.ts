@@ -3958,6 +3958,15 @@ describe("a sign-in the provider rejects, on the real host and worker", () => {
 		expect(named("models-after-sign-in")).toMatchObject({ backedOff: [], after: 0, asked: ["models 200 fresh"] });
 	});
 
+	it("lets a chat in another worker go on once a neighbour renewed the token both held, though the tokens name no account", () => {
+		const { ends, calls, workers, tokensInFile } = named("two-workers");
+		expect(workers).toBe(2);
+		expect(ends).toEqual([expect.objectContaining({ outcome: "settled", failure: null }), expect.objectContaining({ outcome: "settled", failure: null })]);
+		expect(calls.filter((call: string) => call === "sse 401 old")).toHaveLength(2);
+		expect(calls.filter((call: string) => call.startsWith("token"))).toEqual(["token 200 refresh-1"]);
+		expect(tokensInFile).toEqual([]);
+	});
+
 	it("lets no token reach a push, the ledger or the history", () => {
 		const { found, scanned } = output<{ leaks: { found: string[]; scanned: number } }>("provider-auth").leaks;
 		expect(found).toEqual([]);
