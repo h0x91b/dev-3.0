@@ -137,7 +137,7 @@ export async function setupAgentHooks(
 			stopTarget: spec.stopTarget,
 			permissionMode: spec.permissionMode,
 		});
-		excludeTaskClaudeSettings(worktreePath);
+		await excludeTaskClaudeSettings(worktreePath);
 		if (skippedSymlink) {
 			// The board stops following this task, so say why.
 			log.warn("Claude hooks not written: settings path is a symlink", { worktreePath, symlink: skippedSymlink });
@@ -199,7 +199,7 @@ export async function setupAgentHooks(
 	}
 
 	if (spec.kind === "agy") {
-		setupAgyWorktreeConfig(worktreePath);
+		await setupAgyWorktreeConfig(worktreePath);
 		return null;
 	}
 
@@ -207,7 +207,7 @@ export async function setupAgentHooks(
 	// does not own this file would only outlive the task as unguarded project hooks.
 	const dev3Owned = isDev3OwnedFolder(worktreePath);
 	const codexSymlink = dev3Owned ? writeCodexHooks(worktreePath) : null;
-	if (dev3Owned && !codexSymlink) excludeTaskCodexHooks(worktreePath);
+	if (dev3Owned && !codexSymlink) await excludeTaskCodexHooks(worktreePath);
 	if (codexSymlink) {
 		// No trust bypass either: whatever hooks sit behind the link are not dev3's.
 		log.warn("Codex hooks not written: hooks path is a symlink", { worktreePath, symlink: codexSymlink });
@@ -266,15 +266,15 @@ function writeAgySkill(worktreePath: string): string | null {
  * launch under an overridden HOME still sees. In a folder dev3 does not own the
  * files would outlive the task as project config, so nothing is written there.
  */
-function setupAgyWorktreeConfig(worktreePath: string): void {
+async function setupAgyWorktreeConfig(worktreePath: string): Promise<void> {
 	if (!isDev3OwnedFolder(worktreePath)) {
 		log.warn("agy hooks and skill not written: the folder is not owned by dev3", { worktreePath });
 		return;
 	}
 	// A file the repo tracks is the team's: merging into it would show up as a change to commit.
 	// Judged by the index, so a tracked file the user deleted is not brought back either.
-	const hooksTracked = isGitIndexed(join(worktreePath, ".agents", "hooks.json"));
-	const skillTracked = isGitIndexed(join(worktreePath, ".agents", "skills", "dev3", "SKILL.md"));
+	const hooksTracked = await isGitIndexed(join(worktreePath, ".agents", "hooks.json"));
+	const skillTracked = await isGitIndexed(join(worktreePath, ".agents", "skills", "dev3", "SKILL.md"));
 	if (hooksTracked) log.warn("agy hooks not written: .agents/hooks.json is tracked by git, so this task gets no agy status hooks", { worktreePath });
 	if (skillTracked) log.warn("agy skill not written: .agents/skills/dev3/SKILL.md is tracked by git", { worktreePath });
 	const hooks = hooksTracked
@@ -288,6 +288,6 @@ function setupAgyWorktreeConfig(worktreePath: string): void {
 		hooks: !hooksTracked && !hooks.skippedSymlink && !hooks.skippedUnreadable,
 		skill: !skillTracked && !skillSymlink,
 	};
-	if (written.hooks || written.skill) excludeTaskAgyConfig(worktreePath, written);
+	if (written.hooks || written.skill) await excludeTaskAgyConfig(worktreePath, written);
 	if (written.hooks) log.info("agy hooks and skill installed", { worktreePath });
 }

@@ -7,17 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-// Real git, through the wrapper's synchronous shape, so isGitTracked sees the repo.
-vi.mock("../spawn", async () => {
-	const { spawnSync: nodeSpawnSync } = await import("node:child_process");
-	const { GIT_CONFIG_ISOLATION: isolation } = await import("./git-test-helpers");
-	return {
-		spawnSync: (cmd: string[], opts?: { cwd?: string }) => {
-			const res = nodeSpawnSync(cmd[0]!, cmd.slice(1), { cwd: opts?.cwd, env: { ...process.env, ...isolation } });
-			return { exitCode: res.status, stdout: res.stdout, stderr: res.stderr };
-		},
-	};
-});
+// Real git, so isGitTracked sees the repo.
+vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
 vi.mock("../claude-config-git", async (importActual) => ({
 	...(await importActual<typeof import("../claude-config-git")>()),
 	excludeTaskAgyConfig: vi.fn(),
