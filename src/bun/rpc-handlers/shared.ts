@@ -251,20 +251,15 @@ export function activeNotificationSuppression(): NotificationSuppressionSource[]
 	return order.filter((source) => notificationSuppressionSources.has(source));
 }
 
-function agentMessageToastsEnabled(): boolean {
-	return loadSettingsSync().agentMessageToasts !== false;
-}
-
 function flushQueuedNotifications(): void {
 	if (isNotificationSuppressed() || queuedTerminalNotifications.length === 0) return;
 
 	const queued = queuedTerminalNotifications.splice(0, queuedTerminalNotifications.length);
-	const showAgentMessages = queued.some((n) => n.kind === "agentMessage") && agentMessageToastsEnabled();
 	for (const notification of queued) {
 		if (notification.kind === "task") {
 			deliverTaskNotification(notification.task, notification.body, notification.projectName, true);
 		} else if (notification.kind === "agentMessage") {
-			if (showAgentMessages) getPushMessage()?.("agentMessage", notification.payload);
+			getPushMessage()?.("agentMessage", notification.payload);
 		} else if (notification.kind === "agentClosedTask") {
 			getPushMessage()?.("agentClosedTask", notification.payload);
 		} else if (notification.kind === "userProfile") {
@@ -333,6 +328,13 @@ export function dropQueuedAttentionReason(taskId: string, reason: string): void 
 	}
 }
 
+/** Drop queued agent-to-agent popups when the user turns them off, so turning them on again replays nothing. */
+export function dropQueuedAgentMessages(): void {
+	for (let i = queuedTerminalNotifications.length - 1; i >= 0; i--) {
+		if (queuedTerminalNotifications[i].kind === "agentMessage") queuedTerminalNotifications.splice(i, 1);
+	}
+}
+
 export function pushCliToast(payload: TerminalFocusToastPayload): void {
 	if (isProjectSilenced(payload.projectId)) return;
 	if (isNotificationSuppressed()) {
@@ -350,7 +352,7 @@ export function pushCliToast(payload: TerminalFocusToastPayload): void {
  */
 export function pushAgentMessage(payload: AgentMessagePayload): void {
 	if (isProjectSilenced(payload.projectId) || isProjectSilenced(payload.fromProjectId)) return;
-	if (!agentMessageToastsEnabled()) return;
+	if (loadSettingsSync().agentMessageToasts === false) return;
 	if (isNotificationSuppressed()) {
 		queuedTerminalNotifications.push({ kind: "agentMessage", payload });
 		return;

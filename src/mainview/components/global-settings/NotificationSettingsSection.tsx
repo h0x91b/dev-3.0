@@ -24,6 +24,8 @@ export default function NotificationSettingsSection({
 	onAgentMessageToastsToggle: (enabled: boolean) => void;
 	onWatchByDefaultToggle: (enabled: boolean) => void;
 }) {
+	const agentMessageToastsOn = globalSettings.agentMessageToasts !== false;
+
 	return (
 		<SettingsSection
 			title={t("settings.categoryNotifications")}
@@ -52,13 +54,11 @@ export default function NotificationSettingsSection({
 					</p>
 					<p className="text-fg-3 text-sm mb-3">{t("settings.agentMessageToastsDesc")}</p>
 					<SettingsToggle
-						checked={globalSettings.agentMessageToasts !== false}
+						checked={agentMessageToastsOn}
 						ariaLabel={t("settings.agentMessageToasts")}
 						onLabel={t("settings.on")}
 						offLabel={t("settings.off")}
-						onToggle={() =>
-							onAgentMessageToastsToggle(globalSettings.agentMessageToasts === false)
-						}
+						onToggle={() => onAgentMessageToastsToggle(!agentMessageToastsOn)}
 					/>
 				</div>
 			</SettingsEntry>

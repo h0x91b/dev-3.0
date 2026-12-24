@@ -815,7 +815,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	const handleAgentMessageToastsToggle = useCallback(
 		(enabled: boolean) => {
-			persistSettingChange({ agentMessageToasts: enabled });
+			persistSettingChange({ agentMessageToasts: enabled ? undefined : false });
 		},
 		[persistSettingChange],
 	);

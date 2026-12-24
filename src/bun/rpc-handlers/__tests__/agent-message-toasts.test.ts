@@ -1,14 +1,23 @@
 // The "agent-to-agent message popups" setting gates only the popup push; other
-// notifications, queued or live, are unaffected.
+// notifications, queued or live, are unaffected. Driven through the real save handler.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { GlobalSettings } from "../../../shared/types";
 
-const mocks = vi.hoisted(() => ({ settings: {} as { agentMessageToasts?: boolean } }));
-
-vi.mock("../../settings", () => ({ loadSettingsSync: vi.fn(() => mocks.settings) }));
+// A dev3 home of this file's own inside the run root: other suites share the run's HOME.
+const { home } = await vi.hoisted(async () => {
+	const { requireTestSandbox } = await import("../../../../test-isolation");
+	const { mkdtempSync } = await import("node:fs");
+	const { join } = await import("node:path");
+	const home = mkdtempSync(join(requireTestSandbox(), "agent-message-toasts-"));
+	process.env.DEV3_HOME = home;
+	return { home };
+});
 
 vi.mock("electrobun/bun", () => ({
 	PATHS: { VIEWS_FOLDER: "/fake-bundle/Resources/app/views/" },
-	Utils: { showNotification: vi.fn() },
+	Utils: { showNotification: vi.fn(), quit: vi.fn() },
 	Updater: {},
 }));
 
@@ -23,21 +32,30 @@ vi.mock("bun:ffi", () => ({
 	CString: class {},
 }));
 
-vi.mock("../../native-notifications", () => ({
-	postNativeTaskNotification: vi.fn(() => false),
-}));
-
 const {
 	pushAgentMessage,
 	pushCliToast,
 	pushCliAttention,
 	setPushMessage,
-	setFocusMode,
 	setStreamerPrivacy,
 	_resetWatchedNotificationState,
 } = await import("../shared");
+const { settingsConfigHandlers } = await import("../settings-config");
+const { loadSettings } = await import("../../settings");
 
+const settingsPath = join(home, "settings.json");
 const push = vi.fn();
+
+/** Save as the Settings screen does: the whole snapshot, with `undefined` keys lost on the wire. */
+async function save(change: Partial<GlobalSettings>): Promise<void> {
+	const snapshot = { ...(await loadSettings()), experimentalOwnHarness: false, ...change };
+	await settingsConfigHandlers.saveGlobalSettings(JSON.parse(JSON.stringify(snapshot)));
+}
+
+/** Everything pushed to the windows, minus the settings echo of each save. */
+function popups() {
+	return push.mock.calls.filter(([name]) => name !== "globalSettingsUpdated");
+}
 
 function message(preview: string) {
 	return { taskId: "task-1", projectId: "proj-1", toSeq: 2, toTitle: "To", fromSeq: 1, preview };
@@ -47,7 +65,11 @@ const toast = { taskId: "task-1", projectId: "proj-1", message: "note", level: "
 const attention = { taskId: "task-1", projectId: "proj-1", reason: "look" };
 
 beforeEach(() => {
-	mocks.settings = {};
+	vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
+		writeFileSync(String(target), String(data));
+		return 0;
+	});
+	writeFileSync(settingsPath, "{}");
 	push.mockClear();
 	_resetWatchedNotificationState();
 	setPushMessage(push);
@@ -55,60 +77,90 @@ beforeEach(() => {
 });
 
 describe("agent-to-agent message popups setting", () => {
-	it.each([undefined, true])("delivers the popup when the setting is %s", (agentMessageToasts) => {
-		mocks.settings = { agentMessageToasts };
+	it.each([undefined, true])("delivers the popup when the setting is %s", async (agentMessageToasts) => {
+		await save({ agentMessageToasts });
 
 		pushAgentMessage(message("hello"));
 
-		expect(push).toHaveBeenCalledWith("agentMessage", message("hello"));
+		expect(popups()).toEqual([["agentMessage", message("hello")]]);
 	});
 
-	it("drops a burst while off", () => {
-		mocks.settings = { agentMessageToasts: false };
+	it("drops a burst while off", async () => {
+		await save({ agentMessageToasts: false });
 
 		for (const preview of ["one", "two", "three"]) pushAgentMessage(message(preview));
 
-		expect(push).not.toHaveBeenCalled();
+		expect(popups()).toEqual([]);
 	});
 
-	it("never replays a message dropped during Focus Mode", () => {
-		setFocusMode(true);
-		mocks.settings = { agentMessageToasts: false };
+	it("never replays a message dropped during Focus Mode", async () => {
+		await save({ focusMode: true });
+		await save({ agentMessageToasts: false });
 		pushAgentMessage(message("hidden"));
 
-		mocks.settings = {};
-		setFocusMode(false);
+		await save({ agentMessageToasts: undefined });
+		await save({ focusMode: false });
 
-		expect(push).not.toHaveBeenCalled();
+		expect(popups()).toEqual([]);
 	});
 
-	it("drops a message queued while on and keeps the rest of the queue", () => {
-		setFocusMode(true);
+	it("drops a message queued while on and keeps the rest of the queue", async () => {
+		await save({ focusMode: true });
 		pushAgentMessage(message("queued"));
 		pushCliToast(toast);
 
-		mocks.settings = { agentMessageToasts: false };
-		setFocusMode(false);
+		await save({ agentMessageToasts: false });
+		await save({ focusMode: false });
 
-		expect(push.mock.calls).toEqual([["cliToast", toast]]);
+		expect(popups()).toEqual([["cliToast", toast]]);
 	});
 
-	it("leaves toasts and attention untouched while off", () => {
-		mocks.settings = { agentMessageToasts: false };
+	it("does not bring a queued message back when turned off and on during Focus Mode", async () => {
+		await save({ focusMode: true });
+		pushAgentMessage(message("queued"));
+		pushCliToast(toast);
+
+		await save({ agentMessageToasts: false });
+		await save({ agentMessageToasts: undefined });
+		await save({ focusMode: false });
+
+		expect(popups()).toEqual([["cliToast", toast]]);
+	});
+
+	it("drops the queued message when one save turns popups off and ends Focus Mode", async () => {
+		await save({ focusMode: true });
+		pushAgentMessage(message("queued"));
+		pushCliToast(toast);
+
+		await save({ agentMessageToasts: false, focusMode: false });
+
+		expect(popups()).toEqual([["cliToast", toast]]);
+	});
+
+	it("removes the stored key once turned back on", async () => {
+		await save({ agentMessageToasts: false });
+
+		await save({ agentMessageToasts: undefined });
+
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).not.toHaveProperty("agentMessageToasts");
+	});
+
+	it("leaves toasts and attention untouched while off", async () => {
+		await save({ agentMessageToasts: false });
 
 		pushCliToast(toast);
 		pushCliAttention(attention);
 
-		expect(push.mock.calls).toEqual([["cliToast", toast], ["cliAttention", attention]]);
+		expect(popups()).toEqual([["cliToast", toast], ["cliAttention", attention]]);
 	});
 
-	it("shows only new messages once turned back on", () => {
-		mocks.settings = { agentMessageToasts: false };
+	it("shows only new messages once turned back on", async () => {
+		await save({ agentMessageToasts: false });
 		pushAgentMessage(message("old"));
 
-		mocks.settings = {};
+		await save({ agentMessageToasts: undefined });
 		pushAgentMessage(message("new"));
 
-		expect(push.mock.calls).toEqual([["agentMessage", message("new")]]);
+		expect(popups()).toEqual([["agentMessage", message("new")]]);
 	});
 });
