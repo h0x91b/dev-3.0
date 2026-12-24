@@ -1053,6 +1053,7 @@ const common = {
 	"contextPanel.noMemory": "No hay memoria cargada. Un archivo de memoria aparece aquí cuando dev3 Agent lo lee.",
 	"contextPanel.part.piBase": "Prompt base de pi y lista de herramientas",
 	"contextPanel.part.protocol": "Protocolo de dev3",
+	"contextPanel.part.progress": "Avisos durante el trabajo",
 	"contextPanel.part.notes": "Notas de la tarea",
 	"contextPanel.part.userGlobal": "Tu AGENTS.md global",
 	"contextPanel.part.subagentPreamble": "Preámbulo del subagente",

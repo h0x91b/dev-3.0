@@ -112,7 +112,7 @@ export default function LaunchLocationGate({ issue }: { issue: NonNullable<Launc
 					<p role="status" className="text-fg-2 text-sm" data-testid="launch-location-waiting">
 						{drafts > 0
 							? t.plural("launchLocation.waitingDrafts", drafts)
-							: restartWait.typing ? t("launchLocation.waitingTyping") : t.plural("launchLocation.waiting", Math.max(1, restartWait.working))}
+							: restartWait.typing ? t("launchLocation.waitingTyping") : restartWait.working > 0 ? t.plural("launchLocation.waiting", restartWait.working) : t("launchLocation.waitingOther")}
 					</p>
 				)}
 				{drafts > 0 && askDiscard && (

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { BALANCED_PROGRESS } from "../../../shared/harness-progress";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
@@ -177,6 +178,7 @@ describe("discussions in a conversation", () => {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => task,
+			turnContext: async () => ({ progress: BALANCED_PROGRESS }),
 			saveAccount: async () => {},
 		});
 		session();
@@ -197,6 +199,18 @@ describe("discussions in a conversation", () => {
 		expect(await view()).toMatchObject([{ messages: [{ from: "user" }, { from: "agent", text: "**Peak** latency" }] }]);
 		expect((await view())[0].messages[0]).not.toHaveProperty("state");
 		expect(pushes.some((push) => push.kind === "discussions")).toBe(true);
+	});
+
+	it("keeps the working-update rules in a turn about discussions alone, but reminds it of nothing", async () => {
+		await open();
+		await running();
+		expect(requests[0]).toMatchObject({ progress: BALANCED_PROGRESS, progressReminders: false });
+		await finish();
+		await conversations.send(project, task, "now build it");
+		await running(2);
+		expect(requests[1].progress).toEqual(BALANCED_PROGRESS);
+		expect(requests[1]).not.toHaveProperty("progressReminders");
+		await finish();
 	});
 
 	it("refuses a reply it does not hold, another chat's thread and ids the model made up", async () => {

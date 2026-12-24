@@ -4,7 +4,7 @@ import type { CallCount } from "../context-projection";
 import { type CountedMessage, countModel } from "../context-tokens";
 import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, STAMP_ENTRY_TYPE } from "../meter";
 import type { CutEntry } from "../meter-cut";
-import { appendsSystemText, asOnePrompt, NOTES_SECTION, PROFILE_SECTION, sectionUse, withoutSuperseded } from "../system-cut";
+import { appendsSystemText, asOnePrompt, NOTES_SECTION, PROFILE_SECTION, PROGRESS_SECTION, sectionUse, withoutSuperseded } from "../system-cut";
 import { systemSections, withdrawnProfileExtension } from "../system-sections";
 import { emptyUserProfile, profilePromptSection } from "../../../shared/user-profile";
 
@@ -246,7 +246,7 @@ describe("superseded system text", () => {
 describe("the sections dev3's text goes in", () => {
 	it("gives what changes during a task its own, and leaves the rest ahead of the project's files", () => {
 		const text = (part: string) => ({ part, text: part }) as never;
-		expect(systemSections([text("protocol"), text("profile"), text("notes"), text("user-global")])).toEqual({ addendum: ["protocol", "user-global"], sections: { [PROFILE_SECTION]: "profile", [NOTES_SECTION]: "notes" } });
+		expect(systemSections([text("progress"), text("protocol"), text("profile"), text("notes"), text("user-global")])).toEqual({ addendum: ["protocol", "user-global"], sections: { [PROGRESS_SECTION]: "progress", [PROFILE_SECTION]: "profile", [NOTES_SECTION]: "notes" } });
 	});
 });
 

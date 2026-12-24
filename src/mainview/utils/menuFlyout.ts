@@ -9,7 +9,8 @@ import { computeAnchoredPosition, type PopoverPlacement, type RectLike, type Siz
  * not the row's, so it never lands on top of the menu the pointer is still
  * travelling down. And it opens on hover intent, because a row that only reacts
  * to a click looks like a label — which is exactly how the memory and tmux rows
- * became invisible after they moved into the kebab.
+ * became invisible after they moved into the kebab. A panel that is no menu but
+ * holds such a row (the update popover) marks itself with `data-flyout-host`.
  */
 
 /** Hover dwell before a row opens its flyout — long enough to scan the list past it. */
@@ -42,7 +43,7 @@ export function computeMenuFlyoutPosition(
 	pop: SizeLike,
 	placement: Extract<PopoverPlacement, "left" | "right"> = "left",
 ): { top: number; left: number } {
-	const menuEl = rowEl.closest('[role="menu"]');
+	const menuEl = rowEl.closest('[role="menu"], [data-flyout-host]');
 	const anchor = menuFlyoutAnchorRect(
 		rowEl.getBoundingClientRect(),
 		menuEl ? menuEl.getBoundingClientRect() : null,

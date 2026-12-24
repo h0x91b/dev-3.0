@@ -206,13 +206,13 @@ describe("HarnessSignInModal", () => {
 		await openNew();
 		const choices = ["anthropic", "openai-codex", "openai"].map((id) => screen.getByTestId(`harness-sign-in-oauth-${id}`));
 		for (const choice of choices) {
-			expect(choice).toHaveClass("sign-in-action", "sign-in-choice");
+			expect(choice).toHaveClass("raised-action", "sign-in-choice");
 			expect(choice.querySelector("[data-provider-mark]")).not.toBeNull();
 			expect(choice.querySelector('[data-harness-icon="arrow-right"]')).not.toBeNull();
 			expect(choice.querySelector(".truncate")).toBeNull();
 		}
 		// The API key provider stays a form control.
-		expect(screen.getByTestId("harness-sign-in-key-provider")).not.toHaveClass("sign-in-action");
+		expect(screen.getByTestId("harness-sign-in-key-provider")).not.toHaveClass("raised-action");
 		push({
 			...SESSION,
 			phase: "running",

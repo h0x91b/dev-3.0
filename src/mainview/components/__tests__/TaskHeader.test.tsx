@@ -85,6 +85,7 @@ vi.mock("../../completion-offers", async (importOriginal) => ({
 import { toast } from "../../toast";
 import { trackEvent } from "../../analytics";
 import { confirmTaskCompletion } from "../../utils/confirmTaskCompletion";
+import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import { openFolderPicker } from "../../folder-picker";
 import { setHiddenControlsForTests, syncHiddenControlsFromGlobalSettings } from "../../hidden-controls";
 import { setTaskHeaderLayoutForTests, syncTaskHeaderLayout } from "../../task-header/layout";
@@ -153,6 +154,14 @@ async function hoverTooltip(user: ReturnType<typeof userEvent.setup>, anchor: El
 // Default to the roomy layout (button text labels visible). happy-dom's default
 // viewport (1024px) would otherwise trip the compact breakpoint and hide labels.
 beforeEach(() => mockMatchMedia(false));
+
+/** Counts "the user closed this task"; App turns it into the navigation. */
+const closed = vi.fn();
+beforeEach(() => {
+	closed.mockClear();
+	window.addEventListener(TASK_CLOSED_EVENT, closed);
+});
+afterEach(() => window.removeEventListener(TASK_CLOSED_EVENT, closed));
 
 // ---- Fixtures ----
 
@@ -848,7 +857,7 @@ describe("TaskHeader", () => {
 			});
 		});
 
-		it("navigates away on completed and stamps movedAt via the fast-path", async () => {
+		it("announces the close on completed and stamps movedAt via the fast-path", async () => {
 			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 			const dispatch = vi.fn();
 			const navigate = vi.fn();
@@ -862,7 +871,7 @@ describe("TaskHeader", () => {
 			await user.click(screen.getByText("Agent is Working"));
 			await user.click(screen.getByText("Completed"));
 
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
+			expect(closed).toHaveBeenCalledTimes(1);
 			expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
 				type: "updateTask",
 				task: expect.objectContaining({ status: "completed", worktreePath: null, branchName: null }),
@@ -873,78 +882,6 @@ describe("TaskHeader", () => {
 			expect(typeof dispatchedTask!.task.movedAt).toBe("string");
 			// movedAt should be a recent ISO timestamp
 			expect(new Date(dispatchedTask!.task.movedAt!).getTime()).toBeGreaterThan(Date.now() - 5000);
-		});
-
-		it("does not navigate away from a newer task when terminal preflight resolves late", async () => {
-			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-			const dispatch = vi.fn();
-			const navigate = vi.fn();
-			const closingTask = makeTask({ id: "closing", title: "Closing task" });
-			const newerTask = makeTask({ id: "newer", title: "Newer task" });
-			let resolveConfirmation!: (confirmed: boolean) => void;
-			mockedConfirmTaskCompletion.mockReturnValue(
-				new Promise<boolean>((resolve) => {
-					resolveConfirmation = resolve;
-				}),
-			);
-			mockedApi.request.moveTask.mockResolvedValue({ ...closingTask, status: "cancelled" });
-
-			let view!: ReturnType<typeof renderPanel>;
-			await act(async () => {
-				view = renderPanel(closingTask, { dispatch, navigate });
-			});
-
-			await user.click(screen.getByText("Agent is Working"));
-			await user.click(screen.getByText("Cancelled"));
-
-			view.rerender(
-				<I18nProvider>
-					<TaskHeader
-						task={newerTask}
-						project={project}
-						dispatch={dispatch}
-						navigate={navigate}
-					/>
-				</I18nProvider>,
-			);
-
-			await act(async () => {
-				resolveConfirmation(true);
-				await Promise.resolve();
-			});
-
-			await waitFor(() => {
-				expect(mockedApi.request.moveTask).toHaveBeenCalledWith(
-					expect.objectContaining({
-						taskId: "closing",
-						projectId: "p1",
-						newStatus: "cancelled",
-					}),
-				);
-			});
-			expect(navigate).not.toHaveBeenCalled();
-		});
-
-		it("navigates to the Kanban board on completed in fullscreen open-mode", async () => {
-			localStorage.setItem("dev3-task-open-mode", "fullscreen");
-			try {
-				const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-				const dispatch = vi.fn();
-				const navigate = vi.fn();
-				const task = makeTask({ status: "in-progress" });
-				mockedApi.request.moveTask.mockResolvedValue({ ...task, status: "completed" });
-
-				await act(async () => {
-					renderPanel(task, { dispatch, navigate });
-				});
-
-				await user.click(screen.getByText("Agent is Working"));
-				await user.click(screen.getByText("Completed"));
-
-				expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
-			} finally {
-				localStorage.removeItem("dev3-task-open-mode");
-			}
 		});
 
 		it("sets movedAt when moving to cancelled via fast-path", async () => {
@@ -2956,9 +2893,8 @@ describe("TaskHeader", () => {
 			});
 		});
 
-		it("completes without moving the user when the offer is answered after the task view closed", async () => {
+		it("completes the task when the offer is answered after the task view closed", async () => {
 			const dispatch = vi.fn();
-			const navigate = vi.fn();
 			const task = makeTask({ status: "review-by-colleague" });
 			mockedApi.request.getBranchStatus.mockResolvedValue({
 				...defaultBranchStatus,
@@ -2970,7 +2906,7 @@ describe("TaskHeader", () => {
 
 			let unmount!: () => void;
 			await act(async () => {
-				({ unmount } = renderPanel(task, { dispatch, navigate }));
+				({ unmount } = renderPanel(task, { dispatch }));
 			});
 			await waitFor(() => expect(vi.mocked(offerCompletion)).toHaveBeenCalled());
 			// The user left for another screen and answered there (the dialog, the Ready to complete list).
@@ -2978,32 +2914,6 @@ describe("TaskHeader", () => {
 			await act(async () => { answer(true); });
 
 			await waitFor(() => expect(mockedApi.request.moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", newStatus: "completed" })));
-			expect(navigate).not.toHaveBeenCalled();
-		});
-
-		it("returns fullscreen open-mode users to the Kanban board after auto-complete", async () => {
-			localStorage.setItem("dev3-task-open-mode", "fullscreen");
-			try {
-				const dispatch = vi.fn();
-				const navigate = vi.fn();
-				const task = makeTask({ status: "review-by-colleague" });
-				mockedApi.request.getBranchStatus.mockResolvedValue({
-					...defaultBranchStatus,
-					mergedByContent: true,
-				});
-				vi.mocked(offerCompletion).mockResolvedValue(true);
-				mockedApi.request.moveTask.mockResolvedValue({ ...task, status: "completed" });
-
-				await act(async () => {
-					renderPanel(task, { dispatch, navigate });
-				});
-
-				await waitFor(() => {
-					expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
-				});
-			} finally {
-				localStorage.removeItem("dev3-task-open-mode");
-			}
 		});
 
 		it("offers auto-complete for merged Has Questions tasks", async () => {
@@ -3225,7 +3135,7 @@ describe("TaskHeader", () => {
 				expect(dispatchedTask.branchName).toBeNull();
 			});
 
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
+			expect(closed).toHaveBeenCalledTimes(1);
 		});
 
 		it("optimistically completes after merge even while the move RPC is still pending", async () => {
@@ -3258,7 +3168,7 @@ describe("TaskHeader", () => {
 				);
 				expect(completedUpdate).toBeDefined();
 			});
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
+			expect(closed).toHaveBeenCalledTimes(1);
 		});
 
 		it("keeps the optimistic completion when both background completion RPC attempts fail", async () => {
@@ -3298,7 +3208,7 @@ describe("TaskHeader", () => {
 			);
 
 			expect(completedUpdate).toBeDefined();
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
+			expect(closed).toHaveBeenCalledTimes(1);
 			expect(alertSpy).not.toHaveBeenCalled();
 			expect(consoleErrorSpy).toHaveBeenCalled();
 			consoleErrorSpy.mockRestore();

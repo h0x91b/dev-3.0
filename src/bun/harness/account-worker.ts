@@ -7,7 +7,7 @@
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
-import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,6 +15,8 @@ import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
 import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
+import { SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import type { HarnessSubagentCall, HarnessSubagentHost, HarnessSubagentReply } from "./subagents";
 import type {
 	HarnessEvent,
 	HarnessSignInEvent,
@@ -153,6 +155,7 @@ interface LiveTurn {
 	onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
+	onSubagent?: HarnessSubagentHost;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -251,13 +254,14 @@ export class HarnessAccountWorker {
 			else if (message.type === "ask-user") this.answerAskUser(message.runId, message.callId, message.call);
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
+			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -306,6 +310,7 @@ export class HarnessAccountWorker {
 		onAskUser?: LiveTurn["onAskUser"],
 		onOffer?: LiveTurn["onOffer"],
 		onDiscussion?: LiveTurn["onDiscussion"],
+		onSubagent?: LiveTurn["onSubagent"],
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -317,7 +322,7 @@ export class HarnessAccountWorker {
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
@@ -368,6 +373,17 @@ export class HarnessAccountWorker {
 		});
 	}
 
+	/** A turn's `subagent` call: answered as the child is on record, never as it ends. A turn without a handler is refused. */
+	private answerSubagent(runId: string, callId: string, call: HarnessSubagentCall): void {
+		const handler = this.live.get(runId)?.onSubagent;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessSubagentReply => ({ ok: false, error: `not started: ${String((error as Error)?.message ?? error)}` }))
+			: Promise.resolve<HarnessSubagentReply>({ ok: false, error: "not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "subagent-reply", callId, reply: answer });
+		});
+	}
+
 	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
@@ -390,16 +406,28 @@ export class HarnessAccountWorker {
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
 	}
 
-	/** The user's Abort of one running call of turn `runId` (or of its child `subagentId`); a worker that dies meanwhile rejects. */
-	async abortToolCall(runId: string, toolCallId: string, subagentId?: string): Promise<HarnessToolAbortOutcome> {
+	/** Stops the running turn's foreground step for the user's pending steers; a worker that dies meanwhile rejects. */
+	async interruptForSteer(runId: string, steerIds: string[]): Promise<HarnessSteerInterruptOutcome> {
 		if (!this.live.has(runId)) return "not-running";
-		const reply = await this.request((requestId) => ({ op: "abort-tool", requestId, runId, toolCallId, ...(subagentId ? { subagentId } : {}) }));
+		const reply = await this.request((requestId) => ({ op: "interrupt-steer", requestId, runId, steerIds }));
+		return reply.type === "steer-interrupted" ? reply.outcome : "not-running";
+	}
+
+	/** The user's Abort of one running call of turn `runId`; a worker that dies meanwhile rejects. */
+	async abortToolCall(runId: string, toolCallId: string): Promise<HarnessToolAbortOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "abort-tool", requestId, runId, toolCallId }));
 		return reply.type === "tool-aborted" ? reply.outcome : "not-running";
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */
 	answerConfirm(runId: string, answer: HarnessConfirmAnswer): void {
 		if (this.live.has(runId)) this.send({ op: "confirm-answer", runId, ...answer });
+	}
+
+	/** Runs or holds the time a live confirm waits for its answer: only one of a chat's is shown, whatever worker asked it. */
+	showConfirm(runId: string, confirmId: string, shown: boolean): void {
+		if (this.live.has(runId)) this.send({ op: "confirm-shown", runId, confirmId, shown });
 	}
 
 	/** The models this account can run, as the worker's own pi sees them. */
@@ -553,6 +581,8 @@ export class HarnessAccountWorker {
 		turn.onEvent = (event) => {
 			if (event.type === "tool_execution_start") toolsRunning += 1;
 			else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
+			// A subagent's confirm may first wait for another run's to close (review 2674 N2).
+			else if (event.type === SUBAGENT_CONFIRM_WAIT) confirming = event.waiting === true;
 			rearmIdle();
 			userOnEvent?.(event);
 		};
@@ -595,7 +625,7 @@ export class HarnessAccountWorker {
 		if (!turn) return;
 		this.live.delete(runId);
 		turn.clearDeadlines();
-		if ((result.outcome === "interrupted" || result.childrenHung) && !this.exited) this.tainted = true;
+		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
 		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
 	}

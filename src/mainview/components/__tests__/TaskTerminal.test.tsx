@@ -2,6 +2,7 @@ import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskTerminal from "../TaskTerminal";
 import { I18nProvider } from "../../i18n";
+import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import type { Task, Project } from "../../../shared/types";
 import type { AppAction, Route } from "../../state";
 
@@ -167,6 +168,14 @@ function renderTerminal(
 		</I18nProvider>,
 	);
 }
+
+/** Counts "the user closed this task"; App turns it into the navigation. */
+const closed = vi.fn();
+beforeEach(() => {
+	closed.mockClear();
+	window.addEventListener(TASK_CLOSED_EVENT, closed);
+});
+afterEach(() => window.removeEventListener(TASK_CLOSED_EVENT, closed));
 
 describe("TaskTerminal", () => {
 	beforeEach(() => {
@@ -465,7 +474,7 @@ describe("TaskTerminal", () => {
 			const movedAtMs = new Date(dispatchedTask.movedAt!).getTime();
 			expect(movedAtMs).toBeGreaterThan(Date.now() - 5000);
 
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
+			expect(closed).toHaveBeenCalledTimes(1);
 			expect(mockedTrackEvent).toHaveBeenCalledWith("task_moved", {
 				from_status: "in-progress",
 				to_status: "completed",
@@ -535,34 +544,7 @@ describe("TaskTerminal", () => {
 			expect(dispatchedTask.worktreePath).toBeNull();
 			expect(dispatchedTask.branchName).toBeNull();
 
-			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", taskView: true });
-		});
-
-		it("returns fullscreen open-mode users to the Kanban board on complete", async () => {
-			localStorage.setItem("dev3-task-open-mode", "fullscreen");
-			try {
-				const user = userEvent.setup();
-				const dispatch = vi.fn();
-				const navigate = vi.fn();
-
-				mockedApi.request.getPtyUrl.mockRejectedValue(new Error("no pty"));
-				mockedApi.request.checkWorktreeState.mockResolvedValue("present");
-				mockedApi.request.moveTask.mockResolvedValue({ ...makeTask(), status: "completed" });
-
-				await act(async () => {
-					renderTerminal({ dispatch, navigate });
-				});
-
-				await waitFor(() => {
-					expect(screen.getByText(/Complete/i)).toBeInTheDocument();
-				});
-
-				await user.click(screen.getByText(/Complete/i));
-
-				expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
-			} finally {
-				localStorage.removeItem("dev3-task-open-mode");
-			}
+			expect(closed).toHaveBeenCalledTimes(1);
 		});
 
 		it("fires moveTask API call in background", async () => {
