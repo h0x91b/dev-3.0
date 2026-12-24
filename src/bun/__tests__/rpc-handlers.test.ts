@@ -3,6 +3,7 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
+import { useAutoClock } from "../../../test-auto-clock";
 import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
 import { LOCAL_MERGE_SHARED_FOLDER_ERROR, MAX_TASK_NOTES_KEPT, OWN_WORKTREE_NOT_A_REPO_ERROR, buildTaskDialogSubject, getPreparingStageProgress, resolveTaskCompareBaseBranch } from "../../shared/types";
@@ -5813,7 +5814,18 @@ describe("activateTask", () => {
 // handlers.spawnVariants
 // ================================================================
 
+/** These mocks do not know sibling cards, so saving one retries: keep the retries, drop their 1 s and 3 s pauses. */
+function retryPreparedSavesAtOnce(): void {
+	beforeEach(async () => {
+		(await import("../lifecycle/executor")).setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 20_000, resaveDelayMs: 15_000 });
+	});
+	afterEach(async () => {
+		(await import("../lifecycle/executor")).setPreparedPersistTimingForTests(null);
+	});
+}
+
 describe("handlers.spawnVariants", () => {
+	retryPreparedSavesAtOnce();
 	beforeEach(() => vi.clearAllMocks());
 
 	// Variant #1 transforms the source task in place via data.updateTaskWith —
@@ -6808,6 +6820,7 @@ describe("handlers.spawnVariants", () => {
 });
 
 describe("handlers.addAttempts", () => {
+	retryPreparedSavesAtOnce();
 	beforeEach(() => vi.clearAllMocks());
 
 	it("gives each added dev3 attempt its own effort, on the new task and on its launch (review 2680 S2)", async () => {
@@ -8993,29 +9006,32 @@ describe("handlers.getPtyUrl", () => {
 		});
 	});
 
-	it.each([
-		["reconnecting to a live tmux session", true, expect.stringContaining("/gone")],
-		["launching a fresh session", false, expect.any(String)],
-	])("shows the user why the terminal is dead when %s fails", async (_label, tmuxAlive, message) => {
-		const project = makeProject();
-		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });
-		const push = vi.fn();
-		setPushMessage(push);
-		vi.mocked(pty.hasSession).mockReturnValue(false);
-		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
-		vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
-		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
-		vi.mocked(data.loadProjects).mockResolvedValue([project]);
-		vi.mocked(data.getTask).mockResolvedValue(task);
-		vi.mocked(repoConfig.resolveProjectConfig).mockRejectedValueOnce(new Error("Custom executable for agent \"Claude Code\" not found or not executable: /gone"));
+	describe("a terminal that never appears", () => {
+		useAutoClock();
+		it.each([
+			["reconnecting to a live tmux session", true, expect.stringContaining("/gone")],
+			["launching a fresh session", false, expect.any(String)],
+		])("shows the user why the terminal is dead when %s fails", async (_label, tmuxAlive, message) => {
+			const project = makeProject();
+			const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(pty.hasSession).mockReturnValue(false);
+			vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
+			vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
+			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+			vi.mocked(data.loadProjects).mockResolvedValue([project]);
+			vi.mocked(data.getTask).mockResolvedValue(task);
+			vi.mocked(repoConfig.resolveProjectConfig).mockRejectedValueOnce(new Error("Custom executable for agent \"Claude Code\" not found or not executable: /gone"));
 
-		await handlers.getPtyUrl({ taskId: "task-1" });
+			await handlers.getPtyUrl({ taskId: "task-1" });
 
-		expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({
-			taskId: task.id,
-			level: "error",
-			message,
-		}));
+			expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({
+				taskId: task.id,
+				level: "error",
+				message,
+			}));
+		});
 	});
 
 	it("resolves project config before restoring a PTY session", async () => {
@@ -10640,6 +10656,7 @@ describe("handlers.rebaseTask", () => {
 // ================================================================
 
 describe("handlers.rebaseTaskViaAgent", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
@@ -10747,6 +10764,7 @@ describe("handlers.rebaseTaskViaAgent", () => {
 // ================================================================
 
 describe("handlers.commitTaskViaAgent", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
@@ -14867,6 +14885,7 @@ describe("resumeTask resumes the Codex conversations the selection engine chose"
 // the conversation ran on in %6; %5's exit then dropped the only entry, the wake
 // screen had nothing to resume, and a fresh start picked the default account.
 describe("Codex conversation survives pane-exit reconciliation into a wake", () => {
+	useAutoClock();
 	let restoreResolve: () => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -15394,6 +15413,7 @@ describe("native handlePaneExited OpenCode lookup", () => {
 });
 
 describe("the last agent's conversation survives its pane exit", () => {
+	useAutoClock();
 	const WORKTREE = "/tmp/last-agent-wt";
 	const STORE = `${process.env.HOME}/.claude/projects/${claudeEncodePath(WORKTREE)}`;
 	const idA = "1160218f-85f5-4a45-8032-ced3af5a5aaa";
@@ -15554,6 +15574,7 @@ describe("the last agent's conversation survives its pane exit", () => {
 // PR #2049 review: the saved panes kept the dead session's paneIds, so closing one
 // split in the woken shell dropped every saved conversation (before 2, after 0).
 describe("wakeTaskShell parks the saved panes", () => {
+	useAutoClock();
 	beforeEach(() => vi.clearAllMocks());
 	const saved = [
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-main", paneId: "%9001" },
@@ -20513,6 +20534,7 @@ describe("toggleTaskWatch", () => {
 });
 
 describe("handlers.createPullRequest", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
