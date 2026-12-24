@@ -1,5 +1,7 @@
 # A dev3 Agent turn's card status outlives a busy board
 
+> Extended to terminal agents' hooks by `terminal-status-outlives-a-busy-board.md`, which also makes a quit wait for them.
+
 ## Context
 A turn moved its card with one write. Behind a locked `tasks.json` that write gives up after three tries of 5 s, and `harness-turn-status.ts` only logged it. The badge and the notification were raised after the move, so they were lost too. The load bench lost 18 of 439 changes at 50 chats and 849 of 2,246 at 250.
 

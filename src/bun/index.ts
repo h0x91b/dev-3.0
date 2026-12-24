@@ -37,7 +37,7 @@ import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { armQuitDialogWatchdog, holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
@@ -949,8 +949,16 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
 		markQuitConfirmed();
 	}
-	if (isQuitConfirmed()) {
+	const quitNow = () => {
+		if (holdQuitForCardMoves(() => Utils.quit())) {
+			log.info("Quit waits for card moves that have not landed yet");
+			e.response = { allow: false };
+			return;
+		}
 		runGlobalQuitCleanup();
+	};
+	if (isQuitConfirmed()) {
+		quitNow();
 		return;
 	}
 	let skip = false;
@@ -960,7 +968,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		log.warn("Failed to read skipQuitDialog setting", { error: String(err) });
 	}
 	if (skip) {
-		runGlobalQuitCleanup();
+		quitNow();
 		return;
 	}
 
