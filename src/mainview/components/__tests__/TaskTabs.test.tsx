@@ -48,7 +48,7 @@ const request = vi.hoisted(() => ({
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
-const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; workspaceTabs?: boolean; toolbarSlot?: HTMLElement | null; onEnded?: () => void }, mounts: 0 }));
+const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; workspaceTabs?: boolean; toolbarSlot?: HTMLElement | null; activeWindowId?: string | null; onEnded?: () => void }, mounts: 0 }));
 vi.mock("../TaskTerminal", async () => {
 	const { useEffect } = await import("react");
 	const { subscribeTerminalPaste } = await import("../../terminal-paste-request");
@@ -959,6 +959,15 @@ describe("one row for chats and tmux windows", () => {
 		expect(row()!.parentElement!.parentElement).toContainElement(terminal.props!.toolbarSlot!);
 		await user.click(windowTab("dev3 Agent 1"));
 		expect(terminal.props?.toolbarSlot).toBeNull();
+	});
+
+	it("tells the terminal which window is active", async () => {
+		follow();
+		windowsAre(two());
+		mount(migrated);
+		await waitFor(() => expect(terminal.props?.activeWindowId).toBe("@1"));
+		await userEvent.setup().click(windowTab("Carbon"));
+		await waitFor(() => expect(terminal.props?.activeWindowId).toBe("@2"));
 	});
 
 	it("moves focus over every tab with the arrows and acts on window tabs only", async () => {

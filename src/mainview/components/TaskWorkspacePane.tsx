@@ -121,6 +121,7 @@ function TaskWorkspacePane({
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const explorer = useFileExplorerPrefs();
 	const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+	const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 	const explorerEnabled = !immersive && !isNarrow && !!task?.worktreePath;
 	// A dev3 task draws it beside its conversation only, not beside the preparing view or a joined terminal.
 	const explorerPinned = explorerEnabled && explorer.mode === "pinned" && (!standalone || (!joined.selected && !task?.preparing));
@@ -180,6 +181,7 @@ function TaskWorkspacePane({
 						reopened={!!secondary && reopened}
 						dispatch={dispatch}
 						onToolbarSlot={setToolbarSlot}
+						onActiveWindow={setActiveWindowId}
 					/>
 				</div>
 			)}
@@ -247,6 +249,7 @@ function TaskWorkspacePane({
 							secondary
 							workspaceTabs
 							toolbarSlot={toolbarSlot}
+							activeWindowId={activeWindowId}
 							onEnded={() => markDev3TerminalEnded(task)}
 						/>
 					</div>
@@ -279,6 +282,7 @@ function TaskWorkspacePane({
 									reopened={reopened}
 									workspaceTabs={tabbed}
 									toolbarSlot={toolbarSlot}
+									activeWindowId={activeWindowId}
 									onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
 								/>
 								{yazi.dialog}

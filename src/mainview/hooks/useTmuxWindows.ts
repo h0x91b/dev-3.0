@@ -128,7 +128,6 @@ export function useTmuxWindows(
 
 	useEffect(() => {
 		if (!enabled) return;
-		poll();
 		const id = setInterval(poll, WINDOW_POLL_MS);
 		const unsubscribe = subscribeTmuxWindowsChanged(taskId, () => {
 			// The read in flight may predate the change, so the notice must not be dropped.
@@ -142,7 +141,8 @@ export function useTmuxWindows(
 		};
 	}, [taskId, enabled, poll]);
 
-	// Switching to or from the terminal reads at once; apart from the effect above, so it drops no reread.
+	// Reads at once on mount, a new task, a re-enable and a switch between chat and terminal.
+	// Apart from the effect above, so that switch drops no pending reread.
 	useEffect(() => {
 		if (enabled) poll();
 	}, [enabled, poll, viewing]);

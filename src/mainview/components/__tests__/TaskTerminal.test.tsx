@@ -1,7 +1,8 @@
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskTerminal from "../TaskTerminal";
-import { notifyTmuxWindowsChanged, subscribeTmuxWindowsChanged } from "../../terminal-window-nav";
+import { subscribeTmuxWindowsChanged } from "../../terminal-window-nav";
+import { runPaneAction } from "../../pane-state-bus";
 import { I18nProvider } from "../../i18n";
 import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import type { Task, Project } from "../../../shared/types";
@@ -1635,25 +1636,40 @@ describe("TaskTerminal", () => {
 		});
 	});
 
-	it("leaves the window bar to the workspace on a narrow screen and re-reads panes when it switches", async () => {
+	it("leaves the window bar to the workspace on a narrow screen and zooms again only for another window", async () => {
 		const width = window.innerWidth;
 		Object.defineProperty(window, "innerWidth", { value: 400, configurable: true });
 		window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
 		mockedApi.request.getPtyUrl.mockResolvedValue({ url: "ws://example" });
-		const panes = { taskId: "t1", backend: "tmux", panes: [] } as never;
+		const panes = { taskId: "t1", backend: "tmux", zoomedPaneId: null, panes: [{ paneId: "%1", active: true, label: "a" }, { paneId: "%2", active: false, label: "b" }] } as never;
 		mockedApi.request.taskPaneState.mockResolvedValue(panes);
 		mockedApi.request.taskPaneAction.mockResolvedValue(panes);
+		const actions = () => mockedApi.request.taskPaneAction.mock.calls.length;
+		const zooms = () => mockedApi.request.taskPaneAction.mock.calls.filter(([{ action }]) => action.kind === "zoom" && action.mode === "on").length;
+		const settle = async () => { for (let round = 0; round < 5; round++) await act(async () => {}); };
+		const terminal = (activeWindowId: string) => (
+			<I18nProvider>
+				<TaskTerminal projectId="p1" taskId="t1" tasks={[makeTask()]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} workspaceTabs activeWindowId={activeWindowId} />
+			</I18nProvider>
+		);
 		try {
-			render(
-				<I18nProvider>
-					<TaskTerminal projectId="p1" taskId="t1" tasks={[makeTask()]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} workspaceTabs />
-				</I18nProvider>,
-			);
-			await waitFor(() => expect(mockedApi.request.taskPaneState).toHaveBeenCalled());
-			await act(async () => {});
+			const view = render(terminal("@1"));
+			await waitFor(() => expect(zooms()).toBe(1));
+			await settle();
+			expect(actions()).toBe(1);
+
 			const reads = mockedApi.request.taskPaneState.mock.calls.length;
-			await act(async () => notifyTmuxWindowsChanged("t1"));
+			view.rerender(terminal("@2"));
+			await waitFor(() => expect(zooms()).toBe(2));
+			await settle();
 			expect(mockedApi.request.taskPaneState.mock.calls.length).toBeGreaterThan(reads);
+			expect(actions()).toBe(2);
+
+			// Un-zooming stays: the notice a pane action sends is no window switch.
+			await act(async () => { await runPaneAction("t1", { kind: "zoom", mode: "off" }); });
+			await settle();
+			expect(zooms()).toBe(2);
+			expect(actions()).toBe(3);
 			expect(mockedApi.request.tmuxWindowNavigate).not.toHaveBeenCalled();
 		} finally {
 			Object.defineProperty(window, "innerWidth", { value: width, configurable: true });

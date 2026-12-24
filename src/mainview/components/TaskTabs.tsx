@@ -15,7 +15,7 @@ import { api } from "../rpc";
 import type { AppAction } from "../state";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { useRememberTmuxSideBySide } from "../terminal-width";
-import { notifyTmuxWindowsChanged, openTmuxWindow } from "../terminal-window-nav";
+import { openTmuxWindow } from "../terminal-window-nav";
 import { isTouchPrimary } from "../utils/platform";
 import { toast } from "../toast";
 import { Dev3EyeGlyph } from "./agent-launcher-icons";
@@ -40,6 +40,8 @@ interface TaskTabsProps {
 	dispatch: Dispatch<AppAction>;
 	/** Takes the element at the row's right end where the terminal on screen puts its toolbar. */
 	onToolbarSlot: (slot: HTMLElement | null) => void;
+	/** The session's active window, whichever tab is on screen. */
+	onActiveWindow: (windowId: string | null) => void;
 }
 
 const ACTION = `shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-[color,background-color,transform] duration-150 motion-safe:active:scale-[0.96] disabled:opacity-50 ${TOUCH_TARGET}`;
@@ -54,7 +56,7 @@ export function agentTabId(taskId: string, id?: string): string {
  * The one tab row of a task that has dev3 chats and a terminal: chats and tmux windows as siblings,
  * the group that leads the task first. It owns the window poll, so a poll re-renders only the row.
  */
-export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch, onToolbarSlot }: TaskTabsProps) {
+export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch, onToolbarSlot, onActiveWindow }: TaskTabsProps) {
 	const t = useT();
 	const agents = useAgents();
 	const [pending, setPending] = useState(false);
@@ -101,6 +103,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const chatTabs = primary ? [...numbered.filter(({ id }) => id === primary.id), ...numbered.filter(({ id }) => id !== primary.id)] : numbered;
 
 	const activeWindowId = tmux.active?.windowId;
+	useEffect(() => { onActiveWindow(activeWindowId ?? null); }, [onActiveWindow, activeWindowId]);
 	const strip = useWindowTabStrip({
 		taskId: task.id,
 		windows,
@@ -143,11 +146,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	}
 
 	function selectWindow(w: TmuxWindowEntry) {
-		const moved = tmux.navigate({ windowId: w.windowId }).then((switched) => {
-			notifyTmuxWindowsChanged(task.id);
-			return switched;
-		});
-		void whenTmuxAnswers(moved, () => {
+		void whenTmuxAnswers(tmux.navigate({ windowId: w.windowId }), () => {
 			focusHarnessChat(task.id, null);
 			// The first click of a double-click switches; its late focus must not steal the rename field.
 			if (!document.activeElement?.closest("[data-window-rename]")) requestTaskTerminalFocus(task.id, { currentPane: true });

@@ -26,7 +26,7 @@ import ScrollToLatestButton from "./ScrollToLatestButton";
 const TMUX_VIEW = "tmux-view";
 import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
-import { notifyTmuxWindowsChanged, subscribeTmuxWindowsChanged } from "../terminal-window-nav";
+import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import TerminalWidthFrame, { TerminalWidthToggle } from "./TerminalWidthFrame";
 import { useTerminalWidthLimit } from "../hooks/useTerminalWidthLimit";
 import { hasSideBySideSplit, NO_CHROME } from "../terminal-width";
@@ -71,6 +71,8 @@ interface TaskTerminalProps {
 	workspaceTabs?: boolean;
 	/** Where the workspace's tab row takes this terminal's toolbar. */
 	toolbarSlot?: HTMLElement | null;
+	/** The window the workspace's tab row sees as active. */
+	activeWindowId?: string | null;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
@@ -107,7 +109,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false, toolbarSlot }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false, toolbarSlot, activeWindowId }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -134,10 +136,6 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	const composerApiRef = useRef<TerminalComposerApi | null>(null);
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [windowEpoch, setWindowEpoch] = useState(0);
-	// Windows the workspace's row switches: the pane carousel must re-read the new window's panes.
-	useEffect(() => {
-		if (workspaceTabs) return subscribeTmuxWindowsChanged(taskId, () => setWindowEpoch((e) => e + 1));
-	}, [taskId, workspaceTabs]);
 
 	const task = tasks.find((t) => t.id === taskId);
 	const project = projects.find((p) => p.id === projectId);
@@ -1476,7 +1474,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		</div>
 	);
 
-	const widthToggle = width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null;
+	// The cached cell width makes the limit known before there is a terminal to widen.
+	const widthToggle = ptyUrl && width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null;
 
 	return (
 		<div className="relative h-full w-full flex flex-col overflow-hidden">
@@ -1499,7 +1498,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 				<div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
 					{completionOverlay}
 					<MobileWindowCarousel taskId={taskId} taskTitle={task ? getTaskTitle(task) : undefined} onSwitch={() => setWindowEpoch((e) => e + 1)} workspaceTabs={workspaceTabs}>
-						<MobilePaneCarousel taskId={taskId} refreshKey={windowEpoch}>{terminalArea}</MobilePaneCarousel>
+						<MobilePaneCarousel taskId={taskId} refreshKey={workspaceTabs ? activeWindowId : windowEpoch}>{terminalArea}</MobilePaneCarousel>
 					</MobileWindowCarousel>
 					{scrollToLatestFor(TMUX_VIEW, termHandle)}
 					{setupFailedNotice}
