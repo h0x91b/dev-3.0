@@ -409,16 +409,34 @@ describe("the host's word that Option is down", () => {
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
-	it("opens the post-release window only for a host hold of 1 s or more, like a page key", () => {
+	it("opens the post-release window only for a host hold of 3 s or more, like a page Option key", () => {
 		noteHostOptionDown(true, Date.now());
-		advance(500);
+		advance(2_900);
 		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 
 		noteHostOptionDown(true, Date.now());
-		advance(1_500);
+		advance(3_000);
 		noteHostOptionDown(false, Date.now());
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+	});
+
+	it("opens the post-release window for a page Option hold of 3 s, not for 2.9 s or for another key", () => {
+		down("AltLeft", { altKey: true });
+		advance(2_900);
+		up("AltLeft");
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+
+		down("KeyA");
+		advance(5_000);
+		up("KeyA");
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+
+		down("AltRight", { altKey: true });
+		advance(3_000);
+		up("AltRight");
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
@@ -426,16 +444,16 @@ describe("the host's word that Option is down", () => {
 		const start = Date.now();
 		advance(20);
 		noteHostOptionDown(true, start);
-		advance(985);
-		noteHostOptionDown(false, start + 1_000);
+		advance(2_985);
+		noteHostOptionDown(false, start + 3_000);
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("gives no window to a short host hold whose release reply came late", () => {
 		const start = Date.now();
 		noteHostOptionDown(true, start);
-		advance(1_100);
-		noteHostOptionDown(false, start + 500);
+		advance(3_100);
+		noteHostOptionDown(false, start + 2_900);
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 	});

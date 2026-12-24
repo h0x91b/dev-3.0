@@ -9,7 +9,7 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
-import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTurn, useViewerHoldsUnsolicitedDialogs } from "./unsolicited-dialog-turn";
+import { queuedAgentRequests, unsolicitedDialogNow, unsolicitedDialogOnScreen, useUnsolicitedDialogTurn, useViewerHoldsUnsolicitedDialogs } from "./unsolicited-dialog-turn";
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
@@ -436,8 +436,13 @@ function App() {
 	// a viewer covers it: queued again, its auto-approval is held, and it re-arms when shown.
 	const viewerHoldsDialogs = useViewerHoldsUnsolicitedDialogs();
 	// A launch waits for the user's pause only so long: its agent blocks on the answer. A secret keeps the full rule.
+	// A launch's absolute bound counts from its arrival, not from reaching the head: its CLI has waited since then.
+	const arrivedAt = useRef(new Map<string, number>());
+	for (const requestId of arrivedAt.current.keys()) if (!agentRequests.some((request) => request.requestId === requestId)) arrivedAt.current.delete(requestId);
+	for (const { requestId } of agentRequests) if (!arrivedAt.current.has(requestId)) arrivedAt.current.set(requestId, unsolicitedDialogNow());
 	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy, false, {
 		boundedWait: pendingAgentRequest !== undefined && !("env" in pendingAgentRequest),
+		boundFrom: pendingAgentRequest ? arrivedAt.current.get(pendingAgentRequest.requestId) : undefined,
 	});
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,

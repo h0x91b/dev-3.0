@@ -1,4 +1,5 @@
 import { artifactActivity } from "./artifact-activity";
+import { DICTATION_HOLD_MIN_MS } from "../shared/agent-approval";
 
 /**
  * The page's one record of when the user last touched it. The heartbeat reports it
@@ -126,27 +127,28 @@ function stampRelease(now: number): void {
 	userInput.lastWorkInputAt = now;
 }
 
-/** A tap or a typed letter is shorter; a dictation hold lasts seconds. */
-const HOLD_RELEASE_MIN_MS = 1_000;
-/** When a key (or the host's Option) held {@link HOLD_RELEASE_MIN_MS} or more was last let go. 0 = none since load. */
+/** When an Option hold of {@link DICTATION_HOLD_MIN_MS} or more (page or host) was last let go. 0 = none since load. */
 let lastHoldReleaseAt = 0;
 
-/** A release of a hold held `heldMs`; only one that lasted opens the window, so short Option or letter taps never keep a launch dialog off. */
-function stampHoldRelease(now: number, heldMs: number): void {
-	if (heldMs >= HOLD_RELEASE_MIN_MS) lastHoldReleaseAt = now;
+/** A release; only an Option hold of `dictationMs` >= the minimum opens the window, so taps and other keys never keep a launch dialog off. */
+function stampHoldRelease(now: number, dictationMs: number): void {
+	if (dictationMs >= DICTATION_HOLD_MIN_MS) lastHoldReleaseAt = now;
 	stampRelease(now);
 }
 
-/** Drops the holds `shouldDrop` picks and stamps one release if any was live, the oldest deciding whether it lasted. */
+/** Drops the holds `shouldDrop` picks and stamps one release if any was live; the longest Option hold decides the window. */
 function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason: HoldEndReason, now: number): void {
-	let oldestLive: number | null = null;
+	let anyLive = false;
+	let oldestOption: number | null = null;
 	for (const [code, since] of heldKeys) {
 		if (!shouldDrop(code, since)) continue;
 		heldKeys.delete(code);
 		logHoldEnd(code, since, now, reason);
-		if (now - since < holdCapMs(code)) oldestLive = Math.min(oldestLive ?? since, since);
+		if (now - since >= holdCapMs(code)) continue;
+		anyLive = true;
+		if (isOptionHold(code)) oldestOption = Math.min(oldestOption ?? since, since);
 	}
-	if (oldestLive !== null) stampHoldRelease(now, now - oldestLive);
+	if (anyLive) stampHoldRelease(now, oldestOption === null ? 0 : now - oldestOption);
 }
 
 /** Milliseconds until `windowMs` has passed since a held key was last released; 0 = no such release within it. */
@@ -217,8 +219,8 @@ function holdKey(e: KeyboardEvent, now: number): void {
 
 /**
  * The OS says whether Option was down when the probe was asked (`askedAt`). Down adds a hold that starts
- * then. Up drops it and page Option holds pressed before the ask; a hold of 1 s or more between the two
- * samples opens the 15 s window, like a page key.
+ * then. Up drops it and page Option holds pressed before the ask; a hold of 3 s or more between the two
+ * samples opens the 15 s window, like a page Option key.
  */
 export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	const now = Date.now();

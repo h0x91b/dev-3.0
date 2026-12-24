@@ -2,14 +2,14 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOST_OPTION_POLL_MS, resetHostOptionPoll, setHostOptionProbe } from "../host-option-poll";
 import { OPTION_HOLD_MAX_MS, isWorkKeyHeld, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
-import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS, LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { resetArtifactActivity } from "../artifact-activity";
 
 type WebviewWindow = Window & { __electrobunWebviewId?: number };
 const originalPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
 
-function Probe({ id, boundedWait = false, waitForQuiet = true }: { id: string | null; boundedWait?: boolean; waitForQuiet?: boolean }) {
-	const turn = useUnsolicitedDialogTurn(id, true, false, { boundedWait, waitForQuiet });
+function Probe({ id, boundedWait = false, waitForQuiet = true, boundFrom }: { id: string | null; boundedWait?: boolean; waitForQuiet?: boolean; boundFrom?: number }) {
+	const turn = useUnsolicitedDialogTurn(id, true, false, { boundedWait, waitForQuiet, boundFrom });
 	return turn ? <div role="dialog">{id}</div> : null;
 }
 
@@ -81,7 +81,23 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("waits the full 15 s after a host Option hold of 2 s is released past the cap", async () => {
+	it("waits the full 15 s after a host Option hold of 3.5 s is released past the cap", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let elapsed = 0; elapsed < 44_000; elapsed += 1_000) { await advance(1_000); click(); }
+		await advance(200);
+		host.down = true;
+		await advance(3_500);
+		host.down = false;
+		await advance(HOST_OPTION_POLL_MS);
+		await advance(14_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(1_500);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("opens no window for a host hold of 2 s released past the cap", async () => {
 		const host = hostOption(false);
 		click();
 		render(<Probe id="launch" boundedWait />);
@@ -90,13 +106,53 @@ describe("a host that says Option is down", () => {
 		host.down = true;
 		await advance(2_000);
 		host.down = false;
-		await advance(HOST_OPTION_POLL_MS);
-		await advance(LAUNCH_DIALOG_SHORT_PAUSE_MS + 1_000);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		await advance(UNSOLICITED_DIALOG_IDLE_MS - LAUNCH_DIALOG_SHORT_PAUSE_MS - 3_000);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		await advance(4_000);
+		await advance(HOST_OPTION_POLL_MS + 1_500);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	/** Sets the host's Option state from `isDown(elapsed)` every 100 ms, clicking each second until `busyUntilMs`, until a dialog shows or `limitMs` passes. */
+	async function runUntilShown(host: { down: boolean }, isDown: (elapsed: number) => boolean, limitMs: number, busyUntilMs: number): Promise<number> {
+		let elapsed = 0;
+		while (elapsed < limitMs && !screen.queryByRole("dialog")) {
+			if (elapsed < busyUntilMs && elapsed % 1_000 === 0) click();
+			host.down = isDown(elapsed);
+			await advance(100);
+			elapsed += 100;
+		}
+		return elapsed;
+	}
+
+	it("is not held off past the cap by host Option holds of 1.2 s repeated every 10 s", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		const elapsed = await runUntilShown(host, (at) => at % 10_000 < 1_200, 10 * 60_000, 44_000);
+		expect(elapsed).toBeGreaterThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS - 500);
+		expect(elapsed).toBeLessThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS + LAUNCH_DIALOG_SHORT_PAUSE_MS);
+	});
+
+	it("is not held off past the cap by host Option holds of 2 s repeated every 10 s", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		const elapsed = await runUntilShown(host, (at) => at % 10_000 < 2_000, 10 * 60_000, 44_000);
+		expect(elapsed).toBeGreaterThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS - 500);
+		expect(elapsed).toBeLessThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS + LAUNCH_DIALOG_SHORT_PAUSE_MS);
+	});
+
+	it("opens a second queued launch at once when the 9 minute bound from its arrival passed while the first was on screen, under a stuck host Option", async () => {
+		hostOption(true);
+		const arrival = Date.now();
+		const { rerender } = render(<Probe id="first" boundedWait boundFrom={arrival} />);
+		let first = 0;
+		while (first < 15 * 60_000 && !screen.queryByRole("dialog")) { await advance(1_000); first += 1_000; }
+		expect(first).toBeGreaterThanOrEqual(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
+		expect(first).toBeLessThanOrEqual(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 1_000);
+
+		rerender(<Probe id={null} boundedWait />);
+		rerender(<Probe id="second" boundedWait boundFrom={arrival} />);
+		await advance(2_000);
+		expect(screen.getByRole("dialog")).toHaveTextContent("second");
 	});
 
 	it("opens no window for a one-sample host hold past the cap", async () => {

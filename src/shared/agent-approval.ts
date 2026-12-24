@@ -10,11 +10,16 @@ export const UNSOLICITED_DIALOG_IDLE_MS = 15_000;
 /**
  * A launch request's wait is bounded: once it has waited the idle window for a turn,
  * a pause this short is enough, and after {@link LAUNCH_DIALOG_MAX_WAIT_MS} it opens whatever the
- * user is doing, except while Option is held and for the full window after a key held 1 s or more is released
+ * user is doing, except while Option is held and for the full window after a dictation hold is
+ * released, and at the latest after {@link LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS}
  * (`decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`).
  */
 export const LAUNCH_DIALOG_SHORT_PAUSE_MS = 2_000;
 export const LAUNCH_DIALOG_MAX_WAIT_MS = 45_000;
+/** Counted from the request's arrival; a minute under the CLI's 10 min wait, so the dialog shows before the caller gives up. */
+export const LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS = 9 * 60_000;
+/** Only an Option hold this long is dictation; shorter ones are Option+Arrow-style editing. */
+export const DICTATION_HOLD_MIN_MS = 3_000;
 
 /** The approvals that destroy a worktree, and the status each one moves to. */
 export type DestructiveApprovalKind = "complete" | "cancel" | "reset";

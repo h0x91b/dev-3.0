@@ -1,8 +1,8 @@
 import { sendRequest } from "./socket-client";
 import { LAUNCH_PREPARATION_REPORT_BUDGET_MS } from "../shared/launch-preparation";
-import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
+import { DICTATION_HOLD_MIN_MS, LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS, LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
-const BASE_TIMEOUT_MS = 10 * 60 * 1000;
+export const BASE_TIMEOUT_MS = 10 * 60 * 1000;
 const GRACE_MS = 2 * 60 * 1000;
 
 export async function launchApprovalTimeoutMs(socketPath: string): Promise<number> {
@@ -38,7 +38,7 @@ export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const hint = setTimeout(() => {
 		process.stderr.write(
 			`The app shows the dialog once nobody has typed, clicked or held a key in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds`
-			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless unless you hold Option; it waits ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds after you let go of a key held for a second or more)`
+			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless unless you hold Option; it waits ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds after you let go of Option held for ${DICTATION_HOLD_MIN_MS / 1000} seconds or more, and opens after ${LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS / 60_000} minutes regardless)`
 			+ " and no full-screen image or artifact viewer is open.\n",
 		);
 	}, IDLE_HINT_AFTER_MS);
