@@ -1,5 +1,7 @@
 # One machine-wide CPU budget for local test runs
 
+Superseded on 2026-12-24 by `decisions/2026/12/24/no-queue-between-test-runs.md`: the queue is removed; a local run is capped at 4 workers instead.
+
 ## Context
 
 `decisions/2026/08/27/cap-total-vitest-worker-count.md` capped one `bun run test` at 9 workers on a 16-core box, but the cap was per run. Several agents share this machine, and each one runs its own suites: three concurrent `bun run test` runs meant 27 workers, and a targeted `bunx vitest run <paths>` took the vitest default of `cores - 1` (15 workers) with no cap at all. The box sat at a load average of 50+ and the user could not work.

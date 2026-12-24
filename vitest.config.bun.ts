@@ -2,7 +2,6 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import { configureTestIsolation } from "./test-isolation";
 import { ciRetry } from "./test-retry";
-import { testCpuQueuePlugin } from "./test-cpu-queue";
 import { testTierPlugin } from "./test-tier-reporter";
 import { tierExcludes } from "./test-tiers";
 import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
@@ -11,7 +10,7 @@ const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("bun", repoRoot);
 
 export default defineConfig({
-	plugins: [testTierPlugin(repoRoot), testCpuQueuePlugin("bun")],
+	plugins: [testTierPlugin(repoRoot)],
 	test: {
 		retry: ciRetry,
 		maxWorkers: resolveMaxWorkers("bun"),

@@ -15,9 +15,9 @@ import {
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 
 describe("concurrent test worker budget", () => {
-	it("keeps the vitest default on CI and caps a local solo run at the budget", () => {
+	it("keeps the vitest default on CI and caps a local solo run at four workers", () => {
 		expect(resolveMaxWorkers("bun", { CI: "true" })).toBeUndefined();
-		expect(resolveMaxWorkers("bun", {})).toBe(concurrentBudget());
+		expect([1, 2, 4, 16, 64].map((cores) => resolveMaxWorkers("bun", {}, cores))).toEqual([1, 2, 4, 4, 4]);
 	});
 
 	it("splits the chosen budget of 9 across the three concurrent suites", () => {

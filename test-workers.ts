@@ -37,19 +37,22 @@ export function concurrentShare(
 	return Math.max(1, budget - weighted("mainview") - weighted("bun"));
 }
 
+/** A run by path gains almost nothing past this. `decisions/2026/12/24/no-queue-between-test-runs.md` */
+const LOCAL_RUN_WORKERS = 4;
+
 /**
  * `undefined` means "keep the vitest default", which only CI gets: one vitest at a time
- * on a box of its own. A local solo run takes the whole budget and the machine-wide
- * queue in `test-cpu-queue.ts` keeps it from stacking on top of another agent's run.
+ * on a box of its own. Local runs share the machine and never wait for each other.
  */
 export function resolveMaxWorkers(
 	suite: TestSuite,
 	env: NodeJS.ProcessEnv = process.env,
+	cores: number = availableParallelism(),
 ): number | undefined {
 	const override = Number.parseInt(env.DEV3_TEST_MAX_WORKERS ?? "", 10);
 	if (Number.isFinite(override) && override > 0) return override;
 	if (env.DEV3_TEST_CONCURRENT) return concurrentShare(suite);
-	return env.CI ? undefined : concurrentBudget();
+	return env.CI ? undefined : Math.min(LOCAL_RUN_WORKERS, cores);
 }
 
 /** The sandbox drops every other `DEV3_*` prefix before a test can read it. */

@@ -7299,14 +7299,15 @@ describe("handlers.addAttempts", () => {
 		await vi.waitFor(() => {
 			expect(git.createWorktree).toHaveBeenCalledTimes(2);
 		});
+		// Both writes land after the worktree calls, in the background: wait for each.
 		// Failed attempt → reverted to todo.
-		expect(data.updateTask).toHaveBeenCalledWith(
+		await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(
 			project,
 			"attempt-2",
 			expect.objectContaining({ status: "todo", preparing: false, worktreePath: null, branchName: null }),
-		);
+		));
 		// Succeeded attempt → stays in-progress with its worktree.
-		expect(data.updateTask).toHaveBeenCalledWith(
+		await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(
 			project,
 			"attempt-3",
 			expect.objectContaining({
@@ -7314,7 +7315,7 @@ describe("handlers.addAttempts", () => {
 				worktreePath: "/tmp/attempt-3",
 				branchName: "dev3/a3",
 			}),
-		);
+		));
 	});
 });
 
