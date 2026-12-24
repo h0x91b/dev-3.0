@@ -196,7 +196,10 @@ function useToolOutcomeWord(state: ToolState): string | null {
 export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "name" | "args" | "result" | "state">) {
 	const t = useT();
 	const [locale] = useLocale();
-	const word = useToolOutcomeWord(state);
+	const inBackground = name === "bash" && args.background === true;
+	const stateWord = useToolOutcomeWord(state);
+	// A background command may be stopped by dev3 too, not only by the user.
+	const word = inBackground && state === "aborted" ? t("harnessCommand.outcomeStopped") : stateWord;
 	const diff = diffLines(name, args, result);
 	const stat = diff ? diffStat(diff.join("\n")) : null;
 	const count = toolCount(name, args, result);
@@ -212,6 +215,7 @@ export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "nam
 	// A failed bash call names its exit code; any other state that is not done says its word instead of a count.
 	const outcome = state === "done" || (state === "failed" && count?.kind === "exit") ? counted : word;
 	const duration = result?.durationMs !== undefined && state !== "running" ? formatDuration(result.durationMs, locale) : null;
+	if (inBackground && state === "done" && result?.exitCode === undefined) return <span className="shrink-0 whitespace-nowrap text-xs text-fg-3" data-testid="harness-tool-meta">{t("harnessCommand.inBackground")}</span>;
 	if (!outcome && !stat && !duration) return null;
 	const tone = state === "failed" ? "text-danger-strong" : state === "waiting" ? "font-medium text-warning-strong" : state === "unfinished" ? "text-warning-strong" : "text-fg-3";
 	return (

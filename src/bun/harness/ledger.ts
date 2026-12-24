@@ -12,6 +12,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } f
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
+import type { CommandEndDetails } from "./command-state";
 import type { SubagentDetails } from "./subagents";
 import { readGrowingJsonl } from "./growing-jsonl";
 import { readInboxLog } from "./inbox";
@@ -132,6 +133,8 @@ export type LedgerRecord =
 			droppedDiscussions?: string[];
 			/** Subagents started from the message an edit replaced: their results go to nobody. */
 			droppedSubagents?: string[];
+			/** Background commands started from it, the same. */
+			droppedCommands?: string[];
 			/** Written by dev3 before questions had records of their own: the waiting question the run was sent beside. */
 			question?: LegacyQuestion;
 			/** Also from then: the dismissed question the prompt told the model about. */
@@ -204,6 +207,14 @@ export type LedgerRecord =
 	| { type: "subagent-notice"; at: string; id: string; notice: string }
 	/** The session was seen to hold the result, after a run that took it failed. */
 	| { type: "subagent-told"; at: string; id: string }
+	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
+	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; log: string; pid: number; instance: string }
+	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */
+	| { type: "command-ended"; at: string; id: string; notice: string; details: CommandEndDetails; quiet?: true }
+	/** The run that took its end died before pi had it: it goes again, under a new id. */
+	| { type: "command-notice"; at: string; id: string; notice: string }
+	/** The agent read its end some other way than as that message. */
+	| { type: "command-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[] }
@@ -441,10 +452,10 @@ export function runStartsBetween(records: LedgerRecord[], from: string, to: stri
 }
 
 /** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
-export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, string> {
-	const accounts: Record<string, string> = {};
+export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, { accountId: string; provider: string | null }> {
+	const accounts: Record<string, { accountId: string; provider: string | null }> = {};
 	for (const record of currentConversation(records)) {
-		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = record.route.accountId;
+		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = { accountId: record.route.accountId, provider: record.route.model?.provider ?? null };
 	}
 	return accounts;
 }

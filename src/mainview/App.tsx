@@ -58,6 +58,8 @@ import { DestinationBody } from "./destination-bodies/DestinationBody";
 import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
+import { automationBlockReason } from "./utils/automationRuns";
+import type { AutomationBlock } from "../shared/types/automations";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
 import { setChatAutoCopy } from "./harness/selection-autocopy";
@@ -3258,6 +3260,22 @@ function App() {
 		window.addEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 		return () => window.removeEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 	}, []);
+
+	// A scheduled run that did not start needs the user, who may be away: it stays until they close it.
+	useEffect(() => {
+		function onAutomationRunBlocked(e: Event) {
+			const { projectId, automationName, block } = (e as CustomEvent<{ projectId: string; automationId: string; automationName: string; block: AutomationBlock }>).detail;
+			toast.warning(t("automations.blockedToast", { name: automationName, reason: automationBlockReason(block, t, locale) }), {
+				background: true,
+				durationMs: Infinity,
+				projectId,
+				contextDetail: automationName,
+				actions: [{ label: t("automations.openAutomations"), onClick: () => navigate({ screen: "project-settings", projectId, tab: "automations" }) }],
+			});
+		}
+		window.addEventListener("rpc:automationRunBlocked", onAutomationRunBlocked);
+		return () => window.removeEventListener("rpc:automationRunBlocked", onAutomationRunBlocked);
+	}, [t, locale, navigate]);
 
 	// Surface automation occurrences that were missed while the app was offline —
 	// missed runs are never silently skipped (scheduler pushes this on startup).

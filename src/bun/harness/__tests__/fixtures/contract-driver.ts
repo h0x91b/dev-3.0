@@ -400,7 +400,7 @@ function askWorld(name: string, over: Partial<ConversationDeps> = {}) {
 	const deps: ConversationDeps = {
 		saveAccount: async () => {},
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-bash" }),
 		account: async (id) => ({ id, agentDir: accountDir }),
 		worker: () => worker,
@@ -4000,7 +4000,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const conversations = new HarnessConversations({
 				saveAccount: async () => {},
 				dev3Home: join(workDir, "claude-home"),
-				harnessAccounts: async () => ({ accounts: [{ id: own.name, label: own.name, email: null, signedIn: true }], activeId: null }),
+				harnessAccounts: async () => ({ accounts: [{ id: own.name, label: own.name, signedIn: true }], activeId: null }),
 				defaultModel: () => harnessAccountDefaultModel(own.dir),
 				account: async (id) => ({ id, agentDir: own.dir }),
 				worker: () => worker,
@@ -4136,7 +4136,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			mkdirSync(dirs[id], { recursive: true });
 			writeFileSync(join(dirs[id], "auth.json"), JSON.stringify({ [provider]: { type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 } }));
 			writeFileSync(join(dirs[id], "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl } } }));
-			return { id, label: id, email: null, signedIn: true };
+			return { id, label: id, signedIn: true };
 		};
 		const accounts = [account("a", "openai", "token-a", chatgpt.baseUrl), account("b", "openai", "token-b", chatgpt.baseUrl), account("c", "anthropic", "sk-ant-oat01-c", claude.baseUrl)];
 		const workers = Object.fromEntries(accounts.map(({ id }) => [id, spawnWorker({}, {}, undefined, undefined, dirs[id])]));
@@ -4756,7 +4756,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "conversation-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -4793,7 +4793,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "steer-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -5554,7 +5554,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "watch-host-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-watch" }),
 			account: async (accountId) => ({ id: accountId, agentDir }),
 			worker: () => worker,
@@ -5617,7 +5617,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home: home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: modelId }),
 			// A HEAD that cannot be read expires a parked approval at once.
 			headSha: async () => "abc",
@@ -6116,7 +6116,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home: home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -6221,7 +6221,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home: join(workDir, "tools-home"),
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -6251,7 +6251,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The fixtures run on a fixed account; nothing is stored.
 			saveAccount: async () => {},
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,

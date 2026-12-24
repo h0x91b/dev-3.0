@@ -3,7 +3,8 @@ import type { HarnessComposerState, HarnessPaymentQuestion } from "../../shared/
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, PAYMENT_DECISION } from "./DecisionDock";
-import { ACCOUNT_SLOT, withPrivateAccount } from "./HarnessRoutes";
+import { StoredAccountName } from "./HarnessAccountName";
+import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { openAccountPicker } from "./open-composer-menu";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -49,7 +50,7 @@ export function PaymentQuestionCard({ projectId, taskId, question, otherAccounts
 				{t("harness.paymentKind")}
 			</p>
 			<h4 id={`${id}-title`} className="mt-1 text-sm font-semibold text-fg text-balance">{t(question.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading")}</h4>
-			<p id={`${id}-body`} className="mt-1 break-words text-sm text-fg-2 text-pretty">{withPrivateAccount(t(body, { account: ACCOUNT_SLOT }), question.label, null)}</p>
+			<p id={`${id}-body`} className="mt-1 break-words text-sm text-fg-2 text-pretty">{withAccount(t(body, { account: ACCOUNT_SLOT }), <StoredAccountName accountId={question.accountId} stored={question.label} provider={question.provider} />)}</p>
 			{error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
 			<div className={`mt-2 flex flex-wrap items-center gap-2 ${DOCKED_ACTIONS}`}>
 				{question.declined ? (

@@ -25,7 +25,7 @@ vi.mock("../../rpc", () => ({
 	},
 }));
 vi.mock("../global-settings/HarnessSignInModal", () => ({
-	default: ({ accountLabel }: { accountLabel: string | null }) => <div data-testid="harness-sign-in">{accountLabel ?? "new"}</div>,
+	default: ({ account }: { account: { label: string } | null }) => <div data-testid="harness-sign-in">{account?.label ?? "new"}</div>,
 }));
 vi.mock("../ConnectProviderModal", () => ({ default: () => <div data-testid="connect-provider-modal" /> }));
 
@@ -94,9 +94,8 @@ describe("AgentConfigPicker — dev3", () => {
 			defaultId: "acct-home",
 		});
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
-		const label = await screen.findByTestId("dev3-account-details");
-		expect(label).toHaveTextContent(/^me@example\.com$/);
-		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent(/^ChatGPT \(Codex\)$/);
+		const label = await screen.findByTestId("dev3-account-name");
+		expect(label).toHaveTextContent(/^ChatGPT \(Codex\) · me@example\.com$/);
 		expect(within(label).getByText("me@example.com")).toHaveClass("streamer-private");
 		// A tooltip is not blurred: the email must not sit in one.
 		expect(label.getAttribute("title")).toBeNull();

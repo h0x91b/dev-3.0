@@ -28,7 +28,7 @@ const open = () =>
 	new ImageGenService({
 		baseUrl: receiver.baseUrl, dev3Home,
 		setting: async () => ({ enabled: true, accountId: "synthetic" }), changeSetting: async (change) => void change({ enabled: true, accountId: "synthetic" }),
-		accounts: async () => [{ id: "synthetic", label: "Synthetic", email: null, ...(current.name === "generate-opaque" ? { workspace: true as const } : {}) }], signIn: async () => SIGN_IN,
+		accounts: async () => [{ id: "synthetic", label: "Synthetic", ...(current.name === "generate-opaque" ? { workspace: true as const } : {}) }], signIn: async () => SIGN_IN,
 	}).host({ projectId: "p", taskId: "t" });
 
 const results = [];

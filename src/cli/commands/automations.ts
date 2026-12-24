@@ -1,4 +1,5 @@
-import type { Automation } from "../../shared/types";
+import type { Automation, AutomationRun } from "../../shared/types";
+import { automationAgentMode, automationBlockText } from "../../shared/automation-choice";
 import { AUTOMATION_TEMPLATES, getAutomationTemplate } from "../../shared/automation-templates";
 import { sendRequest } from "../socket-client";
 import { printTable, exitError, exitUsage } from "../output";
@@ -26,10 +27,23 @@ function lastRunSummary(automation: Automation): string {
 	const run = automation.runs[0];
 	if (!run) return "never";
 	const when = formatWhen(run.firedAt ?? run.scheduledFor);
-	if (run.status === "created") return `ok ${when}`;
+	if (run.status === "created") return `${run.outcome ? OUTCOME_WORDS[run.outcome.state] : "ok"} ${when}`;
 	if (run.status === "failed") return `FAILED ${when}`;
-	return `missed ${when}`;
+	return `${run.status === "blocked" ? "not started" : "missed"} ${when}`;
 }
+
+const OUTCOME_WORDS = { working: "working", waiting: "waiting for the user", finished: "ok", failed: "FAILED", stopped: "stopped" } as const;
+
+function runText(run: AutomationRun): string {
+	if (run.status === "failed") return `FAILED: ${run.error ?? "unknown error"}`;
+	if (run.status === "missed") return "missed (app offline)";
+	if (run.status === "blocked") return `not started${run.repeats ? ` (${run.repeats} times in a row)` : ""}: ${run.block ? automationBlockText(run.block) : run.error}`;
+	const task = `created task ${run.taskId?.slice(0, 8) ?? "?"}`;
+	return run.outcome ? `${task}, ${OUTCOME_WORDS[run.outcome.state]}${run.outcome.detail ? `: ${run.outcome.detail}` : ""}` : task;
+}
+
+const agentText = (a: Automation): string =>
+	a.agentId ? `${a.agentId}${a.configId ? ` · ${a.configId}` : ""}` : automationAgentMode(a) === "default" ? "(your default agent)" : "(terminal default agent)";
 
 async function listAutomations(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["project"]);
@@ -74,7 +88,7 @@ async function showAutomation(args: ParsedArgs, socketPath: string, context: Cli
 		`Enabled:   ${a.enabled ? "yes" : "no"}`,
 		`Schedule:  ${a.rrule}`,
 		`Timezone:  ${a.timezone}`,
-		`Agent:     ${a.agentId ?? "(project default)"}`,
+		`Agent:     ${agentText(a)}`,
 		`Catch-up:  ${a.catchUp}`,
 		`Self-completion: ${a.selfCompletion ? "on — its tasks may complete themselves with --force" : "off"}`,
 		`Next run:  ${formatWhen(a.nextRunAt)} (UTC)`,
@@ -86,12 +100,7 @@ async function showAutomation(args: ParsedArgs, socketPath: string, context: Cli
 	if (a.runs.length > 0) {
 		lines.push("", `Runs (${a.runs.length}, newest first):`);
 		for (const run of a.runs) {
-			const what = run.status === "created"
-				? `created task ${run.taskId?.slice(0, 8) ?? "?"}`
-				: run.status === "failed"
-					? `FAILED: ${run.error ?? "unknown error"}`
-					: "missed (app offline)";
-			lines.push(`  [${run.status === "missed" ? formatWhen(run.scheduledFor) : formatWhen(run.firedAt)}] ${what}${run.manual ? " (manual)" : ""}`);
+			lines.push(`  [${formatWhen(run.firedAt ?? run.scheduledFor)}] ${runText(run)}${run.manual ? " (manual)" : ""}`);
 		}
 	}
 	process.stdout.write(lines.join("\n") + "\n");

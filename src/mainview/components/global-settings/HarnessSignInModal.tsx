@@ -11,6 +11,8 @@ import {
 } from "../../../shared/harness-accounts";
 import type { AwsProfileList } from "../../../shared/aws-profiles";
 import { openFilePicker } from "../../folder-picker";
+import HarnessAccountName from "../../harness/HarnessAccountName";
+import type { NamedAccount } from "../../../shared/harness-account-label";
 import { HarnessIcon, type HarnessIconName } from "../../harness/HarnessIcon";
 import Select from "../Select";
 import SignInChoiceButton from "./SignInChoiceButton";
@@ -332,13 +334,13 @@ function signInDetail(t: TFunction, provider: HarnessSignInProvider): string | n
 
 export default function HarnessSignInModal({
 	initial,
-	accountLabel,
+	account,
 	onClosed,
 	t,
 }: {
 	initial: HarnessSignInState;
 	/** The existing account a sign-in is added to; null while adding an account. */
-	accountLabel: string | null;
+	account: NamedAccount | null;
 	onClosed: () => void;
 	t: TFunction;
 }) {
@@ -403,8 +405,8 @@ export default function HarnessSignInModal({
 
 	const provider = state.providers.find((p) => p.id === state.providerId) ?? null;
 	const providerName = provider ? (state.method === "oauth" ? harnessSignInLabel(provider) : provider.apiKey?.name ?? provider.name) : "";
-	// Only the account's label is private in streamer mode, not the words around it.
-	const [titleBefore, titleAfter] = accountLabel ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t("harnessSignIn.titleNew"), ""];
+	// The account's name masks what is personal in it itself.
+	const [titleBefore, titleAfter] = account ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t("harnessSignIn.titleNew"), ""];
 
 	return createPortal(
 		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim p-4" data-testid="harness-sign-in-modal">
@@ -419,7 +421,7 @@ export default function HarnessSignInModal({
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<h2 id="harness-sign-in-title" className="text-fg text-base font-semibold text-balance min-w-0">
 						{titleBefore}
-						{accountLabel ? <span className="streamer-private">{accountLabel}</span> : null}
+						{account ? <HarnessAccountName account={account} /> : null}
 						{titleAfter}
 					</h2>
 					<button

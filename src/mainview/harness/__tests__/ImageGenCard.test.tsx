@@ -34,8 +34,8 @@ describe("ImageGenCard", () => {
 	it("shows the picture, what was sent, on which account, and where the original is", async () => {
 		card({ state: "done", image: image(), inputs: ["one.png", "attachment:1"].map((name) => ({ name, sha256: "0".repeat(64) })), account: "ChatGPT Plus" }, { args: { prompt: "add a sun", images: ["one.png", "attachment:1"] } });
 		expect((await screen.findByTestId("image-gen-open")).querySelector("img")?.src).toContain("data:image/png");
-		expect(screen.getByTestId("image-gen-sent").textContent).toBe("Sent to OpenAI: the text and 2 images · On ChatGPT Plus");
-		expect(screen.getByTestId("image-gen-sent").querySelector(".streamer-private")?.textContent).toBe("On ChatGPT Plus");
+		expect(screen.getByTestId("image-gen-sent").textContent).toBe("Sent to OpenAI: the text and 2 images · On ChatGPT (Codex) · no email or team known · “ChatGPT Plus”");
+		expect(screen.getByTestId("image-gen-sent").querySelector(".streamer-private")?.textContent).toBe("“ChatGPT Plus”");
 		expect(screen.getByTestId("image-gen-sources").textContent).toBe("one.pngattachment:1");
 		expect(screen.getByTestId("image-gen-card").textContent).toContain("Original kept in dev3's media library");
 	});

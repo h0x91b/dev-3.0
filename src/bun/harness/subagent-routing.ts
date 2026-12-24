@@ -364,9 +364,10 @@ export class SubagentRouting {
 		const found = await this.onAccount(route);
 		if ("problem" in found) return { ok: false, problem: found.problem };
 		const { account, option, payment } = found;
-		if (route.payment === "subscription" && payment === "api") return { ok: false, problem: { code: "api-key", account: account.label, model: option.name } };
+		const about = { account: account.label, accountId: account.id, provider: option.provider };
+		if (route.payment === "subscription" && payment === "api") return { ok: false, problem: { code: "api-key", ...about, model: option.name } };
 		if (needsImages && !option.images) return { ok: false, problem: { code: "images", model: option.name } };
-		if (afterRefusal && this.deps.auto.isRefused(account.id, route.model.provider)) return { ok: false, problem: { code: "refused", account: account.label } };
+		if (afterRefusal && this.deps.auto.isRefused(account.id, route.model.provider)) return { ok: false, problem: { code: "refused", ...about } };
 		const { accountId, thinkingLevel, auto } = route;
 		return { ok: true, route: { accountId, accountLabel: account.label, model: { provider: option.provider, id: option.id }, modelLabel: option.name, thinkingLevel, payment, ...(auto ? { auto } : {}) } };
 	}
@@ -374,13 +375,14 @@ export class SubagentRouting {
 	private async onAccount(pick: SubagentRolePick): Promise<{ account: HarnessComposerAccount; option: HarnessModelOption; payment: RoutePayment } | { problem: RouteProblem }> {
 		const account = (await this.deps.accounts()).find((each) => each.id === pick.accountId);
 		if (!account) return { problem: { code: "removed" } };
-		const signedOut = { problem: { code: "signed-out", account: account.label, provider: pick.model.provider } } as const;
+		const about = { account: account.label, accountId: account.id, provider: pick.model.provider };
+		const signedOut = { problem: { code: "signed-out", ...about } } as const;
 		if (!account.signedIn) return signedOut;
 		const option = modelOnAccount(await this.deps.models(account.id), pick.model, account.signIns);
 		const payment = paymentOf(account, option?.provider ?? pick.model.provider);
 		if (!payment) return signedOut;
-		if (!option || option.unlisted) return { problem: { code: "model", account: account.label, model: option?.name ?? modelRefName(pick.model) } };
-		if (pick.thinkingLevel && !option.thinkingLevels?.includes(pick.thinkingLevel)) return { problem: { code: "effort", account: account.label, model: option.name, effort: pick.thinkingLevel } };
+		if (!option || option.unlisted) return { problem: { code: "model", ...about, model: option?.name ?? modelRefName(pick.model) } };
+		if (pick.thinkingLevel && !option.thinkingLevels?.includes(pick.thinkingLevel)) return { problem: { code: "effort", ...about, model: option.name, effort: pick.thinkingLevel } };
 		return { account, option, payment };
 	}
 }

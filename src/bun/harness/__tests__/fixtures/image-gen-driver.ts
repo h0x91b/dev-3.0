@@ -85,7 +85,7 @@ function openHost(baseUrl: string, options: { timeoutMs?: number; afterCall?: ()
 	const tasks = new Map<string, { id: string; worktreePath: string; foreignCode: boolean; projectTrusted: boolean; accountId: string; accountLabel: string; configId: string }>();
 	const conversations = new HarnessConversations({
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: claudeId, label: "Claude", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: claudeId, label: "Claude", signedIn: true }], activeId: null }),
 		defaultModel: () => CLAUDE,
 		account: async (id) => ({ id, agentDir }),
 		worker: () => worker,

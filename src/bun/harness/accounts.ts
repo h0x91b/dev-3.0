@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { modelContext } from "../../shared/harness-context-budget";
 import { familyPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
-import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
-import { readProfileEmails } from "./account-profile";
+import { readProfiles } from "./account-profile";
 import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
 
@@ -28,6 +28,8 @@ export function defaultHarnessAccountsRoot(): string {
 interface RegistryEntry {
 	id: string;
 	label: string;
+	/** Who chose `label`. An older dev3 drops it when it rewrites the file; `isAutomaticAccountName` decides then. */
+	named?: "auto" | "user";
 	createdAt: number;
 }
 
@@ -65,9 +67,9 @@ function loadRegistry(root: string): Registry {
 		throw unreadableRegistry(file, error);
 	}
 	if (!data || typeof data !== "object" || data.version !== 1 || !Array.isArray(data.accounts)) throw unreadableRegistry(file, "unknown format");
-	const accounts = (data.accounts as { id?: unknown; label?: unknown; createdAt?: unknown }[]).flatMap((a) =>
+	const accounts = (data.accounts as { id?: unknown; label?: unknown; named?: unknown; createdAt?: unknown }[]).flatMap((a): RegistryEntry[] =>
 		typeof a?.id === "string" && isSafeId(a.id)
-			? [{ id: a.id, label: typeof a.label === "string" && a.label.trim() ? a.label : a.id, createdAt: typeof a.createdAt === "number" ? a.createdAt : 0 }]
+			? [{ id: a.id, ...(typeof a.label === "string" && a.label.trim() ? { label: a.label, ...(a.named === "auto" || a.named === "user" ? { named: a.named } : {}) } : { label: a.id, named: "auto" }), createdAt: typeof a.createdAt === "number" ? a.createdAt : 0 }]
 			: [],
 	);
 	const defaultId = typeof data.defaultId === "string" && accounts.some((a) => a.id === data.defaultId) ? data.defaultId : null;
@@ -153,7 +155,7 @@ export function withContextLimits<M extends ListedModel>(models: readonly M[], i
 /** A listed model, with the most it may be given where the worker names that apart from its window. */
 type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | "chatgptAstra" | "most">;
 
-/** The account's sign-ins, from its own auth.json; an email the token lacks comes from dev3's profile lookup. */
+/** The account's sign-ins, from its own auth.json; an owner the token does not name comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	const dir = harnessAccountDir(root, id);
 	let signIns: HarnessSignIn[];
@@ -162,8 +164,12 @@ export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	} catch {
 		return [];
 	}
-	const looked = readProfileEmails(dir);
-	return signIns.map((signIn) => (!signIn.email && signIn.type === "oauth" && looked[signIn.provider] ? { ...signIn, email: looked[signIn.provider] } : signIn));
+	const looked = readProfiles(dir);
+	return signIns.map((signIn) => {
+		if (signIn.type !== "oauth") return signIn;
+		const { email, team } = looked[signIn.provider] ?? {};
+		return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...signIn };
+	});
 }
 
 export function listHarnessAccounts(root: string = defaultHarnessAccountsRoot()): HarnessAccountsState {
@@ -217,13 +223,14 @@ export function discardHarnessAccountDir(id: string, root: string = defaultHarne
 	rmSync(harnessAccountDir(root, id), { recursive: true, force: true });
 }
 
+/** `label` is the automatic name of the sign-in that made the account: older versions of dev3 still show it. */
 export function registerHarnessAccount(id: string, label: string, root: string = defaultHarnessAccountsRoot()): HarnessAccountInfo {
 	const dir = harnessAccountDir(root, id);
 	if (!existsSync(dir)) throw new Error(`No harness account dir for ${id}`);
 	const registry = loadRegistry(root);
 	let entry = registry.accounts.find((a) => a.id === id);
 	if (!entry) {
-		entry = { id, label: label.trim() || id, createdAt: Date.now() };
+		entry = { id, label: label.trim() || id, named: "auto", createdAt: Date.now() };
 		registry.accounts.push(entry);
 		registry.defaultId ??= id;
 		saveRegistry(root, registry);
@@ -237,13 +244,15 @@ function update(root: string, mutate: (registry: Registry) => void): void {
 	saveRegistry(root, registry);
 }
 
+/** The user's own name for the account; an empty one takes it back, and the account goes by its sign-ins alone. */
 export function renameHarnessAccount(id: string, label: string, root: string = defaultHarnessAccountsRoot()): void {
-	const trimmed = label.trim();
-	if (!trimmed) throw new Error("An account needs a name");
+	const typed = label.trim();
 	update(root, (registry) => {
 		const entry = registry.accounts.find((a) => a.id === id);
 		if (!entry) throw new Error(`Unknown harness account ${id}`);
-		entry.label = trimmed;
+		const [signIn] = typed ? [] : readHarnessSignIns(root, id);
+		entry.label = typed || (signIn ? harnessSignInName(signIn) : id);
+		entry.named = typed ? "user" : "auto";
 	});
 }
 
@@ -296,7 +305,7 @@ export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoo
 		accounts: accounts.map((account) => ({
 			id: account.id,
 			label: account.label,
-			email: harnessAccountEmail(account),
+			...(account.named ? { named: account.named } : {}),
 			signedIn: account.signIns.length > 0,
 			signIns: account.signIns,
 		})),

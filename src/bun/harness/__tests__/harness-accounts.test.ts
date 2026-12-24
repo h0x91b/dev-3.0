@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountOwnName } from "../../../shared/harness-account-label";
 import type { HarnessSignInProvider, HarnessSignInState } from "../../../shared/harness-accounts";
 import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, harnessSignInName, parseHarnessSignIns } from "../../../shared/harness-accounts";
 import { listAgentAccounts, type AccountPaths } from "../../agent-accounts";
@@ -83,6 +84,29 @@ describe("the registry", () => {
 		removeHarnessAccount(b, root);
 		expect(existsSync(harnessAccountDir(root, b))).toBe(false);
 		expect(listHarnessAccounts(root)).toMatchObject({ defaultId: a, accounts: [{ id: a }] });
+	});
+
+	it("keeps apart a name dev3 gave and one the user typed, in a file an older dev3 reads and may rewrite", () => {
+		const id = signedInAccount("ChatGPT");
+		const own = () => accountOwnName(listHarnessAccounts(root).accounts[0]);
+		const file = join(root, "accounts.json");
+		const olderDev3Rewrites = () => {
+			const { version, defaultId, accounts } = JSON.parse(readFileSync(file, "utf8"));
+			writeFileSync(file, JSON.stringify({ version, defaultId, accounts: accounts.map(({ id: key, label, createdAt }: Record<string, unknown>) => ({ id: key, label, createdAt })) }));
+		};
+		expect(own()).toBeNull();
+		expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ version: 1, defaultId: id, accounts: [{ id, label: "ChatGPT" }] });
+		// Also the state of every account made before dev3 kept who named it.
+		olderDev3Rewrites();
+		expect(own()).toBeNull();
+		renameHarnessAccount(id, "Work", root);
+		olderDev3Rewrites();
+		expect(own()).toBe("Work");
+		renameHarnessAccount(id, "ChatGPT", root);
+		expect(own()).toBe("ChatGPT");
+		renameHarnessAccount(id, "", root);
+		expect(own()).toBeNull();
+		expect(listHarnessAccounts(root).accounts[0].label).toBe("Claude");
 	});
 
 	it("refuses an id that is not a plain path segment", () => {
@@ -177,8 +201,8 @@ describe("isolation from terminal agents' accounts", () => {
 		registerHarnessAccount(unsigned, "Empty", root);
 		expect(harnessComposerAccounts(root)).toEqual({
 			accounts: [
-				{ id, label: "Claude", email: null, signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" }] },
-				{ id: unsigned, label: "Empty", email: null, signedIn: false, signIns: [] },
+				{ id, label: "Claude", named: "auto", signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" }] },
+				{ id: unsigned, label: "Empty", named: "auto", signedIn: false, signIns: [] },
 			],
 			activeId: id,
 		});

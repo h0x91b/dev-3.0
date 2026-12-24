@@ -171,6 +171,12 @@ export async function createWindowsJobContainment(sessionToken: string): Promise
 	return createWindowsJobWithApi(sessionToken, process.pid, await loadWindowsJobApi());
 }
 
+/** Puts a process just started into a job of its own: closing the returned handle, or dev3's death, ends it and all it started. */
+export async function createWindowsJobFor(token: string, pid: number): Promise<WindowsJobContainment | null> {
+	if (process.platform !== "win32") return null;
+	return createWindowsJobWithApi(token, pid, await loadWindowsJobApi());
+}
+
 function withWindowsJob<T>(
 	sessionToken: string,
 	access: number,
