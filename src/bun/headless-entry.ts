@@ -45,10 +45,12 @@ import { describeViewsDir, headlessViewsCandidates, readBundleSidecarViewsDir, r
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { startSelfUpdateWatch, stopSelfUpdateWatch } from "./self-update-watch";
 import { VIEWS_DIR_AUTO_ENV } from "./self-update";
+import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
+import { cardMovesSettled } from "./pending-card-moves";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 import { setOwnHarnessEnabled } from "./harness-visibility";
@@ -197,6 +199,7 @@ if (headlessViews) {
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
 	configureHarnessRuntime(resolve(workersDir, ".."));
 	configureHistorySearchWorker(resolve(workersDir, "harness-search-worker.js"));
+	configureAgentUsageWorker(resolve(workersDir, "agent-usage-worker.js"));
 }
 
 // ── Ensure ~/.dev3.0/bin/dev3 resolves to this binary ──
@@ -665,7 +668,8 @@ function shutdown(signal: string): void {
 	accountLogins.closeAll();
 	stopTunnel();
 	// Give the focus tracker's last write a moment; never let a stuck disk hold the exit.
-	void exitAfterShutdown(Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {}));
+	const focusDone = Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {});
+	void exitAfterShutdown(Promise.all([focusDone, cardMovesSettled()]));
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));

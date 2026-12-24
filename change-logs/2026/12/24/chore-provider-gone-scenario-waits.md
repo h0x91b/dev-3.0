@@ -1,0 +1,1 @@
+The "account-provider-gone" scenario of the dev3 Agent contract suite waits until every dev3 it started is idle and every subagent has its account, instead of a fixed second, so a late turn no longer lands in the next case.

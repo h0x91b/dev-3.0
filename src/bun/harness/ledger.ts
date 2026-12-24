@@ -5,6 +5,7 @@
  */
 import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
@@ -140,6 +141,8 @@ export type LedgerRecord =
 			modelPicked?: true;
 			/** Auto's run: its retry or planned resume needs a subscription too, whatever the task was moved to since. */
 			subscriptionOnly?: true;
+			/** What paid for its model as it started; absent when dev3 could not tell, or an older dev3 ran it. */
+			payment?: PaymentKind;
 	  }
 	| {
 			type: "run-end";

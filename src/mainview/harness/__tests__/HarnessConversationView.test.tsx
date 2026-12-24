@@ -8,7 +8,7 @@ import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sa
 import { mergedToolSteps } from "../transcript-rows";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
-import { openContextLimits } from "../open-context-limits";
+import { openContextLimits } from "../open-composer-menu";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
@@ -25,6 +25,7 @@ import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
+	answerHarnessPayment: vi.fn(),
 	answerHarnessQuestion: vi.fn(),
 	dismissHarnessQuestion: vi.fn(),
 	decideHarnessApproval: vi.fn(),
@@ -1900,6 +1901,13 @@ describe("HarnessConversationView run states", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await screen.findByRole("button", { name: "Stop" });
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
+	it("says why dev3 stopped retrying an agent that hung twice, and still offers Retry", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 1, hungTwice: true } }));
+		renderView();
+		expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+		expect(screen.getByText(/twice in a row before it reached the model, so dev3 stopped retrying/)).toBeVisible();
 	});
 
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
@@ -4191,6 +4199,62 @@ describe("since you left across a task switch (review 2685 delta B1)", () => {
 		view.rerender(screenFor("tA"));
 		await waitFor(() => expect(screen.getByTestId("visit-tA").textContent).toBe("a2..a2"));
 		expect(readLastSeen("tB")?.id).toBe("b3");
+	});
+});
+
+describe("a chat an API key would now pay for", () => {
+	const question = { accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true as const };
+	const accounts = ["acc-1", "acc-2"].map((id) => ({ id, label: id, email: null, signedIn: true, signIns: [{ provider: "fake", type: "api_key" as const }] }));
+	const asking = (payment?: HarnessComposerState["payment"], listed = accounts) => ({ ...conversation().composer, accounts: listed, payment });
+	const card = () => screen.findByTestId("harness-payment");
+
+	it("names the account and stores a yes, and the card goes", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		request.answerHarnessPayment.mockResolvedValue(asking());
+		renderView();
+		expect(within(await card()).getByText("Work")).toHaveClass("streamer-private");
+		expect(await card()).toHaveTextContent("This chat ran on the subscription of Work.");
+		await userEvent.click(within(await card()).getByRole("button", { name: "Use the API key" }));
+		expect(request.answerHarnessPayment).toHaveBeenCalledExactlyOnceWith({ ...ids, accountId: "acc-1", provider: "anthropic", useKey: true });
+		await waitFor(() => expect(screen.queryByTestId("harness-payment")).toBeNull());
+	});
+
+	it("keeps the chat stopped after a no, with the ways to sign in or to pick another account", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		request.answerHarnessPayment.mockResolvedValue(asking({ ...question, declined: true }));
+		const navigate = renderView();
+		await userEvent.click(within(await card()).getByRole("button", { name: "Don't use it" }));
+		await waitFor(async () => expect(await card()).toHaveTextContent("This chat is stopped"));
+		await userEvent.click(within(await card()).getByRole("button", { name: "Pick another account" }));
+		// The accounts, not the model list, with focus on the chat's own.
+		const listed = within(await screen.findByTestId("harness-account-list"));
+		await waitFor(() => expect(listed.getByRole("radio", { checked: true })).toHaveFocus());
+		await userEvent.click(within(await card()).getByRole("button", { name: "Sign in again" }));
+		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
+	});
+
+	it("offers no other account when none is signed in", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking({ ...question, declined: true }, accounts.slice(0, 1)) }));
+		renderView();
+		expect(within(await card()).queryByRole("button", { name: "Pick another account" })).toBeNull();
+	});
+
+	it("says it cannot tell who paid, and keeps the card with the reason when the answer fails", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking({ ...question, wasSubscription: undefined }) }));
+		request.answerHarnessPayment.mockRejectedValue(new Error("offline"));
+		renderView();
+		expect(await card()).toHaveTextContent("dev3 has no record of what paid before");
+		await userEvent.click(within(await card()).getByRole("button", { name: "Use the API key" }));
+		expect(await within(await card()).findByRole("alert")).toHaveTextContent("offline");
+	});
+
+	it("reads the chat again when the host begins to ask", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		renderView();
+		await screen.findByTestId("harness-composer");
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		push({ runId: "", kind: "payment" });
+		expect(await card()).toBeInTheDocument();
 	});
 });
 

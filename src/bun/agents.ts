@@ -1928,12 +1928,12 @@ export async function ensureClaudeTrust(
  * pin from `launchEnv` that git would still not ignore after provisioning is cleared from `launchEnv`
  * (set to ENV_UNSET), the agent falls back to ~/.claude and, given the launching task, the user gets a one-shot toast. Never throws.
  */
-export function ensureClaudeConfigDir(
+export async function ensureClaudeConfigDir(
 	launchEnv: Record<string, string> | undefined,
 	cwd: string,
 	platform: string = process.platform,
 	toastTarget?: ClaudeFolderFallbackTarget,
-): void {
+): Promise<void> {
 	let location: ReturnType<typeof launchClaudeConfigLocation>;
 	try {
 		location = launchClaudeConfigLocation(launchEnv, process.env, homedir(), cwd);
@@ -1947,19 +1947,20 @@ export function ensureClaudeConfigDir(
 	try {
 		// A committed settings.json stays untouched: the dev3 entries go to the task's own local settings.
 		const settingsPath = join(location.dir, "settings.json");
-		const tracked = isGitTracked(settingsPath);
+		const localSettings = (await isGitTracked(settingsPath)) ? await taskLocalClaudeSettings(cwd) : undefined;
+		// Read after the awaits: a parallel launch may have created the file meanwhile.
 		const hadSettings = existsSync(settingsPath);
-		installClaudeConfigDir(location.dir, homedir(), tracked ? taskLocalClaudeSettings(cwd) : undefined);
-		excludeClaudeRuntimeState(location.dir, CLAUDE_SKILL_NAMES);
+		installClaudeConfigDir(location.dir, homedir(), localSettings);
+		await excludeClaudeRuntimeState(location.dir, CLAUDE_SKILL_NAMES);
 		// A settings.json the user already had stays visible to git; only the one dev3 just created is hidden.
-		if (!hadSettings) excludeDev3CreatedClaudeSettings(location.dir);
+		if (!hadSettings) await excludeDev3CreatedClaudeSettings(location.dir);
 	} catch (err) {
 		log.warn("Failed to provision pinned Claude config dir (non-fatal)", { error: String(err) });
 	}
 	// The allow check assumed the exclude rule above; confirm against the repo as it is now.
 	const fromLaunch = !!launchEnv?.CLAUDE_CONFIG_DIR?.trim() && launchEnv.CLAUDE_CONFIG_DIR !== ENV_UNSET;
 	if (platform === "darwin" || !launchEnv || !fromLaunch) return;
-	const state = claudeLoginGitState(location.dir, { assumeLaunchRule: false });
+	const state = await claudeLoginGitState(location.dir, { assumeLaunchRule: false });
 	if (state === "out-of-git") return;
 	launchEnv.CLAUDE_CONFIG_DIR = ENV_UNSET;
 	if (toastTarget) noticeClaudeFolderFallback(location.dir, state, toastTarget);
@@ -1967,10 +1968,10 @@ export function ensureClaudeConfigDir(
 }
 
 /** The task folder's untracked `.claude/settings.local.json`, or null where dev3 must not write. */
-function taskLocalClaudeSettings(cwd: string): string | null {
+async function taskLocalClaudeSettings(cwd: string): Promise<string | null> {
 	if (!isDev3OwnedFolder(cwd)) return null;
 	const path = join(cwd, ".claude", "settings.local.json");
-	if (isGitTracked(path)) return null;
+	if (await isGitTracked(path)) return null;
 	try {
 		if (lstatSync(path).isSymbolicLink()) return null;
 	} catch {

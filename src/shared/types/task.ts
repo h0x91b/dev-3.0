@@ -177,6 +177,8 @@ export interface Task {
 		/** dev3 Agent only: the account whose subscription Auto promised; every turn there needs one (`onAutoSubscription`). */
 		subscriptionAccountId?: string;
 	} | null;
+	/** What paid when this dev3 task's account was chosen; null or absent: not known. An older dev3 ignores it. */
+	harnessPayment?: import("../harness-accounts").ChatPayment | null;
 	createdAt: string;
 	updatedAt: string;
 	movedAt?: string;

@@ -5,9 +5,9 @@ export function waitingApproval(conversation: Pick<HarnessConversation, "approva
 	return conversation.approval && !conversation.approval.expired ? conversation.approval : null;
 }
 
-/** How many decisions wait on the user: the live approval batch, and each open question. */
-export function pendingDecisions(conversation: Pick<HarnessConversation, "approval" | "questions">): number {
-	return (waitingApproval(conversation) ? 1 : 0) + conversation.questions.open.length;
+/** How many decisions wait on the user: the live approval batch, who pays, and each open question. */
+export function pendingDecisions(conversation: Pick<HarnessConversation, "approval" | "questions" | "composer">): number {
+	return (waitingApproval(conversation) ? 1 : 0) + (conversation.composer.payment ? 1 : 0) + conversation.questions.open.length;
 }
 
 /**

@@ -77,8 +77,6 @@ async function quitApp(params?: { dontShowAgain?: boolean }): Promise<void> {
 	// Mark the quit as user-confirmed so the `before-quit` gate lets it through
 	// instead of re-asking.
 	markQuitConfirmed();
-	const { shutdownCaffeinate } = await import("../caffeinate");
-	shutdownCaffeinate();
 	Utils.quit();
 }
 

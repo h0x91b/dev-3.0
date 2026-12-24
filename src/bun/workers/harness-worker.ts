@@ -9,7 +9,7 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, createExtendedRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
 import { type AnthropicCatalogState, anthropicConfirmed, anthropicUnconfirmed, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, chatgptConfirmed, chatgptUnconfirmed, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
@@ -41,6 +41,7 @@ import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDis
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
+import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
@@ -60,7 +61,7 @@ let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
 const anthropicCatalog: AnthropicCatalogState = {};
-const authState = providerAuthState();
+const authState = providerAuthState(config.agentDir);
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -68,17 +69,20 @@ const sessionGone = new FinalizationRegistry<undefined>(() => {
 	sessionsCollected += 1;
 });
 
-// Before pi loads: every spawn pi makes without an env must see this account's env.
-inheritWorkerEnvInSpawns({
+let codeLoads = 0;
+
+// Before pi loads: every spawn pi makes without an env must see this account's env, and the host must hear of it.
+const spawns = {
 	childProcess: createRequire(import.meta.url)("node:child_process"),
 	bun: typeof Bun === "undefined" ? undefined : Bun,
-});
+};
+inheritWorkerEnvInSpawns(spawns, process.env, () => config.syncCommandLimitMs?.[codeLoads > 0 ? "loading" : "usual"]);
+watchWorkerCommands(spawns, (note) => post({ type: "command", ...note }));
 
 function post(message: WorkerToHost): void {
 	parentPort?.postMessage(message);
 }
 
-let codeLoads = 0;
 /** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
 async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
 	codeLoads += 1;
@@ -133,13 +137,14 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		const auth = catalogAuth(pi, runtime, authState);
-		await Promise.all([
-			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
-			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
-		]);
-		applyBedrockFloor(runtime);
+		const runtime = await createExtendedRuntime(pi.ModelRuntime, config.agentDir, async (runtime) => {
+			const auth = catalogAuth(pi, runtime, authState);
+			await Promise.all([
+				applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
+				applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
+			]);
+			applyBedrockFloor(runtime);
+		});
 		const available = await runtime.getAvailable();
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
 		const caps = readContextCaps(config.agentDir);
@@ -386,12 +391,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	// The task's own env still wins over the shell credentials handed back to its commands.
 	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
-	const { taskId, subagent } = request.request;
+	const { taskId, subagent, ended } = request.request;
 	const shared = confirmQueues.get(taskId) ?? { queue: new ConfirmQueue(), runs: 0 };
 	shared.runs += 1;
 	confirmQueues.set(taskId, shared);
 	const forward = (event: HarnessEvent) => post({ type: "event", runId, event });
-	const handle = startHarnessTurn(
+	const handle = inRun({ runId, ended }, () => startHarnessTurn(
 		pi,
 		config.agentDir,
 		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
@@ -421,7 +426,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				applyBedrockFloor(runtime);
 			},
 		},
-	);
+	));
 	live.set(runId, handle);
 	for (const steer of queued) handle.steer(steer);
 	const result = await handle.done;
