@@ -403,6 +403,40 @@ describe("ContextPanel, what the next message carries", () => {
 		expect(screen.getByText("No skill matches.")).toBeInTheDocument();
 	});
 
+	it("lists what is in the context first, then the rest, each A to Z, and never cuts a loaded one", async () => {
+		const names = () => screen.getAllByTestId("context-skill").map((each) => within(each).getAllByRole("button")[0].querySelector(".truncate")?.textContent);
+		const loaded = ["Zeta", "pinned", "older", "always", "mid", "Beta", "gamma"].map((name) => skill(name, { text: name === "older" ? "older" : "loaded", present: 10, ...(name === "pinned" ? { pinned: true } : {}), ...(name === "always" ? { always: true } : {}) }));
+		const manifest = withSkills(skill("yak", { source: "dev3" }), ...loaded, skill("Delta", { source: "project" }), skill("ant"));
+		request.getHarnessContext.mockResolvedValue(manifest);
+		renderPanel();
+		const first = ["always", "Beta", "gamma", "mid", "older", "pinned", "Zeta"];
+		await waitFor(() => expect(names()).toEqual(first));
+		fireEvent.click(screen.getByTestId("context-skills-more"));
+		const everything = [...first, "ant", "Delta", "yak"];
+		expect(names()).toEqual(everything);
+
+		// A click waits for the next message: the row stays where it is, with the focus on its button.
+		const load = await screen.findByRole("button", { name: "Load: yak" });
+		load.focus();
+		fireEvent.click(load);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel: yak" })).toHaveFocus());
+		expect(names()).toEqual(everything);
+		fireEvent.click(screen.getByRole("button", { name: "Loaded 7" }));
+		const unload = screen.getByRole("button", { name: "Unload: Beta" });
+		unload.focus();
+		fireEvent.click(unload);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Keep: Beta" })).toHaveFocus());
+		expect(names()).toEqual(first);
+
+		// The next turn changes the set, and with it the order; a search keeps it.
+		const next = { ...manifest, items: manifest.items.map((item) => (item.name === "yak" ? skill("yak", { text: "loaded", present: 10 }) : item.name === "Beta" ? skill("Beta") : item)) };
+		act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "r2", kind: "context", context: next } })));
+		fireEvent.click(screen.getByRole("button", { name: "All 10" }));
+		expect(names()).toEqual(["always", "gamma", "mid", "older", "pinned", "yak", "Zeta", "ant", "Beta", "Delta"]);
+		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ta" } });
+		expect(names()).toEqual(["Zeta", "Beta", "Delta"]);
+	});
+
 	it("switches a server off and unloads a tool in this chat only, and returns to the shared settings", async () => {
 		request.listHarnessMcpServers.mockResolvedValue({ servers: [server("github"), server("files")], baseEnv: [] });
 		request.getHarnessContext.mockResolvedValue(MANIFEST);
