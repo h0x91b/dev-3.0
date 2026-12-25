@@ -276,7 +276,7 @@ vi.mock("../cloudflare-tunnel", () => ({
 }));
 
 vi.mock("../codex-turn-watch", () => ({
-	codexTurnWatches: { observe: vi.fn(), endTurn: vi.fn(), forgetTask: vi.fn(), close: vi.fn(), check: vi.fn() },
+	codexTurnWatches: { observe: vi.fn(), endTurn: vi.fn(), forgetTask: vi.fn(), close: vi.fn(), check: vi.fn(), endSubagents: vi.fn() },
 }));
 
 vi.mock("node:fs", () => ({

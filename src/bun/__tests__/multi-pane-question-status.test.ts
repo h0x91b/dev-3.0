@@ -23,7 +23,7 @@ import { agentHandlers } from "../cli-socket/agent-commands";
 import { claudePromptHookHandlers } from "../cli-socket/claude-prompt-hook-commands";
 import { hookMailboxHandlers } from "../cli-socket/hook-mailbox-commands";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { forgetApprovalResumeStatus } from "../approval-resume-status";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
@@ -70,7 +70,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	_resetExtraAgentExitForTests();
 	agentPromptLedger.reset();
-	claudeApprovals.forgetTask("task");
+	agentApprovals.forgetTask("task");
 	forgetApprovalResumeStatus(`task:${CODEX.sessionId}`);
 	directory = mkdtempSync(join(tmpdir(), "multi-pane-question-status-"));
 	fixtures.task = {

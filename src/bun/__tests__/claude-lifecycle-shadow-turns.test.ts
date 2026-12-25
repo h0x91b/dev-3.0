@@ -36,7 +36,7 @@ import type { CliContext } from "../../cli/context";
 import { buildClaudeMod } from "../../shared/claude-mod";
 import { ClaudeLifecycleShadow, claudeLifecycleShadow, MATCH_WINDOW_MS, setClaudeLifecycleShadow, shadowFileWriter, type ClaudePhase, type ClaudeShadowLine } from "../claude-lifecycle-shadow";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { moveTask } from "../rpc-handlers";
 import { agentHandlers } from "../cli-socket/agent-commands";
@@ -429,7 +429,7 @@ describe("Claude session events beside the hooks", () => {
 			fixtures.on = on;
 			if (on) freshShadow();
 			// Waits that earlier tests declined are still open on this task.
-			claudeApprovals.forgetTask("task");
+			agentApprovals.forgetTask("task");
 			agentPromptLedger.forgetTask("task");
 			fixtures.task = { ...fixtures.task, status: "in-progress" };
 			const claude = await open();

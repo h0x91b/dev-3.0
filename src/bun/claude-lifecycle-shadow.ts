@@ -11,7 +11,7 @@ import { dirname } from "node:path";
 import type { ClaudeLifecycleBatch, ClaudeLifecycleEvent, ClaudeTurnEnd, ClaudeWait } from "../shared/claude-lifecycle";
 import type { ClaudeToolStatusEvent } from "../shared/claude-status-hook";
 import type { TaskStatus } from "../shared/types";
-import { ClaudeApprovalState } from "./claude-approval-state";
+import { AgentApprovalState } from "./agent-approval-state";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 
@@ -103,7 +103,7 @@ function percentile(sorted: readonly number[], share: number): number {
 export class ClaudeLifecycleShadow {
 	private sessions = new Map<string, Session>();
 	/** The rules the card follows, run on a copy of their own and per conversation. */
-	private approvals = new ClaudeApprovalState();
+	private approvals = new AgentApprovalState();
 	private aliases = 0;
 	private compared = new Set<number>();
 	private turns: Record<ClaudeTurnEnd, number> = { answer: 0, aborted: 0, refusal: 0, error: 0 };

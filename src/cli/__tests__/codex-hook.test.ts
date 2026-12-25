@@ -71,6 +71,21 @@ describe("handleCodexHook", () => {
 		expect(stderr).toBe("");
 	});
 
+	it("names a stopped subagent by its own rollout, and its parent's apart", async () => {
+		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
+
+		await handleCodexHook(JSON.stringify({
+			hook_event_name: "SubagentStop", session_id: "session-1", agent_id: "agent-1",
+			transcript_path: "/s/rollout-session-1.jsonl", agent_transcript_path: "/s/rollout-agent-1.jsonl",
+		}), SOCKET, CONTEXT);
+
+		expect(mockSend.mock.calls[0]![2]).toMatchObject({
+			event: "SubagentStop", sessionId: "session-1", agentId: "agent-1",
+			transcriptPath: "/s/rollout-agent-1.jsonl", parentTranscriptPath: "/s/rollout-session-1.jsonl",
+		});
+		expect(stdout).toBe("{}");
+	});
+
 	it("forwards question identity without its text or answers", async () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 		await handleCodexHook(JSON.stringify({

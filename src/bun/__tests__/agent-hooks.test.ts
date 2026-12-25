@@ -253,7 +253,7 @@ describe("getAgentHookTargetStatus", () => {
 	// An agent that outlived a reset must never start the fresh card again, and a
 	// terminal task is never reopened.
 	it("never moves a To Do or terminal task, whatever the event", () => {
-		const events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"] as const;
+		const events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart", "SubagentStop", "Interrupt", "SessionEnd"] as const;
 		for (const status of ["todo", "completed", "cancelled"] as const) {
 			for (const event of events) {
 				expect(getAgentHookTargetStatus(event, status, "review-by-ai"), `${event} in ${status}`).toBeNull();

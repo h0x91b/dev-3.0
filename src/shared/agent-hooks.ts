@@ -426,6 +426,8 @@ export const AGENT_STATUS_HOOK_EVENTS = [
 	"PermissionRequest",
 	"PostToolUse",
 	"Stop",
+	"SubagentStart",
+	"SubagentStop",
 	"Interrupt",
 	"SessionEnd",
 ] as const;
@@ -454,6 +456,9 @@ export function getAgentHookTargetStatus(
 			return currentStatus === "review-by-ai" ? null : "in-progress";
 		case "PermissionRequest":
 			return "user-questions";
+		// A subagent's events go through `applyCodexSubagentEvent`, never through the parent's rules.
+		case "SubagentStart":
+		case "SubagentStop":
 		case "Interrupt":
 		case "SessionEnd":
 			return null;
@@ -821,6 +826,8 @@ export function buildCodexHooks(options?: { dialect?: HookCliDialect }): HookMap
 			},
 		],
 		Stop: [{ hooks: [handler] }],
+		SubagentStart: [{ hooks: [handler] }],
+		SubagentStop: [{ hooks: [handler] }],
 		Interrupt: [{ hooks: [{ ...handler, timeout: 3 }] }],
 		SessionEnd: [{ hooks: [{ ...handler, timeout: 3 }] }],
 	};

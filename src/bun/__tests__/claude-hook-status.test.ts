@@ -7,8 +7,9 @@ vi.mock("../cli-socket/task-resolution", () => ({ resolveTaskFromParams: (...arg
 const warn = vi.fn();
 vi.mock("../cli-socket/shared", () => ({ log: { warn: (...args: unknown[]) => warn(...args), info: vi.fn() } }));
 
-import { CLAUDE_BACKGROUND_STALE_MS, claudeApprovals } from "../claude-approval-state";
-import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "../cli-socket/claude-hook-status";
+import { CLAUDE_BACKGROUND_STALE_MS, agentApprovals } from "../agent-approval-state";
+import { scheduleBackgroundExpiry } from "../cli-socket/background-agent-expiry";
+import { applyClaudeHookStatus } from "../cli-socket/claude-hook-status";
 
 let status = "in-progress";
 const ctx = {} as Parameters<typeof applyClaudeHookStatus>[1];
@@ -23,7 +24,7 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
-	claudeApprovals.forgetTask("t1");
+	agentApprovals.forgetTask("t1");
 	warn.mockReset();
 	vi.useRealTimers();
 	moveTask.mockReset();
@@ -32,22 +33,22 @@ afterEach(() => {
 describe("Claude background expiry timer", () => {
 	it("moves a stopped parent's card to review once its silent background agent goes stale", async () => {
 		await applyClaudeHookStatus({ taskId: "t1", event: "PreToolUse", sessionId: "s", agentId: "reader" }, ctx);
-		await claudeApprovals.run("t1", async () => {
-			expect(claudeApprovals.stopParent("t1", "in-progress", "s", "review-by-user")).toBe("in-progress");
+		await agentApprovals.run("t1", async () => {
+			expect(agentApprovals.stopParent("t1", "in-progress", "s", "review-by-user")).toBe("in-progress");
 		});
-		scheduleClaudeBackgroundExpiry("t1", "p1");
+		scheduleBackgroundExpiry("t1", "p1");
 
 		await vi.advanceTimersByTimeAsync(CLAUDE_BACKGROUND_STALE_MS - 1_000);
 		expect(moveTask).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", keepCustomColumn: true, ifStatus: "in-progress" });
-		expect(claudeApprovals.nextExpiry("t1")).toBeNull();
+		expect(agentApprovals.nextExpiry("t1")).toBeNull();
 	});
 
 	it("re-arms from the newest activity instead of expiring an agent that keeps working", async () => {
 		await applyClaudeHookStatus({ taskId: "t1", event: "PreToolUse", sessionId: "s", agentId: "reader" }, ctx);
-		await claudeApprovals.run("t1", async () => { claudeApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });
-		scheduleClaudeBackgroundExpiry("t1", "p1");
+		await agentApprovals.run("t1", async () => { agentApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });
+		scheduleBackgroundExpiry("t1", "p1");
 
 		await vi.advanceTimersByTimeAsync(CLAUDE_BACKGROUND_STALE_MS - 1_000);
 		await applyClaudeHookStatus({ taskId: "t1", event: "PostToolUse", sessionId: "s", agentId: "reader" }, ctx);
@@ -60,8 +61,8 @@ describe("Claude background expiry timer", () => {
 
 	it("stops for good instead of re-firing at once when the task can no longer be resolved", async () => {
 		await applyClaudeHookStatus({ taskId: "t1", event: "PreToolUse", sessionId: "s", agentId: "reader" }, ctx);
-		await claudeApprovals.run("t1", async () => { claudeApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });
-		scheduleClaudeBackgroundExpiry("t1", "p1");
+		await agentApprovals.run("t1", async () => { agentApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });
+		scheduleBackgroundExpiry("t1", "p1");
 		resolveTaskFromParams.mockRejectedValue(new Error("task not found"));
 		const lookups = resolveTaskFromParams.mock.calls.length;
 
@@ -70,6 +71,6 @@ describe("Claude background expiry timer", () => {
 		expect(resolveTaskFromParams.mock.calls.length - lookups).toBe(1);
 		expect(warn).toHaveBeenCalledTimes(1);
 		expect(moveTask).not.toHaveBeenCalled();
-		expect(claudeApprovals.nextExpiry("t1")).toBeNull();
+		expect(agentApprovals.nextExpiry("t1")).toBeNull();
 	});
 });
