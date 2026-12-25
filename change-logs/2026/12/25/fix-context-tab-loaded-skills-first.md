@@ -1,0 +1,1 @@
+The Skills card in a dev3 Agent chat's Context tab lists the skills whose text is in the context first, then all the others, each from A to Z. "Show more" never hides a loaded one, and Load or Unload leaves the row where it is until the next turn.
