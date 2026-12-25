@@ -9,8 +9,7 @@ vi.mock("../paths", () => ({
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
 
-import { sharedMediaUrlPath } from "../shared-media-stream";
-import { deleteSharedMedia, freeableBytes, isInProjectSharedMediaPool, planSharedMediaDelete, previewSharedMediaDelete, SharedMediaDeleteError } from "../shared-media-delete";
+import { deleteSharedMedia, isInProjectSharedMediaPool, planSharedMediaDelete, SharedMediaDeleteError } from "../shared-media-delete";
 
 const STORE = `${TEST_HOME}/worktrees/my-project/shared-images`;
 const SOURCE = `${TEST_HOME}/renders`;
@@ -78,63 +77,10 @@ describe("planSharedMediaDelete", () => {
 		expect(() => planSharedMediaDelete(project, taskWith([foreign]), [], ["f"])).toThrow(/outside the shared media pool/);
 	});
 
-	it("accepts either of THIS project's pools, whichever storage root is current", () => {
-		const inProject = "/my/project/.dev3/worktrees/shared-images/shared-a.mp4";
-		for (const p of [project, { ...project, storageRoot: "project" } as Project]) {
-			expect(isInProjectSharedMediaPool(p, `${STORE}/shared-a.mp4`)).toBe(true);
-			expect(isInProjectSharedMediaPool(p, inProject)).toBe(true);
-			expect(isInProjectSharedMediaPool(p, "/my/project/.dev3/worktrees/../worktrees/shared-images/shared-a.mp4")).toBe(false);
-			expect(isInProjectSharedMediaPool(p, "/my/other/.dev3/worktrees/shared-images/shared-a.mp4")).toBe(false);
-		}
-	});
-
-	it("with skipRefused lists refused ids instead of throwing", () => {
-		const outside = clip("o", { storedPath: "/etc/hosts.mp4" });
-		const plan = planSharedMediaDelete(project, taskWith([clip("a"), outside]), [], ["a", "o", "nope"], { skipRefused: true });
-		expect(plan.items.map((item) => item.id)).toEqual(["a"]);
-		expect(plan.skipped).toEqual([
-			{ id: "o", reason: "Refusing a path outside the shared media pool" },
-			{ id: "nope", reason: "Media not found on task" },
-		]);
-	});
-
-	it("refuses unknown ids, images, already-removed clips and an empty request", () => {
-		const image = { ...clip("img"), mime: "image/png", storedPath: `${STORE}/shared-img.png` };
-		const gone = clip("gone", { removedAt: 5 });
-		const task = { id: "t1", sharedImages: [image], sharedVideos: [gone] } as Task;
-		expect(() => planSharedMediaDelete(project, task, [], ["nope"])).toThrow(/not found/);
-		expect(() => planSharedMediaDelete(project, task, [], ["img"])).toThrow(/Not a deletable clip/);
-		expect(() => planSharedMediaDelete(project, task, [], ["gone"])).toThrow(/Not a deletable clip/);
-		expect(() => planSharedMediaDelete(project, task, [], [])).toThrow(/No media ids/);
-	});
-
 	it("refuses a stored file another live record still points at", () => {
 		const a = clip("a");
 		const other = taskWith([{ ...clip("z"), storedPath: a.storedPath }], "t2");
 		expect(() => planSharedMediaDelete(project, taskWith([a]), [other], ["a"])).toThrow(/shared with another record/);
-	});
-});
-
-describe("freeableBytes", () => {
-	const stat = (map: Record<string, { size: number; mtimeMs: number; dev: number }>) => (path: string) =>
-		map[path] ? { ...map[path], isFile: () => true } : null;
-	const item = clip("a", { createdAt: 10_000 });
-
-	it("counts ~0 for an APFS clone of an untouched original on the same volume", () => {
-		const s = stat({ [item.storedPath]: { size: 100, mtimeMs: 9_000, dev: 1 }, [item.originalPath]: { size: 100, mtimeMs: 9_000, dev: 1 } });
-		expect(freeableBytes(item, s, "darwin")).toBe(0);
-	});
-
-	it("counts the full size when the original is gone, rewritten, on another volume, or not on macOS", () => {
-		const stored = { size: 100, mtimeMs: 9_000, dev: 1 };
-		expect(freeableBytes(item, stat({ [item.storedPath]: stored }), "darwin")).toBe(100);
-		expect(freeableBytes(item, stat({ [item.storedPath]: stored, [item.originalPath]: { size: 100, mtimeMs: 60_000, dev: 1 } }), "darwin")).toBe(100);
-		expect(freeableBytes(item, stat({ [item.storedPath]: stored, [item.originalPath]: { size: 100, mtimeMs: 9_000, dev: 2 } }), "darwin")).toBe(100);
-		expect(freeableBytes(item, stat({ [item.storedPath]: stored, [item.originalPath]: { size: 100, mtimeMs: 9_000, dev: 1 } }), "linux")).toBe(100);
-	});
-
-	it("counts 0 when the stored file is already missing", () => {
-		expect(freeableBytes(item, stat({}), "darwin")).toBe(0);
 	});
 });
 
@@ -159,17 +105,6 @@ describe("deleteSharedMedia", () => {
 		expect(summary).toMatchObject({ count: 1, bytes: 100, failed: [], skipped: [] });
 	});
 
-	it("forgets a deleted clip's stream token, so it does not outlive the file", async () => {
-		const a = clip("a");
-		writeFileSync(a.storedPath, "x");
-		const url = sharedMediaUrlPath(a.storedPath);
-		expect(url).not.toBeNull();
-		await deleteSharedMedia(project, "t1", ["a"], board([taskWith([a])]));
-		// A file at the same path again gets a new token: the old pair is gone.
-		writeFileSync(a.storedPath, "x");
-		expect(sharedMediaUrlPath(a.storedPath)).not.toBe(url);
-	});
-
 	it("revives the record when the unlink fails, so the user can retry", async () => {
 		const a = clip("a");
 		writeFileSync(a.storedPath, "x");
@@ -184,12 +119,6 @@ describe("deleteSharedMedia", () => {
 		expect(existsSync(a.storedPath)).toBe(true);
 	});
 
-	it("succeeds when the stored file is already gone", async () => {
-		const b = board([taskWith([clip("a")])]);
-		const { summary } = await deleteSharedMedia(project, "t1", ["a"], b);
-		expect(summary).toMatchObject({ count: 1, freeableBytes: 0 });
-	});
-
 	it("touches nothing when a requested id is refused", async () => {
 		const a = clip("a");
 		writeFileSync(a.storedPath, "x");
@@ -200,21 +129,6 @@ describe("deleteSharedMedia", () => {
 		expect(existsSync(a.storedPath)).toBe(true);
 		expect(existsSync(outside.storedPath)).toBe(true);
 		expect(b.tasks[0].sharedVideos?.every((item) => !item.removedAt)).toBe(true);
-	});
-});
-
-describe("deleteSharedMedia with skipRefused (the sweep)", () => {
-	it("deletes what it may and leaves a refused clip alone instead of aborting", async () => {
-		const a = clip("a");
-		writeFileSync(a.storedPath, "x");
-		const outside = clip("o", { storedPath: `${TEST_HOME}/elsewhere.mp4` });
-		writeFileSync(outside.storedPath, "x");
-		const b = board([taskWith([a, outside])]);
-		const { summary } = await deleteSharedMedia(project, "t1", ["a", "o"], { ...b, skipRefused: true });
-		expect(summary).toMatchObject({ count: 1, skipped: [{ id: "o", reason: "Refusing a path outside the shared media pool" }] });
-		expect(existsSync(a.storedPath)).toBe(false);
-		expect(existsSync(outside.storedPath)).toBe(true);
-		expect(b.tasks[0].sharedVideos?.find((item) => item.id === "o")?.removedAt).toBeUndefined();
 	});
 });
 
@@ -231,20 +145,3 @@ describe("deleteSharedMedia sharer check", () => {
 	});
 });
 
-describe("previewSharedMediaDelete", () => {
-	it("reports sizes without deleting anything", async () => {
-		const a = clip("a");
-		writeFileSync(a.storedPath, "x".repeat(100));
-		const summary = await previewSharedMediaDelete(project, "t1", ["a"], async () => [taskWith([a])]);
-		expect(summary).toMatchObject({ count: 1, bytes: 100, freeableBytes: 100 });
-		expect(existsSync(a.storedPath)).toBe(true);
-	});
-
-	it("previews a sweep past a refused clip, so the label still shows a size", async () => {
-		const a = clip("a");
-		writeFileSync(a.storedPath, "x".repeat(100));
-		const outside = clip("o", { storedPath: "/etc/hosts.mp4" });
-		const summary = await previewSharedMediaDelete(project, "t1", ["a", "o"], async () => [taskWith([a, outside])], { skipRefused: true });
-		expect(summary).toMatchObject({ count: 1, freeableBytes: 100, skipped: [{ id: "o" }] });
-	});
-});

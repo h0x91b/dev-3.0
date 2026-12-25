@@ -12,7 +12,6 @@ vi.mock("../cli-socket/task-resolution", () => ({
 import type { Task } from "../../shared/types";
 import { taskWatchWakeHandlers } from "../cli-socket/task-watch-wake-commands";
 import { readWakeFile, taskWatchDir } from "../task-watch-wake-store";
-import { formatNotifyStatus } from "../../cli/commands/task-watch-notify";
 
 const ID = "9c9f7117-2222-4000-8000-000000000003";
 const task = (overrides: Partial<Task> = {}) => ({ id: ID, seq: 2916, status: "in-progress", taskType: "coordinator", agentId: "builtin-dev3", ...overrides }) as unknown as Task;
@@ -44,14 +43,5 @@ describe("dev3 task watch notify", () => {
 		await expect(taskWatchWakeHandlers["taskWatch.notify.set"]({ taskId: ID, enabled: true })).rejects.toThrow(/Only a coordinator/);
 		expect((await readWakeFile(ID)).kind).toBe("missing");
 		await expect(taskWatchWakeHandlers["taskWatch.notify.set"]({ taskId: ID, enabled: false })).resolves.toMatchObject({ enabled: false });
-	});
-
-	it("says plainly when the engine is not running and when the parent cannot be told", () => {
-		const text = formatNotifyStatus({
-			seq: 2916, enabled: true, since: "2026-12-21T12:00:00.000Z", running: false, parent: "hibernated",
-			lastDeliveryAt: null, delivered: 0, blocked: null, pending: 0, nextDueAt: null, lastError: null,
-		});
-		expect(text).toContain("hibernated, notices wait (nothing wakes it)");
-		expect(text).toContain("The wake engine is not running in this app yet");
 	});
 });

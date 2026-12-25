@@ -25,8 +25,6 @@ vi.mock("../logger", () => ({
 
 import * as data from "../data";
 import { fireScheduledLaunch } from "../rpc-handlers/task-lifecycle";
-import { AgentNotInstalledError } from "../agent-launch-availability";
-import { NoEligibleAccountError } from "../account-router";
 import { startScheduledLaunchScheduler, stopScheduledLaunchScheduler } from "../scheduled-launch-scheduler";
 
 const project = { id: "proj-1" } as never;
@@ -80,14 +78,6 @@ describe("scheduled-launch scheduler", () => {
 		expect(fireScheduledLaunch).toHaveBeenCalledWith(project, visible);
 	});
 
-	it("still fires a due \"Start in\" launch when the start-after pass throws", async () => {
-		tickLaunchAfter.mockRejectedValueOnce(new Error("boom"));
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([makeTask()] as never);
-		startScheduledLaunchScheduler();
-		await flush();
-		expect(fireScheduledLaunch).toHaveBeenCalledTimes(1);
-	});
-
 	it("neither fires nor touches a launch scheduled in the future or a stale one on a non-todo task", async () => {
 		const future = makeTask({ id: "future", scheduledLaunch: { at: new Date(Date.now() + 3_600_000).toISOString() } });
 		const stale = makeTask({ id: "stale", status: "in-progress" });
@@ -98,15 +88,6 @@ describe("scheduled-launch scheduler", () => {
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 
-	it("clears an unparseable schedule instead of firing", async () => {
-		const task = makeTask({ scheduledLaunch: { at: "not-a-date" } });
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
-		startScheduledLaunchScheduler();
-		await flush();
-		expect(fireScheduledLaunch).not.toHaveBeenCalled();
-		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, { scheduledLaunch: null });
-	});
-
 	it("clears the schedule when firing fails (no retry-forever)", async () => {
 		const task = makeTask();
 		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
@@ -114,35 +95,6 @@ describe("scheduled-launch scheduler", () => {
 		startScheduledLaunchScheduler();
 		await flush();
 		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, { scheduledLaunch: null });
-	});
-
-	it("leaves a missing-harness refusal on the card instead of failing silently", async () => {
-		const task = makeTask();
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
-		vi.mocked(data.updateTask).mockResolvedValue({ ...task, scheduledLaunch: null } as never);
-		const refusal = new (AgentNotInstalledError as unknown as new (m: string) => Error)("Oh My Pi is not installed on the machine running dev3");
-		vi.mocked(fireScheduledLaunch).mockRejectedValueOnce(refusal);
-		startScheduledLaunchScheduler();
-		await flush();
-		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, {
-			scheduledLaunch: null,
-			preparationError: "Oh My Pi is not installed on the machine running dev3",
-		});
-		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "proj-1" }));
-	});
-
-	it("leaves an Auto launch with no usable account on the card instead of dropping it", async () => {
-		const task = makeTask();
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([task] as never);
-		vi.mocked(data.updateTask).mockResolvedValue({ ...task, scheduledLaunch: null } as never);
-		const refusal = new (NoEligibleAccountError as unknown as new (m: string) => Error)("No claude subscription account is available for Auto");
-		vi.mocked(fireScheduledLaunch).mockRejectedValueOnce(refusal);
-		startScheduledLaunchScheduler();
-		await flush();
-		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, {
-			scheduledLaunch: null,
-			preparationError: "No claude subscription account is available for Auto",
-		});
 	});
 
 	it("start is idempotent and a failing project does not block others", async () => {

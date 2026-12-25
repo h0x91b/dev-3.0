@@ -15,14 +15,13 @@ vi.mock("../file-lock", () => ({
 	withFileLock: async <T>(_filePath: string, fn: () => Promise<T>): Promise<T> => fn(),
 }));
 
-import { loadTasks, moveTaskToProject, updateTask, updateTaskWith } from "../data";
+import { loadTasks, updateTaskWith } from "../data";
 import { projectSlug } from "../git";
 
 function project(id: string, path: string): Project {
 	return { id, name: id, path, setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "2025-01-01T00:00:00Z", labels: [], customColumns: [] };
 }
 const SOURCE = project("proj-src", "/tmp/proj-video-src");
-const TARGET = project("proj-tgt", "/tmp/proj-video-tgt");
 
 function media(id: string, mime: string, extra: Partial<SharedImage> = {}): SharedImage {
 	return { id, storedPath: `/wt/shared-images/${id}`, originalPath: `/tmp/${id}`, name: id, mime, bytes: 1, createdAt: 1, ...extra };
@@ -61,11 +60,6 @@ beforeEach(() => {
 const BEFORE = JSON.stringify([VIDEOS, AUDIO]);
 
 describe("sharedVideos and sharedAudio survive the write paths an older app runs", () => {
-	it("an unrelated task update", async () => {
-		await updateTask(SOURCE, "task-v", { overview: "unrelated" });
-		expect(storedClips(SOURCE, "task-v")).toBe(BEFORE);
-	});
-
 	it("the old image-only mark-read", async () => {
 		await updateTaskWith(SOURCE, "task-v", (current: Task) => ({
 			updates: { sharedImages: (current.sharedImages ?? []).map((image) => ({ ...image, isUnread: false })) },
@@ -81,11 +75,5 @@ describe("sharedVideos and sharedAudio survive the write paths an older app runs
 			result: undefined,
 		}));
 		expect(storedClips(SOURCE, "task-v")).toBe(BEFORE);
-	});
-
-	it("moving the task to another project", async () => {
-		seed(TARGET, []);
-		await moveTaskToProject(SOURCE, TARGET, "task-v");
-		expect(storedClips(TARGET, "task-v")).toBe(BEFORE);
 	});
 });

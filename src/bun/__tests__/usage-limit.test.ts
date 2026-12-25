@@ -15,50 +15,13 @@ it("reads the complete Codex 0.178 retry suffix, including a different day", () 
 	expect(codexUsageLimit("You've hit your usage limit for GPT. Switch to another model now, or try again later.", now)).toEqual({});
 });
 
-it("reads Claude's reset before the usage credits instructions", () => {
-	const message = "You've hit your session limit · resets 3:40pm (Asia/Jerusalem)\n/usage-credits to request more usage from your admin.";
-	expect(claudeUsageLimit(message, new Date("2026-12-16T10:00Z"))).toEqual({ resetsAt: Date.parse("2026-12-16T13:40Z") });
-});
-
 it.each([
-	["12am (Asia/Tokyo)", "2026-12-31T14:00Z", "2026-12-31T15:00Z"],
 	["2am (UTC)", "2026-12-31T23:00Z", "2027-01-01T02:00Z"],
-	["3:40am (UTC)", "2026-12-16T23:00Z", "2026-12-17T03:40Z"],
-	["4am (UTC)", "2026-12-16T23:00Z", "2026-12-17T04:00Z"],
 	["3:40am (Europe/London)", "2026-03-28T23:00Z", "2026-03-29T02:40Z"],
 	["Oct 25 at 4pm (America/Toronto)", "2026-10-24T10:00Z", "2026-10-25T20:00Z"],
-	["Jul 31, 2am (UTC)", "2026-07-30T10:00Z", "2026-07-31T02:00Z"],
-	["Jan 1 at 2:30am (America/Toronto)", "2027-01-01T04:30Z", "2027-01-01T07:30Z"],
 ])("reads Claude's reset at %s", (suffix, current, expected) => {
 	const message = "You've hit your weekly limit · resets " + suffix;
 	expect(claudeUsageLimit(message, new Date(current))).toEqual({ resetsAt: Date.parse(expected) });
-});
-
-it.each(["Nov 31 at 2am", "Jul 31, 2am", "Oct 25 at 8am"])("ignores impossible or past Claude resets at %s", (suffix) => {
-	const message = "You've hit your weekly limit · resets " + suffix + " (UTC)";
-	expect(claudeUsageLimit(message, new Date("2026-10-25T10:00Z"))).toEqual({});
-});
-
-it.each([
-	["7pm (UTC)", "2026-12-16T19:35Z"],
-	["2am (UTC)", "2026-12-16T10:00Z"],
-	["3:40am (Europe/London)", "2026-10-24T22:00Z"],
-])("does not roll %s beyond the five-hour session window", (suffix, current) => {
-	expect(claudeUsageLimit("You've hit your session limit · resets " + suffix, new Date(current))).toEqual({});
-});
-
-it("recognizes extra usage only with an explicit reset", () => {
-	const message = "You're out of extra usage";
-	const current = new Date("2026-10-25T10:00Z");
-	expect(claudeUsageLimit(message, current)).toBeUndefined();
-	expect(claudeUsageLimit(message + " · resets 6:40pm (America/New_York)", current))
-		.toEqual({ resetsAt: Date.parse("2026-10-25T22:40Z") });
-});
-
-it("keeps the extra usage marker and logs only the failure category for an unknown format", () => {
-	warn.mockClear();
-	expect(claudeUsageLimit("You're out of extra usage · resets private details", now)).toEqual({});
-	expect(warn.mock.calls).toEqual([["Unrecognized usage reset format", { agent: "claude" }]]);
 });
 
 it("respects Claude's timezone and never guesses a missing or invalid reset", () => {

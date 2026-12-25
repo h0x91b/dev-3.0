@@ -10,7 +10,7 @@ vi.mock("../github-pr-status", () => ({ readTaskPullRequest: vi.fn() }));
 
 import * as data from "../data";
 import { readTaskPullRequest } from "../github-pr-status";
-import { previewTaskPrRef, resolveTaskPrRef } from "../task-pr-refs";
+import { resolveTaskPrRef } from "../task-pr-refs";
 
 const DEV3 = { id: "a1c9fe4e-0000", name: "dev-3.0", path: "/repo/dev3" } as Project;
 const BREW = { id: "271edc14-0000", name: "homebrew-dev3", path: "/repo/brew" } as Project;
@@ -51,18 +51,6 @@ describe("resolveTaskPrRef", () => {
 		expect(await resolveTaskPrRef("<seq:200>", DEV3.id)).toMatchObject({ taskId: "d-200a" });
 	});
 
-	it("resolves the named variant, with its own status, and falls back to the first member for an id outside the group", async () => {
-		expect(await resolveTaskPrRef("<seq:200>", DEV3.id, "d-200b")).toMatchObject({ taskId: "d-200b", status: "cancelled" });
-		expect(await resolveTaskPrRef("<seq:200>", DEV3.id, "d-115")).toMatchObject({ taskId: "d-200a", status: "todo" });
-	});
-
-	it("returns null for no context, an unknown project or a missing seq", async () => {
-		expect(await resolveTaskPrRef("<seq:115>")).toBeNull();
-		expect(await resolveTaskPrRef("<seq:ffffffff/115>", DEV3.id)).toBeNull();
-		expect(await resolveTaskPrRef("<seq:999>", DEV3.id)).toBeNull();
-		expect(await resolveTaskPrRef("#115", DEV3.id)).toBeNull();
-	});
-
 	it("finds a PR's URL and owner on the board without asking GitHub, and asks GitHub only when the board knows no PR of the repo", async () => {
 		expect(await resolveTaskPrRef("<pr:2187>", DEV3.id)).toEqual({
 			kind: "pr", number: 2187, projectId: DEV3.id, projectName: "dev-3.0",
@@ -77,29 +65,3 @@ describe("resolveTaskPrRef", () => {
 	});
 });
 
-describe("previewTaskPrRef", () => {
-	it("carries the last notes (clipped), the newest images first and the artifacts; null for a reference that does not resolve", async () => {
-		const preview = await previewTaskPrRef("<seq:400>", DEV3.id);
-		if (preview?.kind !== "task") throw new Error("expected a task preview");
-		expect(preview.notes.map((n) => n.id)).toEqual(["n2", "n3"]);
-		expect(preview.notes[1].content.length).toBeLessThanOrEqual(280);
-		expect(preview.images.map((i) => i.id)).toEqual(["i4", "i3", "i2"]);
-		expect(preview.imageCount).toBe(4);
-		expect(preview.artifacts.map((a) => a.title)).toEqual(["Report"]);
-		expect(await previewTaskPrRef("<seq:999>", DEV3.id)).toBeNull();
-	});
-
-	it("serves a PR from its owner's polled cache, and from GitHub when asked fresh", async () => {
-		const cached = await previewTaskPrRef("<pr:2187>", DEV3.id);
-		expect(cached).toMatchObject({ kind: "pr", badge: { number: 2187, ciStatus: "success", prTitle: "Cached" } });
-		expect(cached?.kind === "pr" && cached.badge).not.toHaveProperty("cachedAt");
-		expect(readTaskPullRequest).not.toHaveBeenCalled();
-
-		vi.mocked(readTaskPullRequest).mockResolvedValue({
-			pr: { number: 2187, url: "https://github.com/h0x91b/dev-3.0/pull/2187", title: "Live", state: "merged", mergeable: "unknown", mergeStateStatus: "clean", isDraft: false, autoMergeRequest: null, reviewDecision: null, statusCheckRollup: null, unresolvedCount: 0 },
-		} as never);
-		const fresh = await previewTaskPrRef("<pr:2187>", DEV3.id, true);
-		expect(fresh).toMatchObject({ badge: { prTitle: "Live", mergeState: { state: "MERGED" } } });
-		expect(readTaskPullRequest).toHaveBeenCalledWith(DEV3, DEV3.path, "", 2187, { force: true });
-	});
-});

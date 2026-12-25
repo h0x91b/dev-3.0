@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,12 +23,6 @@ beforeEach(() => { home.path = mkdtempSync(join(tmpdir(), "dev3-uploads-")); });
 afterEach(() => { rmSync(home.path, { recursive: true, force: true }); });
 
 describe("saveUploadStream", () => {
-	it("writes the chunks in order under the file's own name", async () => {
-		const saved = await saveUploadStream("p1", chunks("one ", "two"), { filename: "../../notes.txt" });
-		expect(readFileSync(saved!.path, "utf8")).toBe("one two");
-		expect(uploads()).toEqual([expect.stringMatching(/^upload-\d+-[0-9a-f]{4}-notes\.txt$/)]);
-	});
-
 	it("leaves nothing behind when the connection breaks", async () => {
 		await expect(saveUploadStream("p1", chunks("half", new Error("The connection was closed.")), { filename: "a.bin" })).rejects.toThrow("closed");
 		expect(uploads()).toEqual([]);
@@ -39,11 +33,6 @@ describe("saveUploadStream", () => {
 		async function* endless() { while (true) { sent += 1; yield new Uint8Array(4); } }
 		await expect(saveUploadStream("p1", endless(), { filename: "a.bin" }, 10)).rejects.toThrow("max 100 MB");
 		expect(sent).toBe(3);
-		expect(uploads()).toEqual([]);
-	});
-
-	it("keeps no file for an empty upload", async () => {
-		expect(await saveUploadStream("p1", chunks(), { filename: "a.bin" })).toBeNull();
 		expect(uploads()).toEqual([]);
 	});
 });

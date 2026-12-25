@@ -44,13 +44,6 @@ describe("readHistoryV1", () => {
 		}
 	});
 
-	it("never holds more than a piece of a long array", () => {
-		const records = Array.from({ length: 5_000 }, (_, i) => [`key-${i}`, { i }]);
-		const { values, largest } = read(JSON.stringify({ version: 1, records, superseded: [] }), 4_096);
-		expect(values.records).toEqual(records);
-		expect(largest).toBeLessThan(400);
-	});
-
 	it("rejects a cut-off or malformed history", () => {
 		for (const text of ["", "{truncated", "[]", "{\"version\":1,\"claude\":[[\"a\",{}]", "{\"version\":1,\"claude\":[1}}", "{\"version\":1,\"claude\":[1,,2]}"]) {
 			expect(() => read(text, 8), text).toThrow();

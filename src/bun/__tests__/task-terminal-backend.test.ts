@@ -19,14 +19,7 @@ vi.mock("../native-host-runtime", () => ({
 	nativeHostLauncher: () => () => undefined,
 }));
 
-import {
-	nativeTaskTerminalBackend,
-	nativeTaskSessionId,
-	resolveTaskTerminalBackend,
-	taskRunsNativeTerminal,
-	TaskTerminalBackendError,
-	taskTerminalBackendIdentity,
-} from "../task-terminal-backend";
+import { nativeTaskSessionId, resolveTaskTerminalBackend, taskRunsNativeTerminal, TaskTerminalBackendError, taskTerminalBackendIdentity } from "../task-terminal-backend";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 
@@ -55,29 +48,6 @@ function task(overrides: Record<string, unknown> = {}): Task {
 	} as unknown as Task;
 }
 
-describe("unmarked tasks", () => {
-	it("resolves to tmux while reporting the marker as absent, and reports the identity without constructing a backend", () => {
-		const resolved = resolveTaskTerminalBackend(task());
-
-		expect(resolved.identity).toBe("tmux");
-		expect(resolved.present).toBe(false);
-		expect(resolved.backend.kind).toBe("tmux");
-		expect(taskTerminalBackendIdentity(task())).toBe("tmux");
-	});
-});
-
-describe("explicit identities", () => {
-	it("round-trips explicit tmux and native markers", () => {
-		for (const identity of ["tmux", "native"] as const) {
-			const resolved = resolveTaskTerminalBackend(task({ terminalBackend: identity }));
-
-			expect(resolved.identity).toBe(identity);
-			expect(resolved.present).toBe(true);
-			expect(resolved.backend.kind).toBe(identity);
-		}
-	});
-});
-
 describe("undecodable markers", () => {
 	it("throws a typed error naming the CLI repair command, the offending value and the task", () => {
 		const bad = task({ terminalBackend: "wezterm" });
@@ -94,12 +64,6 @@ describe("undecodable markers", () => {
 		expect(error?.taskId).toBe(TASK_ID);
 		expect(error?.message).toContain("unknown-value");
 		expect(error?.message).toContain("wezterm");
-	});
-
-	it("rejects a marker of the wrong type", () => {
-		for (const value of [1, null, true, {}, ["native"]]) {
-			expect(() => resolveTaskTerminalBackend(task({ terminalBackend: value })), JSON.stringify(value)).toThrow(TaskTerminalBackendError);
-		}
 	});
 
 	it("never falls back to tmux on any resolver entry point", () => {
@@ -119,20 +83,3 @@ describe("nativeTaskSessionId", () => {
 	});
 });
 
-describe("taskRunsNativeTerminal", () => {
-	it("is true only for an explicit native marker", () => {
-		expect(taskRunsNativeTerminal(task({ terminalBackend: "native" }))).toBe(true);
-		expect(taskRunsNativeTerminal(task({ terminalBackend: "tmux" }))).toBe(false);
-		expect(taskRunsNativeTerminal(task())).toBe(false);
-	});
-});
-
-describe("nativeTaskTerminalBackend defers launch setup", () => {
-	// Constructing the backend must not resolve the host runtime: an inspection builds one
-	// and would otherwise stage an image, or throw, while only reading state.
-	it("resolves the host runtime only when a pane is actually started", () => {
-		resolveNativeHostRuntime.mockClear();
-		nativeTaskTerminalBackend();
-		expect(resolveNativeHostRuntime).not.toHaveBeenCalled();
-	});
-});

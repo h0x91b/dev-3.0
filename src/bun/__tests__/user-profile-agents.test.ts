@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const DEV3_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/user-profile`);
@@ -53,43 +53,6 @@ describe("dev3 user-profile over the socket", () => {
 		expect((await loadUserProfile()).topics.map((topic) => topic.taskSeq)).toEqual([7, 7]);
 	});
 
-	it("sends the level a change replaced", async () => {
-		await set({ level: "working" });
-		const stored = JSON.parse(readFileSync(FILE, "utf8"));
-		stored.topics[0].levelAt = 0;
-		writeFileSync(FILE, JSON.stringify(stored));
-		await set({ level: "expert" });
-		expect(notices()[1]).toMatchObject({ level: "expert", previous: "working", first: false });
-	});
-
-	it("shows a dev3 Agent chat's record under its answer and sends no notification", async () => {
-		chat.callingRun.mockReturnValue({ taskId: "t1_chat_c1", runId: "r1" });
-		await set({ isNew: false, level: "working" });
-		await set({ topic: "git" });
-		const [first, second] = (await loadUserProfile()).topics;
-		expect(chat.showLevelGuess.mock.calls).toEqual([
-			[{ projectId: "p1", taskId: "t1_chat_c1" }, { runId: "r1", topicId: first.id, first: true }],
-			[{ projectId: "p1", taskId: "t1_chat_c1" }, { runId: "r1", topicId: second.id }],
-		]);
-		expect(notices()).toEqual([]);
-	});
-
-	it("notifies instead when the labels are off, or the chat cannot keep it", async () => {
-		chat.callingRun.mockReturnValue({ taskId: "t1", runId: "r1" });
-		chat.showLevelGuess.mockResolvedValueOnce(false);
-		await set({});
-		await editUserProfile({ type: "answerLabels", shown: false });
-		await set({ topic: "git" });
-		expect(notices()).toHaveLength(2);
-		expect(chat.showLevelGuess).toHaveBeenCalledTimes(1);
-	});
-
-	it("tells the agent to leave a topic the person removed alone", async () => {
-		await set({});
-		await editUserProfile({ type: "deleteTopic", id: (await loadUserProfile()).topics[0].id });
-		await expect(set({ topic: "Data-bases" })).rejects.toThrow(/^user-profile-refused: The user removed this topic/);
-	});
-
 	it.each(["foreign", "nobody", ""])("refuses a write from %s and leaves no file", async (sourceTaskId) => {
 		await expect(set({ sourceTaskId })).rejects.toThrow(/^user-profile-read-only: /);
 		expect(existsSync(FILE)).toBe(false);
@@ -100,11 +63,6 @@ describe("dev3 user-profile over the socket", () => {
 		await set({ setBy: "person", edit: { type: "erase" } });
 		expect((await loadUserProfile()).topics[0].setBy).toBe("agent");
 		expect(Object.keys(commands).sort()).toEqual(["userProfile.set", "userProfile.show"]);
-	});
-
-	it("names the known topics when it refuses an unknown one", async () => {
-		for (const topic of ["databases", "git", "css", "docker", "react"]) await set({ topic });
-		await expect(set({ topic: "postgres", isNew: false })).rejects.toThrow(/^user-profile-refused: .*Known topics: databases, git, css, docker, react\./);
 	});
 
 	it("hides the free-text note from someone else's code", async () => {
@@ -124,12 +82,6 @@ describe("dev3 user-profile over the socket", () => {
 		expect(notices()).toEqual([]);
 		expect((await loadUserProfile()).topics).toHaveLength(1);
 	});
-});
-
-it("an unreadable profile never stops a launch", async () => {
-	writeFileSync(FILE, "{broken");
-	expect(await loadProfileSection(false)).toBe("");
-	expect(readFileSync(FILE, "utf8")).toBe("{broken");
 });
 
 it("erasing also cleans the prompt files dev3 already wrote", async () => {

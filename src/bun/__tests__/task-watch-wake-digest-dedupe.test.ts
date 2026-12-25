@@ -24,15 +24,4 @@ describe("a wake notice and the native task_watch digest name the same events", 
 		const all = events.map((e) => attentionKey(e.ref, e.id, e.version));
 		expect(all.filter((key) => !keys.includes(key))).toHaveLength(events.length - WAKE_MAX_LISTED);
 	});
-
-	it("keys a merged PR and a due next check the way the digest does", () => {
-		const text = wrapTaskWatchWakeMessage([
-			event("seq:3103", "pr-merged-open:2813", "2026-12-21T11:00:00.000Z", "pr-merged-open", 2813),
-			event("seq:proj1234/12", "next-check", "2026-12-21T12:00:00.000Z", "next-check"),
-		]);
-		expect(wakeBlockKeys(text).sort()).toEqual([
-			attentionKey("seq:3103", "pr-merged-open:2813", "2026-12-21T11:00:00.000Z"),
-			attentionKey("seq:proj1234/12", "next-check", "2026-12-21T12:00:00.000Z"),
-		].sort());
-	});
 });

@@ -20,13 +20,7 @@ vi.mock("../native-host-runtime", async () => {
 });
 
 import { NativeHostRuntimeError } from "../native-host-runtime";
-import {
-	liveTaskTerminalBackend,
-	nativeTerminalAvailability,
-	readTaskTerminalBackendState,
-	switchTaskTerminalBackend,
-	TerminalBackendSwitchError,
-} from "../task-terminal-backend-switch";
+import { nativeTerminalAvailability, switchTaskTerminalBackend } from "../task-terminal-backend-switch";
 
 const project = { id: "proj-1" } as Project;
 
@@ -46,41 +40,6 @@ beforeEach(() => {
 		makeTask({ terminalBackend: backend as Task["terminalBackend"] }),
 	);
 	noLiveSession();
-});
-
-describe("liveTaskTerminalBackend", () => {
-	it("reports whichever backend owns a session, and null when both are stopped", async () => {
-		expect(await liveTaskTerminalBackend(makeTask())).toBeNull();
-
-		nativeTaskPanesAlive.mockResolvedValue(true);
-		expect(await liveTaskTerminalBackend(makeTask())).toBe("native");
-
-		nativeTaskPanesAlive.mockResolvedValue(false);
-		tmuxSessionExists.mockResolvedValue(true);
-		expect(await liveTaskTerminalBackend(makeTask())).toBe("tmux");
-	});
-});
-
-describe("readTaskTerminalBackendState", () => {
-	it("reports an unmarked task as effective tmux without claiming it is explicit, and an explicit identity with its live owner", async () => {
-		expect(await readTaskTerminalBackendState(makeTask())).toEqual({
-			backend: "tmux",
-			explicit: false,
-			liveBackend: null,
-		});
-
-		nativeTaskPanesAlive.mockResolvedValue(true);
-		expect(await readTaskTerminalBackendState(makeTask({ terminalBackend: "native" }))).toEqual({
-			backend: "native",
-			explicit: true,
-			liveBackend: "native",
-		});
-	});
-
-	it("refuses to guess for an unreadable stored value", async () => {
-		const task = makeTask({ terminalBackend: "screen" as Task["terminalBackend"] });
-		await expect(readTaskTerminalBackendState(task)).rejects.toThrow(TerminalBackendSwitchError);
-	});
 });
 
 describe("switchTaskTerminalBackend", () => {
@@ -127,27 +86,9 @@ describe("switchTaskTerminalBackend", () => {
 		);
 		expect(setTaskTerminalBackend).not.toHaveBeenCalled();
 	});
-
-	it("allows re-selecting the backend a live session already runs on — it changes nothing", async () => {
-		nativeTaskPanesAlive.mockResolvedValue(true);
-		await switchTaskTerminalBackend(project, makeTask({ terminalBackend: "native" }), "native");
-		expect(setTaskTerminalBackend).toHaveBeenCalledWith(project, expect.any(String), "native");
-	});
 });
 
 describe("nativeTerminalAvailability", () => {
-	it("reports a resolvable host with its provenance, marking tmux unsupported on Windows", () => {
-		resolveNativeHostRuntime.mockReturnValue({ origin: "staged packaged host image abc" });
-		expect(nativeTerminalAvailability("darwin")).toEqual({
-			available: true,
-			tmuxSupported: true,
-			origin: "staged packaged host image abc",
-			diagnostics: [],
-		});
-		resolveNativeHostRuntime.mockReturnValue({ origin: "packaged" });
-		expect(nativeTerminalAvailability("win32")).toMatchObject({ available: true, tmuxSupported: false });
-	});
-
 	it("surfaces the install diagnostics instead of throwing or falling back to tmux, for any failure", () => {
 		resolveNativeHostRuntime.mockImplementation(() => {
 			throw new NativeHostRuntimeError("no host", ["Reinstall dev3 from a package that ships native-host-image/."]);

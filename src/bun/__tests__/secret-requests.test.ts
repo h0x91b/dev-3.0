@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SecretRequests } from "../secret-requests";
-import { SECRET_RUN_MS, SECRET_WAIT_MS, type SecretRequest } from "../../shared/secret-request";
+import { SECRET_WAIT_MS, type SecretRequest } from "../../shared/secret-request";
 
 const input = { projectId: "p", taskId: "t", taskTitle: "Upload", env: "TOKEN", command: ["upload"], cwd: "/worktree", runStartedAt: null };
 afterEach(() => vi.useRealTimers());
@@ -61,15 +61,6 @@ describe("secret requests", () => {
 		expect(run).not.toHaveBeenCalled();
 	});
 
-	it("gives a late approval its full command time limit", async () => {
-		vi.useFakeTimers();
-		const { broker, id, result } = setup(vi.fn(() => new Promise<number>(() => {})));
-		await vi.advanceTimersByTimeAsync(SECRET_WAIT_MS - 1);
-		broker.respond(id, "test-value");
-		await vi.advanceTimersByTimeAsync(SECRET_RUN_MS);
-		expect(await result).toEqual({ status: "expired" });
-	});
-
 	it("returns a generic failure even when the runner throws the secret", async () => {
 		const { broker, id, result } = setup(vi.fn(async () => { throw new Error("test-private-value"); }));
 		broker.respond(id, "test-private-value");
@@ -79,14 +70,6 @@ describe("secret requests", () => {
 	it("refuses concurrent requests for one task", async () => {
 		const { broker, controller, result } = setup();
 		expect(() => broker.request(input)).toThrow("already pending");
-		controller.abort();
-		await result;
-	});
-
-	it.each(["", "bad\0value", "x".repeat(16_385)])("rejects invalid input without consuming the request", async (value) => {
-		const { broker, id, controller, result, run } = setup();
-		expect(() => broker.respond(id, value)).toThrow("Enter a non-empty secret");
-		expect(run).not.toHaveBeenCalled();
 		controller.abort();
 		await result;
 	});

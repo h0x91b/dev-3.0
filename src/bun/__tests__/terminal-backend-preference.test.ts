@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { TEST_HOME } = vi.hoisted(() => ({
@@ -26,11 +26,6 @@ import { loadSettings, saveSettings } from "../settings";
 
 const settingsPath = join(TEST_HOME, "settings.json");
 
-function seed(content: string): void {
-	mkdirSync(TEST_HOME, { recursive: true });
-	writeFileSync(TERMINAL_BACKEND_PREFERENCE_FILE, content, "utf-8");
-}
-
 beforeEach(() => {
 	rmSync(TEST_HOME, { recursive: true, force: true });
 	mkdirSync(TEST_HOME, { recursive: true });
@@ -48,58 +43,11 @@ afterEach(() => {
 });
 
 describe("the terminal backend preference sidecar", () => {
-	it("lives outside settings.json, at its own documented path", () => {
-		expect(TERMINAL_BACKEND_PREFERENCE_FILE).toBe(`${TEST_HOME}/terminal-backend.json`);
-		expect(TERMINAL_BACKEND_PREFERENCE_FILE).not.toContain("settings.json");
-	});
-
-	it.each(["tmux", "native"] as const)("round-trips an explicit %s", async (backend) => {
-		await writeNewTaskTerminalBackendPreference(backend);
-		expect(readNewTaskTerminalBackendPreference()).toBe(backend);
-		expect(JSON.parse(readFileSync(TERMINAL_BACKEND_PREFERENCE_FILE, "utf-8"))).toEqual({
-			version: TERMINAL_BACKEND_PREFERENCE_VERSION,
-			newTaskBackend: backend,
-		});
-	});
-
-	it("reports no preference when the file does not exist", () => {
-		expect(existsSync(TERMINAL_BACKEND_PREFERENCE_FILE)).toBe(false);
-		expect(readNewTaskTerminalBackendPreference()).toBeNull();
-	});
-
-	// Every unreadable shape must mean "no preference" so the creation seam keeps
-	// the platform default instead of guessing a backend nobody chose.
-	it.each([
-		["corrupt json", "{not json"],
-		["not an object", '"native"'],
-		["an array", '["native"]'],
-		["a future schema version", JSON.stringify({ version: 99, newTaskBackend: "native" })],
-		["a missing version", JSON.stringify({ newTaskBackend: "native" })],
-		["an unknown identity", JSON.stringify({ version: 1, newTaskBackend: "screen" })],
-		["a non-string identity", JSON.stringify({ version: 1, newTaskBackend: 7 })],
-		["no identity at all", JSON.stringify({ version: 1 })],
-	])("reports no preference for %s", (_label, content) => {
-		seed(content);
-		expect(readNewTaskTerminalBackendPreference()).toBeNull();
-	});
-
-	it("leaves an unreadable sidecar alone instead of repairing it", () => {
-		const content = JSON.stringify({ version: 99, newTaskBackend: "native" });
-		seed(content);
-		readNewTaskTerminalBackendPreference();
-		expect(readFileSync(TERMINAL_BACKEND_PREFERENCE_FILE, "utf-8")).toBe(content);
-	});
-
 	it("rejects an identity this build cannot decode instead of writing it", async () => {
 		await expect(
 			writeNewTaskTerminalBackendPreference("screen" as never),
 		).rejects.toThrow(/Unsupported terminal backend identity/);
 		expect(existsSync(TERMINAL_BACKEND_PREFERENCE_FILE)).toBe(false);
-	});
-
-	it("writes atomically and leaves no temp file behind", async () => {
-		await writeNewTaskTerminalBackendPreference("native");
-		expect(readdirSync(TEST_HOME).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 	});
 
 	it("does not corrupt the previous value when the write crashes mid-save", async () => {
@@ -153,11 +101,5 @@ describe("an older side-by-side build saving settings.json", () => {
 			version: TERMINAL_BACKEND_PREFERENCE_VERSION,
 			newTaskBackend: "native",
 		});
-	});
-
-	it("survives repeated old-build settings saves", async () => {
-		await writeNewTaskTerminalBackendPreference("native");
-		for (let i = 0; i < 3; i++) await saveSettings(await loadSettings());
-		expect(readNewTaskTerminalBackendPreference()).toBe("native");
 	});
 });

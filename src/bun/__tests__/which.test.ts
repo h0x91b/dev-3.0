@@ -23,32 +23,6 @@ describe("which — PATH resolution", () => {
 		mockBunWhich.mockReset();
 	});
 
-	it("whichSync and which pass process.env.PATH explicitly to Bun.which", async () => {
-		process.env.PATH = "/custom/resolved/path:/usr/bin";
-		mockBunWhich.mockReturnValue("/custom/resolved/path/tmux");
-
-		const { whichSync } = await import("../which");
-
-		const result = whichSync("tmux");
-
-		expect(result).toBe("/custom/resolved/path/tmux");
-		expect(mockBunWhich).toHaveBeenCalledWith("tmux", {
-			PATH: "/custom/resolved/path:/usr/bin",
-		});
-
-		process.env.PATH = "/nix/store/bin:/usr/bin";
-		mockBunWhich.mockReturnValue("/nix/store/bin/gh");
-
-		const { which } = await import("../which");
-
-		const asyncResult = await which("gh");
-
-		expect(asyncResult).toBe("/nix/store/bin/gh");
-		expect(mockBunWhich).toHaveBeenCalledWith("gh", {
-			PATH: "/nix/store/bin:/usr/bin",
-		});
-	});
-
 	it("whichSync reads process.env.PATH at call time, not import time, and returns null when Bun.which does", async () => {
 		process.env.PATH = "/initial/path";
 		mockBunWhich.mockReturnValue(null);

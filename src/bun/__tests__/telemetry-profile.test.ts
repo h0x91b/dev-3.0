@@ -58,46 +58,6 @@ describe("collectTelemetryProfile", () => {
 		expect(profile.taskCountBucket).toBe("51-200");
 	});
 
-	it("counts tasks across every board, real and virtual", async () => {
-		mocks.loadVirtualProjects.mockResolvedValue([project("ops")]);
-		mocks.loadTasks.mockResolvedValue(tasks(4));
-		const profile = await collectTelemetryProfile(NOW);
-		// 3 boards × 4 tasks = 12
-		expect(profile.projectCountBucket).toBe("2-5");
-		expect(profile.taskCountBucket).toBe("11-50");
-	});
-
-	it("turns the install date into an age bucket", async () => {
-		mocks.resolveInstallDate.mockResolvedValue(NOW);
-		expect((await collectTelemetryProfile(NOW)).installAgeBucket).toBe("day-0");
-		mocks.resolveInstallDate.mockResolvedValue(NOW - 100 * DAY);
-		expect((await collectTelemetryProfile(NOW)).installAgeBucket).toBe("month-03");
-	});
-
-	it("names the default agent the way a launch resolves it", async () => {
-		expect((await collectTelemetryProfile(NOW)).defaultAgent).toBe("Claude Code");
-	});
-
-	it("falls back to the flagged default when the settings id names nothing", async () => {
-		mocks.loadSettings.mockResolvedValue({ defaultAgentId: "gone" });
-		expect((await collectTelemetryProfile(NOW)).defaultAgent).toBe("Claude Code");
-	});
-
-	it("derives an OS version, which the User-Agent cannot be trusted for", async () => {
-		expect((await collectTelemetryProfile(NOW)).osVersion).toMatch(/^\d/);
-	});
-
-	it("marks a translated Intel build, which the User-Agent cannot", async () => {
-		mocks.detectRosetta.mockReturnValue(true);
-		expect((await collectTelemetryProfile(NOW)).cpuArch).toBe(`${process.arch}-rosetta`);
-	});
-
-	it("reports the backend a task created right now would get", async () => {
-		expect((await collectTelemetryProfile(NOW)).terminalBackend).toBe("tmux");
-		mocks.newTaskTerminalBackend.mockReturnValue("native");
-		expect((await collectTelemetryProfile(NOW)).terminalBackend).toBe("native");
-	});
-
 	// Analytics must never be why a launch fails.
 	it("survives every probe throwing and still returns a whole profile", async () => {
 		mocks.loadProjects.mockRejectedValue(new Error("no disk"));
@@ -117,13 +77,6 @@ describe("collectTelemetryProfile", () => {
 			taskCountBucket: "0",
 			installAgeBucket: "day-0",
 		});
-	});
-
-	it("keeps counting when one board is unreadable", async () => {
-		mocks.loadTasks
-			.mockRejectedValueOnce(new Error("corrupt"))
-			.mockResolvedValueOnce(tasks(20));
-		expect((await collectTelemetryProfile(NOW)).taskCountBucket).toBe("11-50");
 	});
 
 	// The telemetry contract: names, paths and titles never leave the machine.

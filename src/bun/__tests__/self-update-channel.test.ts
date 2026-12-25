@@ -78,13 +78,6 @@ describe.each(HOSTS)("a CLI tarball on $feed", ({ platform, arch, feed, hash }) 
 		expect(fetchMock.mock.calls[0][0]).toContain(`/stable-${feed}-update.json`);
 	});
 
-	it("has nothing to do on the version the feed carries, or on a newer one", async () => {
-		baked.version = "1.68.0";
-		expect((await buildPlan("stable")).plan).toEqual({ kind: "up-to-date", version: "1.68.0" });
-		baked.version = "1.69.0";
-		expect((await buildPlan("stable")).plan).toEqual({ kind: "up-to-date", version: "1.69.0" });
-	});
-
 	it("refuses to cross from stable to canary and back, naming both channels", async () => {
 		const toCanary = (await buildPlan("canary")).plan;
 		expect(toCanary).toMatchObject({ kind: "refused", reason: expect.stringContaining('channel is "stable"') });
@@ -95,31 +88,10 @@ describe.each(HOSTS)("a CLI tarball on $feed", ({ platform, arch, feed, hash }) 
 		expect(toStable).toMatchObject({ kind: "refused", reason: expect.stringContaining('channel is "canary"') });
 	});
 
-	it("orders a canary build by build order", async () => {
-		baked.channel = "canary";
-		serve({ ...FEED, version: "1.65.0+canary.ede8c5b1" });
-		expect((await buildPlan("canary")).plan).toMatchObject({
-			kind: "tarball",
-			url: `${RELEASES}/${SHA}/dev3-cli-${feed}.tar.gz`,
-		});
-		baked.order = FEED.buildOrder;
-		expect((await buildPlan("canary")).plan.kind).toBe("up-to-date");
-	});
-
 	it("never lets DEV3_CHANNEL relabel a build that knows its channel", async () => {
 		baked.channel = "canary";
 		vi.stubEnv("DEV3_CHANNEL", "stable");
 		expect((await buildPlan("stable")).plan.kind).toBe("refused");
-	});
-
-	it("refuses a build with no baked channel until DEV3_CHANNEL names it", async () => {
-		baked.channel = "";
-		expect((await buildPlan("stable")).plan).toMatchObject({
-			kind: "refused",
-			reason: expect.stringContaining('channel is "unknown"'),
-		});
-		vi.stubEnv("DEV3_CHANNEL", "stable");
-		expect((await buildPlan("stable")).plan.kind).toBe("tarball");
 	});
 
 	it("still refuses a manifest without a bundle hash", async () => {

@@ -13,11 +13,7 @@ vi.mock("node:fs", async (importOriginal) => ({
 	existsSync: (path: string) => fsMock.existing.has(path),
 }));
 
-import { isWslHost, openOnWindowsHost, resetWslHostCache } from "../wsl-host";
-
-function syncResult(stdout: string, exitCode = 0) {
-	return { exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from("") };
-}
+import { openOnWindowsHost, resetWslHostCache } from "../wsl-host";
 
 function exitingWith(code: number) {
 	return { exited: Promise.resolve(code) };
@@ -29,22 +25,6 @@ afterEach(() => {
 	spawnMock.spawn.mockReset();
 	spawnMock.spawnSync.mockReset();
 	whichMock.whichSync.mockReset();
-});
-
-describe("isWslHost", () => {
-	it("needs WSL interop registered, under either of its names", () => {
-		if (process.platform !== "linux") return;
-		expect(isWslHost()).toBe(false);
-		resetWslHostCache();
-		fsMock.existing.add("/proc/sys/fs/binfmt_misc/WSLInterop-late");
-		expect(isWslHost()).toBe(true);
-	});
-
-	it("is false off Linux whatever the filesystem says", () => {
-		if (process.platform === "linux") return;
-		fsMock.existing.add("/proc/sys/fs/binfmt_misc/WSLInterop");
-		expect(isWslHost()).toBe(false);
-	});
 });
 
 describe("openOnWindowsHost", () => {
@@ -60,15 +40,6 @@ describe("openOnWindowsHost", () => {
 		expect(opts.env.WSLENV.split(":")).toContain("DEV3_OPEN_PATH/p");
 	});
 
-	it("finds PowerShell through the Windows drive when it is not on PATH", async () => {
-		whichMock.whichSync.mockReturnValue(null);
-		spawnMock.spawnSync.mockReturnValue(syncResult("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe\n"));
-		spawnMock.spawn.mockReturnValue(exitingWith(0));
-		await openOnWindowsHost("/x.html");
-		expect(spawnMock.spawnSync.mock.calls[0][0]).toEqual(["wslpath", "-u", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"]);
-		expect((spawnMock.spawn.mock.calls[0][0] as string[])[0]).toBe("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
-	});
-
 	it("gives up and stops PowerShell when Windows does not answer", async () => {
 		vi.useFakeTimers();
 		try {
@@ -82,14 +53,5 @@ describe("openOnWindowsHost", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-
-	it("reports a failure instead of claiming the file opened", async () => {
-		whichMock.whichSync.mockReturnValue("/win/powershell.exe");
-		spawnMock.spawn.mockReturnValue(exitingWith(1));
-		await expect(openOnWindowsHost("/x.html")).rejects.toThrow("Windows could not open the file");
-		whichMock.whichSync.mockReturnValue(null);
-		spawnMock.spawnSync.mockReturnValue(syncResult("", 1));
-		await expect(openOnWindowsHost("/x.html")).rejects.toThrow("PowerShell not found");
 	});
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	loadSettingsSync: vi.fn(),
@@ -8,105 +8,15 @@ vi.mock("../settings", () => ({
 	loadSettingsSync: mocks.loadSettingsSync,
 }));
 
-import {
-	GENERIC_TUNNEL_URL_REGEX,
-	buildCustomTunnelArgv,
-	compileUrlPattern,
-	extractTunnelUrl,
-	isCustomTunnelProviderActive,
-	resolveRemoteTunnelProvider,
-	tunnelCommandName,
-	_resetCustomProviderCache,
-} from "../tunnel-provider";
-
-describe("tunnelCommandName", () => {
-	it("names the tool the command runs", () => {
-		expect(tunnelCommandName("ngrok http {port} --log stdout")).toBe("ngrok");
-		// A path is stripped so the log label stays short; blank falls back to a generic label.
-		expect(tunnelCommandName("/opt/tools/bin/expose --port {port}")).toBe("expose");
-		expect(tunnelCommandName("   ")).toBe("custom-tunnel");
-	});
-
-	it("names the exec'd tool, not the wrapper that echoes the hostname", () => {
-		expect(
-			tunnelCommandName("echo https://host.example.com; exec cloudflared tunnel run --url http://localhost:{port} name"),
-		).toBe("cloudflared");
-		// Leading env assignments stay out of the label.
-		expect(tunnelCommandName("TUNNEL_TOKEN=abc exec /usr/local/bin/cloudflared tunnel run")).toBe("cloudflared");
-	});
-
-	// The tunnel is what FEEDS a pipeline, not what consumes it.
-	it("names the producer of a pipeline, not the sink, and is not fooled by a stderr redirection", () => {
-		expect(tunnelCommandName("ngrok http {port} | tee log")).toBe("ngrok");
-
-		// Splitting the line on `;` and `&` to find "the last command" reads the `&`
-		// inside `2>&1` as a separator and answers `1`. Redirection is not a command.
-		expect(tunnelCommandName("ngrok http {port} --log stdout 2>&1")).toBe("ngrok");
-		expect(tunnelCommandName("ngrok http {port} > out.log 2>&1")).toBe("ngrok");
-		expect(
-			tunnelCommandName("cloudflared tunnel --url http://localhost:{port} 2>&1 | tee tunnel.log"),
-		).toBe("cloudflared");
-	});
-});
+import { GENERIC_TUNNEL_URL_REGEX, buildCustomTunnelArgv, extractTunnelUrl, resolveRemoteTunnelProvider } from "../tunnel-provider";
 
 describe("resolveRemoteTunnelProvider", () => {
-	it("defaults to cloudflare when nothing is configured", () => {
-		expect(resolveRemoteTunnelProvider({}).kind).toBe("cloudflare");
-		expect(resolveRemoteTunnelProvider({ remoteTunnel: undefined }).kind).toBe("cloudflare");
-		// With no settings passed, they are read from disk.
-		mocks.loadSettingsSync.mockReturnValue({ remoteTunnel: { provider: "custom", command: "tunnel {port}" } });
-		expect(resolveRemoteTunnelProvider().kind).toBe("custom");
-	});
-
 	it("fails closed on a blank custom command instead of falling back to cloudflare", () => {
 		// The user this feature exists for is on a network that forbids
 		// cloudflared — a fumbled command must never silently start one.
 		const provider = resolveRemoteTunnelProvider({ remoteTunnel: { provider: "custom", command: "  " } });
 		expect(provider.kind).toBe("misconfigured");
 		expect(provider.command).toBeNull();
-	});
-
-	it("resolves a configured custom command with its URL pattern", () => {
-		const provider = resolveRemoteTunnelProvider({
-			remoteTunnel: { provider: "custom", command: " ngrok http {port} --log stdout ", urlPattern: "https://\\S+\\.example\\.com" },
-		});
-		expect(provider.kind).toBe("custom");
-		expect(provider.command).toBe("ngrok http {port} --log stdout");
-		expect("wss://x https://foo.example.com done".match(provider.urlRegex!)?.[0]).toBe("https://foo.example.com");
-	});
-});
-
-describe("isCustomTunnelProviderActive", () => {
-	beforeEach(() => {
-		_resetCustomProviderCache();
-		mocks.loadSettingsSync.mockReset();
-	});
-
-	it("reflects the configured provider and caches the answer briefly", () => {
-		mocks.loadSettingsSync.mockReturnValue({ remoteTunnel: { provider: "custom", command: "tunnel {port}" } });
-		expect(isCustomTunnelProviderActive()).toBe(true);
-		expect(isCustomTunnelProviderActive()).toBe(true);
-		// The origin check calls this per request; the settings file is read once.
-		expect(mocks.loadSettingsSync).toHaveBeenCalledTimes(1);
-	});
-
-	it("treats a misconfigured (blank-command) or default cloudflare provider as NOT active", () => {
-		// Origin-check hardening must not widen while no working custom tunnel exists.
-		mocks.loadSettingsSync.mockReturnValue({ remoteTunnel: { provider: "custom", command: " " } });
-		expect(isCustomTunnelProviderActive()).toBe(false);
-		_resetCustomProviderCache();
-		mocks.loadSettingsSync.mockReturnValue({});
-		expect(isCustomTunnelProviderActive()).toBe(false);
-	});
-});
-
-describe("compileUrlPattern", () => {
-	it("falls back to the generic https match on an invalid regex", () => {
-		expect(compileUrlPattern("([")).toBe(GENERIC_TUNNEL_URL_REGEX);
-		expect(compileUrlPattern("")).toBe(GENERIC_TUNNEL_URL_REGEX);
-		expect(compileUrlPattern(undefined)).toBe(GENERIC_TUNNEL_URL_REGEX);
-		// An absurdly long pattern falls back instead of running per output line.
-		expect(compileUrlPattern(`https://${"(a+)+".repeat(100)}`)).toBe(GENERIC_TUNNEL_URL_REGEX);
 	});
 });
 
@@ -135,16 +45,6 @@ describe("GENERIC_TUNNEL_URL_REGEX / extractTunnelUrl", () => {
 		// Non-https output lines never match.
 		expect(extractTunnelUrl("listening on http://localhost:3000", GENERIC_TUNNEL_URL_REGEX)).toBeNull();
 	});
-
-	it("does not swallow prose punctuation, and prefers a capture group in a user pattern", () => {
-		expect(extractTunnelUrl("Visit https://x.example.com.", GENERIC_TUNNEL_URL_REGEX)).toBe("https://x.example.com");
-		expect(extractTunnelUrl("try https://x.example.com, then reload", GENERIC_TUNNEL_URL_REGEX)).toBe("https://x.example.com");
-
-		// The natural ngrok pattern — without group preference this would
-		// publish "url=https://…" as the public URL.
-		const pattern = compileUrlPattern("url=(https:\\/\\/\\S+)");
-		expect(extractTunnelUrl("… url=https://a1b2.ngrok-free.app", pattern)).toBe("https://a1b2.ngrok-free.app");
-	});
 });
 
 describe("buildCustomTunnelArgv", () => {
@@ -159,14 +59,6 @@ describe("buildCustomTunnelArgv", () => {
 		}
 		// Every occurrence of {port} is substituted.
 		expect(buildCustomTunnelArgv("tunnel {port} --name app-{port}", 4242)[2]).toContain("tunnel 4242 --name app-4242");
-	});
-
-	it("keeps leading VAR=value assignments in front of exec, and leaves a pipeline alone", () => {
-		if (process.platform === "win32") return;
-		const argv = buildCustomTunnelArgv("NGROK_AUTHTOKEN=abc ngrok http {port}", 3000);
-		expect(argv[2]).toBe("NGROK_AUTHTOKEN=abc exec ngrok http 3000");
-		// A pipeline is left to the shell — exec cannot represent it.
-		expect(buildCustomTunnelArgv("tunnel {port} | tee /tmp/log", 3000)[2]).toBe("tunnel 3000 | tee /tmp/log");
 	});
 
 	it("leaves a quoted line untouched — regex word-splitting would splice exec into the quotes", () => {

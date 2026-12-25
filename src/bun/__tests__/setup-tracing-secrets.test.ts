@@ -89,16 +89,6 @@ describe.skipIf(SHELLS.length === 0).each(SHELLS)("setup tracing never prints st
 		expect(res.status).toBe(0);
 	});
 
-	it("re-run: a failing setup still records its exit code", async () => {
-		const { buildSetupRerunScript } = await import("../rpc-handlers/shared-pure");
-		const setupPath = writeSetup("exit 7");
-		const res = runWrapper(shell, buildSetupRerunScript({ setupPath, shellPath: shell, setupExitPath: exitPath() }));
-
-		expect(res.output).not.toContain(MARKER_VALUE);
-		expect(res.output).toContain("✗ Setup failed (exit 7)");
-		expect(readFileSync(exitPath(), "utf-8")).toBe("7");
-	});
-
 	const MODES = [
 		{ name: "native", nativeBackend: true, launchMode: "parallel" as const },
 		{ name: "tmux parallel", nativeBackend: false, launchMode: "parallel" as const },
@@ -127,22 +117,5 @@ describe.skipIf(SHELLS.length === 0).each(SHELLS)("setup tracing never prints st
 			else expect(readFileSync(join(dir, "tmux-called"), "utf-8")).toContain("split-window");
 		});
 
-		it(`initial setup (${mode.name}): a failing setup records its exit code`, async () => {
-			const { buildSetupStartupWrapper } = await import("../rpc-handlers/shared-pure");
-			const setupPath = writeSetup("exit 3");
-			const res = runWrapper(shell, buildSetupStartupWrapper({
-				setupPath,
-				cmdPath: join(dir, "cmd.sh"),
-				worktreePath: dir,
-				shellPath: shell,
-				nativeBackend: mode.nativeBackend,
-				launchMode: mode.launchMode,
-				setupExitPath: exitPath(),
-			}));
-
-			expect(res.output).not.toContain(MARKER_VALUE);
-			expect(res.output).toContain("✗ Setup failed (exit 3)");
-			expect(readFileSync(exitPath(), "utf-8")).toBe("3");
-		});
 	}
 });

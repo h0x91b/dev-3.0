@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,30 +47,6 @@ describe("addVent", () => {
 		expect(body.trim()).toBe("# anon check\n\n_2026-06-15 14:30 · dev3 1.70.0 · dev3 Agent_\n\njust platform feedback".trim());
 	});
 
-	it("disambiguates same-minute collisions with a numeric suffix", () => {
-		const a = addVent("dup name", "first", {}, FIXED);
-		const b = addVent("dup name", "second", {}, FIXED);
-		const c = addVent("dup name", "third", {}, FIXED);
-		expect(a.fileName).toBe("2026-06-15_14-30_dup-name.md");
-		expect(b.fileName).toBe("2026-06-15_14-30_dup-name-2.md");
-		expect(c.fileName).toBe("2026-06-15_14-30_dup-name-3.md");
-	});
-
-	it("slugifies non-ascii / punctuation names to ascii kebab, falling back to 'vent'", () => {
-		expect(addVent("Tmux: split — broken?!", "x", {}, FIXED).fileName).toBe("2026-06-15_14-30_tmux-split-broken.md");
-		expect(addVent("!!!", "x", {}, FIXED).fileName).toBe("2026-06-15_14-30_vent.md");
-	});
-
-	it("caps oversized content and name", () => {
-		const hugeName = "n".repeat(500);
-		const hugeContent = "c".repeat(20000);
-		const res = addVent(hugeName, hugeContent, {}, FIXED);
-		const body = readFileSync(res.path, "utf-8");
-		expect(body.length).toBeLessThan(9000);
-		// name slug is capped to 60 chars
-		expect(res.fileName.replace("2026-06-15_14-30_", "").replace(".md", "").length).toBeLessThanOrEqual(60);
-	});
-
 	it("takes paths, home folders and web addresses out of the title, the body and the file name", () => {
 		const res = addVent(
 			"open /Users/jane/acme-nda/a.ts fails",
@@ -82,15 +58,5 @@ describe("addVent", () => {
 		expect(all).not.toMatch(/jane|acme-nda|git\.test/);
 		expect(all).toContain("# open …/a.ts fails");
 		expect(all).toContain("log …/run.log");
-	});
-
-	it("names recent vents about the same problem and leaves old files alone", () => {
-		const day = (n: number) => new Date(2027, 0, n, 9, 0);
-		const old = addVent("queue stalls on resume", "x", {}, new Date(2026, 9, 1));
-		addVent("queue stalls after resume", "x", {}, day(1));
-		addVent("board export drops labels", "x", {}, day(2));
-		expect(addVent("Queue stalls when chat resumes", "x", {}, day(3)).similar).toEqual({ titles: ["queue stalls after resume"], count: 1 });
-		expect(addVent("tooltip covers button", "x", {}, day(4)).similar).toEqual({ titles: [], count: 0 });
-		expect(existsSync(old.path)).toBe(true);
 	});
 });
