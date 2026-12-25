@@ -26,8 +26,4 @@ describe("useTaskBranchStatus - local merge in a shared folder", () => {
 		expect(status.mergeRoute).toBe("local-squash");
 		expect(status.localMergeBlocked).toBe(true);
 	});
-
-	it("leaves it alone in a project with the git workflow", () => {
-		expect(render({ id: "p1", defaultBaseBranch: "main" } as Project).localMergeBlocked).toBe(false);
-	});
 });

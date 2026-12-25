@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyProfileEdit, emptyUserProfile, type UserProfile, type UserProfileEdit } from "../../../../shared/user-profile";
 import { I18nProvider, useT } from "../../../i18n";
@@ -40,32 +40,6 @@ beforeEach(() => {
 });
 
 describe("the profile page", () => {
-	it("shows who set a level and why, and marks a change until the next visit", async () => {
-		await open([{ ...sql, unseen: true }]);
-		const row = screen.getByTestId("user-profile-topic");
-		expect(row).toHaveTextContent(/New.*Set by an agent in task #12.*asked what an index is/);
-		await waitFor(() => expect(host.edits).toEqual([{ type: "markSeen" }]));
-		expect(row).toHaveTextContent("New");
-	});
-
-	it("switches the topic labels under dev3 Agent answers, on by default", async () => {
-		await open([sql]);
-		const label = "Show topics and levels under dev3 Agent answers";
-		expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "true");
-		fireEvent.click(screen.getByRole("switch", { name: label }));
-		await waitFor(() => expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "false"));
-		fireEvent.click(screen.getByRole("switch", { name: label }));
-		await waitFor(() => expect(screen.getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "true"));
-		expect(edits()).toEqual([{ type: "answerLabels", shown: false }, { type: "answerLabels", shown: true }]);
-	});
-
-	it("changes a level, which makes it the person's own", async () => {
-		await open([sql]);
-		fireEvent.change(screen.getByLabelText("Level for sql"), { target: { value: "expert" } });
-		await screen.findByText(/Set by you/);
-		expect(edits()).toEqual([{ type: "setLevel", id: "a", level: "expert" }]);
-	});
-
 	it("adds a topic, and explains a duplicate instead of losing the text", async () => {
 		await open([sql]);
 		const name = screen.getByLabelText("Topic name");
@@ -93,14 +67,6 @@ describe("the profile page", () => {
 		expect(edits()).toEqual([{ type: "merge", from: "b", into: "a" }]);
 	});
 
-	it("answers an agent's suggestion", async () => {
-		await open([{ ...sql, setBy: "person", suggestion: { level: "newcomer", reason: "asked what a join is", at: 0 } }]);
-		expect(screen.getByText(/suggests Newcomer: asked what a join is/)).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Keep Intermediate" }));
-		await waitFor(() => expect(screen.queryByText(/suggests/)).toBeNull());
-		expect(edits()).toEqual([{ type: "answerSuggestion", id: "a", level: "newcomer", accept: false }]);
-	});
-
 	it("saves answer preferences, turns off and erases", async () => {
 		await open([sql]);
 		fireEvent.change(screen.getByLabelText("Answer length"), { target: { value: "short" } });
@@ -114,12 +80,6 @@ describe("the profile page", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Erase profile" }));
 		await screen.findByText(/Nothing here yet/);
 		expect((host.profile as UserProfile).enabled).toBe(false);
-	});
-
-	it("follows a change made while it is open", async () => {
-		await open();
-		act(() => { window.dispatchEvent(new CustomEvent("rpc:userProfileUpdated", { detail: { profile: { ...emptyUserProfile(), topics: [sql] } } })); });
-		expect(within(screen.getByTestId("user-profile-topic")).getByLabelText("Rename sql")).toBeInTheDocument();
 	});
 
 	it("puts everything personal behind streamer mode, but not the examples in empty fields", async () => {

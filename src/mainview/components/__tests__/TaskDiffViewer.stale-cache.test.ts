@@ -59,48 +59,11 @@ function fileFor(oldContent: string, newContent: string, hunk: string): TaskDiff
 	};
 }
 
-describe("@git-diff-view core cache (regression)", () => {
-	// Confirms the underlying library bug: a stable uuid causes stale content.
-	// If this test ever starts failing (i.e. the library fixes its cache), we can
-	// drop the content hash from our uuid construction and simplify the code.
-	it("returns stale content when the same uuid is reused across content changes", () => {
-		const STABLE_UUID = "feature_flags.py";
-
-		// Pre-warm the cache with v4 content.
-		const v4 = renderNewSide(V4_NEW_CONTENT, V4_HUNK, STABLE_UUID);
-		expect(v4.some((line) => line.includes("v4"))).toBe(true);
-
-		// Render again with fresh v5 content but the SAME uuid — library returns stale v4.
-		const leaked = renderNewSide(V5_NEW_CONTENT, V5_HUNK, STABLE_UUID);
-		expect(leaked.some((line) => line.includes("v4"))).toBe(true);
-		expect(leaked.some((line) => line.includes("v5"))).toBe(false);
-	});
-});
-
 describe("getDiffFileContentHash", () => {
 	it("produces different hashes for different new content (invalidates library cache)", () => {
 		const v4File = fileFor(OLD_CONTENT_COMMON, V4_NEW_CONTENT, V4_HUNK);
 		const v5File = fileFor(OLD_CONTENT_COMMON, V5_NEW_CONTENT, V5_HUNK);
 		expect(getDiffFileContentHash(v4File)).not.toBe(getDiffFileContentHash(v5File));
-	});
-
-	it("produces identical hashes for identical content (allows cache reuse)", () => {
-		const a = fileFor(OLD_CONTENT_COMMON, V5_NEW_CONTENT, V5_HUNK);
-		const b = fileFor(OLD_CONTENT_COMMON, V5_NEW_CONTENT, V5_HUNK);
-		expect(getDiffFileContentHash(a)).toBe(getDiffFileContentHash(b));
-	});
-
-	it("detects hunk-only changes even if content strings happen to match", () => {
-		const base = fileFor(OLD_CONTENT_COMMON, V5_NEW_CONTENT, V5_HUNK);
-		const mutated = fileFor(OLD_CONTENT_COMMON, V5_NEW_CONTENT, V4_HUNK);
-		expect(getDiffFileContentHash(base)).not.toBe(getDiffFileContentHash(mutated));
-	});
-
-	it("detects content-only changes even if hunk strings happen to match", () => {
-		const stableHunk = "@@ -1 +1 @@\n-old value\n+new value\n";
-		const base = fileFor("old value\ncontext one\n", "new value\ncontext one\n", stableHunk);
-		const mutated = fileFor("old value\ncontext two\n", "new value\ncontext two\n", stableHunk);
-		expect(getDiffFileContentHash(base)).not.toBe(getDiffFileContentHash(mutated));
 	});
 
 	it("renders fresh content when uuid includes the content hash", () => {

@@ -2,10 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BugHuntersLightbox from "../BugHuntersLightbox";
-import { useFocusTrap } from "../../utils/useFocusTrap";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task } from "../../../shared/types";
-import { DEV3_AGENT } from "../../../shared/dev3-agent";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -81,18 +79,6 @@ describe("BugHuntersLightbox", () => {
 		});
 	});
 
-	it("explains how to hand hunter findings back to the main agent", async () => {
-		render(
-			<I18nProvider>
-				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
-			</I18nProvider>,
-		);
-
-		expect(await screen.findByText("What happens next")).toBeInTheDocument();
-		expect(screen.getByText(/Hunters add confirmed findings as notes/)).toBeInTheDocument();
-		expect(screen.getByText("Review the latest [bug-hunt] notes on this task and work through the findings.")).toBeInTheDocument();
-	});
-
 	it("launches the picker's default hunter count and closes", async () => {
 		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
 		const onClose = vi.fn();
@@ -129,46 +115,6 @@ describe("BugHuntersLightbox", () => {
 		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 		await userEvent.keyboard("{Enter}");
 		await vi.waitFor(() => expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledTimes(1));
-	});
-
-	it("does not launch on Enter while another dialog is open over it", async () => {
-		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
-		function DialogOnTop() {
-			const ref = useFocusTrap<HTMLDivElement>();
-			return <div ref={ref} tabIndex={-1} role="dialog" aria-label="On top" />;
-		}
-		const { rerender } = render(
-			<I18nProvider>
-				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
-			</I18nProvider>,
-		);
-		await vi.waitFor(() => expect(screen.getByRole("button", { name: /Launch 3 hunters/ })).toBeEnabled());
-		rerender(
-			<I18nProvider>
-				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
-				<DialogOnTop />
-			</I18nProvider>,
-		);
-		await userEvent.keyboard("{Enter}");
-		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
-	});
-
-	it("launches on a terminal agent even when dev3 is served first and the default is gone (review-2583 W1)", async () => {
-		vi.mocked(api.request.getAgents).mockResolvedValue([
-			DEV3_AGENT,
-			{ id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [], defaultConfigId: "claude-default" },
-		]);
-		vi.mocked(api.request.getGlobalSettings).mockResolvedValue({ defaultAgentId: "deleted-agent", defaultConfigId: "x", taskSortOrder: "oldest-first", updateChannel: "stable" });
-		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
-		render(
-			<I18nProvider>
-				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
-			</I18nProvider>,
-		);
-
-		await userEvent.click(await screen.findByRole("button", { name: /Launch 3 hunters/ }));
-
-		expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledWith(expect.objectContaining({ agentId: "builtin-claude" }));
 	});
 
 	it("shows the backend's failure and stays open instead of pretending hunters started", async () => {

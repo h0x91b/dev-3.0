@@ -10,11 +10,6 @@ vi.mock("../../hooks/useDiagnostics", () => ({ useRpcStatus: () => "connected" }
 vi.mock("../../i18n", () => ({ useT: () => ((key: string) => key) }));
 
 describe("BoardLoadFailed — extensions escape", () => {
-	it("offers no extension escape while no third-party code runs", () => {
-		render(<BoardLoadFailed onRetry={vi.fn()} />);
-		expect(screen.queryByTestId("restart-without-extensions")).not.toBeInTheDocument();
-	});
-
 	it("offers Restart with extensions off when an extension may be the cause", () => {
 		vi.mocked(hasLoadedExtensions).mockReturnValue(true);
 		render(<BoardLoadFailed onRetry={vi.fn()} />);

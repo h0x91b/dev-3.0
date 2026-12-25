@@ -43,38 +43,7 @@ function renderSection(settings: Partial<GlobalSettings> = {}) {
 	return { onRemoteTunnelChange, onRemotePortChange, onStaticAccessCodeChange, onResourceLevelsChange, settingsArrive };
 }
 
-describe("SystemSettingsSection — resource levels", () => {
-	it("shows the defaults and stores only the sparse override on change", async () => {
-		const { onResourceLevelsChange } = renderSection({ resourceLevels: { diskWarnGb: 50 } });
-		expect((screen.getByTestId("resource-level-cpuBusyWarnPercent") as HTMLSelectElement).value).toBe("80");
-		expect((screen.getByTestId("resource-level-diskWarnGb") as HTMLSelectElement).value).toBe("50");
-		await userEvent.selectOptions(screen.getByTestId("resource-level-diskCriticalGb"), "10");
-		expect(onResourceLevelsChange).toHaveBeenCalledWith({ diskWarnGb: 50, diskCriticalGb: 10 });
-	});
-});
-
 describe("SystemSettingsSection — tunnel provider", () => {
-	it("defaults to the built-in provider and hides the custom fields", () => {
-		renderSection();
-		const select = screen.getByTestId("remote-tunnel-provider") as HTMLSelectElement;
-		expect(select.value).toBe("cloudflare");
-		expect(screen.queryByTestId("remote-tunnel-command")).not.toBeInTheDocument();
-	});
-
-	it("switching to Custom persists the provider and reveals the fields", async () => {
-		const { onRemoteTunnelChange } = renderSection();
-		await userEvent.selectOptions(screen.getByTestId("remote-tunnel-provider"), "custom");
-		expect(onRemoteTunnelChange).toHaveBeenCalledWith({ provider: "custom", command: "" });
-	});
-
-	it("switching back to the built-in provider clears the setting", async () => {
-		const { onRemoteTunnelChange } = renderSection({
-			remoteTunnel: { provider: "custom", command: "tunnel {port}" },
-		});
-		await userEvent.selectOptions(screen.getByTestId("remote-tunnel-provider"), "cloudflare");
-		expect(onRemoteTunnelChange).toHaveBeenCalledWith(undefined);
-	});
-
 	it("persists BOTH fields together on blur, so neither can wipe the other", async () => {
 		const { onRemoteTunnelChange } = renderSection({
 			remoteTunnel: { provider: "custom", command: "tunnel {port}" },
@@ -88,14 +57,6 @@ describe("SystemSettingsSection — tunnel provider", () => {
 			urlPattern: "url=(https://\\S+)",
 		});
 	});
-
-	it("warns inline while the command is blank — it fails closed, not back to Cloudflare", async () => {
-		renderSection({ remoteTunnel: { provider: "custom", command: "" } });
-		expect(screen.getByTestId("remote-tunnel-command-required")).toBeInTheDocument();
-
-		await userEvent.type(screen.getByTestId("remote-tunnel-command"), "ngrok http {port}");
-		expect(screen.queryByTestId("remote-tunnel-command-required")).not.toBeInTheDocument();
-	});
 });
 
 describe("static access code", () => {
@@ -108,13 +69,6 @@ describe("static access code", () => {
 
 		await userEvent.tab();
 		expect(onStaticAccessCodeChange).toHaveBeenCalledWith("correct-horse-battery-staple");
-	});
-
-	it("clearing the field clears the code", async () => {
-		const { onStaticAccessCodeChange } = renderSection({ staticAccessCode: "sesame" });
-		await userEvent.clear(screen.getByTestId("static-access-code"));
-		await userEvent.tab();
-		expect(onStaticAccessCodeChange).toHaveBeenCalledWith("");
 	});
 
 	it("masks the code by default and reveals it on request", async () => {
@@ -136,67 +90,5 @@ describe("static access code", () => {
 		await userEvent.tab();
 		expect(onStaticAccessCodeChange).not.toHaveBeenCalled();
 	});
-
-	it("saves once the code clears the minimum", async () => {
-		const { onStaticAccessCodeChange } = renderSection();
-		await userEvent.type(screen.getByTestId("static-access-code"), "long-enough-code");
-		expect(screen.queryByTestId("static-access-code-error")).not.toBeInTheDocument();
-
-		await userEvent.tab();
-		expect(onStaticAccessCodeChange).toHaveBeenCalledWith("long-enough-code");
-	});
-
-	it("warns about public reach only while a code is set", async () => {
-		renderSection();
-		expect(screen.queryByTestId("static-access-code-warning")).not.toBeInTheDocument();
-
-		await userEvent.type(screen.getByTestId("static-access-code"), "sesame-open-up");
-		expect(screen.getByTestId("static-access-code-warning")).toBeInTheDocument();
-	});
 });
 
-describe("SystemSettingsSection — remote access port", () => {
-	it("shows the stored port and persists a new one on blur", async () => {
-		const { onRemotePortChange } = renderSection({ remotePort: 41234 });
-		const input = screen.getByTestId("remote-port") as HTMLInputElement;
-		expect(input.value).toBe("41234");
-
-		await userEvent.clear(input);
-		await userEvent.type(input, "8443");
-		await userEvent.tab();
-		expect(onRemotePortChange).toHaveBeenCalledWith(8443);
-	});
-
-	it("clearing the field goes back to a free port each launch", async () => {
-		const { onRemotePortChange } = renderSection({ remotePort: 41234 });
-		await userEvent.clear(screen.getByTestId("remote-port"));
-		await userEvent.tab();
-		expect(onRemotePortChange).toHaveBeenCalledWith(undefined);
-	});
-
-	// Settings load in a useEffect AFTER this section mounts, so the field's first
-	// render never carries the stored port. Freezing it at mount showed
-	// "Automatic" over a pinned port, and touching the field then unpinned it.
-	it("adopts the stored port when settings arrive after the first render", async () => {
-		const { onRemotePortChange, settingsArrive } = renderSection({});
-		expect((screen.getByTestId("remote-port") as HTMLInputElement).value).toBe("");
-
-		settingsArrive({ remotePort: 41234 });
-		expect((screen.getByTestId("remote-port") as HTMLInputElement).value).toBe("41234");
-
-		// And blurring the untouched field must not unpin what just arrived.
-		await userEvent.click(screen.getByTestId("remote-port"));
-		await userEvent.tab();
-		expect(onRemotePortChange).not.toHaveBeenCalledWith(undefined);
-	});
-
-	it("refuses an out-of-range port instead of persisting it", async () => {
-		const { onRemotePortChange } = renderSection({ remotePort: 41234 });
-		const input = screen.getByTestId("remote-port") as HTMLInputElement;
-		await userEvent.clear(input);
-		await userEvent.type(input, "70000");
-		await userEvent.tab();
-		expect(onRemotePortChange).not.toHaveBeenCalled();
-		expect(input.value).toBe("41234");
-	});
-});

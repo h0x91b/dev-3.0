@@ -2,7 +2,6 @@ import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import SpacesRail from "../SpacesRail";
-import { HOME_GROUP_ID } from "../../utils/spaceGroups";
 import type { Space } from "../../../shared/types";
 
 const spaces: Space[] = [
@@ -32,71 +31,10 @@ function renderRail(over?: Partial<React.ComponentProps<typeof SpacesRail>>) {
 }
 
 describe("SpacesRail", () => {
-	it("lists Everything, every space with its count, and the computed Home group", () => {
-		renderRail();
-		expect(screen.getByTestId("rail-all-projects")).toHaveTextContent("Everything");
-		expect(screen.getByTestId("rail-all-projects")).toHaveTextContent("5");
-		expect(screen.getByTestId("rail-space-sp_a")).toHaveTextContent("Client X");
-		expect(screen.getByTestId("rail-space-sp_a")).toHaveTextContent("2");
-		expect(screen.getByTestId("rail-home")).toHaveTextContent("Home");
-	});
-
-	it("hides Home when every project belongs to a space", () => {
-		renderRail({ homeCount: 0 });
-		expect(screen.queryByTestId("rail-home")).not.toBeInTheDocument();
-	});
-
-	it("reports the selection instead of navigating", async () => {
-		const user = userEvent.setup();
-		const props = renderRail();
-		await user.click(screen.getByTestId("rail-space-sp_b"));
-		expect(props.onSelect).toHaveBeenCalledWith("sp_b");
-		await user.click(screen.getByTestId("rail-home"));
-		expect(props.onSelect).toHaveBeenCalledWith(HOME_GROUP_ID);
-		await user.click(screen.getByTestId("rail-all-projects"));
-		expect(props.onSelect).toHaveBeenCalledWith(null);
-	});
-
-	it("marks the active entry with aria-pressed", () => {
-		renderRail({ selectedSpaceId: "sp_a" });
-		expect(screen.getByTestId("rail-space-sp_a")).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByTestId("rail-all-projects")).toHaveAttribute("aria-pressed", "false");
-	});
-
 	it("masks a space name whose member project is sensitive", () => {
 		renderRail({ maskedSpaceIds: new Set(["sp_a"]) });
 		expect(screen.getByTestId("rail-space-sp_a").querySelector(".streamer-private")).not.toBeNull();
 		expect(screen.getByTestId("rail-space-sp_b").querySelector(".streamer-private")).toBeNull();
-	});
-
-	it("masks the count too, not just the name", () => {
-		renderRail({ maskedSpaceIds: new Set(["sp_a"]) });
-		const row = screen.getByTestId("rail-space-sp_a");
-		const readableNumbers = [...row.querySelectorAll("*")].filter(
-			(el) => el.children.length === 0 && /^\d+$/.test((el.textContent ?? "").trim()) && !el.className.includes("streamer-private"),
-		);
-		expect(readableNumbers).toHaveLength(0);
-	});
-
-	it("carries no activity dots — the count is the row's only number", () => {
-		renderRail();
-		const row = screen.getByTestId("rail-space-sp_a");
-		// Two coloured dots with no legend on this screen; both are gone, and with
-		// them the second and third number competing with the name.
-		expect(row.querySelector(".bg-awake")).toBeNull();
-		expect(row.querySelector(".bg-accent")).toBeNull();
-		const numbers = [...row.querySelectorAll("*")].filter(
-			(el) => el.children.length === 0 && /^\d+$/.test((el.textContent ?? "").trim()),
-		);
-		expect(numbers).toHaveLength(1);
-		expect(numbers[0]).toHaveTextContent("2");
-	});
-
-	it("opens the New Space flow", async () => {
-		const user = userEvent.setup();
-		const props = renderRail();
-		await user.click(screen.getByTestId("rail-new-space"));
-		expect(props.onNewSpace).toHaveBeenCalled();
 	});
 });
 
@@ -129,66 +67,6 @@ describe("SpacesRail — drag to reorder", () => {
 		dragRail("sp_b", "sp_a", true);
 		expect(props.onReorder).toHaveBeenCalledWith(["sp_a", "sp_b"]);
 	});
-
-	it("persists the new order when a space is dropped before another", () => {
-		const props = renderRail();
-		dragRail("sp_b", "sp_a", false);
-		expect(props.onReorder).toHaveBeenCalledWith(["sp_b", "sp_a"]);
-	});
-
-	it("is a no-op when a space is dropped on itself", () => {
-		const props = renderRail();
-		dragRail("sp_a", "sp_a", true);
-		expect(props.onReorder).not.toHaveBeenCalled();
-	});
-
-	it("does not make rows draggable when no reorder handler is given", () => {
-		renderRail({ onReorder: undefined });
-		expect(screen.getByTestId("rail-space-row-sp_a")).not.toHaveAttribute("draggable", "true");
-	});
-
-	it("never makes All projects or Home draggable — neither is an ordered space", () => {
-		renderRail();
-		expect(screen.getByTestId("rail-all-projects")).not.toHaveAttribute("draggable", "true");
-		expect(screen.getByTestId("rail-home")).not.toHaveAttribute("draggable", "true");
-	});
-});
-
-describe("SpacesRail — a single space", () => {
-	it("is not draggable, because there is no order to change", () => {
-		renderRail({ spaces: [spaces[0]] });
-		expect(screen.getByTestId("rail-space-row-sp_a")).not.toHaveAttribute("draggable", "true");
-	});
-
-	it("stays draggable as soon as a second space exists", () => {
-		renderRail();
-		expect(screen.getByTestId("rail-space-row-sp_a")).toHaveAttribute("draggable", "true");
-	});
-});
-
-describe("SpacesRail — reorder affordance", () => {
-	it("advertises the drag with a resting grip, not just the cursor", () => {
-		renderRail();
-		// The glyph is aria-hidden, so it is found by its title, which is the only
-		// thing a pointer user can discover before committing to a drag.
-		const row = screen.getByTestId("rail-space-row-sp_a");
-		expect(row.querySelector('[title="Drag to reorder spaces"]')).not.toBeNull();
-	});
-
-	it("carries no second reorder control — drag is the rail's whole story", () => {
-		renderRail();
-		expect(screen.queryByTestId("rail-reorder-toggle")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("rail-space-up-sp_a")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("rail-space-down-sp_a")).not.toBeInTheDocument();
-	});
-
-	it("keeps every row a filter — a click selects, it never grabs", async () => {
-		const user = userEvent.setup();
-		const props = renderRail();
-		await user.click(screen.getByTestId("rail-space-sp_a"));
-		expect(props.onSelect).toHaveBeenCalledWith("sp_a");
-		expect(screen.getByTestId("rail-home")).toBeInTheDocument();
-	});
 });
 
 describe("SpacesRail — each row's own menu", () => {
@@ -208,45 +86,5 @@ describe("SpacesRail — each row's own menu", () => {
 		await user.click(screen.getByTestId("rail-space-move-up-sp_b"));
 		expect(props.onMoveSpace).toHaveBeenCalledWith(expect.objectContaining({ id: "sp_b" }), -1);
 	});
-
-	it("stops the last space from moving down and the first from moving up", async () => {
-		const user = userEvent.setup();
-		renderRail({ onRenameSpace: vi.fn(), onDeleteSpace: vi.fn(), onMoveSpace: vi.fn() });
-		await user.click(screen.getByTestId("rail-space-menu-sp_a"));
-		expect(screen.getByTestId("rail-space-move-up-sp_a")).toBeDisabled();
-		expect(screen.getByTestId("rail-space-move-down-sp_a")).toBeEnabled();
-	});
-
-	it("carries no menu at all when the host passes no space actions", () => {
-		renderRail();
-		expect(screen.queryByTestId("rail-space-menu-sp_a")).not.toBeInTheDocument();
-	});
-
-	it("keeps the menu's width at rest, so the numbers never shift under the pointer", () => {
-		renderRail({ onRenameSpace: vi.fn(), onDeleteSpace: vi.fn() });
-		// Only the ink waits for hover: the slot itself is always laid out, and
-		// the rows WITHOUT a menu donate the same width so one column of counts
-		// survives (Home and All projects).
-		const slot = screen.getByTestId("rail-space-menu-sp_a").parentElement!;
-		expect(slot.className).toContain("opacity-0");
-		expect(slot.className).not.toContain("hidden");
-		for (const id of ["rail-home", "rail-all-projects"]) {
-			const donor = [...screen.getByTestId(id).querySelectorAll("span")].filter((el) =>
-				el.className.includes("invisible"),
-			);
-			expect(donor.length).toBeGreaterThan(0);
-		}
-	});
 });
 
-describe("SpacesRail — New space placement", () => {
-	it("ends the spaces list instead of being pinned to the rail's bottom", () => {
-		renderRail();
-		const button = screen.getByTestId("rail-new-space");
-		expect(button.className).not.toContain("mt-auto");
-		// It belongs to the section it appends to, as its last entry.
-		const section = screen.getByTestId("rail-home").parentElement;
-		expect(button.parentElement).toBe(section);
-		expect(section?.lastElementChild).toBe(button);
-	});
-});

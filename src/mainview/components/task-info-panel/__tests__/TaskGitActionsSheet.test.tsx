@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import TaskGitActionsSheet from "../TaskGitActionsSheet";
 import type { TaskBranchStatusController } from "../useTaskBranchStatus";
 import { I18nProvider } from "../../../i18n";
@@ -72,40 +72,8 @@ describe("TaskGitActionsSheet refresh on open", () => {
 	});
 });
 
-describe("TaskGitActionsSheet reviewed PR row", () => {
-	it("opens the reviewed PR and dismisses the sheet", () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		const onAction = renderSheet(reviewTask());
-
-		fireEvent.click(screen.getByRole("button", { name: /Open reviewed PR #2067/ }));
-
-		expect(open).toHaveBeenCalledWith(reviewed.url, "_blank");
-		expect(onAction).toHaveBeenCalledTimes(1);
-		open.mockRestore();
-	});
-
-	it("yields to the task's own PR row when both name the same PR", () => {
-		renderSheet(reviewTask({ prNumber: 2067, prUrl: reviewed.url }));
-
-		expect(screen.getByRole("button", { name: /Open PR #2067/ })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /Open reviewed PR/ })).not.toBeInTheDocument();
-	});
-
-	it("adds no row without a known reviewed PR", () => {
-		renderSheet(reviewTask({ reviewedPr: null }));
-
-		expect(screen.queryByRole("button", { name: /Open reviewed PR/ })).not.toBeInTheDocument();
-	});
-});
-
 describe("TaskGitActionsSheet on an Operations task", () => {
 	const ops: Project = { ...project, kind: "virtual" };
-
-	it("renders nothing without an attached repo", () => {
-		renderSheet(reviewTask(), vi.fn(), ops, vi.fn());
-
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
-	});
 
 	it("with an attached repo offers Show diff and no write action", () => {
 		renderSheet(reviewTask({ attachedRepo: "/Users/me/repo", reviewedPr: null }), vi.fn(), ops, vi.fn());

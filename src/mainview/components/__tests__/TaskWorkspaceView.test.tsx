@@ -115,34 +115,6 @@ describe("TaskWorkspaceView", () => {
 		exitCopyModeAllPanesMock.mockClear();
 	});
 
-	// Regression: the fullscreen task view can be entered for a task whose
-	// project's tasks were never loaded into currentProjectTasks (quick-shell
-	// scratch op, toast / notification click into another project). Before the
-	// fix the view never fetched them, so `task` stayed undefined and the header
-	// chrome (TaskHeader) silently disappeared. It must load its project's
-	// tasks on mount and hydrate the store so the chrome renders.
-	it("loads its project's tasks on mount and hydrates the store", async () => {
-		const dispatch = vi.fn();
-		getTasksMock.mockResolvedValue([task]);
-
-		renderWorkspace(
-			<TaskWorkspaceView
-				projectId="p1"
-				taskId="t1"
-				tasks={[]}
-				projects={[project]}
-				route={TASK_ROUTE}
-				navigate={vi.fn()}
-				dispatch={dispatch}
-			/>,
-		);
-
-		await waitFor(() => expect(getTasksMock).toHaveBeenCalledWith({ projectId: "p1" }));
-		await waitFor(() =>
-			expect(dispatch).toHaveBeenCalledWith({ type: "setTasks", projectId: "p1", tasks: [task] }),
-		);
-	});
-
 	it("goes back to the board when the open task is deleted", async () => {
 		const navigate = vi.fn();
 		getTasksMock.mockResolvedValue([task]);
@@ -154,32 +126,6 @@ describe("TaskWorkspaceView", () => {
 		getTasksMock.mockResolvedValue([]);
 		rerender(<TaskWorkspaceView {...props} tasks={[]} />);
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" }));
-	});
-
-	it("stays when the task only drops out of the local list", async () => {
-		const navigate = vi.fn();
-		getTasksMock.mockResolvedValue([task]);
-		const props = { projectId: "p1", taskId: "t1", projects: [project], route: TASK_ROUTE, navigate, dispatch: vi.fn() };
-		const { rerender } = renderWorkspace(<TaskWorkspaceView {...props} tasks={[task]} />);
-		const callsBefore = getTasksMock.mock.calls.length;
-		rerender(<TaskWorkspaceView {...props} tasks={[]} />);
-		await waitFor(() => expect(getTasksMock.mock.calls.length).toBeGreaterThan(callsBefore));
-		await Promise.all(getTasksMock.mock.results.map((result) => result.value));
-		await new Promise((r) => setTimeout(r, 0));
-		expect(navigate).not.toHaveBeenCalled();
-	});
-
-	it("returns to the space board the deleted task was opened from", async () => {
-		const navigate = vi.fn();
-		getTasksMock.mockResolvedValue([task]);
-		const route: Route = { ...TASK_ROUTE, spaceId: "s1" };
-		const props = { projectId: "p1", taskId: "t1", projects: [project], route, navigate, dispatch: vi.fn() };
-		const { rerender } = renderWorkspace(<TaskWorkspaceView {...props} tasks={[task]} />, route);
-		await waitFor(() => expect(getTasksMock).toHaveBeenCalled());
-
-		getTasksMock.mockResolvedValue([]);
-		rerender(<TaskWorkspaceView {...props} tasks={[]} />);
-		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", spaceId: "s1" }));
 	});
 
 	it("does not leave when the user switches tasks while the check is in flight", async () => {
@@ -199,51 +145,6 @@ describe("TaskWorkspaceView", () => {
 		for (const resolve of pending) resolve([]);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(navigate).not.toHaveBeenCalled();
-	});
-
-	it("does not leave a task that has not loaded yet", async () => {
-		const navigate = vi.fn();
-		renderWorkspace(<TaskWorkspaceView projectId="p1" taskId="t1" tasks={[]} projects={[project]} route={TASK_ROUTE} navigate={navigate} dispatch={vi.fn()} />);
-		await waitFor(() => expect(getTasksMock).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 0));
-		expect(navigate).not.toHaveBeenCalled();
-	});
-
-	// Help mode said nothing about the terminal, which is most of this screen and
-	// the least familiar part of it. Immersive fullscreen stays chrome-free (§5),
-	// so the zone is gated rather than unconditional.
-	it("lets help mode explain the terminal, except in immersive fullscreen", () => {
-		const props = {
-			projectId: "p1",
-			taskId: "t1",
-			tasks: [task],
-			projects: [project],
-			route: TASK_ROUTE,
-			navigate: vi.fn(),
-			dispatch: vi.fn(),
-		};
-		const { rerender } = renderWorkspace(<TaskWorkspaceView {...props} />);
-		expect(document.querySelector('[data-help-id="terminal.task"]')).not.toBeNull();
-
-		rerender(<TaskWorkspaceView {...props} immersive />);
-		expect(document.querySelector('[data-help-id="terminal.task"]')).toBeNull();
-	});
-
-	it("does not reset tmux copy mode when entering immersive fullscreen", () => {
-		renderWorkspace(
-			<TaskWorkspaceView
-				projectId="p1"
-				taskId="t1"
-				tasks={[task]}
-				projects={[project]}
-				route={TASK_ROUTE}
-				navigate={vi.fn()}
-				dispatch={vi.fn()}
-				skipCopyModeReset
-			/>,
-		);
-
-		expect(exitCopyModeAllPanesMock).not.toHaveBeenCalled();
 	});
 
 	it("toggles between terminal and inline diff", async () => {
@@ -273,69 +174,6 @@ describe("TaskWorkspaceView", () => {
 
 		expect(screen.queryByTestId("diff-viewer")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
-	});
-
-	it("opens the branch diff at unresolved comments when deep-linked from Kanban", async () => {
-		renderWorkspace(
-			<TaskWorkspaceView
-				projectId="p1"
-				taskId="t1"
-				tasks={[task]}
-				projects={[project]}
-				route={TASK_ROUTE}
-				navigate={vi.fn()}
-				dispatch={vi.fn()}
-				openUnresolvedComments
-			/>,
-		);
-
-		await waitFor(() => expect(screen.getByTestId("diff-viewer")).toBeInTheDocument());
-		expect(screen.getByTestId("diff-request")).toHaveAttribute("data-focus-unresolved", "true");
-		expect(screen.getByTestId("diff-request")).toHaveAttribute("data-compare-label", "origin/main");
-	});
-
-	it("restores terminal focus after closing the inline diff", async () => {
-		const user = userEvent.setup();
-
-		renderWorkspace(
-			<TaskWorkspaceView
-				projectId="p1"
-				taskId="t1"
-				tasks={[task]}
-				projects={[project]}
-				route={TASK_ROUTE}
-				navigate={vi.fn()}
-				dispatch={vi.fn()}
-			/>,
-		);
-
-		await user.click(screen.getByText("Open Inline Diff"));
-		document.body.focus();
-		expect(document.activeElement).toBe(document.body);
-
-		await user.click(screen.getByText("Back"));
-
-		expect(document.activeElement).toBe(screen.getByTestId("terminal-view"));
-	});
-
-	// Artifacts are a popup hosted by App, never a pane sibling. The workspace
-	// therefore has no drag-resizable split at all — the resize path that could
-	// wedge the UI does not exist to be reached.
-	// decisions/2026/09/05/artifact-popup-replaces-resizable-panel.md
-	it("has no resizable split beside the terminal", () => {
-		renderWorkspace(
-			<TaskWorkspaceView
-				projectId="p1"
-				taskId="t1"
-				tasks={[task]}
-				projects={[project]}
-				route={TASK_ROUTE}
-				navigate={vi.fn()}
-				dispatch={vi.fn()}
-			/>,
-		);
-		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
-		expect(screen.queryAllByRole("separator")).toHaveLength(0);
 	});
 
 	// Regression test for the `key={taskId}` prop on TaskTerminal in

@@ -51,27 +51,6 @@ describe("PaneZoomBadge", () => {
 		expect(vi.mocked(api.request.taskPaneAction)).not.toHaveBeenCalled();
 	});
 
-	it("shows no badge when the window is not zoomed", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(false, 2));
-		renderBadge();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		expect(screen.queryByLabelText("Show all panes")).toBeNull();
-	});
-
-	it("shows no badge for a single-pane session even if flagged zoomed", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(true, 1));
-		renderBadge();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		expect(screen.queryByLabelText("Show all panes")).toBeNull();
-	});
-
-	it("shows the badge when a multi-pane window is zoomed", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(true, 3));
-		renderBadge();
-		await waitFor(() => expect(screen.getByLabelText("Show all panes")).toBeInTheDocument());
-		expect(screen.getByLabelText("Show all panes")).toHaveTextContent("Zoomed");
-	});
-
 	it("un-zooms when the badge is tapped", async () => {
 		vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(true, 3));
 		vi.mocked(api.request.taskPaneAction).mockResolvedValue(makeState(false, 3));

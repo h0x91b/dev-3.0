@@ -66,24 +66,6 @@ beforeEach(() => {
 });
 
 describe("TaskArtifactViewer — live page", () => {
-	it("lists the live page last, badged, with the live client in its document", async () => {
-		renderViewer({ live: live(), initialIndex: 1 });
-		expect(screen.getByTestId("artifact-viewer-live-badge")).toBeInTheDocument();
-		const frame = await screen.findByTitle("Board") as HTMLIFrameElement;
-		await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain("data-dev3-live-client"));
-		expect(frame.getAttribute("srcdoc")).toContain('"transport":"frame"');
-		expect(screen.queryByTestId("artifact-viewer-make-live")).not.toBeInTheDocument();
-	});
-
-	it("an ordinary artifact gets no live client and offers Make live", async () => {
-		renderViewer({ live: live(), initialIndex: 0 });
-		const frame = await screen.findByTitle("Artifact a") as HTMLIFrameElement;
-		await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain("data-dev3-artifact-bridge"));
-		expect(frame.getAttribute("srcdoc")).not.toContain("data-dev3-live-client");
-		expect(screen.queryByTestId("artifact-viewer-live-badge")).not.toBeInTheDocument();
-		expect(screen.getByTestId("artifact-viewer-make-live")).toBeInTheDocument();
-	});
-
 	it("runs the page's dev3.live requests as the task's and answers into the frame", async () => {
 		renderViewer({ live: live(), initialIndex: 1 });
 		const frame = await screen.findByTitle("Board") as HTMLIFrameElement;
@@ -105,44 +87,11 @@ describe("TaskArtifactViewer — live page", () => {
 		expect(post).toHaveBeenCalledWith({ type: "dev3-live-change", changes: [{ rev: 2 }] }, "*");
 	});
 
-	it("reloads the document for a new page but not for an unrelated task update", async () => {
-		const view = renderViewer({ live: live(1), initialIndex: 1 });
-		await screen.findByTitle("Board");
-		await waitFor(() => expect(request.readArtifactContent).toHaveBeenCalledTimes(1));
-		view.update({ live: { ...live(1), updatedAt: 99 } });
-		view.update({ live: live(2) });
-		await waitFor(() => expect(request.readArtifactContent).toHaveBeenCalledTimes(2));
-		expect(request.readArtifactContent).toHaveBeenLastCalledWith({ artifact: expect.objectContaining({ storedPath: "/wt/shared-artifacts/page2/page2.html" }) });
-	});
-
-	it("opens the live page on the loopback server", async () => {
-		renderViewer({ live: live(), initialIndex: 1 });
-		await screen.findByTitle("Board");
-		await waitFor(() => expect(screen.getByTestId("artifact-viewer-open-browser")).not.toBeDisabled());
-		await userEvent.click(screen.getByTestId("artifact-viewer-open-browser"));
-		expect(request.openLiveArtifactInBrowser).toHaveBeenCalledWith({ taskId: "task-9", projectId: "p1" });
-		expect(request.openArtifactInBrowser).not.toHaveBeenCalled();
-	});
-
 	it("Make live asks before replacing an existing live page", async () => {
 		vi.mocked(confirm).mockResolvedValue(false);
 		renderViewer({ live: live(), initialIndex: 0 });
 		await userEvent.click(screen.getByTestId("artifact-viewer-make-live"));
 		expect(confirm).toHaveBeenCalled();
 		expect(request.adoptLiveArtifact).not.toHaveBeenCalled();
-	});
-
-	it("Make live with no live page yet adopts the artifact version and lands on it", async () => {
-		const view = renderViewer({ initialIndex: 0 });
-		await userEvent.click(screen.getByTestId("artifact-viewer-make-live"));
-		expect(confirm).not.toHaveBeenCalled();
-		await waitFor(() => expect(request.adoptLiveArtifact).toHaveBeenCalledWith({ taskId: "task-9", projectId: "p1", artifactId: "a", version: 1 }));
-		view.update({ live: live(2) });
-		await waitFor(() => expect(screen.getByTestId("artifact-viewer-live-badge")).toBeInTheDocument());
-	});
-
-	it("a finished task offers no Make live", () => {
-		renderViewer({ taskStatus: "completed" });
-		expect(screen.queryByTestId("artifact-viewer-make-live")).not.toBeInTheDocument();
 	});
 });

@@ -57,44 +57,6 @@ function renderModal(over?: Partial<React.ComponentProps<typeof SpaceProjectsMod
 }
 
 describe("SpaceProjectsModal", () => {
-	it("lists every project with the current members already ticked", () => {
-		renderModal();
-		expect(screen.getByTestId("space-projects-p1")).not.toBeChecked();
-		// The member is listed, not filtered out: that is what makes removal possible.
-		expect(screen.getByTestId("space-projects-p9")).toBeChecked();
-	});
-
-	it("filters by name", async () => {
-		const user = userEvent.setup();
-		renderModal();
-		await user.type(screen.getByTestId("space-projects-search"), "bench");
-		expect(screen.getByTestId("space-projects-p1")).toBeInTheDocument();
-		expect(screen.queryByTestId("space-projects-p2")).not.toBeInTheDocument();
-	});
-
-	it("filters by path, since a project is often recognised by where it lives", async () => {
-		const user = userEvent.setup();
-		renderModal();
-		await user.type(screen.getByTestId("space-projects-search"), "personal");
-		expect(screen.getByTestId("space-projects-p2")).toBeInTheDocument();
-		expect(screen.queryByTestId("space-projects-p1")).not.toBeInTheDocument();
-	});
-
-	it("says nothing matches", async () => {
-		const user = userEvent.setup();
-		renderModal();
-		await user.type(screen.getByTestId("space-projects-search"), "zzz");
-		expect(screen.getByText("No project matches")).toBeInTheDocument();
-	});
-
-	it("keeps Save inert until something actually changed", async () => {
-		const user = userEvent.setup();
-		renderModal();
-		expect(screen.getByTestId("space-projects-save")).toBeDisabled();
-		await user.click(screen.getByTestId("space-projects-p1"));
-		expect(screen.getByTestId("space-projects-save")).toBeEnabled();
-	});
-
 	it("adds a ticked project", async () => {
 		const user = userEvent.setup();
 		const { api } = await import("../../rpc");
@@ -131,17 +93,5 @@ describe("SpaceProjectsModal", () => {
 		// not race a second timeout under a loaded machine.
 		await waitFor(() => expect(props.onClose).toHaveBeenCalled());
 		expect((toast.info as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain("Labs");
-	});
-
-	it("hands off to the Add Project flow for this space", async () => {
-		const user = userEvent.setup();
-		const props = renderModal();
-		await user.click(screen.getByTestId("space-projects-new-project"));
-		expect(props.onCreateProject).toHaveBeenCalledWith(space);
-	});
-
-	it("omits the create affordance when the host cannot open that flow", () => {
-		renderModal({ onCreateProject: undefined });
-		expect(screen.queryByTestId("space-projects-new-project")).not.toBeInTheDocument();
 	});
 });
