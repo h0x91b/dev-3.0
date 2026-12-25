@@ -15,6 +15,8 @@ export const MAX_PERMISSIONS_PER_CARD = 10;
 export const HIDDEN_MENU_WAIT_MS = 10 * 60_000;
 /** The limit the agent puts on dev3's hook, and the earlier moment dev3's hook leaves by itself. */
 export const PERMISSION_HOOK_TIMEOUT_S = 24 * 60 * 60;
+/** Codex hides its menu for as long as the hook runs, and reports a hook it had to stop as a failure. */
+export const CODEX_PERMISSION_HOOK_TIMEOUT_S = HIDDEN_MENU_WAIT_MS / 1_000 + 60;
 export const VISIBLE_MENU_WAIT_MS = PERMISSION_HOOK_TIMEOUT_S * 1_000 - 60_000;
 /** How long the hook looks for dev3 after losing it while its menu is hidden, so a dead dev3 does not hide it for long. */
 export const PERMISSION_RECONNECT_MS = 30_000;
@@ -22,6 +24,10 @@ export const PERMISSION_RECONNECT_MS = 30_000;
 export const VISIBLE_MENU_RECONNECT_MS = 10 * 60_000;
 /** A larger request is not read in a card: it stays in the terminal. */
 export const MAX_PERMISSION_INPUT_CHARS = 60_000;
+
+/** The terminal agents whose permission hooks can wait for a click. */
+export const PERMISSION_HARNESSES = { claude: "Claude Code", codex: "Codex" } as const;
+export type PermissionHarness = keyof typeof PERMISSION_HARNESSES;
 
 export type PermissionDecision = "allow" | "deny";
 /** What dev3 tells the waiting hook. Released: say nothing, the terminal menu decides. */
@@ -55,6 +61,8 @@ export interface PermissionItemView {
 	task: { projectId: string; projectName: string; taskId: string; seq: number; variantIndex: number | null; title: string };
 	agent: string;
 	subagent: boolean;
+	/** A denial ends the agent's turn. Codex only refuses the call and works on. */
+	denyStops: boolean;
 	since: string;
 	ask: PermissionAsk;
 	/** Everything the agent wants to run, in full. */

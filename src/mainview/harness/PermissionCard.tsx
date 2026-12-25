@@ -22,13 +22,13 @@ const ASKS: Record<PermissionAsk, TranslationKey> = {
 	tool: "permissionCard.ask.tool",
 };
 
-function outcomeKey(state: PermissionState, subagent: boolean): TranslationKey | null {
+function outcomeKey({ state, subagent, denyStops }: PermissionItemView): TranslationKey | null {
 	switch (state.kind) {
 		case "open": return null;
 		case "reconnecting": return "permissionCard.reconnecting";
 		case "lost": return "permissionCard.lost";
 		case "allowed": return state.ran ? "permissionCard.allowedRan" : "permissionCard.allowed";
-		case "denied": return subagent ? "permissionCard.deniedSubagent" : "permissionCard.denied";
+		case "denied": return !denyStops ? "permissionCard.deniedCall" : subagent ? "permissionCard.deniedSubagent" : "permissionCard.denied";
 		case "answered-elsewhere": return "permissionCard.answeredElsewhere";
 		case "moved": return state.reason === "timeout" ? "permissionCard.movedTimeout" : "permissionCard.movedOpened";
 		case "gone": return "permissionCard.gone";
@@ -123,7 +123,7 @@ function Request({ item, handle, now }: { item: PermissionItemView; handle: Perm
 		if (open) await handle.release(item.id);
 		await openTaskBySeq({ seq: task.seq, projectId: task.projectId, taskId: task.taskId }, { t });
 	};
-	const outcome = outcomeKey(state, item.subagent);
+	const outcome = outcomeKey(item);
 	const goesToTerminal = state.kind === "moved" || state.kind === "lost";
 	// The composer keeps its focus, and with it the draft's caret and the phone's keyboard.
 	const button = { type: "button" as const, onMouseDown: (event: React.MouseEvent) => event.preventDefault(), "aria-disabled": busy || undefined };
@@ -154,7 +154,7 @@ function Request({ item, handle, now }: { item: PermissionItemView; handle: Perm
 					)}
 					<div className="mt-3 flex flex-wrap items-center gap-2" onFocus={() => { hadFocus.current = true; }} onBlur={() => { hadFocus.current = false; }}>
 						<button {...button} onClick={guarded(() => void handle.answer(item.id, "allow"))} aria-describedby={`${id}-task ${id}-ask ${id}-body ${id}-note`} className={shape} data-testid="permission-allow">{t("permissionCard.allow")}</button>
-						<button {...button} onClick={guarded(() => void handle.answer(item.id, "deny"))} aria-describedby={`${id}-task ${id}-ask ${id}-body ${id}-note`} className={`ghost ${shape}`} data-testid="permission-deny">{t("permissionCard.deny")}</button>
+						<button {...button} onClick={guarded(() => void handle.answer(item.id, "deny"))} aria-describedby={`${id}-task ${id}-ask ${id}-body ${id}-note`} className={`ghost ${shape}`} data-testid="permission-deny">{t(item.denyStops ? "permissionCard.deny" : "permissionCard.denyCall")}</button>
 						<button {...button} onClick={guarded(() => void openTerminal())} aria-describedby={`${id}-task`} className={`ghost sm:ml-auto ${shape}`} data-testid="permission-open">{t("permissionCard.openTerminal")}</button>
 					</div>
 					<p id={`${id}-note`} className="m-0 mt-2 text-xs text-fg-3 text-pretty">

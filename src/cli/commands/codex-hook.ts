@@ -8,12 +8,17 @@ import {
 import { findApprovalHoldReply } from "../../shared/agent-stop-failure";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
+import { codexCallDigest } from "./codex-permission-wait";
 import { loadRecentNotesBlock, sessionStartContextOutput } from "./recent-notes";
 
 interface CodexHookPayload {
 	event: AgentStatusHookEvent;
 	toolName?: string;
 	toolUseId?: string;
+	/** The subagent that ran the hook. */
+	agentId?: string;
+	/** `PostToolUse` only: names the finished call by its input. */
+	inputDigest?: string;
 	questionIds?: string[];
 	answeredQuestionId?: string;
 	sessionId?: string;
@@ -48,6 +53,7 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 			hook_event_name?: unknown;
 			tool_name?: unknown;
 			tool_use_id?: unknown;
+			agent_id?: unknown;
 			tool_input?: { questions?: unknown };
 			session_id?: unknown;
 			prompt?: unknown;
@@ -78,6 +84,8 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 			...(answeredTitle !== undefined ? { answeredQuestionId: questionFingerprint(answeredTitle) } : {}),
 			...(typeof parsed.tool_name === "string" ? { toolName: parsed.tool_name } : {}),
 			...(typeof parsed.tool_use_id === "string" ? { toolUseId: parsed.tool_use_id } : {}),
+			...(typeof parsed.agent_id === "string" && parsed.agent_id ? { agentId: parsed.agent_id } : {}),
+			...(parsed.hook_event_name === "PostToolUse" && parsed.tool_input && typeof parsed.tool_input === "object" ? { inputDigest: codexCallDigest(parsed.tool_input) } : {}),
 			...(typeof parsed.session_id === "string" ? { sessionId: parsed.session_id } : {}),
 			...(typeof parsed.prompt === "string" && parsed.prompt.trim() ? { prompt: parsed.prompt } : {}),
 			...(typeof parsed.turn_id === "string" ? { turnId: parsed.turn_id } : {}),
@@ -125,6 +133,8 @@ export async function handleCodexHook(
 				...(payload.answeredQuestionId ? { answeredQuestionId: payload.answeredQuestionId } : {}),
 				...(payload.toolName ? { toolName: payload.toolName } : {}),
 				...(payload.toolUseId ? { toolUseId: payload.toolUseId } : {}),
+				...(payload.agentId ? { agentId: payload.agentId } : {}),
+				...(payload.inputDigest ? { inputDigest: payload.inputDigest } : {}),
 				...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
 				...(paneId ? { paneId } : {}),
 				// Carried on the status hook so a submitted prompt costs the pane no
