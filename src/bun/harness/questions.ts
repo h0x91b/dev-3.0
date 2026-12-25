@@ -64,7 +64,7 @@ interface QuestionFold {
 	dropped: Set<string>;
 }
 
-const foldRecords = ledgerCursor(foldQuestions);
+const questionCursor = ledgerCursor(foldQuestions);
 
 /** The last state of each records array: a reader hands out the same one until the ledger changes. */
 const states = new WeakMap<readonly LedgerRecord[], QuestionState>();
@@ -79,9 +79,8 @@ export function questionState(records: readonly LedgerRecord[]): QuestionState {
 function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord[]): QuestionFold {
 	const unreached = new Set(records.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 	const entries = new Map<string, Entry>(base?.entries);
-	const inBase = new Set(base?.entries.values());
 	const writable = (entry: Entry): Entry => {
-		if (!inBase.has(entry)) return entry;
+		if (base?.entries.get(entry.id) !== entry) return entry;
 		const copy = { ...entry };
 		entries.set(copy.id, copy);
 		return copy;
@@ -132,7 +131,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 }
 
 function buildState(records: readonly LedgerRecord[]): QuestionState {
-	const { entries, told, dropped } = foldRecords(currentConversation(records));
+	const { entries, told, dropped } = questionCursor(currentConversation(records));
 	const state = { open: [] as OpenQuestion[], settled: [] as HarnessSettledQuestion[], notices: [] as QuestionNotice[] };
 	const topicOf = topicResolver(records);
 	for (const entry of entries.values()) {
