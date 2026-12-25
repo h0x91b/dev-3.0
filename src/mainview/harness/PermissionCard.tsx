@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { HIDDEN_MENU_WAIT_MS, type PermissionAsk, type PermissionItemView, type PermissionState } from "../../shared/permission-requests";
+import { permissionCardKey } from "../../shared/waiting-cards";
 import { TaskSeqLink } from "../components/TaskSeqLink";
 import { type TranslationKey, useT } from "../i18n";
 import { openTaskBySeq } from "../task-ref-open";
 import { HARNESS_MEASURE } from "./column";
 import { TOUCH_TARGET } from "./touch-target";
+import { CARD_ID_ATTR, useWaitingCardPlace } from "./waiting-cards";
 import { type PermissionCardHandle, usePermissionCard } from "./usePermissionCard";
 
 /** A request that appears under a moving pointer never takes that click. */
@@ -71,7 +73,7 @@ export function PermissionCard({ cardId, projectId, taskId }: { cardId: string; 
 		: open === items.length ? t.plural("permissionCard.headingMany", items.length)
 		: t("permissionCard.headingSome", { open: String(open), total: String(items.length) });
 	return (
-		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} aria-busy={!card && !error} data-testid="permission-card">
+		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} aria-busy={!card && !error} data-testid="permission-card" {...{ [CARD_ID_ATTR]: cardId }}>
 			<h4 id={`${id}-heading`} className="text-xs font-semibold text-fg-3">{heading}</h4>
 			{!card && !error && <p className="mb-0 mt-2 text-sm text-fg-3">{t("permissionCard.loading")}</p>}
 			{error && (
@@ -83,9 +85,7 @@ export function PermissionCard({ cardId, projectId, taskId }: { cardId: string; 
 			{items.length > 0 && (
 				<ul className="m-0 flex list-none flex-col p-0">
 					{items.map((item, index) => (
-						<li key={item.id} className={index ? "mt-4 border-0 border-t border-solid border-edge pt-4" : "mt-3"} data-testid="permission-request" data-state={item.state.kind}>
-							<Request item={item} handle={handle} now={now} />
-						</li>
+						<Request key={item.id} item={item} handle={handle} now={now} className={index ? "-mx-2 mt-4 border-0 border-t border-solid border-edge px-2 pt-4" : "-mx-2 mt-3 px-2"} />
 					))}
 				</ul>
 			)}
@@ -93,10 +93,11 @@ export function PermissionCard({ cardId, projectId, taskId }: { cardId: string; 
 	);
 }
 
-function Request({ item, handle, now }: { item: PermissionItemView; handle: PermissionCardHandle; now: number }) {
+function Request({ item, handle, now, className }: { item: PermissionItemView; handle: PermissionCardHandle; now: number; className: string }) {
 	const t = useT();
 	const id = useId();
 	const { task, state } = item;
+	const place = useWaitingCardPlace(permissionCardKey(item.id));
 	const open = state.kind === "open";
 	const busy = handle.busy !== null;
 	const shownAt = useRef(0);
@@ -129,7 +130,7 @@ function Request({ item, handle, now }: { item: PermissionItemView; handle: Perm
 	const button = { type: "button" as const, onMouseDown: (event: React.MouseEvent) => event.preventDefault(), "aria-disabled": busy || undefined };
 	const shape = `text-sm ${TOUCH_TARGET} aria-disabled:cursor-default aria-disabled:opacity-60`;
 	return (
-		<>
+		<li {...place} aria-labelledby={`${id}-task ${id}-ask`} className={className} data-testid="permission-request" data-state={state.kind}>
 			<div id={`${id}-task`} className="flex min-w-0 items-baseline gap-2" data-testid="permission-task">
 				{task.seq > 0 && <span className="shrink-0 text-sm font-semibold"><TaskSeqLink seq={task.seq} projectId={task.projectId} taskId={task.taskId} label={label(item)} preview /></span>}
 				<div className="min-w-0">
@@ -172,7 +173,7 @@ function Request({ item, handle, now }: { item: PermissionItemView; handle: Perm
 					{goesToTerminal && <button {...button} onClick={() => !busy && void openTerminal()} className={shape} data-testid="permission-open">{t("permissionCard.openTerminal")}</button>}
 				</div>
 			)}
-		</>
+		</li>
 	);
 }
 

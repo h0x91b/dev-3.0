@@ -12,6 +12,13 @@ export interface DockedDecision {
 	tall?: boolean;
 }
 
+/** The cards that wait elsewhere in the chat, on the dock's one line for them. `urgent`: before the decisions, not after. */
+export interface DockedAway {
+	count: number;
+	urgent: boolean;
+	line: ReactNode;
+}
+
 export const APPROVAL_DECISION = "approval";
 export const SUBAGENT_SETUP_DECISION = "subagents";
 /** Before the id of an own subagent the agent proposed. */
@@ -51,6 +58,11 @@ export function showDecision(taskId: string, key: string | null = null): boolean
 export function focusDecisionCard(card: HTMLElement): void {
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+	focusCard(card);
+}
+
+/** The same, where the card already is. */
+export function focusCard(card: HTMLElement): void {
 	if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
 	card.setAttribute(REVEAL_FOCUS_ATTR, "");
 	card.focus({ preventScroll: true });
@@ -90,10 +102,10 @@ export function DecisionMarker({ taskId, count, onInView }: { taskId: string; co
 
 /**
  * The decisions a dev3 conversation waits on, above its composer so none scrolls away: one at a time, a tab
- * each when several wait. Never dismissed and never focused on its own; answering one moves focus to the next,
+ * each when several wait. Cards that wait out of sight in the chat share it, on one line. Never dismissed and never focused on its own; answering one moves focus to the next,
  * or to the composer when none is left.
  */
-export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; onEmpty: () => void }) {
+export function DecisionDock({ taskId, decisions, away, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; onEmpty: () => void }) {
 	const t = useT();
 	const id = useId();
 	const [picked, setPicked] = useState<string | null>(null);
@@ -166,7 +178,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 		else onEmpty();
 	});
 
-	if (decisions.length === 0) return null;
+	if (decisions.length === 0 && !away) return null;
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
 		const last = decisions.length - 1;
 		const to = event.key === "ArrowRight" ? (index + 1) % decisions.length : event.key === "ArrowLeft" ? (index + last) % decisions.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
@@ -177,12 +189,14 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 		root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(next.key)}"]`)?.focus();
 	};
 	const tabbed = decisions.length > 1;
+	const waiting = decisions.length + (away?.count ?? 0);
+	const height = decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
 	return (
 		<section
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
-			className={`${HARNESS_COLUMN} flex ${decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : "max-h-[33%]"} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
+			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}
@@ -199,10 +213,12 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 				});
 			}}
 		>
+			{away?.urgent && away.line}
+			{decisions.length > 0 && <>
 			<div className="flex min-w-0 shrink-0 items-center gap-3 [container-type:inline-size]">
 				<h3 className="flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
 					<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
-					{tabbed ? t("harness.dockTitleCount", { count: String(decisions.length) }) : t("harness.dockTitle")}
+					{waiting > 1 ? t("harness.dockTitleCount", { count: String(waiting) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (
 					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">
@@ -245,6 +261,8 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 				</div>
 			))}
 			</div>
+			</>}
+			{away && !away.urgent && away.line}
 		</section>
 	);
 }

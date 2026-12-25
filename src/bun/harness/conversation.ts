@@ -109,7 +109,7 @@ import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView, wireCount } from "./tool-view";
-import { findUserMessage, readHistoryPage } from "./history-index";
+import { findCardMessages, findUserMessage, readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { readHarnessUsage } from "./session-usage";
@@ -989,6 +989,23 @@ export class HarnessConversations {
 		const partsOf = userPartsReader(ledger, readInboxLog(dir));
 		const found = file ? await findUserMessage(file, anchor, (line) => lineHasUserWords(line, partsOf)) : null;
 		return found ? { status: "ok", ...found } : { status: "gone" };
+	}
+
+	/**
+	 * Where the chat shows these cards: the stored message, or null for one the running turn has not stored yet. A card
+	 * that an edit or a restart took out of the chat is left out.
+	 */
+	async cardPlaces(project: StorageProject & { id: string }, task: ConversationTask, cards: readonly { cardId: string; at: string }[]): Promise<Map<string, string | null>> {
+		this.assertEnabled();
+		if (cards.length === 0) return new Map();
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const file = findHarnessSessionFile(dir, harnessSessionId(task.id, ledger));
+		const places = new Map<string, string | null>(file ? await findCardMessages(file, new Set(cards.map(({ cardId }) => cardId))) : []);
+		const runId = this.turns.get(task.id)?.runId;
+		const since = runId ? runStartOf(ledger, runId)?.at : undefined;
+		for (const { cardId, at } of cards) if (since && at >= since && !places.has(cardId)) places.set(cardId, null);
+		return places;
 	}
 
 	/** The whole reply of the ended turn whose last message is `entryId`, as Markdown, however many messages it took; null when gone. */

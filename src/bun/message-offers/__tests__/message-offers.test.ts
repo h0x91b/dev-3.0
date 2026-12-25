@@ -38,11 +38,11 @@ vi.mock("../../cli-socket/task-resolution", async () => {
 
 const push = vi.fn();
 import { chatAgentHandle, encodeAgentHandle } from "../../../shared/agent-handle";
-import { MAX_OFFERS_PER_TURN } from "../../../shared/message-offers";
+import { MAX_OFFERS_PER_TURN, OFFER_MAX_AGE_MS } from "../../../shared/message-offers";
 import * as data from "../../data";
 import { isOwnHarnessEnabled } from "../../harness-visibility";
 import { deliverHarnessOffer, harnessOfferTarget } from "../../rpc-handlers/harness-conversation";
-import { offerHost, sendOffer, viewOffer } from "../service";
+import { offerHost, putAwayOffer, sendOffer, viewOffer, waitingOffers } from "../service";
 import { claimAttempt, lastAttempt } from "../store";
 import { writeClaudeInboxLink } from "../../../shared/claude-inbox";
 import { ACK_TIMEOUT_MS, ackFromClaude, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../../claude-inbox";
@@ -433,6 +433,7 @@ describe("a terminal dev3 can reach in no way (Windows)", () => {
 		const reply = await offerHost(source).call({ task: "seq:2", message: text });
 		expect(reply.ok && reply.text).toMatch(/only copies it: they open that task, paste and send it themselves/);
 		const id = reply.ok ? reply.offerId : "";
+		push.mockClear();
 		await Promise.all([sendOffer(source, id), sendOffer(source, id)]);
 		expect(await sendOffer(source, id)).toMatchObject({ text, state: { kind: "ready" }, recipient: { agent: "Claude", terminal: "manual" } });
 		expect(files()).toEqual([`${id}.json`]);
@@ -472,4 +473,32 @@ it("a claim is taken once", async () => {
 	writeFileSync(join(at, "message-offers", `${CHAT}.1.claim`), JSON.stringify({ pid: 999, instance: "other" }));
 	expect(lastAttempt(at, CHAT, () => true)?.result).toEqual({ kind: "sending" });
 	expect(lastAttempt(at, CHAT, () => false)?.result).toEqual({ kind: "unknown" });
+});
+
+describe("what still waits in the chat", () => {
+	const ids = async () => (await waitingOffers(source)).map(({ card }) => card.cardId);
+
+	it("lists an offer until it is sent, put away, out of date or no longer fits", async () => {
+		const [sent, away, kept] = [await offer(), await offer(), await offer()];
+		expect((await waitingOffers(source)).find(({ card }) => card.cardId === kept)?.card).toMatchObject({ kind: "offer", key: `offer:${kept}`, task: { taskId: "dst", seq: 2, title: "Publish" } });
+		await sendOffer(source, sent);
+		push.mockClear();
+		await putAwayOffer(source, away);
+		expect(push).toHaveBeenCalledWith("messageOfferChanged", { ...source, offerId: away });
+		expect(await ids()).toEqual([kept]);
+		// Put away is only about the reminder: the card still sends.
+		expect((await viewOffer(source, away)).state).toEqual({ kind: "ready" });
+		chat = { ...chat, context: { ...chat.context, input: "r2" } };
+		expect(await ids()).toEqual([]);
+		chat = { ...chat, context: { ...chat.context, input: "r1" } };
+		expect(await ids()).toEqual([kept]);
+		vi.setSystemTime(Date.now() + OFFER_MAX_AGE_MS + 1_000);
+		expect(await ids()).toEqual([]);
+	});
+
+	it("puts away no offer of another conversation", async () => {
+		const id = await offer();
+		await expect(putAwayOffer({ projectId: "p1", taskId: "other" }, id)).rejects.toThrow("does not belong");
+		expect(await ids()).toEqual([id]);
+	});
 });

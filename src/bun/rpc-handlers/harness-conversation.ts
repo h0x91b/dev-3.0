@@ -14,6 +14,7 @@ import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
@@ -509,6 +510,20 @@ export const harnessConversationHandlers = {
 		const anchor = historyAnchor(params.anchor);
 		if (!anchor || "around" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
 		return conversations.findUserMessage(project, task, params.sessionId, anchor);
+	},
+	/** The chat's cards of one kind that wait for the user's click, most urgent first. */
+	async getWaitingCards(params: { projectId: string; taskId: string; kind: WaitingCardKind }): Promise<WaitingCard[]> {
+		const { project, task } = await harnessTask(params);
+		const source = { projectId: params.projectId, taskId: params.taskId };
+		// Both services deliver through this module.
+		const found = params.kind === "permission"
+			? await (await import("../permission-requests/service")).waitingPermissions(source)
+			: await (await import("../message-offers/service")).waitingOffers(source);
+		const places = await conversations.cardPlaces(project, task, found.map(({ card, at }) => ({ cardId: card.cardId, at })));
+		return found.flatMap(({ card }) => {
+			const entryId = places.get(card.cardId);
+			return entryId === undefined ? [] : [{ ...card, entryId }];
+		}).sort(byUrgency);
 	},
 	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
 		const { project, task } = await harnessTask(params);

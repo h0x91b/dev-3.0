@@ -84,6 +84,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
 
@@ -991,6 +992,16 @@ export type AppRPCSchema = {
 			sendMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: MessageOfferView;
+			};
+			/** The user put an unsent message out of the lists of what waits; its card still sends it. */
+			putAwayMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: void;
+			};
+			/** The cards of one kind in this chat that wait for the user's click, most urgent first. */
+			getWaitingCards: {
+				params: { taskId: string; projectId: string; kind: WaitingCardKind };
+				response: WaitingCard[];
 			};
 			/** Other tasks' permission requests as a card shows them; `taskId` names the conversation that made the card. */
 			getPermissionCard: {

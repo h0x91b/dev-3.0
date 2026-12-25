@@ -41,7 +41,7 @@ import { agentHandlers } from "../../cli-socket/agent-commands";
 import { applyClaudeHookStatus } from "../../cli-socket/claude-hook-status";
 import { permissionWaitHandlers } from "../../cli-socket/permission-wait-commands";
 import { permissionRegistry } from "../registry";
-import { answerPermission, createPermissionCard, releasePermission, showNextPermission, viewPermissionCard } from "../service";
+import { answerPermission, createPermissionCard, releasePermission, showNextPermission, viewPermissionCard, waitingPermissions } from "../service";
 
 const codexStatus = vi.mocked(agentHandlers["task.agentHook"]!);
 const source = { projectId: "p1", taskId: "chat" };
@@ -255,4 +255,51 @@ it("the main agent's Stop keeps a subagent's prompt in the message hold while it
 	expect(agentPromptLedger.isPromptOpen("t2", "%2")).toBe(true);
 	agentPromptLedger.claudeSessionReturned("t2", "s1", () => false);
 	expect(agentPromptLedger.isPromptOpen("t2", "%2")).toBe(false);
+});
+
+describe("what still waits in the chat", () => {
+	const keys = async () => (await waitingPermissions(source)).map(({ card }) => card.key);
+
+	it("lists each open request once, on its newest card, until it is answered", async () => {
+		const first = await waiting();
+		const second = await waiting({ taskId: "t3", inputDigest: "d2", agentId: "a1" });
+		await show("seq:2");
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		const { offerId } = await show("seq:2", "seq:3");
+		const found = (await waitingPermissions(source)).map(({ card }) => card);
+		expect(found).toHaveLength(2);
+		expect(found.find(({ key }) => key === `permission:${first.id}`)).toMatchObject({ kind: "permission", cardId: offerId, ask: "command", task: { seq: 2, title: "Trim the output" } });
+		expect(found.find(({ key }) => key === `permission:${first.id}`)).not.toHaveProperty("until");
+		expect(found.find(({ key }) => key === `permission:${second.id}`)).toHaveProperty("until");
+		await answerPermission(source, offerId, first.id, "allow");
+		expect(await keys()).toEqual([`permission:${second.id}`]);
+		expect(await waitingPermissions({ projectId: "p1", taskId: "other" })).toEqual([]);
+	});
+
+	it("drops one the agent withdrew, one that moved to its terminal and one answered on its menu", async () => {
+		const stop = new AbortController();
+		await waiting({}, stop.signal);
+		const moved = await waiting({ taskId: "t3", inputDigest: "d2", agentId: "a1" });
+		const { offerId } = await show("seq:2", "seq:3");
+		stop.abort();
+		await releasePermission(source, offerId, moved.id);
+		expect(await keys()).toEqual([]);
+		await waiting({ inputDigest: "d3" });
+		await show("seq:2");
+		expect(await keys()).toHaveLength(1);
+		tmux.capturePane.mockResolvedValue("Running…");
+		expect(await keys()).toEqual([]);
+	});
+
+	it("lists it again, and says so, once its hook found the restarted dev3", async () => {
+		const id = uuid();
+		await waiting({ id });
+		const { offerId } = await show();
+		permissionRegistry.reset();
+		expect(await keys()).toEqual([]);
+		push.mockReset();
+		await waiting({ id, reconnected: true });
+		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("permissionCardChanged", { ...source, cardId: offerId }));
+		expect(await keys()).toEqual([`permission:${id}`]);
+	});
 });

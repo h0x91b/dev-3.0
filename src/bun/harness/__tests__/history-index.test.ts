@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import type { HistoryAnchor } from "../../../shared/harness-history";
 import { FOLD_ENTRY_TYPE } from "../context-fold";
 import { EDIT_ENTRY_TYPE } from "../edit";
-import { _resetHistoryIndexes, findUserMessage, readHistoryPage } from "../history-index";
+import { _resetHistoryIndexes, findCardMessages, findUserMessage, readHistoryPage } from "../history-index";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { readHarnessTranscriptFile } from "../transcript";
 import { lineHasUserWords, userPartsReader } from "../user-parts";
@@ -291,5 +291,29 @@ describe("the human's messages", () => {
 		const end = s.reply("end");
 		s.save();
 		expect(await find(s, { before: end })).toEqual({ target: first, more: false });
+	});
+});
+
+describe("cards for the user", () => {
+	const card = (s: Session, offerId: string, toolName = "show_permission_requests") => {
+		const call = s.add("message", { message: { role: "assistant", content: [{ type: "toolCall", id: `c-${offerId}`, name: toolName, arguments: {} }], stopReason: "toolUse" } });
+		s.add("message", { message: { role: "toolResult", toolCallId: `c-${offerId}`, toolName, content: [{ type: "text", text: "shown" }], details: { offerId }, isError: false } });
+		return call;
+	};
+
+	it("finds the message that shows each, however far back, and never one an edit took off the branch", async () => {
+		const s = new Session();
+		const permission = card(s, "p");
+		const offer = card(s, "o", "offer_task_message");
+		for (let n = 0; n < 300; n++) s.reply("noise");
+		const leaf = s.leaf;
+		card(s, "replaced");
+		s.leaf = leaf;
+		s.reply("end");
+		s.save();
+		const wanted = new Set(["p", "o", "replaced", "never"]);
+		const expected = new Map([["o", offer], ["p", permission]]);
+		expect(await findCardMessages(s.path, wanted)).toEqual(expected);
+		expect(await findCardMessages(s.path, wanted)).toEqual(expected);
 	});
 });
