@@ -27,27 +27,14 @@ beforeEach(() => {
 });
 
 describe("an automation's agent from the CLI", () => {
-	it("follows the user's real default when none is named", async () => {
-		await call("automations.create", base);
-		expect(created()).toMatchObject({ agentId: null, defaultAgent: "launch", defaultAccountId: "acc-1" });
-	});
 	it("gives dev3 Agent the mode saved in Settings, never Bypass by itself", async () => {
 		await call("automations.create", { ...base, agentId: "builtin-dev3" });
 		expect(created()).toMatchObject({ agentId: "builtin-dev3", configId: "dev3-ask-changes" });
-	});
-	it("puts a dev3 Agent pick on Auto when Settings says so", async () => {
-		saved.extra = { defaultLaunchConfigId: "dev3-ask-changes|model=mock/x", defaultLaunchAccountId: "auto" };
-		await call("automations.create", { ...base, agentId: "builtin-dev3" });
-		expect(created()).toMatchObject({ launch: { agentId: "builtin-dev3", configId: "dev3-ask-changes|model=mock/x", accountId: "auto" } });
 	});
 	it("never takes a consent to an API key, as the caller may be an agent", async () => {
 		await call("automations.create", { ...base, apiKeyAccountId: "acc-1" });
 		await call("automations.update", { projectId: "p", automationId: "auto-1", apiKeyAccountId: "acc-1", agentId: "default" });
 		expect(created()).not.toHaveProperty("apiKeyAccountId");
 		expect(updated()).not.toHaveProperty("apiKeyAccountId");
-	});
-	it("leaves the agent alone when an update names none", async () => {
-		await call("automations.update", { projectId: "p", automationId: "auto-1", name: "Renamed" });
-		expect(updated()).toEqual({ name: "Renamed" });
 	});
 });

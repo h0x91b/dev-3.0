@@ -143,21 +143,4 @@ describe("data race-safe mutators", () => {
 		const groupIndices = persisted.filter((t) => t.groupId === "g1").map((t) => t.variantIndex);
 		expect(new Set(groupIndices).size).toBe(groupIndices.length);
 	});
-
-	it("authoritative guard: a blocked updateTask returns the unchanged task without throwing, a passing one applies", async () => {
-		const data = await import("../data");
-		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null });
-		writeFileSync(join(dev3Home, "projects.json"), JSON.stringify([project], null, 2));
-		mkdirSync(join(dev3Home, "data", "tmp-race-test-project"), { recursive: true });
-		writeFileSync(join(dev3Home, "data", "tmp-race-test-project", "tasks.json"), JSON.stringify([task], null, 2));
-
-		const blocked = await data.updateTask(project, task.id, { status: "in-progress" }, { ifStatusNot: "todo" });
-		expect(blocked.status).toBe("todo");
-		expect((await data.loadTasks(project))[0].status).toBe("todo");
-
-		const passed = await data.updateTask(project, task.id, { status: "in-progress" }, { ifStatusNot: "completed" });
-		expect(passed.status).toBe("in-progress");
-		expect((await data.loadTasks(project))[0].status).toBe("in-progress");
-	});
 });

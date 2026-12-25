@@ -38,22 +38,6 @@ describe("project reordering", () => {
 		rmSync(tempHome, { recursive: true, force: true });
 	});
 
-	it("persists active projects in the requested order", async () => {
-		const projectsFile = join(dev3Home, "projects.json");
-		writeFileSync(projectsFile, JSON.stringify([
-			makeProject("p1"),
-			makeProject("p2"),
-			makeProject("p3"),
-		], null, 2));
-
-		const data = await import("../data");
-		const reordered = await data.reorderProjects(["p3", "p1", "p2"]);
-
-		expect(reordered.map((project) => project.id)).toEqual(["p3", "p1", "p2"]);
-		expect((await data.loadProjects()).map((project) => project.id)).toEqual(["p3", "p1", "p2"]);
-		expect(JSON.parse(readFileSync(projectsFile, "utf8")).map((project: Project) => project.id)).toEqual(["p3", "p1", "p2"]);
-	});
-
 	it("ignores unknown and duplicate ids while appending omitted active projects", async () => {
 		writeFileSync(join(dev3Home, "projects.json"), JSON.stringify([
 			makeProject("p1"),

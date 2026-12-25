@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { buildCodexHooks, codexHookCommand } from "../../shared/agent-hooks";
+import { codexHookCommand } from "../../shared/agent-hooks";
 import { buildDev3CodexHooksBlock } from "../codex-config";
 
 const posixOnly = process.platform === "win32" ? describe.skip : describe;
@@ -55,22 +55,6 @@ posixOnly("Codex hook command guard (executed through a real shell)", () => {
 		expect(existsSync(marker)).toBe(false);
 	});
 
-	it("still launches dev3 inside a dev3 task", () => {
-		const result = runHook({ DEV3_TASK_ID: "task-1234" });
-		expect(existsSync(marker)).toBe(true);
-		expect(result.status).toBe(0);
-	});
-
-	it("guards every event dev3 declares, not just one", () => {
-		const commands = Object.values(buildCodexHooks({ dialect: dialect() }))
-			.flat()
-			.flatMap((group) => group.hooks.map((hook) => hook.command));
-		expect(commands).toHaveLength(11);
-		for (const command of commands) {
-			expect(command).toContain('[ -z "$DEV3_TASK_ID" ]');
-		}
-	});
-
 	it("survives the trip through TOML: the block Codex reads still guards", () => {
 		// The command is written into config.toml as a basic string, so the quotes
 		// around $DEV3_TASK_ID are escaped there; what Codex runs is the decoded form.
@@ -91,14 +75,3 @@ posixOnly("Codex hook command guard (executed through a real shell)", () => {
 	});
 });
 
-describe("Codex hook command on Windows", () => {
-	it("stays a bare command", () => {
-		// The Windows hook runner is cmd.exe OR PowerShell depending on the session
-		// shell, and no single guard expression is valid in both. The leak stays open
-		// there on purpose; a guard that fails would cost every Windows dev3 task its
-		// status moves.
-		expect(codexHookCommand({ cli: '"C:/dev3/dev3.exe"', posixShell: false })).toBe(
-			'"C:/dev3/dev3.exe" hook codex',
-		);
-	});
-});

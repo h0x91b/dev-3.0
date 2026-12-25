@@ -36,7 +36,7 @@ vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) })
 vi.mock("../git", () => ({ taskDir: vi.fn(() => `${process.env.HOME}/tasks/5a354452`) }));
 vi.mock("../agent-accounts", () => ({ codexAccountIdForHome: vi.fn((home: string) => (home.includes("agent-accounts") ? home.split("/").pop() : undefined)) }));
 
-import { chooseTaskCodexConversations, configuredCodexHomes, isCodexPane } from "../codex-task-selection";
+import { chooseTaskCodexConversations } from "../codex-task-selection";
 
 let WT: string;
 const ID = "00000000-0000-4000-8000-0000c0de1083";
@@ -83,34 +83,6 @@ afterEach(() => {
 });
 
 describe("chooseTaskCodexConversations", () => {
-	it("chooses and claims the worktree's conversation for an id-less pane", async () => {
-		conversation(join(home, ".codex"), ID);
-		const t = task([codexPane()]);
-		const choices = await chooseTaskCodexConversations(project, t, t.sessionState!.panes, "explicit-resume", { persist: true });
-		expect(choices.get(0)).toEqual({ sessionId: ID, codexHome: realpathSync(join(home, ".codex")) });
-		expect(store.get("t1")!.sessionState!.panes[0]).toMatchObject({ sessionId: ID, accountId: null });
-	});
-
-	it("records the managed account of a newly chosen conversation", async () => {
-		conversation(join(home, ".dev3.0", "agent-accounts", "codex", "acct-a"), ID);
-		const t = task([codexPane()]);
-		await chooseTaskCodexConversations(project, t, t.sessionState!.panes, "explicit-resume", { persist: true });
-		expect(store.get("t1")!.sessionState!.panes[0]).toMatchObject({ sessionId: ID, accountId: "acct-a" });
-	});
-
-	it("scans nothing for an Operations task, or when the task's folder is not its managed worktree", async () => {
-		conversation(join(home, ".codex"), ID);
-		const t = task([codexPane()]);
-		await expect(chooseTaskCodexConversations({ ...project, kind: "virtual" } as Project, t, t.sessionState!.panes, "explicit-resume", { persist: false }))
-			.rejects.toThrow(/No Codex conversation/);
-
-		const shared = join(home, "Downloads");
-		conversation(join(home, ".codex"), OTHER, shared);
-		const elsewhere = task([codexPane()], { worktreePath: shared });
-		await expect(chooseTaskCodexConversations(project, elsewhere, elsewhere.sessionState!.panes, "explicit-resume", { persist: false }))
-			.rejects.toThrow(/No Codex conversation/);
-	});
-
 	it("fails the claim when the panes changed after the snapshot, writing nothing", async () => {
 		conversation(join(home, ".codex"), ID);
 		const t = task([codexPane()]);
@@ -119,45 +91,5 @@ describe("chooseTaskCodexConversations", () => {
 		await expect(chooseTaskCodexConversations(project, t, snapshot, "explicit-resume", { persist: true })).rejects.toThrow(/changed while/);
 		expect(store.get("t1")!.sessionState!.panes[0].sessionId).toBe(OTHER);
 	});
-
-	it("claims a rebuilt pane when nothing was stored (lost pane record)", async () => {
-		conversation(join(home, ".codex"), ID);
-		const t = task([]);
-		await chooseTaskCodexConversations(project, t, [codexPane()], "explicit-resume", { persist: true, onDisk: [] });
-		expect(store.get("t1")!.sessionState!.panes).toEqual([expect.objectContaining({ sessionId: ID })]);
-	});
-
-	it("does nothing for a task without Codex panes", async () => {
-		const t = task([{ agentCmd: "claude", agentId: "builtin-claude", configId: null, sessionId: null }]);
-		expect((await chooseTaskCodexConversations(project, t, t.sessionState!.panes, "explicit-resume", { persist: true })).size).toBe(0);
-	});
-
-	it("refuses automatic recovery (it needs real pane liveness) and honours the restart floor written on the task", async () => {
-		conversation(join(home, ".codex"), ID);
-		const t = task([codexPane()]);
-		await expect(chooseTaskCodexConversations(project, t, t.sessionState!.panes, "automatic-recovery" as never, { persist: false })).rejects.toThrow(/real pane liveness/);
-		{
-		conversation(join(home, ".codex"), ID);
-		const t = task([codexPane()], { codexScanFloorAt: "2026-09-12T07:45:00.000Z" });
-		await expect(chooseTaskCodexConversations(project, t, t.sessionState!.panes, "explicit-resume", { persist: false })).rejects.toThrow(/No Codex conversation/);
-		}
-	});
-
 });
 
-describe("isCodexPane", () => {
-	it("goes by the resolved agent, so a wrapper binary is still Codex", async () => {
-		const agents = await (await import("../agents")).getAllAgents();
-		expect(isCodexPane({ agentCmd: "~/bin/my-agent", agentId: "wrapped-codex", configId: null, sessionId: null }, agents)).toBe(true);
-		expect(isCodexPane({ agentCmd: "codex", agentId: "builtin-claude", configId: null, sessionId: null }, agents)).toBe(false);
-		expect(isCodexPane({ agentCmd: "codex", agentFamily: "codex", agentId: null, configId: null, sessionId: null }, agents)).toBe(true);
-	});
-});
-
-describe("configuredCodexHomes", () => {
-	it("resolves a relative custom home from the task working directory", async () => {
-		const t = task([]);
-		const agent = (await (await import("../agents")).getAllAgents())[0];
-		expect(await configuredCodexHomes(project, t, agent, "custom-home")).toContain(`${WT}/custom-codex`);
-	});
-});

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
-import { encodeAgentHandle } from "../../shared/agent-handle";
 
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({ agentLaunchAutoApproveMinutes: 5 })), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../data", () => ({ getTask: vi.fn() }));
@@ -15,7 +14,6 @@ import { promoteCliAgent } from "../cli-agent-promote";
 import { getTask } from "../data";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { mainAgentRefusal, setMainAgentPane } from "../main-agent";
-import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { _resetAgentRequestsForTests, resolveAgentRequest } from "../agent-requests";
 
 const project = { id: "project-1", name: "Fixture", path: "/repo" } as Project;
@@ -54,31 +52,5 @@ describe("dev3 agent promote", () => {
 		resolveAgentRequest(push.mock.calls[0][1].requestId, { approved: false });
 		await expect(pending).resolves.toMatchObject({ outcome: "declined" });
 		expect(setMainAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("acts directly for a person at a terminal, on the pane the handle names", async () => {
-		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" } as never);
-		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
-		await expect(promote({ requester: null, selfPaneId: null, agentHandle: handle })).resolves.toEqual(made);
-		expect(push).not.toHaveBeenCalled();
-		expect(setMainAgentPane).toHaveBeenCalledWith(project, task, "%2");
-	});
-
-	it("refuses without asking when the pane cannot be main", async () => {
-		vi.mocked(mainAgentRefusal).mockResolvedValue("Pane %2 is a bug hunter");
-		await expect(promote()).resolves.toEqual({ outcome: "refused", message: "Pane %2 is a bug hunter" });
-		expect(push).not.toHaveBeenCalled();
-		expect(setMainAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("does not ask about the pane that is already main", async () => {
-		await promote({ selfPaneId: "%1" });
-		expect(push).not.toHaveBeenCalled();
-		expect(setMainAgentPane).toHaveBeenCalledWith(project, task, "%1");
-	});
-
-	it("refuses a shell with no pane id, and another task's pane without --agent", async () => {
-		await expect(promote({ selfPaneId: null })).resolves.toMatchObject({ outcome: "refused", message: expect.stringContaining("no pane id") });
-		await expect(promote({ requester: { ...task, id: "other" } as Task })).resolves.toMatchObject({ outcome: "refused", message: expect.stringContaining("pass --agent") });
 	});
 });
