@@ -461,6 +461,71 @@ describe("a launch every waiting CLI has given up on", () => {
 		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
 	});
 
+	it("stops the countdown of a shown, untouched dialog once its last caller has left, and keeps the dialog for an explicit answer", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		vi.advanceTimersByTime(5_000);
+		caller.abort();
+		vi.advanceTimersByTime(5 * 60_000);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
+		expect(resolveAgentRequest(requestId, { approved: true })).toBe(true);
+	});
+
+	it("stops the countdown, and does not withdraw, a dialog shown during the grace period", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		caller.abort();
+		vi.advanceTimersByTime(5_000);
+		markAgentRequestShown(requestId);
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+		vi.advanceTimersByTime(5 * 60_000);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+	});
+
+	it("runs a full countdown again from the moment a retry joins a dialog whose countdown was stopped", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		caller.abort();
+		vi.advanceTimersByTime(5 * 60_000);
+		expect(settled).toBe(false);
+
+		const retry = await asCaller(new AbortController());
+		expect(retry.autoApproveAt).toBe(Date.now() + 60_000);
+		vi.advanceTimersByTime(59_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		vi.advanceTimersByTime(2_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+
+	it("keeps a visible dialog when auto-approval is off, though its last caller left", async () => {
+		const caller = new AbortController();
+		const { requestId } = await runAsCliCall(caller.signal, async () => createAgentRequest("launch", "task-1", "proj-1"));
+		expect(markAgentRequestShown(requestId)).toBeNull();
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
+	});
+
 	it("keeps a dialog the user touched when the last caller disconnects, with nothing pushed", async () => {
 		const caller = new AbortController();
 		const { requestId } = await asCaller(caller);

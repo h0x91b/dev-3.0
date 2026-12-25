@@ -524,6 +524,8 @@ function answerRpc(ws: any, id: unknown, answer: { success: boolean; payload?: u
 	}));
 }
 
+const MAX_HEARTBEAT_CLIENTS_PER_SOCKET = 16;
+
 async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<void> {
 	const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw as unknown as ArrayBuffer);
 	const packet = JSON.parse(text);
@@ -532,6 +534,10 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 		if (!requestHandler) {
 			answerRpc(ws, packet.id, { success: false, error: "RPC handler not ready" });
 			return;
+		}
+		if (packet.method === "rendererHeartbeat" && typeof packet.params?.clientId === "string") {
+			const known = ((ws.data as WsData).heartbeatClientIds ??= new Set());
+			if (known.size < MAX_HEARTBEAT_CLIENTS_PER_SOCKET) known.add(packet.params.clientId);
 		}
 		try {
 			// Both stamps are on this machine's clock, so the span survives any skew
@@ -555,6 +561,8 @@ interface WsData {
 	sessionId?: string;
 	/** For `rpc`: what this page has still to receive. */
 	outbox?: RpcOutbox;
+	/** For `rpc`: the heartbeat clients this page reported; forgotten when the socket closes, with or without a goodbye. */
+	heartbeatClientIds?: Set<string>;
 	pendingResize?: string;
 	/** Native viewer's resume watermark, forwarded to the PTY server. */
 	sinceSeq?: number | null;
@@ -928,6 +936,7 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 				if (wsData.type === "rpc") {
 					rpcClients.delete(ws);
 					wsData.outbox?.dispose();
+					for (const clientId of wsData.heartbeatClientIds ?? []) void requestHandler?.("rendererHeartbeatStop", { clientId }).catch(() => {});
 					log.info("Remote RPC client disconnected", { total: rpcClients.size });
 					if (rpcClients.size === 0) lastRpcClientGoneCallback?.();
 				} else if (wsData.type === "pty") {

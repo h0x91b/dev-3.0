@@ -92,6 +92,7 @@ import { startRemoteAccessServer, resetRemoteAccessStartState } from "../remote-
 import { encodeResizeSequence } from "../../shared/resize-protocol";
 import { win32 } from "node:path";
 import { hasPtyAccessToken } from "../pty-server-access";
+import { forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog } from "../renderer-watchdog";
 
 describe("PTY proxy initial geometry", () => {
 	it("forwards the latest early size once the upstream opens", async () => {
@@ -197,6 +198,50 @@ describe("last RPC client leaving", () => {
 		} finally {
 			Bun.serve = originalServe;
 			resetRemoteAccessStartState();
+		}
+	});
+});
+
+describe("a remote page's heartbeat client", () => {
+	const beat = (clientId: string) => ({ clientId, sinceLastBeatMs: 2_000, visible: true, hiddenSinceLastBeat: false, terminals: 0, frameErrorPanes: 0 });
+	const request = (id: number, method: string, params: unknown) => JSON.stringify({ type: "request", id, method, params });
+	const socket = () => ({ data: { type: "rpc" }, send: vi.fn(() => 1), getBufferedAmount: () => 0 });
+
+	it("stops counting as a client when its socket closes without a goodbye, while another live page still counts", async () => {
+		const originalServe = Bun.serve;
+		let handlers: any;
+		resetRendererWatchdog();
+		try {
+			(Bun as any).serve = (options: any) => {
+				handlers = options.websocket;
+				return { port: 12345 };
+			};
+			await startRemoteAccessServer({
+				// The app's own heartbeat handlers, without the watchdog sweep that only the desktop runs.
+				rpcHandler: async (method: string, params: any) => {
+					if (method === "rendererHeartbeat") recordRendererHeartbeat(params);
+					if (method === "rendererHeartbeatStop") forgetRendererClient(params.clientId);
+					return {};
+				},
+				getPtyPort: () => 12346,
+				registerBackpressureProbe: () => () => {},
+			});
+			const phone = socket();
+			const laptop = socket();
+			handlers.open(phone);
+			handlers.open(laptop);
+			handlers.message(phone, request(1, "rendererHeartbeat", beat("phone-page")));
+			handlers.message(laptop, request(2, "rendererHeartbeat", beat("laptop-page")));
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+
+			handlers.close(phone);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+			handlers.close(laptop);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
+		} finally {
+			Bun.serve = originalServe;
+			resetRemoteAccessStartState();
+			resetRendererWatchdog();
 		}
 	});
 });
