@@ -496,23 +496,36 @@ describe("a launch every waiting CLI has given up on", () => {
 		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
 	});
 
-	it("runs a full countdown again from the moment a retry joins a dialog whose countdown was stopped", async () => {
+	it("lets a retry join a dialog whose countdown was stopped and keeps waiting for an explicit answer", async () => {
 		const caller = new AbortController();
 		const { requestId, decision } = await asCaller(caller);
 		let settled = false;
 		void decision.then(() => { settled = true; });
 		markAgentRequestShown(requestId);
 		caller.abort();
-		vi.advanceTimersByTime(5 * 60_000);
-		expect(settled).toBe(false);
 
 		const retry = await asCaller(new AbortController());
-		expect(retry.autoApproveAt).toBe(Date.now() + 60_000);
-		vi.advanceTimersByTime(59_000);
+		expect(retry.requestId).toBe(requestId);
+		expect(retry.autoApproveAt).toBeNull();
+		vi.advanceTimersByTime(5 * 60_000);
 		await Promise.resolve();
 		expect(settled).toBe(false);
-		vi.advanceTimersByTime(2_000);
-		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+	});
+
+	it("never approves a shown dialog whose last caller left just before its deadline", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		vi.advanceTimersByTime(55_000);
+		caller.abort();
+		vi.advanceTimersByTime(10 * 60_000);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
 	});
 
 	it("keeps a visible dialog when auto-approval is off, though its last caller left", async () => {

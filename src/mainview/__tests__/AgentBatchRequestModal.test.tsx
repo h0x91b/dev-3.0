@@ -210,6 +210,21 @@ describe("AgentBatchRequestModal", () => {
 		}
 	});
 
+	it("drops the countdown when the host stops counting down for a row, and still lets the user answer", async () => {
+		const { answer } = renderHost();
+		const hibernate = (i: number) => row(i, 2, "launch", {
+			launch: { requestId: `req-${i}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,
+		});
+		act(() => { addBatchRow(hibernate(0)); addBatchRow(hibernate(1)); });
+		await waitFor(() => expect(screen.getByTestId("agent-batch-countdown")).toBeInTheDocument());
+
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:agentLaunchAutoApproveHeld", { detail: { requestId: "req-1" } })); });
+		expect(screen.queryByTestId("agent-batch-countdown")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("agent-batch-approve"));
+		expect(answer).toHaveBeenCalledTimes(2);
+	});
+
 	it("groups hibernates, answers them with no launch choice and holds the countdown once touched", async () => {
 		const { answer } = renderHost();
 		const hibernate = (i: number) => row(i, 2, "launch", {

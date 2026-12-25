@@ -99,8 +99,6 @@ export interface PendingAgentRequest {
 	/** Launch only: the CLI calls waiting on it; when all have closed the request is withdrawn. */
 	callers?: LaunchCallers;
 	withdrawTimer?: ReturnType<typeof setTimeout>;
-	/** A shown dialog whose callers all left: its countdown stopped; a joining caller restarts it in full. */
-	disarmed?: boolean;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
 	launchChoice?: AgentLaunchChoice;
 	/** What the user composed so far in the dialog, unlike `launchChoice` never what the asker suggested. */
@@ -529,10 +527,7 @@ export function runWithLaunchCallers<T>(callers: LaunchCallers, run: () => Promi
 /** A call joined to an operation already running (a retry, a re-attach) waits on its request too. */
 export function addCaller(callers: LaunchCallers): void {
 	const signal = cliCall.getStore()?.signal;
-	if (callers.request) {
-		clearTimeout(callers.request.withdrawTimer);
-		rearmAutoApprove(callers.request);
-	}
+	if (callers.request) clearTimeout(callers.request.withdrawTimer);
 	if (!signal) {
 		callers.unwatched = true;
 		return;
@@ -555,27 +550,23 @@ function unseen(request: PendingAgentRequest): boolean {
 	return request.shownAt === undefined && !request.heldByUser;
 }
 
-/** A shown dialog nobody waits for stays for an explicit answer: its countdown stops, the clients are told. */
+/** A shown dialog nobody waits for stays for an explicit answer, like a touched one: its countdown stops, the clients are told. */
 function disarmAutoApprove(request: PendingAgentRequest): void {
 	if (!request.autoApproveTimer) return;
 	clearTimeout(request.autoApproveTimer);
 	request.autoApproveTimer = undefined;
 	request.autoApproveAt = null;
-	request.disarmed = true;
 	log.info("Auto-approval stopped — every CLI waiting on the shown dialog has gone", { requestId: request.requestId });
 	getPushMessage()?.("agentLaunchAutoApproveHeld", { requestId: request.requestId });
 }
 
-/** A caller joined a disarmed dialog: its countdown runs in full again from now. */
-function rearmAutoApprove(request: PendingAgentRequest): void {
-	if (!request.disarmed || request.heldByUser) return;
-	request.disarmed = false;
-	request.autoApproveAt = Date.now() + request.autoApproveMs;
-	scheduleAutoApproveCheck(request, request.autoApproveMs);
-}
-
+/** A shown request stops counting down at once; an unseen one is withdrawn after a grace for a CLI that re-attaches. */
 function withdrawIfAbandoned({ signals, unwatched, request }: LaunchCallers): void {
 	if (!request || unwatched || [...signals].some((signal) => !signal.aborted)) return;
+	if (!unseen(request)) {
+		disarmAutoApprove(request);
+		return;
+	}
 	clearTimeout(request.withdrawTimer);
 	request.withdrawTimer = setTimeout(() => {
 		if (!unseen(request)) {

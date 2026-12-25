@@ -244,6 +244,45 @@ describe("a remote page's heartbeat client", () => {
 			resetRendererWatchdog();
 		}
 	});
+
+	it("keeps a client that a replacement socket reports too, when the old socket closes late", async () => {
+		const originalServe = Bun.serve;
+		let handlers: any;
+		resetRendererWatchdog();
+		try {
+			(Bun as any).serve = (options: any) => {
+				handlers = options.websocket;
+				return { port: 12345 };
+			};
+			await startRemoteAccessServer({
+				rpcHandler: async (method: string, params: any) => {
+					if (method === "rendererHeartbeat") recordRendererHeartbeat(params);
+					if (method === "rendererHeartbeatStop") forgetRendererClient(params.clientId);
+					return {};
+				},
+				getPtyPort: () => 12346,
+				registerBackpressureProbe: () => () => {},
+			});
+			const before = socket();
+			const after = socket();
+			handlers.open(before);
+			handlers.message(before, request(1, "rendererHeartbeat", beat("same-page")));
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+			handlers.open(after);
+			handlers.message(after, request(2, "rendererHeartbeat", beat("same-page")));
+			await vi.waitFor(() => expect((after.data as any).heartbeatClientIds?.has("same-page")).toBe(true));
+
+			handlers.close(before);
+			await Promise.resolve();
+			expect(hasRendererClient()).toBe(true);
+			handlers.close(after);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
+		} finally {
+			Bun.serve = originalServe;
+			resetRemoteAccessStartState();
+			resetRendererWatchdog();
+		}
+	});
 });
 
 // Exercises the REAL boundary check the server uses, not a copy of it.
