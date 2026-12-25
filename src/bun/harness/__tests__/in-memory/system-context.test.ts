@@ -11,7 +11,7 @@ describe("the system text of a long chat, on the requests really sent", () => {
 	type Legacy = { measured: number; system: number; versions: number; goal: boolean; meter: string };
 	type Row = { measured: number; system: number; messages: number; sections: Sections; keptPrefix: number };
 	type Out = {
-		matrix: Record<"append" | "replace", Record<string, Row[]>>;
+		matrix: { append: Record<string, Row[]> };
 		long: (Row & { step: string })[];
 		outcomes: string[];
 		texts: Record<string, string[]>;
@@ -47,9 +47,11 @@ describe("the system text of a long chat, on the requests really sent", () => {
 
 	it("does the same on OpenAI Responses and Anthropic Messages", () => {
 		for (const sent of Object.values(out().wires)) {
-			expect(sent).toHaveLength(30);
-			expect(sent[29].sections.addendum.versions).toBe(1);
-			expect(sent[29].tokens - sent[0].tokens).toBeLessThan(30_000);
+			expect(sent).toHaveLength(10);
+			for (const { sections } of sent) expect(sections.addendum.versions).toBe(1);
+			// Each keeps its outdated notes until they pass the tenth, and then lets go of all of them.
+			expect(sent.map(({ sections }) => sections.dev3_notes.versions)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 1]);
+			expect(sent[9].tokens).toBe(sent[0].tokens);
 		}
 	});
 
@@ -61,19 +63,22 @@ describe("the system text of a long chat, on the requests really sent", () => {
 		for (const list of Object.values(listed)) expect(list.match(/ turn · /g)).toHaveLength(1);
 	});
 
-	it("holds a chat of 121 note changes, a restart in it, and lets an edit take the outdated ones after it", () => {
+	it("holds a chat of 40 note changes, a restart in it, and lets an edit take the outdated ones after it", () => {
 		const { long, outcomes, storedNotes, texts } = out();
 		expect(new Set(outcomes)).toEqual(new Set(["settled"]));
 		expect(Math.max(...long.map(({ measured }) => measured))).toBeLessThan(100_000);
 		const at = (step: string) => long.filter((row) => row.step === step).pop() as Row;
+		// Outdated notes went once before the new worker and once after it.
+		const cuts = long.filter(({ step, keptPrefix }) => step.startsWith("notes-") && keptPrefix < 1).map(({ step }) => Number(step.slice("notes-".length)) < 21);
+		expect(cuts).toEqual([true, false]);
 		// A new worker leaves out what the old one did.
-		expect(at("notes-61").keptPrefix).toBe(1);
+		expect(at("notes-21").keptPrefix).toBe(1);
 		const [before, , edited] = long.filter(({ step }) => step === "edit");
-		expect(edited.system).toBeLessThan(before.system - 15_000);
+		expect(edited.system).toBeLessThan(before.system - 10_000);
 		expect(edited.sections.dev3_notes.versions).toBe(2);
-		expect(texts.edit[texts.edit.length - 1]).toContain("NOTES-V121");
+		expect(texts.edit[texts.edit.length - 1]).toContain("NOTES-V41");
 		// Every version stays in the session file.
-		expect(storedNotes).toBe(123);
+		expect(storedNotes).toBe(43);
 	});
 
 	it("follows a removal, and takes no section from the user's words", () => {

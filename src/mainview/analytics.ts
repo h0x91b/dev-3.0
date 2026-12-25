@@ -8,7 +8,7 @@ import { BUILD_COMMIT } from "../shared/build-info.generated";
 import { countryForTimezone, currentTimezone } from "../shared/timezone-country";
 import type { Route } from "./state";
 import { api } from "./rpc";
-import { redactPaths } from "./redact-paths";
+import { redactPaths } from "../shared/redact-paths";
 import { telemetryEnabled } from "./telemetry";
 import { randomUUID } from "./uuid";
 

@@ -33,6 +33,7 @@ const PART_LABEL: Record<NonNullable<HarnessContextItem["part"]>, TranslationKey
 	"user-global": "contextPanel.part.userGlobal",
 	"subagent-preamble": "contextPanel.part.subagentPreamble",
 	"response-style": "contextPanel.part.responseStyle",
+	"subagent-kinds": "contextPanel.part.subagentKinds",
 	handoff: "contextPanel.part.handoff",
 };
 
@@ -49,6 +50,7 @@ const SKIP_REASON: Record<HarnessContextSkip, TranslationKey> = {
 	"outside-checkout": "contextPanel.skip.outsideCheckout",
 	"user-global-link": "contextPanel.skip.userGlobalLink",
 	"dev3-block-only": "contextPanel.skip.dev3BlockOnly",
+	"claude-app-only": "contextPanel.skip.claudeAppOnly",
 };
 
 const knownSkip = (reason: string | undefined): reason is HarnessContextSkip => HARNESS_CONTEXT_SKIPS.some((known) => known === reason);

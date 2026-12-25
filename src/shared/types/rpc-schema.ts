@@ -47,7 +47,7 @@ import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
-import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
+import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -84,6 +84,7 @@ import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
+import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -105,6 +106,7 @@ export type CliToastMessageKey =
 	| "kanban.cleanupCouldNotStart"
 	| "kanban.cleanupCouldNotStartDeleted"
 	| "kanban.openCodeSetupWatchExpired"
+	| "spawnAgent.sourceNotClosed"
 	| "terminal.restoreDone"
 	| "terminal.restorePartial";
 
@@ -956,6 +958,18 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
 			};
+			/** The user's own subagents, for every project. */
+			getHarnessSubagentKinds: { params: void; response: SubagentKindList };
+			/** With `edit`, over the copy the user started from: a newer one is not overwritten. */
+			saveHarnessSubagentKind: { params: { input: SubagentKindInput; edit?: { id: string; revision: number } }; response: KindSaved };
+			removeHarnessSubagentKind: { params: { id: string }; response: { ok: true } | { ok: false; reason: "damaged" } };
+			/** Subagents the agent of this chat wrote, waiting for the user. */
+			getHarnessSubagentKindProposals: { params: { projectId: string; taskId: string }; response: SubagentKindProposal[] };
+			/** The user's answer; `add` saves the stored card. Null: another window answered it. Never offered on the CLI socket. */
+			answerHarnessSubagentKindProposal: {
+				params: { projectId: string; taskId: string; proposalId: string; answer: { kind: "add" } | { kind: "edited"; input: SubagentKindInput } | { kind: "drop" } };
+				response: KindSaved | { ok: true; kind: null } | null;
+			};
 			/** An inline task button as its card shows it; `taskId` names the conversation that made it. */
 			getMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
@@ -996,6 +1010,11 @@ export type AppRPCSchema = {
 			getHarnessHistoryPage: {
 				params: { taskId: string; projectId: string; sessionId: string; anchor: HistoryAnchor; limit: number };
 				response: HarnessHistoryPage;
+			};
+			/** The nearest message with the human's own words before or after a stored one, however far it is. */
+			findHarnessUserMessage: {
+				params: { taskId: string; projectId: string; sessionId: string; anchor: { before: string } | { after: string } };
+				response: HarnessUserMessagePlace;
 			};
 			/** An ended turn's whole reply as Markdown, by its last message: the view may hold only its end. */
 			getHarnessReplyMarkdown: {
@@ -1356,6 +1375,11 @@ export type AppRPCSchema = {
 			retryHarnessTurn: {
 				params: { taskId: string; projectId: string; runId: string };
 				response: { retried: boolean };
+			};
+			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */
+			stopHarnessRetry: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: { stopped: boolean };
 			};
 			/** False when no matching turn of this task runs in this dev3. */
 			abortHarnessTurn: {
@@ -2304,7 +2328,7 @@ export type AppRPCSchema = {
 				response: { ok: boolean; tool: string | null };
 			};
 			addHarnessChat: {
-				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean };
+				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean; asMain?: boolean; closeSource?: boolean };
 				response: { chatId: string; existing?: boolean };
 			};
 			setPrimaryChat: {
@@ -2984,6 +3008,8 @@ export type AppRPCSchema = {
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			/** Who does a subagent role changed, for one chat or (null) for all. */
 			harnessSubagentRolesChanged: { taskId: string | null };
+			harnessSubagentKindsChanged: Record<string, never>;
+			harnessSubagentKindProposalsChanged: { projectId: string; taskId: string; proposals: SubagentKindProposal[] };
 			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */

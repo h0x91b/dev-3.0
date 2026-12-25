@@ -1,16 +1,15 @@
 /**
- * Whether the hourly canary publisher has anything to build.
+ * Whether a Canary run has anything to build.
  *
- * The decision is made PER PLATFORM off the manifest already published for that platform,
- * not once for the whole run. A run that publishes three of four platforms then self-heals
- * on the next tick; a single shared decision would skip the fourth forever, because `main`
- * would not have moved.
+ * Each platform's published manifest is compared with `main`, and ONE platform behind builds them
+ * all: Canary publishes every platform from one commit or nothing. A run whose publishing stopped
+ * half-way therefore finishes on the next tick.
  *
- * See decisions/2026/08/06/stable-canary-update-channels.md.
+ * See decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md.
  */
 
 /**
- * Every platform the canary channel publishes, in the order the workflow declares them.
+ * Every platform a release publishes, on both channels, in the order the workflows declare them.
  *
  * The `os` token is the one `getPlatformPrefix()` in src/bun/updater.ts builds its feed URL
  * from, so Windows is `win`, never `windows`. The same token names electrobun's build folder
@@ -84,6 +83,21 @@ export function decidePlatformPublish(probe: FeedProbe, headSha: string): Publis
 		return { build: false, reason: `already published at ${headSha.slice(0, 9)}` };
 	}
 	return { build: true, reason: `published ${published.sha.slice(0, 9)}, main is at ${headSha.slice(0, 9)}` };
+}
+
+export interface WorkflowRun {
+	id: number;
+	status: string;
+	/** ISO 8601. */
+	startedAt: string;
+}
+
+/** Twice the longest successful Canary (30 minutes). After this a newer run stops waiting for it. */
+export const STUCK_AFTER_MS = 60 * 60 * 1000;
+
+/** The older run a new one should leave alone: it is still going and has not run out of time. */
+export function runToWaitFor(runs: WorkflowRun[], ownId: number, now: number): number | null {
+	return runs.find((run) => run.id < ownId && run.status !== "completed" && now - Date.parse(run.startedAt) <= STUCK_AFTER_MS)?.id ?? null;
 }
 
 /**

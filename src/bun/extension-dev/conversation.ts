@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { HarnessBlock, HarnessConversation, HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import type { HarnessHistoryPage, HistoryAnchor } from "../../shared/harness-history";
+import { hasUserWords } from "../../shared/harness-user-words";
+import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../../shared/harness-history";
 
 /**
  * The dev3 conversation `dev3 extension dev` shows: canned messages, no agent and no model behind them. It is what
@@ -93,6 +94,15 @@ export async function devHistoryPage(file: string | null, { anchor, limit }: { a
 	const start = "before" in anchor ? Math.max(0, at - limit) : "after" in anchor ? at + 1 : Math.max(0, at - Math.floor(limit / 2));
 	const end = "before" in anchor ? at : Math.min(messages.length, start + limit);
 	return { status: "ok", messages: messages.slice(start, end), hasOlder: start > 0, hasNewer: end < messages.length, runs: { starts: {}, stats: {} }, ...("around" in anchor ? { target: id } : {}) };
+}
+
+export async function devUserMessage(file: string | null, { anchor }: { anchor: { before: string } | { after: string } }): Promise<HarnessUserMessagePlace> {
+	const messages = await readMessages(file);
+	const at = messages.findIndex((message) => message.id === ("before" in anchor ? anchor.before : anchor.after));
+	if (at < 0) return { status: "gone" };
+	const side = "before" in anchor ? messages.slice(0, at).reverse() : messages.slice(at + 1);
+	const written = side.filter((message) => message.role === "user" && hasUserWords(message));
+	return { status: "ok", target: written[0]?.id ?? null, more: written.length > 1 };
 }
 
 export async function devConversation(file: string | null): Promise<HarnessConversation> {

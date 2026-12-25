@@ -2,6 +2,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
+import { findDev3AgentLimits } from "../../shared/rate-limits";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
@@ -830,7 +831,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const nextModel = nextModelOf(choice, models, composer.accounts);
 	const limitsReport = useAgentRateLimitsReport();
 	/** Only Claude's are shown here, so a chat whose next turn runs another provider shows none. */
-	const accountLimits = (nextModel ?? choice?.model)?.provider === "anthropic" ? (limitsReport?.dev3Agent?.find((entry) => entry.accountId === choice?.accountId) ?? null) : null;
+	const accountLimits = (nextModel ?? choice?.model)?.provider === "anthropic" ? findDev3AgentLimits(limitsReport, choice?.accountId, "anthropic") : null;
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
@@ -1593,6 +1594,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								account={account}
 								choice={choice}
 								lists={modelLists}
+								limits={limitsReport}
 								onRoute={chooseRoute}
 								onDefaultModel={chooseDefaultModel}
 								running={running}

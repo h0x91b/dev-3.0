@@ -7,6 +7,7 @@ import { computeNextRunAt, loadAutomations, recordAutomationRuns, recordBlockedR
 import { createAutomationTask } from "./rpc-handlers/task-lifecycle";
 import { getPushMessage } from "./rpc-handlers/shared";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { raiseTurnAttention } from "./turn-attention";
 
 const log = createLogger("automations-scheduler");
@@ -75,7 +76,7 @@ export function startAutomationsScheduler(): void {
 	log.info("Automations scheduler started", { tickMs: TICK_INTERVAL_MS });
 	// First tick runs immediately: it is also the offline missed-run detection.
 	void runAutomationsTick();
-	timer = setInterval(() => void runAutomationsTick(), TICK_INTERVAL_MS);
+	timer = setInterval(() => void traceJob("automations tick", runAutomationsTick), TICK_INTERVAL_MS);
 }
 
 export function stopAutomationsScheduler(): void {

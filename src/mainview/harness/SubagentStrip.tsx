@@ -19,7 +19,7 @@ const STATE_TONE = { setup: "text-fg-3", queued: "text-fg-3", running: "text-fg-
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
-	const { subagentId, label, role, state, elsewhere, route } = child;
+	const { subagentId, label, role, own, state, elsewhere, route } = child;
 	const asTab = useItemTabsAvailable(taskId);
 	const itemId = childItemId(subagentId);
 	const inFront = useItemInFront(taskId, itemPanelId(taskId, itemId)) && asTab;
@@ -38,7 +38,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:34rem)]:flex-row [@container(min-width:34rem)]:items-center [@container(min-width:34rem)]:gap-2">
 					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1" title={plainRefs(label)} data-testid="harness-active-label"><TaskRefText text={label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span>
 					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:34rem)]:contents">
-						<span className="shrink-0 text-agent [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-agent/15 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold" data-testid="harness-active-role">{t(ROLE_NAME[role])}</span>
+						<span className="max-w-40 shrink-0 truncate text-agent [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-agent/15 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold" data-testid="harness-active-role" title={own?.name}>{own?.name ?? t(ROLE_NAME[role])}</span>
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:max-w-[45%] [@container(min-width:34rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>}

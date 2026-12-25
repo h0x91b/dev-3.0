@@ -9,6 +9,7 @@ const rpc = vi.hoisted(() => ({
 	listHarnessAccounts: vi.fn(),
 	listHarnessModels: vi.fn(),
 	previewHarnessAutoAccount: vi.fn(),
+	getAgentRateLimits: vi.fn(),
 	openHarnessSignIn: vi.fn(),
 	getAgentLiveModels: vi.fn(),
 	modelCatalogGet: vi.fn(),
@@ -36,6 +37,11 @@ const opusConfig = "dev3-ask-changes|model=anthropic/claude-opus-5-6";
 const gptConfig = "dev3-ask-changes|model=openai/gpt-6.2";
 const usage = (accountId: string, percent: number, state: "room" | "full" = "room") => ({ accountId, state, windows: [{ id: "five_hour", usedPercent: percent, resetsAt: null, windowMinutes: 300 }], capturedAt: Date.now(), resetsAt: null });
 const autoPick: HarnessAutoPreview = { ok: true, accountId: "claude", label: "Claude", basis: "usage", reason: { code: "lowest-short", short: 12, nextShort: 70 } as never, accounts: [usage("mixed", 70), usage("claude", 12)] };
+
+const RESET = 2 * 3_600_000 + 38 * 60_000 + 30_000;
+/** What each account's own replies last said, as the limits report carries it. */
+const limits = (accountId: string, percent: number, providerId = "anthropic") => ({ source: "claude", accountId, providerId, capturedAt: Date.now(), creditsBalance: null, monthlyCredits: null, planType: null, windows: [{ id: "five_hour", usedPercent: percent, resetsAt: Date.now() + RESET, windowMinutes: 300 }] });
+const report = (...dev3Agent: unknown[]) => ({ snapshots: [], generatedAt: Date.now(), dev3Agent });
 
 let variant: LaunchVariant;
 function Launch({ start, favorites }: { start: LaunchVariant; favorites?: FavoriteAgentConfig[] }) {
@@ -70,6 +76,7 @@ beforeEach(() => {
 	serveAccounts([mixed, codex, claude, billing]);
 	rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => models[accountId]);
 	rpc.previewHarnessAutoAccount.mockResolvedValue(autoPick);
+	rpc.getAgentRateLimits.mockResolvedValue(report(limits("mixed", 70), limits("claude", 12)));
 	rpc.openHarnessSignIn.mockResolvedValue({ sessionId: "s", phase: "choose" });
 	rpc.getAgentLiveModels.mockResolvedValue({ status: "unknown" });
 	rpc.modelCatalogGet.mockResolvedValue({ providers: [], models: [] });
@@ -92,19 +99,19 @@ describe("Dev3AccountField", () => {
 		const user = userEvent.setup();
 		render(<Launch start={start()} />);
 		await settled();
-		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/^Claude \(1\) · claude@example\.test$/);
+		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/^Claude \(1\)claude@example\.test· team unknownSubscription$/);
 		expect(await trigger()).not.toHaveTextContent("gpt@example.test");
-		expect(screen.getByTestId("dev3-account-payment")).toHaveTextContent("Subscription");
+		expect(await trigger()).toHaveTextContent(/5h70% used · now|5h70% used/);
 		const panel = await openPanel(user);
 		const rows = within(panel).getAllByTestId("dev3-account-row");
 		expect(rows).toHaveLength(3);
-		expect(rows[0]).toHaveTextContent(/^Claude \(1\) · claude@example\.test.*70% used.*Subscription/);
-		expect(rows[1]).toHaveTextContent(/second@example\.test.*12% used.*Subscription/);
-		expect(rows[2]).toHaveTextContent(/^Claude API key · no email or team known.*Billing.*API key/);
+		expect(rows[0]).toHaveTextContent(/^Claude \(1\)claude@example\.test.*Subscription5h70% used · resets in 2h38m/);
+		expect(rows[1]).toHaveTextContent(/second@example\.test.*Subscription5h12% used/);
+		expect(rows[2]).toHaveTextContent(/^Claude API keyno email or team knownAPI“Billing”$/);
 		expect(panel).not.toHaveTextContent("ChatGPT (1)");
 		// The one not listed is named, with its own reason and the way to fix it.
 		const missing = within(panel).getByTestId("harness-account-without");
-		expect(missing).toHaveTextContent("ChatGPT (Codex) · other@example.test: no Claude sign-in.");
+		expect(missing).toHaveTextContent("ChatGPT (Codex)other@example.test· team unknownSubscriptionNo Claude sign-in");
 		for (const email of within(panel).getAllByText(/^\S+@example\.test$/)) expect(email).toHaveClass("streamer-private");
 	});
 
@@ -119,11 +126,28 @@ describe("Dev3AccountField", () => {
 		await act(async () => {});
 		const notes = within(await openPanel(user)).getAllByTestId("harness-account-without");
 		expect(notes.map((note) => note.getAttribute("data-reason"))).toEqual(["no-sign-in", "signed-out", "no-model"]);
-		expect(notes[1]).toHaveTextContent("Old work: signed out.Sign in");
-		expect(notes[2]).toHaveTextContent("Claude (2) · free@example.test · Personal: Claude Opus 5.6 isn't in its model list. Pick another model to use this account.");
+		expect(notes[1]).toHaveTextContent("Old workSigned outSign in");
+		expect(notes[2]).toHaveTextContent("Claude (2)free@example.test· PersonalSubscriptionClaude Opus 5.6 isn't in its model list. Pick another model to use this account.");
 		expect(within(notes[2]).queryByRole("button")).toBeNull();
 		await user.click(within(notes[0]).getByRole("button", { name: "Add sign-in" }));
 		expect(rpc.openHarnessSignIn).toHaveBeenCalledWith({ accountId: "codex" });
+	});
+
+	it("shows the plan and the team where the sign-in names them, and every limit with its reset", async () => {
+		const user = userEvent.setup();
+		const team = { id: "team", label: "Claude", createdAt: 7, signIns: [{ ...signIn("anthropic", "oauth", "work@example.test"), team: { kind: "team", name: "Acme" }, planLabel: "Max 5x" }] };
+		serveAccounts([team, billing], "team");
+		rpc.listHarnessModels.mockResolvedValue([OPUS]);
+		// Another provider's reading of the same account says nothing of this one.
+		rpc.getAgentRateLimits.mockResolvedValue(report(limits("team", 99, "openai-codex"), limits("team", 25)));
+		render(<Launch start={start()} />);
+		await waitFor(() => expect(screen.getByTestId("dev3-account-trigger")).toHaveTextContent("25% used"));
+		expect(await trigger()).toHaveTextContent(/^Claudework@example\.test· AcmeMax 5x5h25% used/);
+		const rows = within(await openPanel(user)).getAllByTestId("dev3-account-row");
+		expect(rows[0]).toHaveTextContent(/^Claudework@example\.test· AcmeMax 5x5h25% used · resets in 2h38m/);
+		expect(rows[0]).not.toHaveTextContent("Subscription");
+		expect(within(rows[0]).getByText("· Acme")).toHaveClass("streamer-private");
+		expect(rows[1]).not.toHaveTextContent("%");
 	});
 
 	it("lists every account's models once, whatever account is picked", async () => {
@@ -184,7 +208,7 @@ describe("Dev3AccountField", () => {
 			const user = await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, key]);
 			expect(variant.accountId).toBe("unpicked");
 			expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Choose who pays for GPT-6.2.");
-			await user.click(within(await openPanel(user)).getByText("Key"));
+			await user.click(within(await openPanel(user)).getByText("“Key”"));
 			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai/gpt-6.2", accountId: "key", harnessThinkingLevel: "high" });
 		});
 	});
@@ -215,6 +239,7 @@ describe("Dev3AccountField", () => {
 		["unread-models", "couldn't check which"],
 	] as const)("Auto that cannot choose (%s) says why, with no number made up", async (why, text) => {
 		rpc.previewHarnessAutoAccount.mockResolvedValue({ ok: false, why, earliestResetAt: null, message: "", accounts: [{ accountId: "claude", state: "unread", windows: [], capturedAt: null, resetsAt: null }] });
+		rpc.getAgentRateLimits.mockResolvedValue(report());
 		const user = userEvent.setup();
 		render(<Launch start={start({ accountId: "auto" })} />);
 		await settled();

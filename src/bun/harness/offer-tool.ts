@@ -88,11 +88,11 @@ export function offerExtension(call: HarnessOfferHost["call"]): ExtensionFactory
 			label: "Show permission requests",
 			exposure: "model-only",
 			description:
-				"Show the user the permission requests that other tasks' Claude Code terminal agents are stopped on, with buttons to allow one once or to deny it, so they need not open those tasks. " +
+				"Show the user the permission requests that other tasks' Claude Code and Codex terminal agents are stopped on, with buttons to allow one once or to deny it, so they need not open those tasks. " +
 				"dev3 reads each request itself and shows it in full. Only the user's click answers: you cannot answer, and you will not hear what they chose.",
 			promptSnippet: "Show the user other tasks' waiting permission requests, answered with one click",
 			promptGuidelines: [
-				"When another task's Claude Code terminal agent is stopped on a permission prompt, call show_permission_requests with every such task at once; do not send the user to that terminal and do not restate the command.",
+				"When another task's Claude Code or Codex terminal agent is stopped on a permission prompt, call show_permission_requests with every such task at once; do not send the user to that terminal and do not restate the command.",
 			],
 			executionMode: "sequential",
 			parameters: PERMISSION_PARAMETERS as never,

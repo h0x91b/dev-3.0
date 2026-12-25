@@ -5,8 +5,10 @@ name: Release build (macOS)
 # they differed ONLY by runner, the arch in cache keys / script args / artifact paths,
 # and one comment. See decisions/2026/08/06/extract-reusable-release-build-workflows.md.
 #
-# EVERY INPUT IS REQUIRED, NO DEFAULTS. A default here publishes the wrong channel or
-# publishes at all from a dry run, and every test stays green — see `publish` below.
+# EVERY INPUT IS REQUIRED, NO DEFAULTS: a default builds the wrong channel with every test green.
+#
+# THIS FILE ONLY BUILDS. It never writes to the bucket, a release or the tap: both callers publish
+# all platforms in one last job, through scripts/publish-release.ts.
 
 on:
   workflow_call:
@@ -23,30 +25,12 @@ on:
         description: "stable or canary — prefixes every artifact name and the update manifest"
         required: true
         type: string
-      tag:
-        description: "Tag or ref being built, used for the versioned S3 prefix"
-        required: true
-        type: string
-      publish:
-        # THE MOST DANGEROUS INPUT IN THIS FILE. In release.yml the S3 upload was gated
-        # per STEP by `needs.prepare.outputs.publish == 'true'`, and a reusable workflow
-        # CANNOT read its caller's `needs` context — so moving the step here without this
-        # input would silently turn every dry run into a live publish to the updater feed
-        # that real users poll, while the run stayed green.
-        #
-        # Callers MUST pass an explicit boolean comparison:
-        #     publish: ${{ needs.prepare.outputs.publish == 'true' }}
-        # A job output is a STRING, and a non-empty "false" string arrives truthy — which
-        # reproduces the identical catastrophe one file over with this `if:` present and
-        # correct. `workflow-windows-proof.test.ts` asserts both the guard and the call-site
-        # form.
-        description: "Whether to upload to S3. Pass an explicit boolean comparison, never a raw output string."
-        required: true
-        type: boolean
 
 jobs:
   build:
     runs-on: ${{ inputs.runsOn }}
+    # Longest successful build: 32 minutes. The rest is room for the network retries inside it.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
         with:
@@ -164,7 +148,7 @@ jobs:
           bun scripts/generate-changelog.ts
           bunx vite build
           bun run build:cli
-          bun scripts/electrobun.ts build --env=${{ inputs.channel }} || echo "::warning::electrobun build exited with $? (recovering artifacts)"
+          bun scripts/electrobun.ts build --env=${{ inputs.channel }}
 
       - name: Debug build output
         if: always()
@@ -301,34 +285,6 @@ jobs:
 
       - name: Create release artifacts
         run: bash ./scripts/create-release-artifacts.sh macos ${{ inputs.arch }} ${{ inputs.channel }}
-
-      - name: Upload artifacts to S3
-        if: inputs.publish
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: eu-west-1
-        run: |
-          TAG="${{ inputs.tag }}"
-          # The canary archive keeps only what `dev3 update` reads from it (tarballUrl() in
-          # src/shared/self-update.ts); the desktop feed is the bucket root, humans use the GitHub pre-release.
-          if [ "${{ inputs.channel }}" = "canary" ]; then
-            aws s3 sync "./artifacts-macos-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/$TAG/" \
-              --exclude "*" --include "dev3-cli-*.tar.gz"
-          else
-            aws s3 sync "./artifacts-macos-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/$TAG/"
-          fi
-          # THE MANIFEST GOES LAST, AND IT IS THE ONLY FILE CLIENTS DISCOVER BUILDS THROUGH.
-          # One sync of the whole directory uploaded `*-update.json` FIRST on 4 of 4 platforms
-          # (measured on run 31091740061), leaving a 2.25-2.99s window in which the manifest
-          # advertised a tarball that was not at the root path yet. Splitting the root sync in
-          # two closes that window; it does NOT make the publish atomic, and does not need to —
-          # a client polling between the two syncs reads the PREVIOUS manifest, which is correct.
-          aws s3 sync "./artifacts-macos-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/" \
-            --exclude "*.dmg" --exclude "*Setup*.tar.gz" --exclude "dev3-cli-*.tar.gz" \
-            --exclude "*-update.json"
-          aws s3 cp "./artifacts-macos-${{ inputs.arch }}/${{ inputs.channel }}-macos-${{ inputs.arch }}-update.json" \
-            "s3://h0x91b-releases/dev-3.0/"
 
       - name: Upload artifacts for release job
         uses: actions/upload-artifact@v5

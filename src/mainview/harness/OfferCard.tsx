@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { MessageOfferView, OfferBlockReason, OfferNotSentReason } from "../../shared/message-offers";
+import type { MessageOfferView, OfferBlockReason, OfferNotSentReason, OfferWaitReason } from "../../shared/message-offers";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
 import { TaskRefText } from "../components/TaskRefText";
@@ -34,6 +34,12 @@ const NOT_SENT: Record<Exclude<OfferNotSentReason, "refused">, TranslationKey> =
 	draft: "messageOffer.notSent.draft",
 	scrolled: "messageOffer.notSent.scrolled",
 	terminal: "messageOffer.notSent.terminal",
+};
+const WAITING: Record<OfferWaitReason, TranslationKey> = {
+	busy: "messageOffer.waiting.busy",
+	prompt: "messageOffer.waiting.prompt",
+	draft: "messageOffer.waiting.draft",
+	scrolled: "messageOffer.waiting.scrolled",
 };
 const SENT = { started: "messageOffer.sentStarted", steered: "messageOffer.sentSteered", answered: "messageOffer.sentAnswered" } as const;
 
@@ -102,6 +108,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 		state.kind === "sent" ? t(state.read ? "messageOffer.sentRead" : SENT[state.mode])
 		: state.kind === "queued" ? t(state.after === "step" ? "messageOffer.queuedStep" : "messageOffer.queued")
 		: state.kind === "sending" ? t("messageOffer.sending")
+		: state.kind === "waiting" ? t(WAITING[state.reason])
 		: state.kind === "changed" ? t(`messageOffer.changed.${state.reason}`)
 		: state.kind === "blocked" ? t(BLOCKED[state.reason])
 		: state.kind === "typed" ? t("messageOffer.typed")
@@ -196,7 +203,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 			{/* Always there, so a screen reader hears the outcome as it is written. */}
 			<p ref={status} tabIndex={-1} role="status" className={ready ? "sr-only" : `mt-2.5 break-words text-xs outline-none ${state.kind === "sent" ? "text-success-strong" : stuck ? "text-warning-strong" : "text-fg-3"}`} data-testid="offer-status">
 				{outcome}
-				{(stuck || state.kind === "typed") && recipient.seq > 0 && <> {link}</>}
+				{(stuck || state.kind === "typed" || state.kind === "waiting") && recipient.seq > 0 && <> {link}</>}
 			</p>
 			{!ready && copyButton && <div className="mt-3">{copyButton}{copyFailed}</div>}
 		</section>

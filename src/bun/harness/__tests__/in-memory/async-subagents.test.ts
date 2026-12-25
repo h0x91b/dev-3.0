@@ -12,6 +12,7 @@ describe("subagents beside their parent (H13a)", () => {
 			independentAt: number; requests: { at: number; heard: string[] }[]; stored: string[]; endedAt: { at: number; id: string }[]; names: Record<string, string>; sizes: number[];
 			beside: { active: string[]; running: string | null; card: unknown }; after: { active: number; results: number; card: unknown }; parts: string[]; childCalls: string[]; usage: { tokens: { output: number }; replies: number };
 		};
+		own: { stored: string[]; toldOf: number[]; started: unknown[]; refused: boolean; children: { tools: string[]; instructed: boolean }[]; parentReadsInstructions: boolean };
 		instant: { stored: string[]; runs: number };
 		queue: { most: number; stored: string[]; started: number };
 		stop: { stoppedInMs: number; quiet: { card: unknown; runs: number; stored: string[]; active: number }; stored: string[]; outcomes: string[]; causes: string[] };
@@ -19,7 +20,7 @@ describe("subagents beside their parent (H13a)", () => {
 		"stop-idle": { stopped: unknown; runs: number; stored: string[]; card: unknown };
 		race: { ended: number; stored: string[] }[];
 		isolation: { left: number; main: string[]; extra: string[] };
-		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
+		update: { asked: { card: unknown; active: string[] }; decision: string; early: boolean; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
 		"asks-early": { running: boolean; changes: string[] };
 		approve: { who: string; wrong: unknown; right: unknown; ran: string; stored: string[] };
 		confirms: { asked: string[]; ran: string; stored: string[] };
@@ -59,6 +60,17 @@ describe("subagents beside their parent (H13a)", () => {
 		expect(usage).toMatchObject({ replies: requests.length, tokens: { output: 5 * (requests.length + 4) } });
 	});
 
+	it("runs the user's own subagent by its name, read-only and on their instructions, and still goes on with it once deleted", () => {
+		const { own } = out();
+		expect(own.refused).toBe(true);
+		expect(own.stored).toEqual(["r:error", "r:settled"]);
+		expect(own.started).toEqual([{ role: "scout", own: "Reviewer", goesOn: false }, { role: "scout", own: "Reviewer", goesOn: true }]);
+		expect(own.children.length).toBeGreaterThanOrEqual(2);
+		for (const child of own.children) expect(child).toEqual({ tools: ["find", "grep", "ls", "read"], instructed: true });
+		expect(own.parentReadsInstructions).toBe(false);
+		expect(own.toldOf).toContain(1);
+	});
+
 	it("delivers children as fast as their own launch, together, once each", () => {
 		expect(out().instant.stored).toEqual(["a:settled", "b:settled", "c:settled"]);
 	});
@@ -70,7 +82,8 @@ describe("subagents beside their parent (H13a)", () => {
 
 	it("stops the children with the user's Stop, wakes nobody, and tells the agent with the next message", () => {
 		const { stop } = out();
-		expect(stop.stoppedInMs).toBeLessThan(5_000);
+		// By the Stop itself, not by the 10 s after which a turn that ignores it is cut off.
+		expect(stop.stoppedInMs).toBeLessThan(10_000);
 		expect(stop.quiet).toMatchObject({ runs: 1, stored: [], active: 0 });
 		// Whichever ended last, the turn or a child, the card no longer says the task works.
 		expect(stop.quiet.card).not.toHaveProperty("children");
@@ -112,6 +125,7 @@ describe("subagents beside their parent (H13a)", () => {
 		// It may ask before or after its parent's turn ends, and the end must not take the question off the card.
 		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
+		expect(update.early).toBe(false);
 		expect(update.restartedAfterMs).toBeLessThan(15_000);
 		// A person asked for it: no turn tells the parent before the restart is over, then each is told once.
 		expect(update.atRestart).toEqual([]);

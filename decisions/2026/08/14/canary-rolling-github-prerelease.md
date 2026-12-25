@@ -1,5 +1,7 @@
 # One rolling `canary` pre-release, not one release per publish
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: a Canary publishes every platform or none, so the `canary-assets.json` ledger and mixed-commit rows are gone. The single rolling page stands.
+
 ## Context
 
 Canary builds existed only as keys in the S3 update bucket. A person who wanted to shake out a

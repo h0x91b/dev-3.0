@@ -250,9 +250,9 @@ describe("dev3 pr create — merge watch", () => {
 		const watchUntilMerged = vi.fn(async () => true);
 		const context = ctx();
 
-		await handlePr("create", args({ title: "T" }), context, deps({}, { watchUntilMerged }).deps);
+		await handlePr("create", args({ title: "T" }), context, deps({ "gh api user": ok("home\n") }, { watchUntilMerged }).deps);
 
-		expect(watchUntilMerged).toHaveBeenCalledWith(context);
+		expect(watchUntilMerged).toHaveBeenCalledWith(context, "home");
 		expect(stdoutOutput).toContain("until merged");
 		expect(stdoutOutput).toContain("a red CI run");
 		expect(stdoutOutput).not.toContain("No watch armed");
@@ -283,16 +283,34 @@ describe("dev3 pr create — merge watch", () => {
 	it("asks the app for the branch's own PR with until merged, from this agent; reports no watch when unreachable", async () => {
 		mockSendRequest.mockResolvedValue({ ok: true, data: { prNumber: 42 } } as never);
 
-		expect(await realPrDeps.watchUntilMerged(ctx())).toBe(true);
+		expect(await realPrDeps.watchUntilMerged(ctx(), "home")).toBe(true);
 
 		const [socket, method, params] = mockSendRequest.mock.calls[0];
 		expect(socket).toBe("/tmp/x.sock");
 		expect(method).toBe("pr.watch.add");
-		expect(params).toMatchObject({ taskId: "task-1", projectId: "proj-1", until: "merged", sourceTaskId: "task-1" });
+		expect(params).toMatchObject({ taskId: "task-1", projectId: "proj-1", until: "merged", sourceTaskId: "task-1", githubLogin: "home" });
 		expect(params).not.toHaveProperty("prNumber");
 
 		mockSendRequest.mockRejectedValue(new Error("ECONNREFUSED"));
 		expect(await realPrDeps.watchUntilMerged(ctx())).toBe(false);
+	});
+});
+
+describe("dev3 pr create — an account without access", () => {
+	it("names the account and how to choose another, exits 65, and switches nothing", async () => {
+		for (const stderr of ["GraphQL: Could not resolve to a Repository with the name 'acme/app'. (repository)", "pull request create failed: GraphQL: must be a collaborator (createPullRequest)"]) {
+			stderrOutput = "";
+			const { deps: d, calls } = deps({ "gh pr create": fail(stderr), "gh api user": ok("work\n") });
+			await expect(handlePr("create", args({ title: "T" }), ctx(), d)).rejects.toThrow("EXIT_65");
+			expect(stderrOutput).toContain("GitHub account used: work.");
+			expect(stderrOutput).toContain("GH_TOKEN=");
+			expect(calls.filter((c) => c.args[1] === "create")).toHaveLength(1);
+			expect(calls.some((c) => c.args[1] === "switch")).toBe(false);
+		}
+		const { deps: other } = deps({ "gh pr create": fail("a pull request already exists") });
+		stderrOutput = "";
+		await expect(handlePr("create", args({ title: "T" }), ctx(), other)).rejects.toThrow("EXIT_1");
+		expect(stderrOutput).not.toContain("GitHub account used");
 	});
 });
 

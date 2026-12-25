@@ -8,6 +8,7 @@ import { CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PE
 import { CODEX_STOP_HOOK_FLAG, CODEX_STOP_HOOK_SUCCESS_JSON, TOLERATE_APP_OFFLINE_FLAG } from "../../shared/agent-hooks";
 import { allPullRequests } from "../../shared/task-pull-requests";
 import { sendRequest } from "../socket-client";
+import { callerGitHubLoginParams } from "../gh-login";
 import { senderAgentParams } from "../sender-agent";
 import { DESTRUCTIVE_APPROVAL_TARGET, isAgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import { printDetail, exitError, exitUsage } from "../output";
@@ -442,7 +443,7 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (startAfter.startAfter !== undefined) Object.assign(params, senderAgentParams(context));
 	if (description) params.description = description;
 	if (taskType) params.taskType = taskType;
-	if (prFlag) params.pr = prFlag;
+	if (prFlag) Object.assign(params, { pr: prFlag }, callerGitHubLoginParams());
 	if (branchFlag) params.branch = branchFlag;
 	if (ownWorktree) params.ownWorktree = true;
 	if (readSelfCompletionFlag(args) === true) params.selfCompletion = true;

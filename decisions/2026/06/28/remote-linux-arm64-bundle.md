@@ -1,5 +1,7 @@
 # 088 — `dev3 gui` Linux bundle URL is arch-aware (arm64 artifacts still pending)
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: linux-arm64 is no longer best effort; its failure stops the whole release.
+
 ## Context
 
 `dev3 gui` on Linux lazily downloads a desktop bundle from S3. The URL was

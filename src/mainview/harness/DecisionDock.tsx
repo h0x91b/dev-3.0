@@ -14,6 +14,8 @@ export interface DockedDecision {
 
 export const APPROVAL_DECISION = "approval";
 export const SUBAGENT_SETUP_DECISION = "subagents";
+/** Before the id of an own subagent the agent proposed. */
+export const KIND_PROPOSAL_DECISION = "subagent-kind:";
 export const PAYMENT_DECISION = "payment";
 export const questionDecision = (id: string): string => `question:${id}`;
 
@@ -31,7 +33,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();

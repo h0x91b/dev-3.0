@@ -23,6 +23,8 @@ export interface ThreadState {
 }
 
 export interface ThreadScheduling {
+	/** The number macOS tools show for this thread. */
+	threadId: string;
 	raise: () => boolean;
 	thread: () => ThreadState | null;
 	/** The memory macOS charges to the process. RSS also counts freed pages it has not taken back, gigabytes of them. */
@@ -46,6 +48,7 @@ export async function bindThreadScheduling(platform: NodeJS.Platform = process.p
 		const threadInfo = new DataView(new ArrayBuffer(THREAD_INFO_BYTES));
 		const rusage = new DataView(new ArrayBuffer(RUSAGE_V0_BYTES));
 		return {
+			threadId: String(threadId),
 			raise: () => lib.pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) === 0,
 			thread: () => {
 				const read = lib.proc_pidinfo(process.pid, PROC_PIDTHREADID64INFO, threadId, ptr(threadInfo.buffer as ArrayBuffer), THREAD_INFO_BYTES);

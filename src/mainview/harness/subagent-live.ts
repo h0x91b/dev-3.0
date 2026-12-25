@@ -2,7 +2,7 @@
  * What the pushes said about each subagent (H9), for its details: a store of its own, fed by one window
  * listener installed at import, so a child that starts before anything shows it is not missed.
  */
-import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
+import type { HarnessSubagentRole, OwnSubagentRef } from "../../shared/harness-subagent-roles";
 import { useSyncExternalStore } from "react";
 import type { HarnessActiveSubagent, HarnessConversationEvent, HarnessSubagentUsage, HarnessToolResult, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { HARNESS_EVENT } from "./useHarnessConversation";
@@ -20,6 +20,7 @@ export interface SubagentLive {
 	runId: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 	model: string | null;
 	modelLabel: string | null;
 	task: string;
@@ -73,7 +74,7 @@ export function joinSubagents(projectId: string, taskId: string, active: readonl
 	const missed = active.filter((child) => child.state !== "queued" && child.state !== "setup" && !known?.has(child.subagentId));
 	if (missed.length === 0) return;
 	const children = childrenOf(taskKey(projectId, taskId));
-	for (const { subagentId, label, role, model, modelLabel, task } of missed) children.set(subagentId, { subagentId, runId: "", label, role, model, modelLabel, task, tools: [], joined: true });
+	for (const { subagentId, label, role, own, model, modelLabel, task } of missed) children.set(subagentId, { subagentId, runId: "", label, role, ...(own ? { own } : {}), model, modelLabel, task, tools: [], joined: true });
 	notify();
 }
 
@@ -85,7 +86,7 @@ export function applySubagentEvent(event: HarnessConversationEvent): void {
 		return;
 	}
 	if (event.kind === "subagent-started") {
-		childrenOf(key).set(event.subagentId, { subagentId: event.subagentId, runId: event.runId, label: event.label, role: event.role, model: event.model, modelLabel: event.modelLabel, task: event.task, tools: [] });
+		childrenOf(key).set(event.subagentId, { subagentId: event.subagentId, runId: event.runId, label: event.label, role: event.role, ...(event.own ? { own: event.own } : {}), model: event.model, modelLabel: event.modelLabel, task: event.task, tools: [] });
 		notify();
 		return;
 	}

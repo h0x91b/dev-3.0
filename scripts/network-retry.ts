@@ -18,7 +18,8 @@ const NETWORK_FAILURES: RegExp[] = [
 	/Gateway Time-?out/i,
 	/The socket connection was closed unexpectedly/,
 	/\bECONNRESET\b/,
-	/NSURLErrorDomain Code=-100[15]\b/, // stapler / notarytool: request timed out, connection lost
+	/NSURLErrorDomain Code=-(100[15]|1202)\b/, // stapler / notarytool: timed out, connection lost, wrong certificate served
+	/hdiutil: create failed - Resource busy/, // a runner's disk image service, not the network; the next attempt gets a free one
 	/The network connection was lost/,
 	/A timestamp was expected but was not found/, // codesign: Apple's timestamp server gave no answer
 	/\bHTTP 50[0234]\b/, // gh release upload: "HTTP 502: Server Error"

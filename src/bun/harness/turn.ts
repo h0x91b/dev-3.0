@@ -9,7 +9,7 @@ import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from 
 import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
+import { beforeFailedRequests, canContinue, CONTINUATION_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
@@ -22,8 +22,10 @@ import { cappedModel, readContextCaps, refusedWindow, writeContextCap } from "./
 import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { confirmedTokens, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders } from "./meter";
+import { chatTokens, confirmedTokens, type ProjectionEntry, type RequestLedger } from "./context-projection";
+import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokens as tokenWords } from "./meter";
+import { countModel } from "./context-tokens";
+import { bringsResult, delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
 import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
@@ -34,18 +36,20 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
+import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
 import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
+import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
@@ -435,6 +439,15 @@ export function startHarnessTurn(
 		quiet.reminded();
 		return progressReminder(silence.batches, span(sinceUpdate));
 	};
+	/** What the call being made says about handing digging over; nothing where the agent has no `subagent` tool to do it with. */
+	const hintDelegation = (branch: readonly unknown[], chat: number): Pick<MeterStamp, "delegate" | "largeChat"> => {
+		if (request.subagent || request.compact || !session?.getActiveToolNames().includes(SUBAGENT_TOOL)) return {};
+		const digging = diggingOf(branch as Parameters<typeof diggingOf>[0], turnAt, stampOf, countModel(session.model?.id));
+		return {
+			...(largeChatDue(digging, chat) && !bringsResult(request.prompt) ? { largeChat: LARGE_CHAT_WORDS } : {}),
+			...(delegationDue(digging, chat) ? { delegate: delegationHint(tokenWords(digging.tokens)) } : {}),
+		};
+	};
 	/** Set once the turn can note where a crash may continue from. */
 	let stamped: () => void = () => {};
 	let session: AgentSession | null = null;
@@ -466,7 +479,7 @@ export function startHarnessTurn(
 	const steerNotes = new Map<string, string>();
 	const queuedNotes = new Map<string, object>();
 	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
-	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
+	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.goOn && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
@@ -807,6 +820,10 @@ export function startHarnessTurn(
 				// The next turn tries again: a disk that refuses must not stop this one.
 			}
 		}
+		if (request.goOn) {
+			const point = beforeFailedRequests(sessionManager.getBranch());
+			if (point) sessionManager.branch(point);
+		}
 		const openSession = sessionManager as unknown as OpenSession;
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
@@ -872,8 +889,16 @@ export function startHarnessTurn(
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
+		// The folder a terminal Claude task of this project reads: a pinned CLAUDE_CONFIG_DIR keeps ~/.claude out.
+		const claudeDir = request.claudeDir ?? claudeUserDir(home, request.taskEnv, request.cwd);
+		const userFiles = [...(userGlobal.ok ? [userGlobal] : []), ...readClaudeUserInstructions(claudeDir, request.cwd, request.foreignCode)].filter(
+			(file, index, all) => all.findIndex((other) => other.realPath === file.realPath) === index,
+		);
+		const userBlock = renderUserGlobalInstructions(userFiles);
+		const projectFiles = readClaudeProjectInstructions(request.cwd, request.foreignCode).map((file) => ({ path: file.path, content: scopedRuleText(file) }));
 		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
+		let leftOutSkills: { name: string; path: string }[] = [];
 		mcp = turnMcp(request);
 		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
 		let listAgain: () => void = () => {};
@@ -886,7 +911,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
@@ -901,16 +926,17 @@ export function startHarnessTurn(
 			agentsFilesOverride: (base) => {
 				droppedFiles = [];
 				return {
-					agentsFiles: harnessContextFiles(base.agentsFiles, {
+					agentsFiles: harnessContextFiles([...base.agentsFiles, ...projectFiles], {
 						cwd: request.cwd,
 						foreignCode: request.foreignCode,
 						home,
+						userFiles: userFiles.map((file) => file.realPath),
 						onSkip: (path, reason, linkTarget) => droppedFiles.push({ path, reason, ...(linkTarget ? { linkTarget } : {}) }),
 					}),
 				};
 			},
 			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
-			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home) as typeof base.skills }),
+			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir, (left) => { leftOutSkills = left; }) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
@@ -952,6 +978,7 @@ export function startHarnessTurn(
 				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
+				...(request.subagentKinds !== undefined && !request.subagent ? [{ name: SUBAGENT_KIND_LIST_EXTENSION, factory: subagentKindListExtension(request.subagentKinds) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
 				...(request.levelNote && !request.subagent && !request.compact ? [{ name: LEVEL_NOTE_EXTENSION, factory: levelNoteExtension(request.levelNote) }] : []),
 				// The host offers it to a coordinator's primary conversation only; a compaction gets the tool but no digest.
@@ -980,8 +1007,9 @@ export function startHarnessTurn(
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
+					const delegation = hintDelegation(branch, chatTokens(branch as readonly ProjectionEntry[], call));
 					const progress = remind(branch, cleaning);
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...(progress ? { progress } : {}) });
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...delegation, ...(progress ? { progress } : {}) });
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
@@ -1124,9 +1152,10 @@ export function startHarnessTurn(
 						skippedFiles: [
 							...(!userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason, scope: "user" as const }] : []),
 							...droppedFiles,
+							...leftOutSkills.map((skill) => ({ ...skill, reason: "claude-app-only" as const, scope: "user" as const })),
 						],
-						userFiles: userGlobal.ok ? [{ path: userGlobal.path, content: userGlobal.content, cutDev3Block: userGlobal.cutDev3Block }] : [],
-						userDirs: [agentDir, join(home, ".agents")],
+						userFiles: userFiles.map((file) => ({ path: file.path, content: file.content, ...("cutDev3Block" in file && file.cutDev3Block ? { cutDev3Block: true } : {}) })),
+						userDirs: [agentDir, join(home, ".agents"), claudeDir],
 						taskDir: request.cwd,
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
@@ -1141,6 +1170,7 @@ export function startHarnessTurn(
 						extensions: request.trustedExtensions ?? [],
 						messages: [
 							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
+							...(request.subagentKinds ? [{ part: "subagent-kinds" as const, text: request.subagentKinds }] : []),
 							...(request.handoffSummary ? [{ part: "handoff" as const, text: request.handoffSummary }] : []),
 						],
 						fileSize,
@@ -1272,6 +1302,7 @@ export function startHarnessTurn(
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
+				if (request.goOn && !providerError) retries.refill();
 				if (session && answerRefusal(session, reply)) {
 					// The run goes on without the image: this error blocks nothing.
 				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
@@ -1323,7 +1354,9 @@ export function startHarnessTurn(
 			const profile = profileReminder(section, pinnedMeterStyles(session.sessionManager));
 			recordMeterStyle(session.sessionManager, [responseStyleReminder(request.responseStyle), ...(profile ? [profile] : [])].join(" · "));
 		}
-		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
+		const { goOn } = request;
+		const firstOfTurn = goOn && sessionManager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user" && Date.parse(entry.timestamp) >= Date.parse(goOn.since))?.id;
+		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId ?? firstOfTurn);
 		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
 		if (!request.compact && early.length) {
@@ -1363,6 +1396,9 @@ export function startHarnessTurn(
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
+		} else if (goOn) {
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : goOnNote(sessionManager.getBranch()), { triggerTurn: true });
 		} else if (request.resumeEntryId) {
 			const branch = session.sessionManager.getBranch();
 			const index = branch.findIndex((entry) => entry.id === request.resumeEntryId && entry.type === "message" && entry.message.role === "user");
@@ -1372,7 +1408,7 @@ export function startHarnessTurn(
 				return;
 			}
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
-			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: RETRY_NOTE_TYPE, content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
 		} else {
 			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());

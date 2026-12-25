@@ -8,11 +8,11 @@ export const HARNESS_CONTEXT_SECTIONS = ["system", "instructions", "skills", "to
 export type HarnessContextSection = (typeof HARNESS_CONTEXT_SECTIONS)[number];
 
 /** Parts dev3 itself adds or knows by role; the tab translates them. Anything else carries its own `name`. */
-export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "progress", "profile", "notes", "user-global", "subagent-preamble", "response-style", "handoff"] as const;
+export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "progress", "profile", "notes", "user-global", "subagent-preamble", "response-style", "subagent-kinds", "handoff"] as const;
 export type HarnessContextPart = (typeof HARNESS_CONTEXT_PARTS)[number];
 
 /** Files the loader leaves out on purpose; the tab explains these and shows any other reason (an I/O error) raw. */
-export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only"] as const;
+export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only", "claude-app-only"] as const;
 export type HarnessContextSkip = (typeof HARNESS_CONTEXT_SKIPS)[number];
 
 /** Whose an instruction file is: the user's own (every project), this project's, or a folder's above the task folder. */

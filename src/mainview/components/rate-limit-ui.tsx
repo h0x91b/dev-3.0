@@ -232,6 +232,78 @@ export function WindowBarRow({
 export const ACCOUNT_CARD_CLASS =
 	"flex flex-col items-stretch gap-1 rounded-md border border-edge bg-raised/65 px-2 py-1";
 
+/** A name on an account card; `isPrivate` names a person or a team, so streamer mode blurs it. */
+export interface AccountNamePart {
+	text: string;
+	isPrivate: boolean;
+}
+
+export type AccountLineWrap = boolean | "clipped";
+
+/** The one line that says whose account it is: provider, name, team, plan. The usage panel and dev3 Agent's pickers share it. */
+export function AccountIdentityLine({
+	icon,
+	provider,
+	name,
+	organization,
+	planLabel,
+	chip,
+	trailing,
+	wrap = false,
+	testId,
+}: {
+	icon?: ReactNode;
+	provider: string;
+	name?: AccountNamePart | null;
+	organization?: AccountNamePart | null;
+	planLabel?: string | null;
+	/** What the account is where that is no plan: "API", or a subscription whose plan is not known. */
+	chip?: string | null;
+	trailing?: ReactNode;
+	/** Takes more lines instead of cutting names: a picker is where accounts are told apart. "clipped": each name keeps to one line, for a closed field. */
+	wrap?: AccountLineWrap;
+	testId?: string;
+}) {
+	const part = wrap === true ? "min-w-0 max-w-full [overflow-wrap:anywhere]" : wrap ? "min-w-0 max-w-full truncate" : "min-w-0 truncate";
+	return (
+		<span className={`flex min-w-0 items-center gap-x-1.5 ${wrap ? "flex-wrap gap-y-0.5" : ""}`} data-testid={testId}>
+			{icon}
+			<span className="text-fg-2 font-medium shrink-0">{provider}</span>
+			{name && <span className={`${part} text-fg-3 ${name.isPrivate ? "streamer-private" : ""}`}>{name.text}</span>}
+			{/* The workspace shrinks too. Held at its natural width it pushed the plan
+			    and "Default" chips off the panel's right edge instead of eliding. */}
+			{organization && <span className={`${part} ${wrap ? "text-fg-3" : "text-fg-muted"} ${organization.isPrivate ? "streamer-private" : ""}`}>· {organization.text}</span>}
+			{planLabel && <span className="text-accent text-micro px-1 py-px bg-accent/10 rounded shrink-0">{planLabel}</span>}
+			{/* API is an auth kind, not a warning — neutral chip, same as the workspace chip. */}
+			{chip && <span className="text-fg-3 text-micro px-1 py-px bg-raised rounded shrink-0">{chip}</span>}
+			{trailing}
+		</span>
+	);
+}
+
+/** The limits of one account on one line, for a closed field: no reset times, those are in its open list. */
+export function AccountLimitsCompact({ snap, now }: { snap: AgentRateLimitSnapshot; now: number }) {
+	const t = useT();
+	const labelOf = useWindowLabel();
+	return (
+		<span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums" data-testid="account-limits-compact">
+			{snap.windows.map((win, index) => {
+				const percent = Math.round(win.usedPercent);
+				return (
+					<span key={win.id} className="flex items-center gap-1.5 whitespace-nowrap">
+						<span className="font-medium text-fg-3">{labelOf(win)}</span>
+						<UsageBar percent={win.usedPercent} className="h-1 w-10" />
+						<span>
+							<span className={`font-semibold ${severityText(percent)}`}>{t("rateLimits.percentUsed", { percent })}</span>
+							{index === snap.windows.length - 1 && <CapturedAgeSuffix capturedAt={snap.capturedAt} now={now} />}
+						</span>
+					</span>
+				);
+			})}
+		</span>
+	);
+}
+
 /** Card headline: provider name, account identity, plan/API chips. */
 export function AccountCardHeader({
 	source,
@@ -260,23 +332,18 @@ export function AccountCardHeader({
 	// A Kimi row is named by its catalog provider; the group header already says "Kimi".
 	if (source === "kimi") return <span className="block min-w-0 truncate text-fg-2 font-medium">{displayName}</span>;
 	return (
-		<div className="flex items-center gap-1.5">
-			<span className="text-fg-2 font-medium shrink-0">{SOURCE_NAMES[source] ?? source}</span>
-			{displayName && <span className={`min-w-0 truncate text-fg-3 ${publicName ? "" : "streamer-private"}`}>{displayName}</span>}
-			{/* The workspace shrinks too. Held at its natural width it pushed the plan
-			    and "Default" chips off the panel's right edge instead of eliding. */}
-			{showOrg && <span className="min-w-0 truncate text-fg-muted streamer-private">· {account?.organization}</span>}
-			{account?.planLabel && (
-				<span className="text-accent text-micro px-1 py-px bg-accent/10 rounded shrink-0">{account.planLabel}</span>
-			)}
-			{/* API is an auth kind, not a warning — neutral chip, same as the workspace chip. */}
-			{account?.isApi && <span className="text-fg-3 text-micro px-1 py-px bg-raised rounded shrink-0">API</span>}
-			{unlimited && (
+		<AccountIdentityLine
+			provider={SOURCE_NAMES[source] ?? source}
+			name={displayName ? { text: displayName, isPrivate: !publicName } : null}
+			organization={showOrg && account?.organization ? { text: account.organization, isPrivate: true } : null}
+			planLabel={account?.planLabel}
+			chip={account?.isApi ? "API" : null}
+			trailing={unlimited && (
 				<span className="ml-auto text-success-strong text-micro px-1 py-px bg-success/10 rounded shrink-0 font-medium">
 					{t("rateLimits.unlimited")}
 				</span>
 			)}
-		</div>
+		/>
 	);
 }
 

@@ -4,6 +4,7 @@ import { exitAppNotRunning, exitUsage } from "./output";
 import { handleProjects } from "./commands/projects";
 import { handleSpaces } from "./commands/spaces";
 import { handleEpic } from "./commands/epic";
+import { handleSubagent } from "./commands/subagent";
 import { handleUserProfile } from "./commands/user-profile";
 import { handleTasks } from "./commands/tasks";
 import { handleTask } from "./commands/task";
@@ -51,6 +52,7 @@ import { handleSettings } from "./commands/settings";
 import { handleStatusLine } from "./commands/statusline";
 import { handleAgyHook } from "./commands/agy-hook";
 import { handleCodexHook } from "./commands/codex-hook";
+import { handleCodexPermissionWait } from "./commands/codex-permission-wait";
 import { handleCopilotHook } from "./commands/copilot-hook";
 import { handleCursorUsage } from "./commands/cursor-usage";
 import { handleCursorHook } from "./commands/cursor-hook";
@@ -108,7 +110,7 @@ Commands:
   dev3 review resolve <id> [--reply "..."] [--task <id>]  Close a comment you handled (8-char prefix works)
   dev3 review reply <id> "..." [--task <id>]  Answer a comment without closing it
   dev3 review reopen <id> [--task <id>]  Reopen a resolved comment
-  dev3 vents "name" "markdown"          File anonymous dev3-platform feedback (opt-in)
+  dev3 vents "name" "markdown"          File anonymous dev3-platform feedback
   dev3 events [--from <id|cursor|duration>] [--project <ref>|all] [--json]  Cross-task feed of notes and column moves
   dev3 stats productivity|usage|limits|memory|prices [--project <id>] [--since <dur|date>] [--json]  Read-only Stats page numbers
   dev3 approvals list [--project <id>] [--json]  Requests waiting for the user's answer (read only)
@@ -135,6 +137,7 @@ Commands:
   dev3 epic create --name "..." [--color #hex]  Create an epic (the user, or a coordinator task; exit 45 otherwise)
   dev3 epic update <name|id> [--name "..."] [--color #hex]  Rename or recolour an epic
   dev3 epic archive|unarchive <name|id>  Close or reopen an epic (there is no delete)
+  dev3 subagent propose --name "..." --when "..."  Show the user a subagent you wrote for them; they save it (exit 64 refused)
   dev3 user-profile [--json]            How well the user knows each topic, and how they like answers
   dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new]  Record a level (exit 60 read-only, 61 refused)
   dev3 automations list                 List project automations (scheduled agent runs)
@@ -362,6 +365,9 @@ async function main(): Promise<void> {
 			socketPath || context?.socketPath || null,
 			context,
 		);
+	}
+	if (command === "hook" && subcommand === "codex-permission-wait") {
+		return await handleCodexPermissionWait(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
 	}
 	if (command === "hook" && subcommand === "agy") {
 		// Internal lifecycle adapter. Answers SessionStart with the dev3 protocol and
@@ -602,6 +608,8 @@ async function main(): Promise<void> {
 			case "epic":
 			case "epics":
 				return await handleEpic(subcommand, args, socketPath, context);
+			case "subagent":
+				return await handleSubagent(subcommand, args, socketPath, context);
 			case "user-profile":
 				return await handleUserProfile(subcommand, args, socketPath, context);
 			case "tasks":

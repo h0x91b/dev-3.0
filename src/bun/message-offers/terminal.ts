@@ -1,9 +1,10 @@
 /**
- * Types an inline task button's text into a task's main terminal agent and presses Enter, on the user's click and only
- * when no direct route took it. Everything known to make keys unsafe is asked first, and again before the Enter; a check
+ * Types an inline task button's text into a task's main terminal agent and presses Enter, on the user's click: an agent
+ * takes typed text as its user's own words. Everything known to make keys unsafe is asked first, and again before the Enter; a check
  * and a key are still two steps, a risk the user accepted (`decisions/2026/12/22/type-offers-into-unconnected-terminals.md`).
  */
 import type { OfferNotSentReason } from "../../shared/message-offers";
+import { AGENT_MESSAGE_HOLD_HUMAN_IDLE_MS } from "../../shared/agent-message-hold-timing";
 import { PANE_INPUT_LIMITS, type PaneInputOutcome, type PaneInputStage, utf8Length } from "../../shared/pane-input";
 import { readTerminalInputBox, type TerminalInputBox } from "../../shared/terminal-input-box";
 import type { ScheduledMessageAuthor, Task } from "../../shared/types";
@@ -39,12 +40,13 @@ export async function mainTerminalAgent(task: Task): Promise<ScheduledMessageAut
 
 const notSent = (reason: OfferNotSentReason): TypedOutcome => ({ kind: "not-sent", reason });
 
-export async function typeIntoTerminal({ task, text, bound, stillWanted }: {
+export async function typeIntoTerminal({ task, text, bound, refusal }: {
 	task: Task;
 	text: string;
 	/** The agent the user was shown; without it, whoever is the main agent now. */
 	bound: ScheduledMessageAuthor | null;
-	stillWanted: () => Promise<boolean>;
+	/** The last look at the recipient, asked as the text is about to leave: why it may not, or null. */
+	refusal: () => Promise<OfferNotSentReason | null>;
 }): Promise<TypedOutcome> {
 	if (!canTypeIntoTerminals()) return notSent("terminal");
 	// Its hook reports the submission. Not noted as dev3's own prompt: these are the user's words.
@@ -54,11 +56,11 @@ export async function typeIntoTerminal({ task, text, bound, stillWanted }: {
 	const native = taskTerminalBackendIdentity(task) === "native";
 	const { paneId } = agent;
 	const key = agentMessageHoldKey(native ? "native" : "tmux", task.id, paneId);
-	const typed = await withPaneToType(key, () => typeInPane(task, agent, text, native, stillWanted));
+	const typed = await withPaneToType(key, () => typeInPane(task, agent, text, native, refusal));
 	return typed ?? notSent(hasStrandedAgentMessage(key) ? "draft" : "busy");
 }
 
-async function typeInPane(task: Task, agent: ScheduledMessageAuthor, text: string, native: boolean, stillWanted: () => Promise<boolean>): Promise<TypedOutcome> {
+async function typeInPane(task: Task, agent: ScheduledMessageAuthor, text: string, native: boolean, refusal: () => Promise<OfferNotSentReason | null>): Promise<TypedOutcome> {
 	const { paneId } = agent;
 	const promptOpen = () => agentPromptLedger.isPromptOpen(task.id, paneId);
 	if (native && !(await openNativePaneForInput(task, paneId))) return notSent("terminal");
@@ -70,9 +72,12 @@ async function typeInPane(task: Task, agent: ScheduledMessageAuthor, text: strin
 	const box = await inputBox(task, paneId, native);
 	if (box === "prompt") return notSent("prompt");
 	if (box === "draft") return notSent("draft");
-	if (!(await stillWanted())) return notSent("changed");
+	const refused = await refusal();
+	if (refused) return notSent(refused);
 	if ((await addressedAgentRefusal(task, agent, paneId)) !== null) return notSent("no-agent");
 	if (promptOpen()) return notSent("prompt");
+	// An empty box may still be one the user is about to fill.
+	if (humanTypedSince(task.id, Date.now() - AGENT_MESSAGE_HOLD_HUMAN_IDLE_MS)) return notSent("draft");
 	// Where the box cannot be read, keys after the last Enter are the only trace of a draft.
 	if (box === "unknown" && humanTypedSince(task.id, 0)) return notSent("draft");
 

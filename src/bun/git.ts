@@ -17,6 +17,7 @@ import { createLogger } from "./logger";
 import { CloneProgressParser } from "./clone-progress";
 import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
 import { spawn } from "./spawn";
+import { programCrumb, traceJob } from "./stall-breadcrumbs";
 import { DEV3_HOME } from "./paths";
 import { listDiffSnapshots, readDiffSnapshot, writeDiffSnapshot } from "./diff-snapshots";
 import { projectStorageKey } from "../shared/project-storage-key";
@@ -24,7 +25,7 @@ import { startBranchMissingMessage } from "../shared/preparation-failure";
 import { allProjectWorktreesRoots, taskDirFor } from "../shared/project-storage";
 import { ensureInProjectStorageDirs } from "./in-project-storage";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "./worktree-leftover";
-import * as github from "./github";
+import { runGitHubRead } from "./github-reader";
 
 const log = createLogger("git");
 const MAX_INLINE_DIFF_FILE_BYTES = 250_000;
@@ -199,6 +200,7 @@ export async function run(
 	});
 	// A cancel kills what git spawned too: a killed `worktree add` alone left its `reset --hard` checking out.
 	markCurrentPreparationTree(proc.pid);
+	void traceJob(programCrumb(finalCmd), () => proc.exited).catch(() => {});
 	const untrackProbe = defaultTimeoutFor(finalCmd) ? trackProbeGroup(proc.pid) : () => {};
 	// Start draining stdout/stderr immediately, BEFORE awaiting exit. Otherwise a
 	// command whose output exceeds the OS pipe buffer (~64KB) blocks on write with
@@ -3326,7 +3328,7 @@ export async function isBranchMergedViaGitHubPR(
 	const headSha = headShaResult.stdout.trim();
 	try {
 		const ghResult = project
-			? await github.runGitHub(
+			? await runGitHubRead(
 				project,
 				worktreePath,
 				["pr", "list", "--head", branchResult.stdout, "--state", "merged", "--json", "number,headRefOid", "--limit", "1"],

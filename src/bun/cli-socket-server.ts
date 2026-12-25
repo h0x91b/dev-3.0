@@ -12,6 +12,7 @@ import { automationHandlers } from "./cli-socket/automation-commands";
 import { boardMetadataHandlers } from "./cli-socket/board-metadata-commands";
 import { epicHandlers } from "./cli-socket/epic-commands";
 import { extensionHandlers } from "./cli-socket/extension-commands";
+import { subagentKindCommandHandlers } from "./cli-socket/subagent-kind-commands";
 import { userProfileCommandHandlers } from "./cli-socket/user-profile-commands";
 import { externalSenderHandlers } from "./cli-socket/external-sender-commands";
 import { claudeInboxHandlers } from "./cli-socket/claude-inbox-commands";
@@ -94,6 +95,7 @@ const handlers: Record<string, Handler> = {
 	...epicHandlers,
 	...extensionHandlers,
 	...userProfileCommandHandlers,
+	...subagentKindCommandHandlers,
 	...projectSettingsHandlers,
 	...globalSettingsHandlers,
 	...liveHandlers,

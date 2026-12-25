@@ -2,11 +2,13 @@ name: Release build (Linux)
 
 # One Linux platform of the release path, callable per architecture and per update
 # channel. Extracted from release.yml's build-linux-x64 job; every way build-linux-arm64
-# differed from it is a DECLARED INPUT below or a named unification — nothing inferred
-# from the arch. See decisions/2026/08/06/extract-reusable-release-build-workflows.md.
+# differed from it is a DECLARED INPUT below — nothing inferred from the arch.
+# See decisions/2026/08/06/extract-reusable-release-build-workflows.md.
 #
-# EVERY INPUT IS REQUIRED, NO DEFAULTS. A default publishes the wrong channel, or
-# publishes at all from a dry run, with every test still green.
+# EVERY INPUT IS REQUIRED, NO DEFAULTS: a default builds the wrong channel with every test green.
+#
+# THIS FILE ONLY BUILDS. It never writes to the bucket, a release or the tap: both callers publish
+# all platforms in one last job, through scripts/publish-release.ts.
 
 on:
   workflow_call:
@@ -23,38 +25,12 @@ on:
         description: "stable or canary — prefixes every artifact name and the update manifest"
         required: true
         type: string
-      tag:
-        description: "Tag or ref being built, used for the versioned S3 prefix"
-        required: true
-        type: string
-      publish:
-        # THE MOST DANGEROUS INPUT IN THIS FILE. In release.yml the S3 upload was gated
-        # per STEP by `needs.prepare.outputs.publish == 'true'`, and a reusable workflow
-        # CANNOT read its caller's `needs` context — so moving the step here without this
-        # input would silently turn every dry run into a live publish to the updater feed
-        # real users poll, while the run stayed green.
-        #
-        # Callers MUST pass an explicit boolean comparison:
-        #     publish: ${{ needs.prepare.outputs.publish == 'true' }}
-        # A job output is a STRING and a non-empty "false" arrives truthy, reproducing the
-        # identical catastrophe one file over with this `if:` present and correct.
-        description: "Whether to upload to S3. Pass an explicit boolean comparison, never a raw output string."
-        required: true
-        type: boolean
-      bestEffort:
-        # linux-arm64 only, today: the Electrobun desktop bundle for that target is not
-        # yet proven, and this platform must NEVER block a release of the established
-        # ones. Covers the job AND the artifact step as ONE decision — a best-effort job
-        # with a hard-failing artifact step is an incoherent combination, so they are not
-        # two inputs.
-        description: "Allow this platform's GUI bundle to fail without failing the release"
-        required: true
-        type: boolean
 
 jobs:
   build:
-    continue-on-error: ${{ inputs.bestEffort }}
     runs-on: ${{ inputs.runsOn }}
+    # Longest successful build: 11 minutes, 21 on a crawling apt mirror. A hung one once held a runner for 6 hours.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -70,9 +46,8 @@ jobs:
 
       # BOUNDED AND RETRIED, because `apt-get update` stalls instead of failing. On 2026-08-19 it
       # hung 27, 45 and 64 minutes across three canary runs, every time after fetching the last
-      # `InRelease` and then going silent — no error, no timeout, no output. A hung publish holds
-      # the `canary-publish` concurrency group, so one stalled runner queued-then-cancelled every
-      # later tick and the channel published nothing for hours.
+      # `InRelease` and then going silent — no error, no timeout, no output. A hung build
+      # held every later Canary back, so the channel published nothing for hours.
       #
       # THE MIRROR IS THE CAUSE, THE RETRY IS ONLY THE BACKSTOP — and that order was established
       # by measurement, not assumption. A first probe (32242999970) caught a healthy window and
@@ -170,7 +145,7 @@ jobs:
           bun scripts/generate-changelog.ts
           bunx vite build
           bun run build:cli
-          bun scripts/electrobun.ts build --env=${{ inputs.channel }} || echo "::warning::electrobun build exited with $? (recovering artifacts)"
+          bun scripts/electrobun.ts build --env=${{ inputs.channel }}
 
       - name: Debug build output
         if: always()
@@ -183,40 +158,8 @@ jobs:
       - name: Create CLI tarball
         run: bash ./scripts/create-cli-tarball.sh linux ${{ inputs.arch }}
 
-      # Best-effort on platforms whose GUI runtime may not exist yet (linux-arm64):
-      # `bestEffort` lets the step FAIL VISIBLY while the job continues, instead of the
-      # old `|| echo ::warning::` which made a missing bundle look like a passing step.
       - name: Create release artifacts
-        continue-on-error: ${{ inputs.bestEffort }}
         run: bash ./scripts/create-release-artifacts.sh linux ${{ inputs.arch }} ${{ inputs.channel }}
-
-      - name: Upload artifacts to S3
-        if: inputs.publish
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: eu-west-1
-        run: |
-          TAG="${{ inputs.tag }}"
-          # The canary archive keeps only what `dev3 update` reads from it (tarballUrl() in
-          # src/shared/self-update.ts); the desktop feed is the bucket root, humans use the GitHub pre-release.
-          if [ "${{ inputs.channel }}" = "canary" ]; then
-            aws s3 sync "./artifacts-linux-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/$TAG/" \
-              --exclude "*" --include "dev3-cli-*.tar.gz"
-          else
-            aws s3 sync "./artifacts-linux-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/$TAG/"
-          fi
-          # THE MANIFEST GOES LAST, AND IT IS THE ONLY FILE CLIENTS DISCOVER BUILDS THROUGH.
-          # One sync of the whole directory uploaded `*-update.json` FIRST on 4 of 4 platforms
-          # (measured on run 31091740061), leaving a 2.25-2.99s window in which the manifest
-          # advertised a tarball that was not at the root path yet. Splitting the root sync in
-          # two closes that window; it does NOT make the publish atomic, and does not need to —
-          # a client polling between the two syncs reads the PREVIOUS manifest, which is correct.
-          aws s3 sync "./artifacts-linux-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/" \
-            --exclude "*.dmg" --exclude "*Setup*.tar.gz" --exclude "dev3-cli-*.tar.gz" \
-            --exclude "*-update.json"
-          aws s3 cp "./artifacts-linux-${{ inputs.arch }}/${{ inputs.channel }}-linux-${{ inputs.arch }}-update.json" \
-            "s3://h0x91b-releases/dev-3.0/"
 
       - name: Upload artifacts for release job
         uses: actions/upload-artifact@v5

@@ -1,4 +1,4 @@
-import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
+import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
@@ -26,6 +26,8 @@ export interface HarnessToolResult {
 	notRun?: true;
 	/** The question an `ask_user` call asked, as its result names it. */
 	questionId?: string;
+	/** That call waited, and its result is the user's answer. */
+	answered?: true;
 	/** A `subagent` call's child, as a dev3 that ran it inside the call stored it (H9). */
 	subagent?: HarnessSubagentSummary;
 	/** A `subagent` call started this child and returned: its answer arrives later as a `HarnessSubagentPart`. */
@@ -73,6 +75,7 @@ export interface HarnessSubagentStart {
 	handle: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 }
 
 /** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
@@ -145,6 +148,7 @@ export interface HarnessSubagentRestartPart {
 	handle: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 }
 
 /** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
@@ -169,6 +173,7 @@ export interface HarnessSubagentSummary {
 	cardId: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
@@ -880,6 +885,10 @@ export interface HarnessRecovery {
 	kept?: true;
 	/** dev3 stopped retrying early: the agent stopped responding twice in a row before it reached the model. */
 	hungTwice?: true;
+	/** The failure passes by itself, and Retry goes on from the stored conversation without repeating what ran. */
+	goesOn?: true;
+	/** dev3 tries again by itself at `due` (epoch ms), or sooner once the network returns. */
+	wait?: { due: number; /** No network, or nothing answered at all; otherwise the service has trouble. */ offline: boolean };
 }
 
 export interface HarnessConversation {
@@ -1008,7 +1017,9 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
+		/** The wait before dev3 tries again was called off: read the conversation again. */
+		| { kind: "retry-wait" }
 		/**
 		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
 		 * model call (its context included), null until the turn's first call ended.
@@ -1041,7 +1052,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
 		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; model: string | null; modelLabel: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }

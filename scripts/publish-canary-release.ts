@@ -3,7 +3,7 @@
  *
  * Thin on purpose, like decide-canary-publish.ts: every rule lives in
  * `src/shared/canary-release.ts` where it is unit tested, and this file only does the I/O —
- * read the downloaded artifacts, move the tag, create-or-edit the release, upload the files.
+ * read the artifacts, move the tag, create-or-edit the release, upload the files.
  *
  * PRERELEASE AND NOT-LATEST ARE ASSERTED ON BOTH PATHS, create and edit. GitHub keeps
  * `/releases/latest` off prereleases, and that URL is load-bearing in two places outside CI:
@@ -11,20 +11,16 @@
  * download buttons point at it. A canary release that ever became Latest would send every
  * casual visitor an unsigned build of whatever main was at.
  *
- * PARTIAL RUNS ARE NORMAL. Each platform is skipped independently, so a run may carry only a
- * Windows zip; the ledger merge keeps the other platforms' rows and their real provenance
- * instead of letting the body claim they came from this run.
+ * ONE RUN, ONE COMMIT. publish-release.ts calls this only with every platform's files in hand, so
+ * whatever the release carries beyond them is from an older build and is removed.
  */
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-	CANARY_LEDGER_ASSET,
 	CANARY_RELEASE_TAG,
 	classifyCanaryArtifact,
-	mergeCanaryLedger,
-	parseCanaryLedger,
 	platformOfArtifact,
 	renderCanaryReleaseBody,
 	type CanaryAssetEntry,
@@ -66,13 +62,7 @@ function ghOrDie(args: string[], what: string) {
 }
 
 // ── What this run actually built ────────────────────────────────────────────
-let names: string[];
-try {
-	names = readdirSync(artifactDir).filter((name) => statSync(join(artifactDir, name)).isFile());
-} catch (err) {
-	console.error(`::error::${artifactDir} could not be read (${String(err)}). The job downloads the build artifacts into it, so an empty run should have been skipped by the job's \`if:\` rather than reaching this script.`);
-	process.exit(1);
-}
+const names = readdirSync(artifactDir).filter((name) => statSync(join(artifactDir, name)).isFile());
 
 const uploads: string[] = [];
 for (const name of names.sort()) {
@@ -81,48 +71,20 @@ for (const name of names.sort()) {
 	else console.log(`skip ${name} — ${verdict.reason}`);
 }
 
-if (uploads.length === 0) {
-	console.error("::error::this run produced no downloadable artifact, so refreshing the release would only rewrite its body. Fix: check the build jobs — the release job is gated on at least one of them succeeding.");
-	process.exit(1);
-}
-
-/**
- * The version comes out of THIS run's own manifest rather than package.json: the manifest is
- * what the publisher wrote (`1.44.0+canary.<sha>`), so the title cannot drift from the build.
- */
+// The version comes out of this run's own manifest, so the title cannot drift from the build.
 const manifest = names.find((name) => name.endsWith("-update.json"));
 if (!manifest) {
-	console.error("::error::no *-update.json among the artifacts, so the canary version cannot be read. Fix: create-release-artifacts.sh writes one per platform — check the build job's artifact upload.");
+	console.error("::error::no *-update.json among the artifacts, so the canary version cannot be read");
 	process.exit(1);
 }
-const version = (JSON.parse(readFileSync(join(artifactDir, manifest), "utf8")) as { version?: string }).version;
-if (!version) {
-	console.error(`::error::${manifest} carries no version field, which means a previous publish wrote a broken manifest`);
-	process.exit(1);
-}
+const { version } = JSON.parse(readFileSync(join(artifactDir, manifest), "utf8")) as { version: string };
 
 // ── Does the rolling release exist yet? ─────────────────────────────────────
-const releaseExists = gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "tagName"]).ok;
-
-/**
- * The ledger already on the release, if any. A missing or unreadable one is NOT fatal: it
- * degrades to "this run's assets only", which is honest — every row it prints still names the
- * run that produced that file.
- */
-let previous = null;
-if (releaseExists) {
-	const download = gh([
-		"release", "download", CANARY_RELEASE_TAG, "--repo", repo,
-		"--pattern", CANARY_LEDGER_ASSET, "--output", "-",
-	]);
-	if (download.ok) previous = parseCanaryLedger(download.stdout);
-	if (!previous) {
-		console.log(`::warning::no readable ${CANARY_LEDGER_ASSET} on the existing release, so rows for platforms this run did not build are dropped rather than guessed`);
-	}
-}
+const existing = gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"]);
+const releaseExists = existing.ok;
 
 const builtAt = new Date().toISOString();
-const fresh: CanaryAssetEntry[] = uploads.map((asset) => ({
+const assets: CanaryAssetEntry[] = uploads.map((asset) => ({
 	asset,
 	platform: platformOfArtifact(asset),
 	sha,
@@ -130,12 +92,8 @@ const fresh: CanaryAssetEntry[] = uploads.map((asset) => ({
 	builtAt,
 }));
 
-const ledger = mergeCanaryLedger(previous, fresh);
-const ledgerPath = join(artifactDir, CANARY_LEDGER_ASSET);
-writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, "\t")}\n`);
-
 const notesPath = join(artifactDir, "canary-release-notes.md");
-writeFileSync(notesPath, renderCanaryReleaseBody({ ledger, version, repoUrl, generatedAt: builtAt }));
+writeFileSync(notesPath, renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt: builtAt }));
 console.log("=== Release body ===");
 console.log(readFileSync(notesPath, "utf8"));
 
@@ -183,7 +141,7 @@ if (releaseExists) {
 // `--clobber` because the names are stable by design: one link in the app's own refusal
 // message, one link in a bug report, and they keep resolving to the current canary.
 // A 5xx from the upload API is GitHub's, not ours; `--clobber` makes a retry safe.
-for (const asset of [...uploads, CANARY_LEDGER_ASSET]) {
+for (const asset of uploads) {
 	const args = ["release", "upload", CANARY_RELEASE_TAG, join(artifactDir, asset), "--repo", repo, "--clobber"];
 	let lastError = "";
 	const code = await retryOnNetworkFailure(`uploading ${asset}`, async () => {
@@ -196,6 +154,11 @@ for (const asset of [...uploads, CANARY_LEDGER_ASSET]) {
 		process.exit(1);
 	}
 	console.log(`Uploaded ${asset}`);
+}
+
+for (const stale of existing.ok ? existing.stdout.split("\n").filter((name) => name && !uploads.includes(name)) : []) {
+	ghOrDie(["release", "delete-asset", CANARY_RELEASE_TAG, stale, "--repo", repo, "--yes"], `removing ${stale}`);
+	console.log(`Removed ${stale}: this build does not carry it`);
 }
 
 console.log(`::notice::Canary ${version} is on ${repoUrl}/releases/tag/${CANARY_RELEASE_TAG} (pre-release, not Latest) with ${uploads.length} downloadable files`);

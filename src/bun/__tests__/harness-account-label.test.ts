@@ -76,8 +76,8 @@ describe("whose sign-in it is, from auth.json alone", () => {
 				anthropic: { type: "oauth", access: "sk-ant-oat-fake" },
 			}),
 		).toEqual([
-			{ provider: "openai-codex", type: "oauth", email: "me@acme.test", team: { kind: "team" } },
-			{ provider: "openai", type: "oauth", email: "me@acme.test", team: { kind: "personal" } },
+			{ provider: "openai-codex", type: "oauth", email: "me@acme.test", team: { kind: "team" }, planLabel: "Team" },
+			{ provider: "openai", type: "oauth", email: "me@acme.test", team: { kind: "personal" }, planLabel: "Plus" },
 			{ provider: "github-copilot", type: "oauth", team: { kind: "team", name: "acme.ghe.test" } },
 			{ provider: "amazon-bedrock", type: "api_key", awsProfile: "acme-prod" },
 			{ provider: "anthropic", type: "oauth" },

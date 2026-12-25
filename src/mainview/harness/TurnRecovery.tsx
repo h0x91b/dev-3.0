@@ -43,7 +43,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	}, []);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
-	const { reason, runId, action, retries, failure: cause, nothingRan, kept, hungTwice } = recovery;
+	const { reason, runId, action, retries, failure: cause, nothingRan, kept, hungTwice, goesOn } = recovery;
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
 		if (!copied) return;
@@ -53,6 +53,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	const aboutAccount = cause && ["sign-in", "account-changed", "access"].includes(cause.kind);
 	const hint = () => {
 		if (failure) return failure;
+		if (goesOn) return t("harness.retryGoesOn");
 		if (hungTwice) return t("harness.hungTwice");
 		if (kept) return t("harness.messageKept");
 		if (action === "review") return nothingRan ? t("harness.nothingRan") : t("harness.reviewBeforeRetry");

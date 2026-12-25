@@ -20,7 +20,7 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -41,9 +41,10 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { HarnessAccountsContext, harnessAccountText, RunAccountName } from "../harness/HarnessAccountName";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
+import { RetryWait } from "../harness/RetryWait";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
-import { TOUCH_TARGET } from "../harness/touch-target";
+import { PILL_HIT_TARGET, TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
@@ -71,12 +72,16 @@ import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
 import { useTranscriptScroll } from "../harness/transcript-scroll";
 import { type ChatView, type EdgeStatus, useChatWindow } from "../harness/useChatWindow";
+import { USER_WORDS_ATTR, useUserJump } from "../harness/user-jump";
+import { UserJump } from "../harness/UserJump";
 import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
+import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
+import { useKindProposals } from "../harness/subagent-kinds";
 import { SubagentSetupCard } from "../harness/SubagentSetupCard";
 import { useSubagentSetup } from "../harness/subagent-roles";
 import { OptionButton } from "../harness/OptionText";
@@ -101,7 +106,7 @@ interface HarnessConversationViewProps {
 	shown?: boolean;
 }
 
-/** Chats this window saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
+/** Chats this window last saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
 const migratedChats = new Set<string>();
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -293,7 +298,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)}>
+				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)} userWords={part.kind === "text" ? !!part.text || pasted.length > 0 || total > 0 : part.kind !== "subagent-restart" && rowGlyph(part) === "you"}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "question" ? (
@@ -462,7 +467,7 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks"> & { at: string | null }; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
@@ -481,6 +486,7 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 			data-testid="harness-question"
 			data-question-id={question.id}
 			data-outcome={settled?.outcome}
+			{...(yours ? { [USER_WORDS_ATTR]: "" } : {})}
 		>
 			<div className="flex min-w-0 items-start gap-2">
 				<DecisionIcon decisionKey={questionDecision(question.id)} className="mt-[3px] size-3.5 shrink-0 text-fg-3" />
@@ -594,6 +600,8 @@ export interface AgentMessageProps {
 	dropped?: boolean;
 	/** The conversation's questions: an open one shows in the decision dock, a settled one as a record where it was asked. */
 	questions?: QuestionLookup;
+	/** Its question's record is where the answer shows: no row of the user's own holds it. */
+	answeredHere?: boolean;
 	/** How the user answered the question an older dev3 ended this message's turn on, and when. */
 	questionAnswer?: { text: string; at: string | null };
 	/** Its gutter: the time when it shows one, and the agent's glyph where it starts speaking again. */
@@ -647,7 +655,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 
 const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
 
-const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, topics, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, answeredHere = false, at = null, day = false, glyph = null, turnStats, newestTurn = false, topics, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -680,7 +688,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 			// An open question sits in the decision dock, and so will one the host is about to show.
 			if (questions.open.has(question.id) || (toolsRun && !result && !unnamed && !waitingIds?.has(block.id))) return;
 			const settled = questions.settled.get(question.id) ?? (questionAnswer && !result?.questionId ? { outcome: "answered" as const, answer: questionAnswer.text, at: questionAnswer.at } : undefined);
-			shown.push(<QuestionRecord key={block.id} question={question} settled={settled} projectId={projectId} taskId={taskId} />);
+			shown.push(<QuestionRecord key={block.id} question={question} settled={settled} yours={result?.answered || (answeredHere && settled?.outcome === "answered")} projectId={projectId} taskId={taskId} />);
 			return;
 		}
 		const state = toolState(result, toolsRun, waitingIds?.has(block.id) === true);
@@ -725,7 +733,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 					<div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2" data-testid="harness-turn-actions">
 						{copyText && <CopyButton text={copyText} label={t("harness.copyAsMarkdown")} testId="harness-copy-reply" className={`-ms-1.5 ${copyResting ? "" : TURN_ACTION_REVEAL}`} />}
 						{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
-						{topics && !stopped && !error && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
+						{topics && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
 					</div>
 				)}
 			</article>
@@ -848,9 +856,8 @@ function PageEdge({ side, status, onLoad }: { side: HistorySide; status: EdgeSta
 	const t = useT();
 	const loading = status === "loading";
 	const older = side === "older";
-	// The margin keeps the newer edge clear of the Jump to latest pill.
 	return (
-		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted ${older ? "" : "mb-10"}`} data-testid={`harness-${side}-edge`} data-status={status}>
+		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted`} data-testid={`harness-${side}-edge`} data-status={status}>
 			{status === "failed" && <span role="alert" className="text-danger-strong">{t(older ? "harness.olderFailed" : "harness.newerFailed")}</span>}
 			<button type="button" aria-disabled={loading} aria-busy={loading} onClick={() => !loading && onLoad(side)} className={`ghost px-2 py-1 text-xs ${TOUCH_TARGET}`}>
 				{t(status === "failed" ? "harness.retry" : loading ? (older ? "harness.olderLoading" : "harness.newerLoading") : older ? "harness.loadOlder" : "harness.loadNewer")}
@@ -914,6 +921,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
 	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	const subagentSetup = useSubagentSetup(projectId, taskId);
+	const kindProposals = useKindProposals(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -1003,9 +1011,21 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const shownMessages = useRef(messages);
 	shownMessages.current = messages;
 	const textScale = useChatTextScale();
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: paging.onMove });
+	const jumpMoved = useRef<() => void>(() => {});
+	const { onMove: onPageMove } = paging;
+	const onReaderMove = useCallback((direction: "up" | "down") => {
+		jumpMoved.current();
+		onPageMove(direction);
+	}, [onPageMove]);
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: onReaderMove });
 	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
+	const { onMove: onJumpMove, ...userJump } = useUserJump({
+		projectId, taskId, paging, view, atEnd: stuck && !hasNewer,
+		onFailed: (side) => toast.error(t(side === "previous" ? "harness.olderFailed" : "harness.newerFailed")),
+		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
+	});
+	jumpMoved.current = onJumpMove;
 	const chatSession = state.status === "ready" ? state.conversation.sessionId : undefined;
 	const revealAnchor = useCallback(async (anchor: HarnessDiscussionAnchor) => {
 		if (!chatSession) return;
@@ -1161,7 +1181,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => {
 		// What a discussion's turn did is said by its thread.
 		if (!ended || quietTurn.current) return;
-		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: failureText(t, ended) ?? ended.outcome }));
+		setAnnouncement(ended.retrying ? t("harness.waitAnnounce") : ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: failureText(t, ended) ?? ended.outcome }));
 	}, [ended, t]);
 
 	// The summary's wait ends out of sight of a screen reader: say it is ready (a failure announces itself as an alert).
@@ -1404,7 +1424,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const empty = messages.length === 0 && !live && !recovery && !preview && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
-	if (handoff?.state === "preparing" && chat?.promoteOnHandoff) migratedChats.add(taskId);
+	// The record says whether a preparing chat still migrates: a newer choice drops the mark. Settling keeps the answer.
+	if (chat?.handoff?.state === "preparing") {
+		if (chat.promoteOnHandoff?.migrate) migratedChats.add(taskId);
+		else migratedChats.delete(taskId);
+	}
 	const migrating = migratedChats.has(taskId);
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
@@ -1421,6 +1445,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
+		...kindProposals.map((proposal) => ({ key: `${KIND_PROPOSAL_DECISION}${proposal.id}`, label: t("subagentKinds.proposalTitle", { name: proposal.input.name }), tall: true, card: <SubagentKindProposalCard projectId={projectId} taskId={taskId} proposal={proposal} /> })),
 		...openQuestions.map((question) => ({
 			key: questionDecision(question.id),
 			label: plainRefs(visibleApprovalText(question.question)),
@@ -1524,6 +1549,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					dropped={message.dropped}
 					questions={questions}
 					questionAnswer={answers.get(index)}
+					answeredHere={answeredBy.has(index) || answers.has(index)}
 					{...timeOf(message.at)}
 					glyph={speaker("agent")}
 					projectId={projectId}
@@ -1600,7 +1626,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							: <HandoffFailed handoff={handoff} migrating={migrating} />
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
+						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-2 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{hasOlder && <PageEdge side="older" status={paging.edges.older} onLoad={paging.load} />}
 							{handoff && !hasOlder && (
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
@@ -1628,7 +1654,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
 								</StreamRow>
 							)}
-							{recovery && (
+							{recovery?.wait && !hibernated && (
+								<StreamRow>
+									<RetryWait projectId={projectId} taskId={taskId} recovery={recovery} wait={recovery.wait} blocked={!!activeEdit} refresh={reload} />
+								</StreamRow>
+							)}
+							{recovery && (!recovery.wait || hibernated) && (
 								<StreamRow>
 									<TurnRecovery
 										key={recovery.runId}
@@ -1662,14 +1693,18 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
-				{((!stuck && !markerInView) || hasNewer) && !empty && !handoffAlone && (
-					<div className="dev3-ui absolute bottom-3 left-1/2 z-[6] -translate-x-1/2">
-						<button type="button" onClick={showLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
+			</div>
+			{!empty && !handoffAlone && (
+				// A row of its own under the transcript, always there: nothing floats over text, and nothing shifts when the pill shows.
+				<div className={`dev3-ui ${HARNESS_COLUMN} flex shrink-0 items-center justify-end gap-3 py-1`} data-testid="harness-jump-row">
+					{((!stuck && !markerInView) || hasNewer) && (
+						<button type="button" onClick={showLatest} className={`rounded-full px-3 py-1 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
 						</button>
-					</div>
-				)}
-			</div>
+					)}
+					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
+				</div>
+			)}
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>

@@ -7,6 +7,7 @@ import { loadSettings } from "./settings";
 import { dispatchGuardedLifecycleEvent } from "./lifecycle/service";
 import { confirmAutoHibernate } from "./auto-hibernate-guard";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { getPushMessage } from "./rpc-handlers/shared";
 
 const log = createLogger("auto-hibernate");
@@ -40,7 +41,7 @@ export function startAutoHibernate(): void {
 		onError: error => log.warn("Inactivity check failed", { error: String(error) }),
 		now: Date.now,
 	});
-	timer = setInterval(() => { void scheduler?.tick(); }, 30_000);
+	timer = setInterval(() => { void traceJob("hibernate check", async () => scheduler?.tick()); }, 30_000);
 	timer.unref?.();
 }
 

@@ -1,5 +1,6 @@
 import {
 	PR_WATCH_MAX_PINNED_PRS,
+	PR_WATCH_NO_ACCESS_PREFIX,
 	PR_WATCH_NO_PR_PREFIX,
 	PR_WATCH_PR_FINISHED_PREFIX,
 	PR_WATCH_REQUESTS,
@@ -12,11 +13,12 @@ import { formatPrRef } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
 import * as git from "../git";
 import * as github from "../github";
+import { GitHubTimeoutError, PullRequestMissingError, RepositoryAccessError } from "../github-read-errors";
 import { addPrWatch, clearPrWatches } from "../pr-watch-runner";
 import { sendingChatId } from "../harness-sender";
 import { captureSenderAgent } from "../scheduled-message-author";
 import { senderEvidenceOf } from "../sender-evidence";
-import type { Handler } from "./shared";
+import { githubLoginParam, type Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
 
 /** Every `gh` call here is capped, so the CLI's own socket timeout (set longer) never fires first. */
@@ -26,17 +28,29 @@ function noPr(message: string): Error {
 	return new Error(`${PR_WATCH_NO_PR_PREFIX}${message}`);
 }
 
+/** No access, no such PR and no answer are three different things to do next, so each says its own. */
+function readFailure(error: unknown): Error {
+	if (error instanceof RepositoryAccessError) return new Error(`${PR_WATCH_NO_ACCESS_PREFIX}${error.message}`);
+	if (error instanceof GitHubTimeoutError) return noPr("GitHub did not answer in time, so dev3 does not know whether the pull request exists. Try again.");
+	if (error instanceof PullRequestMissingError) return noPr(`${error.message}.`);
+	return new Error(`Could not read the pull request from GitHub: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+function readOptions(githubLogin: string | undefined) {
+	return { timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true, throwOnFailure: true, ...(githubLogin ? { githubLogin } : {}) };
+}
+
 /**
  * Without `--pr` the watch follows the open PR of the task's branch, which is what the
  * poller samples. A recorded PR that is no longer open is never a fallback: the agent
  * would be told about a finished PR while it waits for the new one.
  */
-async function resolveBranchPr(project: Project, task: Task, worktree: string): Promise<{ number: number; url: string }> {
+async function resolveBranchPr(project: Project, task: Task, worktree: string, githubLogin?: string): Promise<{ number: number; url: string }> {
 	const branch = (await git.getCurrentBranch(worktree)) ?? task.branchName ?? "";
 	// Forced: the poller's cached "no PR" for this branch outlives a `dev3 pr create` run seconds ago.
-	const { pr } = await github.findOpenPullRequest(project, worktree, branch, { timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true });
+	const { pr } = await github.findOpenPullRequest(project, worktree, branch, readOptions(githubLogin)).catch((error) => { throw readFailure(error); });
 	if (!pr) {
-		throw noPr(`No open pull request found for ${branch || "this task"} (or GitHub did not answer in time). Open it with \`dev3 pr create\`, try again, or name any open PR of the repository with --pr <N>.`);
+		throw noPr(`No open pull request found for ${branch || "this task"}. Open it with \`dev3 pr create\`, try again, or name any open PR of the repository with --pr <N>.`);
 	}
 	return { number: pr.number, url: pr.url };
 }
@@ -48,11 +62,11 @@ type ResolvedPr = { number: number; url: string; pinned: false } | { number: num
  * heads included. When it is the open PR of this task's own branch it is the branch
  * watch, exactly as without `--pr`; any other PR is pinned to its number.
  */
-async function resolveNamedPr(project: Project, task: Task, worktree: string, prNumber: number): Promise<ResolvedPr> {
-	const result = await github.readTaskPullRequest(project, worktree, "", prNumber, { timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true });
+async function resolveNamedPr(project: Project, task: Task, worktree: string, prNumber: number, githubLogin?: string): Promise<ResolvedPr> {
+	const result = await github.readTaskPullRequest(project, worktree, "", prNumber, readOptions(githubLogin)).catch((error) => { throw readFailure(error); });
 	const pr = result?.pr;
 	if (!pr || pr.number !== prNumber) {
-		throw noPr(`No pull request ${formatPrRef(prNumber)} in this project's repository (or GitHub did not answer in time).`);
+		throw noPr(`No pull request ${formatPrRef(prNumber)} in this project's repository.`);
 	}
 	const state = typeof pr.state === "string" ? pr.state.toUpperCase() : "";
 	if (state !== "OPEN") {
@@ -62,7 +76,7 @@ async function resolveNamedPr(project: Project, task: Task, worktree: string, pr
 	// A review task's branch carries somebody else's head: its PR is followed, never adopted as the task's own.
 	if (!task.foreignCode && branch && pr.headRefName === branch) {
 		// A fork PR can share the branch name; only the PR the poller samples for this branch is the task's own.
-		const own = await resolveBranchPr(project, task, worktree).catch(() => null);
+		const own = await resolveBranchPr(project, task, worktree, githubLogin).catch(() => null);
 		if (own?.number === prNumber) return { ...own, pinned: false };
 	}
 	if (typeof pr.headRefOid !== "string" || !pr.headRefOid) throw new Error(`GitHub returned no head commit for pull request ${formatPrRef(prNumber)}.`);
@@ -95,9 +109,10 @@ export const prWatchHandlers: Record<string, Handler> = {
 		if (explicit !== null && !(Number.isInteger(explicit) && explicit > 0)) throw new Error("--pr takes a pull request number.");
 		// The PR poller only walks git projects, so a watch on an Operations task would be stored and never fire.
 		if (project.kind === "virtual") throw new Error("PR watch is not available for Operations tasks yet — check the PR with gh.");
+		const githubLogin = githubLoginParam(params);
 		const pr: ResolvedPr = explicit === null
-			? { ...(await resolveBranchPr(project, task, worktree)), pinned: false }
-			: await resolveNamedPr(project, task, worktree, explicit);
+			? { ...(await resolveBranchPr(project, task, worktree, githubLogin)), pinned: false }
+			: await resolveNamedPr(project, task, worktree, explicit, githubLogin);
 		if (pr.pinned) {
 			const followed = pinnedPrNumbers(task.prWatches);
 			if (!followed.includes(pr.number) && followed.length >= PR_WATCH_MAX_PINNED_PRS) {

@@ -114,7 +114,7 @@ describe("readUserGlobalInstructions", () => {
 	it("renders its own tagged block with the content, not a pointer to read it", () => {
 		const read = readInstructionFile(write(join(home, ".agents", "AGENTS.md"), "Always X.\n"));
 		if (!read.ok) throw new Error(read.reason);
-		const block = renderUserGlobalInstructions(read);
+		const block = renderUserGlobalInstructions([read]);
 		expect(block).toContain(`<${USER_GLOBAL_INSTRUCTIONS_TAG} path="${join(home, ".agents", "AGENTS.md")}">\nAlways X.\n</${USER_GLOBAL_INSTRUCTIONS_TAG}>`);
 	});
 });
@@ -198,6 +198,17 @@ describe("harnessContextFiles", () => {
 		const read = (path: string) => (asked.push(path), readInstructionFile(path));
 		expect(harnessContextFiles([file(join(checkout, "AGENTS.md"))], { ...policy, read })).toEqual([]);
 		expect(asked).toEqual([join(checkout, "AGENTS.MD"), join(checkout, "CLAUDE.md")]);
+	});
+
+	it("reports no skip for a loaded file that is listed twice under the same path", () => {
+		const checkout = join(root, "repo");
+		const listed = file(write(join(checkout, "CLAUDE.md"), "PROJECT"));
+		const alias = file(join(checkout, "alias.md"));
+		symlinkSync(listed.path, alias.path);
+		const skipped: [string, string][] = [];
+		const onSkip = (path: string, reason: string) => skipped.push([path, reason]);
+		expect(harnessContextFiles([listed, { ...listed }, alias], { cwd: checkout, foreignCode: false, home, onSkip })).toEqual([listed]);
+		expect(skipped).toEqual([[alias.path, "duplicate"]]);
 	});
 
 	it("loads one file once however many paths lead to it, the global file included", () => {

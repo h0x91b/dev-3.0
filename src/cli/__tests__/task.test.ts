@@ -20,6 +20,12 @@ vi.mock("../stdin", () => ({
 	readStdin: vi.fn(),
 }));
 
+// Its own test is in pr-watch.test.ts; here a GH_TOKEN in the environment must not reach the real gh.
+vi.mock("../gh-login", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../gh-login")>()),
+	callerGitHubLoginParams: vi.fn(() => ({})),
+}));
+
 // Mock sendRequest so we never hit a real socket
 vi.mock("../socket-client", () => ({
 	sendRequest: vi.fn(),
@@ -27,6 +33,7 @@ vi.mock("../socket-client", () => ({
 
 import { sendRequest } from "../socket-client";
 import { readStdin } from "../stdin";
+import { callerGitHubLoginParams } from "../gh-login";
 import { readProjectDirect } from "../context";
 const mockSend = vi.mocked(sendRequest);
 const mockReadStdin = vi.mocked(readStdin);
@@ -360,6 +367,12 @@ describe("task create", () => {
 			await handleTask("create", args([], { project: "proj-001", title: "X", pr: "5", type: "standard" }), SOCKET, null);
 			expect(lastParams()).not.toHaveProperty("taskType");
 			expect(lastParams().pr).toBe("5");
+
+			resetIO();
+			mockSend.mockResolvedValue(okResp(createdTask));
+			vi.mocked(callerGitHubLoginParams).mockReturnValueOnce({ githubLogin: "home" });
+			await handleTask("create", args([], { project: "proj-001", title: "X", pr: "5" }), SOCKET, null);
+			expect(lastParams().githubLogin).toBe("home");
 		});
 
 		it("sends --branch without implying a type, and --worktree with it", async () => {

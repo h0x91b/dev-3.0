@@ -19,11 +19,13 @@ import type { HarnessImageGenCall, HarnessImageGenHost } from "./image-gen-tool"
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
+import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
-import type { HarnessSubagentRole, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
+import type { SubagentKind } from "../../shared/harness-subagent-kinds";
+import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } from "./subagent-routing";
-import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, subagentRequest, subagentSessionId, subagentWallMs } from "./subagents";
+import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, type SubagentParams, subagentRequest, subagentRoleName, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
 import { ToolProgress } from "./tool-progress";
 import { readHarnessUsage } from "./session-usage";
@@ -48,9 +50,9 @@ export interface SubagentDeskDeps {
 /** Who runs one chat's children (`subagent-routing.ts`), with the extensions of the turn that started them. */
 export interface SubagentRoutes {
 	/** Checks the model and effort a call names; the error is for its agent, and nothing has started. */
-	named: (call: { role: HarnessSubagentRole; model?: string; effort?: HarnessThinkingLevel }) => Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }>;
+	named: (call: { role: HarnessSubagentRole; own?: SubagentKind; model?: string; effort?: HarnessThinkingLevel }) => Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }>;
 	prepare: (spawn: SubagentSpawn, signal: AbortSignal) => Promise<PreparedSubagent>;
-	open: (route: SubagentRoute, role: HarnessSubagentRole) => Promise<OpenedRoute>;
+	open: (route: SubagentRoute, role: HarnessSubagentRole, own?: OwnSubagentRef) => Promise<OpenedRoute>;
 	/** Its provider turned a child away, or its turn failed otherwise. */
 	failed: (route: SubagentRoute, end: SubagentFailedEnd) => void;
 	/** The user's context limits of the account a child runs on. */
@@ -60,7 +62,7 @@ export interface SubagentRoutes {
 /** What {@link HeldSubagent} does not keep, read fresh for the child's start. */
 export interface HeldSubagentStart {
 	routes: SubagentRoutes;
-	request: Pick<HarnessTurnRequest, "cwd" | "taskEnv" | "extensionPaths" | "trustedExtensions">;
+	request: Pick<HarnessTurnRequest, "cwd" | "taskEnv" | "claudeDir" | "extensionPaths" | "trustedExtensions">;
 	approvals: boolean;
 }
 
@@ -105,6 +107,7 @@ interface LiveChild {
 	handle: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 	/** Fixed before it waits for a slot; from then on only the user moves it, when its account fails before it begins. */
 	route?: SubagentRoute;
 	problem?: RouteProblem;
@@ -161,17 +164,23 @@ export class SubagentDesk {
 		return this.of(key).length;
 	}
 
+	/** The user's own subagent the child behind `handle` started as; null when it was a built-in one. */
+	startedKind(chat: SubagentChat, handle: string): SubagentKind | null {
+		const child = subagentState(readLedger(chat.dir)).children.find((each) => each.handle === handle);
+		return child?.own ? readStartedKind(chat.dir, child.sessionId) : null;
+	}
+
 	/**
 	 * Records the child and answers at once. The record is written first, so a child that ends before the agent reads
 	 * this answer already has the id its result names.
 	 */
-	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: HarnessSubagentCall, routes: SubagentRoutes, asked?: SubagentCallChoice): HarnessSubagentReply {
+	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: Omit<HarnessSubagentCall, "params"> & { params: SubagentParams }, routes: SubagentRoutes, asked?: SubagentCallChoice, kind?: SubagentKind): HarnessSubagentReply {
 		const live = this.of(chat.key);
 		if (live.length >= this.limits.outstanding) {
 			return { ok: false, error: `not started: ${live.length} subagents already run or wait. Start more once some have ended` };
 		}
 		const { restartOf } = call.params;
-		const replaced = restartOf === undefined ? null : this.restarted(chat, restartOf, call.params.role);
+		const replaced = restartOf === undefined ? null : this.restarted(chat, restartOf, call.params.role, kind);
 		if (replaced && "error" in replaced) return { ok: false, error: replaced.error };
 		const lease = chat.lease();
 		try {
@@ -179,19 +188,21 @@ export class SubagentDesk {
 			const spawn = this.nextSpawn(chat.dir, parent);
 			const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 			Atomics.store(approvals, 0, parent.approvals instanceof Int32Array ? Atomics.load(parent.approvals, 0) : Number(parent.approvals === true));
-			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
+			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile, kind && kindInstructions(kind)), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
 			const label = subagentLabel(params);
+			const own = kind && { id: kind.id, name: kind.name };
 			const child = this.child({
-				chat, id: request.runId, runId: parent.runId, toolCallId: call.toolCallId, handle: subagentHandle(request.runId), label, role: params.role,
+				chat, id: request.runId, runId: parent.runId, toolCallId: call.toolCallId, handle: subagentHandle(request.runId), label, role: params.role, ...(own ? { own } : {}),
 				task: params.task, taskTruncated: params.taskTruncated === true, startedAt: new Date(this.deps.now()).toISOString(), request, wallMs: subagentWallMs(params.timeoutMinutes, this.limits), routes, lease, approvals,
-				spawn: { childId: request.runId, label, role: params.role, ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
+				spawn: { childId: request.runId, label, role: params.role, ...(kind ? { own: { id: kind.id, name: kind.name, choice: kind.choice } } : {}), ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
 			});
 			const { id, runId, toolCallId, handle, role } = child;
-			appendLedger(chat.dir, { type: "subagent-started", at: child.startedAt, id, runId, toolCallId, handle, label, role, ...(replaced ? { restartOf: replaced.id } : {}), sessionId: request.sessionId, pid: process.pid, instance: DEV3_INSTANCE });
+			if (kind) keepStartedKind(chat.dir, request.sessionId, kind);
+			appendLedger(chat.dir, { type: "subagent-started", at: child.startedAt, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(replaced ? { restartOf: replaced.id } : {}), sessionId: request.sessionId, pid: process.pid, instance: DEV3_INSTANCE });
 			this.chats.set(chat.key, [...live, child]);
 			this.schedule(chat.key);
 			chat.changed();
-			return { ok: true, subagentId: id, handle, label, role, state: child.lease ? child.state : "held", ...(asked?.modelLabel ? { model: asked.modelLabel } : {}) };
+			return { ok: true, subagentId: id, handle, label, role, ...(own ? { own } : {}), state: child.lease ? child.state : "held", ...(asked?.modelLabel ? { model: asked.modelLabel } : {}) };
 		} catch (error) {
 			lease?.release();
 			throw error;
@@ -209,14 +220,16 @@ export class SubagentDesk {
 	}
 
 	/** The failed child a `restartOf` names: only one the user pressed Restart on, and only once. */
-	private restarted(chat: SubagentChat, handle: string, role: HarnessSubagentRole): { id: string; route?: SubagentRoute } | { error: string } {
+	private restarted(chat: SubagentChat, handle: string, role: HarnessSubagentRole, kind?: SubagentKind): { id: string; route?: SubagentRoute } | { error: string } {
 		const { children } = subagentState(readLedger(chat.dir));
 		const child = children.find((each) => each.handle === handle);
 		if (!child?.restart || !child.end) return { error: `not started: the user did not ask to restart ${handle.slice(0, 40)}` };
-		if (child.role !== role) return { error: `not started: ${handle} was a ${child.role}, and what is left of it stays one` };
+		// The user may have changed what their own subagent may do since: then that is what goes on.
+		if (child.own?.id !== kind?.id || (!kind && child.role !== role)) return { error: `not started: ${handle} was a ${subagentRoleName(child)}, and what is left of it stays one` };
 		const next = children.find((each) => each.restartOf === child.id);
 		if (next) return { error: `not started: ${next.handle} already goes on with ${handle}` };
-		return { id: child.id, ...(child.route ? { route: child.route } : {}) };
+		const moved = kind && !child.route?.asked?.includes("model") && !sameChoice(readStartedKind(chat.dir, child.sessionId)?.choice, kind.choice);
+		return { id: child.id, ...(child.route && !moved ? { route: child.route } : {}) };
 	}
 
 	/** Settles who runs the child, asking the user when nobody was chosen, and only then lets it wait for a slot. */
@@ -317,7 +330,7 @@ export class SubagentDesk {
 	 */
 	adopt(chat: SubagentChat, start: (held: HeldSubagent) => HeldSubagentStart | { error: string }): void {
 		for (const record of this.held(chat)) {
-			const { id, runId, toolCallId, handle, label, role, sessionId } = record;
+			const { id, runId, toolCallId, handle, label, role, own, sessionId } = record;
 			const held = readHeldSubagent(chat.dir, sessionId);
 			const begin = held ? start(held) : { error: "what it was to do could not be read" };
 			const at = new Date(this.deps.now()).toISOString();
@@ -333,7 +346,7 @@ export class SubagentDesk {
 			Atomics.store(approvals, 0, Number(begin.approvals));
 			const contextLimits = route ? begin.routes.contextLimits(route.accountId) : undefined;
 			const child = this.child({
-				chat, id, runId, toolCallId, handle, label, role, ...(route ? { route } : {}), task: held.request.prompt, taskTruncated, startedAt: at, wallMs, routes: begin.routes, spawn, lease: null, approvals,
+				chat, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(route ? { route } : {}), task: held.request.prompt, taskTruncated, startedAt: at, wallMs, routes: begin.routes, spawn, lease: null, approvals,
 				request: { ...held.request, ...(contextLimits ? { contextLimits } : {}), ...begin.request, sessionDir: join(chat.dir, SUBAGENT_DIR), approvals, liveConfirmMs: this.deps.liveConfirmMs() },
 			});
 			this.chats.set(chat.key, [...this.of(chat.key), child]);
@@ -344,18 +357,18 @@ export class SubagentDesk {
 
 	/** The one place a child starts working. Null: its account failed before it began, so it waits for another route. */
 	private async run(child: LiveChild): Promise<HarnessTurnResult | null> {
-		const { role, label, toolCallId, routes } = child;
+		const { role, own, label, toolCallId, routes } = child;
 		const route = child.route as SubagentRoute;
 		const { model, modelLabel } = routeNames(route);
 		const started = () => {
 			child.turnStartedAt = this.deps.now();
 			child.noteUsage = this.deps.usageSink?.(route.accountId);
-			this.push(child, { kind: "subagent-started", subagentId: child.id, toolCallId, label: visibleSummary(label), role, model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null, task: shownTask(child.task), startedAt: new Date(this.deps.now()).toISOString() });
+			this.push(child, { kind: "subagent-started", subagentId: child.id, toolCallId, label: visibleSummary(label), role, ...(own ? { own } : {}), model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null, task: shownTask(child.task), startedAt: new Date(this.deps.now()).toISOString() });
 		};
 		for (let attempt = 1; ; attempt++) {
 			let result: HarnessTurnResult;
 			try {
-				const opened = await routes.open(route, role);
+				const opened = await routes.open(route, role, own);
 				if (child.stop) return unstarted(child.id, "aborted");
 				if (!opened.ok && opened.routeAgain && attempt === 1) {
 					Object.assign(child, { state: "setup", routing: false, route: undefined, beganAt: undefined });
@@ -493,7 +506,7 @@ export class SubagentDesk {
 		const settled = result.outcome === "settled";
 		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, { ...result, startedAt: child.turnStartedAt });
 		const details: SubagentDetails = {
-			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role,
+			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role, ...(child.own ? { own: child.own } : {}),
 			...(child.route ? { ...routeNames(child.route), route: child.route } : {}), ...(child.problem ? { problem: child.problem } : {}),
 			...(child.taskTruncated ? { taskTruncated: true as const } : {}),
 			...(result.sessionFile ? { sessionFile: relative(chat.dir, result.sessionFile) } : {}),
@@ -547,7 +560,7 @@ export class SubagentDesk {
 		const own = this.of(key);
 		const ids = new Set(own.map((child) => child.id));
 		const shown = (child: LiveChild | SubagentRecord, state: HarnessSubagentState, task: string): HarnessActiveSubagent => ({
-			subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role, toolCallId: child.toolCallId, state,
+			subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role, ...(child.own ? { own: child.own } : {}), toolCallId: child.toolCallId, state,
 			...shownModel("routes" in child ? (child.route ? routeNames(child.route) : {}) : child), ...(child.route ? { route: child.route } : {}), task, startedAt: child.startedAt,
 		});
 		const elsewhere = subagentState(readLedger(dir)).children.filter((child) => !ids.has(child.id) && child.pid !== process.pid && subagentAlive(child));
@@ -622,7 +635,8 @@ export class SubagentDesk {
 	}
 }
 
-const recordFacts = ({ id, toolCallId, label, role, model, modelLabel, route }: SubagentRecord) => ({ subagentId: id, toolCallId, label, role, ...(model ? { model } : {}), ...(modelLabel ? { modelLabel } : {}), ...(route ? { route } : {}) });
+const sameChoice = (one: SubagentKind["choice"] = null, other: SubagentKind["choice"]) => one?.model.provider === other?.model.provider && one?.model.id === other?.model.id && one?.thinkingLevel === other?.thinkingLevel;
+const recordFacts = ({ id, toolCallId, label, role, own, model, modelLabel, route }: SubagentRecord) => ({ subagentId: id, toolCallId, label, role, ...(own ? { own } : {}), ...(model ? { model } : {}), ...(modelLabel ? { modelLabel } : {}), ...(route ? { route } : {}) });
 const routeNames = ({ model, modelLabel }: SubagentRoute) => ({ model: `${model.provider}/${model.id}`, ...(modelLabel ? { modelLabel } : {}) });
 const shownModel = ({ model, modelLabel }: { model?: string; modelLabel?: string }) => ({ model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null });
 

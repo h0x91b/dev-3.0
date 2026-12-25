@@ -78,6 +78,23 @@ describe("setMainAgentPane", () => {
 		expect(push).toHaveBeenCalledTimes(1);
 	});
 
+	it.each(["%4", "%1"])("drops a chat's pending promotion when the user picks %s", async (paneId) => {
+		stored = { ...stored, harnessChats: [{ id: "c", configId: "x", accountId: "a", accountLabel: "A", promoteOnHandoff: { from: null } }] };
+		await expect(setMainAgentPane(project, stored, paneId)).resolves.toMatchObject({ outcome: "made-main" });
+		expect(stored.harnessChats?.[0]).not.toHaveProperty("promoteOnHandoff");
+		expect(push).toHaveBeenCalledWith("taskUpdated", expect.anything());
+	});
+
+	it("refuses a pane whose exit was scheduled while its agent was being identified", async () => {
+		vi.mocked(readPaneAgentIdentity).mockImplementationOnce(async () => {
+			vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("turn-end");
+			return { ok: true } as never;
+		});
+		const before = stored.sessionState;
+		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
+		expect(stored.sessionState).toEqual(before);
+	});
+
 	it("changes nothing for the pane that is already main", async () => {
 		const before = stored;
 		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "made-main", already: true });

@@ -1,4 +1,5 @@
 import { HarnessIcon } from "./HarnessIcon";
+import { USER_WORDS_ATTR } from "./user-jump";
 import type { ReactNode } from "react";
 import Tooltip from "../components/Tooltip";
 import { type TranslationKey, useLocale, useT } from "../i18n";
@@ -150,14 +151,15 @@ function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
  * content. The row reads its width from the nearest `[container-type:inline-size]` ancestor, the transcript column.
  * `at` is a string, not a formatted time, so the memoized messages that pass it on keep their props equal.
  * `entries`: the ids of the stored messages it shows, space-separated: several when a step's messages share a row.
+ * `userWords`: the human wrote it, so the jumps between their messages stop here.
  * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
-export function StreamRow({ at, day = false, glyph, phase, entries, children }: { entries?: string; phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
+export function StreamRow({ at, day = false, glyph, phase, entries, userWords = false, children }: { entries?: string; userWords?: boolean; phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
 	const [locale] = useLocale();
 	const date = dateOf(at);
 	const mark = rowMark(glyph, phase);
 	return (
-		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-entry-id={entries} data-testid="harness-stream-row">
+		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-entry-id={entries} {...(userWords ? { [USER_WORDS_ATTR]: "" } : {})} data-testid="harness-stream-row">
 			<div className={CONTENT}>{children}</div>
 			{date && <RowTimeLabel at={date} day={day} />}
 			{mark && (

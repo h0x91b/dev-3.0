@@ -62,6 +62,8 @@ export const CLI_EXIT_CODE_USER_PROFILE_READ_ONLY = 60;
 export const CLI_EXIT_CODE_USER_PROFILE_REFUSED = 61;
 export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
 export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
+export const CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED = 64;
+export const CLI_EXIT_CODE_GITHUB_NO_ACCESS = 65;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -291,7 +293,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_PR_WATCH_NO_PR",
 		code: CLI_EXIT_CODE_PR_WATCH_NO_PR,
 		description:
-			"`dev3 pr watch` found no pull request to watch, so NOTHING was subscribed: without `--pr` the task's branch has no open PR, with `--pr <N>` the project's repository has no PR N (or, either way, GitHub did not answer in time). Open the PR first (`dev3 pr create`) or check the number, then run it again. Distinct from exit 1 so an agent that opened a PR a moment ago can retry once GitHub lists it instead of treating this as a failed command.",
+			"`dev3 pr watch` found no pull request to watch, so NOTHING was subscribed: without `--pr` the task's branch has no open PR, with `--pr <N>` the project's repository has no PR N, or GitHub did not answer in time; the message says which. Open the PR first (`dev3 pr create`) or check the number, then run it again. Distinct from exit 1 so an agent that opened a PR a moment ago can retry once GitHub lists it instead of treating this as a failed command.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_EXTERNAL_SENDER_UNKNOWN",
@@ -429,7 +431,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_USER_PROFILE_REFUSED",
 		code: CLI_EXIT_CODE_USER_PROFILE_REFUSED,
 		description:
-			"`dev3 user-profile set` was understood but refused, so **nothing** was recorded: the profile is off, the topic is new and `--new` was not given (the message lists the known ones), the level or topic is not valid, or an agent-set level would move more than one step or twice within a day. The message says which. Distinct from exit 60 because another topic or a later try can succeed.",
+			"`dev3 user-profile set` was understood but refused, so **nothing** was recorded: the profile is off, the topic is new and `--new` was not given while the profile holds five topics or more (the message lists the known ones), the user removed the topic, the level or topic is not valid, or an agent-set level would move more than one step or twice within a day. The message says which. Distinct from exit 60 because another topic or a later try can succeed.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN",
@@ -442,5 +444,17 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_COMPLETION_TOO_EARLY,
 		description:
 			"`dev3 task move --status completed` came from the task's own agent before the user reacted to its result: their words opened this work, no pull request merged since, and `--user-asked` was not given. **Nobody was asked** and nothing changed. Deliver the result and end the turn; repeating the command in the same turn is refused again. Distinct from exit 6, where the user saw the request and declined.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED",
+		code: CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED,
+		description:
+			"`dev3 subagent propose` was refused, so the user was shown **nothing**: the caller is not a dev3 Agent chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_GITHUB_NO_ACCESS",
+		code: CLI_EXIT_CODE_GITHUB_NO_ACCESS,
+		description:
+			"A GitHub account lacks access to the repository. `dev3 pr watch`: no account the app may read with can see it, so NOTHING was subscribed. `dev3 pr create` and `dev3 pr auto-merge`: the account `gh` acts as cannot see the repository or may not write to it; for `create` the branch is already pushed, but no pull request was opened. The message names the account by login. dev3 tries the other signed-in accounts for reading only. Distinct from exit 38 (no such pull request) because retrying cannot help: sign in or choose another account.",
 	},
 ] as const;

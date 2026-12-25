@@ -1,24 +1,16 @@
 /**
- * Probes the published canary feed and writes one GitHub output per platform.
+ * Decides whether this Canary run builds: yes when any platform's feed is not at this commit, unless
+ * an older run is still building. All platforms build or none does.
  *
- * Thin on purpose: every rule lives in `src/shared/canary-publish.ts` where it is unit
- * tested, and this file only does the I/O — read the object, print, write outputs, set the
- * exit code.
- *
- * THE READ IS AUTHENTICATED, and that is not an implementation detail. `h0x91b-releases`
- * grants no anonymous `s3:ListBucket`, so an anonymous GET for a key that does not exist
- * answers **403 AccessDenied**, exactly like a key hidden behind a broken policy — measured
- * against the live bucket, including a deliberately invented key. Probing that way made the
- * bootstrap unreachable: 403 is (correctly) refused, no build runs, no manifest appears, and
- * the next hour reads 403 again, forever. Reading with the publishing credentials makes a
- * missing key answer 404, so "absent" is a fact rather than a guess.
+ * THE READ IS AUTHENTICATED, and that is not an implementation detail: the bucket grants no anonymous
+ * `s3:ListBucket`, so an anonymous GET answers 403 for a missing key and the first publish of a
+ * platform would never happen. With the publishing credentials a missing key answers 404.
  */
 
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { decidePlatformPublish, CANARY_PLATFORMS, type FeedProbe } from "../src/shared/canary-publish";
-
-const BUCKET_PREFIX = "s3://h0x91b-releases/dev-3.0";
+import { decidePlatformPublish, CANARY_PLATFORMS, runToWaitFor, type WorkflowRun } from "../src/shared/canary-publish";
+import { readFeedObject } from "./release-bucket";
 
 const headSha = process.env.GITHUB_SHA ?? "";
 if (!headSha) {
@@ -33,50 +25,42 @@ if (!headSha) {
  */
 const forced = process.env.FORCE_PUBLISH === "true";
 
-/** One authenticated read. Absent is claimed only on an explicit 404 / NoSuchKey. */
-function probe(os: string, arch: string): FeedProbe {
-	const result = spawnSync(
-		"aws",
-		["s3", "cp", `${BUCKET_PREFIX}/canary-${os}-${arch}-update.json`, "-"],
-		{ encoding: "utf8" },
-	);
-	if (result.error) {
-		return { kind: "undecidable", detail: `the aws CLI could not be run: ${result.error.message}` };
-	}
-	if (result.status === 0) return { kind: "present", body: result.stdout };
-
-	const stderr = (result.stderr || "").trim();
-	if (/\b404\b|NoSuchKey|Not Found|does not exist/i.test(stderr)) return { kind: "absent" };
-	return { kind: "undecidable", detail: stderr || `aws exited ${result.status} without saying why` };
+/** Recent runs of this workflow. An unreadable list costs a duplicate build, never a missed one. */
+function recentRuns(): WorkflowRun[] {
+	const result = spawnSync("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/canary-publish.yml/runs?per_page=50`, "--jq", "[.workflow_runs[] | {id, status, startedAt: .run_started_at}]"], { encoding: "utf8" });
+	if (result.status === 0) return JSON.parse(result.stdout) as WorkflowRun[];
+	console.log(`::warning::could not list the Canary runs, so two may build at once: ${(result.stderr ?? "").trim()}`);
+	return [];
 }
 
 const outputPath = process.env.GITHUB_OUTPUT;
 let failures = 0;
-let builds = 0;
+let behind = 0;
 
 for (const { os, arch } of CANARY_PLATFORMS) {
 	const key = `${os}-${arch}`;
 	const decision = forced
 		? ({ build: true, reason: "forced by workflow_dispatch — the feed was NOT compared" } as const)
-		: decidePlatformPublish(probe(os, arch), headSha);
+		: decidePlatformPublish(readFeedObject(`canary-${key}-update.json`), headSha);
 
 	if ("error" in decision) {
 		console.error(`::error::${key}: ${decision.error}`);
 		failures++;
 		continue;
 	}
-	console.log(`${key}: ${decision.build ? "BUILD" : "skip"} — ${decision.reason}`);
-	if (decision.build) builds++;
-	if (outputPath) appendFileSync(outputPath, `${key}=${decision.build}\n`);
+	console.log(`${key}: ${decision.build ? "behind" : "current"} — ${decision.reason}`);
+	if (decision.build) behind++;
 }
 
+if (failures > 0) {
+	console.error(`::error::${failures} of ${CANARY_PLATFORMS.length} platforms could not be decided — refusing to publish on a guess`);
+	process.exit(1);
+}
 if (forced) {
 	console.log("::warning::FORCED publish — every platform builds and nothing was compared against the feed. Use this only to seed a channel that has never published.");
 }
-if (failures > 0) {
-	console.error(`::error::${failures} of ${CANARY_PLATFORMS.length} platforms could not be decided — refusing to publish a partial guess`);
-	process.exit(1);
-}
-if (!forced && builds === 0) {
-	console.log("::notice::main has not moved since the last canary publish on any platform — nothing to build");
-}
+
+const other = behind > 0 && !forced ? runToWaitFor(recentRuns(), Number(process.env.GITHUB_RUN_ID), Date.now()) : null;
+if (behind === 0) console.log("::notice::main has not moved since the last canary publish — nothing to build");
+if (other) console.log(`::notice::run ${other} is still building — the next tick takes what it leaves`);
+if (outputPath) appendFileSync(outputPath, `build=${behind > 0 && !other}\n`);

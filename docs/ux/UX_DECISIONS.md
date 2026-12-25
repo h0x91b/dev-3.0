@@ -16,6 +16,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
 
+2026-12-24 — Own subagents: listed under the built-in ones in Settings, a form for the rest; one the agent proposes waits in the dock. Record `own-subagent-kinds`.
+
 2026-12-24 — Subagent accounts: one per provider under the roles, shown only with several; at its limit the dock asks, one button switches. Record `one-subagent-account-per-provider`.
 
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
@@ -708,9 +710,12 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
 2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
-2026-12-24 — Permission card: another task's Claude permission prompt answered in a dev3 chat; Allow once, Deny and stop, Open terminal, none primary, no "always". Rejected: typed keys, a dialog. `answer-permission-prompts-through-the-hook`.
+2026-12-24 — Permission card: another task's Claude or Codex permission prompt answered in a dev3 chat; Allow once, Deny and stop (Codex goes on: Deny), Open terminal, none primary, no "always". Rejected: typed keys, a dialog. `answer-permission-prompts-through-the-hook`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
+2026-12-24 — dev3 account pickers draw the usage list's card. `dev3-account-cards-share-the-usage-list`.
 2026-12-24 — dev3 accounts: named by who pays, typed name beside. `name-accounts-by-their-sign-in`.
 2026-12-24 — Automations: Agent = Default agent or the launch picker; API-key consent is a checkbox there; history shows outcome and why not started. Rejected: a status screen. `automations-on-dev3-agent`.
 2026-12-24 — `Resolve and remove`: destructive ghost beside Resolve, anchored confirm; off while the agent works on it. Rejected: undo toast, modal. `discussion-resolve-and-remove`.
 2026-12-24 — A dev3 answer's turn line names its profile topics and level; a click opens the scale card. The user chose it over his own "no controls under answers". Rejected: one-click Too simple / Too complex, an always-visible row. `profile-level-label-under-answers`.
+2026-12-24 — Agents rate the user first; the last answer shows the guess open. Rejected: a first-run card, an empty question. `agents-rate-the-user-first`.
+2026-12-24 — dev3 chat: previous/next own message beside `Jump to latest`, in a thin row under the transcript that is always there. Rejected: floating over text, a gutter (discussions live there). `jump-between-own-messages`.

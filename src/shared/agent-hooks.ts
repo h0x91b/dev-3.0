@@ -2,7 +2,7 @@
  * Hook-building logic shared between the backend (bun/) and CLI.
  */
 
-import { PERMISSION_HOOK_TIMEOUT_S } from "./permission-requests";
+import { CODEX_PERMISSION_HOOK_TIMEOUT_S, PERMISSION_HOOK_TIMEOUT_S } from "./permission-requests";
 import type { ClaudeToolStatusEvent } from "./claude-status-hook";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -58,6 +58,12 @@ export function codexHookCommand(dialect: HookCliDialect = DEFAULT_DIALECT): str
 }
 
 export const CODEX_DEV3_HOOK_COMMAND = codexHookCommand();
+
+/** The hook that waits for a click in a dev3 chat. `|| true`: an older dev3 CLI does not know it and exits non-zero. */
+export function codexPermissionWaitCommand(dialect: HookCliDialect = DEFAULT_DIALECT): string {
+	const run = `${dialect.cli} hook codex-permission-wait`;
+	return dialect.posixShell ? `sh -c '[ -z "$${CODEX_HOOK_SESSION_ENV}" ] || ${run} || true'` : run;
+}
 
 /**
  * The GitHub Copilot CLI lifecycle events dev3 subscribes to, each paired with
@@ -805,7 +811,7 @@ export function buildCodexHooks(options?: { dialect?: HookCliDialect }): HookMap
 		PermissionRequest: [
 			{
 				matcher: toolMatcher,
-				hooks: [handler],
+				hooks: [handler, { type: "command", command: codexPermissionWaitCommand(dialect), timeout: CODEX_PERMISSION_HOOK_TIMEOUT_S }],
 			},
 		],
 		PostToolUse: [
@@ -874,7 +880,7 @@ export const DEV3_AUTO_APPROVED_SUBCOMMANDS = [
 	"current", "task", "tasks", "note", "overview", "label", "review", "spaces", "space",
 	"projects list", "project list", "keep-alive", "events", "message", "notify", "attention",
 	"peek", "show-image", "show-media", "show-artifact", "artifact-template", "conversations", "extension status", "extension types",
-	"vents", "user-profile", "pr", "config show", "config export", "automations list", "automations show",
+	"vents", "user-profile", "subagent propose", "pr", "config show", "config export", "automations list", "automations show",
 	"automations templates", "agent list", "agent resume", "agent exit", "agent promote", "dev-server status", "dev-server logs",
 	"dev-server stop", "pane list", "pane logs", "pane close", "ui state",
 	"stats productivity", "stats usage", "stats limits", "stats memory", "stats prices", "approvals list",

@@ -5,8 +5,9 @@ import { exitError, exitUsage } from "../output";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { sendRequest } from "../socket-client";
-import { CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
-import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, parsePrWatchUntil, type PrWatchRequest } from "../../shared/pr-watch";
+import { CLI_EXIT_CODE_GITHUB_NO_ACCESS, CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
+import { PR_WATCH_NO_ACCESS_PREFIX, PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, parsePrWatchUntil, type PrWatchRequest } from "../../shared/pr-watch";
+import { callerGitHubLoginParams } from "../gh-login";
 import { senderAgentParams } from "../sender-agent";
 import { requireValuelessFlag } from "./pr";
 
@@ -79,13 +80,16 @@ export async function handlePrWatch(args: ParsedArgs, socketPath: string, contex
 	if (prNumber !== undefined) params.prNumber = prNumber;
 	// Our pane and pid, so the message comes back to this agent and not to a sibling; the app decides whether it applies.
 	if (context?.taskId) params.sourceTaskId = context.taskId;
-	Object.assign(params, senderAgentParams(context));
+	Object.assign(params, senderAgentParams(context), callerGitHubLoginParams());
 	// The app caps its own `gh` calls at 15 s; the wait here must outlast them.
 	const resp = await sendRequest(socketPath, "pr.watch.add", params, { timeoutMs: SUBSCRIBE_TIMEOUT_MS });
 	if (!resp.ok) {
 		const error = resp.error || "Failed to subscribe";
 		if (error.startsWith(PR_WATCH_NO_PR_PREFIX)) {
 			exitError(error.slice(PR_WATCH_NO_PR_PREFIX.length), undefined, CLI_EXIT_CODE_PR_WATCH_NO_PR);
+		}
+		if (error.startsWith(PR_WATCH_NO_ACCESS_PREFIX)) {
+			exitError(error.slice(PR_WATCH_NO_ACCESS_PREFIX.length), undefined, CLI_EXIT_CODE_GITHUB_NO_ACCESS);
 		}
 		if (error.startsWith(PR_WATCH_PR_FINISHED_PREFIX)) {
 			exitError(error.slice(PR_WATCH_PR_FINISHED_PREFIX.length), undefined, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED);

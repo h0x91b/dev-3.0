@@ -80,11 +80,19 @@ export function readUserGlobalInstructions(home: string): InstructionRead {
 	return { ...read, content, ...(cut ? { cutDev3Block: true as const } : {}) };
 }
 
-/** Its own block, after dev3's protocol and before pi's project context, so the model can tell whose rules these are. */
-export function renderUserGlobalInstructions(file: InstructionFile): string {
+/**
+ * One block for all of the user's own files, after dev3's protocol and before pi's project context, so the model can
+ * tell whose rules these are. A rule scoped by `paths:` says which files it covers. Null when there are none.
+ */
+export function renderUserGlobalInstructions(files: (InstructionFile & { appliesTo?: string[] | null })[]): string | null {
+	if (files.length === 0) return null;
+	const element = (file: (typeof files)[number]) => {
+		const scope = file.appliesTo ? ` applies_to="${file.appliesTo.join(", ")}"` : "";
+		return `<${USER_GLOBAL_INSTRUCTIONS_TAG} path="${file.path}"${scope}>\n${file.content.trim()}\n</${USER_GLOBAL_INSTRUCTIONS_TAG}>`;
+	};
 	return [
-		"The user's own global instructions, which apply in every project. The project's instructions come after them.",
-		`<${USER_GLOBAL_INSTRUCTIONS_TAG} path="${file.path}">\n${file.content.trim()}\n</${USER_GLOBAL_INSTRUCTIONS_TAG}>`,
+		"The user's own global instructions, which apply in every project. The project's instructions come after them. One with applies_to applies only when working on files matching it.",
+		...files.map(element),
 	].join("\n\n");
 }
 
@@ -100,7 +108,7 @@ function linkTargetOf(path: string): string | undefined {
 	return real === join(realOrSelf(dirname(path)), basename(path)) ? undefined : real;
 }
 
-function realOrSelf(path: string): string {
+export function realOrSelf(path: string): string {
 	try {
 		return realpathSync(path);
 	} catch {
@@ -108,11 +116,18 @@ function realOrSelf(path: string): string {
 	}
 }
 
+/** Whether `dir` is the checkout's own folder, by its path or by where it leads: a branch can make its folder a link out. */
+export function isCheckoutDir(dir: string, cwd: string): boolean {
+	return isInsideDir(dir, cwd) || isInsideDir(realOrSelf(dir), realOrSelf(cwd));
+}
+
 export interface ContextFilePolicy {
 	/** The checkout: files in it come from the branch. */
 	cwd: string;
 	foreignCode: boolean;
 	home: string;
+	/** Real paths of the user's other files that arrive in the turn's own blocks (`~/.claude/CLAUDE.md`, its rules). */
+	userFiles?: string[];
 	/** Reads a fallback candidate; a test passes its own. */
 	read?: (path: string) => InstructionRead;
 	/** Told about each file left out, so the Context tab can list it; `linkTarget` is where a linked path leads. */
@@ -124,7 +139,7 @@ export interface ContextFilePolicy {
  * - a foreign-code turn drops every file inside the checkout (someone else's branch writes no instructions);
  * - a checkout file whose real path leaves the checkout is dropped, however many links lead there, so a branch cannot
  *   point `AGENTS.md` at a host file; that directory's next candidate is tried under the same rule;
- * - the user's global file only ever arrives as the turn's own block: any path resolving to it is dropped, and a checkout
+ * - the user's global files only ever arrive as the turn's own blocks: any path resolving to one is dropped, and a checkout
  *   link to it ends that directory's search, as the file pi stopped at;
  * - two paths to one file load once. Files outside the checkout (the account dir's, ancestors') stay as pi found them.
  * Each drop is reported to `onSkip`.
@@ -134,9 +149,9 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 	const skip = policy.onSkip ?? (() => {});
 	const read = policy.read ?? ((path: string) => readInstructionFile(path));
 	const checkout = realOrSelf(cwd);
-	const globalFile = realOrSelf(userGlobalInstructionsPath(home));
-	const verdict = (realPath: string) => (realPath === globalFile ? "global" : isInsideDir(realPath, checkout) ? "own" : "outside");
-	const seen = new Set<string>([globalFile]);
+	const userFiles = new Set([realOrSelf(userGlobalInstructionsPath(home)), ...(policy.userFiles ?? [])]);
+	const verdict = (realPath: string) => (userFiles.has(realPath) ? "global" : isInsideDir(realPath, checkout) ? "own" : "outside");
+	const seen = new Set<string>(userFiles);
 	const kept: T[] = [];
 	for (const file of files) {
 		const fromCheckout = isInsideDir(file.path, cwd);
@@ -163,8 +178,8 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 		}
 		if (!chosen) continue;
 		if (seen.has(realPath)) {
-			if (realPath === globalFile) skip(chosen.path, "user-global-link", realPath === chosen.path ? undefined : realPath);
-			else skip(chosen.path, "duplicate", linkTargetOf(chosen.path));
+			if (userFiles.has(realPath)) skip(chosen.path, "user-global-link", realPath === chosen.path ? undefined : realPath);
+			else if (!kept.some(({ path }) => path === chosen.path)) skip(chosen.path, "duplicate", linkTargetOf(chosen.path));
 			continue;
 		}
 		seen.add(realPath);

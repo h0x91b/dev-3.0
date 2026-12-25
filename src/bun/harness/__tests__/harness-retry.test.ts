@@ -63,6 +63,24 @@ describe("one automatic retry budget", () => {
 		expect(retries.settings().enabled).toBe(true);
 	});
 
+	it("retries a lost connection after a refusal pi answered itself, such as Anthropic's lost thread", () => {
+		const retries = new TurnRetries();
+		retries.response({ status: 404, headers: {} });
+		retries.event({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "Connection error.: ECONNRESET: The socket connection was closed unexpectedly." } });
+		expect(retries.blocked).toBe(false);
+		expect(retries.settings().enabled).toBe(true);
+	});
+
+	it("keeps no worker waiting for a time far off, and has its retries again once a long retry is answered", () => {
+		const retries = new TurnRetries();
+		retries.response({ status: 429, headers: { "retry-after": "10800" } });
+		expect(retries.settings().enabled).toBe(false);
+		const spent = new TurnRetries(3);
+		expect(spent.settings().enabled).toBe(false);
+		spent.refill();
+		expect(spent.settings().enabled).toBe(true);
+	});
+
 	it("cancels the wait immediately", async () => {
 		vi.useFakeTimers();
 		const controller = new AbortController();

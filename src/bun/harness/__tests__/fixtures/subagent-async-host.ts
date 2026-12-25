@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
+import { kindListText, kindsForProject } from "../../../../shared/harness-subagent-kinds";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { RestartGate } from "../../../restart-gate";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
@@ -19,6 +20,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import type { SubagentDeskLimits } from "../../subagent-desk";
+import { readSubagentKinds, removeSubagentKind, saveSubagentKind } from "../../subagent-kind-store";
 import { findHarnessSessionFile } from "../../transcript";
 import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
@@ -91,6 +93,7 @@ interface Options {
 	liveConfirmMs?: number;
 	/** The same task's second conversation. */
 	id?: string;
+	turnContext?: ConversationDeps["turnContext"];
 }
 
 function chat(scenario: string, script: Script, options: Options = {}) {
@@ -121,6 +124,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		},
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
+		...(options.turnContext ? { turnContext: options.turnContext } : {}),
 		...(options.limits ? { subagentLimits: options.limits } : {}),
 		...(options.liveConfirmMs ? { liveConfirmMs: options.liveConfirmMs } : {}),
 	};
@@ -148,8 +152,23 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	};
 }
 
-const wait = (ms: number, reply: Reply) => async () => { await Bun.sleep(ms); return reply; };
 const nap = (seconds: number) => `sleep ${seconds}`;
+
+/** Limits that pass when the test says so, not by the clock: a loaded machine reaches short real ones before the test has looked. In memory only. */
+function limitsByHand(...lengths: number[]) {
+	const { setTimeout: set, clearTimeout: clear } = globalThis;
+	const waiting = new Map<NodeJS.Timeout, () => void>();
+	globalThis.setTimeout = Object.assign((run: () => void, ms?: number, ...rest: unknown[]) => {
+		const timer = set(run, ms, ...rest) as unknown as NodeJS.Timeout;
+		if (ms !== undefined && lengths.includes(ms)) waiting.set(timer, run);
+		return timer;
+	}, set) as typeof setTimeout;
+	globalThis.clearTimeout = ((timer: NodeJS.Timeout) => { waiting.delete(timer); clear(timer); }) as typeof clearTimeout;
+	return {
+		pass: () => { for (const [timer, run] of [...waiting]) { waiting.delete(timer); clear(timer); run(); } },
+		restore: () => { Object.assign(globalThis, { setTimeout: set, clearTimeout: clear }); },
+	};
+}
 
 const live: Record<string, () => Promise<unknown>> = {
 	/** Five children of different lengths and one that fails; the parent works on beside them, ends, and is woken for the rest. */
@@ -210,6 +229,48 @@ const live: Record<string, () => Promise<unknown>> = {
 		await until("all heard", () => it.stored().length === 3);
 		await it.idle(1);
 		return { stored: it.stored().sort(), runs: it.ends() };
+	},
+
+	/** The user's own subagent, called by its name: told of on every turn, refused by a wrong one, and gone on with after it was deleted. */
+	async own() {
+		const kind = await saveSubagentKind({ name: "Reviewer", when: "Reviews a change.", access: "read", instructions: "OWN-INSTRUCTIONS", choice: null, projectId: null });
+		if (!kind.ok) throw new Error("the subagent was not saved");
+		const call = (role: string, restartOf?: string): Reply => ({ calls: [{ name: "subagent", args: { task: "C:own:r", label: "child r", role, ...(restartOf ? { restartOf } : {}) } }] });
+		let failing = true;
+		let again = false;
+		const toldOf: number[] = [];
+		const it = chat("own", {
+			parent: (step, messages) => {
+				toldOf.push(messages.filter((message) => message.text.includes("Reviews a change.")).length);
+				const restart = /pressed Restart on subagent (sub-\w+)/.exec(messages.map((message) => message.text).join("\n"))?.[1];
+				if (restart && !again) {
+					again = true;
+					return call("Reviewer", restart);
+				}
+				return step === 0 ? call("Reviewr") : step === 1 ? call("reviewer") : { text: "waiting" };
+			},
+			child: () => (failing ? { status: 400 } : { text: "looks fine" }),
+		}, { turnContext: async () => {
+			const list = readSubagentKinds();
+			return { subagentKinds: list.status === "ok" ? kindListText(kindsForProject(list.kinds, project.id)) : null };
+		} });
+		await it.send();
+		await until("heard of the failure", () => it.stored().length === 1);
+		await it.idle(1);
+		const [first] = it.records().flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+		await removeSubagentKind(kind.kind.id);
+		failing = false;
+		await it.conversations.restartSubagent(project, it.task, first.id);
+		await until("heard of the second", () => it.stored().length === 2);
+		await it.idle(2);
+		const requests = fake.requests.filter((request) => request.raw.some((message) => message.includes("C:own:r")) && !request.raw.some((message) => message.includes("P:own")));
+		return {
+			stored: it.stored(), toldOf: [...new Set(toldOf)],
+			started: it.records().flatMap((record) => (record.type === "subagent-started" ? [{ role: record.role, own: record.own?.name, goesOn: record.restartOf === first.id }] : [])),
+			refused: fake.requests.some((request) => request.raw.some((message) => message.includes("there is no subagent called"))),
+			children: requests.map((request) => ({ tools: [...request.tools].sort(), instructed: request.raw.some((message) => message.includes("OWN-INSTRUCTIONS")) })),
+			parentReadsInstructions: fake.requests.some((request) => request.raw.some((message) => message.includes("P:own")) && request.raw.some((message) => message.includes("OWN-INSTRUCTIONS"))),
+		};
 	},
 
 	/** Two slots for four children. */
@@ -286,8 +347,7 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** Stops thrown at the moment children finish: each ends once, whoever won, and its result is told at most once. */
 	async race() {
-		const rounds: { ended: number; stored: string[]; outcomes: string[] }[] = [];
-		for (const [round, delay] of [0, 60, 110, 125, 140, 155, 200].entries()) {
+		return Promise.all([0, 60, 110, 125, 140, 155, 200].map(async (delay, round) => {
 			const name = `race-${round}`;
 			const it = chat(name, {
 				parent: (step) => (step === 0 ? spawn(name, ["a", "b", "c"]) : { text: "waiting" }),
@@ -303,17 +363,17 @@ const live: Record<string, () => Promise<unknown>> = {
 			await it.send("go on");
 			await it.idle(it.ends() + 1);
 			await until("told", () => it.stored().length === 3);
-			rounds.push({
+			return {
 				ended: it.records().filter((record) => record.type === "subagent-ended").length, stored: it.stored().map((each) => each.slice(0, 1)).sort(),
 				outcomes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.outcome] : [])),
-			});
-		}
-		return rounds;
+			};
+		}));
 	},
 
 	/** Two chats of one task: neither hears the other's children, and stopping one leaves the other's at work. */
 	async isolation() {
-		const script = (name: string): Script => ({ parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }), child: () => (name === "main" ? nap(30) : wait(1_500, { text: "done" })()) });
+		const release = Promise.withResolvers<void>();
+		const script = (name: string): Script => ({ parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }), child: async () => (name === "main" ? nap(30) : (await release.promise, { text: "done" })) });
 		const main = chat("main", script("main"), { id: "isolated" });
 		const extra = chat("extra", script("extra"), { id: harnessConversationKey("isolated", "second") });
 		await Promise.all([main.send(), extra.send()]);
@@ -323,6 +383,7 @@ const live: Record<string, () => Promise<unknown>> = {
 		main.stop();
 		await main.idle(1);
 		const left = (await extra.view()).subagents?.active.length;
+		release.resolve();
 		await until("extra heard", () => extra.stored().length === 1);
 		await extra.idle(2);
 		return { left, main: main.stored(), extra: extra.stored(), dirs: main.dir !== extra.dir };
@@ -330,6 +391,8 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** An app update asked for while an idle parent's child waits for the user, and one hangs: both are bounded. */
 	async update() {
+		const [confirmMs, idleMs] = [3_600_001, 3_600_002];
+		const limits = limitsByHand(confirmMs, idleMs);
 		const it = chat("update", {
 			parent: (step) => (step === 0 ? spawn("update", ["asks", "hangs"]) : { text: "waiting" }),
 			child: async (name, step) => {
@@ -337,7 +400,7 @@ const live: Record<string, () => Promise<unknown>> = {
 				await Bun.sleep(60_000);
 				return null;
 			},
-		}, { ask: true, liveConfirmMs: 1_500, limits: { idleMs: 2_500, abortGraceMs: 500 } });
+		}, { ask: true, liveConfirmMs: confirmMs, limits: { idleMs } });
 		await it.send();
 		await until("the child asks", () => it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null) && it.ends() === 1);
 		const asked = { card: it.card(), active: (await it.view()).subagents?.active.map((child) => `${child.label}:${child.state}`) };
@@ -345,12 +408,15 @@ const live: Record<string, () => Promise<unknown>> = {
 		const performed = Promise.withResolvers<number>();
 		let atRestart: string[] = [];
 		const decision = it.gate.requestRestart({ source: "update", async perform() { atRestart = it.stored(); performed.resolve(since() - at); return { restarting: false }; } });
+		const early = await Promise.race([performed.promise, Bun.sleep(300)]) !== undefined;
+		limits.pass();
 		const restartedAfterMs = await performed.promise;
+		limits.restore();
 		// The update failed: what the children left wakes the parent now, not while the restart waited.
 		await until("told after the failed update", () => it.stored().length === 2);
 		await it.idle(2);
 		return {
-			asked, decision: decision.state, restartedAfterMs, atRestart, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
+			asked, decision: decision.state, early, restartedAfterMs, atRestart, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
 			causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [`${record.details.label}:${record.details.outcome}:${record.details.stopCause ?? "-"}:${record.details.notRun.length}`] : [])),
 		};
 	},
@@ -466,7 +532,7 @@ const live: Record<string, () => Promise<unknown>> = {
 				if (heard(messages).length && fail) return (fail = false, { status: 400 });
 				return { text: `have ${heard(messages).length}` };
 			},
-			child: wait(300, { text: "done" }),
+			child: async () => (await until("the parent idle", () => it.ends() === 1), { text: "done" }),
 		});
 		await it.send();
 		await until("the woken turn failed", () => it.ends() === 2);
@@ -523,8 +589,14 @@ export async function runPhase(): Promise<unknown> {
 		await it.conversations.drain(project, it.task, { quiet: true });
 		result = { recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 };
 	} else {
+		// Alone and first: two chats with a child each show how many workers they take.
+		const asked = Object.entries(live).filter(([name]) => phase === "live" || name === phase).sort(([one], [other]) => Number(other === "isolation") - Number(one === "isolation"));
 		const results: Record<string, unknown> = {};
-		for (const [name, run] of Object.entries(live)) if (phase === "live" || name === phase) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+		const play = async ([name, run]: (typeof asked)[number]) => { results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); }); };
+		await play(asked[0]);
+		const spawned = workers.spawned.length;
+		// Side by side: each is a chat of its own, and mostly waits.
+		await Promise.all(asked.slice(1).map(play));
 		const alive = workers.spawned.filter((worker) => worker.isAlive);
 		const sessions = async () => (await Promise.all(alive.map((worker) => worker.stats()))).reduce((sum, stats) => sum + stats.liveSessions, 0);
 		let liveSessions = await sessions();
@@ -533,7 +605,7 @@ export async function runPhase(): Promise<unknown> {
 			await Bun.sleep(200);
 			liveSessions = await sessions();
 		}
-		result = { ...results, liveSessions, workers: workers.spawned.length };
+		result = { ...results, liveSessions, workers: spawned };
 	}
 	fake.stop();
 	await workers.pool.stopAll("done");

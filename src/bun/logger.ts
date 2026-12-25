@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DEV3_HOME } from "./paths";
+import { traceBlocking } from "./stall-breadcrumbs";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -428,7 +429,7 @@ function log(
 	}
 
 	// File output (synchronous append — no memory overhead)
-	appendToFile(fileLine);
+	traceBlocking("log write", () => appendToFile(fileLine));
 }
 
 export interface Logger {

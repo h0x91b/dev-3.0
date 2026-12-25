@@ -380,6 +380,8 @@ const settings = {
 	"settings.addExternalApp": "Add App",
 	"settings.focusMode": "Focus mode",
 	"settings.focusModeDesc": "Pause agent attention pings — queues toasts, badges, viewer events, and native notifications until Focus Mode ends.",
+	"settings.agentMessageToasts": "Agent-to-agent message popups",
+	"settings.agentMessageToastsDesc": "Show a popup when one agent writes to another. When off, messages still reach the agents.",
 	"settings.browserNotifications": "Browser notifications",
 	"settings.browserNotificationsDesc": "Show desktop notifications from this browser tab (dev3 notify --desktop and watched-task updates). Requires a secure context (HTTPS tunnel or localhost).",
 	"settings.browserNotificationsEnable": "Enable browser notifications",

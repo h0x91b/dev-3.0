@@ -16,6 +16,7 @@ vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: () => view.har
 vi.mock("../../tmux", () => ({ tmux, DEFAULT_TMUX_SOCKET: "dev3" }));
 vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: () => "tmux" }));
 vi.mock("../../cli-socket/claude-hook-status", () => ({ applyClaudeHookStatus: vi.fn(async () => ({})) }));
+vi.mock("../../cli-socket/agent-commands", () => ({ agentHandlers: { "task.agentHook": vi.fn(async () => ({})) } }));
 vi.mock("../../data", () => ({
 	getProject: vi.fn(async (id: string) => ({ id, name: "Shop", path: `/${id}` })),
 	getTask: vi.fn(async (_project: unknown, id: string) => tasks.find((task) => task.id === id) ?? null),
@@ -36,18 +37,20 @@ vi.mock("../../cli-socket/task-resolution", async () => {
 
 import { HIDDEN_MENU_WAIT_MS } from "../../../shared/permission-requests";
 import { agentPromptLedger } from "../../agent-prompt-ledger";
+import { agentHandlers } from "../../cli-socket/agent-commands";
 import { applyClaudeHookStatus } from "../../cli-socket/claude-hook-status";
 import { permissionWaitHandlers } from "../../cli-socket/permission-wait-commands";
 import { permissionRegistry } from "../registry";
 import { answerPermission, createPermissionCard, releasePermission, showNextPermission, viewPermissionCard } from "../service";
 
+const codexStatus = vi.mocked(agentHandlers["task.agentHook"]!);
 const source = { projectId: "p1", taskId: "chat" };
 let tasks: Task[];
 let n = 0;
 const uuid = () => `11111111-1111-4111-8111-${String(++n).padStart(12, "0")}`;
 const wait = (over: Record<string, unknown> = {}, signal?: AbortSignal) => {
-	const params = { id: uuid(), taskId: "t2", sessionId: "s1", toolName: "Bash", toolInput: { command: "tail big.txt", description: "Read it" }, inputDigest: "d1", paneId: "%2", since: new Date().toISOString(), ...over };
-	const reply = permissionWaitHandlers["task.claudePermissionWait"]!(params, { signal } as never) as Promise<unknown>;
+	const params = { id: uuid(), harness: "claude", taskId: "t2", sessionId: "s1", toolName: "Bash", toolInput: { command: "tail big.txt", description: "Read it" }, inputDigest: "d1", paneId: "%2", since: new Date().toISOString(), ...over };
+	const reply = permissionWaitHandlers["task.permissionWait"]!(params, { signal } as never) as Promise<unknown>;
 	return { id: params.id, reply };
 };
 const waiting = async (over: Record<string, unknown> = {}, signal?: AbortSignal) => {
@@ -75,6 +78,7 @@ beforeEach(() => {
 	push.mockReset();
 	tmux.capturePane.mockReset().mockResolvedValue(menu("tail big.txt"));
 	vi.mocked(applyClaudeHookStatus).mockClear();
+	codexStatus.mockClear();
 });
 afterEach(() => {
 	permissionRegistry.reset();
@@ -191,10 +195,51 @@ describe("a request whose terminal menu is hidden", () => {
 	});
 });
 
+describe("a Codex request", () => {
+	const codex = { harness: "codex", toolInput: { command: "touch x", description: "Need it" } };
+
+	it("is hidden in its terminal for the main agent too, and no other menu there is taken for it", async () => {
+		await waiting(codex);
+		tmux.capturePane.mockResolvedValue(menu("touch x"));
+		expect((await viewPermissionCard(source, (await show()).offerId)).items).toMatchObject([{ agent: "Codex", subagent: false, denyStops: false, body: "touch x", reason: "Need it", state: { kind: "open", screen: null, until: expect.any(String) } }]);
+	});
+
+	it.each(["allow", "deny"] as const)("goes on after %s, and so does its task", async (decision) => {
+		agentPromptLedger.applyStatusHookGate({ taskId: "t2", sessionId: "s1", event: "PermissionRequest", harness: "codex", paneId: "%2", toolName: "Bash" });
+		const { id, reply } = await waiting(codex);
+		await answerPermission(source, (await show()).offerId, id, decision);
+		expect(await reply).toEqual({ decision });
+		expect(codexStatus.mock.calls.map(([params]) => params)).toMatchObject([{ harness: "codex", event: "PreToolUse", taskId: "t2", sessionId: "s1" }]);
+		expect(applyClaudeHookStatus).not.toHaveBeenCalled();
+		// An allowed call reports its own end.
+		expect(agentPromptLedger.isPromptOpen("t2", "%2")).toBe(decision === "allow");
+	});
+
+	it("takes no late click once its terminal was opened, from the card or on the board", async () => {
+		const first = await waiting(codex);
+		const second = await waiting({ ...codex, taskId: "t3" });
+		const { offerId } = await show("seq:2", "seq:3");
+		await releasePermission(source, offerId, first.id);
+		permissionRegistry.taskInView("t3");
+		for (const { id, reply } of [first, second]) {
+			expect(await reply).toEqual({ released: true });
+			await answerPermission(source, offerId, id, "allow");
+		}
+		expect(await states(offerId)).toEqual([{ kind: "moved", reason: "opened" }, { kind: "moved", reason: "opened" }]);
+		expect(codexStatus).not.toHaveBeenCalled();
+	});
+
+	it("is waiting again for the board once it found a restarted dev3", async () => {
+		await waiting({ ...codex, reconnected: true });
+		expect(codexStatus).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", event: "PermissionRequest", taskId: "t2" }), expect.anything());
+	});
+});
+
 it("nothing waits while dev3 Agent is off, and a malformed request is refused", async () => {
 	view.harness = false;
 	expect(await wait().reply).toEqual({ released: true });
 	await expect(wait({ toolInput: [] }).reply).rejects.toThrow("Not a permission request");
+	await expect(wait({ harness: "omp" }).reply).rejects.toThrow("Not a permission request");
 	await expect(wait({ id: "x" }).reply).rejects.toThrow("Not a permission request");
 });
 

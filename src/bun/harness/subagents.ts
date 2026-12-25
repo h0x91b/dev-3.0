@@ -14,10 +14,14 @@ import { type HarnessSpend, type HarnessSubagentRole, type HarnessTurnUsage, typ
 import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
+import { SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { isSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { isSubagentRole, type OwnSubagentRef, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
+
+/** What a child is called to agents: the user's own name for it, else its role. */
+export const subagentRoleName = ({ role, own }: { role: HarnessSubagentRole; own?: OwnSubagentRef }): string => own?.name ?? role;
 
 export const READ_ONLY_ROLES: ReadonlySet<HarnessSubagentRole> = new Set(["scout", "vision"]);
 /** The whole tool list of a role that only reads, so it never waits for an approval. */
@@ -92,6 +96,7 @@ export interface SubagentDetails {
 	toolCallId: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 	model?: string;
 	/** The model's display name ("Haiku 5.5") as the account knows it; absent for a model it does not. */
 	modelLabel?: string;
@@ -126,14 +131,15 @@ export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, c
 /** A model's call as the host receives it, checked by the worker against the tool's schema. */
 export interface HarnessSubagentCall {
 	toolCallId: string;
-	params: SubagentParams;
+	/** `role` as the agent named it: a built-in one, or one of the user's own. */
+	params: Omit<SubagentParams, "role"> & { role: string };
 	/** The parent's session file: the child's header points back at it. */
 	parentSessionFile?: string;
 }
 
 /** Taken on, or held until dev3 has restarted, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" | "held"; /** The model its call named, as the account calls it. */ model?: string }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; state: "setup" | "running" | "queued" | "held"; /** The model its call named, as the account calls it. */ model?: string }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -162,8 +168,12 @@ export function subagentRequest(
 	spawn: string,
 	params: SubagentParams,
 	parentSessionFile: string | undefined,
+	/** What the user wrote for their own subagent. */
+	instructions?: string | null,
 ): HarnessTurnRequest {
 	const sessionDir = join(parent.sessionDir, SUBAGENT_DIR);
+	// A role that only reads has no shell to run `dev3 vents` in.
+	const preamble = READ_ONLY_ROLES.has(params.role) ? SUBAGENT_PREAMBLE : `${SUBAGENT_PREAMBLE}\n${SUBAGENT_VENT_RULE}`;
 	return {
 		runId: `${parent.runId}:sub:${spawn}`,
 		taskId: parent.taskId,
@@ -174,12 +184,13 @@ export function subagentRequest(
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
+		...(parent.claudeDir ? { claudeDir: parent.claudeDir } : {}),
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
 		// A skill the user hid from this chat's agent is hidden from the agents it starts.
 		...(parent.contextChoices?.hiddenSkills.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: parent.contextChoices.hiddenSkills } } : {}),
-		appendSystemPrompt: [{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }],
+		appendSystemPrompt: [{ part: "subagent-preamble", text: instructions ? `${preamble}\n\n${instructions}` : preamble }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
 		...(parent.contextBudget ? { contextBudget: parent.contextBudget } : {}),
@@ -242,9 +253,9 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	const why = whyStopped(details);
 	const touched = details.role === "worker" && details.toolCalls ? `It made ${details.toolCalls} tool calls before it ended, so part of its work may be done already.` : "It changed no files.";
 	return [
-		`${restartOpening(handle)} ("${details.label}", role ${details.role}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
+		`${restartOpening(handle)} ("${details.label}", role ${subagentRoleName(details)}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user if its account still cannot.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user if its account still cannot.`,
 	].join("\n\n");
 }
 
@@ -279,7 +290,7 @@ export function subagentNotice(handle: string, details: SubagentDetails, answer:
 	if (details.taskTruncated) lines.push(`The task was longer than ${MAX_TASK_CHARS} characters: the subagent got only its beginning.`);
 	const { usage } = details;
 	const queued = details.queuedMs >= 1000 ? ` (after ${Math.round(details.queuedMs / 1000)} s waiting for a slot)` : "";
-	lines.push(`[${details.role} · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s${queued} · ${usage.input} in / ${usage.output} out tokens${formatCost(usage)}]`);
+	lines.push(`[${subagentRoleName(details)} · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s${queued} · ${usage.input} in / ${usage.output} out tokens${formatCost(usage)}]`);
 	lines.push(running.length ? `Still at work: ${running.map((child) => `${child.handle} "${child.label}"`).join(", ")}. Each result comes the same way.` : "No other subagent is at work.");
 	return lines.join("\n\n");
 }
@@ -317,23 +328,23 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents.`,
+				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents. A scout has no shell: it only reads and searches files. Commands, git or GitHub need a worker, told to change nothing when the job is only to look.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
-				"Use subagent for work that is self-contained and would flood your context (a wide search, a review, an independent change); give it everything it needs in the task, since it sees none of this conversation.",
+				"When you need only the conclusion and the output on the way to it will probably pass about 10k tokens, give the work to a subagent before your first search: an audit or inventory of many files, digging in logs or transcripts, tracing something across a codebase, reading several long reports, checking many PRs or tasks. A self-contained change can go to one too. Ask for the answer with its evidence, not the raw output, and give it everything it needs in the task, since it sees none of this conversation. Do it yourself when one command answers it, or when you will edit those files.",
 				"After starting subagents, go on with work that does not depend on them. Use each result as it comes; do not wait for the slowest one first. Never sleep, poll or start a subagent again to learn its state.",
 				"When nothing is left to do until a result comes, tell the user what is still at work and end your turn: dev3 wakes you with the next result.",
 				"A vision subagent sees only the chat images you name in `images`: pass the ones the job needs and no others. Put a worktree image's path in the task.",
 				"Pass `model` or `effort` only when the user asked for one, in this chat or in a standing instruction: never on your own to save or to spend.",
 				"When a subagent fails, check what it already changed, and do not start the same work again on your own.",
-				"Parallel subagents share the working directory: give them disjoint files, or use role scout for read-only work.",
+				"Parallel subagents share the working directory: give them disjoint files, or use role scout when reading files is enough.",
 			],
 			parameters: {
 				type: "object",
 				properties: {
 					task: { type: "string", minLength: 1, description: "The complete task, with every fact the subagent needs: it sees nothing else" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
-					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker: implements, with your tools and permissions; scout: gathers facts, read-only; vision: inspects images, read-only" },
+					role: { type: "string", minLength: 1, description: "worker: your tools and permissions, shell included; scout: reads and searches files, no shell; vision: inspects images, no shell; or the name of one of the user's own subagents, when dev3 listed some" },
 					model: { type: "string", minLength: 1, description: "Only if the user asked: the model in their words, e.g. luna-6.1" },
 					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Only if the user asked" },
 					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: chat images by the name before each, e.g. img-0123456789ab" },
@@ -343,13 +354,13 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				required: ["task", "role"],
 				additionalProperties: false,
 			} as never,
-			async execute(toolCallId: string, params: SubagentParams, _signal: AbortSignal | undefined, _onUpdate: unknown, _ctx: unknown) {
+			async execute(toolCallId: string, params: HarnessSubagentCall["params"], _signal: AbortSignal | undefined, _onUpdate: unknown, _ctx: unknown) {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				// pi's schema check already refuses these; a caller that skips it (codemode) still lands here.
 				const { role, label: named, model, effort, images, restartOf, timeoutMinutes } = params;
-				if (!isSubagentRole(role)) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.join(", ")}`);
-				if (images?.length && role !== "vision") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
+				if (!role?.trim()) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.join(", ")}`);
+				if (images?.length && isSubagentRole(role) && role !== "vision") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
 				const parentSessionFile = host.parentSessionFile();
@@ -360,13 +371,13 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 					...(parentSessionFile ? { parentSessionFile } : {}),
 				});
 				if (!reply.ok) throw new Error(`subagent: ${reply.error}`);
-				const { subagentId, handle, label, state, model: runsOn } = reply;
+				const { subagentId, handle, label, role: runs, own, state, model: runsOn } = reply;
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
 					: state === "setup" ? `is starting; the user may first be asked who does it` : "is at work";
 				return {
 					content: [{ type: "text" as const, text: `Subagent ${handle} ("${label}") ${now}.${runsOn ? ` It runs on ${runsOn}, as asked.` : ""} Its result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],
-					details: { started: { subagentId, handle, label, role } },
+					details: { started: { subagentId, handle, label, role: runs, ...(own ? { own } : {}) } },
 				};
 			},
 		};

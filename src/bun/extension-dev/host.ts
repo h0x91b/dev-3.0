@@ -9,7 +9,7 @@ import { cliTransportFor, startCliListener } from "../cli-listener";
 import { headlessViewsCandidates, readBundleSidecarViewsDir, resolveHeadlessViews } from "../headless-views";
 import { getConnectedClientCount, getServerPort, pushToBrowserClients, startRemoteAccessServer } from "../remote-access-server";
 import { handlers, setPushMessage } from "../rpc-handlers";
-import { devConversation, devHistoryPage } from "./conversation";
+import { devConversation, devHistoryPage, devUserMessage } from "./conversation";
 import { FIXTURE_PROJECT_ID, moveFixtureTask, seedFixtureBoard } from "./fixture";
 import { EXTENSION_DEV_ANSWERS, extensionDevRefusal, isExtensionDevRpc } from "./rpc-policy";
 import { assertExtensionDevScope, extensionDevOrigin } from "./scope";
@@ -50,6 +50,7 @@ function locateSyntaxError(source: string): string | null {
 async function answer(method: string, params: unknown, conversation: string | null): Promise<unknown> {
 	if (method === "getHarnessConversation") return devConversation(conversation);
 	if (method === "getHarnessHistoryPage") return devHistoryPage(conversation, params as Parameters<typeof devHistoryPage>[1]);
+	if (method === "findHarnessUserMessage") return devUserMessage(conversation, params as Parameters<typeof devUserMessage>[1]);
 	if (method === "moveTask") {
 		const task = await moveFixtureTask(params as { taskId: string; newStatus: TaskStatus });
 		pushToBrowserClients("taskUpdated", { projectId: FIXTURE_PROJECT_ID, task });

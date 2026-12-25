@@ -5,7 +5,7 @@
  */
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel } from "../../shared/user-profile";
-import type { SubagentRoute } from "../../shared/harness-subagent-roles";
+import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
@@ -120,6 +120,8 @@ export type LedgerRecord =
 			checkpoint?: TurnCheckpoint;
 			reviewOnly?: true;
 			continuation?: true;
+			/** This run goes on with one that failed on something that passes: `attempt` waits so far without any work done since `origin`'s turn stopped. */
+			longRetry?: { attempt: number; origin: string };
 			retries?: number;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
@@ -152,6 +154,10 @@ export type LedgerRecord =
 			/** What paid for its model as it started; absent when dev3 could not tell, or an older dev3 ran it. */
 			payment?: PaymentKind;
 	  }
+	/** Run `runId` failed on something that passes: dev3 goes on with it at `due`, or sooner (`long-retry.ts`). */
+	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number }
+	/** That wait is over with no try: the user stopped it, or the try cannot be sent. */
+	| { type: "retry-wait-over"; runId: string; at: string; by: "user" | "dev3" }
 	| {
 			type: "run-end";
 			runId: string;
@@ -191,6 +197,8 @@ export type LedgerRecord =
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; /** Level changes told beside it. */ levels?: string[] }
 	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
+	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
+	| { type: "level-guess"; runId: string; at: string; topicId: string; previous?: KnowledgeLevel; first?: true }
 	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
@@ -210,7 +218,7 @@ export type LedgerRecord =
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
+	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
 	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */
@@ -447,9 +455,25 @@ export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtensi
 	return end?.extension ? { ...end.extension, runId: last } : null;
 }
 
+/** The wait the newest run is in, until another run starts or it is called off. */
+export function openRetryWait(records: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "retry-wait" }> | null {
+	for (let index = records.length - 1; index >= 0; index--) {
+		const record = records[index];
+		if (record.type === "retry-wait") return record;
+		if (record.type === "retry-wait-over" || record.type === "run-start" || record.type === "new-conversation") return null;
+	}
+	return null;
+}
+
+/** The current conversation's runs, without the long retries that did nothing: a night of them would crowd out the rest. */
+function startsShown(records: LedgerRecord[]): (readonly [string, string])[] {
+	const starts = currentConversation(records).filter((record) => record.type === "run-start");
+	return starts.flatMap(({ runId, at, longRetry }, index) => (longRetry && (starts[index + 1]?.longRetry?.attempt ?? 0) > longRetry.attempt ? [] : [[runId, at] as const]));
+}
+
 /** When each run of the current conversation started, by run id: written before pi sees the prompt. */
 export function runStarts(records: LedgerRecord[]): Record<string, string> {
-	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	const starts = startsShown(records);
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
@@ -460,7 +484,7 @@ const newestRuns = (records: LedgerRecord[]): ReadonlySet<string> => new Set(Obj
  * message belongs to the last run started at or before it, so the next start says where the last one's messages end.
  */
 export function runStartsBetween(records: LedgerRecord[], from: string, to: string): Record<string, string> {
-	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	const starts = startsShown(records);
 	let first = 0;
 	while (first + 1 < starts.length && starts[first + 1][1] <= from) first++;
 	const next = starts.findIndex(([, at]) => at > to);
@@ -485,13 +509,21 @@ export function runStats(records: LedgerRecord[], shown = newestRuns(records)): 
 	return stats;
 }
 
-/** The profile topics each shown run's answer named, by run id. */
+/** The profile topics of each shown run's answer, by run id: the levels its agent recorded first, then those it named. */
 export function runTopics(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessAnswerTopic[]> {
 	const topics: Record<string, HarnessAnswerTopic[]> = {};
 	for (const record of currentConversation(records)) {
-		if (record.type === "run-end" && record.topics?.length && shown.has(record.runId)) topics[record.runId] = record.topics;
+		if ((record.type !== "run-end" && record.type !== "level-guess") || !shown.has(record.runId)) continue;
+		const run = (topics[record.runId] ??= []);
+		const add = (topic: HarnessAnswerTopic) => {
+			const known = run.findIndex((each) => each.id === topic.id);
+			if (known < 0) run.push(topic);
+			else run[known] = { ...topic, ...run[known] };
+		};
+		if (record.type === "run-end") for (const topic of record.topics ?? []) add(topic);
+		else add({ id: record.topicId, guess: { ...(record.previous ? { previous: record.previous } : {}), ...(record.first ? { first: true } : {}) } });
 	}
-	return topics;
+	return Object.fromEntries(Object.entries(topics).filter(([, run]) => run.length));
 }
 
 /** A stale unmatched start cannot make a later settled turn, or a new conversation, look interrupted. */

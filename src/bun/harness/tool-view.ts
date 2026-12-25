@@ -2,7 +2,7 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
-import { type HarnessSubagentRole, isSubagentRole } from "../../shared/harness-subagent-roles";
+import { type HarnessSubagentRole, isSubagentRole, type OwnSubagentRef } from "../../shared/harness-subagent-roles";
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
@@ -163,7 +163,7 @@ function timing(value: unknown): number | undefined {
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; status?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -181,7 +181,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(notRun ? { notRun: true as const } : {}),
 		...(subagent ? { subagent } : {}),
 		...(subagentStarted ? { subagentStarted } : {}),
-		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId } : {}),
+		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId, ...(details.status === "answered" ? { answered: true as const } : {}) } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
@@ -222,12 +222,18 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 	};
 }
 
+/** One of the user's own subagents, as a stored result names it. */
+function ownSubagent(value: unknown): { own?: OwnSubagentRef } {
+	const { id, name } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	return typeof id === "string" && id && id.length <= 100 && typeof name === "string" && name ? { own: { id, name: clipMiddle(visibleSummary(clipMiddle(name, 80)), 80) } } : {};
+}
+
 /** What a `subagent` call returned at once, or nothing when the result names no child it started. */
 function subagentStart(value: unknown): HarnessSubagentStart | undefined {
 	const started = (value as { started?: Partial<Record<keyof HarnessSubagentStart, unknown>> } | undefined)?.started;
 	const { subagentId, handle, label } = started ?? {};
 	if (typeof subagentId !== "string" || !subagentId || subagentId.length > 200 || typeof handle !== "string" || !/^sub-[0-9a-f]{8}$/.test(handle)) return undefined;
-	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role) };
+	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role), ...ownSubagent(started?.own) };
 }
 
 /** A finished subagent's details as its card shows them, or nothing when they name no subagent. */
@@ -244,6 +250,7 @@ export function subagentSummary(value: unknown, entryId: string | undefined): Ha
 		cardId: unique ? subagentId : `entry:${entry}`,
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
+		...ownSubagent(details.own),
 		model: typeof model === "string" && model ? clipMiddle(visibleSummary(clipMiddle(model, 200)), 200) : null,
 		modelLabel: typeof modelLabel === "string" && modelLabel ? clipMiddle(visibleSummary(clipMiddle(modelLabel, 80)), 80) : null,
 		outcome: turnOutcome(details.outcome),

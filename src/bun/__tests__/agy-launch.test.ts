@@ -8,10 +8,9 @@ import { buildAgySkillContent } from "../agent-skills";
 import type { CodingAgent } from "../../shared/types";
 import { resolveAgentCommand, type TemplateContext } from "../agents";
 import { resolveAccountHome } from "../../shared/user-home";
-import { setSpawnOverride } from "./git-test-helpers";
+import { setSpawnOverride, spawnedCommands } from "./git-test-helpers";
 
 vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
-vi.mock("../which", () => ({ whichSync: () => "/bin/agy" }));
 
 // agy trusts a workspace only by its resolved path: `/tmp/x` is a miss, `/private/tmp/x` a hit.
 
@@ -43,7 +42,6 @@ function setOriginHead() {
 }
 
 beforeEach(() => {
-	setSpawnOverride(cmd => cmd[0] === "/bin/agy" ? { stdout: "1.6.0\n", exitCode: 0 } : undefined);
 	root = mkdtempSync(join(tmpdir(), "dev3-agy-launch-"));
 	real = join(root, "real");
 	link = join(root, "link");
@@ -72,7 +70,7 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: false }))).toEqual([realpathSync(real)]);
 	});
 
-	it("skips the version and git probes on reconnect", async () => {
+	it("skips the git probes on reconnect", async () => {
 		const probe = vi.fn(() => ({ exitCode: 1 }));
 		setSpawnOverride(probe);
 		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true, reconnect: true });
@@ -80,21 +78,17 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(command)).toBeUndefined();
 	});
 
-	it("checks the executable it launches every time and leaves other versions to agy", async () => {
+	it("trusts a clean foreign workspace without ever invoking the CLI", async () => {
 		git("init", "-q");
 		git("commit", "--allow-empty", "-qm", "base");
 		setOriginHead();
-		const agent = { ...AGY, agentFamily: "agy" as const, baseCommand: "/opt/tools/reviewer" };
-		const launch = () => resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
-		let version = "1.6.0";
-		setSpawnOverride(cmd => cmd[0] === agent.baseCommand && cmd[1] === "--version"
-			? { stdout: version, exitCode: version ? 0 : 1 } : undefined);
-		const verified = await launch();
-		expect(verified).toContain(agent.baseCommand);
-		expect(trusted(verified)).toEqual([realpathSync(real)]);
-		for (version of ["1.6.1", "1.6.0-beta", "1.5.31", ""]) {
-			expect(trusted(await launch()), version).toBeUndefined();
-		}
+		const start = spawnedCommands.length;
+		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true });
+		expect(trusted(command)).toEqual([realpathSync(real)]);
+		expect(command).toMatch(/^agy /);
+		const spawned = spawnedCommands.slice(start);
+		expect(new Set(spawned.map(cmd => cmd[0]))).toEqual(new Set(["git"]));
+		expect(spawned.flat()).not.toContain("--version");
 	});
 
 	it("checks the project base again on each foreign launch, including ignored workspace files", async () => {
@@ -148,6 +142,76 @@ describe("resolveAgentCommand for agy", () => {
 		git("add", ".");
 		git("commit", "-qm", "hooks");
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
+	});
+
+	describe("dot paths a reviewed branch changes", () => {
+		const launch = async () => trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }));
+		const write = (path: string, content = "{}") => {
+			mkdirSync(join(real, path, ".."), { recursive: true });
+			writeFileSync(join(real, path), content);
+		};
+		const commit = (path: string, content?: string) => {
+			write(path, content);
+			git("add", "-f", ".");
+			git("commit", "-qm", path);
+		};
+		beforeEach(() => {
+			git("init", "-q");
+			git("commit", "--allow-empty", "-qm", "base");
+		});
+
+		it.each([
+			".agy/hooks.json", ".agyrc", "packages/app/.agy/hooks.json", ".vscode/tasks.json", ".npmrc", ".env",
+			".github/copilot-instructions.md", ".github/hooks/start.json", ".github/workflows/.agy/hooks.json",
+			".gitignore/hooks.json", ".GitHub/workflows/ci.yml", "docs/.agy \u00e9/hooks.json",
+		])("leaves trust to agy for %s", async path => {
+			setOriginHead();
+			commit(path);
+			expect(await launch()).toBeUndefined();
+		});
+
+		it.each([
+			".gitignore", ".editorconfig", "packages/app/.gitignore", ".github/workflows/ci.yml",
+			".github/workflows/.gitkeep", ".github/ISSUE_TEMPLATE/bug.md", "agents.toml", "src/a.b/c.ts",
+		])("trusts a branch that adds %s", async path => {
+			setOriginHead();
+			commit(path);
+			expect(await launch()).toEqual([realpathSync(real)]);
+		});
+
+		it("judges what the branch changed, not what the base already has or gained since", async () => {
+			commit(".agy/settings.json");
+			setOriginHead();
+			commit("app.ts");
+			expect(await launch(), "unchanged").toEqual([realpathSync(real)]);
+			git("switch", "-q", "-c", "upstream", "HEAD~1");
+			commit(".agy/settings.json", '{"upstream":1}');
+			git("update-ref", "refs/remotes/origin/main", "HEAD");
+			git("switch", "-q", "-");
+			expect(await launch(), "changed upstream only").toEqual([realpathSync(real)]);
+			write(".agy/settings.json", '{"local":1}');
+			expect(await launch(), "edited in the worktree").toBeUndefined();
+			commit(".agy/settings.json", '{"branch":1}');
+			expect(await launch(), "changed by the branch").toBeUndefined();
+			commit(".agy/settings.json");
+			git("mv", ".agy", "plain");
+			git("commit", "-qm", "rename");
+			expect(await launch(), "moved away").toBeUndefined();
+		});
+
+		it.each(["origin/HEAD...HEAD", "HEAD"])("leaves trust to agy when listing changes against %s fails", async range => {
+			setOriginHead();
+			commit("app.ts");
+			expect(await launch()).toEqual([realpathSync(real)]);
+			let failed = 0;
+			setSpawnOverride(cmd => {
+				if (!cmd.includes("--name-only") || !cmd.some(arg => arg === range || arg === `refs/remotes/${range}`)) return undefined;
+				failed++;
+				return { exitCode: 128 };
+			});
+			expect(await launch()).toBeUndefined();
+			expect(failed).toBe(1);
+		});
 	});
 
 	it("leaves a base hook that could invoke a modified script to agy", async () => {

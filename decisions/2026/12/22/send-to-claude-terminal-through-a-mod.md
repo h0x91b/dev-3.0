@@ -1,5 +1,7 @@
 # Messages reach a Claude Code terminal through a mod, never through keys
 
+Superseded on 2026-12-24 by `decisions/2026/12/24/type-the-users-click.md`: the user's click is typed wherever dev3 can type. The mod carries it only on Windows.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/type-offers-into-unconnected-terminals.md`: the mod stays the first route, but where it is absent or provably never took the text, the user's click types it. "Never through keys" and the copy button for other sessions no longer hold.
 
 ## Context

@@ -4,6 +4,7 @@
  */
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
+import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
@@ -13,7 +14,7 @@ import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
-import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
+import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
@@ -22,12 +23,14 @@ import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/de
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
-import { primaryChat } from "../harness-sender";
+import { primaryChat, provenDev3Agent, sendingChatId } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { imageGenHost } from "./harness-image-gen";
+import { harnessClaudeDir } from "../harness-task-env";
+import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
 import { mintFileLink } from "../file-links";
@@ -299,6 +302,27 @@ export async function tellAnswerLevel(ids: { projectId: string; taskId: string }
 	conversations.levelSet(project, task, change);
 }
 
+/** The dev3 Agent run that sent this CLI call, when the caller proves it is one: what it records shows under its answer. */
+export function callingRun(task: Task, params: Record<string, unknown>): { taskId: string; runId: string } | null {
+	const chatId = sendingChatId(task, params);
+	if (!chatId && !provenDev3Agent(task, params)) return null;
+	const taskId = harnessConversationKey(task.id, chatId);
+	const runId = conversations.runningRunOf(taskId);
+	return runId ? { taskId, runId } : null;
+}
+
+/** False when the chat cannot keep it: the caller notifies the user instead. */
+export async function showLevelGuess(ids: { projectId: string; taskId: string }, guess: Parameters<HarnessConversations["levelGuessed"]>[2]): Promise<boolean> {
+	try {
+		const { project, task } = await harnessTask(ids);
+		conversations.levelGuessed(project, task, guess);
+		return true;
+	} catch (error) {
+		log.warn("A recorded level cannot show under its answer", { taskId: ids.taskId.slice(0, 8), error: String(error) });
+		return false;
+	}
+}
+
 /**
  * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn.
  * `first` is the task's description, which goes ahead of anything queued while it started.
@@ -337,6 +361,8 @@ export async function drainHarnessInbox(ids: { projectId: string; taskId: string
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
 	if (boot && harnessTaskTakesMessages(task) && await conversations.recoverAtBoot(project, task)) return;
+	// A task that woke goes on waiting where it was.
+	if (harnessTaskTakesMessages(task)) conversations.resumeRetryWait(project, task);
 	await conversations.drain(project, task, { respectHold: true });
 }
 
@@ -475,6 +501,12 @@ export const harnessConversationHandlers = {
 		const anchor = historyAnchor(params.anchor);
 		if (!anchor || typeof params.sessionId !== "string") return { status: "gone" };
 		return conversations.history(project, task, params.sessionId, anchor, pageSize(params.limit) ?? HISTORY_PAGE_MESSAGES);
+	},
+	async findHarnessUserMessage(params: { projectId: string; taskId: string; sessionId: string; anchor: HistoryAnchor }): Promise<HarnessUserMessagePlace> {
+		const { project, task } = await harnessTask(params);
+		const anchor = historyAnchor(params.anchor);
+		if (!anchor || "around" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
+		return conversations.findUserMessage(project, task, params.sessionId, anchor);
 	},
 	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
 		const { project, task } = await harnessTask(params);
@@ -758,9 +790,12 @@ export const harnessConversationHandlers = {
 	/** The renderer names only the task: its folder and trust are read here, from the task as it is now. */
 	async listHarnessSkills(params: { projectId: string; taskId: string }): Promise<HarnessSkillList> {
 		if (!isOwnHarnessEnabled()) return { scope: "off", skills: [] };
-		const { task } = await harnessTask(params);
-		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true };
-		const catalog = harnessSkillCatalog({ ...policy, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
+		const { project, task } = await harnessTask(params);
+		const home = process.env.HOME || homedir();
+		// The same Claude folder a turn reads (`harnessClaudeDir`), so the list and the turn cannot disagree.
+		const claudeDir = task.worktreePath ? await harnessClaudeDir(project, task, task.worktreePath, home) : claudeUserDir(home, process.env);
+		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true, claudeDir };
+		const catalog = harnessSkillCatalog({ ...policy, home, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
 		if (catalog.invalid.length) log.warn("Skills left out: their frontmatter is not valid YAML", { taskId: task.id, files: catalog.invalid });
 		const scope = skillScope(policy);
 		const [failed] = catalog.unreadable;
@@ -770,6 +805,10 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
 		return { retried: await conversations.retry(project, task, params.runId) };
+	},
+	async stopHarnessRetry(params: { projectId: string; taskId: string; runId: string }) {
+		const { project, task } = await harnessTask(params);
+		return { stopped: conversations.stopRetryWait(project, task, params.runId) };
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);

@@ -5,7 +5,7 @@
  * never leaves the machine.
  */
 import { describe, it, expect } from "vitest";
-import { redactPaths } from "../redact-paths";
+import { redactPaths } from "../../shared/redact-paths";
 
 describe("redactPaths", () => {
 	it("keeps the basename and drops the directory tree above it", () => {
@@ -16,6 +16,16 @@ describe("redactPaths", () => {
 	it("redacts Windows paths too", () => {
 		expect(redactPaths("cannot read C:\\Users\\arseny\\projects\\acme\\index.ts"))
 			.toBe("cannot read …/index.ts");
+	});
+
+	it.each([
+		["ENOENT '/Users/arseny'", "ENOENT '…'"],
+		["cwd /home/arseny/ gone", "cwd … gone"],
+		["cwd C:\\Users\\arseny", "cwd …"],
+		["log ~/src/acme/run.log", "log …/run.log"],
+		["at /Volumes/work/acme/x.ts", "at …/x.ts"],
+	])("keeps no home folder name: %s", (text, expected) => {
+		expect(redactPaths(text)).toBe(expected);
 	});
 
 	it("redacts the URL forms a webview error uses", () => {
@@ -49,6 +59,13 @@ describe("redactPaths", () => {
 		expect(redacted).not.toContain("other-client");
 		expect(redacted).toContain("x.ts");
 		expect(redacted).toContain("y.ts");
+	});
+
+	it("stays fast on a long text without a break", () => {
+		const text = "c".repeat(100_000);
+		const started = performance.now();
+		expect(redactPaths(text)).toBe(text);
+		expect(performance.now() - started).toBeLessThan(2_000);
 	});
 
 	it("leaves an ordinary message alone", () => {

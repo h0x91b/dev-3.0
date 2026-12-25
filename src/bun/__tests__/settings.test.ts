@@ -454,6 +454,7 @@ describe("saveSettings", () => {
 			importShellEnv: false,
 			agentEnvDefaults: { CLAUDE_CONFIG_DIR: "{home}/.claude-projects/{projectName}" },
 			focusMode: true,
+			agentMessageToasts: false,
 			agentRateLimitTracking: false,
 			statusLineShowAccount: true,
 			statusLineHideUsage: true,

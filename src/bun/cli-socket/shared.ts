@@ -13,6 +13,12 @@ export async function conversationImport() {
 }
 
 /** `signal` aborts when the CLI client's connection closes. */
+/** The login the calling command acts as on GitHub; anything that is not a plain login is dropped. */
+export function githubLoginParam(params: Record<string, unknown>): string | undefined {
+	const login = params.githubLogin;
+	return typeof login === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(login) ? login : undefined;
+}
+
 export type Handler = (params: Record<string, unknown>, ctx?: { signal?: AbortSignal }) => Promise<unknown>;
 
 /**

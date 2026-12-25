@@ -1,5 +1,7 @@
 # Back off repositories that are gone, not just branches
 
+The `src/bun/github-pr-status.ts` part is superseded on 2026-12-25 by `decisions/2026/12/25/github-reads-as-an-account-with-access.md`: the backoff moved to `src/bun/github-reader.ts` and now also covers `gh repo view`. The `git fetch` part stands.
+
 ## Context
 
 A health audit found repositories that were deleted or never had an `origin` polled about 287 times a day each. The PR status read (`readTaskPullRequest`) had no failure memory at all, so a GitHub `NOT_FOUND` on `repository` repeated on every 5-minute poll, plus a second metadata-only query per poll. `fetchOrigin` did back off, but per `projectPath:branch` key with a 30-minute cap, so every branch of a dead repo retried on its own clock and a combined multi-branch fetch fanned out into one failing fetch per branch.

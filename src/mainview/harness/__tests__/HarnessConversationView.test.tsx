@@ -314,12 +314,12 @@ describe("HarnessConversationView", () => {
 		const masked = () => [...screen.getByTestId("harness-account-list").querySelectorAll(".streamer-private")].map((part) => part.textContent);
 		request.getHarnessConversation.mockResolvedValue(on("ChatGPT"));
 		renderView();
-		await waitFor(() => expect(screen.getByTestId("harness-account-list")).toHaveTextContent(/^Claude · me@example\.com · Acme \(team\)/));
-		expect(masked()).toEqual(["me@example.com", "Acme (team)"]);
+		await waitFor(() => expect(screen.getByTestId("harness-account-list")).toHaveTextContent(/^Claudeme@example\.com· AcmeSubscription/));
+		expect(masked()).toEqual(["me@example.com", "· Acme"]);
 		cleanup();
 		request.getHarnessConversation.mockResolvedValue(on("Work"));
 		renderView();
-		await waitFor(() => expect(masked()).toEqual(["me@example.com", "Acme (team)", "Work"]));
+		await waitFor(() => expect(masked()).toEqual(["me@example.com", "· Acme", "“Work”"]));
 	});
 
 	it("shows a load failure with a retry that reads the conversation again", async () => {
@@ -778,7 +778,7 @@ describe("HarnessConversationView", () => {
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(rows()).toHaveLength(2));
 			expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
-			expect(screen.getAllByTestId("harness-unrouted")[1]).toHaveTextContent("Old: signed out.Sign in");
+			expect(screen.getAllByTestId("harness-unrouted")[1]).toHaveTextContent("OldSigned outSign in");
 			// The label is the user's own words and the email theirs: both blur in streamer mode.
 			expect(rows()[1].querySelector(".streamer-private")).toHaveTextContent("Personal");
 			expect(screen.queryByText("Fixed for this task")).toBeNull();
@@ -3606,7 +3606,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		renderView();
 		// The share left needs the listed model: the provider is known from here on.
 		await waitFor(() => expect(screen.getByTestId("harness-usage-meter")).toHaveTextContent("90% context left"));
-		const limits = { source: "claude", accountId: "acc-1", capturedAt: Date.now(), creditsBalance: null, monthlyCredits: null, planType: null, windows: [{ id: "five_hour", usedPercent: 42, resetsAt: Date.now() + 3_600_000, windowMinutes: 300 }] };
+		const limits = { source: "claude", accountId: "acc-1", providerId: "anthropic", capturedAt: Date.now(), creditsBalance: null, monthlyCredits: null, planType: null, windows: [{ id: "five_hour", usedPercent: 42, resetsAt: Date.now() + 3_600_000, windowMinutes: 300 }] };
 		act(() => void window.dispatchEvent(new CustomEvent("rpc:agentRateLimitsUpdated", { detail: { snapshots: [], generatedAt: Date.now(), dev3Agent: [limits] } })));
 		if (shown) expect(screen.getByTestId("harness-meter-limits")).toHaveTextContent("42%");
 		else expect(screen.queryByTestId("harness-meter-limits")).toBeNull();

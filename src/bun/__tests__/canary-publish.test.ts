@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decidePlatformPublish, CANARY_PLATFORMS } from "../../shared/canary-publish";
+import { decidePlatformPublish, CANARY_PLATFORMS, runToWaitFor } from "../../shared/canary-publish";
 
 const HEAD = "35c68a90fbf37fde8c9288976e30d7a8d5b329e5";
 
@@ -121,13 +121,16 @@ describe("the publisher can reach its own first publish", () => {
 		"utf8",
 	);
 
+	const BUCKET = readFileSync(fileURLToPath(new URL("../../../scripts/release-bucket.ts", import.meta.url)), "utf8");
+
 	it("probes the feed with credentials, not anonymously, and the decide job carries them", () => {
+		expect(SCRIPT, "the decision no longer reads the feed through the authenticated reader").toMatch(/readFeedObject/);
 		expect(
-			SCRIPT,
+			BUCKET,
 			"the probe went back to an unauthenticated fetch of the feed URL. On this bucket a MISSING key answers 403, not 404, so absence can never be proven and the first publish is unreachable — the cron then fails every hour forever. Fix: read the object through the aws CLI with the publishing credentials.",
 		).toMatch(/aws/);
 		expect(
-			/fetch\(/.test(SCRIPT),
+			/fetch\(/.test(SCRIPT + BUCKET),
 			"an anonymous fetch is back in the probe. It cannot distinguish a missing key from a denied one on this bucket. Fix: use the authenticated read.",
 		).toBe(false);
 		const decide = /^ {2}decide:$[\s\S]*?^ {2}[a-z-]+:$/m.exec(WORKFLOW)?.[0] ?? WORKFLOW;
@@ -153,26 +156,16 @@ describe("the publisher can reach its own first publish", () => {
 	});
 });
 
-/**
- * The Windows proof gates every publish, so it must run whenever ANY platform publishes —
- * and only then. Getting the condition wrong is invisible in both directions: too narrow and
- * a platform publishes ungated, too broad and a quiet hour pays for a full Windows packaging
- * run that gates nothing (~24 of them a day, since main is quiet most hours).
- */
-describe("the Windows proof is scoped to hours that actually publish", () => {
-	const gate = /^ {2}windows-proof:$[\s\S]*?^ {4}uses:/m.exec(WORKFLOW)?.[0] ?? "";
+describe("a run that is still going", () => {
+	const now = Date.parse("2026-12-24T12:00:00Z");
+	const run = (id: number, minutesAgo: number, status = "in_progress") => ({ id, status, startedAt: new Date(now - minutesAgo * 60_000).toISOString() });
 
-	it("is conditional, and names every platform decide emits so none loses its gate silently", () => {
-		expect(
-			gate,
-			"the windows-proof job in canary-publish.yml has no `if:`, so it packages Windows every hour whether or not anything publishes. Fix: gate it on the decide outputs — see the comment above the job.",
-		).toMatch(/^ {4}if:/m);
-		const missing = CANARY_PLATFORMS.map((p) => `${p.os}-${p.arch}`).filter(
-			(key) => !gate.includes(`needs.decide.outputs.${key} == 'true'`),
-		);
-		expect(
-			missing,
-			`the windows-proof condition does not mention ${missing.join(", ")}. A platform absent from it publishes on an hour when the proof was skipped — GitHub skips a job whose \`needs\` was skipped, so the build would be skipped too and that platform would stop publishing entirely. Fix: add the missing term to the \`if:\` in canary-publish.yml.`,
-		).toEqual([]);
+	it("is waited for while it can still succeed, and overtaken once it is stuck", () => {
+		expect(runToWaitFor([run(10, 0), run(9, 25)], 10, now)).toBe(9);
+		expect(runToWaitFor([run(10, 0), run(9, 61)], 10, now)).toBeNull();
+	});
+
+	it("does not include finished runs, newer runs or this run itself", () => {
+		expect(runToWaitFor([run(11, 1), run(10, 1), run(9, 5, "completed")], 10, now)).toBeNull();
 	});
 });

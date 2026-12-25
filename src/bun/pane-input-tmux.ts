@@ -73,6 +73,7 @@ export async function executeTmuxPaneInput(
 	program: PaneInputProgram,
 	socket: string,
 	execution: PaneInputExecution,
+	mayType?: () => boolean,
 ): Promise<PaneInputOutcome> {
 	const incarnation = program.incarnation;
 	const base = { deliveryId: program.deliveryId, backend: "tmux" as const, paneId: incarnation.paneId };
@@ -108,6 +109,8 @@ export async function executeTmuxPaneInput(
 		if (execution.signal.aborted) {
 			return stoppedClean(accepted, "deadline-exceeded", "the program was aborted before this stage");
 		}
+		// Nothing may await between this and the dispatch.
+		if (mayType && !mayType()) return stoppedClean(accepted, "held-by-caller", "the caller held the program before this stage");
 
 		let sent: boolean;
 		let inMode: boolean;

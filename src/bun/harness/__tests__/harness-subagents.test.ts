@@ -20,6 +20,7 @@ import {
 	subagentSpend,
 	subagentWallMs,
 } from "../subagents";
+import { SUBAGENT_VENT_RULE } from "../../../shared/agent-skill-content";
 
 const PARENT: HarnessTurnRequest = {
 	runId: "run-1",
@@ -35,6 +36,7 @@ const PARENT: HarnessTurnRequest = {
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
+	claudeDir: "/home/.claude-pinned",
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
 	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
@@ -73,6 +75,8 @@ describe("subagentRequest", () => {
 	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision", () => {
 		expect(request.prompt).toBe("find the bug");
 		expect(request.appendSystemPrompt).toEqual([{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }]);
+		expect(subagentRequest(PARENT, "3", { task: "t", role: "vision" }, undefined).appendSystemPrompt?.[0].text).toBe(SUBAGENT_PREAMBLE);
+		expect(subagentRequest(PARENT, "3", { task: "t", role: "worker" }, undefined).appendSystemPrompt?.[0].text).toBe(`${SUBAGENT_PREAMBLE}\n${SUBAGENT_VENT_RULE}`);
 		expect(request.decision).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
 	});
@@ -104,6 +108,7 @@ describe("subagentRequest", () => {
 		planned: "excluded",
 		worktreeIdentity: "excluded",
 		retrySince: "excluded",
+	goOn: "excluded",
 		checkpoint: "excluded",
 		// The user's images go with the parent's prompt; a vision child gets the named ones with its route.
 		images: "excluded",
@@ -119,6 +124,8 @@ describe("subagentRequest", () => {
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
+		// A child reads the same Claude folder as its parent, never one of its own.
+		claudeDir: "copied",
 		taskEnvUnset: "copied",
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
@@ -132,6 +139,7 @@ describe("subagentRequest", () => {
 		appendSystemPrompt: "own",
 		// The style shapes what the user sees; a child answers its parent.
 		responseStyle: "excluded",
+		subagentKinds: "excluded",
 		// So do working updates: nobody watches a child write.
 		progress: "excluded",
 		progressReminders: "excluded",

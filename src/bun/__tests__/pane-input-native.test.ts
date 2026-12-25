@@ -447,6 +447,64 @@ describe("a lease lost mid-program is never reported as nothing-happened", () =>
 	});
 });
 
+describe("a caller that holds its program", () => {
+	function bound() {
+		const fake = fakeTerminal();
+		vi.mocked(nativePaneTerminal).mockReturnValue(fake.terminal);
+		return fake;
+	}
+
+	it("writes nothing and reports not-started when held before the first stage", async () => {
+		const { writes } = bound();
+		const outcome = await deliverNativePaneInput(task(), program(TEXT), () => false);
+		expect(outcome).toMatchObject({ status: "not-started", reason: "held-by-caller", retryableAsNewDelivery: true });
+		expect(writes).toEqual([]);
+	});
+
+	it("reports the written prefix as uncertain when held before a later stage, and writes nothing more", async () => {
+		const { writes } = bound();
+		const mayType = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+		const outcome = await deliverNativePaneInput(task(), program(submitStages("deploy", 1)), mayType);
+		expect(outcome).toMatchObject({ status: "indeterminate", possiblyAcceptedThrough: 1, reason: "held-by-caller" });
+		expect(writes).toEqual(["deploy"]);
+	});
+
+	it("starts the next queued delivery only after the held program ended", async () => {
+		const { writes } = bound();
+		const asked: string[] = [];
+		const first = deliverNativePaneInput(task(), program(submitStages("deploy", 1)), () => asked.push("first") === 1);
+		const second = deliverNativePaneInput(task(), program(TEXT), () => asked.push("second") > 0);
+		await expect(first).resolves.toMatchObject({ status: "indeterminate", reason: "held-by-caller" });
+		await second;
+		expect(asked).toEqual(["first", "first", "second"]);
+		expect(writes).toEqual(["deploy", "hello"]);
+	});
+
+	it("asks a queued program when it runs, not when it was queued", async () => {
+		const { writes } = bound();
+		let open = true;
+		let asked = 0;
+		// The gate of the queued program closes while the first one is still running.
+		const first = deliverNativePaneInput(task(), program(submitStages("deploy", 1)), () => {
+			if (++asked === 2) open = false;
+			return true;
+		});
+		const second = deliverNativePaneInput(task(), program(TEXT), () => open);
+		await first;
+		await expect(second).resolves.toMatchObject({ status: "not-started", reason: "held-by-caller" });
+		expect(writes).toEqual(["deploy", "\r"]);
+	});
+
+	it("asks once before forwarding to the owning process, and forwards nothing when held", async () => {
+		const { writes } = bound();
+		vi.mocked(resolvePaneOwner).mockResolvedValue({ kind: "peer", pid: 777, endpoint: "/tmp/777.sock" } as never);
+		const outcome = await deliverNativePaneInput(task(), program(TEXT), () => false);
+		expect(outcome).toMatchObject({ status: "not-started", reason: "held-by-caller" });
+		expect(forwardToOwner).not.toHaveBeenCalled();
+		expect(writes).toEqual([]);
+	});
+});
+
 describe("the owner side is a dead end", () => {
 	it("performs the program locally and never forwards or resolves an owner", async () => {
 		const { terminal, writes } = fakeTerminal();

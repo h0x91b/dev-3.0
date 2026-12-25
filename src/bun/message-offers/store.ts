@@ -28,7 +28,7 @@ export interface TerminalOfferContext {
 /** What the offer is bound to. `pinned`: the agent was named, so the task's main one may change. */
 export type OfferTarget = { projectId: string; taskId: string; pinned: boolean } & (
 	| { kind: "chat"; conversationId: string; context: ChatOfferContext }
-	/** Sent through dev3's mod when the session has it; otherwise typed. */
+	/** Typed; where dev3 cannot type (Windows), sent through dev3's mod when the session has it. */
 	| { kind: "terminal"; agent: string | null; context: TerminalOfferContext }
 );
 

@@ -7,9 +7,10 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { LARGE_CHAT_WORDS } from "../delegation";
 import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
-import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
-import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
+import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER, PROFILE_RATE_REMINDER } from "../../../shared/user-profile";
+import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
@@ -74,6 +75,7 @@ const SCENARIOS = [
 	"foreign-trust",
 	"foreign-bypass",
 	"global-agents",
+	"claude-files",
 	"trusted-tier",
 	"project-skills",
 	"project-skill-pins",
@@ -109,12 +111,14 @@ const SCENARIOS = [
 	"shell-credentials",
 	"meter-edges",
 	"retry-policy",
+	"long-retry",
 	"response-style",
 	"style-meter",
 	"profile-check",
 	"meter-clock",
 	"meter-subscription",
 	"working-updates",
+	"delegation-hint",
 	"context-edit",
 	"context-cleanup",
 	"context-projection",
@@ -378,6 +382,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
 	});
 
+	it("goes on by itself once the service is back, before a turn's first step and after three tools, running none again", () => {
+		const out = output<Record<"before" | "after", object> & { steps: string[] }>("long-retry");
+		const common = { waits: { action: "retry", offline: true }, recovered: true, requests: 1, asked: 1, runs: 3 };
+		expect(out.before).toEqual({ ...common, roles: ["user", "assistant"], notes: ["Continue answering"] });
+		expect(out.after).toEqual({ ...common, roles: ["user", "assistant", "assistant", "assistant", "assistant"], notes: ["Every tool call above finished"] });
+		expect(out.steps).toEqual(["step-0", "step-1", "step-2"]);
+	});
+
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
 		type Calls = { outcome: string; requests: { raw: string[]; meter: string }[] };
 		const out = output<{ retried: Calls; recovery: { dropped: number; failed: number; freedTokens: number }; compacted: Calls; after: Calls; contextEdits: number; compactions: number }>("meter-edges");
@@ -484,15 +496,17 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Call = { model: string; raw: string[]; meters: string[] };
 		const out = output<{ chats: Record<string, { profile: string; calls: Call[] }[]>; compactions: number; pinned: string[]; shown: string }>("profile-check");
 		const { balanced, rich } = Object.fromEntries(HARNESS_RESPONSE_STYLES.map((level) => [level, responseStyleReminder(level)])) as Record<HarnessResponseStyle, string>;
-		const said = (line: string) => (line.endsWith(` · ${PROFILE_CHECK_REMINDER}`) ? "check" : line.endsWith(` · ${PROFILE_GONE_REMINDER}`) ? "gone" : null);
+		// The scenario's profile holds one topic at most, so a call that may record is asked to look for more.
+		const both = `${PROFILE_CHECK_REMINDER} · ${PROFILE_RATE_REMINDER}`;
+		const said = (line: string) => (line.endsWith(` · ${both}`) ? "both" : line.endsWith(` · ${PROFILE_RATE_REMINDER}`) ? "rate" : line.endsWith(` · ${PROFILE_CHECK_REMINDER}`) ? "check" : line.endsWith(` · ${PROFILE_GONE_REMINDER}`) ? "gone" : null);
 		const fresh = (chat: string) => out.chats[chat].map(({ calls }) => calls.map((call) => said(call.meters[call.meters.length - 1])));
 		const system = (call: Call) => call.raw.map((raw) => JSON.parse(raw) as { role: string; content: string }).filter(({ role }) => role === "system" || role === "developer").map(({ content }) => content);
 		// Empty; filled; an override in the prompt; a changed level; off; on again in a new worker; a compaction; the turn after it.
 		// The second call of each turn follows a tool result.
-		expect(fresh("main")).toEqual([[null, null], ["check", "check"], ["check", "check"], ["check", "check"], ["gone", "gone"], ["check", "check"], [], ["check", "check"]]);
+		expect(fresh("main")).toEqual([["rate", "rate"], ["both", "both"], ["both", "both"], ["both", "both"], ["gone", "gone"], ["both", "both"], [], ["both", "both"]]);
 		expect(out.compactions).toBe(1);
 		// Pinned beside the style, and only when the words change: a changed level pins nothing.
-		expect(out.pinned).toEqual([balanced, `${balanced} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_GONE_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`]);
+		expect(out.pinned).toEqual([`${balanced} · ${PROFILE_RATE_REMINDER}`, `${balanced} · ${both}`, `${rich} · ${both}`, `${rich} · ${PROFILE_GONE_REMINDER}`, `${rich} · ${both}`]);
 		// The system prompt holds that turn's profile once and no older one; the meter holds none of it.
 		for (const chat of ["main", "foreign", "fold"]) {
 			for (const { profile, calls } of out.chats[chat]) {
@@ -520,7 +534,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// A topic fold cuts the prefix once, where it takes messages out, and the next line still asks.
 		const fold = out.chats.fold.flatMap(({ calls }) => calls);
 		expect(extended(fold, (call) => call.raw).filter((held) => !held)).toHaveLength(1);
-		expect(new Set(fold.flatMap((call) => call.meters.map(said)))).toEqual(new Set(["check"]));
+		expect(new Set(fold.flatMap((call) => call.meters.map(said)))).toEqual(new Set(["both"]));
 		// Someone else's code: the check, without the private note. A subagent answers its parent: neither.
 		expect(fresh("foreign")).toEqual([["check", "check"]]);
 		expect(system(out.chats.foreign[0].calls[0])[0]).not.toContain("PRIVATE-NOTE");
@@ -563,7 +577,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(updates.map((each) => each.length)).toEqual([0, 1, 0]);
 		expect(updates[1][0]).toContain("expert: databases");
 		for (const call of turns[2].calls) expect(call.raw.join()).not.toMatch(/databases|dev3 user profile/);
-		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_CHECK_REMINDER, PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER]);
+		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_RATE_REMINDER, PROFILE_RATE_REMINDER, PROFILE_GONE_REMINDER]);
 	});
 
 	it("sends no word of a profile turned off: not during that run, on its retry, after a restart, a compaction or a model switch, nor from an older build's addendum", () => {
@@ -690,6 +704,68 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(out().compacted.outcome).toBe("settled");
 			expect(out().compacted.asked).not.toContain("the user has seen no update");
 			expect(out().shown).not.toMatch(/the user has seen no update|Working updates/);
+		});
+	});
+
+	describe("handing the digging to a subagent", () => {
+		type Turn = { outcome: string; left: number; lines: string[]; raw: string[][]; system: string; schema: string };
+		const out = () => output<{ turns: Record<string, Turn[]>; compaction: string[]; shown: string }>("delegation-hint");
+		/** Per call of a turn: whether its own line carries the hint. */
+		const hinted = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => /searches and reads put ~\d\d\.\dk tokens here this turn: .*hand the rest to a subagent/.test(line));
+		const START = "this chat is large and all of it is sent again with every call: searches, log digging and audits go to a subagent before you start";
+		const opened = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => line.includes(START));
+
+		it("hints once a turn, on the first call past the threshold, and again in the next turn", () => {
+			expect(hinted("digs")).toEqual([false, false, false, true, false]);
+			expect(hinted("digs", 1)).toEqual([false, false, false, true]);
+		});
+
+		it("does not hint below the threshold, over output that is no search, once a subagent was started, or in a subagent, which has no such tool", () => {
+			for (const chat of ["below", "builds", "delegated", "child"]) expect([chat, ...new Set(hinted(chat))]).toEqual([chat, false]);
+			expect(out().turns.child[0].schema).not.toContain('"name":"subagent"');
+			expect(out().turns.digs[0].schema).toContain('"name":"subagent"');
+		});
+
+		it("starts each turn of a large chat with one phrase, on its first answered call, and hints there after half as much", () => {
+			expect(opened("large")).toEqual([true]);
+			expect(opened("large", 1)).toEqual([true, false, false, false]);
+			expect(hinted("large", 1)).toEqual([false, false, true, false]);
+			expect(opened("large", 2)).toEqual([false]);
+			expect(opened("retried-large")).toEqual([true, true, false]);
+			expect(opened("large-delegated")).toEqual([true, false, false, false, false]);
+			expect(hinted("large-delegated")).toEqual([false, false, false, false, false]);
+		});
+
+		it("has no such phrase in a small chat, a large subagent or a compaction", () => {
+			for (const chat of ["digs", "below", "retried", "large-child"]) expect([chat, ...new Set(opened(chat))]).toEqual([chat, false]);
+			expect(hinted("large-child")).toEqual([false, false, false]);
+			expect(out().compaction.length).toBeGreaterThan(0);
+			for (const sent of out().compaction) expect(sent).not.toContain("this chat is large");
+		});
+
+		it("says it again to a retried call, whose failed line is gone", () => {
+			expect(hinted("retried")).toEqual([false, false, false, true, true, false]);
+		});
+
+		it("sends every past line again byte for byte, asks for no extra call and shows the user nothing", () => {
+			for (const [chat, turns] of Object.entries(out().turns)) {
+				for (const turn of turns) expect([chat, turn.outcome, turn.left]).toEqual([chat, "settled", 0]);
+				const calls = turns.flatMap((turn) => turn.raw);
+				calls.slice(1).forEach((raw, index) => {
+					const before = chat.startsWith("retried") ? calls[index].slice(0, -1) : calls[index];
+					expect(raw.slice(0, before.length)).toEqual(before);
+				});
+			}
+			expect(out().shown).not.toContain("hand the rest to a subagent");
+		});
+
+		it("tells the agent when to delegate and that a scout has no shell, and a subagent neither", () => {
+			const [{ system, schema }] = out().turns.digs;
+			expect(system).toContain("When you need only the conclusion and the output on the way to it will probably pass about 10k tokens, give the work to a subagent before your first search: an audit or inventory of many files, digging in logs or transcripts, tracing something across a codebase, reading several long reports, checking many PRs or tasks.");
+			expect(system).toContain("Do it yourself when one command answers it, or when you will edit those files.");
+			expect(system).toContain("it sees none of this conversation");
+			expect(schema).toContain("A scout has no shell: it only reads and searches files.");
+			expect(out().turns.child[0].system).not.toContain("give the work to a subagent");
 		});
 	});
 
@@ -1250,8 +1326,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Session = { outcomes: string[]; error: string | null; lastText: string; measured: number; counts: Count[]; compactions: (number | null)[]; meter: string | null; toolResults: number };
 		type Out = Record<string, Session> & { points: Record<string, number> };
 		const out = () => output<Out>("context-boundary");
-		const words = (soft: number, at: number, target: string) =>
-			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics$`);
+		/** `large`: a chat past `LARGE_CHAT` also says so at the start of a turn. */
+		const words = (soft: number, at: number, target: string, large = false) =>
+			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics${large ? ` · ${LARGE_CHAT_WORDS}` : ""}$`);
 
 		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -1259,10 +1336,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("does not compact just under that point, and lets the next request through with room for its answer", () => {
 			for (const [name, window, meter] of [
-				["under272", 272_000, words(80, 94, "40% (109k)")],
+				["under272", 272_000, words(80, 94, "40% (109k)", true)],
 				["under128", 128_000, words(80, 87, "40% (51.2k)")],
 				["under64", 64_000, words(70, 75, "35% (22.4k)")],
-				["under1050", 1_050_000, words(80, 95, "40% (420k)")],
+				["under1050", 1_050_000, words(80, 95, "40% (420k)", true)],
 			] as const) {
 				const run = out()[name];
 				expect(run.outcomes, name).toEqual(["settled", "settled"]);
@@ -1286,7 +1363,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
 				const summary = run.counts.find((count) => count.summary);
 				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
-				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_200);
+				// The summary, and the first turn's own meter line as it was sent, with the large-chat phrase in the biggest one.
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_300);
+				expect(run.meter, name).not.toContain(LARGE_CHAT_WORDS);
 			}
 		});
 
@@ -2125,6 +2204,66 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 	});
 });
 
+describe("Claude Code's files in a turn, as Claude Code reads them", () => {
+	type ClaudeTurn = { outcome: string; system: string; claudeMd: string[] };
+	const out = () => output<Record<"own" | "foreign" | "pinned" | "hostPinned" | "foreignPinned" | "foreignRelativePin" | "claudeOnly", ClaudeTurn>>("claude-files");
+	const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+	it("carries ~/.claude/CLAUDE.md and every rule once, in the user's block before the project's files", () => {
+		const { system, outcome } = out().own;
+		expect(outcome).toBe("settled");
+		for (const marker of ["CONTRACT-CLAUDE-USER-MD", "CONTRACT-CLAUDE-USER-RULE", "CONTRACT-CLAUDE-SCOPED-RULE"]) expect(count(system, marker)).toBe(1);
+		expect(system).toMatch(/<user_global_instructions path="[^"]*nested\/ts\.md" applies_to="src\/\*\*\/\*\.ts">/);
+		expect(system.indexOf("CONTRACT-CLAUDE-USER-RULE")).toBeLessThan(system.indexOf("CONTRACT-PROJECT-AGENTS-MD"));
+	});
+
+	it("adds the checkout's CLAUDE.md, CLAUDE.local.md and .claude/rules beside pi's AGENTS.md, never a host file", () => {
+		const { system } = out().own;
+		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-DOT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE"]) expect(count(system, marker)).toBe(1);
+		expect(system).not.toContain("CONTRACT-HOST-SECRET");
+	});
+
+	it("loads and lists a project's CLAUDE.md once, with an AGENTS.md beside it or without", () => {
+		for (const { system, claudeMd } of [out().own, out().claudeOnly]) {
+			expect(count(system, "CONTRACT-PROJECT-CLAUDE-MD")).toBe(1);
+			expect(claudeMd).toEqual(["loaded"]);
+		}
+	});
+
+	it("offers ~/.claude/skills beside the checkout's .claude/skills", () => {
+		const { system } = out().own;
+		expect(system).toContain("claude-user-skill");
+		expect(system).toContain("claude-project-skill");
+	});
+
+	it.each(["pinned", "hostPinned"] as const)("reads a pinned CLAUDE_CONFIG_DIR's CLAUDE.md, rules and skills instead of ~/.claude's, never both (%s)", (which) => {
+		const { system, outcome } = out()[which];
+		expect(outcome).toBe("settled");
+		for (const marker of ["CONTRACT-CLAUDE-PINNED-MD", "CONTRACT-CLAUDE-PINNED-RULE", "claude-pinned-skill"]) expect(count(system, marker)).toBeGreaterThan(0);
+		for (const marker of ["CONTRACT-CLAUDE-USER-MD", "CONTRACT-CLAUDE-USER-RULE", "CONTRACT-CLAUDE-SCOPED-RULE", "claude-user-skill"]) expect(system).not.toContain(marker);
+		expect(system).toContain("CONTRACT-PROJECT-CLAUDE-MD");
+	});
+
+	it("keeps the user's files on someone else's branch and drops every file and skill of the checkout", () => {
+		const { system, outcome } = out().foreign;
+		expect(outcome).toBe("settled");
+		expect(system).toContain("CONTRACT-CLAUDE-USER-RULE");
+		expect(system).toContain("claude-user-skill");
+		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE", "claude-project-skill"]) {
+			expect(system).not.toContain(marker);
+		}
+	});
+
+	it("never takes someone else's branch for the user's pinned folder, and still reads one outside the checkout", () => {
+		const { foreignPinned, foreignRelativePin } = out();
+		for (const { outcome, system } of [foreignPinned, foreignRelativePin]) {
+			expect(outcome).toBe("settled");
+			for (const marker of ["CONTRACT-PROJECT-DOT-CLAUDE-MD", "CONTRACT-PROJECT-RULE", "CONTRACT-HOST-SECRET", "claude-project-skill"]) expect(system).not.toContain(marker);
+		}
+		for (const marker of ["CONTRACT-CLAUDE-PINNED-MD", "CONTRACT-CLAUDE-PINNED-RULE", "claude-pinned-skill"]) expect(foreignPinned.system).toContain(marker);
+	});
+});
+
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
 	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[]; beforeManifest: string[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
@@ -2162,10 +2301,10 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 		expect(out().foreign.systems[0]).not.toContain("CONTRACT-PROJECT-AGENTS-MD");
 	});
 
-	it("loads once when the account dir's and the project's AGENTS.md are links to it, and keeps pi's first-file rule", () => {
+	it("loads once when the account dir's and the project's AGENTS.md are links to it, and the CLAUDE.md beside them loads", () => {
 		expect(out().aliased.raw.map((raw) => count(raw, GLOBAL))).toEqual([1]);
 		expect(out().aliased.systems[0]).toContain("<user_global_instructions");
-		expect(out().aliased.systems[0]).not.toContain("CONTRACT-SHADOWED-CLAUDE-MD");
+		expect(count(out().aliased.systems[0] ?? "", "CONTRACT-SHADOWED-CLAUDE-MD")).toBe(1);
 	});
 
 	it("never lets a checkout link send a host file, and follows the project's own links", () => {
@@ -4473,11 +4612,12 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().plainTask.digests).toEqual([]);
 	});
 
-	it("sends the priority rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
-		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(COORDINATOR_PRIORITY_RULES), step).toHaveLength(2);
+	it("sends the priority and digging rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
+		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(`${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}`), step).toHaveLength(2);
 		for (const step of ["migratedSide", "plainTask"]) {
 			expect(out()[step].system, step).toContain("Task Lifecycle Protocol");
 			expect(out()[step].system, step).not.toContain("== PRIORITY ==");
+			expect(out()[step].system, step).not.toContain("== DIGGING ==");
 		}
 	});
 

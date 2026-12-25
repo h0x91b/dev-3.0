@@ -237,6 +237,60 @@ describe("the card", () => {
 	});
 });
 
+describe("a level the agent recorded for this answer", () => {
+	const guessed = (over: object = {}) => ({ runTopics: { r1: [{ id: "sql", guess: {} }], r2: [{ id: "be", guess: {}, ...over }, { id: "sql", level: "expert" as const }] } });
+	const rows = () => screen.queryAllByTestId("harness-level-guess");
+	const row = async () => {
+		await waitFor(() => expect(rows()).toHaveLength(1));
+		return within(screen.getByTestId("harness-level-guess"));
+	};
+
+	it("shows open under the last answer with the level chosen and why; an older one keeps the label", async () => {
+		await open(guessed());
+		const shown = await row();
+		expect(shown.getByRole("heading")).toHaveTextContent("Backend");
+		expect(shown.getByRole("button", { name: "Intermediate" })).toHaveAttribute("aria-pressed", "true");
+		expect(shown.getByRole("status")).toHaveTextContent("The agent's estimate: asked what a queue is");
+		expect(shown.queryByText(/model providers/)).toBeNull();
+		expect(labels().map((each) => each.textContent)).toEqual(["SQL", "SQL: expert"]);
+	});
+
+	it("explains the profile with the first record ever", async () => {
+		await open(guessed({ guess: { first: true } }));
+		expect((await row()).getByText(/All your agents and their model providers get these records/)).toBeInTheDocument();
+	});
+
+	it("changes in one press, and Undo brings the agent's record back", async () => {
+		await open(guessed());
+		await userEvent.click((await row()).getByRole("button", { name: "Expert" }));
+		await waitFor(() => expect(stored("be")).toMatchObject({ level: "expert", setBy: "person" }));
+		expect((await row()).getByRole("status")).toHaveTextContent("Now expert, from the next answer.");
+		await userEvent.click((await row()).getByText("Undo"));
+		await waitFor(() => expect(stored("be")).toEqual(backend));
+	});
+
+	it("goes in one press for good, and Undo brings it back", async () => {
+		await open(guessed());
+		await userEvent.click((await row()).getByRole("button", { name: "Remove Backend from your profile" }));
+		await waitFor(() => expect(stored("be")).toBeUndefined());
+		expect((host.profile as UserProfile).removed).toHaveLength(1);
+		expect((await row()).getByRole("status")).toHaveTextContent("Backend is no longer in your profile, and agents will not add it again.");
+		await userEvent.click((await row()).getByText("Undo"));
+		await waitFor(() => expect(stored("be")).toEqual(backend));
+		expect((host.profile as UserProfile).removed).toBeUndefined();
+	});
+
+	it("is no guess once the user set the level, and hidden in streamer mode", async () => {
+		await open(guessed(), profileOf({ topics: [{ ...backend, setBy: "person" }, sql] }));
+		await waitFor(() => expect(labels()).toHaveLength(2));
+		expect(rows()).toHaveLength(0);
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:userProfileUpdated", { detail: { profile: profileOf() } })));
+		await row();
+		act(() => setStreamerMode(true));
+		expect(rows()).toHaveLength(0);
+	});
+});
+
 it("names an older answer by its first words, never by a UI block or code", () => {
 	const text = (value: string) => [{ kind: "thinking", text: "hidden" }, { kind: "text", text: value }];
 	expect(answerOpening(text("```dev3\n<div class=\"card\">Card</div>\n```\n\n- **Use** a `key`"))).toBe("Use a key");

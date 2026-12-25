@@ -225,7 +225,7 @@ describe("one schema decides reasons, legality and retryability", () => {
 
 describe("retrying means a NEW delivery id, and only sometimes", () => {
 	it("marks exactly the causes proven to precede dispatch", () => {
-		for (const reason of ["owner-unknown", "read-only", "owner-unreachable", "executor-saturated"] as const) {
+		for (const reason of ["owner-unknown", "read-only", "owner-unreachable", "executor-saturated", "held-by-caller"] as const) {
 			expect(isPaneInputRetryableAsNewDelivery(reason), reason).toBe(true);
 		}
 		// Post-dispatch causes, caller bugs and dead panes are never retryable.

@@ -69,6 +69,8 @@ export function pinnedPrNumbers(watches: readonly PrWatch[] | null | undefined):
 
 /** Error prefix that makes the CLI exit with `CLI_EXIT_CODE_PR_WATCH_NO_PR`. */
 export const PR_WATCH_NO_PR_PREFIX = "pr-watch-no-pr: ";
+/** Error prefix that makes the CLI exit with `CLI_EXIT_CODE_GITHUB_NO_ACCESS`. */
+export const PR_WATCH_NO_ACCESS_PREFIX = "pr-watch-no-access: ";
 /** Error prefix that makes the CLI exit with `CLI_EXIT_CODE_PR_WATCH_PR_FINISHED`. */
 export const PR_WATCH_PR_FINISHED_PREFIX = "pr-watch-pr-finished: ";
 

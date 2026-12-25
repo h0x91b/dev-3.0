@@ -1095,6 +1095,7 @@ const common = {
 	"contextPanel.skip.outsideCheckout": "Não carregado: aponta para um arquivo fora da pasta desta tarefa.",
 	"contextPanel.skip.userGlobalLink": "Não carregado aqui: é o seu AGENTS.md global, listado uma vez entre os seus.",
 	"contextPanel.skip.dev3BlockOnly": "Não carregado: contém só o bloco do dev3 para agentes de terminal, que o dev3 Agent deixa de fora.",
+	"contextPanel.skip.claudeAppOnly": "Não carregado: esta skill precisa de ferramentas que só os apps do Claude têm.",
 	"contextPanel.cutDev3Block": "O bloco do dev3 para agentes de terminal ficou de fora; o resto foi carregado.",
 	"contextPanel.openFile": "Ver arquivo",
 	"contextPanel.linksTo": "Aponta para",

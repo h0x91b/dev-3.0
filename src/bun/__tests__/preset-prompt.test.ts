@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { BOARD_CLEANUP_PROMPT, presetPromptForTaskType, presetPromptSourceForTaskType, COORDINATOR_PRIORITY_RULES, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, GITLESS_COORDINATOR_PROMPT, resolvePresetPrompt, reviewTaskTitle, reviewTitleTopic } from "../../shared/types";
+import { BOARD_CLEANUP_PROMPT, COORDINATOR_DIGGING_RULES, presetPromptForTaskType, presetPromptSourceForTaskType, COORDINATOR_PRIORITY_RULES, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, GITLESS_COORDINATOR_PROMPT, resolvePresetPrompt, reviewTaskTitle, reviewTitleTopic } from "../../shared/types";
 import { CLI_EXIT_CODE_LAUNCH_DECLINED } from "../../shared/cli-exit-codes";
 import { COORDINATOR_PROMPT_LIMIT } from "../../shared/agent-command-line-budget";
 import { harnessSkillBodyFor, skillBodyFor } from "../../shared/agent-skill-content";
@@ -432,5 +432,14 @@ describe("board cleanup brief", () => {
 		expect(BOARD_CLEANUP_PROMPT).toContain("Re-read selected targets, re-check preservation/runtime");
 		expect(BOARD_CLEANUP_PROMPT).toContain("stop if changed");
 		expect(BOARD_CLEANUP_PROMPT).toContain("Give the report + own durable");
+	});
+});
+
+describe("COORDINATOR_DIGGING_RULES", () => {
+	it("stay out of both briefs: a terminal coordinator reads those and has no `subagent` tool", () => {
+		for (const prompt of [COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT]) {
+			expect(prompt).not.toContain(COORDINATOR_DIGGING_RULES);
+			expect(prompt).not.toMatch(/subagent/i);
+		}
 	});
 });

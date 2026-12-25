@@ -82,6 +82,7 @@ import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange
 import { openLogsDirectory } from "./menu-actions";
 import { disableAppNap } from "./app-nap";
 import { startLoopMonitor } from "./loop-monitor";
+import { startStallWatch } from "./stall-watch";
 import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
@@ -704,6 +705,8 @@ void disableAppNap();
 // Silent during normal operation — only fires on stalls (e.g. accidental
 // sync I/O, GC pauses, runaway regex).
 startLoopMonitor(threadScheduling);
+// macOS: another thread saves this thread's stack while it is stuck.
+startStallWatch(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "stall-watch-worker.js"), threadScheduling?.threadId);
 
 // The renderer half of the same idea: a wedged window cannot report itself, so we
 // judge the silence between its heartbeats from here. See renderer-watchdog.ts.

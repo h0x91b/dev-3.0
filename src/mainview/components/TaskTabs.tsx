@@ -115,9 +115,10 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		selected: chatId ?? activeWindowId,
 	});
 
+	// Read again when the task record changes: an automatic agent exit says so only through its task note.
 	useEffect(() => {
 		if (primaryId && terminalOnScreen) void fetchPaneState(task.id).catch(() => {});
-	}, [task.id, primaryId, terminalOnScreen]);
+	}, [task.id, task.updatedAt, primaryId, terminalOnScreen]);
 
 	// The process exits asynchronously. A narrow header may have no pane controls polling for it.
 	useEffect(() => {

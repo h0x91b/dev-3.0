@@ -1066,6 +1066,7 @@ const common = {
 	"contextPanel.skip.outsideCheckout": "Not loaded: it links to a file outside this task's folder.",
 	"contextPanel.skip.userGlobalLink": "Not loaded here: it is your global AGENTS.md, listed once under yours.",
 	"contextPanel.skip.dev3BlockOnly": "Not loaded: it holds only dev3's terminal-agent block, which dev3 Agent leaves out.",
+	"contextPanel.skip.claudeAppOnly": "Not loaded: this skill needs tools that only the Claude apps have.",
 	"contextPanel.cutDev3Block": "dev3's terminal-agent block was left out; the rest is loaded.",
 	"contextPanel.openFile": "Show file",
 	"contextPanel.linksTo": "Links to",

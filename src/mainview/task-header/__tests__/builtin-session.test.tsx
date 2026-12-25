@@ -206,9 +206,17 @@ describe("Migrate to dev3 Agent", () => {
 		expect(screen.queryByTestId("task-migrate-dev3")).toBeNull();
 	});
 
-	it("reads as progress while the summary runs, and a click shows that chat instead of a second migration", async () => {
+	it("does not read a chat that only asked to become main as a migration", async () => {
 		offerDev3(true);
 		const task = { ...coordinator, harnessChats: [{ id: "c1", configId: "dev3-ask-changes", handoff: { state: "preparing" }, promoteOnHandoff: { from: null } }] } as Task;
+		renderSession({ task });
+		expect(await screen.findByRole("button", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Migrating…" })).toBeNull();
+	});
+
+	it("reads as progress while the summary runs, and a click shows that chat instead of a second migration", async () => {
+		offerDev3(true);
+		const task = { ...coordinator, harnessChats: [{ id: "c1", configId: "dev3-ask-changes", handoff: { state: "preparing" }, promoteOnHandoff: { from: null, migrate: true } }] } as Task;
 		const session = renderSession({ task });
 		fireEvent.click(await screen.findByRole("button", { name: "Migrating…" }));
 		expect(session.openMigrateToDev3).not.toHaveBeenCalled();

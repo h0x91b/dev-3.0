@@ -34,29 +34,7 @@ describe("release feed URL", () => {
 		expect(offenders.map((file) => file.slice(ROOT.length + 1)), "download URLs must use RELEASE_BASE_URL from src/shared/release-feed.ts").toEqual([]);
 	});
 
-	it("is what release.yml writes into the Homebrew formula and the release notes", () => {
-		const body = read(".github/workflows/release.yml");
-		expect(body).toContain(`RELEASE_BASE="${RELEASE_BASE_URL}/$TAG"`);
-		expect(body).not.toContain("S3_BASE");
-	});
-
 	it("is what electrobun bakes into every bundle", () => {
 		expect(read("electrobun.config.ts")).toContain("baseUrl: RELEASE_BASE_URL");
-	});
-});
-
-describe("canary archive", () => {
-	for (const os of ["macos", "linux"]) {
-		it(`release-build-${os}.yml archives only CLI tarballs for canary`, () => {
-			const body = read(`.github/workflows/release-build-${os}.yml`);
-			const canary = body.match(/if \[ "\$\{\{ inputs\.channel \}\}" = "canary" \]; then\n([^]*?)\n\s*else/)?.[1] ?? "";
-			expect(canary, "canary archive sync not found").toContain('"s3://h0x91b-releases/dev-3.0/$TAG/"');
-			expect(canary).toContain('--exclude "*" --include "dev3-cli-*.tar.gz"');
-		});
-	}
-
-	it("release-build-windows.yml writes no canary archive", () => {
-		const body = read(".github/workflows/release-build-windows.yml");
-		expect(body).toMatch(/if \[ "\$\{\{ inputs\.channel \}\}" != "canary" \]; then\n\s*aws s3 sync [^\n]*"s3:\/\/h0x91b-releases\/dev-3\.0\/\$TAG\/"\n\s*fi/);
 	});
 });

@@ -23,6 +23,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { CANARY_RELEASE_TAG } from "../src/shared/canary-release";
 import { RELEASE_BASE_URL } from "../src/shared/release-feed";
 import { renderWindowsReleaseNotes, renderWindowsRunSummary } from "./windows-release-notes";
 
@@ -117,13 +118,11 @@ const zipBytes = statSync(zipPath).size;
 console.log(`Staged ${zipName} (${(zipBytes / 1024 / 1024).toFixed(1)} MB)`);
 
 // EVERY DESTINATION IS RENDERED FROM THE SAME FACTS, AND THE FACTS COME FROM THE PROOF.
-// The tag is optional on purpose: canary publishes to the bucket root, a tagged release also
-// keeps a versioned copy, and the release body should point at the copy that cannot be
-// overwritten by the next build.
+// The tag is absent on canary, whose zip a person can only get from the rolling release page.
 const releaseTag = process.env.DEV3_RELEASE_TAG;
 const facts = {
 	zipName,
-	zipUrl: releaseTag ? `${RELEASE_BASE_URL}/${releaseTag}/${zipName}` : `${RELEASE_BASE_URL}/${zipName}`,
+	zipUrl: releaseTag ? `${RELEASE_BASE_URL}/${releaseTag}/${zipName}` : `https://github.com/h0x91b/dev-3.0/releases/download/${CANARY_RELEASE_TAG}/${zipName}`,
 	zipBytes,
 	bundleRoot,
 	launcherRelative,

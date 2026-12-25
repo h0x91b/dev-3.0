@@ -61,6 +61,8 @@ export interface HarnessTurnRequest {
 	continuation?: import("./ledger").ContinuationPoint;
 	worktreeIdentity?: string;
 	retrySince?: string;
+	/** A long retry: go on from what the session holds of the turn that began at `since` (ISO), with no new message. */
+	goOn?: { since: string };
 	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
 	checkpoint?: true;
 	/** Images sent with `prompt` (pi's `PromptOptions.images`), checked by the host. */
@@ -95,6 +97,8 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
+	/** The Claude Code folder for user rules and skills, resolved on the host like the `/skill:` list (`harnessClaudeDir`). Omitted: from `taskEnv`. */
+	claudeDir?: string;
 	/** Worker env the agent's bash must not inherit (the account's Bedrock AWS file), unless `taskEnv` sets it. */
 	taskEnvUnset?: string[];
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
@@ -114,6 +118,8 @@ export interface HarnessTurnRequest {
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
+	/** The user's own subagents as the agent is told of them; null: there are none. Omitted: they could not be read, and nothing is said. */
+	subagentKinds?: string | null;
 	/** How often a long turn tells the user what it is doing (`progress.ts`). Omitted: no rules and no reminder. */
 	progress?: HarnessProgressCadence;
 	/** The turn keeps the rules, so its prompt stays the same, but its calls remind the agent of nothing. */

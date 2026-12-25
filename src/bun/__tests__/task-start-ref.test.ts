@@ -1,16 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../shared/types";
 import { OWN_WORKTREE_NOT_A_REPO_ERROR, TASK_REF_UNRESOLVED_PREFIX } from "../../shared/types";
+
+const signedIn = vi.hoisted(() => ["work"]);
 
 vi.mock("../data", () => ({
 	getProject: vi.fn(),
 }));
 
-vi.mock("../github", async () => {
-	const actual = await vi.importActual<typeof import("../github")>("../github");
+// No importActual: github.ts and github-reader.ts import each other, so the reader would keep the real `gh`.
+vi.mock("../github", () => {
 	return {
 		runGitHub: vi.fn(),
-		isNotAGitHubRepoError: actual.isNotAGitHubRepoError,
+		resolveGitHubAccount: async () => ({ host: "github.com", login: "work", active: true }),
+		getGitHubCliStatus: async () => ({ accounts: signedIn.map((login, i) => ({ host: "github.com", login, active: i === 0 })) }),
+		isNotAGitHubRepoError: ({ stderr = "" }: { stderr?: string }) => stderr.includes("point to a known GitHub host"),
 	};
 });
 
@@ -163,6 +167,44 @@ describe("resolveTaskStartRef", () => {
 				.rejects.toThrow(OWN_WORKTREE_NOT_A_REPO_ERROR);
 			expect(git.refExists).not.toHaveBeenCalled();
 		});
+	});
+});
+
+describe("--pr with two signed-in accounts", () => {
+	const DENIED = "GraphQL: Could not resolve to a Repository with the name 'acme/secret'. (repository)";
+	const askedAs = () => vi.mocked(github.runGitHub).mock.calls.map(([selection]) => selection.githubAuthLogin);
+	/** Only `login` sees the repository. */
+	function onlySeenBy(login: string | null) {
+		vi.mocked(github.runGitHub).mockImplementation(async (selection) => selection.githubAuthLogin === login
+			? { code: 0, ok: true, stdout: JSON.stringify({ number: 7, headRefName: "feat/x", isCrossRepository: false }), stderr: "" }
+			: { code: 1, ok: false, stdout: "", stderr: DENIED });
+	}
+	beforeEach(() => { signedIn.push("home"); });
+	afterEach(() => { signedIn.length = 1; });
+
+	it("finds the PR as the account that can see it, asking the caller's login first", async () => {
+		onlySeenBy("home");
+		expect(await resolveTaskStartRef({ project: PROJECT, pr: "7" })).toBe("origin/feat/x");
+		expect(askedAs()).toEqual(["work", "home"]);
+		vi.mocked(github.runGitHub).mockClear();
+		expect(await resolveTaskStartRef({ project: PROJECT, pr: "7", githubLogin: "home" })).toBe("origin/feat/x");
+		expect(askedAs()).toEqual(["home"]);
+	});
+
+	it("says which accounts cannot see the repository instead of claiming there is no PR", async () => {
+		onlySeenBy(null);
+		const rejection = resolveTaskStartRef({ project: PROJECT, pr: "7" });
+		await expect(rejection).rejects.toThrow(`${TASK_REF_UNRESOLVED_PREFIX}These GitHub accounts cannot see acme/secret: work, home.`);
+		await expect(rejection).rejects.not.toThrow(/no pull request|is not authenticated|no GitHub remote/);
+	});
+
+	it("does not call gh logged out when the link names another repository nobody can see", async () => {
+		vi.mocked(github.runGitHub).mockImplementation(async (_selection, _cwd, args) => args[0] === "repo"
+			? { code: 0, ok: true, stdout: "h0x91b/dev-3.0", stderr: "" }
+			: { code: 1, ok: false, stdout: "", stderr: DENIED });
+		const rejection = resolveTaskStartRef({ project: PROJECT, pr: "https://github.com/acme/secret/pull/7" });
+		await expect(rejection).rejects.toThrow(/no pull request .* in this project .*cannot see acme\/secret/);
+		await expect(rejection).rejects.not.toThrow(/is not authenticated/);
 	});
 });
 

@@ -292,7 +292,8 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     `APPEND_SYSTEM.md`; dev3's own text goes in through `appendSystemPrompt`, as before.
   - *Prompt text it keeps, on purpose.* The account's `AGENTS.md`/`CLAUDE.md` (see below) is where a user gives this
     account standing instructions, the twin of `~/.claude/CLAUDE.md` for a terminal agent. `~/.agents/skills` is
-    where dev3 installs its own skills, shared with the terminal agents. Both are writable by any same-user agent,
+    where dev3 installs its own skills, shared with the terminal agents; `~/.claude/skills` and the checkout's
+    `.claude/skills` load too (`harness-loads-claude-code-files`). Both are writable by any same-user agent,
     review tasks included, and so are an accepted prompt-injection persistence surface: prompt text runs nothing by
     itself, and the terminal agents read the same places.
   Contract scenario `account-dir-resources` (each of the above fails it when removed; a control runs the same files

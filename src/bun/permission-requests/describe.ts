@@ -17,6 +17,7 @@ const SHAPES = new Map<string, { ask: PermissionAsk; needs: string[]; body: (inp
 	Bash: { ask: "command" as const, needs: ["command"], body: (input: Input) => String(input.command) },
 	Write: { ask: "write" as const, needs: ["file_path", "content"], body: (input: Input) => `${input.file_path}\n\n${marked("+", String(input.content))}` },
 	Edit: { ask: "edit" as const, needs: ["file_path", "old_string", "new_string"], body: (input: Input) => `${input.file_path}\n\n${marked("-", String(input.old_string))}\n${marked("+", String(input.new_string))}` },
+	apply_patch: { ask: "edit" as const, needs: ["command"], body: (input: Input) => String(input.command) },
 	Read: { ask: "read" as const, needs: ["file_path"], body: (input: Input) => String(input.file_path) },
 	WebFetch: { ask: "fetch" as const, needs: ["url"], body: (input: Input) => String(input.url) },
 }));

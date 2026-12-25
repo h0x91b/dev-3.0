@@ -1,6 +1,7 @@
 import type { AgentLevelRefusal, ProfileTopic, UserProfileView } from "../../shared/user-profile";
 import {
 	KNOWLEDGE_LEVELS,
+	labelsAnswers,
 	LEVEL_REASON_MAX,
 	MAX_TOPICS,
 	TOPIC_NAME_MAX,
@@ -32,6 +33,7 @@ function refusalText(reason: AgentLevelRefusal, topic: ProfileTopic | undefined,
 		case "bad-level": return `A level is one of: ${KNOWLEDGE_LEVELS.join(", ")}.`;
 		case "no-reason": return `--reason is required: what the user asked or did, in up to ${LEVEL_REASON_MAX} characters.`;
 		case "unknown-topic": return `This topic is not recorded yet. ${listed} Use one of them if it fits, or repeat with --new.`;
+		case "removed": return "The user removed this topic from their profile. Nothing was recorded; do not add it under another name either.";
 		case "one-step": return `The level is ${topic?.level}${basedOn(topic)}. It moves one step at a time.`;
 		case "once-a-day": return `The level is ${topic?.level}${basedOn(topic)} and changed less than a day ago. Leave it for now.`;
 		case "full": return `The profile already holds ${MAX_TOPICS} topics. ${listed}`;
@@ -53,13 +55,20 @@ export const userProfileCommandHandlers: Record<string, Handler> = {
 		// A CLI call can land before the renderer reports the stored Focus Mode.
 		if ((await loadSettings()).focusMode) setFocusMode(true);
 		const push = getPushMessage();
+		// Under the answer it was made for, where the user can correct it at once; a notification everywhere else, never both.
+		const { callingRun, showLevelGuess } = await import("../rpc-handlers/harness-conversation");
+		const run = labelsAnswers(await loadUserProfile()) ? callingRun(caller.task, params) : null;
 		const { outcome, first, known } = await recordAgentLevel(
 			{ topic: params.topic, level: params.level, reason: params.reason, isNew: params.isNew === true, taskSeq: caller.task.seq },
-			!!push && !isProjectSilenced(caller.project.id),
+			!!run || (!!push && !isProjectSilenced(caller.project.id)),
 		);
 		if (outcome.status === "refused") throw new Error(`${USER_PROFILE_REFUSED_PREFIX}${refusalText(outcome.reason, outcome.topic, known)}`);
 		if (outcome.status === "changed" || outcome.status === "suggested") push?.("userProfileUpdated", { profile: await loadUserProfile() });
-		if (outcome.status === "changed") {
+		const underAnswer = outcome.status === "changed" && !!run && await showLevelGuess(
+			{ projectId: caller.project.id, taskId: run.taskId },
+			{ runId: run.runId, topicId: outcome.topic.id, ...(outcome.previous ? { previous: outcome.previous } : {}), ...(first ? { first: true as const } : {}) },
+		);
+		if (outcome.status === "changed" && !underAnswer) {
 			pushUserProfileNotice({
 				topic: outcome.topic.name,
 				level: outcome.topic.level,

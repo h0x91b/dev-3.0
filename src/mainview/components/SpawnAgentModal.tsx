@@ -29,6 +29,7 @@ import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
+import { fetchPaneState } from "../pane-state-bus";
 import Select from "./Select";
 
 const NOT_INSTALLED_ID = "spawn-agent-not-installed";
@@ -80,6 +81,10 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const [asMain, setAsMain] = useState(false);
 	const [closeSource, setCloseSource] = useState(false);
 	const paneState = useTaskPaneState(task.id);
+	// Asked here too: with a chat open no terminal control is mounted to poll it.
+	useEffect(() => {
+		void fetchPaneState(task.id).catch(() => {});
+	}, [task.id]);
 	// Taking over and closing the source rewrite the tmux pane registry; the native backend has none.
 	const takeoverSupported = paneState?.backend === "tmux";
 	// A dev3 task keeps its own conversation: only a terminal agent joins it, with no handoff.
@@ -112,8 +117,10 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const handoffPreview: HandoffPreview | null = selectedSource?.preview ?? handoffOptions?.newest ?? null;
 	// Migrating continues a conversation: with none to read there is nothing to migrate.
 	const nothingToMigrate = migrate && handoffScanned && !handoffPreview;
+	// With no running source there is nothing to close.
+	const closing = closeSource && !!selectedSource;
 	// Closing the main agent hands its role to the new one, or the task would have no main agent.
-	const closingMain = closeSource && selectedSource?.main === true;
+	const closingMain = closing && selectedSource?.main === true;
 	const takesMain = asMain || closingMain;
 
 	useEffect(() => {
@@ -190,11 +197,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 								dev3StartConfigId={task.foreignCode ? savedDev3Config(gs) : undefined}
 								agentAvailability={agentAvailability}
 								onChange={(next) => {
-									if (next.agentId !== agentId) {
-										setThinkingLevel(undefined);
-										setAsMain(false);
-										setCloseSource(false);
-									}
+									if (next.agentId !== agentId) setThinkingLevel(undefined);
 									setAgentId(next.agentId);
 									setConfigId(next.configId);
 								}}
@@ -266,7 +269,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 											</div>
 										</div>
 									)}
-									{handoff && takeoverSupported && !nativeChat && (
+									{handoff && takeoverSupported && !migrate && (
 										<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
 											<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
 												<input
@@ -281,27 +284,27 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 												<span>
 													<span className="text-fg text-xs font-medium block">{t("spawnAgent.asMain")}</span>
 													<span id="spawn-agent-as-main-locked" className="text-fg-3 text-xs block mt-0.5">
-														{t(closingMain ? "spawnAgent.asMainLocked" : "spawnAgent.asMainDesc")}
+														{t(closingMain ? "spawnAgent.asMainLocked" : nativeChat ? "harness.asMainDesc" : "spawnAgent.asMainDesc")}
 													</span>
 												</span>
 											</label>
-											<label className="flex items-start gap-2.5 cursor-pointer">
-												<input
-													type="checkbox"
-													checked={closeSource}
-													onChange={(e) => setCloseSource(e.target.checked)}
-													className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
-													data-testid="spawn-agent-close-source"
-												/>
-												<span>
-													<span className="text-fg text-xs font-medium block">
-														{selectedSource
-															? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
-															: t("spawnAgent.closeSource")}
+											{selectedSource && (
+												<label className="flex items-start gap-2.5 cursor-pointer">
+													<input
+														type="checkbox"
+														checked={closeSource}
+														onChange={(e) => setCloseSource(e.target.checked)}
+														className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
+														data-testid="spawn-agent-close-source"
+													/>
+													<span>
+														<span className="text-fg text-xs font-medium block">
+															{t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })}
+														</span>
+														<span className="text-fg-3 text-xs block mt-0.5">{t(nativeChat ? "harness.closeSourceDesc" : "spawnAgent.closeSourceDesc")}</span>
 													</span>
-													<span className="text-fg-3 text-xs block mt-0.5">{t("spawnAgent.closeSourceDesc")}</span>
-												</span>
-											</label>
+												</label>
+											)}
 										</div>
 									)}
 									{handoff && (
@@ -320,7 +323,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 												data-testid="spawn-agent-instruction"
 											/>
 											<p id="spawn-agent-instruction-hint" className="text-fg-3 text-xs mt-1">
-												{t(migrate ? "harness.migrateInstructionHint" : nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
+												{t(migrate || (nativeChat && takeoverSupported && takesMain) ? "harness.migrateInstructionHint" : nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
 											</p>
 										</div>
 									)}
@@ -371,18 +374,21 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			return;
 		}
 		const nextInstruction = handoff ? instruction.trim() : "";
+		// Only the user's own tick: the host infers the takeover from who is main then, not from this preview.
+		const choices = handoff && takeoverSupported
+			? { ...(asMain ? { asMain: true } : {}), ...(closing ? { closeSource: true } : {}) }
+			: {};
 		const takeover = handoff && takeoverSupported
-			? {
-				...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}),
-				...(takesMain ? { asMain: true } : {}),
-				...(closeSource ? { closeSource: true } : {}),
-			}
+			? { ...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}), ...choices }
 			: {};
 		try {
 			if (nativeChat) {
+				// Closing needs a named pane, even when the user never picked a source.
+				const chatSource = handoff ? sourcePaneId ?? ("closeSource" in choices ? selectedSource?.paneId : undefined) : undefined;
 				const { chatId } = await api.request.addHarnessChat({
 					taskId: task.id, projectId: project.id, configId, accountId, thinkingLevel, handoff,
-					...(handoff && sourcePaneId ? { handoffFromPaneId: sourcePaneId } : {}),
+					...(chatSource ? { handoffFromPaneId: chatSource } : {}),
+					...choices,
 					...(nextInstruction ? { prompt: nextInstruction } : {}),
 				});
 				spawnedRef.current = true;
@@ -412,7 +418,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			} else if (result?.handoff) {
 				toast.success(t("spawnAgent.handoffSent"));
 			}
-			if (closeSource && result && !result.closingSource) toast.info(t("spawnAgent.sourceLeftRunning"));
+			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceNotClosed"));
 			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
 			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;

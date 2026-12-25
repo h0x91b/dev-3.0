@@ -4,11 +4,14 @@ import type { Project, Task } from "../../shared/types";
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../user-profile-store", () => ({ loadTurnProfile: vi.fn(async () => ({ section: "", topics: [] })) }));
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
-vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
+vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })), harnessClaudeDir: vi.fn(async () => "/pinned-claude") }));
+
+vi.mock("../harness/subagent-kind-store", () => ({ readSubagentKinds: vi.fn(() => ({ status: "ok", kinds: [], unknown: [] })) }));
 
 import * as data from "../data";
 import { loadTurnProfile } from "../user-profile-store";
-import { dev3TaskEnv } from "../harness-task-env";
+import { readSubagentKinds } from "../harness/subagent-kind-store";
+import { dev3TaskEnv, harnessClaudeDir } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { BALANCED_PROGRESS } from "../../shared/harness-progress";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
@@ -16,7 +19,7 @@ import { harnessConversationKey } from "../../shared/harness-chats";
 import { loadSettings } from "../settings";
 import { primarySender } from "../harness-sender";
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { COORDINATOR_PRIORITY_RULES, type GlobalSettings } from "../../shared/types";
+import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, type GlobalSettings } from "../../shared/types";
 
 const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
 const task = { id: "t1", worktreePath: "/wt", branchName: "feat/x", notes: [] } as unknown as Task;
@@ -55,6 +58,23 @@ describe("a dev3 harness turn's context", () => {
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
 		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels only" });
 		vi.mocked(loadTurnProfile).mockResolvedValue({ section: "", topics: [] });
+	});
+
+	it("names the user's own subagents of this project outside the system prompt, and says nothing while they cannot be read", async () => {
+		const kind = { id: "k", name: "Reviewer", when: "Reviews a change.", access: "read" as const, instructions: "SECRET", choice: null, projectId: null, revision: 1, updatedAt: "" };
+		vi.mocked(readSubagentKinds).mockReturnValueOnce({ status: "ok", kinds: [kind, { ...kind, id: "o", name: "Elsewhere", projectId: "p2" }], unknown: [] });
+		const context = await harnessTurnContext(ids);
+		expect(context.subagentKinds).toContain("Reviewer");
+		expect(context.subagentKinds).not.toMatch(/Elsewhere|SECRET/);
+		expect(JSON.stringify(context.appendSystemPrompt)).not.toContain("Reviewer");
+		vi.mocked(readSubagentKinds).mockReturnValueOnce({ status: "damaged" });
+		expect(await harnessTurnContext(ids)).not.toHaveProperty("subagentKinds");
+	});
+
+	it("hands the turn the Claude folder the /skill: list reads, resolved on the host (review 2828)", async () => {
+		const context = await harnessTurnContext(ids);
+		expect(harnessClaudeDir).toHaveBeenCalledWith(project, task, "/wt");
+		expect(context.claudeDir).toBe("/pinned-claude");
 	});
 
 	it("adds the task's recent notes as their own block", async () => {
@@ -105,14 +125,14 @@ describe("a dev3 harness turn's context", () => {
 		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
 	});
 
-	describe("a coordinator's priority rules", () => {
+	describe("a coordinator's own rules", () => {
 		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
 		const protocolOf = async (over: Record<string, unknown>, chatId?: string) => {
 			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
 			return (await harnessTurnContext(chatId ? { ...ids, taskId: harnessConversationKey("t1", chatId) } : ids)).appendSystemPrompt?.[0]?.text ?? "";
 		};
 		const plain = harnessSkillBodyFor("worktree");
-		const withRules = `${plain}\n\n${COORDINATOR_PRIORITY_RULES}`;
+		const withRules = `${plain}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}`;
 
 		it("are in the system text of a fresh dev3 coordinator and of the primary one was migrated to, whatever its saved brief says", async () => {
 			setOwnHarnessEnabled(true);

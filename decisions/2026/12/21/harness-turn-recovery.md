@@ -4,6 +4,8 @@ Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-crash-continua
 
 Superseded in part on 2026-12-23 by `decisions/2026/12/23/provider-auth-recovery.md`: a request the provider refused before any reply can be retried by hand, even with input dev3 cannot verify.
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/long-retry-until-service-answers.md`: three short retries are no longer the end. A failure that passes by itself is tried again for as long as it takes, also after partial work, steering or traffic, and with no limit on the message's age.
+
 ## Context
 An update can exit between a follow-up and its reply. The original muted warning offered no way to recover and could outlive the affected conversation.
 

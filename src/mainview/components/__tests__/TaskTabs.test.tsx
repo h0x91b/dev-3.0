@@ -254,7 +254,7 @@ it("centers a migration's wait with its source and true clock, then names its fa
 	const user = userEvent.setup();
 	const startedAt = new Date(Date.now() - 95_000).toISOString();
 	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Synthetic CLI" }]);
-	const migrating = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null } }] };
+	const migrating = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null, migrate: true as const } }] };
 	focusHarnessChat(task.id, "first");
 	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
 	const view = mount(migrating);
@@ -283,6 +283,35 @@ it("centers a migration's wait with its source and true clock, then names its fa
 	expect(screen.queryByTestId("harness-handoff-progress")).toBeNull();
 	expect(await composer()).toHaveValue("keep me");
 	expect(screen.getByTestId("harness-send")).toBeEnabled();
+});
+
+it("shows the ordinary handoff wait for a chat that only asked to become main", async () => {
+	const startedAt = new Date().toISOString();
+	const asMain = { ...task, harnessChats: [{ ...task.harnessChats![0], id: "third", handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null } }] };
+	focusHarnessChat(task.id, "third");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
+	mount(asMain);
+	const panel = await screen.findByTestId("harness-handoff-progress");
+	expect(panel).toHaveTextContent("Summarizing the earlier conversation");
+	expect(panel).not.toHaveTextContent("Migrating");
+});
+
+it("stops calling it a migration once a newer choice dropped the mark", async () => {
+	const startedAt = new Date().toISOString();
+	const chat = { ...task.harnessChats![0], id: "fourth", handoff: { state: "preparing" as const, startedAt } };
+	focusHarnessChat(task.id, "fourth");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
+	const view = mount({ ...task, harnessChats: [{ ...chat, promoteOnHandoff: { from: null, migrate: true as const } }] });
+	expect(await screen.findByTestId("harness-handoff-progress")).toHaveTextContent("Migrating to dev3 Agent");
+	const dropped = { ...task, harnessChats: [chat] };
+	view.rerender(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[dropped]} />
+			<TaskWorkspacePane {...ids} tasks={[dropped]} projects={[]} navigate={vi.fn()} dispatch={view.dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	await waitFor(() => expect(screen.getByTestId("harness-handoff-progress")).toHaveTextContent("Summarizing the earlier conversation"));
+	expect(screen.getByTestId("harness-handoff-progress")).not.toHaveTextContent("Migrating");
 });
 
 it("names no source it cannot be sure of, starts the clock quietly and announces a ready summary", async () => {
@@ -333,6 +362,22 @@ it("confirms the exact former primary pane and hides its actions after it exits"
 	await act(async () => { await fetchPaneState(task.id); });
 	await screen.findByRole("tab", { name: "dev3 Agent 2 Primary" });
 	expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
+});
+
+it("drops the terminal agent's actions once the task record shows it was stopped", async () => {
+	const primary = { ...task, primaryChatId: "second" };
+	const { rerender, dispatch } = mount(primary);
+	await screen.findByRole("button", { name: "Stop agent" });
+	request.taskPaneState.mockResolvedValue({ agentPanes: [] });
+	const stopped = { ...primary, updatedAt: "2026-01-01T00:00:00.000Z" };
+	rerender(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[stopped]} />
+			<TaskWorkspacePane {...ids} tasks={[stopped]} projects={[]} navigate={vi.fn()} dispatch={dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull());
 	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
 });
 

@@ -2,6 +2,8 @@ import type { HarnessEvent } from "./protocol";
 
 export const MAX_RETRIES = 3;
 export const RECOVERY_WINDOW_MS = 5 * 60_000;
+/** The longest wait a turn keeps its worker for: past it the turn ends and `long-retry.ts` waits. */
+export const MAX_HELD_WAIT_MS = 60_000;
 
 export function retryAfterMs(value?: string, now = Date.now()): number {
 	if (!value) return 0;
@@ -22,8 +24,13 @@ export function permanentFailure(error: string): boolean {
 	return /\b(?:40[0134]|422|unauthorized|forbidden|authentication|validation|billing|quota exceeded|insufficient[_ ]quota|out of budget|invalid[_ ](?:request|api[_ ]?key)|not signed in|context length|usage limit)\b/i.test(error);
 }
 
+/** The request got no answer at all: no network, no name, or a connection that broke. */
+export function noAnswer(error: string): boolean {
+	return !permanentFailure(error) && /\b(?:E(?:TIMEDOUT|PIPE|CONN(?:RESET|REFUSED|ABORTED)|(?:NET|HOST)(?:UNREACH|DOWN))|ENOTFOUND|EAI_AGAIN|getaddrinfo|Connection(?:Refused|Closed)|FailedToOpenSocket|fetch failed|unable to connect|connection (?:was )?(?:error|lost|closed|reset|refused)|network (?:error|connection)|socket (?:hang up|connection)|websocket (?:error|closed|connect))\b/i.test(error);
+}
+
 export function transientFailure(error: string): boolean {
-	return !permanentFailure(error) && /\b(?:408|429|5\d\d|ETIMEDOUT|EPIPE|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|connection (?:lost|closed|reset)|network error|socket hang up|timed? out|timeout|overloaded|rate limit(?:ed)?)\b/i.test(error);
+	return noAnswer(error) || (!permanentFailure(error) && /\b(?:408|429|5\d\d|timed? out|timeout|overloaded(?:_error)?|rate limit(?:ed)?|api_error|server_?error|server_busy|service (?:is )?(?:temporarily )?unavailable|at capacity|high demand|stream was interrupted)\b/i.test(error));
 }
 
 /** pi resets its local counter after each reply. Translate the remaining turn budget into its per-reply limits. */
@@ -54,6 +61,11 @@ export class TurnRetries {
 		this.after = 0;
 	}
 
+	/** A long retry's request was answered: what fails from here on has the short retries again. */
+	refill(): void {
+		this.used = 0;
+	}
+
 	get blocked(): boolean {
 		return this.denied || this.after > 2_147_483_647;
 	}
@@ -65,7 +77,7 @@ export class TurnRetries {
 	settings = () => {
 		const delay = retryDelay(this.used, this.after, this.jitter);
 		return {
-			enabled: !this.blocked && this.used < MAX_RETRIES,
+			enabled: !this.blocked && this.after <= MAX_HELD_WAIT_MS && this.used < MAX_RETRIES,
 			maxRetries: this.local + MAX_RETRIES - this.used,
 			baseDelayMs: Math.ceil(delay / 2 ** this.local),
 			maxAgentDelayMs: delay,
@@ -75,7 +87,11 @@ export class TurnRetries {
 	event(event: HarnessEvent): void {
 		if (event.type === "message_end") {
 			const msg = event.message as { role?: string; stopReason?: string; errorMessage?: string };
-			if (msg?.role === "assistant" && msg.stopReason === "error" && permanentFailure(msg.errorMessage ?? "")) this.denied = true;
+			if (msg?.role === "assistant" && msg.stopReason === "error") {
+				if (permanentFailure(msg.errorMessage ?? "")) this.denied = true;
+				// An earlier refusal pi answered itself (Anthropic's lost thread, a 404) says nothing about a request that got no answer.
+				else if (noAnswer(msg.errorMessage ?? "")) this.forgive();
+			}
 		}
 		if (event.type === "auto_retry_start") {
 			this.local++;

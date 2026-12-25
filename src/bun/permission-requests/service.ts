@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { MAX_PERMISSIONS_PER_CARD, PERMISSION_RECONNECT_MS, type PermissionCardView, type PermissionDecision, type PermissionItemView, type PermissionOutcome, type PermissionState } from "../../shared/permission-requests";
+import { MAX_PERMISSIONS_PER_CARD, PERMISSION_HARNESSES, PERMISSION_RECONNECT_MS, type PermissionCardView, type PermissionDecision, type PermissionItemView, type PermissionOutcome, type PermissionState } from "../../shared/permission-requests";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import { getTaskTitle, type Project, type Task } from "../../shared/types";
@@ -42,6 +42,8 @@ interface StoredItem extends PermissionDescription {
 	taskId: string;
 	agent: string;
 	subagent: boolean;
+	/** Missing on cards from before Codex, which are all Claude's. */
+	denyStops?: boolean;
 	since: string;
 	outcome?: PermissionOutcome;
 }
@@ -116,7 +118,7 @@ function announce(source: PermissionCardSource, cardId: string): void {
 }
 
 const storedItem = (request: PermissionRequest): StoredItem => ({
-	requestId: request.id, projectId: request.projectId, taskId: request.taskId, agent: request.agent, subagent: request.agentId !== null, since: request.since,
+	requestId: request.id, projectId: request.projectId, taskId: request.taskId, agent: PERMISSION_HARNESSES[request.harness], subagent: request.agentId !== null, denyStops: request.harness === "claude", since: request.since,
 	...describePermission(request.toolName, request.toolInput),
 });
 
@@ -166,7 +168,8 @@ export async function createPermissionCard(source: PermissionCardSource, call: H
 }
 
 async function readScreen(request: PermissionRequest, task: Task): Promise<PromptScreen> {
-	if (!request.paneId || taskTerminalBackendIdentity(task) !== "tmux") return { kind: "unreadable" };
+	// Whatever menu a Codex terminal shows now is not this request's: that one comes once the hook is gone.
+	if (request.harness === "codex" || !request.paneId || taskTerminalBackendIdentity(task) !== "tmux") return { kind: "unreadable" };
 	try {
 		const captured = await tmux.capturePane({ target: request.paneId, socket: task.tmuxSocket ?? DEFAULT_TMUX_SOCKET });
 		return readPromptScreen(captured, permissionSubject(request.toolInput));
@@ -199,7 +202,7 @@ async function itemView(card: StoredCard, item: StoredItem): Promise<PermissionI
 			projectId: item.projectId, projectName: visibleApprovalText(project?.name ?? ""), taskId: item.taskId, seq: task?.seq ?? 0, variantIndex: task?.variantIndex ?? null,
 			title: visibleApprovalText(task ? getTaskTitle(task) : "").replace(/\s+/g, " "),
 		},
-		agent: item.agent, subagent: item.subagent, since: item.since, ask: item.ask, body: item.body, reason: item.reason, state,
+		agent: item.agent, subagent: item.subagent, denyStops: item.denyStops !== false, since: item.since, ask: item.ask, body: item.body, reason: item.reason, state,
 		...(SETTLED.has(state.kind) && permissionRegistry.open(item.taskId).some(({ id }) => !shown.has(id)) ? { hasNext: true as const } : {}),
 	};
 }
@@ -218,14 +221,17 @@ function requireItem(card: StoredCard, itemId: string): StoredItem {
 
 /**
  * What the answer means for the board and for held messages. An allowed agent works from now on, not once its call
- * ends: a long or failing one would leave the task in Has Questions. A denied subagent stops, and Claude reports
- * neither its call's end nor its own.
+ * ends: a long or failing one would leave the task in Has Questions. A denied Claude subagent stops, and Claude reports
+ * neither its call's end nor its own. A denied Codex agent works on.
  */
-async function noteAnswered({ taskId, projectId, sessionId, agentId }: PermissionRequest, decision: PermissionDecision): Promise<void> {
-	if (decision === "deny") agentPromptLedger.claudeAgentInterrupted(taskId, sessionId, agentId);
-	// The denied main agent waits for the user's next words: Has Questions is right.
-	if (decision === "deny" && !agentId) return;
-	await applyClaudeHookStatus({ taskId, projectId, sessionId, agentId, event: decision === "allow" ? "PreToolUse" : "SubagentStop" })
+async function noteAnswered({ taskId, projectId, sessionId, agentId, paneId, harness }: PermissionRequest, decision: PermissionDecision): Promise<void> {
+	if (decision === "deny") agentPromptLedger.callDenied(harness, taskId, sessionId, agentId);
+	// The denied main agent of Claude waits for the user's next words: Has Questions is right.
+	if (harness === "claude" && decision === "deny" && !agentId) return;
+	const moved = harness === "codex"
+		? import("../cli-socket/agent-commands").then(({ agentHandlers }) => agentHandlers["task.agentHook"]({ taskId, projectId, sessionId, agentId, paneId, harness, event: "PreToolUse" }))
+		: applyClaudeHookStatus({ taskId, projectId, sessionId, agentId, event: decision === "allow" ? "PreToolUse" : "SubagentStop" });
+	await Promise.resolve(moved)
 		.catch((error: unknown) => log.warn("Could not move an answered task's card", { taskId: taskId.slice(0, 8), error: String(error) }));
 }
 

@@ -1,3 +1,5 @@
+> Superseded in part on 2026-12-25 by `decisions/2026/12/25/dev3-agent-vents-eagerly.md`: a vent now carries the app version and the agent family, its text is redacted, and dev3 Agent has its own, more eager instruction. The rest stands.
+
 # 068 — Agent vent feedback (local, anonymous, background)
 
 ## Context
