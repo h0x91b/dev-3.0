@@ -113,7 +113,7 @@ You may ask the user to start another task; you never launch anything yourself. 
 - **After another task finishes** → \`dev3 task update --task seq:<N> --start-after seq:<M> [--until merged]\` (or on \`task create\`); it asks when it fires. Never poll.
 - **A throwaway peer agent** → \`dev3 task create --scratch --run\`. It starts idle, with **no prompt by design**: drive it with messages.
 
-It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → approval may still arrive later. An unanswered dialog **approves itself** (5 min by default, configurable); a retry joins it without restarting its clock.
+It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → a shown dialog may be approved later, an unseen one is withdrawn. An unanswered dialog **approves itself** (5 min default); a retry joins it, clock kept.
 
 Use it only for work that needs its own session — never to escape your scope, never several at once: each interrupts the user.
 
@@ -388,7 +388,7 @@ You may ask the user to start another task; you never launch anything yourself. 
 - **After another task finishes** → \`dev3 task update --task seq:<N> --start-after seq:<M> [--until merged]\` (or on \`task create\`); it asks when it fires. Never poll.
 - **A throwaway peer agent** → \`dev3 task create --scratch --run\`. It starts idle, with **no prompt by design**: drive it with messages.
 
-It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → approval may still arrive later. An unanswered dialog **approves itself** (5 min by default, configurable); a retry joins it without restarting its clock.
+It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → a shown dialog may be approved later, an unseen one is withdrawn. An unanswered dialog **approves itself** (5 min default); a retry joins it, clock kept.
 
 Use it only for work that needs its own session — never to escape your scope, never several at once: each interrupts the user.
 

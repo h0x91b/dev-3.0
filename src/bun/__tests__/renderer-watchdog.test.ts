@@ -14,6 +14,7 @@ import {
 	HICCUP_MS,
 	LOST_MS,
 	forgetRendererClient,
+	hasRendererClient,
 	recordRendererHeartbeat,
 	resetRendererWatchdog,
 	startRendererWatchdog,
@@ -331,6 +332,18 @@ describe("renderer watchdog", () => {
 			expect(evidence).toHaveLength(0);
 			expect(logged.warn).not.toHaveBeenCalled();
 		});
+	});
+
+	it("counts a client only while its window beats: none before the first beat, after a goodbye or once it is lost", () => {
+		expect(hasRendererClient()).toBe(false);
+		recordRendererHeartbeat(beat());
+		expect(hasRendererClient()).toBe(true);
+		forgetRendererClient("win-a");
+		expect(hasRendererClient()).toBe(false);
+
+		recordRendererHeartbeat(beat());
+		runTo(clock + LOST_MS + CHECK_MS);
+		expect(hasRendererClient()).toBe(false);
 	});
 
 	it("judges each window on its own — a live one does not cover a frozen one", () => {

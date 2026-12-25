@@ -6,6 +6,7 @@ import type { ApprovalReason } from "../shared/approval-reason";
 import { createLogger } from "./logger";
 import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
+import { hasRendererClient } from "./renderer-watchdog";
 
 const log = createLogger("agent-requests");
 
@@ -247,8 +248,8 @@ export function createAgentRequest(
  * countdown has to measure time the user was actually given.
  *
  * Only the FIRST display re-arms it: a window that reloads and re-draws the queue
- * must not be able to postpone a launch indefinitely. A launch nobody ever shows
- * is never approved at all.
+ * must not be able to postpone a launch indefinitely. With a client connected, a launch
+ * nobody ever shows is never approved; with none, it keeps its original deadline.
  */
 export function markAgentRequestShown(requestId: string): number | null {
 	const entry = pendingByRequestId.get(requestId);
@@ -271,8 +272,8 @@ export function markAgentRequestShown(requestId: string): number | null {
  * The deadline arrived. A request some live client still holds off screen has not
  * been in front of anybody, so it waits — the display re-arms it in full
  * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
- * dropped it) the original rule applies again, except that a launch no client ever drew
- * keeps waiting: the CLI callers that give up withdraw it ({@link LaunchCallers}).
+ * dropped it) the original rule applies again, except that while any client is connected a
+ * launch none ever drew keeps waiting: the CLI callers that give up withdraw it ({@link LaunchCallers}).
  */
 function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
 	entry.checkDueAt = Date.now() + delayMs;
@@ -288,8 +289,8 @@ function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
 		return;
 	}
-	// An unseen launch never approves itself: it waits for the display, which restarts the countdown.
-	if (entry.kind === "launch" && entry.shownAt === undefined) {
+	// With a client connected, an unseen launch waits for the display, which restarts the countdown.
+	if (entry.kind === "launch" && entry.shownAt === undefined && hasRendererClient()) {
 		entry.deadlineDeferred = true;
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
 		return;
@@ -543,10 +544,16 @@ function bindCallers(entry: PendingAgentRequest): void {
 	withdrawIfAbandoned(callers);
 }
 
+/** Nobody has drawn or touched the dialog: only then is a request nobody waits for any more worth dropping. */
+function unseen(request: PendingAgentRequest): boolean {
+	return request.shownAt === undefined && !request.heldByUser;
+}
+
 function withdrawIfAbandoned({ signals, unwatched, request }: LaunchCallers): void {
-	if (!request || unwatched || [...signals].some((signal) => !signal.aborted)) return;
+	if (!request || unwatched || !unseen(request) || [...signals].some((signal) => !signal.aborted)) return;
 	clearTimeout(request.withdrawTimer);
 	request.withdrawTimer = setTimeout(() => {
+		if (!unseen(request)) return;
 		log.info("Withdrawing agent request — every CLI waiting on it has gone", { requestId: request.requestId, taskId: request.taskId.slice(0, 8) });
 		resolveAgentRequest(request.requestId, { approved: false, stale: true });
 	}, AGENT_REQUEST_ABANDON_GRACE_MS);

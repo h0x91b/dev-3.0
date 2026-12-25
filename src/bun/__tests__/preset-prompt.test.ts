@@ -300,7 +300,7 @@ describe("COORDINATOR_PRIORITY_RULES", () => {
 			expect(body).toContain("a PR `<pr:N>` (this repo; other repos: `owner/repo#N`)");
 			expect(body).toContain("Never tell one not to close, to stay open or to wait for you: name the check or report still due. Withdraw such holds, never a user's");
 			expect(body).toContain("## Editing a description never reaches a running agent");
-			expect(body).toContain("**Timeout** → approval may still arrive later. An unanswered dialog **approves itself**");
+			expect(body).toContain("**Timeout** → a shown dialog may be approved later, an unseen one is withdrawn. An unanswered dialog **approves itself**");
 			expect(body).toContain("name the member with `--variant <i>`");
 			expect(body).toContain("arm auto-merge at once");
 		}

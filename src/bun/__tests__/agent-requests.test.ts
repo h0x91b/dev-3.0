@@ -14,6 +14,9 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: () => push,
 }));
 
+const renderer = vi.hoisted(() => ({ connected: false }));
+vi.mock("../renderer-watchdog", () => ({ hasRendererClient: () => renderer.connected }));
+
 import {
 	createAgentRequest,
 	listPendingAgentRequests,
@@ -34,6 +37,7 @@ import {
 	isAgentRequestHeld,
 	AGENT_REQUEST_HOLD_LEASE_MS,
 	AGENT_REQUEST_ABANDON_GRACE_MS,
+	AGENT_REQUEST_HOLD_RECHECK_MS,
 	runAsCliCall,
 	_resetAgentRequestsForTests,
 } from "../agent-requests";
@@ -50,6 +54,7 @@ const SUBJECT: TaskDialogSubject = {
 beforeEach(() => {
 	_resetAgentRequestsForTests();
 	push.mockClear();
+	renderer.connected = false;
 });
 
 afterEach(() => {
@@ -310,6 +315,27 @@ describe("the countdown measures time the user was actually given", () => {
 describe("a launch no client has drawn", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
+		renderer.connected = true;
+	});
+
+	it("is approved at its deadline when no client is connected to show it", async () => {
+		renderer.connected = false;
+		const { decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		vi.advanceTimersByTime(60_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+
+	it("is approved within the recheck interval once the last client disconnects, even past its deadline", async () => {
+		const { decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		vi.advanceTimersByTime(5 * 60_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		renderer.connected = false;
+		vi.advanceTimersByTime(AGENT_REQUEST_HOLD_RECHECK_MS);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
 	});
 
 	it("is not approved when its deadline passes, and counts the full delay from the moment it is shown", async () => {
@@ -418,6 +444,44 @@ describe("a launch every waiting CLI has given up on", () => {
 		await Promise.resolve();
 		expect(settled).toBe(false);
 		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+	});
+
+	it("keeps a dialog that was shown but not touched when the last caller disconnects, with nothing pushed", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
+	});
+
+	it("keeps a dialog the user touched when the last caller disconnects, with nothing pushed", async () => {
+		const caller = new AbortController();
+		const { requestId } = await asCaller(caller);
+		markAgentRequestShown(requestId);
+		holdAgentRequestAutoApprove(requestId);
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
+	});
+
+	it("keeps a request that reached the screen during the grace period after its caller left", () => {
+		const caller = new AbortController();
+		return asCaller(caller).then(({ requestId }) => {
+			caller.abort();
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS - 1_000);
+			markAgentRequestShown(requestId);
+			vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+			expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		});
 	});
 
 	it("never withdraws a request an in-process caller waits on", async () => {
