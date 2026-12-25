@@ -39,6 +39,11 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bun scripts/check-changelog-credit.ts
 
+      # A report, never a gate: decisions/2026/12/25/a-third-of-the-tests.md
+      - name: Report tests added and removed
+        run: bun scripts/pr-test-report.ts
+        continue-on-error: true
+
   test_shards:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest

@@ -14,7 +14,7 @@ Read before changing anything visible. `DESIGN.md` is the design system; `docs/u
 
 The `better-*` skills are installed per user, not in this repo. If one is missing, use bible §9a, `DESIGN.md` and the rulings below, and say the skill was not available.
 
-If the manifest is stale or missing, regenerate it with `ux-create-manifest`. Keep `docs/ux/` updated whenever surfaces or the action taxonomy change; `src/bun/__tests__/ux-docs-budget.test.ts` enforces its size budget. **Screenshot the zone before you plan it**: driving the current UI beats memory.
+If the manifest is stale or missing, regenerate it with `ux-create-manifest`. Keep `docs/ux/` updated whenever surfaces or the action taxonomy change; CI warns when the folder passes its size budget (`scripts/pr-test-report.ts`); compact it then. **Screenshot the zone before you plan it**: driving the current UI beats memory.
 
 ## Where dev3 overrides the `better-*` skills
 

@@ -46,7 +46,7 @@ Import `spawn` / `spawnSync` from `src/bun/spawn.ts`; never call `Bun.spawn` or 
 
 Only the `tmux` singleton from `src/bun/tmux/` may run tmux. The module owns binary and shim selection (`src/bun/tmux/binary.ts`), the socket, every `-F` format declaration (`src/bun/tmux/formats.ts`: TAB-separated, one parser) and `dev3-*` session naming (`src/bun/tmux/session-names.ts`; never recompute a name inline). A bare PATH `tmux` may differ in version from the server, which breaks every command.
 
-- A missing subcommand means a typed method **plus its unit test** in `src/bun/tmux/client.ts`, not a raw spawn at the call site.
+- A missing subcommand means a typed method in `src/bun/tmux/client.ts`, not a raw spawn at the call site.
 - Handler tests mock the singleton, the way they mock `rpc.ts`; the client's own tests inject a fake spawn.
 - No automated guard exists, on purpose: review enforces it (`decisions/2026/07/19/deep-tmux-client.md`).
 
