@@ -84,17 +84,13 @@ describe("concurrent test worker budget", () => {
 		}
 	});
 
-	it("gives vm workers an absolute memory ceiling in every local run", () => {
+	it("gives vm workers an absolute memory ceiling everywhere, CI included", () => {
 		expect(resolveVmMemoryLimit({})).toBe(DEFAULT_VM_MEMORY_LIMIT);
+		expect(resolveVmMemoryLimit({ CI: "true" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
 		expect(resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: "  " })).toBe(DEFAULT_VM_MEMORY_LIMIT);
 		expect(DEFAULT_VM_MEMORY_LIMIT).toMatch(/^\d+MiB$/);
 		expect(resolveVmMemoryLimit({ DEV3_TEST_CONCURRENT: "1" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
 		expect(resolveVmMemoryLimit({ DEV3_TEST_CONCURRENT: "1", DEV3_TEST_VM_MEMORY_LIMIT: "" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
-	});
-
-	// CI runs the suites one after another, with no measurement behind a ceiling there.
-	it("keeps the vitest default on CI", () => {
-		expect(resolveVmMemoryLimit({ CI: "true" })).toBeUndefined();
 	});
 
 	it("takes a well-formed override anywhere, trimmed", () => {

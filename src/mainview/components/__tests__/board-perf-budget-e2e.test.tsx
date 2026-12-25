@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { Profiler, type ReactNode } from "react";
 import type { Context } from "cordis";
 import TaskCard from "../TaskCard";
@@ -128,7 +128,11 @@ beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 });
 
-afterEach(() => {
+afterEach(async () => {
+	// React lets go of an unmounted tree only after a few turns. Without them the next list mounts beside this one,
+	// 2 GB each, and the worker runs out of memory: vitest then ends without a report.
+	cleanup();
+	await settle();
 	vi.useRealTimers();
 });
 

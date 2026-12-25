@@ -1,5 +1,7 @@
 # vm-pool test workers get an absolute memory ceiling
 
+Extended on 2026-12-25: the 512 MiB limit applies on CI as well. Its default there (a third of 16 GB) is above V8's 4 GB heap, so no worker was ever recycled. Four PRs in one day lost the renderer shard that runs `board-perf-budget-e2e.test.tsx`: its 2,400-card board stayed in memory (2.2 GB) while the next test mounted a 1.6 GB list. The test now lets React release the first tree (105 MB left).
+
 ## Context
 
 `bun run test` runs three vitest processes at once, and the renderer (`vmThreads`) and backend

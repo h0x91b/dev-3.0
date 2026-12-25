@@ -117,12 +117,12 @@ export const DEFAULT_VM_MEMORY_LIMIT = "512MiB";
 const VM_MEMORY_LIMIT_PATTERN = /^\d+(\.\d+)?(KiB|MiB|GiB|KB|MB|GB|K|M|G)$/i;
 
 /**
- * `undefined` keeps the vitest default, as in CI, unless the env var overrides it. Without a limit
- * the whole renderer on 4 local workers reached 3.6 GB per heap, and vitest ended without a report.
+ * CI needs it too: a third of a runner's 16 GB is more than the 4 GB heap V8 allows, so vitest's default
+ * never recycles a worker, and one that runs out of memory ends the run without a report.
  */
-export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string {
 	const override = env.DEV3_TEST_VM_MEMORY_LIMIT?.trim();
-	if (!override) return env.CI ? undefined : DEFAULT_VM_MEMORY_LIMIT;
+	if (!override) return DEFAULT_VM_MEMORY_LIMIT;
 	if (!VM_MEMORY_LIMIT_PATTERN.test(override)) {
 		throw new Error(
 			`DEV3_TEST_VM_MEMORY_LIMIT="${override}" is not a size vitest reads reliably. ` +
