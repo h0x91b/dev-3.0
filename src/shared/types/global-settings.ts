@@ -271,12 +271,17 @@ export interface GlobalSettings {
 	terminalPathOpenMode?: TerminalPathOpenMode;
 	defaultDiffViewMode?: "split" | "unified" | "auto"; // default inline diff layout; "auto" picks based on screen size
 	/**
-	 * Where an HTML artifact opens: the right-hand docked panel beside the task
+	 * Where an HTML artifact opens in a terminal agent's task (dev3 Agent: {@link dockDev3AgentArtifacts}): the right-hand docked panel beside the task
 	 * terminal (default, undefined/false) or a centred popup over the task (true).
 	 * The popup is the alternative for anyone whose UI freezes with the panel — it
 	 * is not a fix for that freeze, whose cause is still unestablished.
 	 */
 	openArtifactsInPopup?: boolean;
+	/**
+	 * dev3 Agent tasks only: true = the user moved artifacts to the side panel with the viewer's own button.
+	 * Absent or false = the popup, whatever {@link openArtifactsInPopup} says.
+	 */
+	dockDev3AgentArtifacts?: boolean;
 	/**
 	 * Which starter agents build human-facing reports from. Absent = the bundled
 	 * dev3 template. `"off"` = free-form HTML; `"custom"` = the user's own folder

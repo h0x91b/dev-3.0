@@ -1055,6 +1055,8 @@ const common = {
 	"artifactViewer.next": "Следующий артефакт",
 	"artifactViewer.fullscreen": "На весь экран",
 	"artifactViewer.exitFullscreen": "Выйти из полноэкранного",
+	"artifactViewer.toSidePanel": "Перенести в боковую панель",
+	"artifactViewer.toPopup": "Открыть всплывающим окном",
 	"artifactViewer.downloadZip": "Скачать ZIP",
 	"artifactViewer.downloadHtml": "Скачать HTML",
 	"artifactViewer.downloadFailed": "Не удалось скачать артефакт",

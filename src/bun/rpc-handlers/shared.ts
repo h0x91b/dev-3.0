@@ -196,6 +196,7 @@ export interface TerminalFocusArtifactPayload {
 	projectId: string;
 	artifacts: SharedArtifact[];
 	newCount: number;
+	dev3Agent: boolean;
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;

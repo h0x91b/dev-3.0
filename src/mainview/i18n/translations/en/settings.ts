@@ -349,7 +349,7 @@ const settings = {
 	"settings.returnToBoardOnActiveTaskClick": "Return to the board when clicking the open task",
 	"settings.returnToBoardOnActiveTaskClickDesc": "Turn this off to stay in the task and keep typing when you click it again in Active Tasks.",
 	"settings.artifactPopup": "Open artifacts in a popup",
-	"settings.artifactPopupDesc": "Off: an HTML artifact opens in a panel docked to the right of the task terminal. On: it opens as a centred popup over the task. Try the popup if the panel makes the app freeze — it is an alternative presentation, not a fix for that freeze.",
+	"settings.artifactPopupDesc": "Off: an HTML artifact opens in a panel docked to the right of the task terminal. On: it opens as a centred popup over the task. Try the popup if the panel makes the app freeze — it is an alternative presentation, not a fix for that freeze. In dev3 Agent tasks artifacts open in a popup whatever this switch says; the side panel button in the artifact's header changes that for all of them.",
 	"settings.artifactPopupAutoEnabled": "Artifacts now open in a popup. The last session stopped responding while an artifact was open, so dev3 switched modes — open artifact settings to switch back.",
 	"settings.artifactTemplate": "dev3 artifacts",
 	"settings.artifactTemplateDesc": "HTML reports that agents publish inside dev3. Choose what agents build them from, or turn them off. Applies to agents launched or resumed after the change; a project can override it.",

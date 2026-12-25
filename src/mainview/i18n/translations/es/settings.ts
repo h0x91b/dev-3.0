@@ -349,7 +349,7 @@ const settings = {
 	"settings.returnToBoardOnActiveTaskClick": "Volver al tablero al hacer clic en la tarea abierta",
 	"settings.returnToBoardOnActiveTaskClickDesc": "Desactiva esta opción para seguir escribiendo en la tarea si vuelves a hacer clic en ella en «Tareas activas».",
 	"settings.artifactPopup": "Abrir artefactos en una ventana emergente",
-	"settings.artifactPopupDesc": "Desactivado: un artefacto HTML se abre en un panel acoplado a la derecha del terminal de la tarea. Activado: se abre como una ventana emergente centrada sobre la tarea. Prueba la ventana emergente si el panel congela la app: es una presentación alternativa, no una solución a ese congelamiento.",
+	"settings.artifactPopupDesc": "Desactivado: un artefacto HTML se abre en un panel acoplado a la derecha del terminal de la tarea. Activado: se abre como una ventana emergente centrada sobre la tarea. Prueba la ventana emergente si el panel congela la app: es una presentación alternativa, no una solución a ese congelamiento. En las tareas de dev3 Agent los artefactos se abren siempre como ventana emergente; el botón de panel lateral en el encabezado del artefacto lo cambia para todas ellas.",
 	"settings.artifactPopupAutoEnabled": "Los artefactos ahora se abren en una ventana emergente. La sesión anterior dejó de responder con un artefacto abierto, así que dev3 cambió de modo: abre los ajustes de artefactos para volver atrás.",
 	"settings.artifactTemplate": "Artefactos de dev3",
 	"settings.artifactTemplateDesc": "Informes HTML que los agentes publican dentro de dev3. Elige a partir de qué los crean los agentes, o desactívalos. Se aplica a los agentes iniciados o reanudados después del cambio; un proyecto puede sobrescribirlo.",

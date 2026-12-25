@@ -173,6 +173,7 @@ describe("saveSettings", () => {
 			["claudeLifecycleShadow", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
 			["openArtifactsInPopup", undefined, false, true],
+			["dockDev3AgentArtifacts", undefined, false, true],
 		];
 		for (const [field, absent, fromFalse, fromTrue] of cases) {
 			rmSync(settingsPath, { force: true });
@@ -407,6 +408,7 @@ describe("saveSettings", () => {
 			// on platforms the canary feed publishes for.
 			updateChannel: "canary",
 			openArtifactsInPopup: true,
+			dockDev3AgentArtifacts: true,
 			artifactTemplate: "custom",
 			artifactTemplatePath: "/Users/me/my-template",
 			terminalPathOpenMode: "reveal",

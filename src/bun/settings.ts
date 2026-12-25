@@ -275,6 +275,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		// Both booleans are kept — an explicit false is the user choosing the panel,
 		// not the absence of a choice.
 		openArtifactsInPopup: typeof d.openArtifactsInPopup === "boolean" ? d.openArtifactsInPopup : undefined,
+		dockDev3AgentArtifacts: typeof d.dockDev3AgentArtifacts === "boolean" ? d.dockDev3AgentArtifacts : undefined,
 		// Default = the dev3 template, so only the other modes are stored.
 		artifactTemplate: d.artifactTemplate === "off" || d.artifactTemplate === "custom" || d.artifactTemplate === "disabled" ? d.artifactTemplate : undefined,
 		artifactTemplatePath: typeof d.artifactTemplatePath === "string" && d.artifactTemplatePath.trim() ? d.artifactTemplatePath.trim() : undefined,

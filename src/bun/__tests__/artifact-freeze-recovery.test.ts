@@ -166,6 +166,18 @@ describe("artifact freeze recovery", () => {
 		}
 	});
 
+	it("takes a docked dev3 Agent viewer back to the popup once, and leaves it alone when the user docks it again", async () => {
+		writeSettings({ openArtifactsInPopup: true, dockDev3AgentArtifacts: true });
+		freeze();
+		expect(await applyArtifactFreezeRecovery(NOW)).toMatchObject({ enabled: true });
+		expect(settingsOnDisk()).toMatchObject({ openArtifactsInPopup: true, dockDev3AgentArtifacts: false });
+
+		writeSettings({ openArtifactsInPopup: true, dockDev3AgentArtifacts: true });
+		freeze({ at: NOW + 10_000 });
+		expect(await applyArtifactFreezeRecovery(NOW + 20_000)).toEqual({ enabled: false, reason: "user-declined" });
+		expect(settingsOnDisk().dockDev3AgentArtifacts).toBe(true);
+	});
+
 	it("records nothing for a switch with no recovery behind it, and recovers again once the user turns the popup back on", async () => {
 		noteArtifactPopupPreference(false);
 		expect(() => record()).toThrow(); // no record file written at all

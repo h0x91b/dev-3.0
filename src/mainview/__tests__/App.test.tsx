@@ -1,8 +1,11 @@
-import { act, cleanup, render, screen, waitFor, within, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within, renderHook } from "@testing-library/react";
 import { startAutoClock } from "../../../test-auto-clock";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
-import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
+import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer, resetUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { resetUserInputActivity } from "../user-input-activity";
+import { claimPopup } from "../popup-presence";
+import { ARTIFACT_POPUP_RETRY_MS } from "../artifact-popup-gate";
 import App from "../App";
 import { ATTENTION_BADGES_KEY, writeAttentionBadges } from "../attention-badge-storage";
 import { resetBoardUrlForTests } from "../board-url";
@@ -2259,6 +2262,67 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			} finally {
 				hasFocus.mockRestore();
 			}
+		});
+
+		describe("published in the dev3 Agent task on screen", () => {
+			async function publishOnTask(dev3Agent = true) {
+				vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+				vi.mocked(api.request.getLastRoute).mockResolvedValue({
+					route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-artifact" }),
+				});
+				vi.spyOn(document, "hasFocus").mockReturnValue(true);
+				await renderApp();
+				return () => act(() => {
+					window.dispatchEvent(new CustomEvent("rpc:cliShowArtifact", {
+						detail: { taskId: "t-artifact", projectId: "p1", artifacts: [artifact("a")], newCount: 1, taskSeq: 7, taskTitle: "Report", projectName: "Alpha", dev3Agent },
+					}));
+				});
+			}
+			afterEach(() => resetUserInputActivity());
+
+			it("opens as a popup at once when the user is quiet", async () => {
+				const publish = await publishOnTask();
+				publish();
+				expect(await screen.findByTestId("artifact-viewer")).toHaveAttribute("data-presentation", "popup");
+			});
+
+			it("waits unread while the user types or has a popup open, then opens by itself", async () => {
+				resetUnsolicitedDialogTurn(60_000);
+				const publish = await publishOnTask();
+				fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
+				fireEvent.keyUp(document.body, { key: "a", code: "KeyA" });
+				publish();
+				expect(screen.queryByTestId("artifact-viewer")).toBeNull();
+				expect(api.request.markTaskSharedItemsRead).not.toHaveBeenCalled();
+
+				const closePopup = claimPopup();
+				resetUnsolicitedDialogTurn(0);
+				await new Promise((resolve) => setTimeout(resolve, ARTIFACT_POPUP_RETRY_MS + 50));
+				expect(screen.queryByTestId("artifact-viewer")).toBeNull();
+
+				closePopup();
+				expect(await screen.findByTestId("artifact-viewer")).toHaveAttribute("data-presentation", "popup");
+			});
+
+			it("becomes a toast when the user leaves the task before it could open", async () => {
+				resetUnsolicitedDialogTurn(60_000);
+				const publish = await publishOnTask();
+				fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
+				publish();
+				act(() => {
+					window.dispatchEvent(new CustomEvent("rpc:openDeepLink", { detail: { kind: "task", taskId: "t-other", projectId: "p1" } }));
+				});
+				expect(await screen.findByRole("button", { name: /#7 · Alpha · Report/ })).toBeInTheDocument();
+				expect(screen.queryByTestId("artifact-viewer")).toBeNull();
+			});
+
+			it("does not wait in a terminal agent's task: the panel opens beside the terminal as before", async () => {
+				resetUnsolicitedDialogTurn(60_000);
+				const publish = await publishOnTask(false);
+				fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
+				publish();
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-dock-artifact", "true"));
+			});
 		});
 
 		// Default presentation: the open task's pane is offered the docking slot.

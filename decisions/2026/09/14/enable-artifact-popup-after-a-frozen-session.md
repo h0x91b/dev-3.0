@@ -1,5 +1,7 @@
 # Enable the artifact popup after a session that froze with an artifact open
 
+Extended on 2026-12-25 by `decisions/2026/12/25/artifacts-open-as-popup-in-dev3-agent.md`: the recovery also takes dev3 Agent tasks back to the popup if the user had docked them.
+
 ## Context
 
 On some machines the window stops running JavaScript while an HTML artifact is open in the docked panel. It is

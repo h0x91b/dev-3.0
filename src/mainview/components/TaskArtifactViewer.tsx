@@ -13,6 +13,7 @@ import { artifactAtVersion, latestArtifactVersion } from "../../shared/artifact-
 import { api } from "../rpc";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
+import { PanelRightIcon, PopupIcon } from "./TaskIcons";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { composeArtifactDocument } from "../utils/artifactDocument";
@@ -35,6 +36,10 @@ interface TaskArtifactViewerProps {
 	dock?: HTMLElement | null;
 	/** Docked but not on screen (its task left the route, or another dock tab is in front): stay mounted, show nothing. */
 	offscreen?: boolean;
+	/** Shown over a dev3 Agent chat: the popup takes the keyboard, and Escape inside the document counts as ours. */
+	dev3Agent?: boolean;
+	/** Moves the viewer between the popup and the side panel. Absent where there is no choice to make. */
+	onMove?: () => void;
 	onClose: () => void;
 	/** Required: an artifact with no addressable task has nowhere to send. */
 	taskId: string;
@@ -84,11 +89,11 @@ function imageFileName(src: string, alt: string, mime: string, assets: ArtifactA
  * One viewer for artifacts an agent surfaced via `dev3 show-artifact`, in two
  * intentional presentations — same chrome, same document, same channel:
  *
- *  - **Docked panel** (default). The viewer is the task dock's built-in artifact
+ *  - **Docked panel** (a terminal agent's default). The viewer is the task dock's built-in artifact
  *    panel (`task-panels/artifact-panel.tsx`), which hands it `dock`; it portals
  *    into it and renders in flow, to the right of the task terminal, at the
  *    width the dock owns.
- *  - **Popup** (`openArtifactsInPopup`, and wherever no dock exists — the
+ *  - **Popup** (a dev3 Agent task's default, `openArtifactsInPopup`, and wherever no dock exists — the
  *    archived-task modal, a toast for a task that is not on screen, narrow
  *    viewports). The lightbox `TaskImageViewer` uses: a centred card
  *    over a scrim, ~90% of the viewport, portalled to `body`.
@@ -111,7 +116,7 @@ function imageFileName(src: string, alt: string, mime: string, assets: ArtifactA
  * terminal — never for the docked panel, where the terminal is legitimately
  * visible beside it.
  */
-export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initialIndex, dock = null, offscreen = false, onClose, taskId, taskStatus, projectId, task, live }: TaskArtifactViewerProps) {
+export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initialIndex, dock = null, offscreen = false, dev3Agent = false, onMove, onClose, taskId, taskStatus, projectId, task, live }: TaskArtifactViewerProps) {
 	const t = useT();
 	// Keyed on what changes the document, not on the record's identity: every task
 	// update hands over a fresh `live` object, and re-composing on each one would
@@ -367,6 +372,9 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 		artifactId: group?.id ?? "",
 	};
 
+	const dismissRef = useRef<() => void>(() => {});
+	const escapeFromFrameRef = useRef(false);
+	escapeFromFrameRef.current = modal && dev3Agent;
 	const onFrameMessage = useCallback((incoming: unknown) => {
 		{
 			const data = incoming as { type?: string; src?: string; alt?: string; name?: string; fileName?: string; token?: number; matches?: number; index?: number; id?: number; text?: string; fields?: ArtifactDraft["fields"]; custom?: unknown } | null;
@@ -375,6 +383,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 			// Keyboard events inside the sandboxed document never reach this window, so
 			// the artifact's own ⌘F handler asks us to open the bar.
 			if (data.type === "dev3-artifact-find-open") { openSearch(); return; }
+			if (data.type === "dev3-artifact-escape") { if (escapeFromFrameRef.current) dismissRef.current(); return; }
 			// `dev3.live.*` from the live page: run as the user, answer into the frame.
 			if (data.type === "dev3-live-request") {
 				const request = data as unknown as { id?: unknown; op?: unknown; args?: unknown };
@@ -519,6 +528,11 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// The docked panel does not: the task beside it is live, and it can stay open for hours.
 	useHoldUnsolicitedDialogs(modal);
 
+	// Without this the composer behind the popup keeps the keyboard and types unseen.
+	useEffect(() => {
+		if (modal && dev3Agent) viewerRef.current?.focus({ preventScroll: true });
+	}, [modal, dev3Agent]);
+
 	const go = useCallback((delta: number) => {
 		// Drop the version pick with the artifact: paging back to an artifact must
 		// land on its newest version, never on the one that was open a moment ago —
@@ -552,7 +566,6 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// listener here would never run and the modal underneath would close instead.
 	// Registering as a layer puts us at the top of that unwind order, one layer
 	// per press: search → fullscreen → viewer.
-	const dismissRef = useRef<() => void>(() => {});
 	dismissRef.current = () => {
 		if (searchOpen) closeSearch();
 		else if (commentMode) { setCommentMode(false); setPendingPick(null); }
@@ -712,7 +725,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 				className={cardClass}
 			>
 				<header className="relative flex flex-shrink-0 items-center gap-2 border-b border-edge bg-raised px-3 py-2">
-					<div className="min-w-0 flex-1">
+					<div className={`flex-1 ${onMove ? "min-w-24" : "min-w-0"}`}>
 						<div className="flex min-w-0 items-center gap-2">
 							{isLive && (
 								<span
@@ -728,8 +741,8 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 						</div>
 						<div className="truncate text-micro text-fg-muted">{current.name}</div>
 					</div>
-					{/* Everything but Close scrolls sideways once the panel is too narrow
-					    for the full row; Close stays pinned outside it, because a docked
+					{/* Everything but Move and Close scrolls sideways once the panel is too
+					    narrow for the full row; those two stay pinned outside it, because a docked
 					    panel can be dragged narrower than its own toolbar and the way out
 					    must never be the button that gets clipped. */}
 					<div
@@ -802,6 +815,16 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 					><span style={{ fontFamily: ICON }}>{""}</span></button>
 					<button type="button" data-testid="artifact-viewer-fullscreen" className={iconButton} onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? t("artifactViewer.exitFullscreen") : t("artifactViewer.fullscreen")}><span style={{ fontFamily: ICON }}>{fullscreen ? "" : ""}</span></button>
 					</div>
+					{onMove && (
+						<button
+							type="button"
+							data-testid="artifact-viewer-move"
+							className={iconButton}
+							onClick={() => { setFullscreen(false); onMove(); }}
+							aria-label={t(dock ? "artifactViewer.toPopup" : "artifactViewer.toSidePanel")}
+							title={t(dock ? "artifactViewer.toPopup" : "artifactViewer.toSidePanel")}
+						>{dock ? <PopupIcon className="h-4 w-4" /> : <PanelRightIcon className="h-4 w-4" />}</button>
+					)}
 					<button type="button" data-testid="artifact-viewer-close" className={iconButton} onClick={onClose} aria-label={t("artifactViewer.close")}><span style={{ fontFamily: ICON }}></span></button>
 				</header>
 				{pendingDraft && !draftIsHere && !draftDismissed && (
