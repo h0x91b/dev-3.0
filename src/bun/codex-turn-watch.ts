@@ -24,26 +24,33 @@ export interface CodexTurnFailure extends CodexTurnObservation {
 	message: string;
 }
 
-/** `undefined`: not a turn end. `null`: a clean end. A string: the turn died on that error. */
-export function codexTurnEndError(line: string): string | null | undefined {
+export type CodexTurnEnd =
+	| { kind: "finished" }
+	/** The user pressed Esc, or the turn was stopped another way. */
+	| { kind: "interrupted" }
+	/** A newer turn took its place at once. */
+	| { kind: "replaced" }
+	| { kind: "failed"; message: string };
+
+/** How a rollout line ends a turn, or null when it does not. */
+export function codexTurnEnd(line: string): CodexTurnEnd | null {
 	try {
-		const record = JSON.parse(line) as { type?: unknown; payload?: { type?: unknown; error?: { message?: unknown } | null } };
-		if (record.type !== "event_msg") return undefined;
-		if (record.payload?.type === "turn_aborted") return null;
-		if (record.payload?.type !== "task_complete") return undefined;
+		const record = JSON.parse(line) as { type?: unknown; payload?: { type?: unknown; reason?: unknown; error?: { message?: unknown } | null } };
+		if (record.type !== "event_msg") return null;
+		if (record.payload?.type === "turn_aborted") return { kind: record.payload.reason === "replaced" ? "replaced" : "interrupted" };
+		if (record.payload?.type !== "task_complete") return null;
 		const error = record.payload.error;
-		if (!error) return null;
-		return typeof error.message === "string" && error.message.trim() ? error.message : "";
+		if (!error) return { kind: "finished" };
+		return { kind: "failed", message: typeof error.message === "string" && error.message.trim() ? error.message : "" };
 	} catch {
-		return undefined;
+		return null;
 	}
 }
 
-/** What a subagent's rollout tells besides an error. */
+/** What a rollout tells besides an error. */
 export interface CodexTurnFollower {
-	onGrowth(): void;
-	/** However the turn ended: cleanly, aborted or on an error. */
-	onEnd(): Promise<void>;
+	onGrowth?(): void;
+	onEnd(end: CodexTurnEnd): Promise<void>;
 }
 
 const TAIL_BYTES = 256 * 1024;
@@ -57,7 +64,7 @@ export function codexTurnIsOver(transcriptPath: string): boolean {
 		const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
 		const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
 		for (const line of buffer.toString("utf8", 0, read).split("\n").reverse()) {
-			if (codexTurnEndError(line) !== undefined) return true;
+			if (codexTurnEnd(line)) return true;
 			if (/"type":\s*"task_started"/.test(line)) return false;
 		}
 		return false;
@@ -81,9 +88,12 @@ interface Observation {
 export class CodexTurnWatches {
 	private observations = new Map<string, Observation>();
 
+	/** Whether a turn of this conversation is still followed. */
+	isWatching(taskId: string, sessionId: string): boolean { return this.observations.has(this.key(taskId, sessionId)); }
+
 	/** A subagent's turn, followed to its end. A turn already followed keeps its place in the file. */
 	follow(input: CodexTurnObservation, follower: CodexTurnFollower): void {
-		if (this.observations.has(this.key(input.taskId, input.sessionId))) return;
+		if (this.isWatching(input.taskId, input.sessionId)) return;
 		this.observe(input, async () => {}, follower);
 	}
 
@@ -106,15 +116,15 @@ export class CodexTurnWatches {
 		if (!observation) return;
 		const chunk = this.readAppended(observation);
 		if (chunk === null) { this.remove(key); return; }
-		if (chunk) observation.follower?.onGrowth();
+		if (chunk) observation.follower?.onGrowth?.();
 		const lines = (observation.partial + chunk).split("\n");
 		observation.partial = lines.pop() ?? "";
 		for (const line of lines) {
-			const error = codexTurnEndError(line);
-			if (error === undefined) continue;
+			const end = codexTurnEnd(line);
+			if (!end) continue;
 			this.remove(key);
-			await observation.follower?.onEnd();
-			if (error !== null) await observation.onFailure({ ...observation.input, message: error });
+			await observation.follower?.onEnd(end);
+			if (end.kind === "failed") await observation.onFailure({ ...observation.input, message: end.message });
 			return;
 		}
 	}
