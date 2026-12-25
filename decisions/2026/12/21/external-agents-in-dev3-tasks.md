@@ -1,5 +1,7 @@
 # Terminal agents that join a dev3 task
 
+> Extended on 2026-12-25 by `decisions/2026/12/25/user-terminal-in-dev3-tasks.md`: the user can open a shell of their own there too. A shell left behind by the last agent really keeps its tab since then; before, the tab disappeared while the shell ran on.
+>
 > Superseded in part on 2026-12-23 by `decisions/2026/12/23/one-tab-row-for-chats-and-terminals.md`: the single Terminal tab is now the session's window tabs, in the same row as the conversation.
 
 ## Context

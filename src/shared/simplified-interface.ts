@@ -1,6 +1,6 @@
 export const SIMPLIFY_VIEW_PRESET_IDS = [
 	"agent-traffic", "stats-nav", "automations-tab", "keyboard-shortcut-editor",
-	"custom-column-creation", "label-creation", "spawn-variant", "builtin:session.spawn-agent",
+	"custom-column-creation", "label-creation", "spawn-variant", "builtin:session.new-terminal", "builtin:session.spawn-agent",
 	"builtin:session.bug-hunters", "builtin:session.hibernate", "builtin:session.send-later", "builtin:session.pane-controls",
 	"builtin:runtime.scripts", "builtin:runtime.dev-server-setup", "builtin:status.include-tests",
 ] as const;

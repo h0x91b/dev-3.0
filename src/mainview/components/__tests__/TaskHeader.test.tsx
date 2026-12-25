@@ -14,6 +14,7 @@ applyBuiltinPlugins([], [BUILTIN_TASK_HEADER_PLUGIN]);
 vi.mock("../../rpc", () => ({
 	api: {
 		request: {
+			getNativeTerminalAvailability: vi.fn(async () => ({ tmuxSupported: true })),
 			moveTask: vi.fn(),
 			addTaskNote: vi.fn(),
 			updateTaskNote: vi.fn(),

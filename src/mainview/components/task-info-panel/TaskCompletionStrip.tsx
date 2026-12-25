@@ -10,7 +10,7 @@ import ApprovalReasonNote from "../ApprovalReasonNote";
 import { renderTaskLinks } from "../TaskSeqLink";
 import { requesterLink } from "../../utils/approvalRequester";
 import { toastClearanceRef } from "../../toast-clearance";
-import { completionSkipsGitCheck, unsavedWorkWarning } from "../../utils/confirmTaskCompletion";
+import { completionCheck, unsavedWorkWarning } from "../../utils/confirmTaskCompletion";
 import { useTaskPaneState } from "../../hooks/useTaskPaneState";
 import { runPaneAction } from "../../pane-state-bus";
 import { toast } from "../../toast";
@@ -148,7 +148,8 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const endHighlight = (event: { target: EventTarget; currentTarget: EventTarget }) => {
 		if (event.target === event.currentTarget) setHighlight(false);
 	};
-	const skipGit = completionSkipsGitCheck(task, project);
+	const check = completionCheck(task, project);
+	const skipGit = check === "none";
 	const [git, setGit] = useState<GitCheck>(skipGit ? { state: "skipped" } : { state: "checking" });
 	const [lossAcknowledged, setLossAcknowledged] = useState(false);
 	const [hoverOpen, setHoverOpen] = useState(false);
@@ -172,7 +173,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const liveRef = useRef(true);
 	// An agent's ask checks the repo its request saw; only a successful check approves removing it.
 	const expectedAttachedRepo = offer.attachedWorktree ? offer.attachedWorktree.repo : task.attachedRepo ?? null;
-	const checkGit = (): Promise<GitCheck> => api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo })
+	const checkGit = (): Promise<GitCheck> => api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo, ...(check === "terminal" ? { terminalOnly: true } : {}) })
 		.then((status): GitCheck => {
 			offer.attachedWorktree?.onChecked(expectedAttachedRepo);
 			return { state: "done", warning: unsavedWorkWarning(status, t) };

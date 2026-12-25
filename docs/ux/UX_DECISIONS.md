@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
+
 2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.

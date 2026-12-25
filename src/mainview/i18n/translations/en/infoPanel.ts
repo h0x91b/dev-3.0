@@ -379,6 +379,7 @@ const infoPanel = {
 	"taskHeaderItem.status.diff": "Diff summary",
 	"taskHeaderItem.status.include-tests": "Include tests in diff",
 	"taskHeaderItem.session.bug-hunters": "Find bugs",
+	"taskHeaderItem.session.new-terminal": "New terminal",
 	"taskHeaderItem.session.spawn-agent": "Add agent",
 	"taskHeaderItem.session.migrate": "Migrate to dev3 Agent",
 	"taskHeaderItem.session.send-later": "Message agent",

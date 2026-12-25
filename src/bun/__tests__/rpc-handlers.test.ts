@@ -15056,6 +15056,21 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("builtin-codex", "codex-default", expect.anything(), expect.objectContaining({ sessionId }));
 	});
 
+	it("keeps a shell left in a dev3 task's terminal once its last agent exits: it is the user's terminal now", async () => {
+		const { project, task } = arrange([{ ...stalePane, main: false }]);
+		await data.updateTask(project, task.id, { agentId: "builtin-dev3" });
+		await handlePaneExited(task.id, "%5");
+		const left = await data.getTask(project, task.id);
+		expect(left.sessionState?.panes).toEqual([]);
+		expect(left.userTerminal).toEqual({ backend: "tmux", openedAt: expect.any(String) });
+
+		const gone = arrange([{ ...stalePane, main: false }]);
+		await data.updateTask(gone.project, gone.task.id, { agentId: "builtin-dev3" });
+		vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+		await handlePaneExited(gone.task.id, "%5");
+		expect((await data.getTask(gone.project, gone.task.id)).userTerminal).toBeUndefined();
+	});
+
 	it("re-cuts the main window after an extra pane exited, with the surviving panes in the right half", async () => {
 		const main = { ...stalePane, paneId: "%1", main: true };
 		const extra = { ...stalePane, paneId: "%3", sessionId: "extra-session", main: false };

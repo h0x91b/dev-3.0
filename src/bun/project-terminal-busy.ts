@@ -20,6 +20,20 @@ export function parseProcessGroups(output: string): Map<number, ProcessGroups> {
 	return groups;
 }
 
+const COMMAND_LINE_MAX = 80;
+
+/** `ps -o pid=,args=` lines into pid -> a short command line, its program without the folder. */
+export function parseCommandLines(output: string): Map<number, string> {
+	const lines = new Map<number, string>();
+	for (const line of output.split("\n")) {
+		const m = line.trim().match(/^(\d+)\s+(\S+)(.*)$/);
+		if (!m) continue;
+		const text = `${m[2].split("/").pop()}${m[3]}`.trim();
+		lines.set(Number(m[1]), text.length > COMMAND_LINE_MAX ? `${text.slice(0, COMMAND_LINE_MAX - 1)}…` : text);
+	}
+	return lines;
+}
+
 /**
  * Commands Repo panes run beyond an idle shell; null when a pane's process groups are unknown.
  * Busy: a non-shell foreground command, or a foreground group other than the shell's own

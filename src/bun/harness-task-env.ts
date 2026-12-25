@@ -48,6 +48,20 @@ export async function dev3TaskEnv(
 	};
 }
 
+/**
+ * What the user's own shell in a dev3 task gets: the task's environment without the agent's part of it. PATH stays the
+ * shell's own, because the agent's carries a guard over `pkill` and `killall`.
+ */
+export async function userShellEnv(project: Project, task: Task, worktreePath: string): Promise<Record<string, string>> {
+	const env = await dev3TaskEnv(project, task, worktreePath);
+	const projectEnv = await dev3TaskProjectEnv(project, task, worktreePath);
+	for (const key of ["PATH", ...Object.keys(AGENT_ENV_DEFAULTS)]) {
+		if (key in projectEnv) env[key] = projectEnv[key];
+		else delete env[key];
+	}
+	return env;
+}
+
 /** The project's env a task's turn runs under (its config, the global agent defaults), with nothing provisioned. */
 export async function dev3TaskProjectEnv(project: Project, task: Task, worktreePath: string): Promise<Record<string, string>> {
 	const rootProject = rootProjectFor(project, task);

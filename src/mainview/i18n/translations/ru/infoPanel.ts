@@ -417,6 +417,7 @@ const infoPanel = {
 	"taskHeaderItem.status.diff": "Сводка изменений",
 	"taskHeaderItem.status.include-tests": "Учитывать тесты в диффе",
 	"taskHeaderItem.session.bug-hunters": "Поиск багов",
+	"taskHeaderItem.session.new-terminal": "Новый терминал",
 	"taskHeaderItem.session.spawn-agent": "Добавить агента",
 	"taskHeaderItem.session.migrate": "Перенести в dev3 Agent",
 	"taskHeaderItem.session.send-later": "Сообщение агенту",

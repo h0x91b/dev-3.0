@@ -55,6 +55,8 @@ const mocks = vi.hoisted(() => ({
 	tmuxActionHelper: vi.fn(),
 	tmuxKillPaneHelper: vi.fn(),
 	handlePaneExited: vi.fn(),
+	openUserTerminal: vi.fn(),
+	terminalCommands: vi.fn(),
 }));
 
 vi.mock("../../task-workspace-guard", async (importOriginal) => ({
@@ -138,6 +140,9 @@ vi.mock("../tmux-pty", () => ({
 	tmuxKillPane: mocks.tmuxKillPaneHelper,
 	handlePaneExited: mocks.handlePaneExited,
 }));
+
+vi.mock("../tmux-pty/dev3-terminal", () => ({ openUserTerminal: mocks.openUserTerminal }));
+vi.mock("../../dev3-terminal-commands", () => ({ terminalCommands: mocks.terminalCommands }));
 
 import { taskPanesHandlers } from "../task-panes";
 import { ptyWsUrl } from "../../pty-server-access";
@@ -833,6 +838,30 @@ describe("tmuxNewWindow", () => {
 	it("opens a new tmux window for a tmux task", async () => {
 		await taskPanesHandlers.tmuxNewWindow({ taskId: TASK_ID });
 		expect(mocks.tmuxNewWindow).toHaveBeenCalled();
+	});
+});
+
+describe("windows beside dev3 Agent", () => {
+	const dev3Task = { id: TASK_ID, projectId: "p1", agentId: "builtin-dev3", sessionState: null, userTerminal: { backend: "tmux", openedAt: "x" } } as any;
+	beforeEach(() => mocks.getTask.mockResolvedValue(dev3Task));
+
+	it("a new window is the user's own terminal, starting where the current one is", async () => {
+		await taskPanesHandlers.tmuxNewWindow({ taskId: TASK_ID });
+		expect(mocks.openUserTerminal).toHaveBeenCalledWith({ projectId: "p1", taskId: TASK_ID }, "#{pane_current_path}");
+		expect(mocks.tmuxNewWindow).not.toHaveBeenCalled();
+	});
+
+	it("asks before closing one that still runs something or cannot be told, and closes an idle one at once", async () => {
+		for (const commands of [["bun test --watch"], null]) {
+			mocks.terminalCommands.mockResolvedValueOnce(commands);
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, windowId: "@3" })).toEqual({ closed: false, reason: "busy", windowId: "@3", commands });
+		}
+		expect(mocks.tmuxKillWindow).not.toHaveBeenCalled();
+		mocks.terminalCommands.mockResolvedValueOnce([]);
+		expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, windowId: "@3" })).toEqual({ closed: true });
+		mocks.terminalCommands.mockClear();
+		expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, windowId: "@2", force: true })).toEqual({ closed: true });
+		expect(mocks.terminalCommands).not.toHaveBeenCalled();
 	});
 });
 

@@ -17,11 +17,11 @@ vi.mock("../artifact-template", () => ({
 
 import { artifactsOff, ensureArtifactTemplateEnv } from "../artifact-template";
 import { allocatePorts } from "../port-pool";
-import { resolveOperationalProjectConfig } from "../repo-config";
+import { envOfResolvedProject, resolveOperationalProjectConfig } from "../repo-config";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dev3TaskEnv, forgetDev3TaskEnv, harnessClaudeDir } from "../harness-task-env";
+import { dev3TaskEnv, forgetDev3TaskEnv, harnessClaudeDir, userShellEnv } from "../harness-task-env";
 import { harnessSkillCatalog, turnSkills } from "../harness/skill-catalog";
 
 const project = { id: "p1", name: "App", path: "/repo" } as unknown as Project;
@@ -70,6 +70,22 @@ describe("dev3TaskEnv", () => {
 		expect(env.DEV3_PORT0).toBeUndefined();
 		expect(env.PROJECT_FLAG).toBe("on");
 		expect((await dev3TaskEnv(project, task, "/wt", null)).DEV3_PORT0).toBe("4100");
+	});
+});
+
+describe("userShellEnv", () => {
+	it("has the task's env without the agent's part: no kill guard on PATH, no agent defaults, no proof", async () => {
+		const env = await userShellEnv(project, task, "/wt");
+		expect(env).toMatchObject({ PROJECT_FLAG: "on", DEV3_TASK_ID: "task-1234-abcd", DEV3_PORT0: "4100" });
+		for (const key of ["PATH", "FORCE_HYPERLINK", "DEV3_AGENT_PROOF"]) expect(env, key).not.toHaveProperty(key);
+		expect((await dev3TaskEnv(project, task, "/wt")).PATH).toBeTruthy();
+	});
+
+	it("keeps a PATH the project itself sets, and never reads foreign code's env", async () => {
+		vi.mocked(envOfResolvedProject).mockResolvedValue({ PATH: "/project/bin" });
+		expect((await userShellEnv(project, { ...task, foreignCode: true } as Task, "/wt")).PATH).toBe("/project/bin");
+		vi.mocked(envOfResolvedProject).mockImplementation(async (resolved: Project) => ({ ...resolved.env }));
+		for (const call of vi.mocked(resolveOperationalProjectConfig).mock.calls) expect(call[2]).toEqual({ foreignCode: true });
 	});
 });
 

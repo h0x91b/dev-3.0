@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
-import { DEV3_AGENT_ID, hasExternalAgents, isDev3Variant } from "../../shared/dev3-agent";
+import { useEffect, useSyncExternalStore } from "react";
+import { DEV3_AGENT_ID, hasDev3Terminal, isDev3Variant } from "../../shared/dev3-agent";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { ACTIVE_STATUSES, type Task } from "../../shared/types";
 import { useAgents } from "../hooks/useAgents";
@@ -9,7 +9,7 @@ const selection = new Map<string, string | null>();
 /** The terminal tabs once a chat took over, recorded against that primary so another one starts fresh. */
 type TerminalView = { state: "ended" | "reopened"; primary: string };
 const terminalViews = new Map<string, TerminalView>();
-/** A dev3 task's terminal the view saw end, by the agent panes it held: a later agent opens a new one. */
+/** A dev3 task's terminal the view saw end, by what held it: a later agent or shell opens a new one. */
 const endedDev3Terminals = new Map<string, string>();
 const pendingInstructions = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -112,34 +112,40 @@ export function useWorkspaceChats(task: Task | undefined): WorkspaceChats {
 	return { chats, chat, primary, terminal, reopened: view === "reopened" };
 }
 
-/** The agent panes a dev3 task's terminal holds, as one comparable value. */
-function dev3TerminalPanes(task: Task): string {
-	return (task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked ? [pane.paneId] : [])).join(",");
+/** Who holds a dev3 task's terminal (its agent panes, the user's opening of it), as one comparable value. */
+function dev3TerminalHolders(task: Task): string {
+	const panes = (task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked ? [pane.paneId] : []));
+	return [...panes, task.userTerminal?.openedAt ?? ""].join(",");
 }
 
-/** The view saw a dev3 task's terminal end: back to its conversation until another agent joins. */
+/** The view saw a dev3 task's terminal end: back to its conversation until an agent or the user opens it again. */
 export function markDev3TerminalEnded(task: Task): void {
-	endedDev3Terminals.set(task.id, dev3TerminalPanes(task));
+	endedDev3Terminals.set(task.id, dev3TerminalHolders(task));
 	forgetChoice(task.id);
 	notify();
 }
 
 export interface Dev3TaskTerminal {
-	/** Terminal agents joined this dev3 task and its Terminal tab is offered. */
+	/** A terminal agent joined this dev3 task, or the user opened a shell in it: its terminal tabs are offered. */
 	shown: boolean;
 	/** The Terminal tab is the one on screen; otherwise the conversation is. */
 	selected: boolean;
 }
 
 /**
- * A dev3 task's Terminal tab, beside its conversation: offered only while agents that joined it run.
+ * A dev3 task's Terminal tab, beside its conversation: offered only while a joined agent or the user's shell runs.
  * The conversation stays on screen unless this window picked the terminal (`focusHarnessChat(id, null)`).
  */
 export function useDev3TaskTerminal(task: Task | undefined): Dev3TaskTerminal {
-	const live = !!task && hasExternalAgents(task) && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
-	const panes = live ? dev3TerminalPanes(task) : "";
+	const live = !!task && hasDev3Terminal(task) && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
+	const holders = live ? dev3TerminalHolders(task) : "";
 	const ended = useSyncExternalStore(subscribe, () => (task ? endedDev3Terminals.get(task.id) : undefined));
 	const choice = useSyncExternalStore(subscribe, () => task && selected(task.id));
-	const shown = live && ended !== panes;
+	const shown = live && ended !== holders;
+	// The record caught up with the end. A restarted tmux hands out the same pane ids again, so the mark must not outlive it.
+	const taskId = task?.id;
+	useEffect(() => {
+		if (taskId && !live) endedDev3Terminals.delete(taskId);
+	}, [taskId, live]);
 	return { shown, selected: shown && choice === null };
 }

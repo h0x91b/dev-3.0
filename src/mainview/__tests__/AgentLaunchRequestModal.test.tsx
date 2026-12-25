@@ -26,6 +26,7 @@ vi.mock("../rpc", () => ({
 	api: {
 		request: {
 			getAgents: vi.fn(() => Promise.resolve(AGENTS)),
+			getUnsavedWork: vi.fn(() => Promise.resolve({})),
 			getGlobalSettings: vi.fn(() => Promise.resolve(SETTINGS)),
 			checkAgentAvailability: vi.fn(() => Promise.resolve([
 				{ agentId: "builtin-claude", installed: true },
@@ -406,6 +407,13 @@ describe("AgentLaunchRequestModal", () => {
 		const body = screen.getByTestId("agent-launch-session-action");
 		expect(body).toHaveTextContent("messages from other agents wait until you wake it or write to it");
 		expect(body).not.toHaveTextContent("terminal");
+	});
+
+	it("names what still runs in the user's terminal when an agent asks to hibernate a dev3 task", async () => {
+		vi.mocked(api.request.getUnsavedWork).mockResolvedValueOnce({ terminalCommands: ["bun test --watch"] } as never);
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1, dev3: true } }));
+		expect(await screen.findByText(/Your terminal closes too\. Still running in it: bun test --watch\./)).toBeInTheDocument();
+		expect(api.request.getUnsavedWork).toHaveBeenLastCalledWith({ taskId: "task-1", projectId: "proj-1", terminalOnly: true });
 	});
 
 	it("shows a close-extra-agent request that names the agent and keeps the conversation", async () => {

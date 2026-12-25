@@ -1,5 +1,5 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
-import type { CodingAgent, LaunchVariant } from "./types";
+import type { CodingAgent, LaunchVariant, UserTerminal } from "./types";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -21,6 +21,22 @@ type ExternalAgentsTask = { agentId?: string | null; sessionState?: { panes: Rea
 /** A dev3 task that terminal agents joined through `+ Agent`: its tmux session and Terminal tab live only while they do. */
 export function hasExternalAgents(task: ExternalAgentsTask | null | undefined): boolean {
 	return isDev3Variant(task) && !!task?.sessionState?.panes?.some((pane) => !!pane.paneId && !pane.parked);
+}
+
+type UserTerminalTask = { agentId?: string | null; userTerminal?: UserTerminal | null };
+
+/** The user opened a plain shell of their own in a dev3 task. No agent lives there, so nothing about agents may ask this. */
+export function hasUserTerminal(task: UserTerminalTask | null | undefined): boolean {
+	return isDev3Variant(task) && !!task?.userTerminal;
+}
+
+/** A dev3 task has a terminal to show, reattach or clean up, whoever opened it. */
+export function hasDev3Terminal(task: (ExternalAgentsTask & UserTerminalTask) | null | undefined): boolean {
+	return hasExternalAgents(task) || hasUserTerminal(task);
+}
+
+export function newUserTerminal(): UserTerminal {
+	return { backend: "tmux", openedAt: new Date().toISOString() };
 }
 
 /** The Launch dialog's Mode for a dev3 variant: its approval policy. */

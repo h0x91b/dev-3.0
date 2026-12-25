@@ -176,6 +176,15 @@ export const PANE_PID_COMMAND_FORMAT = tmuxFormat()
 	.tail("currentCommand", "pane_current_command")
 	.build();
 
+/** What each pane runs and where it sits: the busy check of a task's terminal. */
+export const TASK_PANE_COMMAND_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.string("paneId", "pane_id")
+	.flag("agent", "@dev3_agent")
+	.number("panePid", "pane_pid")
+	.tail("currentCommand", "pane_current_command")
+	.build();
+
 /** Pane id + current foreground command — running-tool discovery (yazi). */
 export const PANE_CURRENT_COMMAND_FORMAT = tmuxFormat()
 	.string("paneId", "pane_id")

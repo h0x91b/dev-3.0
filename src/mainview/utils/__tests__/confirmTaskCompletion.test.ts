@@ -443,4 +443,28 @@ describe("confirmTaskCompletion", () => {
 			expect(mockedConfirm.mock.calls[0]![0].anchor).toBeNull();
 		});
 	});
+
+	describe("with the user's own terminal beside dev3 Agent", () => {
+		const dev3 = { ...baseTask, agentId: "builtin-dev3", userTerminal: { backend: "tmux", openedAt: "x" } } as Task;
+		const clean = { insertions: 0, deletions: 0, unpushed: 0, ahead: 0, preservedOutsideBranch: false, baseUnreachable: false };
+
+		it("asks although git is clean when a command still runs there, or it could not be told", async () => {
+			mockedBranchStatus.mockResolvedValue({ ...clean, mergedByContent: false } as never);
+			for (const [terminalCommands, warning] of [[["bun test"], "userTerminal.warnBusy"], [null, "userTerminal.warnUnknown"]] as const) {
+				mockedConfirm.mockClear();
+				mockedUnsavedWork.mockResolvedValue({ ...clean, terminalCommands: terminalCommands && [...terminalCommands] });
+				await confirmTaskCompletion(dev3, project, "completed", t);
+				expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(warning) }));
+			}
+			expect(mockedUnsavedWork).toHaveBeenLastCalledWith({ taskId: "t1", projectId: "p1", terminalOnly: true });
+		});
+
+		it("says nothing about an idle shell, and checks only the terminal for a branch that is not the user's", async () => {
+			mockedUnsavedWork.mockResolvedValue({ ...clean, terminalCommands: [] });
+			expect(await confirmTaskCompletion({ ...dev3, existingBranch: "feat/x" } as Task, project, "completed", t)).toBe(true);
+			expect(mockedBranchStatus).not.toHaveBeenCalled();
+			expect(mockedUnsavedWork).toHaveBeenCalledWith(expect.objectContaining({ terminalOnly: true }));
+			expect(mockedConfirm).not.toHaveBeenCalled();
+		});
+	});
 });

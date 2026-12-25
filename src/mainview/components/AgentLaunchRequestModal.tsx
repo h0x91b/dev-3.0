@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import { hibernateTerminalNote } from "../utils/hibernateConfirm";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import AgentConfigPicker from "./AgentConfigPicker";
 import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeAccountPicker";
@@ -288,6 +289,14 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// A resume restores the saved harnesses and a session action starts none, so
 	// neither offers a choice and there is nothing to vet here.
 	const sessionAction = request.sessionAction;
+	const asksDev3Hibernate = sessionAction?.kind === "hibernate" && sessionAction.dev3 === true;
+	const [terminalNote, setTerminalNote] = useState<string | null>(null);
+	useEffect(() => {
+		if (!asksDev3Hibernate) return;
+		let live = true;
+		void hibernateTerminalNote({ taskId: request.taskId, projectId: request.projectId }, t).then((note) => { if (live) setTerminalNote(note); });
+		return () => { live = false; };
+	}, [asksDev3Hibernate, request.taskId, request.projectId, t]);
 	const noAgentChoice = request.resume != null || sessionAction != null;
 	// Only a launch decides the priority a task starts on. An extra agent, a resume or a
 	// session action acts on a task that already runs, so its badge edits that task now.
@@ -450,7 +459,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								: sessionAction.kind === "make-main"
 								? t("agentLaunch.makeMainNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
 								: sessionAction.dev3
-								? t("task.hibernateConfirmBodyDev3")
+								? [t("task.hibernateConfirmBodyDev3"), ...(terminalNote ? [terminalNote] : [])].join("\n\n")
 								: sessionAction.paneCount > 1
 									? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(sessionAction.paneCount) })}`
 									: t("task.hibernateConfirmBody")}

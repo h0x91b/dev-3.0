@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { applyBuiltinPlugins, resetPluginsForTests } from "../../plugins/runtime";
@@ -8,13 +8,14 @@ import type { Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES } from "../../../shared/types";
 import type { TaskBranchStatusController } from "../../components/task-info-panel/useTaskBranchStatus";
 import { BUILTIN_TASK_HEADER_PLUGIN } from "../builtins";
+import { _resetHostTmuxForTests } from "../../hooks/useHostTmux";
 import { api } from "../../rpc";
 import { focusHarnessChat } from "../../harness/chat-selection";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { TaskSessionController } from "../useTaskSession";
 import { TaskHeaderProvider, TaskHeaderRegionItems, type TaskHeaderLayout, type TaskHeaderSurface } from "../scope";
 
-vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []) } } }));
+vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []), getNativeTerminalAvailability: vi.fn(async () => ({ tmuxSupported: true })) } } }));
 vi.mock("../../harness/chat-selection", async (original) => ({ ...await original<object>(), focusHarnessChat: vi.fn() }));
 vi.mock("../../components/ScheduledMessagesChip", () => ({ default: () => <i data-testid="scheduled-chip" /> }));
 vi.mock("../../components/task-info-panel/TaskPaneControls", () => ({
@@ -29,6 +30,8 @@ const NARROW: TaskHeaderLayout = { ...DESKTOP, narrow: true };
 function controller(): TaskSessionController {
 	return {
 		openSpawnAgent: vi.fn(),
+		openTerminal: vi.fn(async () => {}),
+		openingTerminal: false,
 		openMigrateToDev3: vi.fn(),
 		openBugHunters: vi.fn(),
 		openScheduleMessage: vi.fn(),
@@ -100,15 +103,37 @@ describe("session items", () => {
 
 	it("draws what a dev3 task serves: + Agent beside it, messages later, scheduled ones, and hibernate", () => {
 		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(labels()).toEqual(["Add another agent to this task", "Message agent", "Hibernate", "scheduled-chip"]);
+		expect(labels()).toEqual(["New terminal", "Add another agent to this task", "Message agent", "Hibernate", "scheduled-chip"]);
 	});
 
 	it("offers no + Agent on a dev3 task that cannot open a tmux terminal or is not running", () => {
 		for (const extra of [{ terminalBackend: "native" }, { hibernated: true }, { preparing: true }]) {
 			renderSession({ task: { ...baseTask, agentId: "builtin-dev3", ...extra } as Task });
 			expect(labels(), JSON.stringify(extra)).not.toContain("Add another agent to this task");
+			expect(labels(), JSON.stringify(extra)).not.toContain("New terminal");
 			cleanup();
 		}
+	});
+
+	it("opens the user's own terminal from the bar and from the phone's sheet, which closes first", () => {
+		const task = { ...baseTask, agentId: "builtin-dev3" } as Task;
+		const bar = renderSession({ task });
+		fireEvent.click(screen.getByTestId("task-new-terminal"));
+		expect(bar.openTerminal).toHaveBeenCalledOnce();
+		cleanup();
+		const closeSheet = vi.fn();
+		const sheet = renderSession({ task, layout: NARROW, surface: "sheet", closeSheet });
+		fireEvent.click(screen.getByTestId("task-actions-new-terminal"));
+		expect(sheet.openTerminal).toHaveBeenCalledOnce();
+		expect(closeSheet).toHaveBeenCalledOnce();
+	});
+
+	it("offers no new terminal once a Windows host says it has no tmux", async () => {
+		_resetHostTmuxForTests();
+		vi.mocked(api.request.getNativeTerminalAvailability).mockResolvedValueOnce({ tmuxSupported: false } as never);
+		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
+		await waitFor(() => expect(screen.queryByTestId("task-new-terminal")).toBeNull());
+		_resetHostTmuxForTests();
 	});
 
 	it("shows only the pane controls once the task has no live session", () => {
