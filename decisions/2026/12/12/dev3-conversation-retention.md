@@ -1,5 +1,7 @@
 # A dev3 conversation is kept until its task is deleted; doctor shows it and prunes only orphans
 
+Superseded in part on 2026-12-25 by `decisions/2026/12/25/closed-chat-images-go-after-30-days.md`: the daily job now removes the images of a closed task's chat 30 days after it closed. The text, the ledger and the folder are still kept until the task is deleted.
+
 ## Context
 
 A dev3 task's conversation lives in `<project data>/harness/<task id>/`: pi's session, the run ledger and the inbox. It is the only copy. A terminal task's searchable copy is a dump in its task folder, which the daily `doctor --worktrees --prune-older-than 14d` deletes along with the folder. Claude keeps its own originals for about 30 days. H4c had to decide whether dev3 conversations follow that clock.

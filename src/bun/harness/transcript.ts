@@ -5,7 +5,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPictureRead, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { withoutTopicLine } from "../../shared/harness-answer-topics";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
@@ -17,7 +17,8 @@ import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { failureOf } from "./provider-auth";
-import { readStoredImage, STORED_IMAGE_KEY, storedImageOf } from "./stored-images";
+import { removalOf } from "./removed-images";
+import { readStoredImage, STORED_IMAGE_KEY, STORED_IMAGES_DIR, storedImageOf } from "./stored-images";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
@@ -596,9 +597,10 @@ export interface StoredToolCall {
 
 /**
  * One image a user attached to message `entryId`, as a data URL, by its place among that message's images.
- * The only reader that parses the image bytes, and only of that one line; null when the entry or image is gone.
+ * The only reader that parses the image bytes, and only of that one line; null when the entry or image is gone, and
+ * `removed` when dev3 itself took the file to free disk space.
  */
-export async function readUserMessageImage(dir: string, sessionId: string, entryId: string, index: number): Promise<string | null> {
+export async function readUserMessageImage(dir: string, sessionId: string, entryId: string, index: number): Promise<HarnessPictureRead> {
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file || !Number.isInteger(index) || index < 0) return null;
 	for await (const line of linesFromEnd(file)) {
@@ -610,6 +612,7 @@ export async function readUserMessageImage(dir: string, sessionId: string, entry
 		const mimeType = image?.mimeType;
 		const stored = storedImageOf(image);
 		const data = stored ? readStoredImage(dir, stored) : image?.data;
+		if (stored && data === null && removalOf(join(dir, STORED_IMAGES_DIR), stored.file)) return { removed: true };
 		if (typeof data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
 		return `data:${mimeType};base64,${data}`;
 	}

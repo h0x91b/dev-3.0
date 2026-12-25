@@ -8,7 +8,7 @@ import { copyTextToClipboard } from "../utils/clipboard";
 import { downloadDataUrl } from "../utils/downloadBytes";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { HarnessIcon } from "./HarnessIcon";
-import { type AttachmentRead, READ_FAILED, useAttachmentRead } from "./read-cache";
+import { type AttachmentRead, READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { PastedTextArea, type PasteEditState } from "./PastedTextArea";
 import { RemoteMediaFrame, type RemoteMedia } from "./inline-blocks/RemoteMediaFrame";
 import { registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
@@ -401,6 +401,7 @@ function PreviewBody({ item, value, onRetry, stage, zoom, remote }: PreviewBodyP
 	const failed = item.remote ? remote.state === "failed" : value === READ_FAILED;
 	if (!item.remote && value === undefined) return message(t("images.loading"));
 	if (!item.remote && value === null) return message(t(item.kind === "image" ? "harness.imageGone" : "harness.pastedGone"));
+	if (!item.remote && value === READ_REMOVED) return message(t("harness.imageRemoved"));
 	if (failed) {
 		return (
 			<div className="flex min-h-[12rem] flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-fg-2" data-testid="harness-attachment-preview-state">

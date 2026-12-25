@@ -450,6 +450,8 @@ const harness = {
 	"harness.imagesBlind": "{model} no puede ver imágenes. Quedan fuera de lo que lee.",
 	"harness.imageLabel": "Imagen {n}",
 	"harness.imageGone": "Esta imagen ya no está en la conversación.",
+	"harness.imageRemoved": "Esta imagen se eliminó un mes después de cerrar la tarea para liberar espacio en disco.",
+	"harness.imageRemovedShort": "Eliminada por espacio",
 	"harness.imagesSent_one": "{count} imagen",
 	"harness.imagesSent_many": "{count} imágenes",
 	"harness.imagesSent_other": "{count} imágenes",

@@ -441,6 +441,8 @@ const harness = {
 	"harness.imagesBlind": "{model} can't see images. They are left out of what it reads.",
 	"harness.imageLabel": "Image {n}",
 	"harness.imageGone": "This image is no longer in the conversation.",
+	"harness.imageRemoved": "This image was removed to free disk space a month after the task was closed.",
+	"harness.imageRemovedShort": "Removed to free space",
 	"harness.imagesSent_one": "{count} image",
 	"harness.imagesSent_other": "{count} images",
 	"harness.pasteRefusedCount": "A message takes at most {max} pasted texts.",

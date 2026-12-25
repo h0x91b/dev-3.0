@@ -10,7 +10,7 @@ import { useNearScreen } from "./MessageImages";
 import { OptionButton, OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, questionHeadingId, questionHintId, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
 import { usePickDraft, useQuestionActions } from "./question-answer";
-import { READ_FAILED, useAttachmentRead } from "./read-cache";
+import { READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
 
 /** The picture itself as a button: none of the kit's own frame, fill or lift. */
@@ -36,9 +36,10 @@ function Picture({ item, className, onOpen }: { item: PreviewItem; className: st
 			) : (
 				image
 			)}
-			{(url === null || url === READ_FAILED) && (
-				<span className="flex flex-col items-center gap-1.5 p-2 text-center text-xs text-fg-2" data-testid="harness-picture-missing">
-					{t(url === READ_FAILED ? "harness.readFailedPanel" : "harness.pictureGone")}
+			{(url === null || url === READ_FAILED || url === READ_REMOVED) && (
+				<span className="flex flex-col items-center gap-1.5 p-2 text-center text-xs text-fg-2" title={url === READ_REMOVED ? t("harness.imageRemoved") : undefined} data-testid="harness-picture-missing">
+					{url === READ_REMOVED && <HarnessIcon name="file-x" className="size-4 text-fg-muted" />}
+					{t(url === READ_FAILED ? "harness.readFailedPanel" : url === READ_REMOVED ? (onOpen ? "harness.imageRemoved" : "harness.imageRemovedShort") : "harness.pictureGone")}
 					{url === READ_FAILED && onOpen && (
 						<button type="button" onClick={retry} className={`text-xs ${TOUCH_TARGET}`}>
 							{t("harness.retry")}

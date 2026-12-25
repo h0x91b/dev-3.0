@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
@@ -65,6 +65,8 @@ function assertAwake(task: Task): void {
 	const id = harnessChatId(task.id);
 	if (id && (!harnessTaskTakesMessages(task) || chatOf(task, id).handoff?.state === "preparing")) throw new Error("This chat is not ready to run.");
 }
+
+const pictureAnswer = (read: HarnessPictureRead): { dataUrl: string | null; removed?: true } => (typeof read === "string" || read === null ? { dataUrl: read } : { dataUrl: null, removed: true });
 
 export const HARNESS_TASK_HIBERNATED_ERROR = "This dev3 task is hibernated: wake it first";
 
@@ -706,11 +708,11 @@ export const harnessConversationHandlers = {
 	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
-		return { dataUrl: await conversations.questionPicture(project, task, params.questionId, params.index) };
+		return pictureAnswer(await conversations.questionPicture(project, task, params.questionId, params.index));
 	},
 	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
-		return { dataUrl: await conversations.messageImage(project, task, params.entryId, params.index) };
+		return pictureAnswer(await conversations.messageImage(project, task, params.entryId, params.index));
 	},
 	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
