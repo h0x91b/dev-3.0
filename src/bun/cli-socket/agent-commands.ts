@@ -82,6 +82,27 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 	});
 }
 
+/**
+ * Esc in Codex: the turn is over without a Stop, and nothing is claimed as done. The card goes where Claude's does
+ * (`claudeReturnedToInput`): Has Questions, with no badge, since the user is at the terminal.
+ */
+async function codexTurnInterrupted({ projectId, taskId, sessionId }: { projectId: string; taskId: string; sessionId: string }): Promise<Task> {
+	const { project, task: stored } = await resolveTaskFromParams({ projectId, taskId });
+	const task = onItsWay(stored);
+	// A turn that began meanwhile is followed again: the user interrupted to say something else.
+	if (codexTurnWatches.isWatching(task.id, sessionId)) return task;
+	const panes = task.sessionState?.panes ?? [];
+	const own = panes.find((pane) => pane.sessionId === sessionId)?.paneId;
+	// Left open, it would count as a working agent beside every other pane.
+	if (own) forgetPaneTurn(task.id, own);
+	if (terminalIsSecondary(task) || task.hibernated || (task.status !== "in-progress" && task.status !== "review-by-ai")) return task;
+	const othersWork = panes.some(({ paneId, sessionId: other }) => paneId && paneId !== own && paneTurnOpen(task.id, paneId) && !claudeSessionWatches.isIdle(task.id, paneId, other ?? null));
+	if (othersWork) return task;
+	// A `codex exec` the agent ran itself says nothing about the user's own conversation.
+	if (!own && !(await isInteractiveCodexConversation(sessionId, await taskCodexHomes(project, task)))) return task;
+	return moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
+}
+
 /** An agy conversation id is spliced into the resume command line, so only a plain token is taken. */
 const AGY_CONVERSATION_ID = /^[A-Za-z0-9._-]+$/;
 
@@ -432,7 +453,7 @@ export const agentHandlers: Record<string, Handler> = {
 			&& (target !== null || task.status === "user-questions") ? params.approvalHold : null;
 		if (questionState.pending || approvalHold) target = "user-questions";
 		else if (questionState.resumeStatus && task.status === "user-questions" && event !== "Stop") {
-			target = event === "Interrupt" || event === "SessionEnd" ? "review-by-user" : questionState.resumeStatus;
+			target = event === "Interrupt" ? null : event === "SessionEnd" ? "review-by-user" : questionState.resumeStatus;
 		}
 		// A To Do card has no run to report on — not even a pending question.
 		if (terminalIsSecondary(task) || task.status === "todo" || agyHold) target = null;
@@ -486,11 +507,18 @@ export const agentHandlers: Record<string, Handler> = {
 			// Codex names the rollout after its session, so a path that is not that session's file is ignored.
 			if ((event === "SessionStart" || event === "UserPromptSubmit") && typeof params.transcriptPath === "string"
 				&& params.transcriptPath.endsWith(`${sessionId}.jsonl`)) {
-				codexTurnWatches.observe({ projectId: project.id, taskId: task.id, sessionId, transcriptPath: params.transcriptPath }, codexTurnFailed);
+				codexTurnWatches.observe({ projectId: project.id, taskId: task.id, sessionId, transcriptPath: params.transcriptPath }, codexTurnFailed, {
+					// Codex allows its Interrupt hook 3 s, which a loaded machine can miss.
+					onEnd: async ({ kind }) => {
+						if (kind === "interrupted") await agentPromptLedger.run(task.id, () => codexTurnInterrupted({ projectId: project.id, taskId: task.id, sessionId }));
+					},
+				});
 			} else if (event === "Stop" || event === "SessionEnd" || event === "Interrupt") {
 				codexTurnWatches.endTurn(task.id, sessionId);
 			}
 		}
+
+		if (harness === "codex" && sessionId && event === "Interrupt") updated = await codexTurnInterrupted({ projectId: project.id, taskId: task.id, sessionId });
 
 		// Record the session id for this pane (targeted per-pane recovery).
 		// A Codex hook without a pane id (a native session with no pane suffix) is

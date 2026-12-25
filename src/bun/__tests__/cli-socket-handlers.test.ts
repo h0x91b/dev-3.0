@@ -276,7 +276,7 @@ vi.mock("../cloudflare-tunnel", () => ({
 }));
 
 vi.mock("../codex-turn-watch", () => ({
-	codexTurnWatches: { observe: vi.fn(), endTurn: vi.fn(), forgetTask: vi.fn(), close: vi.fn(), check: vi.fn(), endSubagents: vi.fn() },
+	codexTurnWatches: { observe: vi.fn(), endTurn: vi.fn(), forgetTask: vi.fn(), close: vi.fn(), check: vi.fn(), endSubagents: vi.fn(), isWatching: vi.fn(() => false) },
 }));
 
 vi.mock("node:fs", () => ({
@@ -1263,7 +1263,7 @@ describe("task.agentHook", () => {
 		});
 	});
 
-	it("releases a blocking question on Interrupt and on SessionEnd", async () => {
+	it("keeps an interrupted question in Has Questions, and files it for review when the session ends", async () => {
 		for (const event of ["Interrupt", "SessionEnd"]) {
 			const project = makeProject();
 			let task = makeTask({ status: "in-progress" });
@@ -1276,7 +1276,7 @@ describe("task.agentHook", () => {
 			expect(task.status, event).toBe("user-questions");
 			mockAtomicHookUpdate(project, task);
 			const cancelled = await handleRequest(makeRequest("task.agentHook", { ...params, event }));
-			expect((cancelled.data as Task).status, event).toBe("review-by-user");
+			expect((cancelled.data as Task).status, event).toBe(event === "Interrupt" ? "user-questions" : "review-by-user");
 		}
 	});
 

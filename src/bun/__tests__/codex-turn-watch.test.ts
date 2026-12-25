@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CodexTurnWatches, codexTurnEndError, type CodexTurnFailure } from "../codex-turn-watch";
+import { CodexTurnWatches, codexTurnEnd, type CodexTurnFailure } from "../codex-turn-watch";
 
 const ERROR = "unexpected status 403 Forbidden: This reasoning level isn't available for the selected model in your workspace.";
 const record = (payload: object) => `${JSON.stringify({ timestamp: "t", type: "event_msg", payload })}\n`;
@@ -30,13 +30,14 @@ function fixture(existing = "") {
 	return { transcriptPath, onFailure, watcher, check };
 }
 
-describe("codexTurnEndError", () => {
-	it("tells an errored turn end from a clean one and from everything else", () => {
-		expect(codexTurnEndError(failed)).toBe(ERROR);
-		expect(codexTurnEndError(finished)).toBeNull();
-		expect(codexTurnEndError(record({ type: "turn_aborted", reason: "interrupted" }))).toBeNull();
-		expect(codexTurnEndError(record({ type: "token_count" }))).toBeUndefined();
-		expect(codexTurnEndError("{not json")).toBeUndefined();
+describe("codexTurnEnd", () => {
+	it("tells an errored, a finished, an interrupted and a replaced turn from everything else", () => {
+		expect(codexTurnEnd(failed)).toEqual({ kind: "failed", message: ERROR });
+		expect(codexTurnEnd(finished)).toEqual({ kind: "finished" });
+		expect(codexTurnEnd(record({ type: "turn_aborted", reason: "interrupted" }))).toEqual({ kind: "interrupted" });
+		expect(codexTurnEnd(record({ type: "turn_aborted", reason: "replaced" }))).toEqual({ kind: "replaced" });
+		expect(codexTurnEnd(record({ type: "token_count" }))).toBeNull();
+		expect(codexTurnEnd("{not json")).toBeNull();
 	});
 });
 
