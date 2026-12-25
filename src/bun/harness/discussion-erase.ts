@@ -14,6 +14,7 @@ import { FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord } from "./context
 import { discussionText, removedDiscussions, threadsIn } from "./discussions";
 import { INBOX_LOG_FILE, type InboxLogRecord, inboxTextHash, readInboxLog, removeInboxMessages } from "./inbox";
 import { appendLedger, currentConversation, isHarnessSessionFile, LEDGER_FILE, type LedgerRecord, readLedger } from "./ledger";
+import { forgetSessionPath } from "./session-path";
 import { READ_ONLY_TOOLS } from "./subagents";
 import { recordedTexts } from "./user-parts";
 
@@ -342,6 +343,7 @@ export function eraseInMemory(session: OpenSession, plan: ErasePlan): void {
 		session.fileEntries[index] = erased;
 		session.byId.set(entry.id, erased);
 	});
+	forgetSessionPath(session);
 }
 
 /**

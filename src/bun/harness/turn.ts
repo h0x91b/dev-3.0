@@ -57,6 +57,7 @@ import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
 import { eraseLeftOver, type OpenSession } from "./discussion-erase";
 import { openStoredSession } from "./open-session";
+import { previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
@@ -797,6 +798,7 @@ export function startHarnessTurn(
 		}
 		if (finished) return;
 		keepImagesBeside(sessionManager, request.sessionDir, ended);
+		rememberSessionPath(pi, sessionManager);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;
@@ -1056,6 +1058,7 @@ export function startHarnessTurn(
 			return;
 		}
 		session = created.session;
+		previewInPlace(session);
 		tagSteers(session);
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
