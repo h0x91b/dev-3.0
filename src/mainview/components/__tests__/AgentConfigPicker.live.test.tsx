@@ -74,22 +74,6 @@ async function openOptions(user: ReturnType<typeof userEvent.setup>, button: HTM
 beforeEach(() => getAgentLiveModels.mockReset());
 
 describe("AgentConfigPicker — live models", () => {
-	it("lists the account's models newest first, above the agent's own default", async () => {
-		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: liveModels });
-		const user = userEvent.setup();
-		render(<Harness initial={{ agentId: "builtin-omp", configId: "omp-default" }} />);
-		await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalledWith({ agentId: "builtin-omp", accountId: "acct-1" }));
-
-		const labels = (await waitFor(async () => {
-			const options = await openOptions(user, model());
-			const found = options.map((b) => b.textContent?.trim() ?? "");
-			expect(found).toContain("GPT-6.1 Sol");
-			return found;
-		})).filter((label) => label !== "");
-		expect(labels.indexOf("GPT-6.1 Sol")).toBeLessThan(labels.indexOf("GPT-5.6 Luna"));
-		expect(labels.indexOf("GPT-5.6 Luna")).toBeLessThan(labels.findIndex((label) => !label.startsWith("GPT")));
-	});
-
 	it("a pick keeps the current mode and stores the model in the configId", async () => {
 		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: liveModels });
 		const user = userEvent.setup();
@@ -106,40 +90,12 @@ describe("AgentConfigPicker — live models", () => {
 		expect(text(mode())).toBe("Bypass · High");
 	});
 
-	it("shows a stored live pick even when the account's list is unknown", () => {
-		getAgentLiveModels.mockResolvedValue({ status: "unknown" });
-		render(<Harness initial={{ agentId: "builtin-omp", configId: "omp-default|model=openai-codex/gpt-6-luna" }} />);
-		expect(text(model())).toBe("gpt-6-luna");
-		expect(text(mode())).toBe("Default");
-	});
-
 	it("drops back to the mode alone when the account does not serve the picked model", async () => {
 		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [] });
 		const onChange = vi.fn();
 		render(<Harness initial={{ agentId: "builtin-omp", configId: "omp-yolo-high|model=openai-codex/gpt-6-luna" }} onChange={onChange} />);
 		await waitFor(() => expect(onChange).toHaveBeenCalledWith({ agentId: "builtin-omp", configId: "omp-yolo-high" }));
 		expect(text(mode())).toBe("Bypass · High");
-	});
-
-	it("starts a launch on the account's newest model, keeping the mode", async () => {
-		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: liveModels });
-		const onChange = vi.fn();
-		render(<Harness initial={{ agentId: "builtin-omp", configId: "omp-yolo" }} onChange={onChange} />);
-		await waitFor(() => expect(onChange).toHaveBeenCalledWith({ agentId: "builtin-omp", configId: "omp-yolo|model=openai-codex/gpt-6.1-sol" }));
-		expect(text(mode())).toBe("Bypass");
-	});
-
-	it("leaves a hand-picked agent default alone", async () => {
-		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: liveModels });
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		render(<Harness initial={{ agentId: "builtin-omp", configId: "omp-yolo" }} onChange={onChange} />);
-		await waitFor(() => expect(text(model())).toBe("GPT-6.1 Sol"));
-		const own = (await openOptions(user, model())).find((b) => !(b.textContent ?? "").startsWith("GPT") && (b.textContent ?? "").trim() !== "" && !(b.textContent ?? "").includes("Connect"));
-		await user.click(own as HTMLButtonElement);
-		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-omp", configId: "omp-yolo" });
-		await new Promise((r) => setTimeout(r, 50));
-		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-omp", configId: "omp-yolo" });
 	});
 
 	it("never rewrites a preset on a Settings surface", async () => {

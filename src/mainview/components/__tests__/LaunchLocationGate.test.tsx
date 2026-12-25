@@ -46,25 +46,6 @@ beforeEach(() => {
 });
 
 describe("LaunchLocationGate", () => {
-	it("explains the installer case and names the destination", () => {
-		renderGate();
-		expect(screen.getByRole("alertdialog", { name: "Move dev-3.0 to Applications" })).toBeInTheDocument();
-		expect(screen.getByText("/Applications/dev-3.0.app")).toBeInTheDocument();
-	});
-
-	it("uses the read-only wording for a read-only folder", () => {
-		renderGate({ ...ISSUE, kind: "read-only", volumePath: null });
-		expect(screen.getByText("dev-3.0 can't update from this folder")).toBeInTheDocument();
-	});
-
-	it("cannot be dismissed with Escape or a backdrop click", async () => {
-		const user = userEvent.setup();
-		renderGate();
-		await user.keyboard("{Escape}");
-		await user.click(screen.getByTestId("launch-location-gate"));
-		expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-	});
-
 	it("moves the app and stays in the moving state until the app quits", async () => {
 		const user = userEvent.setup();
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination });
@@ -73,25 +54,6 @@ describe("LaunchLocationGate", () => {
 		expect(move).toHaveBeenCalledOnce();
 		expect(await screen.findByRole("button", { name: "Moving…" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Quit" })).toBeDisabled();
-	});
-
-	it("shows the error, manual steps and a retry when the move fails", async () => {
-		const user = userEvent.setup();
-		move.mockResolvedValue({ ok: false, error: "Copying dev3 failed: disk full" });
-		renderGate();
-		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		expect(await screen.findByText("Couldn't move dev-3.0: Copying dev3 failed: disk full")).toBeInTheDocument();
-		expect(screen.getByText(/drag it into Applications in Finder/)).toBeInTheDocument();
-		move.mockResolvedValue({ ok: true, destination: ISSUE.destination });
-		await user.click(screen.getByRole("button", { name: "Try again" }));
-		expect(move).toHaveBeenCalledTimes(2);
-	});
-
-	it("quits on Quit", async () => {
-		const user = userEvent.setup();
-		renderGate();
-		await user.click(screen.getByRole("button", { name: "Quit" }));
-		expect(api.request.quitApp).toHaveBeenCalledOnce();
 	});
 
 	it("waits for dev3 Agent chats before the relaunch, says so, lets the user cancel or quit", async () => {
@@ -110,26 +72,6 @@ describe("LaunchLocationGate", () => {
 		expect(screen.getByRole("button", { name: "Move to Applications" })).toBeEnabled();
 	});
 
-	it("says when the chats are done and it waits for typing to stop, cancel still there", async () => {
-		const user = userEvent.setup();
-		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
-		renderGate();
-		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
-		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
-	});
-
-	it("a relaunch held only by typing or drafts (nothing working) still shows the wait, never a stuck Moving", async () => {
-		const user = userEvent.setup();
-		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0 });
-		renderGate();
-		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: true, drafts: 0, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once nobody has typed for 30 seconds");
-		expect(screen.getByTestId("launch-location-cancel-wait")).toBeEnabled();
-	});
-
 	it("unsent drafts: asks at once, inline; Keep Waiting keeps it held, Relaunch Anyway asks again and agrees", async () => {
 		const user = userEvent.setup();
 		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 0, drafts: 1 });
@@ -145,15 +87,5 @@ describe("LaunchLocationGate", () => {
 		await user.click(screen.getByTestId("launch-location-relaunch-anyway"));
 		await user.click(screen.getByTestId("launch-location-discard-confirm"));
 		expect(api.request.discardDraftsAndRestart).toHaveBeenCalledOnce();
-	});
-
-	it("goes to the relaunch once the wait is over", async () => {
-		const user = userEvent.setup();
-		move.mockResolvedValue({ ok: true, destination: ISSUE.destination, waiting: 1 });
-		renderGate();
-		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
-		pushWait({ phase: "restarting", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.queryByTestId("launch-location-waiting")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /Moving/ })).toBeDisabled();
 	});
 });

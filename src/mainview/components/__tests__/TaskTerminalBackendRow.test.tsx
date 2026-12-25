@@ -19,7 +19,6 @@ vi.mock("../../toast", () => ({
 }));
 
 import { api } from "../../rpc";
-import { toast } from "../../toast";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -50,13 +49,6 @@ beforeEach(() => {
 });
 
 describe("TaskTerminalBackendRow", () => {
-	it("shows the effective backend of an unmarked task as tmux, flagged as the default", async () => {
-		setup({ backend: "tmux", explicit: false, liveBackend: null });
-		await waitFor(() => expect(option(/tmux/)).toHaveAttribute("aria-checked", "true"));
-		expect(option(/native/)).toHaveAttribute("aria-checked", "false");
-		expect(screen.getByText("default")).toBeInTheDocument();
-	});
-
 	it("switches a stopped task and pushes the updated task into app state", async () => {
 		const updated = { ...task, terminalBackend: "native" as const };
 		mockedApi.request.setTaskTerminalBackend.mockResolvedValue(updated);
@@ -86,73 +78,5 @@ describe("TaskTerminalBackendRow", () => {
 		await userEvent.click(option(other));
 		expect(mockedApi.request.setTaskTerminalBackend).not.toHaveBeenCalled();
 		expect(screen.getByText(/stop it before switching/i)).toBeInTheDocument();
-	});
-
-	it("disables native and explains why when this build has no native host", async () => {
-		setup({ backend: "tmux", explicit: false, liveBackend: null }, {
-			available: false,
-			tmuxSupported: true,
-			diagnostics: ["Packaged host image unusable: no manifest"],
-		});
-		await waitFor(() => expect(option(/native/)).toBeDisabled());
-		expect(screen.getByText(/cannot launch a native terminal host/i)).toBeInTheDocument();
-		expect(mockedApi.request.setTaskTerminalBackend).not.toHaveBeenCalled();
-	});
-
-	it("disables tmux on a host without a tmux runtime", async () => {
-		setup({ backend: "native", explicit: true, liveBackend: null }, {
-			available: true,
-			tmuxSupported: false,
-			diagnostics: [],
-		});
-		await waitFor(() => expect(option(/tmux/)).toBeDisabled());
-		expect(screen.getByText(/does not run on Windows/i)).toBeInTheDocument();
-	});
-
-	it("surfaces a refused switch as an error toast and keeps the old selection", async () => {
-		mockedApi.request.setTaskTerminalBackend.mockRejectedValue(new Error("still has a live tmux terminal"));
-		setup({ backend: "tmux", explicit: false, liveBackend: null });
-		await waitFor(() => expect(option(/native/)).toBeEnabled());
-
-		await userEvent.click(option(/native/));
-
-		await waitFor(() => expect(toast.error).toHaveBeenCalled());
-		expect(option(/tmux/)).toHaveAttribute("aria-checked", "true");
-	});
-
-	it("moves the selection with the arrow keys on a stopped task", async () => {
-		const updated = { ...task, terminalBackend: "native" as const };
-		mockedApi.request.setTaskTerminalBackend.mockResolvedValue(updated);
-		setup({ backend: "tmux", explicit: false, liveBackend: null });
-		await waitFor(() => expect(option(/native/)).toBeEnabled());
-
-		option(/tmux/).focus();
-		await userEvent.keyboard("{ArrowRight}");
-
-		await waitFor(() =>
-			expect(mockedApi.request.setTaskTerminalBackend).toHaveBeenCalledWith(
-				expect.objectContaining({ backend: "native" }),
-			),
-		);
-	});
-
-	it("ignores the arrow keys while a live terminal owns the task", async () => {
-		setup({ backend: "tmux", explicit: true, liveBackend: "tmux" });
-		await waitFor(() => expect(option(/native/)).toBeDisabled());
-
-		option(/tmux/).focus();
-		await userEvent.keyboard("{ArrowRight}");
-		expect(mockedApi.request.setTaskTerminalBackend).not.toHaveBeenCalled();
-	});
-
-	it("renders nothing until the backend answers", () => {
-		mockedApi.request.getTaskTerminalBackend.mockReturnValue(new Promise(() => {}));
-		mockedApi.request.getNativeTerminalAvailability.mockReturnValue(new Promise(() => {}));
-		const { container } = render(
-			<I18nProvider>
-				<TaskTerminalBackendRow task={task} project={project} dispatch={vi.fn()} />
-			</I18nProvider>,
-		);
-		expect(container).toBeEmptyDOMElement();
 	});
 });

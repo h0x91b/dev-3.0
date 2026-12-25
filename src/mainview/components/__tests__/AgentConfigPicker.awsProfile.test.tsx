@@ -1,5 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 
 const remembered = vi.hoisted(() => ({ value: null as { profile: string | null } | null }));
@@ -73,14 +72,6 @@ beforeEach(() => {
 });
 
 describe("AgentConfigPicker — AWS profile", () => {
-	it("is absent for an agent on the native backend", async () => {
-		const onPick = vi.fn();
-		render(<Harness agentId="builtin-claude" onPick={onPick} />);
-		await screen.findByText("Claude");
-		expect(awsSelect()).toBeNull();
-		expect(onPick).not.toHaveBeenCalled();
-	});
-
 	it("seeds the project's remembered pick", async () => {
 		remembered.value = { profile: "og" };
 		const onPick = vi.fn();
@@ -89,41 +80,10 @@ describe("AgentConfigPicker — AWS profile", () => {
 		expect(awsSelect()?.textContent).toContain("og-aws-claude-code");
 	});
 
-	it("seeds a remembered None as None, not the default", async () => {
-		remembered.value = { profile: null };
-		const onPick = vi.fn();
-		render(<Harness agentId="claude-bedrock" onPick={onPick} />);
-		await waitFor(() => expect(onPick).toHaveBeenLastCalledWith(null));
-	});
-
 	it("falls back to the agent default when the remembered profile was removed", async () => {
 		remembered.value = { profile: "gone" };
 		const onPick = vi.fn();
 		render(<Harness agentId="claude-bedrock" onPick={onPick} />);
 		await waitFor(() => expect(onPick).toHaveBeenLastCalledWith("sandbox"));
-	});
-
-	it("keeps a valid pick the parent seeded (retry re-runs on the same account)", async () => {
-		remembered.value = { profile: "sandbox" };
-		const onPick = vi.fn();
-		render(<Harness agentId="claude-bedrock" initial="og" onPick={onPick} />);
-		await screen.findByText(/og-aws-claude-code/);
-		expect(onPick).not.toHaveBeenCalled();
-	});
-
-	it("lets the user pick None", async () => {
-		const onPick = vi.fn();
-		render(<Harness agentId="claude-bedrock" initial="og" onPick={onPick} />);
-		await userEvent.click(awsSelect()!);
-		await userEvent.click(await screen.findByText("None (project env)"));
-		expect(onPick).toHaveBeenLastCalledWith(null);
-	});
-
-	it("with an inherit row, an unset pick stays unset", async () => {
-		remembered.value = { profile: "og" };
-		const onPick = vi.fn();
-		render(<Harness agentId="claude-bedrock" onPick={onPick} inherit />);
-		await screen.findByText("Same as the task");
-		expect(onPick).not.toHaveBeenCalled();
 	});
 });

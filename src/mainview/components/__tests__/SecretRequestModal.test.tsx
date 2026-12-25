@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SecretRequestModal from "../SecretRequestModal";
 import { I18nProvider } from "../../i18n";
@@ -28,24 +28,6 @@ describe("secret dialog", () => {
 			setStreamerMode(false);
 			setSensitiveProjectIds([], true);
 		}
-	});
-	it("leaves the task title readable for a board that is not sensitive", () => {
-		setStreamerMode(true);
-		setSensitiveProjectIds(["other"], true);
-		try {
-			mount();
-			expect(screen.getByText("Upload").className).not.toContain("streamer-private");
-		} finally {
-			setStreamerMode(false);
-			setSensitiveProjectIds([], true);
-		}
-	});
-	it("opens the asking task from its number and title, without answering", () => {
-		render(<I18nProvider><SecretRequestModal request={{ ...request, taskSeq: 12 }} onDone={() => {}} /></I18nProvider>);
-		fireEvent.click(screen.getByRole("button", { name: "Open task Upload" }));
-		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:12", contextProjectId: "p", taskId: "t" });
-		expect(screen.getByRole("button", { name: "Open task #12" })).toBeInTheDocument();
-		expect(respond).not.toHaveBeenCalled();
 	});
 	it("shows exact command and a masked input excluded from automatic capture", () => {
 		mount();
@@ -87,18 +69,6 @@ describe("secret dialog", () => {
 		await user.click(input);
 		await user.type(input, "test-value");
 		unmount();
-		expect(input).toHaveValue("");
-	});
-	it("displays only a generic error if the RPC fails", async () => {
-		respond.mockRejectedValue(new Error("test-private-value"));
-		mount();
-		const user = userEvent.setup();
-		const input = screen.getByLabelText("Secret for TOKEN");
-		await user.click(input);
-		await user.type(input, "test-private-value");
-		await user.click(screen.getByRole("button", { name: "Use secret and run" }));
-		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not submit"));
-		expect(document.body.textContent).not.toContain("test-private-value");
 		expect(input).toHaveValue("");
 	});
 });

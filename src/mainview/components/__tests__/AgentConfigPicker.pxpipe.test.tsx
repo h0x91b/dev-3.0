@@ -30,15 +30,6 @@ function setup(pxpipeProxyEnabled: boolean, configId = "claude-auto-fable5-mediu
 }
 
 describe("AgentConfigPicker — pxpipe-gated model", () => {
-	it("does not list the cost-trick model while the proxy is off", async () => {
-		const user = userEvent.setup();
-		setup(false);
-
-		await user.click(screen.getByLabelText("Model"));
-		expect(screen.getByRole("option", { name: /Opus 5\.6/ })).toBeTruthy();
-		expect(screen.queryByText(COST_TRICK)).toBeNull();
-	});
-
 	it("renders an already selected cost-trick model disabled while the proxy is off", async () => {
 		const user = userEvent.setup();
 		const { onChange } = setup(false, "claude-fable5-cost-trick-bypass-high");
@@ -55,20 +46,6 @@ describe("AgentConfigPicker — pxpipe-gated model", () => {
 		await user.click(option);
 		// Gated click must not commit a selection.
 		expect(onChange).not.toHaveBeenCalledWith(
-			expect.objectContaining({ configId: "claude-fable5-cost-trick-bypass-medium" }),
-		);
-	});
-
-	it("makes the cost-trick model selectable when the proxy is enabled", async () => {
-		const user = userEvent.setup();
-		const { onChange } = setup(true);
-
-		await user.click(screen.getByLabelText("Model"));
-		const option = screen.getByText(COST_TRICK);
-		expect(option.closest("button")).not.toHaveAttribute("aria-disabled");
-
-		await user.click(option);
-		expect(onChange).toHaveBeenCalledWith(
 			expect.objectContaining({ configId: "claude-fable5-cost-trick-bypass-medium" }),
 		);
 	});

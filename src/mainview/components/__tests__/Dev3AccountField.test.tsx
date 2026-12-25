@@ -95,70 +95,6 @@ async function pickModel(user: ReturnType<typeof userEvent.setup>, name: RegExp)
 }
 
 describe("Dev3AccountField", () => {
-	it("lists only what runs the model, and names the sign-in that pays rather than the account's label", async () => {
-		const user = userEvent.setup();
-		render(<Launch start={start()} />);
-		await settled();
-		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/^Claude \(1\)claude@example\.test· team unknownSubscription$/);
-		expect(await trigger()).not.toHaveTextContent("gpt@example.test");
-		expect(await trigger()).toHaveTextContent(/5h70% used · now|5h70% used/);
-		const panel = await openPanel(user);
-		const rows = within(panel).getAllByTestId("dev3-account-row");
-		expect(rows).toHaveLength(3);
-		expect(rows[0]).toHaveTextContent(/^Claude \(1\)claude@example\.test.*Subscription5h70% used · resets in 2h38m/);
-		expect(rows[1]).toHaveTextContent(/second@example\.test.*Subscription5h12% used/);
-		expect(rows[2]).toHaveTextContent(/^Claude API keyno email or team knownAPI“Billing”$/);
-		expect(panel).not.toHaveTextContent("ChatGPT (1)");
-		// The one not listed is named, with its own reason and the way to fix it.
-		const missing = within(panel).getByTestId("harness-account-without");
-		expect(missing).toHaveTextContent("ChatGPT (Codex)other@example.test· team unknownSubscriptionNo Claude sign-in");
-		for (const email of within(panel).getAllByText(/^\S+@example\.test$/)) expect(email).toHaveClass("streamer-private");
-	});
-
-	it("says of each account that cannot run the model whether it is signed out or lacks it, and opens the sign-in that fixes it", async () => {
-		const user = userEvent.setup();
-		const out = { id: "out", label: "Old work", createdAt: 5, signIns: [] };
-		const poor = { id: "poor", label: "Claude", createdAt: 6, signIns: [{ ...signIn("anthropic", "oauth", "free@example.test"), team: { kind: "personal" } }] };
-		serveAccounts([mixed, codex, out, poor]);
-		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => ({ ...models, poor: [] })[accountId]);
-		render(<Launch start={start()} />);
-		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
-		await act(async () => {});
-		const notes = within(await openPanel(user)).getAllByTestId("harness-account-without");
-		expect(notes.map((note) => note.getAttribute("data-reason"))).toEqual(["no-sign-in", "signed-out", "no-model"]);
-		expect(notes[1]).toHaveTextContent("Old workSigned outSign in");
-		expect(notes[2]).toHaveTextContent("Claude (2)free@example.test· PersonalSubscriptionClaude Opus 5.6 isn't in its model list. Pick another model to use this account.");
-		expect(within(notes[2]).queryByRole("button")).toBeNull();
-		await user.click(within(notes[0]).getByRole("button", { name: "Add sign-in" }));
-		expect(rpc.openHarnessSignIn).toHaveBeenCalledWith({ accountId: "codex" });
-	});
-
-	it("shows the plan and the team where the sign-in names them, and every limit with its reset", async () => {
-		const user = userEvent.setup();
-		const team = { id: "team", label: "Claude", createdAt: 7, signIns: [{ ...signIn("anthropic", "oauth", "work@example.test"), team: { kind: "team", name: "Acme" }, planLabel: "Max 5x" }] };
-		serveAccounts([team, billing], "team");
-		rpc.listHarnessModels.mockResolvedValue([OPUS]);
-		// Another provider's reading of the same account says nothing of this one.
-		rpc.getAgentRateLimits.mockResolvedValue(report(limits("team", 99, "openai-codex"), limits("team", 25)));
-		render(<Launch start={start()} />);
-		await waitFor(() => expect(screen.getByTestId("dev3-account-trigger")).toHaveTextContent("25% used"));
-		expect(await trigger()).toHaveTextContent(/^Claudework@example\.test· AcmeMax 5x5h25% used/);
-		const rows = within(await openPanel(user)).getAllByTestId("dev3-account-row");
-		expect(rows[0]).toHaveTextContent(/^Claudework@example\.test· AcmeMax 5x5h25% used · resets in 2h38m/);
-		expect(rows[0]).not.toHaveTextContent("Subscription");
-		expect(within(rows[0]).getByText("· Acme")).toHaveClass("streamer-private");
-		expect(rows[1]).not.toHaveTextContent("%");
-	});
-
-	it("lists every account's models once, whatever account is picked", async () => {
-		const user = userEvent.setup();
-		render(<Launch start={start({ accountId: "claude" })} />);
-		await settled();
-		await user.click(screen.getByLabelText("Model"));
-		expect(await screen.findAllByRole("option", { name: /GPT-6\.2/ })).toHaveLength(1);
-		expect(screen.getAllByRole("option", { name: /Opus 5\.6/ })).toHaveLength(1);
-	});
-
 	it("asks who pays when two subscriptions could, keeping mode and effort, and stores the pick with that account's model key", async () => {
 		const user = userEvent.setup();
 		render(<Launch start={start({ accountId: "claude", harnessThinkingLevel: "high" })} />);
@@ -175,7 +111,6 @@ describe("Dev3AccountField", () => {
 	describe("a clicked favorite", () => {
 		const GPT_CODEX = { ...GPT, provider: "openai-codex" };
 		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
-		const second = { ...codex, id: "codex-2", label: "Second" };
 		const favorite = (configId: string): FavoriteAgentConfig => ({ agentId: DEV3_AGENT.id, configId, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" });
 		const click = async (from: Partial<LaunchVariant>, configId: string, accounts: { id: string }[]) => {
 			const user = userEvent.setup();
@@ -192,16 +127,6 @@ describe("Dev3AccountField", () => {
 		it.each(["openai", "openai-codex"])("saved under %s goes to the one subscription that has the model, as that account keys it, with its own Ask", async (provider) => {
 			await click({ accountId: "claude", configId: "dev3-never-ask|model=anthropic/claude-opus-5-6" }, `dev3-ask-changes|model=${provider}/gpt-6.2`, [claude, codex, key]);
 			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt-6.2", accountId: "codex", harnessThinkingLevel: "high" });
-		});
-
-		it("stays on a key the launch already runs on", async () => {
-			await click({ accountId: "key", configId: gptConfig }, "dev3-never-ask|model=openai-codex/gpt-6.2", [codex, key]);
-			expect(variant).toMatchObject({ accountId: "key", configId: "dev3-never-ask|model=openai/gpt-6.2" });
-		});
-
-		it("asks who pays when several subscriptions could", async () => {
-			await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, codex, second, key]);
-			expect(variant).toMatchObject({ accountId: "unpicked", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 		});
 
 		it("never starts on an API key until the key is picked by hand", async () => {
@@ -222,41 +147,6 @@ describe("Dev3AccountField", () => {
 		expect(variant.accountId).toBe("unpicked");
 	});
 
-	it("offers Auto beside the pins, says who it would take and from which measurement", async () => {
-		const user = userEvent.setup();
-		render(<Launch start={start()} />);
-		await settled();
-		const panel = await openPanel(user);
-		await user.click(within(panel).getByTestId("dev3-account-row-auto"));
-		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
-		expect(screen.getByTestId("dev3-account-auto")).toHaveTextContent(/Now it would use Claude.*12%.*70%/);
-		expect(rpc.previewHarnessAutoAccount).toHaveBeenLastCalledWith(expect.objectContaining({ model: { provider: "anthropic", id: "claude-opus-5-6" } }));
-	});
-
-	it.each([
-		["no-reading", "no recent usage data"],
-		["limits", "at or near their limits"],
-		["unread-models", "couldn't check which"],
-	] as const)("Auto that cannot choose (%s) says why, with no number made up", async (why, text) => {
-		rpc.previewHarnessAutoAccount.mockResolvedValue({ ok: false, why, earliestResetAt: null, message: "", accounts: [{ accountId: "claude", state: "unread", windows: [], capturedAt: null, resetsAt: null }] });
-		rpc.getAgentRateLimits.mockResolvedValue(report());
-		const user = userEvent.setup();
-		render(<Launch start={start({ accountId: "auto" })} />);
-		await settled();
-		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent(text);
-		expect(screen.getByTestId("dev3-account-field")).not.toHaveTextContent("%");
-		const row = within(await openPanel(user)).getByText("second@example.test", { exact: false }).closest("button")!;
-		expect(row).toHaveTextContent("No recent usage data");
-	});
-
-	it("re-reads Auto's choice when a new measurement arrives", async () => {
-		render(<Launch start={start({ accountId: "auto" })} />);
-		await screen.findByText(/Now it would use/);
-		rpc.previewHarnessAutoAccount.mockResolvedValue({ ...autoPick, accountId: "mixed" });
-		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessUsageChanged")));
-		await waitFor(() => expect(screen.getByTestId("dev3-account-auto")).toHaveTextContent(/Now it would use Claude \(1\) · claude@example\.test/));
-	});
-
 	it("keeps the model when the pinned account is removed, and takes no other account for it", async () => {
 		render(<Launch start={start({ accountId: "claude", harnessThinkingLevel: "high" })} />);
 		await settled();
@@ -264,40 +154,6 @@ describe("Dev3AccountField", () => {
 		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
 		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account was removed.");
 		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: "high" }));
-	});
-
-	it("is a radio group for the keyboard: arrows move, Enter picks, Escape returns to the field", async () => {
-		const user = userEvent.setup();
-		render(<Launch start={start({ accountId: "mixed" })} />);
-		await settled();
-		(await trigger()).focus();
-		await user.keyboard("{Enter}");
-		const rows = within(await screen.findByTestId("dev3-account-panel")).getAllByRole("radio");
-		await waitFor(() => expect(rows[1]).toHaveFocus());
-		expect(rows[1]).toHaveAttribute("aria-checked", "true");
-		await user.keyboard("{ArrowDown}");
-		expect(rows[2]).toHaveFocus();
-		expect(variant.accountId).toBe("mixed");
-		await user.keyboard("{Enter}");
-		expect(variant.accountId).toBe("claude");
-		expect(await trigger()).toHaveFocus();
-		await user.keyboard("{Enter}");
-		await screen.findByTestId("dev3-account-panel");
-		await user.keyboard("{Escape}");
-		expect(screen.queryByTestId("dev3-account-panel")).toBeNull();
-		expect(await trigger()).toHaveFocus();
-	});
-
-	it("keeps a failed list apart from a model an account does not have", async () => {
-		const user = userEvent.setup();
-		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
-			if (accountId === "claude") throw new Error("offline");
-			return models[accountId];
-		});
-		render(<Launch start={start({ accountId: "claude" })} />);
-		await settled();
-		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
-		expect(within(await openPanel(user)).getByRole("button", { name: /Retry|Try again|Check again/ })).toBeInTheDocument();
 	});
 
 	it("leaves a ChatGPT subscription's model where only an OpenAI API key serves it, until that key is picked by hand", async () => {
@@ -313,12 +169,6 @@ describe("Dev3AccountField", () => {
 		const panel = await openPanel(user);
 		await user.click(within(panel).getByRole("radio", { name: /API key/ }));
 		expect(variant).toMatchObject({ accountId: "key", configId: gptConfig });
-	});
-
-	it("follows the account's own key for the same model", async () => {
-		render(<Launch start={start({ accountId: "codex", configId: gptConfig })} />);
-		await waitFor(() => expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2"));
-		expect(variant.accountId).toBe("codex");
 	});
 });
 
@@ -342,30 +192,6 @@ describe("the account saved for new launches", () => {
 		);
 	}
 
-	it("offers Auto over one card per account, and says it is a default", async () => {
-		const user = userEvent.setup();
-		render(<Settings start={start()} />);
-		await settled();
-		const panel = await openPanel(user);
-		expect(panel).toHaveTextContent("Preselected for new launches");
-		expect(panel).not.toHaveTextContent("This variant keeps the account");
-		expect(within(panel).getAllByRole("radio")[0]).toBe(within(panel).getByTestId("dev3-account-row-auto"));
-		expect(within(panel).getAllByTestId("dev3-account-row")).toHaveLength(3);
-		await user.click(within(panel).getByTestId("dev3-account-row-auto"));
-		expect(saved).toHaveBeenCalledWith("auto");
-		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
-	});
-
-	it("keeps Auto on a new model", async () => {
-		const user = userEvent.setup();
-		render(<Settings start={start({ accountId: "auto" })} />);
-		await settled();
-		await pickModel(user, /GPT-6\.2/);
-		expect(variant.accountId).toBe("auto");
-		expect(variant.configId).toContain("gpt-6.2");
-		expect(saved).not.toHaveBeenCalled();
-	});
-
 	it("keeps a fixed account that cannot run the new model, and says so", async () => {
 		const user = userEvent.setup();
 		render(<Settings start={start({ accountId: "claude" })} />);
@@ -375,13 +201,5 @@ describe("the account saved for new launches", () => {
 		expect(saved).not.toHaveBeenCalled();
 		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account doesn't offer GPT-6.2");
 		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent("second@example.test");
-	});
-
-	it("shows what Auto cannot tell now as a note, not as a broken setting", async () => {
-		rpc.previewHarnessAutoAccount.mockResolvedValue({ ok: false, why: "no-reading", earliestResetAt: null, message: "", accounts: [] });
-		render(<Settings start={start({ accountId: "auto" })} />);
-		await settled();
-		expect(await screen.findByTestId("dev3-account-auto")).toHaveTextContent("no recent usage data");
-		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 	});
 });

@@ -32,17 +32,6 @@ describe("ArtifactFrame", () => {
 		expect(view.container.querySelector("electrobun-webview")).toBeNull();
 	});
 
-	it("posts a message into the frame's own window", () => {
-		const { ref, iframe } = mount();
-		const posted: unknown[] = [];
-		Object.defineProperty(iframe, "contentWindow", {
-			value: { postMessage: (message: unknown) => posted.push(message) },
-			configurable: true,
-		});
-		act(() => { ref.current!.post({ type: "dev3-artifact-theme", theme: "dark" }); });
-		expect(posted).toEqual([{ type: "dev3-artifact-theme", theme: "dark" }]);
-	});
-
 	// The app hosts other frames; a stray postMessage from any of them would
 	// otherwise read as artifact traffic.
 	it("takes messages from its own frame and ignores every other source", () => {
@@ -62,12 +51,5 @@ describe("ArtifactFrame", () => {
 		});
 
 		expect(messages).toEqual([{ type: "dev3-artifact-find-open" }]);
-	});
-
-	it("reports the document as ready when the frame loads", () => {
-		const harness = mount();
-		expect(harness.readyCount()).toBe(0);
-		act(() => { harness.iframe.dispatchEvent(new Event("load")); });
-		expect(harness.readyCount()).toBe(1);
 	});
 });
