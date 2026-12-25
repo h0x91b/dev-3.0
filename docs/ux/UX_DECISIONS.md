@@ -14,6 +14,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
 
+2026-12-25 — In a dev3 Agent task an artifact opens as the popup; its button docks it for all of them (§5). Record `artifacts-open-as-popup-in-dev3-agent`.
+
 2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.

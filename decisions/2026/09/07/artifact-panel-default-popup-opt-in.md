@@ -1,5 +1,7 @@
 # The artifact panel is the default again; the popup becomes one opt-in setting
 
+Superseded in part on 2026-12-25 by `decisions/2026/12/25/artifacts-open-as-popup-in-dev3-agent.md`: when a task's main agent is dev3 Agent the popup is the default and `openArtifactsInPopup` does not apply. For terminal agents everything below stands.
+
 Superseded in part on 2026-11-21 by `decisions/2026/11/21/artifact-viewer-dock-panel.md`: `utils/artifact-dock.ts`, `dockArtifact` and the `App` state are gone; the viewer is the task dock's artifact panel and floats as the popup under the preference. Default-dock and the opt-in popup stand.
 
 Amended on 2026-09-07 by `decisions/2026/09/07/docked-artifact-waits-offscreen.md`: "no slot means

@@ -181,7 +181,7 @@ describe("native notification channel routing", () => {
 		pushCliToast({ taskId: "task-1", projectId: "proj-1", message: "toast", level: "info" });
 		pushCliShowImage({ taskId: "task-1", projectId: "proj-1", images: [], newCount: 1 });
 		pushCliAttention({ taskId: "task-2", projectId: "project-1", reason: "attention" });
-		pushCliShowArtifact({ taskId: "task-2", projectId: "proj-1", artifacts: [], newCount: 1 });
+		pushCliShowArtifact({ taskId: "task-2", projectId: "proj-1", artifacts: [], newCount: 1, dev3Agent: false });
 
 		expect(push).not.toHaveBeenCalled();
 		setFocusMode(false);
@@ -235,7 +235,7 @@ describe("sensitive projects are silenced while streamer mode is on", () => {
 		pushCliToast({ taskId: "task-1", projectId: "proj-1", message: "hi", level: "info" });
 		pushCliAttention({ taskId: "task-1", projectId: "proj-1", reason: "look" });
 		pushCliShowImage({ taskId: "task-1", projectId: "proj-1", images: [], newCount: 1 });
-		pushCliShowArtifact({ taskId: "task-1", projectId: "proj-1", artifacts: [], newCount: 1 });
+		pushCliShowArtifact({ taskId: "task-1", projectId: "proj-1", artifacts: [], newCount: 1, dev3Agent: false });
 
 		expect(push).not.toHaveBeenCalled();
 	});

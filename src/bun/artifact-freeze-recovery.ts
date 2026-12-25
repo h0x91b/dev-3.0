@@ -192,20 +192,20 @@ export async function applyArtifactFreezeRecovery(now = Date.now()): Promise<Rec
 	}
 
 	const settings = await loadSettings();
-	if (settings.openArtifactsInPopup === true) {
+	if (settings.openArtifactsInPopup === true && !settings.dockDev3AgentArtifacts) {
 		// Already where the recovery would put it: no write, no notice, no noise.
 		writeRecord(record);
 		return { enabled: false, reason: "already-on" };
 	}
-	if (record.autoEnabledAt !== undefined && settings.openArtifactsInPopup === false) {
-		// We enabled it before and it is off again: that can only be the user. Stop.
+	if (record.autoEnabledAt !== undefined && (settings.openArtifactsInPopup === false || settings.dockDev3AgentArtifacts)) {
+		// We enabled it before and a panel is back: that can only be the user. Stop.
 		record.declinedAt = now;
 		writeRecord(record);
 		log.info("popup mode was turned off again after a recovery — standing down for good");
 		return { enabled: false, reason: "user-declined" };
 	}
 
-	await saveSettings({ ...settings, openArtifactsInPopup: true });
+	await saveSettings({ ...settings, openArtifactsInPopup: true, dockDev3AgentArtifacts: false });
 	record.autoEnabledAt = now;
 	record.autoEnableCount = (record.autoEnableCount ?? 0) + 1;
 	record.notice = { freezeAt: pending.at, enabledAt: now };

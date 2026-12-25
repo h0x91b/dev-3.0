@@ -3298,6 +3298,8 @@ export type AppRPCSchema = {
 				projectId: string;
 				artifacts: SharedArtifact[];
 				newCount: number;
+				/** The task's main agent is dev3 Agent, whose artifacts open as a popup by default. */
+				dev3Agent: boolean;
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;

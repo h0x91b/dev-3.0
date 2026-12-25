@@ -209,6 +209,35 @@ describe("composeArtifactDocument", () => {
 		}
 	});
 
+	it("hands the viewer an Escape pressed inside the frame, unless the report used it", async () => {
+		const script = /<script data-dev3-artifact-escape>([\s\S]*?)<\/script>/.exec(composeArtifactDocument("<p></p>", []))![1];
+		const send = vi.fn();
+		(window as unknown as { __dev3ArtifactChannel: unknown }).__dev3ArtifactChannel = { send };
+		let listener: (event: unknown) => void = () => {};
+		const add = vi.spyOn(window, "addEventListener").mockImplementation((_type: string, fn: EventListenerOrEventListenerObject) => {
+			listener = fn as never;
+		});
+		new Function(script)();
+		add.mockRestore();
+		const press = async (event: Record<string, unknown>) => {
+			const pressed = { key: "Escape", isTrusted: true, defaultPrevented: false, ...event };
+			listener(pressed);
+			if (event.usedLater) pressed.defaultPrevented = true; // a report's own listener, registered after ours
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+
+		await press({ key: "a" });
+		await press({ isTrusted: false });
+		await press({ defaultPrevented: true });
+		await press({ usedLater: true });
+		document.body.innerHTML = "<dialog open></dialog>";
+		await press({});
+		document.body.innerHTML = "";
+		expect(send).not.toHaveBeenCalled();
+		await press({});
+		expect(send.mock.calls).toEqual([[{ type: "dev3-artifact-escape" }]]);
+	});
+
 	it("routes a click on a link to a bundled file to the viewer and heals audio built at runtime", async () => {
 		const output = composeArtifactDocument("<p></p>", [
 			{ name: "audio/A.mp3", mime: "audio/mpeg", dataUrl: "data:audio/mpeg;base64,SUQz" },

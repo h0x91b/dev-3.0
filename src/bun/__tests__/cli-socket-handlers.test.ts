@@ -2949,8 +2949,12 @@ describe("ui.show-artifact", () => {
 		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: project.id }));
 		expect(pushFn).toHaveBeenCalledWith(
 			"cliShowArtifact",
-			expect.objectContaining({ taskId: task.id, newCount: 1, taskSeq: task.seq }),
+			expect.objectContaining({ taskId: task.id, newCount: 1, taskSeq: task.seq, dev3Agent: false }),
 		);
+
+		task.agentId = "builtin-dev3";
+		await handleRequest(makeRequest("ui.show-artifact", { taskId: task.id, projectId: project.id, htmlPath: "/tmp/report.html", title: "Metrics" }));
+		expect(pushFn).toHaveBeenLastCalledWith("cliShowArtifact", expect.objectContaining({ dev3Agent: true }));
 	});
 
 	it("re-publishing the same title adds a version to the one row", async () => {

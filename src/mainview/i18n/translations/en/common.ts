@@ -942,6 +942,8 @@ const common = {
 	"artifactViewer.next": "Next artifact",
 	"artifactViewer.fullscreen": "Fullscreen",
 	"artifactViewer.exitFullscreen": "Exit fullscreen",
+	"artifactViewer.toSidePanel": "Move to side panel",
+	"artifactViewer.toPopup": "Open as popup",
 	"artifactViewer.downloadZip": "Download ZIP",
 	"artifactViewer.downloadHtml": "Download HTML",
 	"artifactViewer.downloadFailed": "Couldn't download the artifact",
