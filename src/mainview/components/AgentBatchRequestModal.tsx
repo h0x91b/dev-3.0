@@ -161,12 +161,13 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		return () => clearInterval(timer);
 	}, [autoApproveAt]);
 
-	// The host stopped counting down for one of these rows (its callers left): the dialog shows no countdown.
+	// The host stopped counting down for one row: hold the others too, or they could still approve themselves.
 	useEffect(() => {
 		const onHeld = (e: Event) => {
-			if (!launchRows.some((row) => row.requestId === (e as CustomEvent<{ requestId: string }>).detail?.requestId)) return;
+			if (heldRef.current || !launchRows.some((row) => row.requestId === (e as CustomEvent<{ requestId: string }>).detail?.requestId)) return;
 			heldRef.current = true;
 			setAutoApproveAt(null);
+			for (const row of launchRows) api.request.holdAgentLaunchAutoApprove({ requestId: row.requestId }).catch(() => {});
 		};
 		window.addEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
 		return () => window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);

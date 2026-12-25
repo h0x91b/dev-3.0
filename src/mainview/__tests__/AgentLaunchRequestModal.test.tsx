@@ -120,7 +120,9 @@ function makeRequest(overrides?: Partial<AgentLaunchRequest>): AgentLaunchReques
 	};
 }
 
-function renderModal(request = makeRequest()) {
+function renderModal(request = makeRequest(), shownDeadline: number | null = request.autoApproveAt ?? null) {
+	// What the host answers when the dialog says it is on screen: by default the deadline it was pushed with.
+	vi.mocked(api.request.markAgentRequestShown).mockResolvedValue({ autoApproveAt: shownDeadline });
 	const onRespond = vi.fn();
 	const { unmount } = render(
 		<I18nProvider>
@@ -661,6 +663,13 @@ describe("AgentLaunchRequestModal — auto-approve countdown", () => {
 		renderModal(makeRequest({ autoApproveAt: null }));
 
 		await screen.findByText(askedByTask3);
+		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
+	});
+
+	it("shows no countdown when the host stopped it while the dialog was away, and says it waits for an answer", async () => {
+		renderModal(makeRequest({ autoApproveAt: Date.now() + 5 * 60_000 }), null);
+
+		expect(await screen.findByTestId("agent-launch-held")).toHaveTextContent("Waiting for your answer");
 		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
 	});
 

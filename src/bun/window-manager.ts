@@ -22,6 +22,8 @@ type WindowEntry = {
 	 * window is in fullscreen returns the fullscreen rect, not the size to exit into.
 	 */
 	lastWindowedFrame: Rect | null;
+	/** Heartbeat client ids this window's renderer reported, forgotten when it closes without a goodbye. */
+	heartbeatClientIds: Set<string>;
 };
 
 // Registry of every dev-3.0 window that is currently open.
@@ -204,6 +206,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	// cannot do that (it has no idea which window called), hence the per-window
 	// override below over a back-reference filled in right after creation.
 	let self: BrowserWindow | null = null;
+	const heartbeatClientIds = new Set<string>();
 	// `dom-ready` alone is not reliable on macOS; see renderer-signals.ts.
 	const renderer = createRendererSignals({
 		onError: (err) => log.warn("Renderer-ready step failed", { id, error: String(err) }),
@@ -224,6 +227,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 			requests: {
 				...opts.handlers, setWindowTitleContext,
 				rendererHeartbeat: (beat: FreezeBeat) => {
+					heartbeatClientIds.add(beat.clientId);
 					if (self) {
 						recordFreezeDiagnostic({ kind: "beat", windowId: id, beat: freezeBeat(beat) });
 						renderer.heartbeat();
@@ -298,7 +302,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	let cancelFullScreenRestore: (() => void) | null = null;
 
 	const id = ++seq;
-	const entry: WindowEntry = { window: win, id, lastWindowedFrame: restored ? restored.frame : frame };
+	const entry: WindowEntry = { window: win, id, lastWindowedFrame: restored ? restored.frame : frame, heartbeatClientIds };
 	windows.add(entry);
 	focusedWindow = win;
 	log.info("Window created", { id, total: windows.size });
@@ -318,6 +322,10 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		cancelFullScreenRestore?.();
 		renderer.dispose();
 		windows.delete(entry);
+		// A hidden window beats no more once gone and says no goodbye; another window may still own an id.
+		for (const clientId of heartbeatClientIds) {
+			if (![...windows].some((other) => other.heartbeatClientIds.has(clientId))) opts.handlers.rendererHeartbeatStop?.({ clientId });
+		}
 		if (focusedWindow === win) {
 			focusedWindow = firstWindow();
 		}

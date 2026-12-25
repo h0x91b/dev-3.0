@@ -256,6 +256,8 @@ export function markAgentRequestShown(requestId: string): number | null {
 	if (!entry) return null;
 	const firstDisplay = entry.shownAt === undefined;
 	entry.shownAt ??= Date.now();
+	// Nobody waits for it any more: shown now, it stays for an explicit answer instead of counting down.
+	if (entry.callers && abandoned(entry.callers)) disarmAutoApprove(entry);
 	if (entry.heldByUser || !entry.autoApproveTimer || entry.autoApproveMs <= 0) return entry.autoApproveAt;
 	// A client held it off screen since the last arm: that time was not given to anybody either.
 	if (!firstDisplay && !entry.heldSinceArm) return entry.autoApproveAt;
@@ -561,8 +563,13 @@ function disarmAutoApprove(request: PendingAgentRequest): void {
 }
 
 /** A shown request stops counting down at once; an unseen one is withdrawn after a grace for a CLI that re-attaches. */
-function withdrawIfAbandoned({ signals, unwatched, request }: LaunchCallers): void {
-	if (!request || unwatched || [...signals].some((signal) => !signal.aborted)) return;
+function abandoned({ signals, unwatched }: LaunchCallers): boolean {
+	return !unwatched && [...signals].every((signal) => signal.aborted);
+}
+
+function withdrawIfAbandoned(callers: LaunchCallers): void {
+	const { request } = callers;
+	if (!request || !abandoned(callers)) return;
 	if (!unseen(request)) {
 		disarmAutoApprove(request);
 		return;

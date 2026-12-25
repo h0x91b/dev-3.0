@@ -210,7 +210,7 @@ describe("AgentBatchRequestModal", () => {
 		}
 	});
 
-	it("drops the countdown when the host stops counting down for a row, and still lets the user answer", async () => {
+	it("holds every row on the host and drops the countdown when the host stops counting down for one row, and still lets the user answer", async () => {
 		const { answer } = renderHost();
 		const hibernate = (i: number) => row(i, 2, "launch", {
 			launch: { requestId: `req-${i}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,
@@ -220,6 +220,8 @@ describe("AgentBatchRequestModal", () => {
 
 		act(() => { window.dispatchEvent(new CustomEvent("rpc:agentLaunchAutoApproveHeld", { detail: { requestId: "req-1" } })); });
 		expect(screen.queryByTestId("agent-batch-countdown")).toBeNull();
+		expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-0" });
+		expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-1" });
 
 		fireEvent.click(screen.getByTestId("agent-batch-approve"));
 		expect(answer).toHaveBeenCalledTimes(2);

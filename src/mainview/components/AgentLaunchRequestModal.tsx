@@ -197,10 +197,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		let cancelled = false;
 		api.request.markAgentRequestShown({ requestId: request.requestId })
 			.then(({ autoApproveAt: deadline }) => {
-				// Null means the bun side has no timer to restart — an already
-				// answered request, or one that never had a deadline. Keep what the
-				// push gave us rather than blanking a live countdown.
-				if (!cancelled && !heldRef.current && deadline !== null) setAutoApproveAt(deadline);
+				if (cancelled || heldRef.current) return;
+				// Null: the bun side has no countdown — answered, never armed, or stopped while this dialog was away.
+				if (deadline === null && request.autoApproveAt !== null) {
+					heldRef.current = true;
+					setHeld(true);
+				}
+				setAutoApproveAt(deadline);
 			})
 			.catch(() => {});
 		return () => { cancelled = true; };

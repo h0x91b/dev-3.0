@@ -528,6 +528,23 @@ describe("a launch every waiting CLI has given up on", () => {
 		expect(pendingLaunchTarget(requestId)).not.toBeNull();
 	});
 
+	it("does not let a short countdown fire on a dialog shown after its last caller left unseen", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await runAsCliCall(caller.signal, async () =>
+			createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 5_000 }));
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		caller.abort();
+		vi.advanceTimersByTime(1_000);
+		expect(markAgentRequestShown(requestId)).toBeNull();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+	});
+
 	it("keeps a visible dialog when auto-approval is off, though its last caller left", async () => {
 		const caller = new AbortController();
 		const { requestId } = await runAsCliCall(caller.signal, async () => createAgentRequest("launch", "task-1", "proj-1"));
