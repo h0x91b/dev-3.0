@@ -524,3 +524,21 @@ describe("SubagentCard: the answer as a reply", () => {
 		expect(within(box).getByTestId("harness-reply-code").closest(".dev3-reply-md")).not.toBeNull();
 	});
 });
+
+describe("what its agent wrote to it", () => {
+	it("shows it in the call's step, in the subagent's own view and in a run that goes on", () => {
+		const call = (args: Record<string, unknown>, act: Partial<NonNullable<HarnessToolResult["subagentStarted"]>>) => (
+			<I18nProvider>
+				<ToolCardChain {...props} state="done" args={args} result={{ text: "", isError: false, subagentStarted: { subagentId: "run-1:sub:1", handle: "sub-00000001", label: "scan logs", role: "worker", ...act } }} />
+			</I18nProvider>
+		);
+		const view = render(call({ to: "sub-00000001", task: "port 4242" }, { act: "message" }));
+		expect(screen.getByTestId("harness-subagent-launch")).toHaveAttribute("data-act", "message");
+		expect(screen.getByTestId("harness-subagent-words")).toHaveTextContent("port 4242");
+		view.rerender(detail(working({ messages: ["port 4242", "host b"] })));
+		expect(within(screen.getByTestId("harness-subagent-messages")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["port 4242", "host b"]);
+		view.rerender(resultCard(result({ stopCause: "agent-stopped" }, { outcome: "aborted", run: 2 })));
+		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-state", "stopped-by-agent");
+		expect(screen.getByTestId("harness-subagent-run")).toHaveTextContent("2");
+	});
+});

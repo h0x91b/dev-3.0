@@ -195,6 +195,7 @@ const defaultDeps: ConversationDeps = {
 				named: async (...args) => (await routes).named(...args),
 				prepare: async (...args) => (await routes).prepare(...args),
 				open: async (...args) => (await routes).open(...args),
+				check: async (...args) => (await routes).check(...args),
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
 			};
 		},

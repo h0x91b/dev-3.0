@@ -218,9 +218,11 @@ export type LedgerRecord =
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
+	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
+	/** Its parent wrote to it while it ran or waited; `text` is clipped, its session has it whole. */
+	| { type: "subagent-message"; at: string; id: string; text: string }
 	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */
 	| { type: "subagent-taken"; at: string; id: string; pid: number; instance: string }
 	/** It is over, once; its answer is a file beside its session. `quiet`: the user stopped everything, so it wakes nobody. */

@@ -141,7 +141,7 @@ export interface HarnessTurnRequest {
 	decision?: HarnessTurnDecision;
 	/** Set to 1 by the host once it ended the run itself: from then on the run stores nothing and starts no command. */
 	ended?: Int32Array;
-	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
+	/** Set on a subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
 	subagent?: HarnessSubagentRun;
 	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
 	taskWatch?: HarnessTaskWatchTurn;
@@ -180,6 +180,8 @@ export interface HarnessSubagentRun {
 	role: HarnessSubagentRole;
 	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
 	parentSession?: string;
+	/** It goes on in the session it already has: one that is gone fails the run, never starts empty. */
+	continues?: true;
 }
 
 /** A turn's token use and cost, as pi totals its session; `cost` is a plain USD total. */

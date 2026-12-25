@@ -27,6 +27,8 @@ describe("subagents beside their parent (H13a)", () => {
 		"confirms-stop": { cards: number; ran: boolean; open: unknown };
 		lost: { waited: number; runs: number; stored: string[]; lastHeard: string[] };
 		edit: { stored: string[]; active: number; results: number };
+		follow: { ended: unknown[]; answers: string[]; wrote: unknown[]; same: boolean; turns: number[]; half: string };
+		"follow-asks": unknown;
 		foreign: unknown;
 		workers: number;
 	}
@@ -147,6 +149,22 @@ describe("subagents beside their parent (H13a)", () => {
 
 	it("loses no result to a failed request, and repeats none", () => {
 		expect(out().lost).toEqual({ waited: 2, runs: 3, stored: ["a:settled"], lastHeard: ["a:settled"] });
+	});
+
+	it("lets the parent correct a child at work, ask it again with its memory, and stop another in the middle", () => {
+		const { follow } = out();
+		expect(follow.answers).toEqual(["port 4242", "host for 4242", ""]);
+		// The second run reports its own spend, not the session's.
+		expect(follow.ended).toEqual([
+			{ label: "child a", outcome: "settled", output: 10 },
+			{ label: "child a", outcome: "settled", run: 2, output: 5 },
+			{ label: "child b", outcome: "aborted", stopCause: "agent-stopped", output: 5 },
+		]);
+		expect(follow).toMatchObject({ same: true, turns: [2, 1], half: "half\n", wrote: [["the port is 4242"], null, null] });
+	});
+
+	it("lets no message stand in for the user's permission, and goes on with it once nobody answered", () => {
+		expect(out()["follow-asks"]).toEqual({ ran: false, ended: [{ goesOn: true, notRun: 1, answer: expect.any(String) }, { notRun: 0, answer: "done without it" }] });
 	});
 
 	it("leaves nothing of an edited message's children on the new branch", () => {

@@ -142,7 +142,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 				};
 				return {
 					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet, routed.id),
-					named: (call) => routing.named(routed, call), failed: (route, end) => routing.failed(route, end),
+					named: (call) => routing.named(routed, call), failed: (route, end) => routing.failed(route, end), check: (route, role) => routing.check(route, role),
 				};
 			},
 			userSpoke: (id) => routing.userSpoke(id),

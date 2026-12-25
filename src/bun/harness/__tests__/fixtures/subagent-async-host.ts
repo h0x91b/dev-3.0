@@ -37,7 +37,7 @@ type Reply = string | { calls: { name: string; args: unknown }[] } | { text: str
 interface Script {
 	/** `step`: the parent's replies so far in the whole chat. */
 	parent: (step: number, messages: Message[]) => Reply | Promise<Reply>;
-	child: (name: string, step: number) => Reply | Promise<Reply>;
+	child: (name: string, step: number, messages: Message[]) => Reply | Promise<Reply>;
 }
 
 const scripts = new Map<string, Script>();
@@ -53,7 +53,7 @@ const fake = startFakeOpenAI({
 		if (!first || !script) return { text: "no script" };
 		const step = messages.filter((message) => message.role === "assistant").length;
 		calls.push({ scenario: first[2], who: first[1] === "P" ? "parent" : first[3], at: since() });
-		return first[1] === "P" ? script.parent(step, messages) : script.child(first[3], step);
+		return first[1] === "P" ? script.parent(step, messages) : script.child(first[3], step, messages);
 	},
 });
 
@@ -75,7 +75,7 @@ const model = { provider: "fake", id: "fake-bash" };
 
 const spawn = (scenario: string, names: string[]): Reply => ({ calls: names.map((name) => ({ name: "subagent", args: { task: `C:${scenario}:${name}`, label: `child ${name}`, role: "worker" } })) });
 /** The children whose results the request holds, in the order they came. */
-const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(/\[dev3\] Subagent sub-\w+ ended \((\w+)\): "child ([\w-]+)"/g)].map((match) => `${match[2]}:${match[1]}`) : []));
+const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(/\[dev3\] Subagent sub-\w+ ended(?:, run \d+)? \((\w+)\): "child ([\w-]+)"/g)].map((match) => `${match[2]}:${match[1]}`) : []));
 
 async function until(what: string, test: () => boolean, ms = 30_000): Promise<void> {
 	const end = performance.now() + ms;
@@ -542,6 +542,63 @@ const live: Record<string, () => Promise<unknown>> = {
 		await it.send("go on");
 		await it.idle(3);
 		return { waited, runs: it.ends(), stored: it.stored(), lastHeard: heard(fakeTail("lost")) };
+	},
+
+	/** The parent corrects a child at work, asks it again once it has ended, and stops another in the middle. */
+	async follow() {
+		const texts = (messages: Message[]) => messages.map((message) => message.text).join("\n");
+		const handle = (name: string) => it.records().flatMap((record) => (record.type === "subagent-started" && record.label === `child ${name}` ? [record.handle] : []))[0];
+		const write = (to: string, task: string, more: object = {}): Reply => ({ calls: [{ name: "subagent", args: { to, task, ...more } }] });
+		const asked: string[] = [];
+		let stopped = false;
+		const it = chat("follow", {
+			parent: async (step, messages) => {
+				const got = heard(messages);
+				if (step === 0) return spawn("follow", ["a", "b"]);
+				if (step === 1) return (await until("both at work", () => it.kinds("subagent-started").length === 2), write(handle("a"), "the port is 4242"));
+				if (got.length === 0) return nap(0.05);
+				if (got.length === 1 && !asked.length) return (asked.push("again"), write(handle("a"), "and which host?"));
+				if (got.length === 2 && !stopped) return (stopped = true, write(handle("b"), "not needed", { stop: true }));
+				return { text: `have ${got.length}` };
+			},
+			child: async (name, step, messages) => {
+				const seen = texts(messages);
+				if (name === "b") return step === 0 ? "echo half > half.txt; sleep 30" : { text: "must not come" };
+				if (step === 0) return (await until("the message was sent", () => it.records().some((record) => record.type === "subagent-message")), "true");
+				return { text: seen.includes("which host?") ? `host for ${/port is (\d+)/.exec(seen)?.[1]}` : `port ${/port is (\d+)/.exec(seen)?.[1]}` };
+			},
+		});
+		await it.send();
+		await until("three results heard", () => it.stored().length === 3);
+		await it.idle(1);
+		const ended = it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
+		const [first] = it.records().flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+		const again = it.records().flatMap((record) => (record.type === "subagent-started" && record.run ? [record] : []))[0];
+		const own = async (id: string) => (await it.conversations.subagentTranscript(project, it.task, id))?.messages.filter((message) => message.role === "user").length;
+		const parts = (await it.view()).messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part] : [])) : []));
+		return {
+			ended: ended.map(({ label, outcome, run, stopCause, usage }) => ({ label, outcome, run, stopCause, output: usage.output })),
+			answers: parts.map((part) => part.answer), wrote: parts.map((part) => part.messages),
+			same: again.handle === first.handle && again.sessionId === first.sessionId, turns: [await own(first.id), await own(again.id)], half: readFileSync(join(worktree, "half.txt"), "utf8"),
+		};
+	},
+
+	/** A message to a child that waits for the user's permission approves nothing; unanswered, the child stops there and goes on with it. */
+	async "follow-asks"() {
+		const it = chat("follow-asks", {
+			parent: async (step, messages) => {
+				if (step === 0) return spawn("follow-asks", ["a"]);
+				if (step > 1) return { text: `have ${heard(messages).length}` };
+				await until("the child asks", () => it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null));
+				const [child] = it.records().flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+				return { calls: [{ name: "subagent", args: { to: child.handle, task: "do without it" } }] };
+			},
+			child: (_, step, messages) => (step === 0 ? "echo no > unasked.txt" : { text: messages.some((message) => message.text.includes("do without it")) ? "done without it" : "stopped" }),
+		}, { ask: true, liveConfirmMs: 1_500 });
+		await it.send();
+		await until("both runs heard", () => it.stored().length === 2);
+		await it.idle(1);
+		return { ran: existsSync(join(worktree, "unasked.txt")), ended: it.records().flatMap((record) => (record.type === "subagent-ended" ? [{ goesOn: record.details.goesOn, notRun: record.details.notRun.length, answer: readFileSync(join(it.dir, "subagents", `${it.records().flatMap((each) => (each.type === "subagent-started" ? [each.sessionId] : []))[0]}${record.details.run ? ".run2" : ""}.answer.md`), { encoding: "utf8", flag: "a+" }) }] : [])) };
 	},
 
 	/** The user's edit of the message that started them stops its children, and the new branch never hears of them. */

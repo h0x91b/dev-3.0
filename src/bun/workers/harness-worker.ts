@@ -22,6 +22,7 @@ import {
 	type HarnessWorkerData,
 	type HarnessWorkerStats,
 	type HostToWorker,
+	STEER_DELIVERED,
 	SUBAGENT_ACTIVITY,
 	SUBAGENT_CONFIRM_WAIT,
 	USAGE_LIMITS_EVENT,
@@ -277,11 +278,11 @@ setInterval(() => post({ type: "heartbeat", at: Date.now(), heapMb: Math.round(p
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 
-/** What the host gets of a subagent's run: its tool calls, its waits for the user, its account's limits, and now and then that it is alive. */
+/** What the host gets of a subagent's run: its tool calls, its waits for the user, which messages it read, its account's limits, and now and then that it is alive. */
 function subagentEvents(forward: (event: HarnessEvent) => void): (event: HarnessEvent) => void {
 	let saidAt = 0;
 	return (event) => {
-		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT) return forward(event);
+		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT || event.type === STEER_DELIVERED) return forward(event);
 		const now = Date.now();
 		if (now - saidAt < SUBAGENT_ACTIVITY_MS) return;
 		saidAt = now;
