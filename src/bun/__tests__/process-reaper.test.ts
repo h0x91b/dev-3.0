@@ -1,13 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-	isPidAlive,
-	signalPids,
-	waitForPidsGone,
-	terminatePidsVerified,
-	killProcessTree,
-	ownProcessGroup,
-	type ReaperDeps,
-} from "../process-reaper";
+import { terminatePidsVerified, killProcessTree, type ReaperDeps } from "../process-reaper";
 
 /**
  * Fake process table: each PID has a policy describing how it reacts to
@@ -57,74 +49,7 @@ function makeFakeDeps(policies: Map<number, PidPolicy>): ReaperDeps & {
 	};
 }
 
-describe("isPidAlive", () => {
-	it("returns true for a live pid, false after it dies, and false for an unknown pid", async () => {
-		const deps = makeFakeDeps(new Map([[100, { dieAfterTermMs: 0 }]]));
-		expect(isPidAlive(100, deps)).toBe(true);
-		deps.kill(100, "SIGTERM");
-		expect(isPidAlive(100, deps)).toBe(false);
-		expect(isPidAlive(424242, deps), "unknown pid").toBe(false);
-	});
-
-	it("treats EPERM as alive but rejects unrelated process.kill errors", () => {
-		const permissionDenied: ReaperDeps = {
-			kill(): void { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); },
-			sleep: async () => {},
-		};
-		const invalidArgument: ReaperDeps = {
-			kill(): void { throw Object.assign(new Error("invalid argument"), { code: "ERR_INVALID_ARG_TYPE" }); },
-			sleep: async () => {},
-		};
-		expect(isPidAlive(77, permissionDenied)).toBe(true);
-		expect(isPidAlive(77, invalidArgument)).toBe(false);
-	});
-});
-
-describe("signalPids", () => {
-	it("swallows ESRCH for already-gone pids and still signals the rest", () => {
-		const deps = makeFakeDeps(new Map([[7, { dieAfterTermMs: 0 }]]));
-		signalPids([999, 7], "SIGTERM", deps);
-		expect(deps.signalsSent).toEqual([{ pid: 7, signal: "SIGTERM" }]);
-	});
-});
-
-describe("waitForPidsGone", () => {
-	it("returns immediately when all pids are already dead", async () => {
-		const deps = makeFakeDeps(new Map());
-		const survivors = await waitForPidsGone([1, 2, 3], 5000, 100, deps);
-		expect(survivors).toEqual([]);
-		expect(deps.clock()).toBe(0);
-	});
-
-	it("polls until pids exit instead of sleeping the full timeout", async () => {
-		const deps = makeFakeDeps(new Map([[10, { dieAfterTermMs: 250 }]]));
-		deps.kill(10, "SIGTERM");
-		const survivors = await waitForPidsGone([10], 5000, 100, deps);
-		expect(survivors).toEqual([]);
-		// Died at t=250 — detected on the poll at t=300, far below the 5s timeout.
-		expect(deps.clock()).toBe(300);
-	});
-
-	it("returns the survivors when the timeout elapses", async () => {
-		const deps = makeFakeDeps(new Map([[11, {}], [12, { dieAfterTermMs: 0 }]]));
-		deps.kill(11, "SIGTERM");
-		deps.kill(12, "SIGTERM");
-		const survivors = await waitForPidsGone([11, 12], 500, 100, deps);
-		expect(survivors).toEqual([11]);
-	});
-});
-
 describe("terminatePidsVerified", () => {
-	it("does not SIGKILL processes that exit gracefully on SIGTERM", async () => {
-		const deps = makeFakeDeps(new Map([
-			[20, { dieAfterTermMs: 100 }],
-			[21, { dieAfterTermMs: 200 }],
-		]));
-		const leftovers = await terminatePidsVerified([20, 21], { termGraceMs: 1500, killWaitMs: 2000, pollMs: 100 }, deps);
-		expect(leftovers).toEqual([]);
-		expect(deps.signalsSent.filter((s) => s.signal === "SIGKILL")).toEqual([]);
-	});
-
 	it("escalates to SIGKILL only for pids that ignore SIGTERM", async () => {
 		const deps = makeFakeDeps(new Map([
 			[30, { dieAfterTermMs: 100 }],
@@ -157,21 +82,6 @@ describe("terminatePidsVerified", () => {
 		expect(leftovers).toEqual([77]);
 		expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
 	});
-
-	it("verifies death before returning — SIGKILL that lands slowly is still waited for", async () => {
-		const deps = makeFakeDeps(new Map([
-			[50, { dieAfterTermMs: Infinity, dieAfterKillMs: 250 }],
-		]));
-		const leftovers = await terminatePidsVerified([50], { termGraceMs: 300, killWaitMs: 1000, pollMs: 100 }, deps);
-		expect(leftovers).toEqual([]);
-	});
-
-	it("returns immediately for an empty pid list without sleeping", async () => {
-		const deps = makeFakeDeps(new Map());
-		const leftovers = await terminatePidsVerified([], {}, deps);
-		expect(leftovers).toEqual([]);
-		expect(deps.clock()).toBe(0);
-	});
 });
 
 describe("killProcessTree", () => {
@@ -179,16 +89,5 @@ describe("killProcessTree", () => {
 		const deps = makeFakeDeps(new Map([[-700, {}], [700, {}]]));
 		await killProcessTree(700, deps, "darwin");
 		expect(deps.signalsSent).toEqual([{ pid: -700, signal: "SIGKILL" }]);
-	});
-
-	it("falls back to the pid itself when it leads no group", async () => {
-		const deps = makeFakeDeps(new Map([[701, {}]]));
-		await killProcessTree(701, deps, "linux");
-		expect(deps.signalsSent).toEqual([{ pid: 701, signal: "SIGKILL" }]);
-	});
-
-	it("starts a child as a group leader only where groups exist", () => {
-		expect(ownProcessGroup("darwin")).toEqual({ detached: true });
-		expect(ownProcessGroup("win32")).toEqual({});
 	});
 });

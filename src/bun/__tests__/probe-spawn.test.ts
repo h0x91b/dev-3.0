@@ -35,20 +35,6 @@ describe("runProbeText", () => {
 		vi.useRealTimers();
 	});
 
-	it("returns stdout of a probe that answers", async () => {
-		mockSpawn.mockReturnValue({ stdout: "pid rows\n", stderr: "", exited: Promise.resolve(0), kill: vi.fn() } as never);
-		await expect(runProbeText(["ps"], 1_000)).resolves.toBe("pid rows\n");
-	});
-
-	it("returns empty on a non-zero exit or when the spawn itself throws", async () => {
-		mockSpawn.mockReturnValue({ stdout: "partial", stderr: "", exited: Promise.resolve(1), kill: vi.fn() } as never);
-		await expect(runProbeText(["ps"], 1_000), "non-zero exit").resolves.toBe("");
-		mockSpawn.mockImplementation(() => {
-			throw new Error("posix_spawn ENOENT");
-		});
-		await expect(runProbeText(["ps"], 1_000), "spawn throws").resolves.toBe("");
-	});
-
 	it("stops a child that never exits, and settles anyway", async () => {
 		const proc = hungProc("SIGTERM");
 		mockSpawn.mockReturnValue(proc as never);

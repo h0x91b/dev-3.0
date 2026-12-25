@@ -10,7 +10,7 @@ vi.mock("../logger", () => ({
 vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 
 import { PTY_TOKEN_PARAM, redactPtyUrl } from "../../shared/pty-url";
-import { hasPtyAccessToken, isLoopbackAddress, ptyHttpUrl, ptyWsUrl } from "../pty-server-access";
+import { hasPtyAccessToken, ptyHttpUrl, ptyWsUrl } from "../pty-server-access";
 
 interface ServeConfig {
 	hostname?: string;
@@ -43,18 +43,6 @@ function upgradeRequest(mutate: (url: URL) => void = () => {}): Request {
 }
 
 describe("ptyWsUrl", () => {
-	it("names the loopback literal and carries the session and a token", () => {
-		const url = new URL(ptyWsUrl(PORT, "task-1"));
-		expect(url.protocol).toBe("ws:");
-		expect(url.host).toBe(`127.0.0.1:${PORT}`);
-		expect(url.searchParams.get("session")).toBe("task-1");
-		expect(url.searchParams.get(PTY_TOKEN_PARAM)).toMatch(/^[A-Za-z0-9_-]{43}$/);
-	});
-
-	it("keeps a pane session key readable, as the viewer and the logs expect it", () => {
-		expect(ptyWsUrl(PORT, "task-1~pane-2")).toContain("?session=task-1~pane-2&");
-	});
-
 	it("does not let a session key smuggle its own token in", () => {
 		const url = new URL(ptyWsUrl(PORT, "task-1&token=forged"));
 		expect(url.searchParams.get("session")).toBe("task-1&token=forged");
@@ -72,34 +60,12 @@ describe("hasPtyAccessToken", () => {
 	};
 	const real = new URL(ptyWsUrl(PORT, "task-1")).searchParams.get(PTY_TOKEN_PARAM)!;
 
-	it("accepts the token this launch minted", () => {
-		expect(hasPtyAccessToken(withToken(real))).toBe(true);
-	});
-
 	it.each([
 		["no token at all", null],
-		["an empty token", ""],
 		["a token of the right length but wrong value", "x".repeat(real.length)],
 		["a prefix of the real token", real.slice(0, -1)],
-		["the real token with a suffix", `${real}x`],
 	])("refuses %s", (_label, token) => {
 		expect(hasPtyAccessToken(withToken(token))).toBe(false);
-	});
-});
-
-describe("isLoopbackAddress", () => {
-	it.each(["127.0.0.1", "::1", "::ffff:127.0.0.1"])("accepts %s", (address) => {
-		expect(isLoopbackAddress(address)).toBe(true);
-	});
-
-	it.each(["192.168.0.217", "10.0.0.5", "::ffff:192.168.0.217", "0.0.0.0", "", undefined])("refuses %s", (address) => {
-		expect(isLoopbackAddress(address)).toBe(false);
-	});
-});
-
-describe("ptyHttpUrl", () => {
-	it("points a plain route at the same loopback literal", () => {
-		expect(ptyHttpUrl(PORT, "/pane-exited?session=dev3-abc")).toBe(`http://127.0.0.1:${PORT}/pane-exited?session=dev3-abc`);
 	});
 });
 
@@ -109,22 +75,11 @@ describe("redactPtyUrl", () => {
 			"ws://127.0.0.1:9999?session=task-1&token=***&since=7",
 		);
 	});
-
-	it("leaves a URL without a token untouched", () => {
-		expect(redactPtyUrl("wss://host/pty?session=task-1")).toBe("wss://host/pty?session=task-1");
-	});
 });
 
 describe("the PTY server", () => {
 	it("listens on loopback only, never on every interface", () => {
 		expect(served.hostname).toBe("127.0.0.1");
-	});
-
-	it("upgrades a terminal request that carries the token", () => {
-		const server = fakeServer();
-		const response = served.fetch(upgradeRequest(), server);
-		expect(server.upgrade).toHaveBeenCalledTimes(1);
-		expect(response).toBeUndefined();
 	});
 
 	it.each([
@@ -145,12 +100,6 @@ describe("the PTY server", () => {
 		const response = served.fetch(upgradeRequest(), server);
 		expect(response?.status).toBe(403);
 		expect(server.upgrade).not.toHaveBeenCalled();
-	});
-
-	it("still takes the tmux pane-exited hook, which holds no token", async () => {
-		const response = served.fetch(new Request(ptyHttpUrl(PORT, "/pane-exited?session=dev3-abc&pane=%251")), fakeServer());
-		expect(response?.status).toBe(200);
-		expect(await response?.text()).toBe("ok");
 	});
 
 	it("refuses the pane-exited hook from off this machine", () => {

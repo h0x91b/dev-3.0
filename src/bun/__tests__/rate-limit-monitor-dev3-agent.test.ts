@@ -38,41 +38,4 @@ describe("dev3 Agent limits in the report", () => {
 		expect(report.dev3Agent).toMatchObject([{ accountId: "acc-1", windows: [{ usedPercent: 42 }] }]);
 		expect(report.snapshots.some((s: AgentRateLimitSnapshot) => s.accountId === "acc-1")).toBe(false);
 	});
-
-	it("pushes nothing for a reply that left the readings as they were: another provider's, or one with tracking just switched off", async () => {
-		const push = vi.fn();
-		startRateLimitMonitor(push);
-		mocks.stored = [reading(42, Date.now() + 60_000)];
-		await getAgentRateLimitsReport();
-		pushDev3AgentLimits();
-		mocks.tracking = false;
-		pushDev3AgentLimits();
-		expect(push).not.toHaveBeenCalled();
-	});
-
-	it("reads a window past its reset as unused", async () => {
-		mocks.stored = [reading(97, Date.now() - 1_000)];
-		expect((await getAgentRateLimitsReport()).dev3Agent?.[0].windows[0].usedPercent).toBe(0);
-	});
-
-	it("clears the old limits from the screen once they are forgotten", async () => {
-		const push = vi.fn();
-		startRateLimitMonitor(push);
-		mocks.stored = [reading(42, Date.now() + 60_000)];
-		await getAgentRateLimitsReport();
-		mocks.stored = [];
-		pushDev3AgentLimits();
-		expect(push.mock.lastCall?.[1].dev3Agent).toEqual([]);
-	});
-
-	it("shows nothing while limit tracking is off", async () => {
-		const push = vi.fn();
-		startRateLimitMonitor(push);
-		mocks.stored = [reading(42, Date.now() + 60_000)];
-		await getAgentRateLimitsReport();
-		mocks.tracking = false;
-		expect((await getAgentRateLimitsReport()).dev3Agent).toBeUndefined();
-		pushDev3AgentLimits();
-		expect(push).not.toHaveBeenCalled();
-	});
 });

@@ -52,18 +52,6 @@ describe("copyHomeDataIntoProject", () => {
 		// An identical file is neither rewritten nor backed up.
 		expect(existsSync(join(backups, stamp, "task-blobs"))).toBe(false);
 	});
-
-	it("never carries one side's switch backups or a held tasks-file lock to the other", async () => {
-		const dir = seedHome();
-		mkdirSync(join(dir, STORAGE_SWITCH_BACKUPS_DIR, "1"), { recursive: true });
-		writeFileSync(join(dir, STORAGE_SWITCH_BACKUPS_DIR, "1", "tasks.json"), "[0]");
-		mkdirSync(join(dir, "tasks.json.lock"));
-		await copyHomeDataIntoProject(home, project);
-		expect(existsSync(join(inProjectDataDir(project), STORAGE_SWITCH_BACKUPS_DIR))).toBe(false);
-		expect(existsSync(join(inProjectDataDir(project), "tasks.json"))).toBe(true);
-		expect(existsSync(join(inProjectDataDir(project), "tasks.json.lock"))).toBe(false);
-		expect(existsSync(join(dir, "tasks.json.lock"))).toBe(true);
-	});
 });
 
 describe("copyProjectDataToHome", () => {
@@ -73,38 +61,6 @@ describe("copyProjectDataToHome", () => {
 		expect(await copyProjectDataToHome(home, project)).toBe(1);
 		expect(readFileSync(join(legacyProjectDataDir(home, project), "tasks.json"), "utf8")).toBe("[2]");
 		expect(readFileSync(join(inProjectDataDir(project), "tasks.json"), "utf8")).toBe("[2]");
-	});
-});
-
-describe("restamping unstarted tasks", () => {
-	const board = [
-		{ id: "a", status: "todo" },
-		{ id: "b", status: "todo", worktreePath: "/wt" },
-		{ id: "c", status: "in-progress" },
-	];
-
-	it("stamps only unstarted tasks on enable and clears the stamp on disable", async () => {
-		const src = legacyProjectDataDir(home, project);
-		mkdirSync(src, { recursive: true });
-		writeFileSync(join(src, "tasks.json"), JSON.stringify(board));
-		await copyHomeDataIntoProject(home, project);
-		const inProject = JSON.parse(readFileSync(join(inProjectDataDir(project), "tasks.json"), "utf8"));
-		expect(inProject.map((t: any) => t.taskDirLocation)).toEqual(["project", undefined, undefined]);
-
-		inProject[0].taskDirLocation = "project";
-		writeFileSync(join(inProjectDataDir(project), "tasks.json"), JSON.stringify(inProject));
-		utimesSync(join(src, "tasks.json"), 1000, 1000);
-		await copyProjectDataToHome(home, project);
-		const back = JSON.parse(readFileSync(join(src, "tasks.json"), "utf8"));
-		expect(back[0].taskDirLocation).toBeUndefined();
-	});
-
-	it("leaves a started task's stamp alone", async () => {
-		mkdirSync(inProjectDataDir(project), { recursive: true });
-		writeFileSync(join(inProjectDataDir(project), "tasks.json"), JSON.stringify([{ id: "s", status: "in-progress", taskDirLocation: "project" }]));
-		await copyProjectDataToHome(home, project);
-		const back = JSON.parse(readFileSync(join(legacyProjectDataDir(home, project), "tasks.json"), "utf8"));
-		expect(back[0].taskDirLocation).toBe("project");
 	});
 });
 

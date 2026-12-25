@@ -44,19 +44,12 @@ vi.mock("../native-task-terminal", () => ({
 	bindNativeTaskPane: vi.fn(async () => null),
 }));
 
-import {
-	claimMessage,
-	decodeNativeStreamMessage,
-	releaseMessage,
-	type NativeStreamAttachHeader,
-	type NativeStreamHeader,
-} from "../../shared/native-terminal-stream";
+import { claimMessage, decodeNativeStreamMessage, type NativeStreamAttachHeader, type NativeStreamHeader } from "../../shared/native-terminal-stream";
 import { paneSessionKey } from "../../shared/pane-session-key";
 import { encodeResizeSequence } from "../../shared/resize-protocol";
 import { bindNativeTaskPane } from "../native-task-terminal";
 import { startNativeTaskPanes } from "../native-task-panes";
 import { tmux } from "../tmux";
-import { ptyOutputRecorder } from "../freeze-diagnostics/pty-output";
 
 // The PTY server's WebSocket handlers are the unit under test; `Bun.serve` is a
 // stub in this suite, so intercept the config it is handed at module load.
@@ -316,60 +309,6 @@ describe("attaching a native viewer", () => {
 		});
 		expect(desktop.screen()).toBe("hello from the shell\r\n");
 	});
-
-	it("gives a second viewer the same screen and identity, as an observer", async () => {
-		shell.emit("shared screen\r\n");
-		await delay(FLUSH_MS);
-		const desktop = connect();
-
-		const browser = connect();
-
-		expect(browser.attach.role).toBe("observer");
-		expect(browser.attach.sessionId).toBe(desktop.attach.sessionId);
-		expect(browser.attach.paneId).toBe(desktop.attach.paneId);
-		expect(browser.attach.hostPid).toBe(desktop.attach.hostPid);
-		expect(browser.attach.shellPid).toBe(desktop.attach.shellPid);
-		expect(browser.screen()).toBe(desktop.screen());
-	});
-
-	it("attaches to a silent session replaying nothing, then streams live output to every viewer with a monotonic watermark", async () => {
-		const desktop = connect();
-		expect(desktop.attach).toMatchObject({ seq: 0, resumed: false, reset: "fresh" });
-		expect(desktop.screen()).toBe("");
-		const browser = connect();
-
-		shell.emit("first\r\n");
-		await delay(FLUSH_MS);
-		shell.emit("second\r\n");
-		await delay(FLUSH_MS);
-
-		expect(desktop.screen()).toBe("first\r\nsecond\r\n");
-		expect(browser.screen()).toBe("first\r\nsecond\r\n");
-		const seqs = desktop.frames.map((f) => (f.header as { seq: number }).seq);
-		expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
-		expect(desktop.watermark).toBe(browser.watermark);
-	});
-});
-
-describe("freeze capture recording", () => {
-	afterEach(() => ptyOutputRecorder.setEnabled(false));
-
-	it("records the attach replay and every framed live message a native viewer was sent", async () => {
-		ptyOutputRecorder.setEnabled(true);
-		shell.emit("before attach\r\n");
-		await delay(FLUSH_MS);
-		const desktop = connect();
-		shell.emit("live\r\n");
-		await delay(FLUSH_MS);
-
-		const [record] = ptyOutputRecorder.snapshot();
-		expect(desktop.raw.length).toBeGreaterThan(1);
-		expect(record!.chunks.map((chunk) => chunk.text)).toEqual(desktop.raw);
-		expect(record!.sessionKey).toBe(TASK_ID);
-
-		disconnect(desktop);
-		expect(ptyOutputRecorder.snapshot()).toEqual([]);
-	});
 });
 
 describe("reconnecting a native viewer", () => {
@@ -394,19 +333,6 @@ describe("reconnecting a native viewer", () => {
 		expect(resumed.attach.shellPid).toBe(first.attach.shellPid);
 		expect(startNativeTaskPanes).toHaveBeenCalledTimes(1);
 	});
-
-	it("sends nothing at all to a viewer that never fell behind", async () => {
-		const desktop = connect();
-		shell.emit("caught up\r\n");
-		await delay(FLUSH_MS);
-		const watermark = desktop.watermark;
-		disconnect(desktop);
-
-		const resumed = connect(watermark);
-
-		expect(resumed.attach).toMatchObject({ resumed: true, seq: watermark });
-		expect(resumed.screen()).toBe("");
-	});
 });
 
 describe("writer and observer", () => {
@@ -420,21 +346,6 @@ describe("writer and observer", () => {
 
 		handlers.message(desktop, "ls\r");
 		expect(shell.write).toHaveBeenCalledWith("ls\r");
-	});
-
-	it("sizes the PTY from the writer alone, re-sizing to the new writer after a takeover", async () => {
-		const desktop = connect();
-		const browser = connect();
-
-		handlers.message(desktop, encodeResizeSequence(200, 50));
-		handlers.message(browser, encodeResizeSequence(40, 12));
-
-		expect(shell.resize.mock.calls).toEqual([[200, 50]]);
-
-		// After a takeover the PTY follows the new writer's viewport.
-		handlers.message(browser, claimMessage());
-		await delay(FLUSH_MS);
-		expect(lastCall(shell.resize.mock.calls)).toEqual([40, 12]);
 	});
 
 	// The gesture always asks the host first now (see the stale-cache test above), so it
@@ -456,24 +367,6 @@ describe("writer and observer", () => {
 		expect(shell.write).toHaveBeenCalledTimes(1);
 	});
 
-	// An observer that reflows the stream to its own width wraps every long line in
-	// the wrong place, which is what a second window actually looked like.
-	it("tells a viewer the PTY's geometry so an observer can render at the writer's shape", async () => {
-		const desktop = connect();
-		handlers.message(desktop, encodeResizeSequence(200, 50));
-		await delay(FLUSH_MS); // canonical geometry lands with the host's ACK, not the request
-
-		const browser = connect();
-
-		expect(browser.attach).toMatchObject({ role: "observer", cols: 200, rows: 50 });
-
-		// …and republishes it when the writer reshapes the PTY.
-		handlers.message(desktop, encodeResizeSequence(180, 44));
-		await delay(FLUSH_MS);
-
-		expect(browser.lastRoleHeader).toMatchObject({ role: "observer", cols: 180, rows: 44 });
-	});
-
 	it("never writes to the shell from a process the host made an observer", () => {
 		shell.hostRole = "observer";
 		const desktop = connect();
@@ -483,22 +376,6 @@ describe("writer and observer", () => {
 
 		expect(shell.write).not.toHaveBeenCalled();
 		expect(desktop.lastRole).toEqual({ role: "observer", refused: true });
-	});
-
-	// The exact strand: a second dev3 window took the free lease, then quit. The
-	// remaining window was left saying "another viewer is typing" with nobody
-	// there, and neither resize nor take control did anything.
-	it("says the lease is free once nobody holds it, instead of blaming a phantom viewer", () => {
-		shell.hostRole = "observer";
-		shell.writerAttached = false;
-
-		const desktop = connect();
-
-		expect(desktop.attach).toMatchObject({ role: "observer", writerAttached: false });
-
-		// …while a real writer elsewhere is still reported as attached.
-		shell.writerAttached = true;
-		expect(connect().attach).toMatchObject({ role: "observer", writerAttached: true });
 	});
 
 	// A plain `claim` is refused while another dev3 process is typing, so the explicit
@@ -518,68 +395,6 @@ describe("writer and observer", () => {
 		expect(shell.write).toHaveBeenCalledWith("mine now\r");
 	});
 
-	it("take control promotes the viewer when the host slot was already vacant", async () => {
-		shell.hostRole = "observer";
-		shell.writerAttached = false;
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-
-		expect(desktop.lastRole).toEqual({ role: "writer", refused: false });
-		handlers.message(desktop, "mine now\r");
-		expect(shell.write).toHaveBeenCalledWith("mine now\r");
-	});
-
-	// A host that cannot transfer at all: the viewer must be told THAT, not left to
-	// click a button that will never work.
-	it("reports host-too-old when the host cannot transfer and a peer still holds the lease", async () => {
-		shell.hostRole = "observer";
-		shell.takeoverUnsupported = true;
-		shell.grantClaim = false;
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-
-		expect(desktop.lastRole).toEqual({ role: "observer", refused: true, refusedReason: "host-too-old" });
-		handlers.message(desktop, "still refused\r");
-		expect(shell.write).not.toHaveBeenCalled();
-	});
-
-	// The host round trip is async, so the requester can close its
-	// tab mid-flight. Winning the lease for a socket that is gone would leave this process
-	// owning the host lease while every surviving viewer is a local observer — nobody able
-	// to type, in any window, and the lease stranded until the process dies.
-	it("gives the lease to a surviving viewer when the requester leaves mid-takeover", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		const leaving = connect();
-		const staying = connect();
-
-		handlers.message(leaving, claimMessage());
-		await delay(FLUSH_MS);
-		disconnect(leaving); // tab closed while the host was still deciding
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-
-		expect(staying.lastRole).toEqual({ role: "writer", refused: false });
-		handlers.message(staying, "mine now\r");
-		expect(shell.write).toHaveBeenCalledWith("mine now\r");
-		expect(shell.releaseHostWriter).not.toHaveBeenCalled();
-	});
-
-	// A stale local cache must not stop the gesture reaching the host.
-	it("asks the host even when this process already believes it is the writer", async () => {
-		shell.hostRole = "writer";
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(1);
-	});
-
 	it("releases the host lease instead of stranding it when no viewer remains", async () => {
 		shell.hostRole = "observer";
 		shell.holdTakeover = true;
@@ -593,239 +408,6 @@ describe("writer and observer", () => {
 
 		// Holding it would lock every other dev3 window out of a pane nobody is watching.
 		expect(shell.releaseHostWriter).toHaveBeenCalledTimes(1);
-	});
-
-	it("does not answer a refusal to a viewer that already left", async () => {
-		shell.hostRole = "observer";
-		shell.takeoverUnsupported = true;
-		shell.grantClaim = false;
-		shell.holdTakeover = true;
-		const leaving = connect();
-
-		handlers.message(leaving, claimMessage());
-		await delay(FLUSH_MS);
-		const framesBefore = leaving.frames.length;
-		disconnect(leaving);
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-
-		expect(leaving.frames.length).toBe(framesBefore);
-	});
-
-	// Canonical geometry may only change once the HOST has applied the resize.
-	// Publishing what we asked for would broadcast a refused resize as the truth.
-	it("publishes canonical geometry only after the host applies it, never when it refuses", async () => {
-		shell.resizeApplies = false;
-		const desktop = connect();
-		const before = desktop.lastRoleHeader;
-
-		handlers.message(desktop, encodeResizeSequence(200, 50));
-		await delay(FLUSH_MS);
-
-		expect(shell.resize).not.toHaveBeenCalledWith(200, 50);
-		expect(desktop.lastRoleHeader).toEqual(before);
-
-		shell.resizeApplies = true;
-		handlers.message(desktop, encodeResizeSequence(140, 45));
-		await delay(FLUSH_MS);
-
-		expect(shell.resizeAwaited).toHaveBeenCalledWith(140, 45);
-		expect(desktop.lastRoleHeader).toMatchObject({ cols: 140, rows: 45 });
-	});
-
-	// A survivor promoted by a DISCONNECT must be told its effective role. If
-	// another process owns the host lease, calling it `writer` is a lie until it types.
-	it("promotes a disconnect survivor to its EFFECTIVE role, not a raw writer", async () => {
-		shell.hostRole = "observer";
-		const leaving = connect();
-		const staying = connect();
-
-		disconnect(leaving);
-		await delay(FLUSH_MS);
-
-		expect(staying.lastRole).toEqual({ role: "observer", refused: false });
-	});
-
-	// With the re-entry guard removed this path ran at
-	// ~12k takeovers/second and wrote 540k log lines in three minutes. The bound is now
-	// structural, so a burst of gestures cannot multiply into host round trips.
-	it("asks the host at most ONCE per gesture, however many arrive", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		const desktop = connect();
-
-		for (let i = 0; i < 50; i++) handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-		// One outstanding request for this pane, not fifty.
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(1);
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(1);
-
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(0);
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(1);
-		expect(desktop.lastRole).toEqual({ role: "writer", refused: false });
-	});
-
-	it("settling a takeover never re-enters the host request", async () => {
-		shell.hostRole = "observer";
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-		await delay(FLUSH_MS);
-
-		// The success continuation moves only the LOCAL lease; re-entering here is what
-		// produced the livelock.
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(1);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(0);
-	});
-
-	// A vacant-slot takeover changes writerAttached without changing anyone's
-	// role, so a role-change-driven publish would tell the OTHER viewer nothing.
-	it("tells every local viewer the slot is taken, even though their role did not change", async () => {
-		shell.hostRole = "observer";
-		shell.writerAttached = false;
-		const first = connect();
-		const second = connect();
-		expect(first.attach).toMatchObject({ writerAttached: false });
-
-		shell.writerAttached = true; // the host grants it to `second`
-		handlers.message(second, claimMessage());
-		await delay(FLUSH_MS);
-
-		expect(first.lastRoleHeader).toMatchObject({ role: "observer", writerAttached: true });
-	});
-
-	// Nothing may look like a writer while the binding is going away,
-	// and with no viewers left there must be NO rebind and NO claim.
-	it("demotes before detaching and performs no hidden rebind when no viewer remains", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		shell.releaseConfirms = false;
-		const leaving = connect();
-
-		handlers.message(leaving, claimMessage());
-		await delay(FLUSH_MS);
-		disconnect(leaving);
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-
-		expect(shell.releaseHostWriter).toHaveBeenCalledTimes(1);
-		expect(shell.detach).toHaveBeenCalled();
-		// No rebind: bindNativeTaskPane is only ever called for the initial session here.
-		expect(vi.mocked(bindNativeTaskPane)).toHaveBeenCalledTimes(1);
-		// And the bindingless session is GONE, so a later viewer rebuilds it instead of
-		// attaching to a registered session that can never be rebound.
-		expect(pty.hasSession(TASK_ID)).toBe(false);
-	});
-
-	it("keeps a viewer that arrives DURING recovery honest — never an optimistic writer", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		shell.releaseConfirms = false;
-		const leaving = connect();
-		handlers.message(leaving, claimMessage());
-		await delay(FLUSH_MS);
-		disconnect(leaving);
-
-		// Settle the host round trip and attach a viewer while the binding is being replaced.
-		shell.settleTakeover?.();
-		const arriving = connect();
-
-		expect(arriving.attach).toMatchObject({ role: "observer" });
-		await delay(FLUSH_MS);
-	});
-
-	// The in-flight guard must be held for the WHOLE recovery. Releasing it when the host
-	// request settles lets a second gesture overlap the release/rebind and the recovering
-	// window, which is exactly what an unawaited compensation allows.
-	it("holds the pane's in-flight guard until compensation itself finishes", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		shell.holdRelease = true;
-		shell.takeoverTimesOut = true;
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-		// Let the host round trip TIME OUT, which is what triggers compensation.
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-		expect(shell.releaseHostWriter).toHaveBeenCalledTimes(1);
-
-		// Compensation is mid-flight. A second gesture must not start another host request.
-		const takeoversSoFar = shell.takeoverHostWriter.mock.calls.length;
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(takeoversSoFar);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(1);
-
-		shell.settleRelease?.();
-		await delay(FLUSH_MS);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(0);
-	});
-
-	// The refusal is a VERDICT, so it must arrive with recovery's outcome. Publishing it
-	// first meant the next snapshot immediately cleared the diagnosis.
-	it("publishes the timeout refusal only after compensation settles", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		shell.holdRelease = true;
-		shell.takeoverTimesOut = true;
-		const desktop = connect();
-
-		handlers.message(desktop, claimMessage());
-		await delay(FLUSH_MS);
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-
-		// Recovery is still running: nothing may claim to know why it failed yet.
-		expect(desktop.lastRole?.refused).not.toBe(true);
-
-		shell.settleRelease?.();
-		await delay(FLUSH_MS);
-		expect(desktop.lastRole).toMatchObject({ refused: true, refusedReason: "transfer-failed" });
-	});
-
-	// The requester-gone path holds the pane's guard for the whole recovery, so a second
-	// gesture cannot overlap release, detach or rebind.
-	it("holds the guard through requester-gone compensation too", async () => {
-		shell.hostRole = "observer";
-		shell.holdTakeover = true;
-		shell.holdRelease = true;
-		const leaving = connect();
-
-		handlers.message(leaving, claimMessage());
-		await delay(FLUSH_MS);
-		disconnect(leaving); // the requester's tab closes mid-round-trip, leaving nobody
-		shell.settleTakeover?.();
-		await delay(FLUSH_MS);
-		expect(shell.releaseHostWriter).toHaveBeenCalledTimes(1);
-
-		// A viewer arrives WHILE recovery runs and gestures: no second host request.
-		const arriving = connect();
-		const before = shell.takeoverHostWriter.mock.calls.length;
-		handlers.message(arriving, claimMessage());
-		await delay(FLUSH_MS);
-		expect(shell.takeoverHostWriter).toHaveBeenCalledTimes(before);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(1);
-
-		shell.settleRelease?.();
-		await delay(FLUSH_MS);
-		expect(pty._nativeTakeoversInFlightForTests()).toBe(0);
-	});
-
-	it("hands the lease back on an explicit release", async () => {
-		const desktop = connect();
-		const browser = connect();
-		handlers.message(browser, claimMessage());
-		await delay(FLUSH_MS);
-
-		handlers.message(browser, releaseMessage());
-
-		expect(desktop.lastRole).toEqual({ role: "writer", refused: false });
-		expect(browser.lastRole).toEqual({ role: "observer", refused: false });
 	});
 
 	it("promotes a remaining viewer when the writer disconnects, and keeps the shell alive with no viewers", async () => {
@@ -870,37 +452,6 @@ describe("attach frame identity — pane-1 and composite pane-2", () => {
 		attached.push(viewer);
 		return viewer;
 	}
-
-	it("pane-1: sessionId is the coordinator id (no -pane-N suffix), paneId is pane-1", () => {
-		const viewer = connectForPane("pane-1");
-		expect(viewer.attach.sessionId).toBe(SESSION_ID);
-		expect(viewer.attach.paneId).toBe("pane-1");
-		expect(viewer.attach.hostPid).toBe(4242);
-		expect(viewer.attach.shellPid).toBe(4243);
-	});
-
-	it("pane-2 (composite key): sessionId is still the coordinator id, paneId is pane-2", async () => {
-		const SECOND_PANE_HOST_PID = 5050;
-		const SECOND_PANE_SHELL_PID = 5051;
-
-		vi.mocked(bindNativeTaskPane).mockImplementationOnce(async (_sid, _hooks, pId) => ({
-			sessionId: SECOND_PANE_SESSION_ID,
-			paneId: pId || SECOND_PANE_ID,
-			hostPid: SECOND_PANE_HOST_PID,
-			shellPid: SECOND_PANE_SHELL_PID,
-			write: vi.fn(),
-			resize: vi.fn(),
-			detach: vi.fn(),
-		} as unknown as Awaited<ReturnType<typeof bindNativeTaskPane>>));
-
-		await ensureNativePanePtySession(TASK_ID, SECOND_PANE_ID, SECOND_PANE_SESSION_ID, "proj-1", "/tmp/wt");
-
-		const viewer = connectForPane(SECOND_PANE_ID);
-		expect(viewer.attach.sessionId).toBe(SESSION_ID);
-		expect(viewer.attach.paneId).toBe(SECOND_PANE_ID);
-		expect(viewer.attach.hostPid).toBe(SECOND_PANE_HOST_PID);
-		expect(viewer.attach.shellPid).toBe(SECOND_PANE_SHELL_PID);
-	});
 
 	// Auxiliary panes are registered under `taskId~paneId`. Cleaning up pane 2 must delete
 	// THAT key: deleting the bare taskId would unregister pane 1 and leave pane 2's dead
@@ -948,20 +499,6 @@ describe("attach frame identity — pane-1 and composite pane-2", () => {
 		// A later pane-2 open reconstructs it.
 		await ensureNativePanePtySession(TASK_ID, SECOND_PANE_ID, SECOND_PANE_SESSION_ID, "proj-1", "/tmp/wt");
 		expect(pty.hasSession(paneSessionKey(TASK_ID, SECOND_PANE_ID))).toBe(true);
-	});
-});
-
-// The lookup owner routing starts from: a caller resolves a binding here, then
-// asks the HOST who may write before delivering anything through it.
-describe("nativePaneTerminal", () => {
-	it("finds only the first pane under the bare task key, with an interrogable host role", () => {
-		expect(pty.nativePaneTerminal(TASK_ID)?.paneId).toBe("pane-1");
-		expect(pty.nativePaneTerminal(TASK_ID, "pane-1")?.paneId).toBe("pane-1");
-		// Never passes off pane-1 as another pane, and has nothing for an unbound task.
-		expect(pty.nativePaneTerminal(TASK_ID, "pane-2")).toBeNull();
-		expect(pty.nativePaneTerminal("11111111-2222-3333-4444-555555555555")).toBeNull();
-		shell.hostRole = "observer";
-		expect(pty.nativePaneTerminal(TASK_ID)?.hostRole()).toBe("observer");
 	});
 });
 

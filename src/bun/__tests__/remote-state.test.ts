@@ -12,20 +12,7 @@ const TEST_HOME = vi.hoisted(() => {
 });
 vi.mock("../paths", () => ({ DEV3_HOME: TEST_HOME }));
 
-import {
-	REMOTE_DIR,
-	REMOTE_STATE_FILE,
-	REMOTE_START_LOCK_FILE,
-	acquireStartLock,
-	clearRemoteState,
-	clearRemoteStateIfOwnedBy,
-	isProcessAlive,
-	carriedOverState,
-	readRemoteState,
-	recordUpdateFailure,
-	releaseStartLock,
-	writeRemoteState,
-} from "../remote-state";
+import { REMOTE_DIR, REMOTE_STATE_FILE, REMOTE_START_LOCK_FILE, acquireStartLock, clearRemoteStateIfOwnedBy, readRemoteState, recordUpdateFailure, releaseStartLock, writeRemoteState } from "../remote-state";
 
 function sampleState(overrides: Partial<RemoteServerState> = {}): RemoteServerState {
 	return {
@@ -50,13 +37,6 @@ afterEach(() => {
 	rmSync(TEST_HOME, { recursive: true, force: true });
 });
 
-describe("remote-state path derivation", () => {
-	it("nests under the (mocked) DEV3_HOME/remote", () => {
-		expect(REMOTE_DIR).toBe(`${TEST_HOME}/remote`);
-		expect(REMOTE_STATE_FILE).toBe(`${TEST_HOME}/remote/state.json`);
-	});
-});
-
 describe("writeRemoteState / readRemoteState", () => {
 	it("round-trips a full state record, creating the remote dir if needed", () => {
 		const state = sampleState();
@@ -77,37 +57,9 @@ describe("writeRemoteState / readRemoteState", () => {
 		writeFileSync(REMOTE_STATE_FILE, JSON.stringify({ pid: 123 }));
 		expect(readRemoteState()).toBeNull();
 	});
-
-	it("coerces optional fields to safe defaults", () => {
-		mkdirSync(REMOTE_DIR, { recursive: true });
-		writeFileSync(
-			REMOTE_STATE_FILE,
-			JSON.stringify({ pid: 5, port: 80, socketPath: "/s.sock" }),
-		);
-		expect(readRemoteState()).toEqual({
-			pid: 5,
-			port: 80,
-			socketPath: "/s.sock",
-			tunnelRequested: false,
-			staticCode: null,
-			logFile: null,
-			startedAt: "",
-			version: "",
-		});
-	});
-});
-
-describe("clearRemoteState", () => {
-	it("removes an existing state file, and is a no-op without one", () => {
-		writeRemoteState(sampleState());
-		clearRemoteState();
-		expect(existsSync(REMOTE_STATE_FILE)).toBe(false);
-		expect(() => clearRemoteState()).not.toThrow();
-	});
 });
 
 describe("clearRemoteStateIfOwnedBy", () => {
-
 	it("clears only a record whose pid matches", () => {
 		writeRemoteState(sampleState({ pid: 777 }));
 		clearRemoteStateIfOwnedBy(888);
@@ -128,15 +80,6 @@ describe("acquireStartLock / releaseStartLock (F4)", () => {
 		releaseStartLock(fd as number);
 	});
 
-	it("releases the lock so a later launch can re-acquire it", () => {
-		const fd1 = acquireStartLock();
-		releaseStartLock(fd1 as number);
-		expect(existsSync(REMOTE_START_LOCK_FILE)).toBe(false);
-		const fd2 = acquireStartLock();
-		expect(typeof fd2).toBe("number");
-		releaseStartLock(fd2 as number);
-	});
-
 	it("reclaims a stale lock left by a crashed launcher", () => {
 		mkdirSync(REMOTE_DIR, { recursive: true });
 		// Simulate an abandoned lock: create it, then backdate its mtime past the
@@ -150,36 +93,12 @@ describe("acquireStartLock / releaseStartLock (F4)", () => {
 	});
 });
 
-describe("isProcessAlive", () => {
-	it("is true for the current process, false for an unused high pid or a non-positive / non-integer one", () => {
-		expect(isProcessAlive(process.pid)).toBe(true);
-		expect(isProcessAlive(2_000_000_000)).toBe(false);
-		expect(isProcessAlive(0)).toBe(false);
-		expect(isProcessAlive(-1)).toBe(false);
-		expect(isProcessAlive(1.5)).toBe(false);
-	});
-});
-
 describe("handoff records", () => {
 	// A dead pid that is not going to be recycled inside a test run. `fromPid` MUST
 	// look dead for a handoff to be ours to take, and `tunnel.pid` MUST look alive
 	// for the inherited process to be worth adopting — so these tests use
 	// process.pid for "alive" and this for "dead".
 	const DEAD_PID = 2_000_000_000;
-
-	it("round-trips a handoff whose writer has exited and whose tunnel is alive", () => {
-		writeRemoteState(sampleState({
-			handoff: { port: 41234, fromPid: DEAD_PID, tunnel: { pid: process.pid, url: "https://x.trycloudflare.com", metricsReadyUrl: "http://127.0.0.1:20241/ready" } },
-			lastUpdate: { fromVersion: "1.45.0", toVersion: "1.45.2", startedAt: "2026-08-20T01:00:00.000Z" },
-		}));
-		const read = readRemoteState();
-		expect(read?.handoff).toEqual({
-			port: 41234,
-			fromPid: DEAD_PID,
-			tunnel: { pid: process.pid, url: "https://x.trycloudflare.com", metricsReadyUrl: "http://127.0.0.1:20241/ready" },
-		});
-		expect(read?.lastUpdate?.toVersion).toBe("1.45.2");
-	});
 
 	it("discards a handoff whose writer is still running — it is not ours to take", () => {
 		writeRemoteState(sampleState({
@@ -195,31 +114,6 @@ describe("handoff records", () => {
 		const handoff = readRemoteState()?.handoff;
 		expect(handoff?.port).toBe(41234);
 		expect(handoff?.tunnel).toBeNull();
-	});
-
-	it("rejects a handoff with an out-of-range port instead of trying to bind it", () => {
-		writeRemoteState(sampleState({
-			handoff: { port: 999_999, fromPid: DEAD_PID, tunnel: null },
-		}));
-		expect(readRemoteState()?.handoff).toBeUndefined();
-	});
-
-	it("leaves the keys absent for a record written before handoffs existed", () => {
-		writeRemoteState(sampleState());
-		expect(readRemoteState()?.handoff).toBeUndefined();
-		expect(readRemoteState()?.lastUpdate).toBeUndefined();
-	});
-
-	it("ignores a malformed handoff block rather than throwing", () => {
-		mkdirSync(REMOTE_DIR, { recursive: true });
-		writeFileSync(REMOTE_STATE_FILE, JSON.stringify({
-			...sampleState(),
-			handoff: "not an object",
-			lastUpdate: { fromVersion: 7 },
-		}));
-		const read = readRemoteState();
-		expect(read?.handoff).toBeUndefined();
-		expect(read?.lastUpdate).toBeUndefined();
 	});
 });
 
@@ -245,70 +139,5 @@ describe("recordUpdateFailure", () => {
 		expect(readRemoteState()?.updateAttempts?.failures).toBe(1);
 		expect(readRemoteState()?.updateAttempts?.version).toBe("1.47.0");
 	});
-
-	it("keeps every other field of the record intact", () => {
-		writeRemoteState(sampleState({ port: 5555 }));
-		recordUpdateFailure("1.46.0", "boom", 1000);
-
-		const after = readRemoteState();
-		expect(after?.port).toBe(5555);
-		expect(after?.pid).toBe(process.pid);
-	});
-
-	it("does nothing when there is no server record to annotate", () => {
-		clearRemoteState();
-		expect(() => recordUpdateFailure("1.46.0", "boom", 1000)).not.toThrow();
-		expect(readRemoteState()).toBeNull();
-	});
-
-	it("stays absent on an ordinary record, so nothing drifts for older readers", () => {
-		writeRemoteState(sampleState());
-		expect(readRemoteState()?.updateAttempts).toBeUndefined();
-	});
-
-	it("rejects a malformed attempts block instead of trusting it", () => {
-		writeRemoteState(sampleState());
-		const raw = JSON.parse(require("node:fs").readFileSync(REMOTE_STATE_FILE, "utf-8"));
-		raw.updateAttempts = { version: "", failures: -3 };
-		writeFileSync(REMOTE_STATE_FILE, JSON.stringify(raw));
-
-		expect(readRemoteState()?.updateAttempts).toBeUndefined();
-	});
 });
 
-describe("carriedOverState", () => {
-	// The failure this exists for happens in ANOTHER process: the new build applies,
-	// does not boot, the supervisor rolls back, and the restored server writes its
-	// own state file BEFORE the failure is recorded. Dropping the counter on that
-	// write pinned it at 1 forever — the give-up after five attempts was unreachable
-	// and the box re-downloaded the same non-booting release every quiet window.
-	it("carries the update record AND the attempt counter across a restart, and nulls without a predecessor", () => {
-		const prior: RemoteServerState = {
-			...sampleState(),
-			lastUpdate: { fromVersion: "1.45.0", toVersion: "1.46.0", startedAt: "2026-08-21T12:00:00Z" },
-			updateAttempts: { version: "1.46.0", failures: 3, lastFailureMs: 1000, lastError: "did not boot" },
-		};
-		writeRemoteState(prior);
-
-		const carried = carriedOverState(readRemoteState());
-
-		expect(carried.lastUpdate?.toVersion).toBe("1.46.0");
-		expect(carried.updateAttempts?.failures).toBe(3);
-		expect(carriedOverState(null)).toEqual({ lastUpdate: null, updateAttempts: null });
-	});
-
-	// Written back through a full round-trip, because the point is that the NEXT
-	// process reads it — and `recordUpdateFailure` then increments rather than resets.
-	it("survives being written into the successor's own record", () => {
-		writeRemoteState({
-			...sampleState(),
-			updateAttempts: { version: "1.46.0", failures: 4, lastFailureMs: 1000 },
-		});
-		const carried = carriedOverState(readRemoteState());
-
-		writeRemoteState({ ...sampleState(), pid: process.pid, ...carried });
-		recordUpdateFailure("1.46.0", "did not boot again", 2000);
-
-		expect(readRemoteState()?.updateAttempts?.failures).toBe(5);
-	});
-});

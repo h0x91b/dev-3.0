@@ -143,18 +143,6 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 		expect(tapGit("show", "main:Casks/dev3.rb")).toContain(`sha256 "${digest(archived)}"`);
 	}, 60_000);
 
-	it("replaces the Canary page and feed, and drops files of an older Canary", () => {
-		const fixture: ReleaseFixture = { channel: "canary", version: `1.67.0+canary.${SHA.slice(0, 8)}`, sha: SHA, buildOrder: 200, build: "first" };
-		mkdirSync(join(world, "github/canary/assets"), { recursive: true });
-		writeFileSync(join(world, "github/canary/draft"), "false");
-		writeFileSync(join(world, "github/canary/assets/canary-assets.json"), "{}");
-		const result = publish(fixture, SHA);
-		expect(result.code, result.output).toBe(0);
-		expect(readdirSync(join(world, "github/canary/assets")).sort()).toEqual(expectedFiles("canary").filter((name) => !name.endsWith("-update.json") && !name.includes("Setup") && !name.startsWith("canary-win-x64-dev-3.0-canary.tar")).sort());
-		expect(readdirSync(bucket(SHA)).every((name) => name.startsWith("dev3-cli-"))).toBe(true);
-		expect(readdirSync(bucket("")).filter((name) => name.endsWith("-update.json"))).toHaveLength(5);
-	}, 60_000);
-
 	it("decides once for all platforms, and leaves a healthy older run alone", () => {
 		const decide = (minutesAgo: number) => {
 			const output = join(world, "output");

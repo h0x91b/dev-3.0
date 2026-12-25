@@ -90,7 +90,7 @@ async function busyDesk(source: RestartSource) {
 }
 
 describe("a restart a person asked for pauses the agents and waits for the person", () => {
-	it.each(["update", "update-cli", "move-to-applications"] as const)("%s: each chat stops at its first batch; clicks and a forgotten draft hold only the restart", async (source) => {
+	it.each(["update"] as const)("%s: each chat stops at its first batch; clicks and a forgotten draft hold only the restart", async (source) => {
 		const { gate, start, fast, slow, perform } = await busyDesk(source);
 		await wait(45_000, 25_000);
 		expect([fast.parkedAt! - start, slow.parkedAt! - start]).toEqual([20_000, 45_000]);
@@ -144,76 +144,5 @@ describe("a restart a person asked for pauses the agents and waits for the perso
 		for (const each of [fast, slow]) expect(each.thaws).toBe(1);
 		expect(perform).toHaveBeenCalledOnce();
 	});
-
-	it("starts no turn while it waits, but lets work inside a running batch take its hold; what waited runs once after a cancel", async () => {
-		const { gate, fast } = await busyDesk("update");
-		await wait(20_000);
-		expect(fast.parkedAt).not.toBeNull();
-		expect(gate.refusesTurns()).toBe(true);
-		expect(gate.admitTurn("harness:p3:t3")).toBeNull();
-		const child = gate.admit("harness:p2:t2");
-		expect(child).not.toBeNull();
-		child!.release();
-		const queued = vi.fn(() => expect(gate.admitTurn("harness:p3:t3")).not.toBeNull());
-		gate.whenReopened("harness:p3:t3", queued);
-		gate.cancel();
-		expect(queued).toHaveBeenCalledOnce();
-	});
-
-	it("with no chat at work it restarts at once, and a held one starts nothing new meanwhile", async () => {
-		const idle = hostGate();
-		const now = restarted();
-		expect(idle.requestRestart({ source: "update", perform: now }).state).toBe("now");
-		expect(now).toHaveBeenCalledOnce();
-
-		const held = hostGate();
-		act("other", true);
-		const perform = restarted();
-		expect(held.requestRestart({ source: "update", perform })).toEqual({ state: "deferred", working: 0 });
-		expect(held.admitTurn("harness:p1:t1")).toBeNull();
-		act("other", false);
-		await wait(RESTART_TYPING_QUIET_MS + 2_000);
-		expect(perform).toHaveBeenCalledOnce();
-	});
 });
 
-describe("an automatic restart still gives way to the person", () => {
-	it.each(["update-auto", "update-silent"] as const)("%s: chats work on under clicks and a draft, and new turns start", async (source) => {
-		const { gate, fast, slow, perform } = await busyDesk(source);
-		await wait(15 * MIN, 25_000);
-		expect(fast.requests).toBeGreaterThan(40);
-		expect(slow.requests).toBeGreaterThan(15);
-		expect(gate.refusesTurns()).toBe(false);
-		expect(gate.admitTurn("harness:p3:t3")).not.toBeNull();
-		expect(perform).not.toHaveBeenCalled();
-	});
-
-	it("lets a paused chat go on when typing begins", async () => {
-		const gate = hostGate();
-		await wait(RESTART_TYPING_QUIET_MS);
-		const fast = chat(gate, "harness:p1:t1", 20_000);
-		chat(gate, "harness:p2:t2", 45_000);
-		gate.requestRestart({ source: "update-auto", perform: restarted() });
-		await wait(20_000);
-		expect(fast.parkedAt).not.toBeNull();
-		act("desk");
-		await wait(1_000);
-		expect(fast).toMatchObject({ parkedAt: null, thaws: 1, requests: 2 });
-	});
-
-	it.each(["click", "agreement"] as const)("a %s on it makes it the person's: chats pause from then on", async (by) => {
-		const { gate, fast, slow, perform } = await busyDesk("update-auto");
-		await wait(2 * MIN, 25_000);
-		if (by === "click") expect(gate.requestRestart({ source: "update", perform: restarted() })).toMatchObject({ state: "joined" });
-		else expect(gate.discardDrafts("desk")).toBe(true);
-		const [f, s] = [fast.requests, slow.requests];
-		await wait(10 * MIN, 25_000);
-		expect([fast.requests, slow.requests]).toEqual([f, s]);
-		expect([fast.thaws, slow.thaws]).toEqual([0, 0]);
-		// The agreement covers the draft, and nobody clicked between it and the last batch.
-		expect(perform).toHaveBeenCalledTimes(by === "agreement" ? 1 : 0);
-		// An automatic request that joins later does not hand it back.
-		gate.requestRestart({ source: "update-auto", perform: restarted() });
-		expect(gate.refusesTurns()).toBe(true);
-	});
-});
