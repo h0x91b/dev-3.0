@@ -1,5 +1,5 @@
+import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import { api } from "../rpc";
-import { MAX_FILE_SIZE } from "./uploadDroppedFile";
 import { isRemote } from "./platform";
 
 /** POSIX single quotes: nothing expands inside (not even interactive `!`); `'` is spelled `'\''`. */
@@ -13,7 +13,7 @@ export function quotePosix(path: string): string {
  * path against the macOS drag pasteboard (drag-file-paths.ts) and is null elsewhere.
  */
 export async function oversizedDropPath(file: File): Promise<string | null> {
-	if (file.size <= MAX_FILE_SIZE || isRemote()) return null;
+	if (file.size <= MAX_UPLOAD_BYTES || isRemote()) return null;
 	try {
 		const path = await api.request.resolveDroppedFilePath({ name: file.name, size: file.size, lastModified: file.lastModified });
 		return path ? quotePosix(path) : null;

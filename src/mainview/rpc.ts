@@ -7,6 +7,7 @@ import { createRemoteSession, type AccessCodeOutcome, type RemoteSessionState, t
 import { readCodeFromFragment, stripCodeFromFragment } from "../shared/remote-sign-in-link";
 import { debugLog } from "./debug-log";
 import { createBridgeSendGate } from "./bridge-send-gate";
+import { UPLOAD_ROUTE } from "../shared/uploads";
 import { reloadPage } from "./tab-close-guard";
 import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
 import { createPacketReader } from "./rpc-packet-reader";
@@ -211,6 +212,8 @@ type RequestProxy = {
 
 interface ApiShape {
 	request: RequestProxy;
+	/** Browser only: sends a file over HTTP, because its socket takes no message over 16 MB. */
+	uploadFile?: (projectId: string, file: Blob & { name?: string }) => Promise<{ path: string } | null>;
 }
 
 // 6 minutes. Governs every renderer→host request on both transports. It is a
@@ -692,10 +695,23 @@ function initBrowserApi(): ApiShape {
 		return { rttMs: Math.round((performance.now() - startedAt) * 10) / 10, serverMs };
 	};
 
+	async function uploadFile(projectId: string, file: Blob & { name?: string }): Promise<{ path: string } | null> {
+		const query = new URLSearchParams({ project: projectId, ...(file.name ? { name: file.name } : {}) });
+		const response = await fetch(`${UPLOAD_ROUTE}?${query}`, {
+			method: "POST", body: file, credentials: "same-origin", headers: { "Content-Type": file.type || "application/octet-stream" },
+		});
+		const answer = await response.json().catch(() => null) as { path?: string | null; error?: string } | null;
+		if (!response.ok || !answer) throw new Error(answer?.error ?? `HTTP ${response.status}`);
+		return answer.path ? { path: answer.path } : null;
+	}
+
 	// ── Browser-side overrides for native-only methods ──────────────
 	const browserOverrides: Record<string, (params: any) => Promise<any>> = {
 		// A board is mostly history: over a network link finished tasks come as cards, and `useWholeTask` loads one on demand.
 		getTasks: (params: BunRequests["getTasks"]["params"]) => rpcRequest("getTasks", { finishedTasks: "card", ...params }),
+
+		uploadImageBase64: ({ projectId, base64, filename, mimeType }: BunRequests["uploadImageBase64"]["params"]) =>
+			uploadFile(projectId, new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], filename ?? "", { type: mimeType })),
 
 		async pasteClipboardImage(params: { projectId: string }): Promise<{ path: string } | null> {
 			try {
@@ -704,15 +720,7 @@ function initBrowserApi(): ApiShape {
 					const imageType = item.types.find(t => t.startsWith("image/"));
 					if (imageType) {
 						const blob = await item.getType(imageType);
-						const buffer = await blob.arrayBuffer();
-						const base64 = btoa(
-							new Uint8Array(buffer).reduce((s, b) => s + String.fromCharCode(b), ""),
-						);
-						return rpcRequest("uploadFileBase64", {
-							projectId: params.projectId,
-							base64,
-							mimeType: imageType,
-						});
+						return uploadFile(params.projectId, blob);
 					}
 				}
 				return null;
@@ -820,7 +828,7 @@ function initBrowserApi(): ApiShape {
 		},
 	});
 
-	return { request };
+	return { request, uploadFile };
 }
 
 // ── Export ───────────────────────────────────────────────────────────
