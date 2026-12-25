@@ -38,7 +38,7 @@ import {
 import { ARTIFACT_TEMPLATE_FILES } from "../../shared/artifact-template";
 import { CLI_EXIT_CODE_DEV_SERVER_NAME_REQUIRED } from "../../shared/cli-exit-codes";
 import { AGENT_MESSAGE_HOLD_IDLE_SECONDS } from "../../shared/agent-message-hold-timing";
-import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_CHAT_RULES, ARTIFACT_FORMAT_RULES, ARTIFACT_READERS_RULE, OMP_SKILL_BODY, harnessSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
+import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_CHAT_RULES, ARTIFACT_FORMAT_RULES, ARTIFACT_READERS_RULE, OMP_SKILL_BODY, SKILL_VENT_HARNESS, SUBAGENT_VENT_RULE, harnessSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
 import { COORDINATOR_PROMPT } from "../../shared/types";
 import { parseSkillFrontmatter } from "../skills-catalog";
 import { hookCliDialect } from "../../shared/dev3-cli-path";
@@ -69,6 +69,24 @@ describe("platform feedback skill section (always present)", () => {
 				skill.indexOf("### Offer to file a public bug report"),
 			);
 		}
+	});
+
+	it("tells dev3 Agent to vent eagerly and anonymously, and leaves terminal agents their own words", () => {
+		expect(SKILL_VENT_HARNESS.length).toBeLessThanOrEqual(2500);
+		for (const words of ["Venting is expected, not an exception", "at the moment it happens", "at most 3 per user message", "Under 120 words", "Anonymity is absolute", "Silent towards the user", "would the maintainer have to change dev3 for this?"]) {
+			expect(SKILL_VENT_HARNESS).toContain(words);
+		}
+		for (const mode of ["worktree", "shared-folder"] as const) {
+			for (const artifactsOff of [false, true]) {
+				const body = harnessSkillBodyFor(mode, artifactsOff);
+				expect(body).toContain(SKILL_VENT_HARNESS);
+				expect(body).toContain("### Offer to file a public bug report");
+				expect(body).not.toContain("at most once per user message");
+			}
+		}
+		for (const terminal of [CLAUDE_SKILL_BODY, getCodexSkillContent(), getGenericSkillContent()]) expect(terminal).not.toContain("Venting is expected");
+		expect(SUBAGENT_VENT_RULE.split("\n")).toHaveLength(2);
+		expect(SUBAGENT_VENT_RULE).toContain("never put code, paths, names");
 	});
 });
 

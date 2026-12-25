@@ -1291,7 +1291,8 @@ const COMMANDS: CommandHelp[] = [
 		subcommands: [],
 		usage: 'dev3 vents "short name" "markdown body"',
 		details: [
-			"Writes one local markdown file for the dev3 maintainer.",
+			"Writes one local markdown file for the dev3 maintainer. dev3 adds its version and the agent family (dev3 Agent or terminal), nothing else.",
+			"Prints similar recent vents by title: if yours is among them, do not report that problem again.",
 			"Describe ONLY dev3 the tool — never include code, paths, or task content.",
 		],
 	},

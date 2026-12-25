@@ -45,12 +45,14 @@ beforeEach(() => {
 		throw new Error(`EXIT_${_code ?? 0}`);
 	}) as ReturnType<typeof vi.spyOn>;
 	mockSend.mockReset();
+	for (const key of ["DEV3_AGENT_PROOF", "DEV3_CHAT_PROOF"]) vi.stubEnv(key, "");
 });
 
 afterEach(() => {
 	stdoutSpy.mockRestore();
 	stderrSpy.mockRestore();
 	exitSpy.mockRestore();
+	vi.unstubAllEnvs();
 });
 
 describe("dev3 vents", () => {
@@ -62,6 +64,7 @@ describe("dev3 vents", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "vent.add", {
 			name: "cli confusing",
 			content: "The `dev3 vents` flags are unclear.",
+			agent: "terminal",
 		});
 		expect(stdoutOutput).toContain("Vent recorded");
 		expect(stdoutOutput).toContain("2026-06-15_14-30_cli-confusing.md");
@@ -75,7 +78,27 @@ describe("dev3 vents", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "vent.add", {
 			name: "flag name",
 			content: "flag body",
+			agent: "terminal",
 		});
+	});
+
+	it.each(["DEV3_AGENT_PROOF", "DEV3_CHAT_PROOF"])("says dev3 Agent when %s is set, without sending the proof", async (key) => {
+		vi.stubEnv(key, "secret-proof");
+		mockSend.mockResolvedValue(okResp({ fileName: "x.md" }));
+		await handleVents(args(["n", "b"]), SOCKET);
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "vent.add", { name: "n", content: "b", agent: "dev3 Agent" });
+	});
+
+	it("lists similar recent vents so the agent stops, and stays short without any", async () => {
+		mockSend.mockResolvedValue(okResp({ fileName: "x.md", similar: { titles: ["queue stalls"], count: 7 } }));
+		await handleVents(args(["n", "b"]), SOCKET);
+		expect(stdoutOutput).toContain("Similar recent vents (7):\n- queue stalls\n");
+		expect(stdoutOutput).toContain("do not report it again");
+
+		stdoutOutput = "";
+		mockSend.mockResolvedValue(okResp({ fileName: "x.md", similar: { titles: [], count: 0 } }));
+		await handleVents(args(["n", "b"]), SOCKET);
+		expect(stdoutOutput).toBe("Vent recorded: x.md\n");
 	});
 
 	it("errors on missing name", async () => {

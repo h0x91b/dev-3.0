@@ -20,6 +20,7 @@ import {
 	subagentSpend,
 	subagentWallMs,
 } from "../subagents";
+import { SUBAGENT_VENT_RULE } from "../../../shared/agent-skill-content";
 
 const PARENT: HarnessTurnRequest = {
 	runId: "run-1",
@@ -74,6 +75,8 @@ describe("subagentRequest", () => {
 	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision", () => {
 		expect(request.prompt).toBe("find the bug");
 		expect(request.appendSystemPrompt).toEqual([{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }]);
+		expect(subagentRequest(PARENT, "3", { task: "t", role: "vision" }, undefined).appendSystemPrompt?.[0].text).toBe(SUBAGENT_PREAMBLE);
+		expect(subagentRequest(PARENT, "3", { task: "t", role: "worker" }, undefined).appendSystemPrompt?.[0].text).toBe(`${SUBAGENT_PREAMBLE}\n${SUBAGENT_VENT_RULE}`);
 		expect(request.decision).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
 	});
