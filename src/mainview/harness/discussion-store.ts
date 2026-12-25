@@ -19,6 +19,12 @@ export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): 
 	else opening.delete(taskId);
 }
 
+/** An anchored thread also has a margin card: its Topics card keeps words and a message id of its own. */
+const TOPICS_DRAFT = "\u0000topics";
+export const topicDraftKey = (topicKey: string, discussion?: HarnessDiscussion) => (discussion?.anchor ? topicKey + TOPICS_DRAFT : topicKey);
+/** Whether `id` names this thread: a topic merged into it answers to its old id. */
+export const isThread = (discussion: HarnessDiscussion, id: string) => discussion.id === id || !!discussion.absorbed?.includes(id);
+
 export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyKey(taskId, discussionId));
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyKey(taskId, discussionId);
@@ -79,7 +85,23 @@ export function keepDiscussionOpen(taskId: string, discussion: HarnessDiscussion
 export function forgetDiscussion(taskId: string, discussionId: string): void {
 	const key = replyKey(taskId, discussionId);
 	replies.delete(key);
+	replies.delete(key + TOPICS_DRAFT);
 	if (all().delete(key)) store();
+}
+
+/** Moves the unsent words of the topics merged into this one below its own; true when there were any. */
+export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): boolean {
+	const into = topicDraftKey(discussion.id, discussion);
+	let moved = false;
+	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
+		const draft = replyDraftOf(taskId, from);
+		if (!draft) continue;
+		const own = replyDraftOf(taskId, into)?.text;
+		keepReplyDraft(taskId, into, own ? `${own}\n${draft.text}` : draft.text);
+		replies.delete(replyKey(taskId, from));
+		moved = true;
+	}
+	return moved;
 }
 
 /** Whether the agent wrote in the thread since its card was last on screen. */
@@ -87,9 +109,17 @@ export function discussionUnread(taskId: string, discussion: HarnessDiscussion):
 	const seen = all().get(replyKey(taskId, discussion.id))?.seen ?? 0;
 	return discussion.messages.slice(seen).some((message) => message.from === "agent");
 }
+const readers = new Set<() => void>();
+/** A thread was read further: what waits for the user may have changed. */
+export function subscribeReads(onRead: () => void): () => void {
+	readers.add(onRead);
+	return () => readers.delete(onRead);
+}
 export function markDiscussionSeen(taskId: string, discussion: HarnessDiscussion): void {
 	const key = replyKey(taskId, discussion.id);
-	if ((all().get(key)?.seen ?? 0) < discussion.messages.length) keep(key, { seen: discussion.messages.length });
+	if ((all().get(key)?.seen ?? 0) >= discussion.messages.length) return;
+	keep(key, { seen: discussion.messages.length });
+	for (const reader of readers) reader();
 }
 
 export function _resetDiscussionStore(): void {

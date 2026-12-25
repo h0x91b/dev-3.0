@@ -9,6 +9,7 @@ import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
+import { wantedTopic } from "../topic-store";
 import userEvent from "@testing-library/user-event";
 
 const request = vi.hoisted(() => ({
@@ -842,6 +843,24 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		asking("ask-2", "Which database?", '["Postgres", "SQ…'),
 	];
 	const group = () => screen.queryByRole("group", { name: "The agent asks" });
+
+	it("shows a coordinator's open question as one line that opens its topic, and nothing for other chats", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, ...waits({ ...question, topicId: "d-1" }) }));
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		expect(screen.queryByTestId("harness-question-trace")).toBeNull();
+		cleanup();
+
+		render(
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} topics />
+			</I18nProvider>,
+		);
+		const line = await screen.findByTestId("harness-question-trace");
+		expect(line).toHaveTextContent("Which database?");
+		fireEvent.click(within(line).getByRole("button", { name: "Answer in Topics" }));
+		expect(wantedTopic(ids.taskId)).toBe("d-1");
+	});
 
 	it("answers the question the conversation waits on with one click, and shows earlier ones as a record", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, ...waits(question) }));

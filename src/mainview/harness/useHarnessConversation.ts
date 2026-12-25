@@ -21,6 +21,8 @@ import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 import { useWaitingCards } from "./waiting-cards";
+import { subscribeReads } from "./discussion-store";
+import { waitingTopicCount } from "./topics";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -358,8 +360,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			// So do discussions: an answer may come after its turn ended here.
 			if (event.kind === "discussions") {
-				const { discussions } = event;
-				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
+				const { discussions, finishedTopics } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions, finishedTopics } } : current));
 				return;
 			}
 			// And subagents: they outlive the turn that started them.
@@ -512,7 +514,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	const waitingCards = useWaitingCards(projectId, taskId).length;
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
-		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation) + waitingCards);
+		if (state.status !== "ready") return;
+		const { conversation } = state;
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, conversation.questions.open.length, waitingTopicCount(taskId, conversation));
+		publish();
+		return subscribeReads(publish);
 	}, [state, taskId, waitingCards]);
 
 	const setMode = useCallback(async (mode: Dev3Mode) => {

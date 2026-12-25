@@ -91,7 +91,7 @@ function imageFileName(src: string, alt: string, mime: string, assets: ArtifactA
  *
  *  - **Docked panel** (a terminal agent's default). The viewer is the task dock's built-in artifact
  *    panel (`task-panels/artifact-panel.tsx`), which hands it `dock`; it portals
- *    into it and renders in flow, to the right of the task terminal, at the
+ *    into it and renders in flow, beside the task terminal, at the
  *    width the dock owns.
  *  - **Popup** (a dev3 Agent task's default, `openArtifactsInPopup`, and wherever no dock exists — the
  *    archived-task modal, a toast for a task that is not on screen, narrow

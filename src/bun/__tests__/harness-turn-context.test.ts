@@ -50,6 +50,20 @@ describe("a dev3 harness turn's context", () => {
 		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
 	});
 
+	it("gives topics to a coordinator's primary conversation only, never an added chat or somebody else's code", async () => {
+		setOwnHarnessEnabled(true);
+		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
+		const topicsOf = async (over: Record<string, unknown>, chatId?: string) => {
+			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
+			return (await harnessTurnContext(chatId ? { ...ids, taskId: harnessConversationKey("t1", chatId) } : ids)).topics;
+		};
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator" })).toBe(true);
+		expect(await topicsOf({ taskType: "coordinator", harnessChats: [chat], primaryChatId: "c1" }, "c1")).toBe(true);
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator", harnessChats: [chat] }, "c1")).toBeUndefined();
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator", foreignCode: true })).toBeUndefined();
+		expect(await topicsOf({})).toBeUndefined();
+	});
+
 	describe("a coordinator's own rules", () => {
 		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
 		const protocolOf = async (over: Record<string, unknown>, chatId?: string) => {

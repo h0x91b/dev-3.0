@@ -96,7 +96,7 @@ function RailMark({ mark, time }: { mark: RowMark; time: string | null }) {
 }
 
 // Chat times read on a 24-hour clock in every locale, English included: 00:05 and 12:05, never 12:05 AM/PM.
-const clocks = new Map<string, { minute: Intl.DateTimeFormat; second: Intl.DateTimeFormat; day: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
+const clocks = new Map<string, Record<"minute" | "second" | "day" | "dated" | "datedYear" | "full", Intl.DateTimeFormat>>();
 
 function clockFor(locale: string) {
 	let clock = clocks.get(locale);
@@ -105,6 +105,8 @@ function clockFor(locale: string) {
 			minute: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
 			second: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
 			day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
+			dated: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+			datedYear: new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
 			full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" }),
 		};
 		clocks.set(locale, clock);
@@ -124,6 +126,16 @@ export function clockMinute(at: string | null | undefined, locale: string): { is
 	if (!date) return null;
 	const clock = clockFor(locale);
 	return { iso: date.toISOString(), minute: clock.minute.format(date), full: clock.full.format(date) };
+}
+
+/** A time in a list that spans days: today's alone, else with its day, and with the year when that is not this one. */
+export function clockDated(at: string | null | undefined, locale: string): { iso: string; label: string; full: string } | null {
+	const date = dateOf(at);
+	if (!date) return null;
+	const clock = clockFor(locale);
+	const now = new Date();
+	const format = date.toDateString() === now.toDateString() ? clock.minute : date.getFullYear() === now.getFullYear() ? clock.dated : clock.datedYear;
+	return { iso: date.toISOString(), label: format.format(date), full: clock.full.format(date) };
 }
 
 function dateOf(at: string | null | undefined): Date | null {

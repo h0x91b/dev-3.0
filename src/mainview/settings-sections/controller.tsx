@@ -864,6 +864,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleCoordinatorQuestionCardsToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ coordinatorQuestionCards: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleTelemetryToggle = useCallback(
 		(disabled: boolean) => {
 			// Silence the live channels before anything else, so the write that
@@ -1194,6 +1201,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleInstallDev3Cli,
 		handleHarnessResponseStyleChange,
 		handleHarnessAutoCopyToggle,
+		handleCoordinatorQuestionCardsToggle,
 		handleLogRetentionChange,
 		handleNewTaskTerminalBackendChange,
 		handleOpenArtifactsInPopupToggle,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessParkedCall } from "../../../shared/harness-conversation";
-import { APPROVAL_MESSAGE_TYPE, APPROVED_OUTPUT_LIMIT, approvalGate, approvalMessage, ApprovedCalls, approvedTool, argsHash, CHANGED_AFTER_APPROVAL_REASON, type LiveConfirm, isGatedTool, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
+import { APPROVAL_MESSAGE_TYPE, APPROVED_OUTPUT_LIMIT, approvalGate, approvalMessage, ApprovedCalls, approvedTool, argsHash, CHANGED_AFTER_APPROVAL_REASON, type LiveConfirm, isGatedTool, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, runsOnlyInItsTurn, TOOL_REPLACED_REASON } from "../approvals";
 
 describe("which calls wait for an approval (H4b-2a)", () => {
 	it("lets through only pi's own read-only built-ins and dev3's own tools, by who registered them (review 2577 W3)", () => {
@@ -19,6 +19,14 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 	it("lets only dev3's own terminal reader run without an approval", () => {
 		expect(isGatedTool("read_terminal", "<inline:dev3-terminal>")).toBe(false);
 		expect(isGatedTool("read_terminal", "/some/extension.ts")).toBe(true);
+	});
+
+	it("lets only dev3's own topic tools run without an approval, and only in their turn", () => {
+		for (const name of ["manage_topic", "settle_question"]) {
+			expect(isGatedTool(name, "<inline:dev3-topics>")).toBe(false);
+			expect(isGatedTool(name, "/some/extension.ts")).toBe(true);
+			expect(runsOnlyInItsTurn(name, "<inline:dev3-topics>")).toBe(true);
+		}
 	});
 });
 

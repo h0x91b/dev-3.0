@@ -44,8 +44,8 @@ import type { HarnessContextChange, HarnessContextChoicesState } from "../harnes
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
-import type { HarnessDiscussionAnchor } from "../harness-discussions";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -1307,6 +1307,16 @@ export type AppRPCSchema = {
 			removeHarnessDiscussion: {
 				params: { taskId: string; projectId: string; discussionId: string };
 				response: { ok: true };
+			};
+			/** One page of a coordinator's finished topics, newest first, each with its settled questions; `next` is null on the last. */
+			readFinishedHarnessTopics: {
+				params: { taskId: string; projectId: string; after?: FinishedTopicsCursor };
+				response: { topics: HarnessDiscussion[]; settled: HarnessSettledQuestion[]; next: FinishedTopicsCursor | null };
+			};
+			/** The stored message a discussion began at, for the chat to scroll to; null when it left the conversation. */
+			locateHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string };
+				response: { entryId: string | null };
 			};
 			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
 			retryHarnessDiscussion: {

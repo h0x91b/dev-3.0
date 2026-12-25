@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { type KeyboardEvent, useId } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
 import { plainRefs } from "../../shared/task-refs";
 import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
@@ -52,8 +52,9 @@ function Picture({ item, className, onOpen }: { item: PreviewItem; className: st
 }
 
 /** An open question the user answers by eye: one picture per option. A picture only opens; its radio or caption picks it, and Send sends. */
-export function PictureQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked }: QuestionCardProps) {
+export function PictureQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked, readOnly = false }: QuestionCardProps) {
 	const t = useT();
+	const id = useId();
 	const [[pick], change, forget] = usePickDraft(taskId, question.id, 1);
 	const state = useQuestionActions(question.id, onAnswer, onDismiss, forget);
 	const hint = useQuestionHint(question, running);
@@ -71,16 +72,18 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 	};
 	return (
 		<QuestionFrame
+			id={id}
 			question={question}
 			projectId={projectId}
 			taskId={taskId}
 			docked={docked}
+			readOnly={readOnly}
 			hint={hint}
 			state={state}
 			actions={
 				<>
 					<div className="flex min-w-0 basis-full">
-						<AnswerField value={pick.text ?? ""} onChange={(text) => change(0, { text })} onKeyDown={onKeyDown} label={t("harness.pictureRemarkLabel")} describedBy={hint ? questionHintId(question) : undefined} placeholder={t("harness.pictureRemark")} testId="harness-picture-remark" />
+						<AnswerField value={pick.text ?? ""} onChange={(text) => change(0, { text })} onKeyDown={onKeyDown} label={t("harness.pictureRemarkLabel")} describedBy={hint ? questionHintId(id) : undefined} placeholder={t("harness.pictureRemark")} testId="harness-picture-remark" />
 					</div>
 					<button type="button" disabled={state.sending || (chosen === undefined && !remark)} onClick={send} className={`max-w-[min(100%,24rem)] ${ANSWER_CONTROL}`} data-testid="harness-picture-send">
 						<span className="truncate">{chosen === undefined ? t("harness.questionSendAnswer") : t("harness.pictureChoose", { option: items[chosen].label })}</span>
@@ -88,7 +91,7 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 				</>
 			}
 		>
-			<div role="radiogroup" aria-labelledby={questionHeadingId(question)} className="mt-3 grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+			<div role="radiogroup" aria-labelledby={questionHeadingId(id)} className="mt-3 grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
 				{items.map((item, index) => {
 					const picked = chosen === index;
 					return (
@@ -96,8 +99,11 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 							<Picture item={item} className="h-44 w-full" onOpen={(trigger) => openAttachmentPreview(items, index, trigger)} />
 							<OptionLabel
 								text={question.options[index]}
+								detail={question.consequences?.[index]}
+								note={index === question.recommended ? t("topics.advised") : undefined}
+								noteClassName="text-role-agent"
 								className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}
-								input={{ type: "radio", name: question.id, checked: picked, disabled: state.sending, onChange: () => change(0, { options: [index] }), onClick: () => picked && change(0, { options: [] }), className: "shrink-0", "data-testid": "harness-picture-option" }}
+								input={{ type: "radio", name: id, checked: picked, disabled: readOnly || state.sending, onChange: () => change(0, { options: [index] }), onClick: () => picked && change(0, { options: [] }), className: "shrink-0", "data-testid": "harness-picture-option" }}
 							/>
 							<button
 								type="button"

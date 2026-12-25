@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planTopicFold, readFolded } from "../context-edit";
 import { discussionCleanup } from "../discussion-cleanup";
 import { eraseDiscussions, type OpenSession } from "../discussion-erase";
-import { discussionsView, discussionText, discussionThreads } from "../discussions";
+import { shownDiscussions, discussionText, discussionThreads } from "../discussions";
 import { fileNotice, INBOX_DIR } from "../inbox";
 import { appendLedger, harnessSessionId, type LedgerRecord, readLedger } from "../ledger";
 
@@ -41,7 +41,7 @@ function ask(id: string, words: string): string {
 const noticeTexts = (notice: string): string => {
 	const thread = discussionThreads(readLedger(dir)).find((each) => each.messages.some((message) => message.id === notice))!;
 	const index = thread.messages.findIndex((message) => message.id === notice);
-	return fileNotice(dir, notice, discussionText(thread, index), { kind: "discussion", id: thread.id, messageId: notice, entryId: "a1", quote: thread.anchor.quote, text: thread.messages[index].text }).text;
+	return fileNotice(dir, notice, discussionText(thread, index), { kind: "discussion", id: thread.id, messageId: notice, entryId: "a1", quote: thread.anchor!.quote, text: thread.messages[index].text }).text;
 };
 /** A turn that began with these queued messages, answered by `work`. */
 function turn(inbox: string[], work: () => void, filed: Record<string, string> = {}): string {
@@ -105,7 +105,7 @@ describe("a removed discussion leaves the disk", () => {
 		reopen();
 		expect(sent()).toBe(held);
 		expect(session.buildSessionContext().messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
-		expect(discussionsView(readLedger(dir), { runId: null, pending: new Set() })).toEqual([]);
+		expect(shownDiscussions(readLedger(dir), { runId: null, pending: new Set() }, false).discussions).toEqual([]);
 	});
 
 	it("does not take a look-alike the user typed", () => {
@@ -114,6 +114,21 @@ describe("a removed discussion leaves the disk", () => {
 		remove("d-1");
 		erase("d-1");
 		expect(sent()).toContain("my own words");
+	});
+});
+
+describe("a removed discussion beside topics", () => {
+	it("keeps an answer given in a topic during the removed thread's turn", () => {
+		const notice = ask("d1", "About the margin");
+		log({ type: "topic-opened", at: now(), id: "d-topic", runId: "r0", toolCallId: "c0" });
+		turn([notice], () => {
+			answer("d1", "Margin answer");
+			answer("d-topic", "Topic answer", "c-topic");
+		});
+		remove("d1");
+		erase("d1");
+		expect(sent()).toContain("Topic answer");
+		expect(sent()).not.toContain("Margin answer");
 	});
 });
 

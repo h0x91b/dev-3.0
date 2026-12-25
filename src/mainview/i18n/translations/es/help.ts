@@ -214,6 +214,9 @@ const help = {
 	"help.viewer.artifact.title": "Artefacto",
 	"help.viewer.artifact.body":
 		"Un informe HTML interactivo que un agente construyó con `dev3 show-artifact`, aislado y abierto como una ventana emergente sobre la tarea, igual que las imágenes. Ponlo a pantalla completa, recorre artefactos pasados o descárgalo como HTML (o un ZIP cuando incluye imágenes). Escape lo cierra.",
+	"help.workspace.topics.title": "Temas",
+	"help.workspace.topics.body":
+		"Tus consultas al coordinador y sus preguntas para ti, una tarjeta por asunto. Para ti reúne lo que te espera, En curso lo que el coordinador aún te debe y Archivo lo que ya terminó. Una opción elegida responde la pregunta; el texto solo la comenta. Un clic en el título de la tarjeta abre la tarea de la que trata.",
 
 	// ── Terminal ──
 	"help.terminal.quickShell.title": "Terminal del proyecto",

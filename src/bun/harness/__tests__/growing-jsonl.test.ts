@@ -25,6 +25,7 @@ describe("readGrowingJsonl", () => {
 	let path: string;
 	const read = () => readGrowingJsonl(path, isRow);
 	const row = (n: number, text = "") => `${JSON.stringify({ type: "row", n, text })}\n`;
+	const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => row(from + i)).join("");
 	const numbers = () => read().map((each) => each.n);
 
 	beforeEach(() => {
@@ -34,6 +35,19 @@ describe("readGrowingJsonl", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("gives the same array while the file is unchanged, and a new one once it grew", () => {
+		writeFileSync(path, rows(0, 2));
+		const before = read();
+		expect(read()).toBe(before);
+		appendFileSync(path, row(2));
+		const after = read();
+		expect(after).not.toBe(before);
+		expect(after[0]).toBe(before[0]);
+		expect(after[1]).toBe(before[1]);
+		expect(before.map((each) => each.n)).toEqual([0, 1]);
+		expect(numbers()).toEqual([0, 1, 2]);
 	});
 
 	it("matches a full read at every byte of a file that arrives piece by piece", () => {
@@ -57,7 +71,7 @@ describe("readGrowingJsonl", () => {
 		const writers = Promise.all([writer(0), writer(10_000)]).finally(() => {
 			writing = false;
 		});
-		let seen: Row[] = [];
+		let seen: readonly Row[] = [];
 		while (writing) {
 			const now = read();
 			expect(now.slice(0, seen.length)).toEqual(seen);

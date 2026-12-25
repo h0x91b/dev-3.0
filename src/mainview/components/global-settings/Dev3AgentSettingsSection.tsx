@@ -18,14 +18,17 @@ export default function Dev3AgentSettingsSection({
 	globalSettings,
 	onResponseStyleChange,
 	onAutoCopyToggle,
+	onQuestionCardsToggle,
 }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
 	onResponseStyleChange: (level: HarnessResponseStyle) => void;
 	onAutoCopyToggle: (enabled: boolean) => void;
+	onQuestionCardsToggle: (enabled: boolean) => void;
 }) {
 	if (!ownHarnessOn(globalSettings)) return null;
 	const autoCopy = globalSettings.harnessAutoCopySelection !== false;
+	const questionCards = globalSettings.coordinatorQuestionCards !== false;
 	return (
 		<SettingsSection title={t("settings.dev3AgentSection")} description={t("settings.dev3AgentSectionDesc")}>
 			<SettingsEntry anchor="harness-response-style">
@@ -48,6 +51,19 @@ export default function Dev3AgentSettingsSection({
 						onLabel={t("settings.on")}
 						offLabel={t("settings.off")}
 						onToggle={() => onAutoCopyToggle(!autoCopy)}
+					/>
+				</div>
+			</SettingsEntry>
+			<SettingsEntry anchor="harness-coordinator-question-cards">
+				<div data-testid="harness-coordinator-question-cards">
+					<p className="block text-fg text-sm font-semibold mb-2">{t("settings.coordinatorQuestionCards")}</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.coordinatorQuestionCardsDesc")}</p>
+					<SettingsToggle
+						checked={questionCards}
+						ariaLabel={t("settings.coordinatorQuestionCards")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onQuestionCardsToggle(!questionCards)}
 					/>
 				</div>
 			</SettingsEntry>

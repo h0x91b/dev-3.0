@@ -13,7 +13,7 @@ import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudg
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
-import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -24,7 +24,8 @@ import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/de
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
-import { primaryChat, provenDev3Agent, sendingChatId } from "../harness-sender";
+import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
+import { taskWatchAllowed } from "../harness-task-watch";
 import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
@@ -217,6 +218,12 @@ const defaultDeps: ConversationDeps = {
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
+	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
+	hasTopics: (task) => {
+		const live = task as Task;
+		const chatId = harnessChatId(live.id);
+		return taskWatchAllowed(live, chatId ? primaryChat(live) === chatId : speaksForTask(live, { dev3Agent: true }));
+	},
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
@@ -700,6 +707,16 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		await conversations.retryDiscussion(project, task, params.discussionId, params.messageId);
 		return { ok: true as const };
+	},
+	async readFinishedHarnessTopics(params: { projectId: string; taskId: string; after?: FinishedTopicsCursor }) {
+		const { project, task } = await harnessTask(params);
+		// Reading only: a hibernated task allows it.
+		return conversations.finishedTopics(project, task, params.after);
+	},
+	async locateHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string }) {
+		const { project, task } = await harnessTask(params);
+		// Reading only: a hibernated task allows it.
+		return conversations.locateDiscussion(project, task, params.discussionId);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);

@@ -7,8 +7,10 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_STACK_GAP, CARD_WIDTH, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, markDiscussionSeen, newDiscussionOf, replyDraftOf } from "./discussion-store";
+import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, markDiscussionSeen, newDiscussionOf, replyDraftOf } from "./discussion-store";
 import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
+import { openTopic } from "./topic-store";
+import { topicName } from "./topics";
 import { HarnessIcon } from "./HarnessIcon";
 import { StreamRow } from "./StreamRow";
 
@@ -36,7 +38,10 @@ interface Layout {
 }
 
 const NOWHERE: Layout = { margin: false, items: {} };
-const flat = (quote: string) => {
+/** A thread that hangs on a reply's text; a coordinator's topic without one is never a margin card. */
+type Anchored = HarnessDiscussion & { anchor: HarnessDiscussionAnchor };
+const isAnchored = (discussion: HarnessDiscussion): discussion is Anchored => !!discussion.anchor;
+export const flat = (quote: string) => {
 	const line = quote.replace(/\s+/g, " ").trim();
 	return line.length > QUOTE_SHOWN ? `${line.slice(0, QUOTE_SHOWN - 1)}…` : line;
 };
@@ -90,7 +95,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	const observer = useRef<ResizeObserver | null>(null);
 	const onScreen = useMemo(() => new Set(shown.split(" ")), [shown]);
 	// `revision` and `discussions` decide what is open; the store is read again only when one of them changes.
-	const threads = useMemo(() => discussions.filter((each) => onScreen.has(each.anchor.entryId)).map((discussion) => ({ discussion, open: discussionOpen(taskId, discussion) })), [discussions, onScreen, taskId, revision]);
+	const threads = useMemo(() => discussions.filter(isAnchored).filter((each) => onScreen.has(each.anchor.entryId)).map((discussion) => ({ discussion, open: discussionOpen(taskId, discussion) })), [discussions, onScreen, taskId, revision]);
 	const draftHere = draft && onScreen.has(draft.entryId) ? draft : null;
 	const items = useMemo(() => [...threads.map(({ discussion, open }) => ({ id: discussion.id, anchor: discussion.anchor, open })), ...(draftHere ? [{ id: NEW, anchor: draftHere, open: true }] : [])], [threads, draftHere]);
 	const itemsRef = useRef(items);
@@ -416,13 +421,13 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[] } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
 	const t = useT();
 	const discussions = known ?? NONE;
 	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
 	/** The words on their way: the card of their thread can come back before the request does, and then it stands for the draft. */
 	const [sending, setSending] = useState<string | null>(null);
-	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
+	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor?.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
 	const [revision, setRevision] = useState(0);
 	const [focus, setFocus] = useState<{ id: string; asked: number } | null>(null);
 	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
@@ -488,12 +493,13 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });
 	}, [projectId, taskId]);
 	const show = useCallback((discussionId: string) => {
-		const discussion = list.current.find((each) => each.id === discussionId);
+		const discussion = list.current.find((each) => isThread(each, discussionId));
 		if (!discussion) return;
+		if (!discussion.anchor) return openTopic(taskId, discussion.id);
 		void reveal(discussion.anchor).then(() => {
 			keepDiscussionOpen(taskId, discussion, true);
 			setRevision((current) => current + 1);
-			bring(discussionId);
+			bring(discussion.id);
 		}, () => {});
 	}, [taskId, reveal, bring]);
 
@@ -507,7 +513,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		const news = discussions.flatMap((each) => {
 			const was = before.get(each.id);
 			const is = now.get(each.id);
-			const quote = flat(each.anchor.quote);
+			const quote = flat(each.anchor?.quote ?? topicName({ discussion: each, open: [], settled: [] }, t("topics.picture")));
 			if ((is?.answers ?? 0) > (was?.answers ?? 0)) return [t("harness.discussionAnnounce", { quote })];
 			return is?.failed && !was?.failed ? [t("harness.discussionFailedAnnounce", { quote })] : [];
 		});
@@ -517,25 +523,37 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const layer = (
 		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
 	);
-	const standing = useCallback((parts: readonly HarnessDiscussionPart[]) => parts.filter((part) => !part.removed && (!known || known.some((each) => each.id === part.id))), [known]);
-	return { layer, start: writable ? start : undefined, show, standing };
+	// Until the conversation is read, every thread counts as there.
+	const has = useCallback((id: string) => !known || known.some((each) => isThread(each, id)), [known]);
+	// A topic's part stays when the host no longer sends the topic: only an anchored thread can be gone.
+	const standing = useCallback((parts: readonly HarnessDiscussionPart[]) => parts.filter((part) => !part.removed && (!part.entryId || has(part.id))), [has]);
+	return { layer, start: writable ? start : undefined, show, standing, has };
+}
+
+/** One line of the main conversation that leads to a thread. */
+export function ThreadLine({ label, title, action, onShow }: { label: string; title: string; action: string; /** Absent where there is nowhere to go: no button. */ onShow?: () => void }) {
+	return (
+		<li className="flex min-h-6 min-w-0 max-w-full items-center gap-2 text-xs text-fg-3">
+			<HarnessIcon name="message-square-text" className="size-3.5 shrink-0 text-accent" />
+			<span className="min-w-0 truncate" title={title}>{label}</span>
+			{onShow && (
+				<button type="button" onClick={onShow} className="relative shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent outline-none after:absolute after:-inset-2 after:content-[''] hover:bg-accent/10 hover:text-accent-emphasis" data-testid="harness-discussion-show">
+					{action}
+				</button>
+			)}
+		</li>
+	);
 }
 
 /** Where a turn the user started from a discussion shows in the main conversation, when it did more than answer there. */
-export function DiscussionTrace({ parts, entries, onShow, ...time }: { parts: readonly HarnessDiscussionPart[]; entries?: string; at?: string | null; day?: boolean; onShow: (discussionId: string) => void }) {
+export function DiscussionTrace({ parts, entries, topics = false, has, onShow, ...time }: { parts: readonly HarnessDiscussionPart[]; entries?: string; at?: string | null; day?: boolean; /** The chat has a Topics panel to open a topic in. */ topics?: boolean; has: (discussionId: string) => boolean; onShow: (discussionId: string) => void }) {
 	const t = useT();
 	const threads = [...new Map(parts.map((part) => [part.id, part])).values()];
 	return (
 		<StreamRow {...time} entries={entries} glyph="you">
 			<ul className="flex flex-col items-start gap-1" data-testid="harness-discussion-trace">
 				{threads.map((part) => (
-					<li key={part.id} className="flex min-h-6 min-w-0 max-w-full items-center gap-2 text-xs text-fg-3">
-						<HarnessIcon name="message-square-text" className="size-3.5 shrink-0 text-accent" />
-						<span className="min-w-0 truncate" title={part.quote}>{t("harness.discussionTrace", { quote: flat(part.quote) })}</span>
-						<button type="button" onClick={() => onShow(part.id)} className="relative shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent outline-none after:absolute after:-inset-2 after:content-[''] hover:bg-accent/10 hover:text-accent-emphasis" data-testid="harness-discussion-show">
-							{t("harness.discussionShow")}
-						</button>
-					</li>
+					<ThreadLine key={part.id} label={part.entryId ? t("harness.discussionTrace", { quote: flat(part.quote) }) : t("topics.trace", { name: flat(part.quote) || t("topics.picture") })} title={part.quote} action={t(part.entryId ? "harness.discussionShow" : "topics.openTopic")} onShow={part.entryId || (topics && has(part.id)) ? () => onShow(part.id) : undefined} />
 				))}
 			</ul>
 		</StreamRow>

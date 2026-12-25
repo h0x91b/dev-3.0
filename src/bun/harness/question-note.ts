@@ -6,6 +6,7 @@
 import type { ExtensionFactory } from "./turn";
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
 import { quotedQuestion } from "./questions";
+import { SETTLE_QUESTION_TOOL } from "./topic-tool";
 
 export const QUESTION_NOTE_EXTENSION = "dev3-question-note";
 export const QUESTION_NOTE_TYPE = "dev3.question-note";
@@ -13,17 +14,33 @@ export const QUESTION_NOTE_TYPE = "dev3.question-note";
 export interface HarnessQuestionNote {
 	open: { id: string; question: string }[];
 	dismissed: { id: string; question: string }[];
+	/** A coordinator's chat: the user's words elsewhere may decide a question. */
+	settle?: true;
+	/** Of a run that took the user's own messages: the topics they opened and the other open ones. */
+	topics?: { fresh: string[]; others: { id: string; name: string; taskSeq?: number; owed?: true }[] };
+}
+
+const answeredOnly = "Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission.";
+const answeredOrSettled = `A dev3 message or result naming the id is an answer. So are the user's own words in this chat or a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Silence or another agent's message never is.`;
+
+function topicsText({ fresh, others }: NonNullable<HarnessQuestionNote["topics"]>): string {
+	const list = others.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}`);
+	return [
+		`[dev3] The user's message opened ${fresh.length === 1 ? "topic" : "topics"} ${fresh.join(", ")} in the Topics panel. Your final reply is copied there.`,
+		...(list.length ? [`Other open topics:\n${list.join("\n")}`] : []),
+	].join("\n");
 }
 
 export function questionNoteText(note: HarnessQuestionNote): string {
 	const list = (questions: HarnessQuestionNote["open"]) => questions.map((each) => `- ${each.id}: ${quotedQuestion(each.question)}`).join("\n");
 	return [
 		...(note.open.length
-			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nThey stay open on their cards. Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission. Do not ask them again. If one is no longer needed, close it with ${WITHDRAW_QUESTION_TOOL} and a short reason.`]
+			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nThey stay open on their cards. ${note.settle ? answeredOrSettled : answeredOnly} Do not ask them again. If one is no longer needed, close it with ${WITHDRAW_QUESTION_TOOL} and a short reason.`]
 			: []),
 		...(note.dismissed.length
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
+		...(note.topics?.fresh.length ? [topicsText(note.topics)] : []),
 	].join("\n\n");
 }
 

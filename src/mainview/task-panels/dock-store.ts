@@ -36,6 +36,7 @@ export interface SeatOptions {
 
 const ACTIVE_KEY = "dev3-task-dock-active";
 const HIDDEN_KEY = "dev3-task-dock-hidden";
+const SIDE_KEY = "dev3-task-dock-side";
 const MAX_REMEMBERED = 200;
 const EMPTY: TaskDockState = { open: [], active: null, floating: [] };
 
@@ -45,6 +46,7 @@ const listeners = new Set<() => void>();
 let docksSnapshot: ReadonlyMap<string, TaskDockState> = new Map();
 let seatsVersion = 0;
 let hidden = readHidden();
+let side = readSide();
 /** Tasks whose drawer is open. Never stored: a narrow pane starts with the chat at full width. */
 const openDrawers = new Set<string>();
 /** Tasks whose closed drawer got a panel brought to the front without the user asking (an agent's artifact). */
@@ -55,6 +57,14 @@ function readHidden(): boolean {
 		return localStorage.getItem(HIDDEN_KEY) === "1";
 	} catch {
 		return false;
+	}
+}
+
+function readSide(): TaskDockSide {
+	try {
+		return localStorage.getItem(SIDE_KEY) === "left" ? "left" : "right";
+	} catch {
+		return "right";
 	}
 }
 
@@ -115,23 +125,27 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
  * Opens a panel's tab for a task. `activate` brings it to the front; otherwise it
  * goes in front only when the user last picked it here, or nothing else is open.
  * `reveal`: the user asked for it. Only that opens a drawer over the chat; anything
- * else (an agent's artifact) marks the drawer's Show rail instead.
+ * else (an agent's artifact) marks the drawer's Show rail instead. It also counts as
+ * the user's pick, unless `remember` is false (a tab gone after a reload).
+ * `front`: a newly opened panel goes in front unless the user's pick is already there.
  */
-export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false }: { activate?: boolean; floating?: boolean; reveal?: boolean } = {}): void {
+export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false, remember: keep = true, front = false }: { activate?: boolean; floating?: boolean; reveal?: boolean; remember?: boolean; front?: boolean } = {}): void {
 	// Bringing a panel to the front is asking to see it: a hidden dock shows again.
 	if (activate && !floating) {
 		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(false);
 		else if (reveal) setTaskDockDrawerOpen(taskId, true);
 		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
+	if (reveal && keep && !floating) remember(taskId, panelId);
 	const dock = getTaskDock(taskId);
 	const open = dock.open.includes(panelId) ? dock.open : [...dock.open, panelId];
+	const takesFront = front && open !== dock.open && !dock.open.includes(readRemembered()[taskId] ?? "");
 	const wasFloating = dock.floating.includes(panelId);
 	const floats = floating === wasFloating ? dock.floating : floating ? [...dock.floating, panelId] : dock.floating.filter((id) => id !== panelId);
 	let active = dock.active;
 	if (floating) {
 		if (active === panelId) active = null;
-	} else if (activate || active === null || readRemembered()[taskId] === panelId) {
+	} else if (activate || takesFront || active === null || readRemembered()[taskId] === panelId) {
 		active = panelId;
 	}
 	if (open === dock.open && active === dock.active && floats === dock.floating) return;
@@ -219,6 +233,32 @@ export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: bo
 	} catch { /* storage blocked: the choice only lasts this session */ }
 	seatsVersion++;
 	for (const listener of listeners) listener();
+}
+
+export type TaskDockSide = "left" | "right";
+
+/** The side of the pane the dock stands on, one choice for every task. */
+export function getTaskDockSide(): TaskDockSide {
+	return side;
+}
+
+export function setTaskDockSide(next: TaskDockSide): void {
+	if (side === next) return;
+	side = next;
+	try {
+		if (next === "left") localStorage.setItem(SIDE_KEY, next);
+		else localStorage.removeItem(SIDE_KEY);
+	} catch { /* storage blocked: the choice only lasts this session */ }
+	for (const listener of listeners) listener();
+}
+
+export function useTaskDockSide(): TaskDockSide {
+	return useSyncExternalStore(subscribeTaskDocks, getTaskDockSide);
+}
+
+/** The icon of a control that opens something as a tab: the panel on the dock's side. */
+export function useDockTabIcon() {
+	return useTaskDockSide() === "left" ? "panel-left-open" : "panel-right-open";
 }
 
 /** Where Escape sends focus when it closes a task's drawer: the row whose keyboard open brought the drawer up. */
@@ -373,6 +413,7 @@ export function resetTaskDocksForTests(): void {
 	seats.clear();
 	seatsVersion = 0;
 	hidden = false;
+	side = "right";
 	openDrawers.clear();
 	unseenDrawers.clear();
 	pendingFocus = null;

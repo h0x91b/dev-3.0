@@ -1,13 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Context } from "cordis";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { type HarnessDiscussion } from "../../../shared/harness-discussions";
+import type { HarnessDiscussion } from "../../../shared/harness-discussions";
+import type { Project, Task } from "../../../shared/types";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
+import { TopicsPanel } from "../../task-panels/topics-panel";
 import { _resetDiscussionStore } from "../discussion-store";
+import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
+import { _resetTopicStore, setCoordinatorQuestionCards } from "../topic-store";
 import { HARNESS_EVENT } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (made, name: string) => (made[name] ??= vi.fn(async () => undefined)) }));
@@ -20,7 +26,8 @@ const messages: HarnessTranscriptMessage[] = [
 	{ id: "u1", at, role: "user", text: "Plan it" },
 	{ id: "a1", at, role: "assistant", blocks: [{ kind: "text", text: `The request gets a **${QUOTE}**. Answer in time.` }] },
 ];
-const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", anchor: { entryId: "a1", quote: QUOTE, before: "", after: "", nth: 0 }, messages: [{ id: "m1", at, from: "user", text: "Why 30?" }, { id: "m2", at, from: "agent", text: "**Peak** latency" }], ...over });
+const ANCHOR: NonNullable<HarnessDiscussion["anchor"]> = { entryId: "a1", quote: QUOTE, before: "", after: "", nth: 0 };
+const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", at, anchor: ANCHOR, messages: [{ id: "m1", at, from: "user", text: "Why 30?" }, { id: "m2", at, from: "agent", text: "**Peak** latency" }], ...over });
 const conversation = (over: Partial<HarnessConversation> = {}) => ({
 	messages, truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0,
 	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
@@ -82,6 +89,8 @@ beforeEach(() => {
 	request.getHarnessUsage.mockResolvedValue(null);
 	localStorage.clear();
 	_resetDiscussionStore();
+	_resetTopicStore();
+	_resetPickDrafts();
 	forgetReplyCommentDrafts();
 	return () => {
 		vi.restoreAllMocks();
@@ -200,3 +209,48 @@ describe("a discussion's card", () => {
 	});
 });
 
+describe("a coordinator's chat", () => {
+	const questions = { open: [{ id: "q1", toolCallId: "c9", question: "Open the PR?", options: ["Yes", "No"] }], settled: [] };
+
+	const showTopics = () => {
+		const task = { id: "t1", projectId: "p1", seq: 1, agentId: DEV3_AGENT_ID, taskType: "coordinator", title: "Coordinator" } as Task;
+		render(<I18nProvider><TopicsPanel ctx={{} as Context} taskId="t1" task={task} project={{ id: "p1" } as Project} tasks={[task]} presentation="docked" close={() => {}} /></I18nProvider>);
+	};
+
+	it("keeps one draft for a sheet drawn twice: a pick in Topics is what Send above the composer sends", async () => {
+		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+		await show({ questions: { open: [{ ...questions.open[0], items: [{ question: "Deploy?", options: ["Yes", "No"] }] }], settled: [] } }, { topics: true });
+		showTopics();
+		const card = await screen.findByTestId("topic-card");
+		const dock = screen.getByTestId("harness-dock-scroll");
+		fireEvent.click(within(card).getAllByTestId("harness-sheet-option")[1]);
+		expect(within(dock).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
+		// Separate radio groups: the copy it was picked in still shows it.
+		expect(within(card).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
+		fireEvent.click(within(dock).getByTestId("harness-sheet-send"));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }] }));
+	});
+
+	it("asks above the composer and in Topics while the setting is absent, and one answer closes both", async () => {
+		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+		await show({ questions }, { topics: true });
+		showTopics();
+		expect(await screen.findAllByTestId("topic-option")).toHaveLength(2);
+		expect(screen.queryByTestId("topics-waiting")).toBeNull();
+		fireEvent.click(within(screen.getByTestId("harness-question")).getByRole("button", { name: "Yes" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0 }));
+		push({ kind: "questions", questions: { open: [], settled: [{ id: "q1", toolCallId: "c9", outcome: "answered", at, answer: "Yes", question: "Open the PR?" }] } });
+		await waitFor(() => expect(screen.queryByTestId("harness-question")).toBeNull());
+		expect(screen.queryByTestId("topic-option")).toBeNull();
+	});
+
+	it("leaves only the waiting line once the setting turns the cards off, at once", async () => {
+		await show({ questions }, { topics: true });
+		act(() => setCoordinatorQuestionCards(false));
+		expect(screen.queryByTestId("harness-question")).toBeNull();
+		expect(screen.getByTestId("topics-waiting")).toHaveTextContent("1 topic waits for you");
+		act(() => setCoordinatorQuestionCards(true));
+		expect(screen.getByTestId("harness-question")).toBeInTheDocument();
+		expect(screen.queryByTestId("topics-waiting")).toBeNull();
+	});
+});

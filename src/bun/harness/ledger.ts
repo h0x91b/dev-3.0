@@ -6,7 +6,7 @@
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel } from "../../shared/user-profile";
 import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
-import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { HarnessDiscussionAnchor, TopicTurn } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
@@ -98,6 +98,15 @@ export interface PlannedRestart {
 	compactInstructions?: string;
 }
 
+/** The user's own words as a topic took them; `inbox` names the queued message they came from. */
+export interface LedgerTopic {
+	id: string;
+	text: string;
+	inbox?: string;
+	/** When the user wrote it, if a later record took it: only words written after a question settle it. */
+	wrote?: string;
+}
+
 /** A picture an `ask_user` question shows: the path the agent gave, the file it was, and its bytes' hash. */
 export interface LedgerPicture {
 	path: string;
@@ -135,6 +144,8 @@ export type LedgerRecord =
 			levels?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
+			/** The user's own messages this run took, each opening a topic (a coordinator's chat only). */
+			topics?: LedgerTopic[];
 			/** Discussions whose reply an edit left behind on the old branch. */
 			droppedDiscussions?: string[];
 			/** Subagents started from the message an edit replaced: their results go to nobody. */
@@ -194,7 +205,7 @@ export type LedgerRecord =
 	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
-	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; /** Level changes told beside it. */ levels?: string[] }
+	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; topic?: { id: string; text: string; wrote?: string }; /** Level changes told beside it. */ levels?: string[] }
 	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
 	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
@@ -207,8 +218,8 @@ export type LedgerRecord =
 	/** An unanswered message goes again, under a new notice id. */
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
-	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
+	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; by?: "agent" }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
 	| { type: "discussion-removed"; at: string; id: string }
 	/** Written before a compaction's summary is asked for, or as the agent's cleanup drops them: these threads are not in it. */
@@ -217,6 +228,19 @@ export type LedgerRecord =
 	| { type: "discussions-erased"; at: string; ids: string[] }
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
+	/** The agent started a topic, with its own words in it or with a question (`ask_user`). */
+	| { type: "topic-opened"; at: string; id: string; title?: string; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
+	/** The chat reply of `runId`, copied into the topics whose messages it answers. */
+	| { type: "topic-said"; at: string; ids: string[]; runId: string; text: string; messageId: string }
+	/** The agent wrote in a topic on its own. */
+	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn }
+	/** Whose turn it is after the chat reply that run `runId` is about to copy into the topic. */
+	| { type: "topic-next"; at: string; id: string; runId: string; next: TopicTurn }
+	| { type: "topic-named"; at: string; id: string; title?: string; taskSeq?: number }
+	/** The messages and open questions of `id` belong to `into` from here on. */
+	| { type: "topic-merged"; at: string; id: string; into: string }
+	/** The words run `runId` began with went back to the queue unsent: the turn that takes them opens the topic. */
+	| { type: "input-requeued"; at: string; runId: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
@@ -243,9 +267,9 @@ export type LedgerRecord =
 	| { type: "command-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
-	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[] }
+	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
-	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[] }
+	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */
 	| { type: "question-timeout"; at: string; id: string; notice: string }
 	| { type: "question-closed"; at: string; id: string; by: "user" | "agent"; reason?: string; notice?: string }
@@ -287,9 +311,26 @@ export function appendLedger(dir: string, record: LedgerRecord): void {
 
 const isLedgerRecord = (value: unknown): value is LedgerRecord => typeof (value as { type?: unknown } | null)?.type === "string";
 
-/** Each line is parsed once per process, so records are shared between callers: never change one. */
-export function readLedger(dir: string): LedgerRecord[] {
-	return readGrowingJsonl(join(dir, LEDGER_FILE), isLedgerRecord);
+/** A run's crash marks: only the newest run's are ever read (`latestRun`). */
+const RUN_MARKS: ReadonlySet<string> = new Set(["continuation-point", "recovery", "run-pulse", "planned-restart", "restart-resumed"]);
+
+/** Marks of runs that are over leave memory, never the file. An erasure reads it anew: removed words must not stay. */
+function retainLedger(records: readonly LedgerRecord[], from: number): ((record: LedgerRecord) => boolean) | null {
+	for (let index = from; from > 0 && index < records.length; index++) if (records[index].type === "discussions-erased") return null;
+	let newest: string | undefined;
+	for (let index = records.length - 1; index >= 0 && newest === undefined; index--) {
+		const record = records[index];
+		if (record.type === "run-start") newest = record.runId;
+	}
+	return (record) => newest === undefined || !RUN_MARKS.has(record.type) || ("runId" in record && record.runId === newest);
+}
+
+/**
+ * Each line is parsed once per process, so records, and the array until the file changes, are shared between callers:
+ * never change them.
+ */
+export function readLedger(dir: string): readonly LedgerRecord[] {
+	return readGrowingJsonl(join(dir, LEDGER_FILE), isLedgerRecord, { retain: retainLedger });
 }
 
 /** How many times the task's conversation started over. */
@@ -310,14 +351,23 @@ export function isHarnessSessionFile(fileName: string, taskId: string): boolean 
 	return fileName.endsWith(`_dev3-${taskId}.jsonl`) || new RegExp(`_dev3-${taskId.replace(/[^\w-]/g, "")}-\\d+\\.jsonl$`).test(fileName);
 }
 
+const conversations = new WeakMap<readonly LedgerRecord[], readonly LedgerRecord[]>();
+
 /** The records of the current conversation: a restart leaves nothing of the one before waiting or held. */
-export function currentConversation(records: LedgerRecord[]): LedgerRecord[] {
-	for (let index = records.length - 1; index >= 0; index--) if (records[index].type === "new-conversation") return records.slice(index + 1);
-	return records;
+export function currentConversation(records: readonly LedgerRecord[]): readonly LedgerRecord[] {
+	// The same array for the same ledger: what is kept per array is kept after a Restart too.
+	let current = conversations.get(records);
+	if (!current) {
+		let from = records.length;
+		while (from > 0 && records[from - 1].type !== "new-conversation") from--;
+		current = from ? records.slice(from) : records;
+		conversations.set(records, current);
+	}
+	return current;
 }
 
 /** The newest pi that ever started or ended a turn here; an older pi refuses to continue (W8). */
-export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefined {
+export function newestLedgerPiVersion(records: readonly LedgerRecord[]): string | undefined {
 	let newest: string | undefined;
 	for (const record of records) {
 		if ((record.type !== "run-end" && record.type !== "run-start") || !record.piVersion) continue;
@@ -339,7 +389,7 @@ export function runStartOf(records: readonly LedgerRecord[], runId: string): Ext
  * the account of the first routed run. `now` closes a differing newest run.
  */
 export function accountReplayBoundary(all: readonly LedgerRecord[], accountId: string, now = Date.now()): number | null {
-	const records = currentConversation(all as LedgerRecord[]);
+	const records = currentConversation(all);
 	const first = records.find((record) => record.type === "account" || (record.type === "run-start" && record.route));
 	// Nothing routed and no switch yet: every run so far ran on the account the conversation is locked to.
 	if (!first) return null;
@@ -356,7 +406,7 @@ export function accountReplayBoundary(all: readonly LedgerRecord[], accountId: s
 }
 
 /** Keep an interrupted request ahead of its queue until it recovers or the user chooses what goes next. */
-export function lastRunHeld(records: LedgerRecord[], dir: string): boolean {
+export function lastRunHeld(records: readonly LedgerRecord[], dir: string): boolean {
 	const run = latestRun(records);
 	if (!run) return false;
 	const { end, start } = run;
@@ -380,12 +430,12 @@ export function lastRunHeld(records: LedgerRecord[], dir: string): boolean {
  * later turn the model had, the user's answer included, replaces it from its start. A run that never reached pi
  * (refused, failed before its prompt) decided nothing, so what waits stays (review 2576 N2).
  */
-function newestReachedEnd(all: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
+function newestReachedEnd(all: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
 	return newestReachedRun(all)?.end ?? null;
 }
 
 /** The newest run that reached pi (or still may), with its end once written. */
-function newestReachedRun(all: LedgerRecord[]): { start: Extract<LedgerRecord, { type: "run-start" }>; end: Extract<LedgerRecord, { type: "run-end" }> | null } | null {
+function newestReachedRun(all: readonly LedgerRecord[]): { start: Extract<LedgerRecord, { type: "run-start" }>; end: Extract<LedgerRecord, { type: "run-end" }> | null } | null {
 	const records = currentConversation(all);
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
@@ -403,14 +453,14 @@ function newestReachedRun(all: LedgerRecord[]): { start: Extract<LedgerRecord, {
  * The question an older dev3 left waiting: its newest run ended on it, or was sent beside it. The next turn turns it
  * into a `question-asked` record (`run-turn.ts`), so any later run may go beside it.
  */
-export function legacyQuestion(records: LedgerRecord[]): (LegacyQuestion & { at: string }) | null {
+export function legacyQuestion(records: readonly LedgerRecord[]): (LegacyQuestion & { at: string }) | null {
 	const run = newestReachedRun(records);
 	if (run?.end?.question) return { ...run.end.question, at: run.end.at };
 	return run?.start.question ? { ...run.start.question, at: run.start.at } : null;
 }
 
 /** Questions an older dev3 closed unanswered; `notice` only on the newest dismissal the model has not heard of. */
-export function legacySettledQuestions(records: LedgerRecord[]): { toolCallId: string; question: string; outcome: "dismissed" | "withdrawn"; at: string; reason?: string; notice?: string }[] {
+export function legacySettledQuestions(records: readonly LedgerRecord[]): { toolCallId: string; question: string; outcome: "dismissed" | "withdrawn"; at: string; reason?: string; notice?: string }[] {
 	const current = currentConversation(records);
 	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 	const closed = new Map<string, ReturnType<typeof legacySettledQuestions>[number]>();
@@ -432,13 +482,13 @@ export function legacySettledQuestions(records: LedgerRecord[]): { toolCallId: s
 }
 
 /** The batch waiting for the user's approval, with when it parked (H4b-2a). */
-export function pendingApproval(records: LedgerRecord[]): (HarnessParked & { parkedAt: string }) | null {
+export function pendingApproval(records: readonly LedgerRecord[]): (HarnessParked & { parkedAt: string }) | null {
 	const end = newestReachedEnd(records);
 	return end?.parked ? { ...end.parked, parkedAt: end.at } : null;
 }
 
 /** The newest turn, if it ended before its prompt reached the model: the window that sent it gets the text back. */
-export function unsentRun(records: LedgerRecord[]): { runId: string; outcome: HarnessTurnOutcome; error?: string } | null {
+export function unsentRun(records: readonly LedgerRecord[]): { runId: string; outcome: HarnessTurnOutcome; error?: string } | null {
 	const current = currentConversation(records);
 	let last: string | null = null;
 	for (const record of current) if (record.type === "run-start") last = record.runId;
@@ -448,7 +498,7 @@ export function unsentRun(records: LedgerRecord[]): { runId: string; outcome: Ha
 }
 
 /** The agent extension the newest turn failed on, until a later turn starts: the view still offers to disable it. */
-export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
+export function failedExtensionRun(records: readonly LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
 	const current = currentConversation(records);
 	let last: string | null = null;
 	for (const record of current) if (record.type === "run-start") last = record.runId;
@@ -468,24 +518,24 @@ export function openRetryWait(records: readonly LedgerRecord[]): Extract<LedgerR
 }
 
 /** The current conversation's runs, without the long retries that did nothing: a night of them would crowd out the rest. */
-function startsShown(records: LedgerRecord[]): (readonly [string, string])[] {
+function startsShown(records: readonly LedgerRecord[]): (readonly [string, string])[] {
 	const starts = currentConversation(records).filter((record) => record.type === "run-start");
 	return starts.flatMap(({ runId, at, longRetry }, index) => (longRetry && (starts[index + 1]?.longRetry?.attempt ?? 0) > longRetry.attempt ? [] : [[runId, at] as const]));
 }
 
 /** When each run of the current conversation started, by run id: written before pi sees the prompt. */
-export function runStarts(records: LedgerRecord[]): Record<string, string> {
+export function runStarts(records: readonly LedgerRecord[]): Record<string, string> {
 	const starts = startsShown(records);
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
-const newestRuns = (records: LedgerRecord[]): ReadonlySet<string> => new Set(Object.keys(runStarts(records)));
+const newestRuns = (records: readonly LedgerRecord[]): ReadonlySet<string> => new Set(Object.keys(runStarts(records)));
 
 /**
  * When the runs that wrote messages stored from `from` to `to` started, by run id, with the one that started next: a
  * message belongs to the last run started at or before it, so the next start says where the last one's messages end.
  */
-export function runStartsBetween(records: LedgerRecord[], from: string, to: string): Record<string, string> {
+export function runStartsBetween(records: readonly LedgerRecord[], from: string, to: string): Record<string, string> {
 	const starts = startsShown(records);
 	let first = 0;
 	while (first + 1 < starts.length && starts[first + 1][1] <= from) first++;
@@ -494,7 +544,7 @@ export function runStartsBetween(records: LedgerRecord[], from: string, to: stri
 }
 
 /** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
-export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, { accountId: string; provider: string | null }> {
+export function runAccounts(records: readonly LedgerRecord[], shown = newestRuns(records)): Record<string, { accountId: string; provider: string | null }> {
 	const accounts: Record<string, { accountId: string; provider: string | null }> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = { accountId: record.route.accountId, provider: record.route.model?.provider ?? null };
@@ -503,7 +553,7 @@ export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)
 }
 
 /** The numbers the runs `runStarts` names ended with, by run id: a footer for each, never one for a run long gone. */
-export function runStats(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessTurnStats> {
+export function runStats(records: readonly LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessTurnStats> {
 	const stats: Record<string, HarnessTurnStats> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-end" && record.stats && shown.has(record.runId)) stats[record.runId] = record.stats;
@@ -512,7 +562,7 @@ export function runStats(records: LedgerRecord[], shown = newestRuns(records)): 
 }
 
 /** The profile topics of each shown run's answer, by run id: the levels its agent recorded first, then those it named. */
-export function runTopics(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessAnswerTopic[]> {
+export function runTopics(records: readonly LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessAnswerTopic[]> {
 	const topics: Record<string, HarnessAnswerTopic[]> = {};
 	for (const record of currentConversation(records)) {
 		if ((record.type !== "run-end" && record.type !== "level-guess") || !shown.has(record.runId)) continue;
@@ -529,7 +579,7 @@ export function runTopics(records: LedgerRecord[], shown = newestRuns(records)):
 }
 
 /** A stale unmatched start cannot make a later settled turn, or a new conversation, look interrupted. */
-export function latestRun(records: LedgerRecord[]) {
+export function latestRun(records: readonly LedgerRecord[]) {
 	const current = currentConversation(records);
 	for (let i = current.length - 1; i >= 0; i--) {
 		const start = current[i];
@@ -558,13 +608,13 @@ export function latestRun(records: LedgerRecord[]) {
 	return null;
 }
 
-export function lastRunInterrupted(records: LedgerRecord[]): boolean {
+export function lastRunInterrupted(records: readonly LedgerRecord[]): boolean {
 	const run = latestRun(records);
 	return !!run && !run.planned && !run.end && !run.marked("completed") && !run.marked("cancelled");
 }
 
 /** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */
-export function runMcpProblems(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessMcpProblem[]> {
+export function runMcpProblems(records: readonly LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessMcpProblem[]> {
 	const problems: Record<string, HarnessMcpProblem[]> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-end" && record.mcp?.length && shown.has(record.runId)) problems[record.runId] = record.mcp;
@@ -578,7 +628,7 @@ export function returnedSteers(records: readonly LedgerRecord[], runId: string):
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */
-export function unfinishedRuns(records: LedgerRecord[]): string[] {
+export function unfinishedRuns(records: readonly LedgerRecord[]): string[] {
 	const open = new Set<string>();
 	for (const record of records) {
 		if (record.type === "run-start") open.add(record.runId);

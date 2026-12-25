@@ -102,7 +102,7 @@ function humanTurn(dir: string, inbox: string[], steers: string[], point: Contin
 const hungEarly = (end: Extract<LedgerRecord, { type: "run-end" }> | undefined): boolean => end?.stopCause === "unresponsive-worker" && end.stats?.modelCalls === 0;
 
 /** The runs before `start` that tried the same message and hung the same way, unbroken. */
-function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type: "run-start" }>): boolean {
+function hungBefore(records: readonly LedgerRecord[], start: Extract<LedgerRecord, { type: "run-start" }>): boolean {
 	const origin = start.checkpoint?.origin;
 	if (!origin) return false;
 	const runs = records.filter((record): record is typeof start => record.type === "run-start");
@@ -110,7 +110,7 @@ function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type
 	return previous?.checkpoint?.origin === origin && hungEarly(records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === previous.runId));
 }
 
-export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
+export function recoveryFor(dir: string, records: readonly LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;
