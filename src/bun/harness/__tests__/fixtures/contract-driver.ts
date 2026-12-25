@@ -15,7 +15,7 @@ import type { HarnessContextBudget } from "../../../../shared/harness-context-bu
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { spawn as spawnChild } from "node:child_process";
+import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
@@ -2923,8 +2923,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
 			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
 		};
-		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
-		await Bun.sleep(FAKE_SLOW_MS + 500);
+		// A late answer to the stopped summary request must not land: let the fake send it, then count again.
+		fake.releaseHeld();
+		await Bun.sleep(300);
 		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
 		await worker.terminate();
 		writeFileSync(join(agentDir, "settings.json"), "{}");
@@ -3729,7 +3730,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			symlinkSync("AGENTS.md", join(dotfiles, "agents", "loop-b"));
 		});
 		const cyclic = await turn({});
-		swap(() => Bun.spawnSync(["mkfifo", globalFile]));
+		swap(() => execFileSync("mkfifo", [globalFile]));
 		const fifo = await turn({});
 		swap(() => mkdirSync(globalFile));
 		const directory = await turn({});
