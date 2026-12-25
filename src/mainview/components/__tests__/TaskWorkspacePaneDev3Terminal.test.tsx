@@ -82,3 +82,27 @@ describe("terminal agents joining a dev3 task", () => {
 		expect(mounts.conversation).toBe(1);
 	});
 });
+
+describe("the user's own terminal in a dev3 task", () => {
+	const shell = (openedAt: string | null) => ({ ...dev3([]), userTerminal: openedAt ? { backend: "tmux", openedAt } : null }) as Task;
+	const end = () => act(() => { fireEvent.click(screen.getByRole("button", { name: "end terminal" })); });
+
+	it("has a tab with no agent there, drops it when the shell ends, and shows it again for a new one", () => {
+		const view = render(pane(shell("a")));
+		fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
+		end();
+		expect(screen.queryByTestId("terminal-view")).toBeNull();
+		view.rerender(pane(shell("b")));
+		expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+	});
+
+	it("shows an agent's tab again when a restarted tmux gives it the pane id of one that ended", () => {
+		const view = render(pane(dev3([joined("%0")])));
+		end();
+		expect(screen.queryByTestId("terminal-view")).toBeNull();
+		view.rerender(pane(dev3([])));
+		view.rerender(pane(dev3([joined("%0")])));
+		expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+	});
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, assertTerminalAgent, dev3ConfigId, parseDev3ConfigId, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, assertTerminalAgent, dev3ConfigId, hasDev3Terminal, hasExternalAgents, hasUserTerminal, newUserTerminal, parseDev3ConfigId, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
 
 describe("a dev3 variant's configId", () => {
 	it("is the mode alone for the account's default model, and mode|model=provider/id for a pick", () => {
@@ -40,5 +40,21 @@ describe("the virtual dev3 agent", () => {
 	it("is refused for an extra pane or a Bug Hunter", () => {
 		expect(() => assertTerminalAgent("builtin-dev3")).toThrow(/never in a terminal pane/);
 		expect(() => assertTerminalAgent("builtin-claude")).not.toThrow();
+	});
+});
+
+describe("the user's own terminal in a dev3 task", () => {
+	const panes = { panes: [{ paneId: "%5" }] };
+
+	it("never counts as an agent, and an agent never counts as the user's terminal", () => {
+		const shell = { agentId: "builtin-dev3", userTerminal: newUserTerminal() };
+		const joined = { agentId: "builtin-dev3", sessionState: panes };
+		expect([hasExternalAgents(shell), hasUserTerminal(shell), hasDev3Terminal(shell)]).toEqual([false, true, true]);
+		expect([hasExternalAgents(joined), hasUserTerminal(joined), hasDev3Terminal(joined)]).toEqual([true, false, true]);
+		expect(hasDev3Terminal({ agentId: "builtin-dev3" })).toBe(false);
+	});
+
+	it("means nothing on a terminal task, whose shell is its own", () => {
+		expect(hasDev3Terminal({ agentId: "builtin-claude", sessionState: panes, userTerminal: newUserTerminal() })).toBe(false);
 	});
 });

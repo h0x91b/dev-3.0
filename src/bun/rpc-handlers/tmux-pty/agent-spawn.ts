@@ -30,7 +30,7 @@ import { clearedPromotions } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../../handoff-takeover";
 import { primaryChat } from "../../harness-sender";
-import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
+import { hasStablePaneIdentity, openTaskPaneInNamedWindow, openTaskPaneWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitExtraAgentPane } from "../../extra-agent-split";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
@@ -40,6 +40,7 @@ import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "../../dev3-task-terminal";
+import { tmux } from "../../tmux";
 import { isDev3Variant } from "../../../shared/dev3-agent";
 import { dev3TerminalAlive, openDev3TerminalSession, withDev3TerminalLock } from "./dev3-terminal";
 
@@ -291,19 +292,35 @@ async function spawnAgentInTaskOnce(params: {
 			const registered = dev3 ? stored : withSoleAgentAsMain(stored);
 			// A dev3 task's terminal has no main agent: the first agent that joined anchors the layout.
 			const main = dev3 ? registered.find((pane) => !!pane.paneId && !pane.parked) : mainPaneEntry(registered);
-			handle = await splitExtraAgentPane({
-				task,
-				mainPaneId: native ? NATIVE_FIRST_PANE_ID : main?.paneId ?? null,
-				extraPaneIds: native
-					? (await listNativeTaskAgents(task)).map((agent) => agent.paneId)
-					: registered.filter((pane) => pane !== main).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
-				cwd: task.worktreePath,
-				env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
-				socket,
-				tmuxCommand: `bash "${scriptPath}"`,
-				nativeLaunch: generatedScriptLaunch(scriptPath),
-				focus: params.focus === true,
-			});
+			if (dev3 && !main) {
+				// Only the user's own shell is there: the agent opens beside it, never inside its window.
+				handle = await openTaskPaneWindow({
+					task,
+					placement: "right",
+					size: "",
+					cwd: task.worktreePath,
+					env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
+					socket,
+					tmuxCommand: `bash "${scriptPath}"`,
+					nativeLaunch: generatedScriptLaunch(scriptPath),
+					windowName: "agent",
+				});
+				if (params.focus && handle.paneId) await tmux.selectWindow(handle.paneId, { socket, bestEffort: true });
+			} else {
+				handle = await splitExtraAgentPane({
+					task,
+					mainPaneId: native ? NATIVE_FIRST_PANE_ID : main?.paneId ?? null,
+					extraPaneIds: native
+						? (await listNativeTaskAgents(task)).map((agent) => agent.paneId)
+						: registered.filter((pane) => pane !== main).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
+					cwd: task.worktreePath,
+					env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
+					socket,
+					tmuxCommand: `bash "${scriptPath}"`,
+					nativeLaunch: generatedScriptLaunch(scriptPath),
+					focus: params.focus === true,
+				});
+			}
 		}
 		// A V2 pane must be findable by its id, or closing it could not stop its server.
 		if (openCodeSessionId && !hasStablePaneIdentity(handle)) throw new Error("OpenCode session could not be registered because the new pane has no stable identity.");

@@ -117,7 +117,7 @@ function TaskWorkspacePane({
 	const secondary = tabbed ? chatPrimary : undefined;
 	// Asleep it mounts only when picked: a chat's Send wakes the task, and a wake screen left behind it would be stale.
 	const terminalMounted = !secondary || (asleep ? !selected : terminal !== "ended");
-	// Terminal agents that joined a dev3 task get terminal tabs beside its conversation, which stays primary.
+	// Terminal agents that joined a dev3 task and the user's own shell get terminal tabs beside its conversation, which stays primary.
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const explorer = useFileExplorerPrefs();
 	const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);

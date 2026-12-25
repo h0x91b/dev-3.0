@@ -17,6 +17,7 @@ import {
 	taskUsesWorktree,
 	resolveTaskCompareBaseBranch,
 } from "../../shared/types";
+import { terminalCommands } from "../dev3-terminal-commands";
 import { existsSync } from "node:fs";
 import * as data from "../data";
 import * as git from "../git";
@@ -459,14 +460,20 @@ async function getBranchStatusImpl(params: { taskId: string; projectId: string; 
  * semaphore, so it answers in milliseconds and can be awaited in front of the
  * user. Use `getBranchStatus` when remote truth actually matters.
  */
-async function getUnsavedWork(params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null }): Promise<UnsavedWork> {
+async function getUnsavedWork(params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null; terminalOnly?: boolean }): Promise<UnsavedWork> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
+	const [work, commands] = await Promise.all([params.terminalOnly ? NOTHING_UNSAVED : unsavedGitWork(project, task, params), terminalCommands(task)]);
+	return commands === undefined ? work : { ...work, terminalCommands: commands };
+}
+
+const NOTHING_UNSAVED: UnsavedWork = { insertions: 0, deletions: 0, unpushed: 0, preservedOutsideBranch: false, ahead: 0, baseUnreachable: false };
+
+async function unsavedGitWork(project: Project, task: Task, params: { expectedAttachedRepo?: string | null }): Promise<UnsavedWork> {
 	// The caller will approve exactly this repo for removal: a task attached to another one was not checked.
 	if (params.expectedAttachedRepo !== undefined && (task.attachedRepo ?? null) !== params.expectedAttachedRepo) {
 		throw new Error("The attached repository changed since this dialog opened");
 	}
-	const nothingUnsaved = { insertions: 0, deletions: 0, unpushed: 0, preservedOutsideBranch: false, ahead: 0, baseUnreachable: false };
 	// A plain attached repo or clone is never deleted; a worktree-mode task and a linked worktree in its own folder are.
 	if (project.kind === "virtual") {
 		let removedWithTask = isOpsWorktreeTask(task);
@@ -480,11 +487,11 @@ async function getUnsavedWork(params: { taskId: string; projectId: string; expec
 			if (probe.kind === "unknown") throw new Error(`Cannot tell whether the attached repository is a worktree: ${probe.error}`);
 			removedWithTask = probe.kind === "linked";
 		}
-		if (!removedWithTask) return nothingUnsaved;
-	} else if (!taskUsesWorktree(project, task) || !task.worktreePath) return nothingUnsaved;
+		if (!removedWithTask) return NOTHING_UNSAVED;
+	} else if (!taskUsesWorktree(project, task) || !task.worktreePath) return NOTHING_UNSAVED;
 	// An error propagates, as it does for a git task: the dialog then says "unknown", never "clean".
 	const ctx = await resolveGitReadContext(project, task);
-	if (!ctx) return nothingUnsaved;
+	if (!ctx) return NOTHING_UNSAVED;
 
 	const liveBranch = await git.getCurrentBranch(ctx.worktree);
 	const branchForPush = liveBranch ?? task.branchName ?? "";

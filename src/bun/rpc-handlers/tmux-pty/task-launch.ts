@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
-import { isDev3Variant } from "../../../shared/dev3-agent";
+import { isDev3Variant, newUserTerminal } from "../../../shared/dev3-agent";
 import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
@@ -1556,6 +1556,9 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
+			// Its session outlives the last agent only through a shell someone left there: that is the user's terminal now.
+			const shellLeft = dev3 && livePaneIds.size > 0 && !task.userTerminal && !surviving.some(p => p.paneId && !p.parked);
+
 			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
 			// The main pane left with one agent beside it: that agent is the task's now, or no message could reach it.
 			if (!dev3) surviving = withSoleAgentAsMain(surviving);
@@ -1576,6 +1579,7 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 				return {
 					updates: {
 						sessionState: { panes: surviving },
+						...(shellLeft ? { userTerminal: newUserTerminal() } : {}),
 						...(restoreAgent ? { agentId: owner.agentId ?? null, configId: owner.configId ?? null } : {}),
 					},
 					// A dev3 task's Terminal tab follows its agents, so every change reaches the renderer.

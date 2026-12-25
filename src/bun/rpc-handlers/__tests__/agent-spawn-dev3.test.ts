@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	getTask: vi.fn(),
 	updateTask: vi.fn(),
 	openTaskPaneInNamedWindow: vi.fn(),
+	openTaskPaneWindow: vi.fn(async () => ({ backend: "tmux", paneId: "%8" })),
+	selectWindow: vi.fn(async () => {}),
 	installPaneHooks: vi.fn(async () => {}),
 	refreshStalePaneHooks: vi.fn(async () => {}),
 	splitExtraAgentPane: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("../../task-aux-panes", () => ({
 	nativeAuxPaneShellPid: vi.fn(),
 	openAuxPane: vi.fn(),
 	openTaskPaneInNamedWindow: mocks.openTaskPaneInNamedWindow,
+	openTaskPaneWindow: mocks.openTaskPaneWindow,
 	AuxPaneUnavailableError: class AuxPaneUnavailableError extends Error {},
 }));
 vi.mock("../../extra-agent-split", () => ({ splitExtraAgentPane: mocks.splitExtraAgentPane }));
@@ -121,6 +124,7 @@ vi.mock("../../tmux", async (importOriginal) => ({
 		hasSession: vi.fn(async () => false),
 		splitWindow: vi.fn(async () => ({ paneId: "%7", stdout: "", stderr: "" })),
 		selectPane: vi.fn(async () => {}),
+		selectWindow: mocks.selectWindow,
 		listPanes: vi.fn(async () => []),
 		binaryPath: vi.fn(() => "/opt/homebrew/bin/tmux"),
 	},
@@ -185,6 +189,18 @@ describe("a terminal agent joining a dev3 task", () => {
 		expect(stored.sessionState.panes).toEqual([joined("%5"), joined("%6")]);
 		expect(stored.sessionState.panes.some((pane: { main?: boolean }) => pane.main)).toBe(false);
 		expect(stored.agentId).toBe("builtin-dev3");
+	});
+
+	it("opens in a window of its own when only the user's shell is there, never splitting it", async () => {
+		stored = { ...DEV3_TASK, userTerminal: { backend: "tmux", openedAt: "x" } };
+		mocks.tmuxSessionExists.mockResolvedValue(true);
+		await tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, focus: true });
+		expect(mocks.createSession).not.toHaveBeenCalled();
+		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
+		expect(mocks.openTaskPaneWindow).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo/wt", socket: "dev3" }));
+		expect(mocks.selectWindow).toHaveBeenCalledWith("%8", { socket: "dev3", bestEffort: true });
+		expect(stored.sessionState.panes).toEqual([joined("%8")]);
+		expect(stored.userTerminal).toEqual({ backend: "tmux", openedAt: "x" });
 	});
 
 	it("opens one terminal when two agents join at once", async () => {

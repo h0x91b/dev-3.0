@@ -72,6 +72,12 @@ export interface CloneFailure {
 	error: string;
 }
 
+/** `openedAt` tells one opening of the terminal from the next. */
+export interface UserTerminal {
+	backend: TerminalBackendIdentity;
+	openedAt: string;
+}
+
 export interface Task {
 	/** Additional conversations share this task's worktree. The terminal registry stays intact for resume. */
 	harnessChats?: HarnessChat[];
@@ -324,6 +330,8 @@ export interface Task {
 	selfCompletion?: boolean;
 	/** Persisted agent session state for recovery after tmux/app crash. */
 	sessionState?: TaskSessionState | null;
+	/** The user's own terminal in a dev3 task (`hasUserTerminal`). Additive: an older version ignores it. */
+	userTerminal?: UserTerminal | null;
 	/**
 	 * Last merge-completion prompt shown for this task. The fingerprint tracks
 	 * the task branch state, so dismissing the prompt suppresses repeats until

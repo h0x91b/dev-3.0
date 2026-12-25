@@ -3,6 +3,7 @@ import { confirm } from "../confirm";
 import { taskDialogInfo } from "./taskDialogInfo";
 import type { Task, Project, TaskStatus, BranchStatus, UnsavedWork } from "../../shared/types";
 import { isAttachedRepoInTaskFolder, isOpsWorktreeTask } from "../../shared/types";
+import { hasUserTerminal } from "../../shared/dev3-agent";
 import type { TFunction } from "../i18n";
 
 /**
@@ -41,6 +42,12 @@ export function unsavedWorkWarnings(status: BranchStatus | UnsavedWork, t: TFunc
 		warnings.push(t.plural(kept ? "task.warnUnpushedButKept" : "task.warnUnpushed", status.unpushed));
 	}
 
+	// Not in git, but gone all the same: ending the task stops it.
+	if ("terminalCommands" in status) {
+		if (status.terminalCommands === null) warnings.push(t("userTerminal.warnUnknown"));
+		else if (status.terminalCommands?.length) warnings.push(t("userTerminal.warnBusy", { commands: status.terminalCommands.join(", ") }));
+	}
+
 	return warnings;
 }
 
@@ -74,9 +81,15 @@ function gitWarnings(status: BranchStatus | UnsavedWork, task: Task, project: Pr
  * task has nothing to lose unless it works in its own worktree or made a git
  * worktree inside its folder, which closing removes.
  */
-export function completionSkipsGitCheck(task: Task, project: Project): boolean {
+function completionSkipsGitCheck(task: Task, project: Project): boolean {
 	return !task.worktreePath || (Boolean(task.existingBranch) && !isOpsWorktreeTask(task))
 		|| (project.kind === "virtual" && !isOpsWorktreeTask(task) && !isAttachedRepoInTaskFolder(task));
+}
+
+/** What completing this task has to check first; `terminal` when git is not at stake but the user's shell beside dev3 Agent is. */
+export function completionCheck(task: Task, project: Project): "none" | "terminal" | "full" {
+	if (!completionSkipsGitCheck(task, project)) return "full";
+	return hasUserTerminal(task) ? "terminal" : "none";
 }
 
 /**
@@ -102,8 +115,9 @@ export async function confirmTaskCompletion(
 	if (newStatus !== "completed" && newStatus !== "cancelled") return true;
 	const alwaysConfirm = options?.alwaysConfirm ?? false;
 	const inOwnFolder = isAttachedRepoInTaskFolder(task);
-	const skipGitCheck = completionSkipsGitCheck(task, project);
-	if (skipGitCheck && !alwaysConfirm) return true;
+	const check = completionCheck(task, project);
+	if (check === "none" && !alwaysConfirm) return true;
+	const terminalOnly = check === "terminal" ? { terminalOnly: true } : {};
 
 	const tail = inOwnFolder
 		? t("task.attachedWorktreeNote")
@@ -115,9 +129,9 @@ export async function confirmTaskCompletion(
 	// One-click path: a popover beside the clicked control, else the modal.
 	const anchor = options?.anchor?.isConnected ? options.anchor : null;
 	if (alwaysConfirm) {
-		const unsaved = skipGitCheck
+		const unsaved = check === "none"
 			? null
-			: api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo: task.attachedRepo ?? null }).then((status) => {
+			: api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo: task.attachedRepo ?? null, ...terminalOnly }).then((status) => {
 				options?.onAttachedRepoChecked?.(task.attachedRepo ?? null);
 				return status;
 			});
@@ -143,8 +157,8 @@ export async function confirmTaskCompletion(
 	let status;
 	try {
 		// A clone in the folder is not removed: the local check answers "nothing", where branch status would warn.
-		status = inOwnFolder
-			? await api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo: task.attachedRepo ?? null })
+		status = inOwnFolder || check === "terminal"
+			? await api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, expectedAttachedRepo: task.attachedRepo ?? null, ...terminalOnly })
 			: await api.request.getBranchStatus({ taskId: task.id, projectId: project.id });
 		if (inOwnFolder) options?.onAttachedRepoChecked?.(task.attachedRepo ?? null);
 	} catch {
@@ -153,6 +167,11 @@ export async function confirmTaskCompletion(
 		return confirmWarnings([t("task.branchStateUnknown")]);
 	}
 	if (!status) return true;
+	// Branch status knows git only: the terminal is asked apart.
+	if (!("terminalCommands" in status) && check === "full" && hasUserTerminal(task)) {
+		const terminalCommands = await api.request.getUnsavedWork({ taskId: task.id, projectId: project.id, terminalOnly: true }).then((work) => work.terminalCommands, () => null);
+		status = { ...status, terminalCommands };
+	}
 
 	const warnings = gitWarnings(status, task, project, t);
 	if (warnings.length === 0) return true;

@@ -41,14 +41,21 @@ export async function renameTmuxWindow(taskId: string, windowId: string, name: s
 
 /**
  * Close one tmux window — `windowId`, or the active one when omitted. The agent's
- * window only goes after the user agreed, to that same window; the backend keeps a
+ * window, or one where the user's shell beside dev3 Agent still runs something, only
+ * goes after the user agreed, to that same window; the backend keeps a
  * primary terminal's last window. The one close path for the header button and the tabs.
  */
 export async function closeTmuxWindow(taskId: string, windowId: string | undefined, t: TFunction): Promise<void> {
 	try {
 		const first = await api.request.tmuxCloseWindow({ taskId, windowId });
-		if (first.closed || first.reason !== "agentWindow") return;
-		const agreed = await confirm({
+		if (first.closed || (first.reason !== "agentWindow" && first.reason !== "busy")) return;
+		const agreed = await confirm(first.reason === "busy" ? {
+			title: t("userTerminal.closeTitle"),
+			message: first.commands ? t("userTerminal.closeBusy", { commands: first.commands.join(", ") }) : t("userTerminal.closeUnknown"),
+			confirmLabel: t("userTerminal.closeLabel"),
+			danger: true,
+			focusCancel: true,
+		} : {
 			title: t("tmux.closeAgentWindowConfirmTitle"),
 			message: t("tmux.closeAgentWindowConfirmMessage"),
 			confirmLabel: t("tmux.closeAgentWindowConfirmLabel"),

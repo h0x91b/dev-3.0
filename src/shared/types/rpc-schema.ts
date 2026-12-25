@@ -1595,6 +1595,11 @@ export type AppRPCSchema = {
 				params: { taskId: string };
 				response: void;
 			};
+			/** The user's own shell beside dev3 Agent: opens the task's terminal, or one more window of it (tmux only). */
+			openUserTerminal: {
+				params: { projectId: string; taskId: string };
+				response: Task;
+			};
 			getProjectPtyUrl: {
 				params: { projectId: string };
 				response: ProjectPtyAttach;
@@ -1694,7 +1699,8 @@ export type AppRPCSchema = {
 			getUnsavedWork: {
 				// `expectedAttachedRepo`: the attached repo the caller is about to approve for removal; a task
 				// attached to anything else is an error, so the check and the approval name the same repo.
-				params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null };
+				// `terminalOnly`: git is not at stake, only what still runs in the user's terminal.
+				params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null; terminalOnly?: boolean };
 				response: UnsavedWork;
 			};
 			refreshTaskPrStatus: {

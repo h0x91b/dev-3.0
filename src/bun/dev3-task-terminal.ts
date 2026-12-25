@@ -21,6 +21,14 @@ export function assertCanAddTerminalAgent(task: Task, platform: NodeJS.Platform 
 	}
 }
 
+/** The user's own terminal in a dev3 task is a tmux session too. A terminal task already has one. */
+export function assertCanOpenUserTerminal(task: Task, platform: NodeJS.Platform = process.platform): void {
+	if (!isDev3Variant(task)) throw new Error(`Task ${task.id.slice(0, 8)} already runs in a terminal: open a new window in it instead.`);
+	if (platform === "win32" || taskTerminalBackendIdentity(task) === "native") {
+		throw new Error("A terminal beside dev3 Agent needs tmux, which this task's terminal backend does not use.");
+	}
+}
+
 export const NO_EXTRA_AGENT_WITHOUT_TMUX = "a terminal agent can join it only through tmux, and this task uses the native terminal backend. Reach its agent with `dev3 message` instead.";
 /** What a joining terminal agent cannot do in a dev3 task: dev3 keeps the conversation and the primary role. */
 export const DEV3_JOIN_TAKEOVER_REFUSAL = "dev3 Agent stays this task's primary agent, so a joining terminal agent cannot take over, receive a handoff or open in a named tab.";
