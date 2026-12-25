@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type DiscussionLive, discussionNotices, discussionThreads, shownDiscussions, withoutSteerTopics } from "../discussions";
 import { currentConversation, type LedgerRecord } from "../ledger";
-import { foldWhole, ledgerCursor } from "../ledger-cursor";
+import { ledgerCursor, requireFullFold } from "../ledger-cursor";
 import { questionState } from "../questions";
 
 function seeded(seed: number): () => number {
@@ -36,6 +36,9 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 	const topic = () => pick(topics);
 	const next = () => maybe(0.4, { next: pick(["user", "agent", "none"]) });
 	const words = () => pick(["yes please", "no thanks", "ship it"]);
+	// One record of an old dev3 turns the cursor off for its conversation, so only a few seeds hold any.
+	const legacy = seed % 8 === 0;
+	const older = () => ({ toolCallId: pick(questions), question: "Older?", options: ["Yes"] });
 	const say = (id: string, messageId: string) => said.push({ id, messageId });
 	const some = <T>(odds: number, make: () => T) => (chance(odds) ? [make()] : []);
 	const start = () => {
@@ -52,11 +55,13 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 			...maybe(0.15, { longRetry: { attempt: 1, origin: pick(["o1", "o2"]) } }),
 			...maybe(0.04, { droppedDiscussions: [topic()] }),
 			...maybe(0.04, { droppedQuestions: [pick(questions)] }),
+			...(legacy ? maybe(0.15, pick([{ question: older() }, { dismissalTold: pick(questions) }])) : {}),
 		};
 	};
 	const end = () => ({
 		type: "run-end", runId: run(), piVersion: "1.7.0", outcome: "settled",
 		...pick([{}, {}, { outcome: "error", error: "boom" }, { outcome: "refused" }, { outcome: "error", promptSent: false }, { steersUndelivered: [pick(steers)] }, { parked: { calls: [], head: null, worktree: "/w" } }, { outcome: "aborted", stoppedBy: "user" }]),
+		...(legacy ? maybe(0.2, pick([{ question: older() }, { questionWithdrawn: { toolCallId: pick(questions), reason: "moot" } }])) : {}),
 	});
 	const message = () => {
 		const id = topic();
@@ -75,6 +80,8 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 		() => ({ type: "question-timeout", id: pick(questions), notice: fresh(notices, "n") }),
 		() => ({ type: "question-notice", id: pick(questions), notice: fresh(notices, "n") }),
 		() => ({ type: "question-told", notice: pick(notices) }),
+		() => ({ type: "question-wait-over", id: pick(questions) }),
+		...(legacy ? [() => ({ type: "question-dismissed", toolCallId: pick(questions), question: "Older?" })] : []),
 		() => ({ type: "topic-opened", id: chance(0.8) ? fresh(topics, "d") : topic(), runId: run(), toolCallId: `c-${++made}`, ...maybe(0.5, { title: "Build" }), ...maybe(0.6, { text: words() }), ...next() }),
 		() => ({ type: "topic-said", ids: [topic(), ...some(0.3, topic)], runId: run(), text: words(), messageId: `said-${++made}` }),
 		() => ({ type: "topic-post", id: topic(), runId: run(), toolCallId: `c-${++made}`, text: words(), ...next() }),
@@ -105,7 +112,7 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 /** New record objects, folded from the start: what every incremental read must equal. */
 function replayed(records: readonly LedgerRecord[]): readonly LedgerRecord[] {
 	const copy = structuredClone(records);
-	foldWhole(currentConversation(copy));
+	requireFullFold(currentConversation(copy));
 	return copy;
 }
 
@@ -113,12 +120,21 @@ function read(records: readonly LedgerRecord[], lives: readonly DiscussionLive[]
 	return { questions: questionState(records), threads: discussionThreads(records), notices: discussionNotices(records), shown: lives.map((live) => shownDiscussions(records, live, true)) };
 }
 
+/** A question an old dev3 left on a run that a later one followed: random seeds do not surely hold this. */
+const oldQuestion = [
+	{ type: "run-start", runId: "r1", at: "2026-12-25T00:00:00.000Z", pid: 1, instance: "i" },
+	{ type: "run-end", runId: "r1", at: "2026-12-25T00:00:01.000Z", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "c-1", question: "Older?", options: [] } },
+	{ type: "run-start", runId: "r2", at: "2026-12-25T00:00:02.000Z", pid: 1, instance: "i" },
+] as LedgerRecord[];
+
 describe("folding a ledger from the state before its newest run", () => {
-	it("reads as a full replay does after every appended record, and leaves earlier results alone", () => {
-		for (let seed = 1; seed <= 40; seed++) {
-			const all = ledger(seed, 60);
+	it("reads as a full replay does as the ledger grows, and leaves earlier results alone", () => {
+		const ledgers = [oldQuestion, ...Array.from({ length: 40 }, (_, index) => ledger(index + 1, 60))];
+		for (const [seed, all] of ledgers.entries()) {
+			// Some are read only now and then, so that several runs start between two reads.
+			const stride = seed % 4 === 1 ? 12 : 1;
 			let earlier: { result: unknown; copy: unknown } | null = null;
-			for (let step = 1; step <= all.length; step++) {
+			for (let step = stride; step <= all.length; step += stride) {
 				const records = all.slice(0, step);
 				const where = `seed ${seed} step ${step}`;
 				let runId: string | null = null;

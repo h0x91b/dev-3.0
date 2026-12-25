@@ -21,7 +21,7 @@ import {
 } from "../../shared/harness-discussions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { currentConversation, type LedgerRecord, type LedgerTopic, openRetryWait, pendingApproval, returnedSteers, runStartOf } from "./ledger";
-import { foldWhole, ledgerCursor } from "./ledger-cursor";
+import { ledgerCursor, requireFullFold } from "./ledger-cursor";
 import { questionState, quotedQuestion } from "./questions";
 import { LATEST_TOPIC, MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
 
@@ -162,7 +162,7 @@ interface ThreadState {
 	dropped: Set<string>;
 }
 
-const foldRecords = ledgerCursor(stepThreads);
+const threadCursor = ledgerCursor(stepThreads);
 
 /** The last fold of each records array: a reader hands out the same one until the ledger changes. */
 const folds = new WeakMap<readonly LedgerRecord[], ThreadFold>();
@@ -176,7 +176,7 @@ function resolveIn(merged: ReadonlyMap<string, string>, id: string): string {
 function foldThreads(current: readonly LedgerRecord[]): ThreadFold {
 	let fold = folds.get(current);
 	if (!fold) {
-		const { threads, merged } = foldRecords(current);
+		const { threads, merged } = threadCursor(current);
 		folds.set(current, (fold = { threads: [...threads.values()], resolve: (id) => resolveIn(merged, id) }));
 	}
 	return fold;
@@ -201,11 +201,10 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	const resolve = (id: string) => resolveIn(merged, id);
 	const pending = new Map<string, TopicTurn>(base?.pending);
 	const decided = new Set(base?.decided);
-	const inBase = new Set(base?.threads.values());
 	/** The thread under `id`, which must be there, safe to change. */
 	const writable = (id: string): DiscussionThread => {
 		const thread = threads.get(id) as DiscussionThread;
-		if (!inBase.has(thread)) return thread;
+		if (base?.threads.get(id) !== thread) return thread;
 		const copy = { ...thread, messages: thread.messages.map((message) => ({ ...message })) };
 		threads.set(id, copy);
 		return copy;
@@ -286,7 +285,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		} else {
 			const found = "id" in record && record.type.startsWith("discussion-") ? threads.get(resolve(record.id)) : undefined;
 			if (!found) continue;
-			const thread = writable(found.id);
+			const thread = record.type === "discussion-notice" || record.type === "discussion-replied" || record.type === "discussion-resolved" ? writable(found.id) : found;
 			if (record.type === "discussion-message") say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
 			else if (record.type === "discussion-notice") {
 				const message = thread.messages.find((each) => each.id === record.messageId);
@@ -698,7 +697,7 @@ export function withoutSteerTopics(records: readonly LedgerRecord[], unheard: (i
 	// The same array while nothing is hidden, so what was folded from it still holds.
 	if (hidden < 0) return records;
 	// Before the newest run, a kept state may hold the hidden topic.
-	if (shown.some((record, index) => index > hidden && record.type === "run-start")) foldWhole(currentConversation(shown));
+	if (shown.some((record, index) => index > hidden && record.type === "run-start")) requireFullFold(currentConversation(shown));
 	return shown;
 }
 

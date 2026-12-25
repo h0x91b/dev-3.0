@@ -5,13 +5,13 @@
 import type { LedgerRecord } from "./ledger";
 
 /** `base` null folds from empty. A step never changes `base`, nor anything reachable from it. */
-export type FoldStep<S> = (base: S | null, records: readonly LedgerRecord[]) => S;
+type FoldStep<S> = (base: S | null, records: readonly LedgerRecord[]) => S;
 
-const whole = new WeakSet<readonly LedgerRecord[]>();
+const needsFullFold = new WeakSet<readonly LedgerRecord[]>();
 
 /** An array whose records differ from the ones a kept state may come from. */
-export function foldWhole(current: readonly LedgerRecord[]): void {
-	whole.add(current);
+export function requireFullFold(current: readonly LedgerRecord[]): void {
+	needsFullFold.add(current);
 }
 
 /** Written by an older dev3: these are read across the whole conversation. */
@@ -39,7 +39,7 @@ export function ledgerCursor<S>(step: FoldStep<S>): (current: readonly LedgerRec
 	return (current) => {
 		let newest = current.length - 1;
 		while (newest >= 0 && current[newest].type !== "run-start") newest--;
-		if (newest <= 0 || whole.has(current)) return step(null, current);
+		if (newest <= 0 || needsFullFold.has(current)) return step(null, current);
 		const tail = current.slice(newest);
 		if (reachesBack(tail)) return step(null, current);
 		const slot = slots.get(current[0]);
