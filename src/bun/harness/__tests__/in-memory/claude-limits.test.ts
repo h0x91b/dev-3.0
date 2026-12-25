@@ -33,7 +33,9 @@ describe("Claude's default token limits, in a real turn", () => {
 		expect(Object.values(key).map((run) => run.outcomes)).toEqual(Array(4).fill(["settled", "settled"]));
 		expect(compacted(key)).toEqual({ 549999: [], 550000: [], 599999: [], 600000: [600_000] });
 		expect([key[549999], key[550000]].map((run) => cleans(run.meter))).toEqual([false, true]);
-		expect(key[550000].meter).toContain("over the 55% soft limit (550k), pi compacts at 60% (600k): cleanup on until the context reads 10% (100k) or less, 450k to go");
+		// The agent reads the same total as the user's gauge: where the chat compacts, not the model's window.
+		expect(key[549999].meter).toMatch(/ · context 550k of 600k tokens · /);
+		expect(key[550000].meter).toContain("over the 550k soft limit, pi compacts at 600k: cleanup on until the context reads 100k or less, 450k to go");
 		for (const run of Object.values(key)) {
 			expect(run.limits).toEqual([expect.objectContaining(FOUR)]);
 			expect(run.usage).toEqual({ window: 1_000_000, cleanupAt: 550_000, compactAt: 600_000 });
@@ -48,7 +50,7 @@ describe("Claude's default token limits, in a real turn", () => {
 	it("keeps the cleanup on at 100,001, ends it at 100,000 and starts the next one at 550,000", () => {
 		const [, at550, above, reached, under, again] = out().target;
 		expect([at550, above, reached, under, again].map(cleans)).toEqual([true, true, false, false, true]);
-		expect(reached).toContain("cleanup done, target 10% (100k) reached");
+		expect(reached).toContain("cleanup done, target 100k reached");
 	});
 
 	it("compacts before a message that would take the context past 600,000 goes out", () => {
@@ -63,7 +65,7 @@ describe("Claude's default token limits, in a real turn", () => {
 		const { small } = out();
 		expect(compacted(small)).toEqual({ 159999: [], 160000: [], 183616: [], 183617: [183_617] });
 		expect([small[159999], small[160000]].map((run) => cleans(run.meter))).toEqual([false, true]);
-		expect(small[160000].meter).toContain("until the context reads 40% (80.0k) or less");
+		expect(small[160000].meter).toContain("until the context reads 80.0k or less");
 	});
 
 	it("runs what the user saved instead, in tokens or in the account's percents, with nothing at 550,000 or 600,000", () => {

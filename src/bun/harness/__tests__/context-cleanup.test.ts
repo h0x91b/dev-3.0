@@ -78,7 +78,7 @@ describe("the cleanup stays on from the soft limit down to its target", () => {
 		expect(comply(4).trail).toEqual([82, 76]);
 		const now = comply();
 		expect(now.trail).toEqual(READINGS);
-		expect(now.self.says()).toBe("cleanup done, target 40% (400) reached");
+		expect(now.self.says()).toBe("cleanup done, target 400 reached");
 		now.self.edit().reply(41);
 		expect(now.self.says()).toBeNull();
 	});
@@ -86,11 +86,11 @@ describe("the cleanup stays on from the soft limit down to its target", () => {
 	it("names what is left at each reading; without a projection, a line after edits stands on that reading", () => {
 		const self = chat().user().reply(82);
 		const batch = "before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics";
-		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less, 420 to go: ${batch}`);
+		expect(self.says()).toBe(`over the 800 soft limit, pi compacts at 950: cleanup on until the context reads 400 or less, 420 to go: ${batch}`);
 		self.edit(60);
-		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less, 420 to go: ${batch}`);
+		expect(self.says()).toBe(`over the 800 soft limit, pi compacts at 950: cleanup on until the context reads 400 or less, 420 to go: ${batch}`);
 		self.reply(76);
-		expect(self.says()).toBe(`cleanup on until the context reads 40% (400) or less, 360 to go: ${batch}`);
+		expect(self.says()).toBe(`cleanup on until the context reads 400 or less, 360 to go: ${batch}`);
 	});
 
 	it("does not end on an estimate, only on a reading", () => {
@@ -152,13 +152,13 @@ describe("a conversation that never crossed the soft limit is left alone", () =>
 	it("starts at a custom soft limit and ends at half of it, token-based limits included", () => {
 		const custom = chat({ limits: { soft: 0.5, hard: 0.8 } }).user().reply(49);
 		expect(custom.says()).toBeNull();
-		expect(custom.reply(50).says()).toContain("over the 50% soft limit, pi compacts at 80%: cleanup on until the context reads 25% (250) or less, 250 to go");
+		expect(custom.reply(50).says()).toContain("over the 500 soft limit, pi compacts at 800: cleanup on until the context reads 250 or less, 250 to go");
 		expect(asks(custom.edit().reply(26).says())).toBe(true);
-		expect(custom.edit().reply(25).says()).toBe("cleanup done, target 25% (250) reached");
+		expect(custom.edit().reply(25).says()).toBe("cleanup done, target 250 reached");
 		const window = 1_050_000;
 		const limits = meterLimits({}, (key, size) => limitsForModel(undefined, key, { contextWindow: size }))!("openai/gpt-astra", window);
 		const astra = chat({ window, limits: { soft: limits.soft, hard: 0.3 } }).user().reply(21).reply(15);
-		expect(astra.says()).toMatch(/^cleanup on until the context reads 11% \(116k\) or less, 42\.0k to go/);
+		expect(astra.says()).toMatch(/^cleanup on until the context reads 116k or less, 42\.0k to go/);
 	});
 });
 
@@ -167,7 +167,7 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 		const self = chat().user().reply(82).edit().reply(60).edit().reply(59).edit().reply(58);
 		expect(asks(self.says())).toBe(true);
 		self.edit().reply(58);
-		expect(self.says()).toBe("cleanup paused 180 above its 40% target, the last 3 batches freed too little: carry on with the task, it resumes at 80% (800)");
+		expect(self.says()).toBe("cleanup paused 180 above its 400 target, the last 3 batches freed too little: carry on with the task, it resumes at 800");
 		expect(self.reply(59).says()).toBeNull();
 		expect(self.user().reply(79).says()).toBeNull();
 		expect(asks(self.reply(80).says())).toBe(true);
@@ -175,8 +175,8 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 
 	it("above the soft limit it waits for five points of growth, keeps naming pi's point, and leaves the rest to pi near it", () => {
 		const self = chat().user().reply(84).edit().reply(84).edit().reply(84).edit().reply(84);
-		expect(self.says()).toBe("over the 80% soft limit, pi compacts at 95%: cleanup paused 440 above its 40% target, the last 3 batches freed too little: carry on with the task, it resumes at 89% (890)");
-		expect(self.reply(86).says()).toBe("over the 80% soft limit, pi compacts at 95%, cleanup paused");
+		expect(self.says()).toBe("over the 800 soft limit, pi compacts at 950: cleanup paused 440 above its 400 target, the last 3 batches freed too little: carry on with the task, it resumes at 890");
+		expect(self.reply(86).says()).toBe("over the 800 soft limit, pi compacts at 950, cleanup paused");
 		expect(asks(self.reply(89).says())).toBe(true);
 		const high = chat().user().reply(92).edit().reply(92).edit().reply(92).edit().reply(92);
 		expect(high.says()).toContain("carry on with the task, pi compacts by itself if it fills");
@@ -203,7 +203,7 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 			expect(asks(self.user().says())).toBe(true);
 		}
 		ignore();
-		expect(self.says()).toContain("it resumes at 80% (800)");
+		expect(self.says()).toContain("it resumes at 800");
 		expect(self.user().says()).not.toContain("cleanup on");
 		expect(self.reply(70).user().says()).toBeNull();
 	});
@@ -212,7 +212,7 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 		const self = chat().user().reply(82).refusedEdit();
 		expect(self.says()).not.toContain("predates");
 		self.reply(82).listed(5, [{ tokens: 4 }]).reply(82);
-		expect(self.says()).toContain("cleanup paused 420 above its 40% target, context_list shows too little left to clear: carry on");
+		expect(self.says()).toContain("cleanup paused 420 above its 400 target, context_list shows too little left to clear: carry on");
 		expect(asks(self.user().says())).toBe(true);
 		expect(asks(self.reply(82).listed(300).reply(82).says())).toBe(true);
 	});
@@ -307,8 +307,8 @@ describe("what ends or re-reads a cleanup from outside", () => {
 		expect(recordMeterLimits(self.manager, self.limits, self.limits)).toBe(false);
 		self.user();
 		expect(self.lines().slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
-		expect(self.says()).toContain("cleanup on until the context reads 40% (400) or less, 360 to go");
-		expect(METER_WORDS).toBe(7);
+		expect(self.says()).toContain("cleanup on until the context reads 400 or less, 360 to go");
+		expect(METER_WORDS).toBe(8);
 	});
 });
 
@@ -336,7 +336,7 @@ describe("every instruction the agent gets agrees with the meter", () => {
 		expect(recordMeterLimits(self.manager, self.limits, self.limits)).toBe(true);
 		self.user().restart();
 		expect(self.lines().slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
-		expect(self.says()).toContain("cleanup on until the context reads 40% (400) or less, 360 to go");
+		expect(self.says()).toContain("cleanup on until the context reads 400 or less, 360 to go");
 		expect(self.says()).not.toContain("compact");
 		expect(self.edit().reply(58).says()).toContain("180 to go");
 		expect(self.edit().reply(39).says()).toContain("cleanup done");

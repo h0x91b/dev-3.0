@@ -212,7 +212,7 @@ const harness = {
 	"harness.meterEstimated": ", оценка",
 	"harness.sessionContext": "Контекст",
 	"harness.sessionContextOf": "{used} из {window} · свободно {percent}%",
-	"harness.sessionContextToCompaction": "{used} из {window} · до сжатия {percent}%",
+	"harness.sessionContextToCompaction": "{used} из {window} · до сжатия на {window} осталось {percent}%",
 	"harness.sessionContextUnknown": "Станет известен после следующего ответа",
 	"harness.sessionContextEstimated": "Оценка до следующего ответа агента",
 	"harness.sessionTokens": "Токенов за сессию",

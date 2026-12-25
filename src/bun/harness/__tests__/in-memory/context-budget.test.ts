@@ -25,7 +25,7 @@ describe("the user's own token limits", () => {
 
 	it("cleans up from the chosen point and compacts on reaching the chosen one, not a token before", () => {
 		const { below, cleanup, last, compact } = out().points;
-		expect([below.meter?.includes("cleanup on"), cleanup.meter?.includes("cleanup on until the context reads 14% (100k)")]).toEqual([false, true]);
+		expect([below.meter?.includes("cleanup on"), cleanup.meter?.includes("cleanup on until the context reads 100k")]).toEqual([false, true]);
 		expect([below.alone, cleanup.alone, last.alone, compact.alone]).toEqual([[], [], [], [300_000]]);
 	});
 
@@ -38,7 +38,7 @@ describe("the user's own token limits", () => {
 	});
 
 	it("runs above dev3's 600k window where the list allows it, and on a smaller model's own window", () => {
-		expect(out().wide).toMatchObject({ alone: [], outcome: "settled", meter: expect.stringContaining("context 640k of 700k") });
+		expect(out().wide).toMatchObject({ alone: [], outcome: "settled", meter: expect.stringContaining("context 640k of 650k") });
 		expect(out().small).toMatchObject({ outcome: "settled", limits: [{ window: 272_000, compactsAt: (272_000 - 16_384) / 272_000 }] });
 	});
 
@@ -48,7 +48,7 @@ describe("the user's own token limits", () => {
 			const cached = steps[index - 1].cache;
 			expect([steps[index].name, steps[index].cache.slice(0, cached.length)]).toEqual([steps[index].name, cached]);
 		}
-		expect(steps.map(({ records, meter }) => [records, /of (\d+k) tokens/.exec(meter ?? "")?.[1]])).toEqual([[1, "600k"], [1, "600k"], [2, "700k"], [2, "700k"], [3, "500k"], [3, "500k"], [4, "600k"], [4, "600k"]]);
+		expect(steps.map(({ records, meter }) => [records, /of (\d+k) tokens/.exec(meter ?? "")?.[1]])).toEqual([[1, "400k"], [1, "400k"], [2, "300k"], [2, "300k"], [3, "300k"], [3, "300k"], [4, "400k"], [4, "400k"]]);
 	});
 
 	it("summarizes a chat already past new limits in requests that fit them", () => {

@@ -20,16 +20,16 @@ describe("the meter and the style line in the model's requests", () => {
 		expect(extend(out.retried.requests)).toEqual([true, true]);
 		// A retry is the same call again: its line reads the same but for the time.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([
-			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)",
-			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)",
+			"[dev3 meter] message 1 · call 1 · context unknown of 112k tokens",
+			"[dev3 meter] message 1 · call 2 · context 15 of 112k tokens",
+			"[dev3 meter] message 1 · call 2 · context 15 of 112k tokens",
 		]);
 		// pi compacts before turn three and again after it: the replies it keeps measured the old context.
-		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 128k tokens"]);
+		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 10 tokens"]);
 		expect(extend(out.after.requests)).toEqual([true]);
 		expect(out.after.requests.map((r) => r.meter)).toEqual([
-			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%)",
+			"[dev3 meter] message 4 · call 1 · context unknown of 112k tokens",
+			"[dev3 meter] message 4 · call 2 · context 15 of 112k tokens",
 		]);
 	});
 
@@ -318,7 +318,7 @@ describe("the meter and the style line in the model's requests", () => {
 
 	it("shows no cost on a new line, and keeps an old chat's on an API key, none on a subscription sign-in (review 2662 N-d)", () => {
 		const out = output<Record<"subscription" | "apiKey", { outcome: string; meters: string[]; old: string[] }>>("meter-subscription");
-		const lines = ["[dev3 meter] message 1 · call 1 · context unknown of 128k tokens", "[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)"];
+		const lines = ["[dev3 meter] message 1 · call 1 · context unknown of 112k tokens", "[dev3 meter] message 1 · call 2 · context 15 of 112k tokens"];
 		expect(out.subscription).toMatchObject({ outcome: "settled", meters: lines });
 		expect(out.apiKey.meters).toEqual(lines);
 		expect(out.subscription.old.slice(0, 2)).toEqual(lines);

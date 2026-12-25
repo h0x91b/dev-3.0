@@ -23,7 +23,7 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { chatTokens, confirmedTokens, type ProjectionEntry, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokens as tokenWords } from "./meter";
+import { fullTokens, METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokenPoints, tokens as tokenWords } from "./meter";
 import { countModel } from "./context-tokens";
 import { bringsResult, delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
@@ -75,7 +75,7 @@ import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost }
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, withBackground } from "./background-bash";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
-import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { contextPoints, type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -863,17 +863,33 @@ export function startHarnessTurn(
 			const budget = budgetFor(model);
 			return budget ? { ...model, contextWindow: budget.ceiling } : withCap(model);
 		};
-		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
+		const budgetOf = (modelKey: string | null): ActingBudget | null => {
 			const slash = modelKey?.indexOf("/") ?? -1;
 			const model = request.contextBudget && modelKey && slash > 0 ? accountModels.get(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
-			const budget = model && budgetFor(model);
+			return model ? budgetFor(model) : null;
+		};
+		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
+			const budget = budgetOf(modelKey);
 			return budget ? limitsOfBudget(budget) : limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
 		};
 		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
 		/** The model runs on token counts, not percents: its limits entry names their window, which on ChatGPT's Astra may drop during a turn. */
 		const inTokens = (modelKey: string | null, contextWindow: number) => request.contextBudget !== undefined || astraKey(modelKey) || !!modelFamily(modelKey, contextWindow, false, request.contextLimits)?.targetTokens;
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && inTokens(modelKey, contextWindow) ? { window: contextWindow } : {}) }));
+		/** Where the chat really compacts, as the gauges name it; null with compaction off. */
+		const compactPoint = (modelKey: string | null, contextWindow: number): number | null => {
+			const budget = budgetOf(modelKey);
+			if (budget) return budget.compactAt;
+			const pi = { off: ownCompaction.enabled === false, reserve: ownReserve(modelKey, ownCompaction) };
+			return contextPoints(request.contextLimits ?? {}, modelKey, contextWindow, pi, astraKey(modelKey)).compactAt;
+		};
+		/** What the agent is told its context may hold: the total every line, list and share of it is measured against. */
+		const fullOn = (modelKey: string | null, contextWindow: number): number => fullTokens(contextWindow, compactPoint(modelKey, contextWindow));
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => {
+			const limits = limitsNow(modelKey, contextWindow);
+			if (contextWindow === null) return limits;
+			return { ...limits, ...(inTokens(modelKey, contextWindow) ? { window: contextWindow } : {}), points: tokenPoints(limits, contextWindow, compactPoint(modelKey, contextWindow)) };
+		});
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -921,7 +937,7 @@ export function startHarnessTurn(
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
-		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
+		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd, full: (model) => (model.contextWindow ? fullOn(`${model.provider}/${model.id}`, model.contextWindow) : undefined) });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
@@ -1011,7 +1027,7 @@ export function startHarnessTurn(
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call, cleaning = false) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, full: fullOn, ledger, stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
 					const delegation = hintDelegation(branch, chatTokens(branch as readonly ProjectionEntry[], call));
 					const progress = remind(branch, cleaning);

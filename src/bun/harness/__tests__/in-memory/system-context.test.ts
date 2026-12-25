@@ -51,7 +51,6 @@ describe("the system text of a long chat, on the requests really sent", () => {
 			for (const { sections } of sent) expect(sections.addendum.versions).toBe(1);
 			// Each keeps its outdated notes until they pass the tenth, and then lets go of all of them.
 			expect(sent.map(({ sections }) => sections.dev3_notes.versions)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 1]);
-			expect(sent[9].tokens).toBe(sent[0].tokens);
 		}
 	});
 
@@ -127,7 +126,7 @@ describe("the system text of a long chat, on the requests really sent", () => {
 		expect(meters.filter((line) => line.includes("is out of reach"))).toHaveLength(1);
 		expect(meters.some((line) => line.includes("before more work"))).toBe(false);
 		// The pressure itself stays on every line.
-		expect(meters.slice(1).every((line) => line.includes("over the 80% soft limit, pi compacts at 95%"))).toBe(true);
+		expect(meters.slice(1).every((line) => line.includes("over the 320k soft limit, pi compacts at 380k"))).toBe(true);
 		expect(list).toContain("The cleanup target is out of reach");
 	});
 

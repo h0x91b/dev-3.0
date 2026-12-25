@@ -319,16 +319,17 @@ describe("a cleanup from the soft limit down to its target", () => {
 	// The agent is scripted and compliant: it cleans only while the newest meter line asks. What this proves is the host's.
 	type Out = { lines: { coordinator: string[][]; ordinary: string[][] }; sent: string[][]; toolResults: string[][]; outcomes: string[]; compactions: number; keptChars: number; shownTopics: number[]; home: string; dev3Home: string };
 	const out = () => output<Out>("context-cleanup");
-	const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
+	/** The share of the 120k window a line's reading is. */
+	const percentOf = (line: string) => Math.round(Number(line.match(/ context (?:now ~)?([\d.]+)k of \S+ tokens/)?.[1] ?? Number.NaN) / 1.2);
 
 	it("keeps asking after the context fell under 80 %, over user messages and a new worker, until it reads under 40 %", () => {
 		const cleanup = out().lines.coordinator.slice(5);
 		expect(percentOf(cleanup[0][0])).toBeGreaterThanOrEqual(80);
 		const all = cleanup.flat();
-		const done = all.findIndex((line) => line.includes("cleanup done, target 40% (48.0k) reached"));
+		const done = all.findIndex((line) => line.includes("cleanup done, target 48.0k reached"));
 		expect(done).toBeGreaterThan(0);
 		expect(percentOf(all[done])).toBeLessThanOrEqual(40);
-		expect(all.slice(0, done).every((line) => /cleanup on until (the context|a reply) reads 40% \(48\.0k\) or less/.test(line))).toBe(true);
+		expect(all.slice(0, done).every((line) => /cleanup on until (the context|a reply) reads 48\.0k or less/.test(line))).toBe(true);
 		expect(all.slice(0, done).filter((line) => percentOf(line) < 80).length).toBeGreaterThan(5);
 		expect(all.slice(done + 1).some((line) => line.includes("cleanup"))).toBe(false);
 		// One batch per user message: 82 % took four of them, and the third ran in a new worker.
@@ -365,7 +366,7 @@ describe("what the agent is told right after its own edits", () => {
 	type Out = { turns: { outcome: string; tools: string[]; calls: Call[] }[]; requestsOfCleanup: number; extends: boolean[]; keptInHistory: string[]; lastRequestKeepsRule: boolean; compactions: number; home: string; dev3Home: string };
 	const out = () => output<Out>("context-projection");
 	const value = (text: string) => Number(text.replace("k", "")) * (text.endsWith("k") ? 1_000 : 1);
-	const PROJECTED = /context now ~(\S+) of 72\.0k tokens \(~\d+%\), estimated after your edits ±(\S+) · ~\S+ free · last confirmed, before them: (\S+) \(\d+%\)/;
+	const PROJECTED = /context now ~(\S+) of \S+ tokens, estimated after your edits ±(\S+) · ~\S+ free · last confirmed, before them: (\S+)/;
 	const calls = () => out().turns.flatMap((turn) => turn.calls);
 	const projected = (call: Call) => {
 		const [, now, margin, before] = PROJECTED.exec(call.line) ?? [];
@@ -388,8 +389,8 @@ describe("what the agent is told right after its own edits", () => {
 
 	it("names the distance to the target at once, and ends the cleanup only on the confirmed reading", () => {
 		const lines = out().turns[3].calls.map((call) => call.line);
-		expect(lines[2]).toMatch(/cleanup on until a reply reads 36% \(25\.9k\) or less: ~\S+k to go by this estimate: before more work, /);
-		expect(lines[3]).toMatch(/· context \S+ of 72\.0k tokens \(\d+%\) .*cleanup on until the context reads 36% \(25\.9k\) or less, \S+ to go/);
+		expect(lines[2]).toMatch(/cleanup on until a reply reads 25\.9k or less: ~\S+k to go by this estimate: before more work, /);
+		expect(lines[3]).toMatch(/· context \S+ of \S+ tokens .*cleanup on until the context reads 25\.9k or less, \S+ to go/);
 		expect(out().turns[4].calls[1].line).toContain("reached by this estimate, the next reply confirms it");
 		expect(calls().filter((call) => call.line.includes("cleanup done"))).toHaveLength(1);
 		// Beside a projection or not, it is the confirmed reading on that line which ended it.
@@ -510,7 +511,7 @@ describe("old meter lines leave with an edit", () => {
 
 	it("ends every request with a live line: the projection right after an edit, the time and the style on each", () => {
 		for (const { raw } of calls()) expect(text(newest(raw))).toMatch(/^\[dev3 meter\] message \d+ · call \d+ · context .* · time .* · turn \S+ .*reply style Balanced: /);
-		for (const [name, index] of EDITED) expect(text(newest(turn(name).calls[index].raw))).toMatch(/context now ~\S+ of 128k tokens .* estimated after your edits/);
+		for (const [name, index] of EDITED) expect(text(newest(turn(name).calls[index].raw))).toMatch(/context now ~\S+ of 112k tokens, estimated after your edits/);
 	});
 
 	it("projects the saving once, within its error of what the provider then counts, and pins the cut once per batch", () => {
@@ -553,8 +554,8 @@ describe("the 80 / 95 defaults at the boundary, on a strict provider", () => {
 	type Out = Record<string, Session> & { points: Record<string, number> };
 	const out = () => output<Out>("context-boundary");
 	/** `large`: a chat past `LARGE_CHAT` also says so at the start of a turn. */
-	const words = (soft: number, at: number, target: string, large = false) =>
-		new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics${large ? ` · ${LARGE_CHAT_WORDS}` : ""}$`);
+	const words = (soft: string, at: string, target: string, large = false) =>
+		new RegExp(`over the ${soft} soft limit, pi compacts at ${at}: cleanup on until the context reads ${target} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics${large ? ` · ${LARGE_CHAT_WORDS}` : ""}$`);
 
 	it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 		expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -562,10 +563,10 @@ describe("the 80 / 95 defaults at the boundary, on a strict provider", () => {
 
 	it("does not compact just under that point, and lets the next request through with room for its answer", () => {
 		for (const [name, window, meter] of [
-			["under272", 272_000, words(80, 94, "40% (109k)", true)],
-			["under128", 128_000, words(80, 87, "40% (51.2k)")],
-			["under64", 64_000, words(70, 75, "35% (22.4k)")],
-			["under1050", 1_050_000, words(80, 95, "40% (420k)", true)],
+			["under272", 272_000, words("218k", "256k", "109k", true)],
+			["under128", 128_000, words("102k", "112k", "51.2k")],
+			["under64", 64_000, words("44.8k", "48.0k", "22.4k")],
+			["under1050", 1_050_000, words("840k", "998k", "420k", true)],
 		] as const) {
 			const run = out()[name];
 			expect(run.outcomes, name).toEqual(["settled", "settled"]);
@@ -738,19 +739,21 @@ describe("H10b: soft and hard context limits", () => {
 		hard: { outcomes: string[]; compactions: number };
 		roomy: { outcomes: string[]; compactions: number };
 		midRun: { outcome: string; lastText: string; order: string[] };
+		budget: Record<"changed" | "above" | "none", string[][]>;
 	};
-	const WORDS = / · over the 20% soft limit, pi compacts at 75%: cleanup on until the context reads 10% \(10\) or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics$/;
-	const BELOW = / · cleanup on until the context reads 10% \(10\) or less, 5 to go: before more work, [^·]*$/;
-	const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
+	const WORDS = / · over the 20 soft limit, pi compacts at 75: cleanup on until the context reads 10 or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics$/;
+	const BELOW = / · cleanup on until the context reads 10 or less, 5 to go: before more work, [^·]*$/;
+	/** The window is 100 tokens, and pi compacts at 75. */
+	const readingOf = (line: string) => Number(line.match(/ context (\d+) of 75 tokens/)?.[1] ?? Number.NaN);
 
 	it("names the soft limit on every line at or above it, and keeps the cleanup on below it once it was crossed", () => {
 		const { softMeters } = output<Out>("context-limits");
 		const calls = softMeters.flat();
 		for (const meters of calls) {
-			const crossed = meters.findIndex((line) => percentOf(line) >= 20);
+			const crossed = meters.findIndex((line) => readingOf(line) >= 20);
 			meters.forEach((line, at) => {
-				expect(WORDS.test(line)).toBe(percentOf(line) >= 20);
-				expect(BELOW.test(line)).toBe(crossed >= 0 && at > crossed && percentOf(line) < 20);
+				expect(WORDS.test(line)).toBe(readingOf(line) >= 20);
+				expect(BELOW.test(line)).toBe(crossed >= 0 && at > crossed && readingOf(line) < 20);
 			});
 		}
 		// Each later message's first call reads the 25 % its previous turn ended on.
@@ -761,7 +764,7 @@ describe("H10b: soft and hard context limits", () => {
 
 	it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
 		const { repeatMeters } = output<Out>("context-limits");
-		const words = / · over the 10% soft limit, pi compacts at 75%: cleanup on until the context reads 5% \(5\) or less, \d+ to go: /;
+		const words = / · over the 10 soft limit, pi compacts at 75: cleanup on until the context reads 5 or less, \d+ to go: /;
 		const calls = repeatMeters.flat();
 		calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 		const last = calls[calls.length - 1] as string[];
@@ -791,13 +794,22 @@ describe("H10b: soft and hard context limits", () => {
 		expect((calls[calls.length - 1] as string[]).filter((line) => WORDS.test(line)).length).toBeGreaterThan(0);
 		// One entry per change, the first with what came before it; unchanged limits add none.
 		expect(changed.records).toEqual([
-			{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 7, before: { soft: 0.2, compactsAt: 0.75 } },
-			{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 7 },
+			{ soft: 0.2, compactsAt: 0.75, points: { full: 75, soft: 20, target: 10, compactsAt: 75 }, repeat: true, words: 8, before: { soft: 0.2, compactsAt: 0.75 } },
+			{ soft: 0.7, compactsAt: 0.75, points: { full: 75, soft: 70, target: 35, compactsAt: 75 }, repeat: true, words: 8 },
 		]);
 		expect(changed.softRecords).toBe(1);
 		// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-		expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.75 } }]);
+		expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, points: { full: 75, soft: 70, target: 35, compactsAt: 75 }, repeat: true, words: 8, before: { soft: 0.6, compactsAt: 0.75 } }]);
 		expect(changed.users).toEqual(["one", "two", "three"]);
+	});
+
+	it("tells the agent the size its limits leave it, from the next turn after a change", () => {
+		const { budget } = output<Out>("context-limits");
+		const totals = (meters: string[]) => meters.map((line) => / of (\S+) tokens$/.exec(line)?.[1]);
+		// Compaction at 60k of the 128k window, then moved to 90k: a line already sent keeps its total.
+		expect(budget.changed.map(totals)).toEqual([["60.0k", "60.0k"], ["60.0k", "60.0k", "90.0k", "90.0k"]]);
+		// Limits above the window act as far as the window lets them, as dev3's own do without any.
+		expect([budget.above, budget.none].map((turns) => turns.map(totals))).toEqual([[["112k", "112k"]], [["112k", "112k"]]]);
 	});
 
 	it("pins GPT Astra's token limits as a share of a window large enough for them: they beat the account's values, an override beats them", () => {
@@ -812,7 +824,7 @@ describe("H10b: soft and hard context limits", () => {
 		expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 		expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 		// 272k: no family default (review 2697 N2), so 80/95 with pi's reserve floor (94 %), or the account's values.
-		expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.85 } });
+		expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, points: { full: 255_616, soft: 217_600, target: 108_800, compactsAt: 255_616 }, repeat: true, words: 8, before: { soft: 0.6, compactsAt: 0.85 } });
 		expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 		expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 		expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -821,10 +833,10 @@ describe("H10b: soft and hard context limits", () => {
 	it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 		const { astra, astraSwitchMeters } = output<Out>("context-limits");
 		const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-		expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.85 } });
+		expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, points: { full: 255_616, soft: 217_600, target: 108_800, compactsAt: 255_616 }, repeat: true, words: 8, before: { soft: 0.6, compactsAt: 0.85 } });
 		expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 		expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-		expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7 }, wide]);
+		expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, points: { full: 255_616, soft: 217_600, target: 108_800, compactsAt: 255_616 }, repeat: true, words: 8 }, wide]);
 		// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 		for (const turns of [[0, 2], [1, 3]]) {
 			const calls = turns.flatMap((index) => astraSwitchMeters[index]);
@@ -896,7 +908,7 @@ describe("only pi and the user compact: the agent has no tool for it", () => {
 		expect(removed).toEqual(["compact"]);
 		expect(shownCompactCall).toBe(true);
 		// Its cleanup words go on, without the compact they used to name.
-		expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics · reply style Rich: /);
+		expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20 soft limit, pi compacts at 75: cleanup on until .* finished topics · reply style Rich: /);
 	});
 
 	it("keeps the sent prefix byte for byte where a model takes the new prompt in place, and tells it the new tool list after it", () => {

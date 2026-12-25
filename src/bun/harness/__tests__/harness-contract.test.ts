@@ -196,9 +196,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 	it("shows the model a meter on every call, never stored: the fresh one last, its message and call counted", () => {
 		const one = output<Turn>("one-turn");
 		const fresh = one.requests.map((r) => r.meters[r.meters.length - 1]);
-		expect(fresh[0]).toBe("[dev3 meter] message 1 · call 1 · context unknown of 128k tokens");
+		expect(fresh[0]).toBe("[dev3 meter] message 1 · call 1 · context unknown of 112k tokens");
 		// The second call reads the first reply's usage (the fake reports 15 tokens).
-		expect(fresh[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)");
+		expect(fresh[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 112k tokens");
 		for (const r of one.requests) expect(r.raw[r.raw.length - 1]).toContain("[dev3 meter]");
 		const { turns } = output<{ turns: Turn[] }>("resume");
 		expect(turns.map((t) => t.requests[0]?.meters[t.requests[0].meters.length - 1])).toEqual([

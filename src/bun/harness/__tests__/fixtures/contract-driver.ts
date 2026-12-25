@@ -1190,6 +1190,17 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
 		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
+		// The user's own limits in tokens on the 128k window: below it, moved mid-chat, above it, and none.
+		const budgeted = async (sessionId: string, prompt: string, contextBudget?: HarnessTurnRequest["contextBudget"]) => {
+			const { requests } = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-bash" }, ...(contextBudget ? { contextBudget } : {}) }));
+			return requests[requests.length - 1].meters;
+		};
+		const limitsAt = (compact: number, ceiling: number) => ({ target: 20_000, cleanup: 50_000, compact, ceiling });
+		const budget = {
+			changed: [await budgeted("budget-changed", "one", limitsAt(60_000, 128_000)), await budgeted("budget-changed", "two", limitsAt(90_000, 128_000))],
+			above: [await budgeted("budget-above", "one", limitsAt(600_000, 1_000_000))],
+			none: [await budgeted("budget-none", "one")],
+		};
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
@@ -1200,6 +1211,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
 		return {
+			budget,
 			softMeters: softTurns.map((observed) => observed.requests.map((r) => r.meters)),
 			softRaw: softTurns.map((observed) => observed.requests.map((r) => r.raw)),
 			repeatMeters: repeatTurns.map((observed) => observed.requests.map((r) => r.meters)),

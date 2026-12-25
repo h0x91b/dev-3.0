@@ -35,7 +35,8 @@ export interface LastRequest extends RequestCount {
 	model: CountModel;
 	/** `provider/id`; a reading of another model does not measure this one. */
 	modelKey: string | null;
-	window: number | null;
+	/** What counts as full, in tokens: what the meter line measures against. */
+	full: number | null;
 	/** Where a cleanup aims, in tokens; null for a chat without limits. */
 	target: number | null;
 	/** What the provider's own readings say a message costs per token dev3 counts ({@link measuredScales}). */
