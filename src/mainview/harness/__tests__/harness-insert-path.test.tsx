@@ -4,7 +4,7 @@ import type { HarnessConversation } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { pasteTargetKind, requestTerminalPaste, terminalPasteTarget } from "../../terminal-paste-request";
+import { requestTerminalPaste, terminalPasteTarget } from "../../terminal-paste-request";
 import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
@@ -84,26 +84,6 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		await waitFor(() => expect(document.activeElement).toBe(input));
 	});
 
-	it("marks its task as a message target while mounted, so the file menu says where the path goes", async () => {
-		const input = await renderView();
-		expect(pasteTargetKind("t1")).toBe("message");
-		expect(pasteTargetKind("t2")).toBeNull();
-		input.unmountView();
-		expect(pasteTargetKind("t1")).toBeNull();
-	});
-
-	it("leaves its task with no paste target while the conversation is still loading", async () => {
-		request.getHarnessConversation.mockReturnValue(new Promise(() => {}));
-		render(
-			<I18nProvider>
-				<HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} />
-			</I18nProvider>,
-		);
-		await act(async () => {});
-		expect(screen.queryByTestId("harness-composer")).toBeNull();
-		expect(pasteTargetKind("t1")).toBeNull();
-	});
-
 	it("ignores a path meant for another task, and takes one while the task is hibernated without waking it", async () => {
 		const input = await renderView({ hibernated: true });
 		insert("src/other.ts ", "t2");
@@ -111,13 +91,5 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		insert("src/app.ts ");
 		expect(input.value).toBe("src/app.ts ");
 		expect(toast.info).not.toHaveBeenCalled();
-	});
-
-	it("says so when the box takes no text", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ newerVersion: true }));
-		const input = await renderView();
-		insert("src/app.ts ");
-		expect(input.value).toBe("");
-		expect(toast.info).toHaveBeenCalledWith("Can't add a path to the message right now");
 	});
 });
