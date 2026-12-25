@@ -253,6 +253,19 @@ describe("BoardHost", () => {
 			expect(api.request.getFinishedTaskDescriptions).toHaveBeenCalledTimes(1);
 		});
 
+		it("says that more matches may appear while the descriptions take their time, and stops once they are in", async () => {
+			let arrive = (_: Record<string, string>) => {};
+			vi.mocked(api.request.getFinishedTaskDescriptions).mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+			renderHost({ tasks: [card] });
+			await screen.findByTestId("kanban");
+			fireEvent.change(screen.getByRole("textbox", { name: /search/i }), { target: { value: "needle" } });
+			const line = "Loading descriptions of finished tasks. More matches may appear.";
+			expect(screen.queryByText(line)).toBeNull();
+			expect(await screen.findByText(line)).toHaveAttribute("role", "status");
+			arrive({ t2: "needle" });
+			await waitFor(() => expect(screen.queryByText(line)).toBeNull());
+		});
+
 		it("says so when the descriptions could not be read, and asks again once the link is back", async () => {
 			vi.mocked(api.request.getFinishedTaskDescriptions).mockClear().mockRejectedValue(new Error("offline"));
 			const error = vi.spyOn(toast, "error").mockImplementation(() => "id" as never);

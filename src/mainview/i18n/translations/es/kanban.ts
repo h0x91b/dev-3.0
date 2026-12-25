@@ -147,6 +147,7 @@ const kanban = {
 	"task.detailGone": "Esa tarea ya no está en este tablero.",
 	"task.detailsLoading": "Cargando los detalles de la tarea…",
 	"task.detailsLoadFailed": "No se pudieron cargar los detalles de la tarea: ciérrala y ábrela de nuevo. ({error})",
+	"task.descriptionsLoading": "Cargando las descripciones de las tareas terminadas. Pueden aparecer más resultados.",
 	"task.descriptionsLoadFailed": "No se pudo cargar el texto completo de las tareas terminadas, así que faltan algunas en este resultado. ({error})",
 	"task.hibernatedHint": "Aparcada: el agente, la terminal y el servidor de desarrollo están detenidos. El worktree y tus cambios sin confirmar siguen intactos. Abre la tarea para despertarla.",
 	"task.hiddenFromSidebar": "Oculta en la barra lateral",
