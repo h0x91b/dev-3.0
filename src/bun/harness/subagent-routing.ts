@@ -266,6 +266,17 @@ export class SubagentRouting {
 		}
 	}
 
+	/** Whether the route of a finished subagent still works, before it goes on. Never asks the user. */
+	async check(route: SubagentRoute, role: HarnessSubagentRole): Promise<{ ok: true } | { ok: false; error: string }> {
+		try {
+			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
+			return "problem" in found ? { ok: false, error: problemText(found.problem) } : { ok: true };
+		} catch (error) {
+			log.warn("Could not check a subagent's account", { role, error: String(error) });
+			return { ok: false, error: problemText({ code: "failed" }) };
+		}
+	}
+
 	/** When its slot is free: the account may have been signed out, removed or used up while it waited. Never another account. */
 	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string, own?: OwnSubagentRef): Promise<OpenedRoute> {
 		try {

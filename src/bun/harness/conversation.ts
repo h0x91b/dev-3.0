@@ -79,7 +79,7 @@ import { type LiveQuestion, type SubagentChat, SubagentDesk, type SubagentDeskLi
 import { namedSubagent } from "./subagent-kind-launch";
 import { readSubagentKinds } from "./subagent-kind-store";
 import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
-import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, subagentNotice, subagentSpend } from "./subagents";
+import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput } from "./command-state";
@@ -1908,7 +1908,12 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		const started = entryId === undefined ? records.find((record): record is Extract<LedgerRecord, { type: "subagent-started" }> => record.type === "subagent-started" && record.id === subagentId) : undefined;
 		const file = started ? liveSubagentSessionFile(dir, started.sessionId) : await findSubagentSessionFile(dir, harnessSessionId(task.id, records), subagentId, entryId);
-		return file ? readHarnessTranscriptFile(file) : null;
+		const read = file ? await readHarnessTranscriptFile(file) : null;
+		if (!read || !started) return read;
+		// Its runs share one session: each shows what is its own.
+		const next = records.find((record) => record.type === "subagent-started" && record.sessionId === started.sessionId && (record.run ?? 1) > (started.run ?? 1));
+		const [from, until] = [started.run ? started.at : "", next?.at ?? ""].map((at) => (at ? Date.parse(at) : null));
+		return { ...read, messages: read.messages.filter(({ at }) => !at || ((from === null || Date.parse(at) >= from) && (until === null || Date.parse(at) < until))) };
 	}
 
 	/** Messages of the chat's current session that hold `query`: only the host names the folder and the session. */
@@ -2078,6 +2083,7 @@ export class HarnessConversations {
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
 		const chat = this.subagentChat(project, task);
+		if (call.params.to !== undefined) return this.onSubagentMessage(chat, task, entry, request, call, call.params, routes);
 		const { role: name, model, effort, images, restartOf } = call.params;
 		const what = namedSubagent(name, { list: readSubagentKinds, projectId: project.id, before: restartOf ? this.subagents.startedKind(chat, restartOf) : null });
 		if (!what.ok) return what;
@@ -2087,6 +2093,24 @@ export class HarnessConversations {
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		return this.subagents.launch(chat, request, { ...call, params: { ...call.params, role } }, routes, named.asked, kind);
+	}
+
+	/** The turn's word to a subagent it has: into the run it is in, or as one more run of one that ended. */
+	private async onSubagentMessage(chat: SubagentChat, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, message: SubagentMessage, routes: SubagentRoutes): Promise<HarnessSubagentReply> {
+		if (message.stop) return this.subagents.stopFor(chat, message);
+		const refused = ({ error }: { error: string }) => ({ ok: false as const, error: `not sent: ${error}` });
+		const told = this.subagents.tell(chat, call.toolCallId, message);
+		if (told) return told;
+		const before = this.subagents.finished(chat, message.to);
+		if ("error" in before) return refused(before);
+		const works = await routes.check(before.route, before.record.role);
+		if (!works.ok) return refused({ error: `${message.to} cannot go on: ${works.error}. Start a new subagent, or tell the user` });
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return refused({ error: "the turn is ending" });
+		// Another message of the same step may have set it to work meanwhile, and it may even have ended again.
+		const now = this.subagents.tell(chat, call.toolCallId, message);
+		if (now) return now;
+		const finished = this.subagents.finished(chat, message.to);
+		return "error" in finished ? refused(finished) : this.subagents.goOn(chat, request, call, message, finished, routes);
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {
@@ -2308,7 +2332,7 @@ export class HarnessConversations {
 		const spend = subagentSpend(child.end.details);
 		return { notice, kind: "subagent", quiet, part, ...(spend ? { spend: [spend] } : {}), text: () => {
 			const { children } = subagentState(readLedger(dir));
-			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child.sessionId), children.filter((each) => !each.end));
+			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child), children.filter((each) => !each.end));
 		} };
 	}
 

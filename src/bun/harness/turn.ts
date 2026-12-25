@@ -101,7 +101,7 @@ export interface HarnessTurnHandle {
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
 	/** Its time to answer starts anew when it is shown, and stands still while something else of the chat asks first. */
 	showConfirm(confirmId: string, shown: boolean): void;
-	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
+	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting). */
 	steer(steer: HarnessSteer): boolean;
 	/**
 	 * The user's Escape for their pending steers `ids`: stops what the turn does in the foreground, and the same run goes on
@@ -310,9 +310,12 @@ function refreshContext(session: AgentSession): void {
 }
 
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
-function lastAssistantText(session: AgentSession, assistantOnly = false): { text: string; stopReason?: string; topics?: string[] } {
-	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string }[];
-	const last = assistantOnly ? [...messages].reverse().find((message) => message.role === "assistant") : messages[messages.length - 1];
+function lastAssistantText(session: AgentSession, subagent?: { since: number; cut: boolean }): { text: string; stopReason?: string; topics?: string[] } {
+	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string; timestamp?: number }[];
+	const replies = subagent && [...messages].reverse().filter((message) => message.role === "assistant" && (message.timestamp ?? 0) >= subagent.since);
+	const says = (message: { content?: unknown }) => Array.isArray(message.content) && (message.content as { type: string; text?: string }[]).some((block) => block.type === "text" && !!block.text?.trim());
+	// One cut short ends on a reply with no words: what it had said by then is all there is.
+	const last = replies ? ((subagent.cut ? replies.find(says) : undefined) ?? replies[0]) : messages[messages.length - 1];
 	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
 	const written = content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
 	const text = withoutTopicLine(written);
@@ -332,6 +335,13 @@ function usageOf(session: AgentSession, subscriptions: ReadonlySet<string>): Har
 	} catch {
 		return undefined;
 	}
+}
+
+/** A continued subagent's session also holds what its earlier runs spent, which their own results told. */
+function spentSince(before: HarnessTurnUsage | undefined, now: HarnessTurnUsage | undefined): HarnessTurnUsage | undefined {
+	if (!before || !now) return now;
+	const left = (key: "input" | "output" | "cacheRead" | "cacheWrite" | "cost") => Math.max(0, now[key] - before[key]);
+	return { ...now, input: left("input"), output: left("output"), cacheRead: left("cacheRead"), cacheWrite: left("cacheWrite"), cost: left("cost") };
 }
 
 function describe(error: unknown): string {
@@ -505,6 +515,9 @@ export function startHarnessTurn(
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
+	const begunAt = Date.now();
+	/** What a continued subagent's session had spent before this run. */
+	let usageBefore: HarnessTurnUsage | undefined;
 	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
 		if (request.checkpoint && !ended()) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
@@ -541,9 +554,9 @@ export function startHarnessTurn(
 			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
 			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
 		}
-		// A subagent's answer is what it said last, never a tool's output.
-		const last = session ? lastAssistantText(session, request.subagent !== undefined) : summary ?? { text: "" };
-		const usage = session ? usageOf(session, subscriptions) : undefined;
+		// A subagent's answer is what it said last in this run, never a tool's output.
+		const last = session ? lastAssistantText(session, request.subagent && { since: begunAt, cut: outcome !== "settled" }) : summary ?? { text: "" };
+		const usage = session ? spentSince(usageBefore, usageOf(session, subscriptions)) : undefined;
 		const result: HarnessTurnResult = {
 			runId: request.runId,
 			outcome,
@@ -778,7 +791,11 @@ export function startHarnessTurn(
 			return;
 		}
 		// Every spawn gets a fresh session: appending to another child's would mix two runs (review 2665 W1).
-		if (existing && request.subagent) {
+		if (request.subagent?.continues && !existing) {
+			finish("error", "its stored session is gone, so it cannot go on: start a new subagent");
+			return;
+		}
+		if (existing && request.subagent && !request.subagent.continues) {
 			finish("error", `subagent session ${request.sessionId} already exists; it was left as it is and nothing ran`);
 			return;
 		}
@@ -1081,6 +1098,7 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		previewInPlace(session);
+		if (request.subagent?.continues) usageBefore = usageOf(session, subscriptions);
 		tagSteers(session);
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
@@ -1600,7 +1618,7 @@ export function startHarnessTurn(
 			return outcome;
 		},
 		steer(steer) {
-			if (finished || aborted || request.compact || request.subagent || request.summarizeHandoff) return false;
+			if (finished || aborted || request.compact || request.summarizeHandoff) return false;
 			if (steer.from === "agent") {
 				if (waitsForUser) return false;
 				agentSteers.add(steer.id);

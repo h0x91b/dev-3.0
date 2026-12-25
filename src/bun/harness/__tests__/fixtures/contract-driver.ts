@@ -4682,7 +4682,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
-							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end),
+							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end), check: (route, role) => own.check(route, role),
 						};
 					},
 					userSpoke: (chatId) => own.userSpoke(chatId),
@@ -7277,7 +7277,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const worker = spawnWorker();
 		const model = { provider: "fake", id: "fake-subagent" };
 		const childDir = join(sessionDir, "subagents");
-		const requestsSince = (before: number) => fake.requests.slice(before).map((r) => ({ model: r.model, tools: r.tools, system: r.system.includes("one-shot subagent") }));
+		const requestsSince = (before: number) => fake.requests.slice(before).map((r) => ({ model: r.model, tools: r.tools, system: r.system.includes("You are a subagent") }));
 		const childHeader = (relativeFile: unknown) => {
 			if (typeof relativeFile !== "string") return null;
 			const path = join(sessionDir, relativeFile);

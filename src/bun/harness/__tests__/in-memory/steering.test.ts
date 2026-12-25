@@ -5,7 +5,7 @@ import type { SubagentDetails } from "../../subagents";
 
 const output = scenariosInMemory(["subagents", "steer", "recall-steer"]);
 
-describe("one-shot subagents (H9)", () => {
+describe("subagents (H9)", () => {
 	type Child = SubagentDetails;
 	type Req = { model: string; tools: string[]; system: boolean };
 	interface Out {

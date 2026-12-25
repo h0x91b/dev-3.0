@@ -6,12 +6,12 @@ import type { HarnessApproval, HarnessConversationEvent } from "../../../shared/
 import type { HarnessAccountWorker } from "../account-worker";
 import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
+import { STEER_DELIVERED, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
 import type { SubagentKind } from "../../../shared/harness-subagent-kinds";
 import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
 import type { PreparedSubagent, SubagentSpawn } from "../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
-import { type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
+import { type FinishedSubagent, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
 import { type HeldSubagent, isSubagentHeld } from "../subagent-held";
 import { liveSubagents, lostSubagentResults, subagentAlive, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "../subagent-state";
 import { NO_USAGE, subagentHandle, subagentOpening, type SubagentDetails, type SubagentParams } from "../subagents";
@@ -38,6 +38,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 	const turns: Turn[] = [];
 	const aborted: string[] = [];
 	const toolAborts: string[] = [];
+	const steered: { runId: string; id: string; text: string }[] = [];
 	const answered: { runId: string; run: boolean }[] = [];
 	const shown: string[] = [];
 	const limitsSeen: string[] = [];
@@ -53,6 +54,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		// The test decides whether the stop or the child's own end comes first.
 		abort: (runId: string) => { aborted.push(runId); },
 		abortToolCall: async (runId: string, toolCallId: string) => (toolAborts.push(`${runId} ${toolCallId}`), "aborting" as const),
+		steer: (runId: string, steer: { id: string; text: string }) => (steered.push({ runId, ...steer }), true),
 		answerConfirm: (runId: string, answer: { run: boolean }) => { answered.push({ runId, run: answer.run }); },
 		showConfirm: (runId: string, confirmId: string, on: boolean) => { shown.push(`${runId} ${confirmId} ${on}`); },
 	} as unknown as HarnessAccountWorker;
@@ -77,7 +79,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		leases.sealed = false;
 		for (const run of afterRestart.splice(0)) run();
 	};
-	return { reopen, desk, turns, aborted, toolAborts, answered, shown, limitsSeen, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
+	return { reopen, desk, turns, steered, aborted, toolAborts, answered, shown, limitsSeen, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
 }
 
 describe("a restart holds back children that have not begun", () => {
@@ -464,7 +466,7 @@ describe("the user's own subagent", () => {
 		await tick();
 		const [part, ...more] = turns[0].request.appendSystemPrompt ?? [];
 		expect(more).toEqual([]);
-		expect(part.text).toMatch(/one-shot subagent[\s\S]+"Reviewer"[\s\S]+Look for bugs\.$/);
+		expect(part.text).toMatch(/You are a subagent[\s\S]+"Reviewer"[\s\S]+Look for bugs\.$/);
 		expect(turns[0].request.subagent?.role).toBe("scout");
 		expect(desk.active("task-1", dir)[0]).toMatchObject({ role: "scout", own });
 		expect(events.find((event) => event.kind === "subagent-started")).toMatchObject({ own });
@@ -820,5 +822,127 @@ describe("SubagentDesk.reconcile", () => {
 		expect(ends()).toEqual([]);
 		expect(desk.active("task-1", dir)).toMatchObject([{ label: "a" }, { label: "other:sub:1", elsewhere: true }]);
 		expect(desk.elsewhere(dir)).toBe(true);
+	});
+});
+
+describe("a parent writes to its subagent, or stops it", () => {
+	const HANDLE = subagentHandle("run-1:sub:1");
+	/** What the worker leaves behind: the session a later run goes on in. */
+	const store = (sessionId: string) => {
+		mkdirSync(join(dir, "subagents"), { recursive: true });
+		writeFileSync(join(dir, "subagents", `2026_${sessionId}.jsonl`), "{}\n");
+		return join(dir, "subagents", `2026_${sessionId}.jsonl`);
+	};
+	const starts = () => readLedger(dir).flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+	const say = ({ desk, chat }: ReturnType<typeof setup>, task: string) => desk.tell(chat(), "call_2", { to: HANDLE, task });
+	/** As `HarnessConversations` sends one: into the run at work, else as one more run. */
+	const write = (host: ReturnType<typeof setup>, task: string) => {
+		const finished = () => host.desk.finished(host.chat(), HANDLE);
+		return say(host, task) ?? ("error" in finished() ? finished() : host.desk.goOn(host.chat(), parent({ runId: "run-2" }), { toolCallId: "call_3" }, { to: HANDLE, task }, finished() as FinishedSubagent, fixedRoutes(async () => host.worker)));
+	};
+
+	it("loses no message to the child's end, and starts one run for all that came too late", async () => {
+		const host = setup();
+		host.launch("a");
+		await host.tick();
+		for (const task of ["read", "late one", "late two"]) expect(say(host, task)).toMatchObject({ ok: true, act: "message", state: "running" });
+		host.turns[0].emit({ type: STEER_DELIVERED, steerId: host.steered[0].id });
+		host.turns[0].finish({ sessionFile: store(host.turns[0].request.sessionId) });
+		await host.tick();
+		expect(host.ends().map((end) => end.details.goesOn)).toEqual([true]);
+		expect(host.turns).toHaveLength(2);
+		const { prompt, sessionId, subagent } = host.turns[1].request;
+		expect(prompt).toContain("late one");
+		expect(prompt).toContain("late two");
+		expect(prompt).not.toContain("<agent-message>\nread");
+		expect(prompt).toContain("not the user's word");
+		expect({ sessionId, continues: subagent?.continues }).toEqual({ sessionId: host.turns[0].request.sessionId, continues: true });
+		// One more finds that run at work and starts no third.
+		expect(write(host, "and this")).toMatchObject({ act: "message" });
+		host.turns[1].emit({ type: STEER_DELIVERED, steerId: host.steered[3].id });
+		host.turns[1].finish({ lastText: "second" });
+		await host.tick();
+		expect(host.turns).toHaveLength(2);
+		expect(subagentState(readLedger(dir)).notices.map(({ child }) => subagentPart(dir, child)?.answer)).toEqual(["answer", "second"]);
+		expect(host.leases.out).toBe(0);
+	});
+
+	it("starts one run for two messages to a finished child, under the same name and within the limits", async () => {
+		const host = setup({ outstanding: 1 });
+		host.launch("a", { role: "scout" });
+		await host.tick();
+		host.turns[0].finish({ sessionFile: store(host.turns[0].request.sessionId) });
+		await host.tick();
+		expect(write(host, "one")).toMatchObject({ ok: true, handle: HANDLE, role: "scout", run: 2 });
+		expect(write(host, "two")).toMatchObject({ ok: true, act: "message" });
+		expect(host.launch("other")).toMatchObject({ ok: false });
+		await host.tick();
+		expect(host.turns).toHaveLength(2);
+		expect(host.turns[1].request).toMatchObject({ runId: "run-2:sub:1", model: FIXED_ROUTE.model, subagent: { role: "scout", continues: true } });
+		// The second one reached it before or after its worker took it, and either way once.
+		expect([host.turns[1].request.prompt, ...host.steered.map((each) => each.text)].join().split("<agent-message>\ntwo")).toHaveLength(2);
+	});
+
+	it("adds a message to a child that has not begun, through a restart too", async () => {
+		const before = setup();
+		before.leases.sealed = true;
+		before.launch("late");
+		expect(say(before, "new fact")).toMatchObject({ ok: true, state: "queued" });
+		const next = setup();
+		next.desk.adopt(next.chat(), () => ({ routes: fixedRoutes(async () => next.worker), request: { cwd: "/w", taskEnv: {} }, approvals: false }));
+		await next.tick();
+		expect(next.turns).toHaveLength(1);
+		expect(next.turns[0].request.prompt).toMatch(/^do late[^]*new fact/);
+	});
+
+	it("keeps a run that goes on through a planned restart, and ends it as interrupted after a crash, to be continued once more", async () => {
+		const first = setup();
+		first.launch("a");
+		await first.tick();
+		first.turns[0].finish({ sessionFile: store(first.turns[0].request.sessionId) });
+		await first.tick();
+		first.leases.sealed = true;
+		expect(write(first, "go on")).toMatchObject({ ok: true, state: "held" });
+		expect(first.leases.out).toBe(0);
+		const second = setup();
+		second.desk.adopt(second.chat(), () => ({ routes: fixedRoutes(async () => second.worker), request: { cwd: "/w", taskEnv: {} }, approvals: false }));
+		await second.tick();
+		expect(second.turns.map((turn) => turn.request.subagent?.continues)).toEqual([true]);
+		// That dev3 dies with it at work.
+		const third = setup();
+		expect(write(third, "too early")).toMatchObject({ error: expect.stringContaining("its result comes first") });
+		await third.desk.reconcile(third.chat());
+		expect(third.ends().map((end) => [end.details.outcome, end.details.run])).toEqual([["settled", undefined], ["interrupted", 2]]);
+		expect(write(third, "what did you do?")).toMatchObject({ ok: true, run: 3 });
+	});
+
+	it("stops one at work or in line for its parent, tells it once, and starts nothing for an unread message", async () => {
+		const host = setup({ running: 1 });
+		host.launch("a");
+		host.launch("b");
+		await host.tick();
+		say(host, "never read");
+		expect(host.desk.stopFor(host.chat(), { to: subagentHandle("run-1:sub:2"), task: "" })).toMatchObject({ ok: true, act: "stop" });
+		expect(host.desk.stopFor(host.chat(), { to: HANDLE, task: "" })).toMatchObject({ ok: true, act: "stop" });
+		expect(say(host, "wait")).toMatchObject({ ok: false });
+		host.turns[0].finish({ outcome: "aborted", lastText: "so far" });
+		await host.tick();
+		expect(host.turns).toHaveLength(1);
+		expect(host.ends().map((end) => [end.details.label, end.details.stopCause, end.details.unread])).toEqual([["b", "agent-stopped", undefined], ["a", "agent-stopped", 1]]);
+		expect(host.desk.stopFor(host.chat(), { to: HANDLE, task: "" })).toEqual({ ok: false, error: `not stopped: ${HANDLE} had already ended, and its result stands` });
+	});
+
+	it("says why a finished one cannot go on", async () => {
+		const host = setup();
+		const why = () => (host.desk.finished(host.chat(), HANDLE) as { error?: string }).error;
+		expect(why()).toContain("no subagent");
+		appendLedger(dir, { ...{ type: "subagent-started" as const, at: AT, id: "run-1:sub:1", runId: "run-1", toolCallId: "c", handle: HANDLE, label: "a", role: "worker" as const, sessionId: "s", pid: process.pid, instance: "old" } });
+		appendLedger(dir, { type: "subagent-ended", at: AT, id: "run-1:sub:1", notice: "n", details: { subagentId: "run-1:sub:1", toolCallId: "c", label: "a", role: "worker", outcome: "settled", usage: NO_USAGE, durationMs: 0, queuedMs: 0, notRun: [] } });
+		expect(why()).toContain("its stored session is gone");
+		store("s");
+		expect(why()).toContain("an older dev3 ran it");
+		appendLedger(dir, { type: "new-conversation", at: AT, generation: 1 });
+		expect(why()).toContain("no subagent");
+		expect(starts()).toHaveLength(1);
 	});
 });

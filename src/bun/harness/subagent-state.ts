@@ -10,7 +10,7 @@ import { readProviderFailure } from "../../shared/harness-provider-failure";
 import { inboxLedgerState } from "./inbox";
 import { currentConversation, type LedgerRecord, returnedSteers } from "./ledger";
 import { DEV3_INSTANCE, pidAlive } from "./lock";
-import { SUBAGENT_DIR } from "./protocol";
+import { SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { sessionHolds } from "./questions";
 import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import { restartOpening, type SubagentDetails, subagentOpening } from "./subagents";
@@ -21,6 +21,8 @@ type StartedRecord = Extract<LedgerRecord, { type: "subagent-started" }>;
 export interface SubagentRecord extends Omit<StartedRecord, "type" | "at"> {
 	startedAt: string;
 	route?: SubagentRoute;
+	/** What its parent wrote to it while it ran or waited, clipped. */
+	messages?: string[];
 	/** The user asked its parent to go on with it, by the id of what tells the parent. */
 	restart?: string;
 	end?: { at: string; notice: string; details: SubagentDetails; quiet: boolean };
@@ -79,6 +81,9 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			if (!child?.end) continue;
 			child.restart = record.notice;
 			if (!restarted.includes(record.id)) restarted.push(record.id);
+		} else if (record.type === "subagent-message") {
+			const child = children.get(record.id);
+			if (child && !child.end) child.messages = [...(child.messages ?? []), record.text];
 		} else if (record.type === "subagent-taken") {
 			const child = children.get(record.id);
 			if (child && !child.end) Object.assign(child, { pid: record.pid, instance: record.instance, startedAt: record.at });
@@ -173,23 +178,23 @@ export function lostSubagentResults(records: LedgerRecord[], sessionFile: string
 	const lost = lostNotice(current);
 	const again: string[] = [];
 	const told: string[] = [];
-	const restarts = children.flatMap((child) => (child.restart && !untoldRestarts.has(child.id) && lost(child.restart) && !sessionHolds(sessionFile, restartOpening(child.handle)) ? [child.id] : []));
+	const restarts = children.flatMap((child) => (child.restart && !untoldRestarts.has(child.id) && lost(child.restart) && !sessionHolds(sessionFile, restartOpening(child.handle, child.run)) ? [child.id] : []));
 	for (const child of children) {
 		if (!child.end || untold.has(child.id) || settled.has(child.id)) continue;
 		if (!lost(child.end.notice)) continue;
-		(sessionHolds(sessionFile, subagentOpening(child.handle)) ? told : again).push(child.id);
+		(sessionHolds(sessionFile, subagentOpening(child.handle, child.run)) ? told : again).push(child.id);
 	}
 	return { again, told, restarts };
 }
 
 /** A finished child's whole answer, kept beside its session: the ledger is read too often to carry it. */
-export function subagentAnswerFile(dir: string, sessionId: string): string {
-	return join(dir, SUBAGENT_DIR, `${sessionId}.answer.md`);
+export function subagentAnswerFile(dir: string, { sessionId, run }: Pick<SubagentRecord, "sessionId" | "run">): string {
+	return join(dir, SUBAGENT_DIR, `${sessionId}${run ? `.run${run}` : ""}.answer.md`);
 }
 
-export function readSubagentAnswer(dir: string, sessionId: string): string {
+export function readSubagentAnswer(dir: string, child: Pick<SubagentRecord, "sessionId" | "run">): string {
 	try {
-		return readFileSync(subagentAnswerFile(dir, sessionId), "utf8");
+		return readFileSync(subagentAnswerFile(dir, child), "utf8");
 	} catch {
 		return "";
 	}
@@ -207,8 +212,10 @@ export function subagentPart(dir: string, child: SubagentNotice["child"]): Harne
 		toolCallId: child.toolCallId,
 		// From the ledger alone: a stored session cannot name an account.
 		subagent: { ...subagent, ...(details.route ? { route: details.route } : {}), ...(details.problem ? { problem: details.problem } : {}), ...(failure ? { failure } : {}) },
-		answer: visibleClip(readSubagentAnswer(dir, child.sessionId), TOOL_TEXT_LIMIT),
+		answer: visibleClip(readSubagentAnswer(dir, child), TOOL_TEXT_LIMIT),
 		...(details.stopCause ? { stopCause: details.stopCause } : {}),
 		...(details.error ? { error: visibleClip(details.error, 500) } : {}),
+		...(child.messages ? { messages: child.messages.map((text) => visibleClip(text, SUBAGENT_EVENT_TASK_CHARS)) } : {}),
+		...(details.goesOn ? { goesOn: true as const } : {}),
 	};
 }

@@ -103,6 +103,9 @@ describe("a role with a choice", () => {
 		state.accounts[1] = { ...state.accounts[1], signedIn: false, signIns: [] };
 		if (!prepared.ok) throw new Error("not prepared");
 		expect(await routing.open(prepared.route, "worker", "", "chat")).toMatchObject({ ok: false, code: "unavailable", problem: { code: "signed-out", account: "Account gpt" } });
+		// A finished one asked to go on: a reason for its agent, no other account and no question to the user.
+		expect(await routing.check(prepared.route, "worker")).toEqual({ ok: false, error: "its account is signed out of OpenAI" });
+		expect(routing.setup("chat-a")).toEqual([]);
 		expect(state.opened).toEqual([]);
 	});
 

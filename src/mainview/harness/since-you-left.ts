@@ -81,7 +81,7 @@ export function sinceYouLeft(
 			}
 			if (block.name === SUBAGENT_TOOL) {
 				const label = block.result?.subagent?.label ?? block.result?.subagentStarted?.label ?? (typeof block.args.label === "string" ? block.args.label : "");
-				if (label) ran(block.result?.subagentStarted?.subagentId, label);
+				if (label && !block.result?.subagentStarted?.act) ran(block.result?.subagentStarted?.subagentId, label);
 			}
 		}
 		if (said) replies++;
