@@ -338,6 +338,17 @@ describe("a launch no client has drawn", () => {
 		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
 	});
 
+	it("is withdrawn, never approved, when its last caller left before the last client disconnected", async () => {
+		const caller = new AbortController();
+		const { decision } = await runAsCliCall(caller.signal, async () =>
+			createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 }));
+		vi.advanceTimersByTime(5 * 60_000);
+		caller.abort();
+		renderer.connected = false;
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+	});
+
 	it("is not approved when its deadline passes, and counts the full delay from the moment it is shown", async () => {
 		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
 		let settled = false;

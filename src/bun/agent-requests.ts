@@ -293,7 +293,8 @@ function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
 		return;
 	}
 	// With a client connected, an unseen launch waits for the display, which restarts the countdown.
-	if (entry.kind === "launch" && entry.shownAt === undefined && hasRendererClient()) {
+	// Nobody waits for it any more: it is withdrawn or stopped, never approved.
+	if (entry.kind === "launch" && ((entry.shownAt === undefined && hasRendererClient()) || (entry.callers && abandoned(entry.callers)))) {
 		entry.deadlineDeferred = true;
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
 		return;
