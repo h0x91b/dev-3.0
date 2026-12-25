@@ -14,6 +14,8 @@ vi.mock("../data", () => ({
 const runGitHub = vi.fn();
 vi.mock("../github", () => ({
 	runGitHub: (...args: unknown[]) => runGitHub(...args),
+	resolveGitHubAccount: vi.fn(async () => ({ host: "github.com", login: "me", active: true })),
+	getGitHubCliStatus: vi.fn(async () => ({ accounts: [] })),
 }));
 
 const sendMessageImmediately = vi.fn();

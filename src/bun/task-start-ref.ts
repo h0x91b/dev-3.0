@@ -1,6 +1,7 @@
 import type { PrResolveFailureReason, Project } from "../shared/types";
 import { hasGitWorkflow, OWN_WORKTREE_NOT_A_REPO_ERROR, taskUsesWorktree, TASK_REF_UNRESOLVED_PREFIX } from "../shared/types";
 import * as github from "./github";
+import { runGitHubRead } from "./github-reader";
 import * as git from "./git";
 import * as data from "./data";
 import { createLogger } from "./logger";
@@ -35,13 +36,13 @@ export function classifyPrFailure(error: string): PrResolveFailureReason {
 	return "not-found";
 }
 
-async function projectRepoName(project: Project): Promise<string | null> {
+async function projectRepoName(project: Project, githubLogin?: string): Promise<{ name: string | null; denied: boolean }> {
 	try {
-		const result = await github.runGitHub(project, project.path, ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { timeoutMs: 10_000 });
+		const result = await runGitHubRead(project, project.path, ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { timeoutMs: 10_000, force: true, githubLogin });
 		const name = result.ok ? result.stdout.trim() : "";
-		return /^[^\s/]+\/[^\s/]+$/.test(name) ? name : null;
+		return { name: /^[^\s/]+\/[^\s/]+$/.test(name) ? name : null, denied: !!result.denied };
 	} catch {
-		return null;
+		return { name: null, denied: false };
 	}
 }
 
@@ -54,11 +55,13 @@ async function explainPrFailure(
 	project: Project,
 	url: string,
 	error: string,
+	access: { denied?: boolean; githubLogin?: string } = {},
 ): Promise<Pick<ResolvePrUrlResult, "reason" | "prRepo" | "projectRepo">> {
-	const reason = classifyPrFailure(error);
+	const reason = access.denied ? "no-access" : classifyPrFailure(error);
 	const prRepo = repoFromPrUrl(url);
 	if (reason === "gh-missing" || reason === "gh-auth") return { reason, prRepo, projectRepo: null };
-	const projectRepo = await projectRepoName(project);
+	const { name: projectRepo, denied } = await projectRepoName(project, access.githubLogin);
+	if (denied) return { reason: "no-access", prRepo, projectRepo };
 	if (!projectRepo) return { reason: "no-github-remote", prRepo, projectRepo };
 	if (prRepo && prRepo.toLowerCase() !== projectRepo.toLowerCase()) return { reason: "foreign-repo", prRepo, projectRepo };
 	return { reason, prRepo, projectRepo };
@@ -86,22 +89,22 @@ async function fetchPrHeadFromOrigin(projectPath: string, headRefName: string): 
 // used as a task's `existingBranch`. Same-repo PRs resolve to `origin/<head>`;
 // cross-repo (fork) PRs are fetched via the fork-remote machinery and resolve to
 // `<forkOwner>/<head>` — the exact ref shapes the branch selector already accepts.
-export async function resolvePrUrl(params: { projectId: string; url: string }): Promise<ResolvePrUrlResult> {
+export async function resolvePrUrl(params: { projectId: string; url: string; githubLogin?: string }): Promise<ResolvePrUrlResult> {
 	const url = params.url.trim();
 	log.info("→ resolvePrUrl", { projectId: params.projectId, url });
 	const project = await data.getProject(params.projectId);
 
 	try {
-		const result = await github.runGitHub(
+		const result = await runGitHubRead(
 			project,
 			project.path,
 			["pr", "view", url, "--json", "number,title,headRefName,headRepositoryOwner,isCrossRepository"],
-			{ timeoutMs: 20_000 },
+			{ timeoutMs: 20_000, force: true, githubLogin: params.githubLogin },
 		);
 		if (!result.ok || !result.stdout) {
 			const error = result.stderr.trim() || "Failed to resolve pull request";
 			log.warn("resolvePrUrl: gh pr view failed", { url, error });
-			return { ok: false, branch: null, number: null, title: null, isFork: false, error, ...await explainPrFailure(project, url, error) };
+			return { ok: false, branch: null, number: null, title: null, isFork: false, error, ...await explainPrFailure(project, url, error, { denied: !!result.denied, githubLogin: params.githubLogin }) };
 		}
 
 		const pr = JSON.parse(result.stdout) as {
@@ -155,8 +158,11 @@ function unresolved(message: string): Error {
  * pull request" tells nobody whether to fix the number or run `gh auth login`.
  */
 export function describePrFailure(prRef: string, error: string, reason?: PrResolveFailureReason): string {
-	// A git fetch failure carries git's stderr, which the gh-oriented classifier misreads.
-	switch (reason === "origin-fetch" ? reason : classifyPrFailure(error)) {
+	// Git's stderr and our own no-access text both mislead the gh-oriented classifier.
+	const settled = reason === "origin-fetch" || reason === "no-access" || reason === "foreign-repo";
+	switch (settled ? reason : classifyPrFailure(error)) {
+		case "no-access":
+			return error;
 		case "gh-missing":
 			return "the GitHub CLI (`gh`) is not installed, so a pull request cannot be looked up. Install it, or pass --branch <ref> instead.";
 		case "gh-auth":
@@ -182,6 +188,8 @@ interface StartRefRequest {
 	ownWorktree?: boolean;
 	/** Which CLI command asks: `task update` has no `--pr`, so its advice must not name it. */
 	command?: "create" | "update";
+	/** The GitHub login the calling command acts as, asked first for `--pr`. */
+	githubLogin?: string;
 }
 
 /**
@@ -194,7 +202,7 @@ interface StartRefRequest {
  * so a review task never lands quietly on `main`.
  */
 export async function resolveTaskStartRef(request: StartRefRequest): Promise<string | undefined> {
-	const { project, pr, branch, ownWorktree, command = "create" } = request;
+	const { project, pr, branch, ownWorktree, command = "create", githubLogin } = request;
 	if (pr && branch) throw unresolved("--pr and --branch name the same thing two ways — pass one of them.");
 	if (pr) {
 		if (!hasGitWorkflow(project)) {
@@ -204,7 +212,7 @@ export async function resolveTaskStartRef(request: StartRefRequest): Promise<str
 		if (!/^\d+$/.test(trimmed) && !/^https?:\/\//.test(trimmed)) {
 			throw unresolved(`--pr takes a pull-request number or URL (got "${pr}").`);
 		}
-		const resolved = await resolvePrUrl({ projectId: project.id, url: trimmed });
+		const resolved = await resolvePrUrl({ projectId: project.id, url: trimmed, githubLogin });
 		if (!resolved.ok || !resolved.branch) {
 			throw unresolved(describePrFailure(trimmed, resolved.error ?? "", resolved.reason));
 		}

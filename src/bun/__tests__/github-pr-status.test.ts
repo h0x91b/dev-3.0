@@ -10,6 +10,8 @@ vi.mock("../github", () => ({
 	},
 	runGitHub: (...args: unknown[]) => run(...args),
 	resolveGitHubAccount: vi.fn(async (project) => ({ ...account, host: project.githubAuthHost ?? account.host, login: project.githubAuthLogin ?? account.login })),
+	getGitHubCliStatus: async () => ({ authStatus: "authenticated", binaryPath: "gh", accounts: [account] }),
+	GH_TIMEOUT_EXIT_CODE: 124,
 	isNotAGitHubRepoError: (result: { stderr: string }) => result.stderr.includes("no git remotes"),
 }));
 

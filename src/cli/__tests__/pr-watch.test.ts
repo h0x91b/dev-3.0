@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseArgs, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
-import { CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
-import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX } from "../../shared/pr-watch";
+import { CLI_EXIT_CODE_GITHUB_NO_ACCESS, CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
+import { PR_WATCH_NO_ACCESS_PREFIX, PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX } from "../../shared/pr-watch";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
+const spawnGh = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawnSync: spawnGh }));
 vi.mock("../context", () => ({
 	expandShortId: (id: string) => id,
 	resolveProjectId: (flag: string | undefined, context: { projectId?: string } | null) => flag ?? context?.projectId,
@@ -13,6 +15,7 @@ vi.mock("../context", () => ({
 }));
 
 import { sendRequest } from "../socket-client";
+import { GH_TOKEN_ENV_VARS } from "../gh-login";
 import { handlePrWatch } from "../commands/pr-watch";
 
 const send = vi.mocked(sendRequest);
@@ -39,6 +42,8 @@ async function run(flags: Record<string, string>, context: CliContext | null = c
 }
 
 beforeEach(() => {
+	for (const name of GH_TOKEN_ENV_VARS) vi.stubEnv(name, "");
+	spawnGh.mockReset();
 	vi.stubEnv("TMUX_PANE", "");
 	vi.stubEnv("DEV3_PANE_ID", "");
 	stdout = "";
@@ -65,6 +70,31 @@ afterEach(() => {
 });
 
 describe("dev3 pr watch", () => {
+	it("tells the app the login behind a GH_TOKEN, never the token, and asks gh nothing without one", async () => {
+		send.mockResolvedValue({ id: "1", ok: true, data: { prNumber: 9 } });
+		await run({});
+		expect(spawnGh).not.toHaveBeenCalled();
+		expect(send.mock.calls[0][2]).not.toHaveProperty("githubLogin");
+
+		vi.stubEnv("GH_TOKEN", "secret-token");
+		spawnGh.mockReturnValue({ status: 0, stdout: "home\n" });
+		await run({});
+		expect(send.mock.calls[1][2]).toMatchObject({ githubLogin: "home" });
+		expect(JSON.stringify([send.mock.calls, spawnGh.mock.calls])).not.toContain("secret-token");
+
+		// An app token has no user; the app then goes by its own order.
+		spawnGh.mockReturnValue({ status: 1, stdout: "{\"message\":\"Resource not accessible\"}" });
+		await run({});
+		expect(send.mock.calls[2][2]).not.toHaveProperty("githubLogin");
+	});
+
+	it("exits with its own code when no account can see the repository", async () => {
+		send.mockResolvedValue({ id: "1", ok: false, error: `${PR_WATCH_NO_ACCESS_PREFIX}This GitHub account cannot see a/b: work.` });
+		expect(await run({})).toBe(CLI_EXIT_CODE_GITHUB_NO_ACCESS);
+		expect(stderr).toContain("cannot see a/b: work");
+		expect(stderr).not.toContain(PR_WATCH_NO_ACCESS_PREFIX);
+	});
+
 	// The 45 s timeout is deliberately longer than the app's own wait for gh.
 	it("subscribes until CI by default and prints one line", async () => {
 		send.mockResolvedValue({ id: "1", ok: true, data: { prNumber: 2041 } });

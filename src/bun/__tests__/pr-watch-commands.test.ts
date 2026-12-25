@@ -2,7 +2,7 @@ import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessSenderEnv } from "../harness-sender";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
-import { PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, type PrWatch } from "../../shared/pr-watch";
+import { PR_WATCH_NO_ACCESS_PREFIX, PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, type PrWatch } from "../../shared/pr-watch";
 
 const runtime = vi.hoisted(() => ({ prNextDue: 123 as number | undefined }));
 vi.mock("../data", () => ({ getProject: vi.fn(), loadTasks: vi.fn(), loadProjects: vi.fn(async () => []), loadVirtualProjects: vi.fn(async () => []) }));
@@ -16,6 +16,7 @@ vi.mock("../pr-watch-runner", () => ({ addPrWatch: vi.fn(), clearPrWatches: vi.f
 import * as data from "../data";
 import * as git from "../git";
 import * as github from "../github";
+import { GitHubTimeoutError, PullRequestMissingError, RepositoryAccessError } from "../github-read-errors";
 import { persistTaskPrIdentity } from "../lifecycle/activities";
 import { addPrWatch, clearPrWatches } from "../pr-watch-runner";
 import { captureSenderAgent } from "../scheduled-message-author";
@@ -136,7 +137,7 @@ describe("pr.watch.add", () => {
 
 		const res = await add({ prNumber: 2111, until: "merged", sourceTaskId: "t1", sourcePaneId: "%3", sourcePid: 99 });
 
-		expect(vi.mocked(github.readTaskPullRequest).mock.calls[0].slice(1)).toEqual(["/wt", "", 2111, { timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true }]);
+		expect(vi.mocked(github.readTaskPullRequest).mock.calls[0].slice(1)).toEqual(["/wt", "", 2111, { timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true, throwOnFailure: true }]);
 		const stored = vi.mocked(addPrWatch).mock.calls[0][2];
 		expect(stored).toMatchObject({ until: "merged", prNumber: 2111, headSha: FORK_HEAD, pinned: true, author });
 		expect(stored).not.toHaveProperty("tipsAtSubscribe");
@@ -174,7 +175,32 @@ describe("pr.watch.add", () => {
 		expect(persistTaskPrIdentity).not.toHaveBeenCalled();
 	});
 
-	it("refuses --pr of a PR the repository does not have (or GitHub did not answer) with the no-PR prefix", async () => {
+	it("gives no access, a missing PR, a timeout and any other failure their own message, with and without --pr", async () => {
+		const access = new RepositoryAccessError({ repository: "a/b", refused: ["work"], unchecked: [], pinned: false, repeated: false });
+		const cases: [Error, string][] = [
+			[access, `${PR_WATCH_NO_ACCESS_PREFIX}This GitHub account cannot see a/b: work.`],
+			[new PullRequestMissingError(9, "a/b", "work"), `${PR_WATCH_NO_PR_PREFIX}GitHub has no pull request 9 in a/b (read as work).`],
+			[new GitHubTimeoutError("slow"), `${PR_WATCH_NO_PR_PREFIX}GitHub did not answer in time`],
+			[new Error("HTTP 502"), "Could not read the pull request from GitHub: HTTP 502"],
+		];
+		for (const [error, message] of cases) {
+			vi.mocked(github.readTaskPullRequest).mockRejectedValue(error);
+			vi.mocked(github.findOpenPullRequest).mockRejectedValue(error);
+			await expect(add({ prNumber: 9 })).rejects.toThrow(message);
+			await expect(add()).rejects.toThrow(message);
+		}
+		expect(addPrWatch).not.toHaveBeenCalled();
+	});
+
+	it("reads as the caller's login, and drops anything that is not a plain login", async () => {
+		await add({ githubLogin: "home" });
+		await add({ githubLogin: "ghp_x y\n" });
+		const options = vi.mocked(github.findOpenPullRequest).mock.calls.map((call) => call[3]);
+		expect(options[0]).toMatchObject({ githubLogin: "home" });
+		expect(options[1]).not.toHaveProperty("githubLogin");
+	});
+
+	it("refuses --pr of a PR the repository does not have with the no-PR prefix", async () => {
 		vi.mocked(github.readTaskPullRequest).mockResolvedValue(null);
 		await expect(add({ prNumber: 99999 })).rejects.toThrow(`${PR_WATCH_NO_PR_PREFIX}No pull request <pr:99999>`);
 		expect(addPrWatch).not.toHaveBeenCalled();
@@ -205,7 +231,7 @@ describe("pr.watch.add", () => {
 
 	it("caps its gh call and forces a fresh lookup (a PR opened seconds ago is not hidden by a cached \"no PR\"), and points at --pr when the branch has none", async () => {
 		await add();
-		expect(vi.mocked(github.findOpenPullRequest).mock.calls[0][3]).toEqual({ timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true });
+		expect(vi.mocked(github.findOpenPullRequest).mock.calls[0][3]).toEqual({ timeoutMs: PR_WATCH_GH_TIMEOUT_MS, force: true, throwOnFailure: true });
 		vi.mocked(github.findOpenPullRequest).mockResolvedValue({ pr: null, isGitHub: true });
 		await expect(add()).rejects.toThrow("--pr <N>");
 	});

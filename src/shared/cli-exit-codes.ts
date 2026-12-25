@@ -63,6 +63,7 @@ export const CLI_EXIT_CODE_USER_PROFILE_REFUSED = 61;
 export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
 export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
 export const CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED = 64;
+export const CLI_EXIT_CODE_GITHUB_NO_ACCESS = 65;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -292,7 +293,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_PR_WATCH_NO_PR",
 		code: CLI_EXIT_CODE_PR_WATCH_NO_PR,
 		description:
-			"`dev3 pr watch` found no pull request to watch, so NOTHING was subscribed: without `--pr` the task's branch has no open PR, with `--pr <N>` the project's repository has no PR N (or, either way, GitHub did not answer in time). Open the PR first (`dev3 pr create`) or check the number, then run it again. Distinct from exit 1 so an agent that opened a PR a moment ago can retry once GitHub lists it instead of treating this as a failed command.",
+			"`dev3 pr watch` found no pull request to watch, so NOTHING was subscribed: without `--pr` the task's branch has no open PR, with `--pr <N>` the project's repository has no PR N, or GitHub did not answer in time; the message says which. Open the PR first (`dev3 pr create`) or check the number, then run it again. Distinct from exit 1 so an agent that opened a PR a moment ago can retry once GitHub lists it instead of treating this as a failed command.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_EXTERNAL_SENDER_UNKNOWN",
@@ -449,5 +450,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED,
 		description:
 			"`dev3 subagent propose` was refused, so the user was shown **nothing**: the caller is not a dev3 Agent chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_GITHUB_NO_ACCESS",
+		code: CLI_EXIT_CODE_GITHUB_NO_ACCESS,
+		description:
+			"A GitHub account lacks access to the repository. `dev3 pr watch`: no account the app may read with can see it, so NOTHING was subscribed. `dev3 pr create` and `dev3 pr auto-merge`: the account `gh` acts as cannot see the repository or may not write to it; for `create` the branch is already pushed, but no pull request was opened. The message names the account by login. dev3 tries the other signed-in accounts for reading only. Distinct from exit 38 (no such pull request) because retrying cannot help: sign in or choose another account.",
 	},
 ] as const;
