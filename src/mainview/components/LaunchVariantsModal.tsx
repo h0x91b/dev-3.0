@@ -2,8 +2,8 @@ import { useState, useEffect, useRef, type Dispatch } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, TaskStatus } from "../../shared/types";
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { coordinatorDev3Default, coordinatorFallbackName, coordinatorLaunchDefault, coordinatorStartDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { coordinatorFallbackName, coordinatorLaunchDefault, coordinatorStartDefault, dev3SwitchStart } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
 import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
@@ -88,13 +88,12 @@ function LaunchVariantsModal({
 	// A task on someone else's code that already holds a dev3 mode starts on it: an Ask stored there is never loosened.
 	const storedReview = task.foreignCode && dev3Offered && mode === "spawn" ? storedDev3Config(task) : null;
 
-	const dev3StartConfigId = isCoordinatorTask(task)
-		? storedReview ?? coordinatorDev3Default(globalSettings, task.foreignCode)
-		: task.foreignCode ? storedReview ?? savedDev3Config(globalSettings) : undefined;
+	const settingsStart = dev3SwitchStart(globalSettings, { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode });
+	const dev3Start = settingsStart && { ...settingsStart, configId: storedReview ?? settingsStart.configId };
 
 	// The setting may mean dev3 while no account can run it: the start then takes the terminal agent, as an unattended one does.
 	const coordinatorDev3 = isCoordinatorTask(task) && dev3Offered && !isDev3Variant(task) ? coordinatorStartDefault(agents, globalSettings, true, task) : null;
-	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDev3?.agentId === DEV3_AGENT_ID ? coordinatorDev3.configId : null);
+	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDev3?.agentId === DEV3_AGENT_ID ? coordinatorDev3.configId : null, coordinatorDev3?.accountId ?? undefined);
 
 	function makeDefaultVariant(): VariantRow {
 		// Coordinators start on their own setting; everything else on the global default, then the first agent.
@@ -143,10 +142,9 @@ function LaunchVariantsModal({
 		const configId = sandboxBypass?.id ?? normalConfigId;
 		// On retry (addAttempts) seed the source task's account so the attempt
 		// re-runs under the same one; a fresh todo has none → the default preselect.
+		const row = { agentId, configId, accountId: task.accountId };
 		return {
-			agentId,
-			configId,
-			accountId: task.accountId,
+			...(dev3Start ? onDefaultDev3Account(row, dev3Start) : row),
 			bedrockProfile: task.bedrockProfile,
 			...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { harnessThinkingLevel: task.harnessThinkingLevel } : {}),
 		};
@@ -560,7 +558,7 @@ function LaunchVariantsModal({
 									agents={agents}
 									agentId={variant.agentId}
 									configId={variant.configId}
-									dev3StartConfigId={dev3StartConfigId}
+									dev3Start={dev3Start}
 									agentAvailability={agentAvailability}
 									onChange={(next) => updateVariant(index, withCoordinatorPreset(variant, next))}
 									accountId={variant.accountId}

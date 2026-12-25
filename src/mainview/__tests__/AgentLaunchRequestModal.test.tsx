@@ -977,6 +977,15 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		} as never);
 	});
 
+	it("opens on Auto when it is the saved default", async () => {
+		const configId = "dev3-ask-changes|model=fake/demo";
+		vi.mocked(api.request.getGlobalSettings).mockReset().mockResolvedValue({ ...SETTINGS, experimentalOwnHarness: true, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: configId, defaultLaunchAccountId: "auto" } as never);
+		const { onRespond } = renderModal(makeRequest({}));
+		await waitFor(() => expect(screen.getByTestId("agent-launch-accept")).toBeEnabled());
+		await userEvent.setup().click(screen.getByTestId("agent-launch-accept"));
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId, accountId: "auto" }] }));
+	});
+
 	it("launches a review in exactly the mode the host proposes", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal(makeRequest({

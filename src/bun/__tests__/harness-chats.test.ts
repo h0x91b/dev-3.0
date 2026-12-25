@@ -15,6 +15,8 @@ vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null, pushCliTo
 vi.mock("../agent-graceful-exit", async (importOriginal) => ({ ...await importOriginal<typeof import("../agent-graceful-exit")>(), resolveAgentExitTargets: vi.fn(async () => []) }));
 // Never the real one: it asks the live tmux server which panes are alive.
 vi.mock("../main-agent", async (importOriginal) => ({ ...await importOriginal<typeof import("../main-agent")>(), setMainAgentPane: vi.fn() }));
+const autoPick = vi.hoisted(() => vi.fn());
+vi.mock("../harness/auto-account", async (importOriginal) => ({ ...await importOriginal<typeof import("../harness/auto-account")>(), pickHarnessAutoAccount: autoPick }));
 vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async () => {}), reconcileHarnessTask: vi.fn(async () => {}), recoverHarnessTask: vi.fn(async () => {}) }));
 
 import * as data from "../data";
@@ -81,6 +83,16 @@ describe("a tmux task's native conversations", () => {
 		expect(record).toMatchObject({ agentId: task.agentId, configId: task.configId, sessionState: task.sessionState, worktreePath: task.worktreePath });
 		expect(record.primaryChatId).toBeUndefined();
 		expect(await data.loadTasks(project)).toHaveLength(1);
+	});
+
+	it("settles Auto before the chat exists, and starts none when Auto finds nobody", async () => {
+		const auto = () => harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId: `${DEV3_MODE_ASK_CHANGES}|model=mock/x`, accountId: "auto", handoff: false });
+		autoPick.mockResolvedValueOnce({ ok: true, accountId: "qa", label: "Sample", basis: "only", reason: { code: "only", short: null } });
+		const { chatId } = await auto();
+		expect((await stored()).harnessChats?.find((chat) => chat.id === chatId)).toMatchObject({ accountId: "qa" });
+		autoPick.mockResolvedValueOnce({ ok: false, why: "limits", message: "at its limit", earliestResetAt: null });
+		await expect(auto()).rejects.toThrow("at its limit");
+		expect((await stored()).harnessChats).toHaveLength(1);
 	});
 
 	it("saves the mode on just the addressed chat and merges a concurrent model edit", async () => {
@@ -402,7 +414,7 @@ describe("a tmux task's native conversations", () => {
 		await expect(add()).rejects.toThrow(/off/);
 		await expect(harnessConversationHandlers.getHarnessConversation(request(chatId))).rejects.toThrow(/off/);
 		setOwnHarnessEnabled(true);
-		await expect(harnessChatHandlers.addHarnessChat({ taskId: task.id, projectId: project.id, accountId: "missing", configId: DEV3_MODE_ASK_CHANGES, handoff: false })).rejects.toThrow(/Sign in/);
+		await expect(harnessChatHandlers.addHarnessChat({ taskId: task.id, projectId: project.id, accountId: "missing", configId: DEV3_MODE_ASK_CHANGES, handoff: false })).rejects.toThrow(/was removed/);
 		await data.updateTask(project, task.id, { shuttingDown: true });
 		await expect(add()).rejects.toThrow(/active/);
 		await data.updateTask(project, task.id, { shuttingDown: false, hibernated: true });

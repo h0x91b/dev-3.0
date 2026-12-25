@@ -98,6 +98,8 @@ export interface GlobalSettings {
 	 */
 	defaultLaunchAgentId?: string;
 	defaultLaunchConfigId?: string;
+	/** Only `"auto"`: a dev3 default balances its account at every launch. Absent ⇒ the default of the dev3 account registry. */
+	defaultLaunchAccountId?: string;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the
 	 * Active Tasks sidebar. `oldest-first` floats the task whose status changed
@@ -477,6 +479,8 @@ export interface GlobalSettings {
 	coordinatorLaunchAgentId?: string;
 	/** The dev3 mode and model of a dev3 pick. */
 	coordinatorLaunchConfigId?: string;
+	/** The account of a dev3 pick: `"auto"` or an account id. Absent ⇒ the default of the dev3 account registry. */
+	coordinatorLaunchAccountId?: string;
 	/**
 	 * Cross-provider "favorite" agent configs shown as quick-pick chips on the
 	 * launch picker (Launch/Retry, Spawn, Bug Hunters). Thin pointers, capped at

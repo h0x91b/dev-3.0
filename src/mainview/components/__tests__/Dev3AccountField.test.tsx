@@ -262,7 +262,7 @@ describe("Dev3AccountField", () => {
 		await settled();
 		serveAccounts([mixed, codex, billing]);
 		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
-		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("The account for this launch was removed.");
+		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account was removed.");
 		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: "high" }));
 	});
 
@@ -319,5 +319,69 @@ describe("Dev3AccountField", () => {
 		render(<Launch start={start({ accountId: "codex", configId: gptConfig })} />);
 		await waitFor(() => expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2"));
 		expect(variant.accountId).toBe("codex");
+	});
+});
+
+describe("the account saved for new launches", () => {
+	const saved = vi.fn();
+	function Settings({ start }: { start: LaunchVariant }) {
+		const [row, setRow] = useState(start);
+		variant = row;
+		return (
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="row"
+					agents={[DEV3_AGENT]}
+					agentId={row.agentId}
+					configId={row.configId}
+					accountId={row.accountId}
+					onChange={(next) => setRow((prev) => ({ ...prev, ...next }))}
+					onDefaultAccountChange={(accountId) => { saved(accountId); setRow((prev) => ({ ...prev, accountId })); }}
+				/>
+			</I18nProvider>
+		);
+	}
+
+	it("offers Auto over one card per account, and says it is a default", async () => {
+		const user = userEvent.setup();
+		render(<Settings start={start()} />);
+		await settled();
+		const panel = await openPanel(user);
+		expect(panel).toHaveTextContent("Preselected for new launches");
+		expect(panel).not.toHaveTextContent("This variant keeps the account");
+		expect(within(panel).getAllByRole("radio")[0]).toBe(within(panel).getByTestId("dev3-account-row-auto"));
+		expect(within(panel).getAllByTestId("dev3-account-row")).toHaveLength(3);
+		await user.click(within(panel).getByTestId("dev3-account-row-auto"));
+		expect(saved).toHaveBeenCalledWith("auto");
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
+	it("keeps Auto on a new model", async () => {
+		const user = userEvent.setup();
+		render(<Settings start={start({ accountId: "auto" })} />);
+		await settled();
+		await pickModel(user, /GPT-6\.2/);
+		expect(variant.accountId).toBe("auto");
+		expect(variant.configId).toContain("gpt-6.2");
+		expect(saved).not.toHaveBeenCalled();
+	});
+
+	it("keeps a fixed account that cannot run the new model, and says so", async () => {
+		const user = userEvent.setup();
+		render(<Settings start={start({ accountId: "claude" })} />);
+		await settled();
+		await pickModel(user, /GPT-6\.2/);
+		expect(variant.accountId).toBe("claude");
+		expect(saved).not.toHaveBeenCalled();
+		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account doesn't offer GPT-6.2");
+		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent("second@example.test");
+	});
+
+	it("shows what Auto cannot tell now as a note, not as a broken setting", async () => {
+		rpc.previewHarnessAutoAccount.mockResolvedValue({ ok: false, why: "no-reading", earliestResetAt: null, message: "", accounts: [] });
+		render(<Settings start={start({ accountId: "auto" })} />);
+		await settled();
+		expect(await screen.findByTestId("dev3-account-auto")).toHaveTextContent("no recent usage data");
+		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 	});
 });

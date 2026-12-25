@@ -769,7 +769,7 @@ const harness = {
 	"harness.queuePastes_one": "{count} paste",
 	"harness.queuePastes_other": "{count} pastes",
 	"harnessAccounts.title": "dev3 Agent",
-	"harnessAccounts.desc": "Sign-ins dev3 Agent uses. They belong to dev3 Agent alone: no terminal agent sees them, and signing in here never changes a terminal agent's sign-ins.",
+	"harnessAccounts.desc": "Sign-ins dev3 Agent uses. They belong to dev3 Agent alone: no terminal agent sees them, and signing in here never changes a terminal agent's sign-ins. New tasks start on the default account, unless Settings → Agents says Auto or names another one.",
 	"harnessAccounts.add": "Add account",
 	"harnessAccounts.none": "No account yet. Add one to talk to dev3 Agent.",
 	"harnessAccounts.notSignedIn": "Not signed in",

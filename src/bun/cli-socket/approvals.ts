@@ -3,8 +3,8 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
-import { coordinatorDev3Default, coordinatorStartDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
@@ -428,7 +428,8 @@ export async function requestAgentLaunchApproval(opts: {
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator starts on its own setting, whether or not anybody watches the dialog.
 	const coordinatorChoice = !opts.suggested && isCoordinatorTask(task) ? await coordinatorStart(task) : null;
-	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorChoice) ?? storedForeignChoice(task);
+	const named = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorChoice) ?? storedForeignChoice(task);
+	const suggested = named && await onSettingsAccount(task, named);
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -460,6 +461,12 @@ async function heldToForeignMode(task: Task, suggested: LaunchVariant): Promise<
 	const settings = await loadSettings();
 	const held = parseDev3ConfigId(storedDev3Config(task) ?? (isCoordinatorTask(task) ? coordinatorDev3Default(settings, true) : savedDev3Config(settings)));
 	return held ? { ...suggested, configId: dev3ConfigId(held.mode, wanted.model) } : suggested;
+}
+
+/** A dev3 start with no account of its own takes the one set in Settings, watched or not; a chat being reopened keeps its account. */
+async function onSettingsAccount(task: Task, variant: LaunchVariant): Promise<LaunchVariant> {
+	if (!isDev3Variant(variant) || task.accountId) return variant;
+	return onDefaultDev3Account(variant, dev3Start(await loadSettings(), { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode }));
 }
 
 async function coordinatorStart(task: Task): Promise<LaunchVariant | null> {

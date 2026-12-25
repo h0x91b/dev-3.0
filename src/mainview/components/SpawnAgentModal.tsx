@@ -3,8 +3,8 @@ import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { focusHarnessChat } from "../harness/chat-selection";
 import { requestComposerEntry } from "../harness/composer-entry-focus";
 import { harnessConversationKey } from "../../shared/harness-chats";
-import { DEV3_AGENT_ID, isDev3Variant, savedDev3Config, withoutDev3Agent } from "../../shared/dev3-agent";
-import { migrationDev3Mode } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, isDev3Variant, withoutDev3Agent } from "../../shared/dev3-agent";
+import { dev3SwitchStart, migrationDev3Start } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
@@ -135,7 +135,9 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			setGlobalSettings(gs);
 			if (migrate) {
 				setAgentId(DEV3_AGENT_ID);
-				setConfigId(migrationDev3Mode(gs, isCoordinatorTask(task), task.foreignCode || task.taskType === "pr-review"));
+				const start = migrationDev3Start(gs, isCoordinatorTask(task), task.foreignCode || task.taskType === "pr-review");
+				setConfigId(start.configId);
+				setAccountId(start.accountId);
 				return;
 			}
 
@@ -194,7 +196,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 								agents={migrate ? availableAgents.filter((agent) => agent.id === DEV3_AGENT_ID) : availableAgents}
 								agentId={agentId}
 								configId={configId}
-								dev3StartConfigId={task.foreignCode ? savedDev3Config(gs) : undefined}
+								dev3Start={dev3SwitchStart(gs, { coordinator: false, foreignCode: task.foreignCode })}
 								agentAvailability={agentAvailability}
 								onChange={(next) => {
 									if (next.agentId !== agentId) setThinkingLevel(undefined);

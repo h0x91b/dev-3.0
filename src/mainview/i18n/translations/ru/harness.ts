@@ -841,7 +841,7 @@ const harness = {
 	"harness.queuePastes_many": "{count} вставок",
 	"harness.queuePastes_other": "{count} вставки",
 	"harnessAccounts.title": "dev3 Agent",
-	"harnessAccounts.desc": "Входы, которыми пользуется dev3 Agent. Они только для него: терминальные агенты их не видят, а вход здесь никогда не меняет входы терминальных агентов.",
+	"harnessAccounts.desc": "Входы, которыми пользуется dev3 Agent. Они только для него: терминальные агенты их не видят, а вход здесь никогда не меняет входы терминальных агентов. Новые задачи запускаются на аккаунте по умолчанию, если в «Настройки → Агенты» не выбран Авто или другой аккаунт.",
 	"harnessAccounts.add": "Добавить аккаунт",
 	"harnessAccounts.none": "Аккаунтов пока нет. Добавьте, чтобы общаться с dev3 Agent.",
 	"harnessAccounts.notSignedIn": "Вход не выполнен",

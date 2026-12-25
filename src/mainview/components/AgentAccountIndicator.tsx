@@ -16,14 +16,6 @@ import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } 
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
-import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, dev3FallbackAccount } from "../../shared/harness-accounts";
-import { HarnessIcon } from "../harness/HarnessIcon";
-import { useHarnessAccounts } from "../harness/use-harness-accounts";
-import HarnessAccountName, { accountDetail, harnessAccountText } from "../harness/HarnessAccountName";
-import { accountOrdinal } from "../harness/model-routes";
-import { launchModelOf } from "../harness/use-dev3-launch";
-import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import type {
 	AgentRateLimitSnapshot,
 	AgentRateLimitsReport,
@@ -378,7 +370,6 @@ interface PopoverRow {
 }
 
 function SwitcherPopover({
-	dev3 = false,
 	anchor,
 	rows,
 	busy,
@@ -389,7 +380,6 @@ function SwitcherPopover({
 	onAddAccount,
 	triggerRef,
 }: {
-	dev3?: boolean;
 	anchor: DOMRect;
 	rows: PopoverRow[];
 	busy: boolean;
@@ -468,7 +458,7 @@ function SwitcherPopover({
 								/>
 								<span className="min-w-0 flex-1">
 									<span className="flex items-center gap-2 min-w-0">
-										<span title={streamer && row.labelPrivate !== false ? undefined : row.label} className={`text-fg text-sm flex-1 ${dev3 ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"} ${row.labelPrivate === false ? "" : "streamer-private"}`}>
+										<span title={streamer && row.labelPrivate !== false ? undefined : row.label} className={`text-fg text-sm flex-1 truncate ${row.labelPrivate === false ? "" : "streamer-private"}`}>
 											{row.label}
 										</span>
 										{row.isApi ? (
@@ -509,9 +499,7 @@ function SwitcherPopover({
 									) : null}
 									{row.usage ? <RowQuota usage={row.usage} now={now} /> : null}
 								</span>
-								{row.isActive && (dev3 ? (
-									<HarnessIcon name="square-check" className="size-3.5 mt-1 shrink-0 text-accent" />
-								) : (
+								{row.isActive && (
 									<svg
 										aria-hidden
 										className="w-3.5 h-3.5 mt-1 shrink-0 text-accent"
@@ -522,7 +510,7 @@ function SwitcherPopover({
 									>
 										<path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
 									</svg>
-								))}
+								)}
 							</button>
 						</div>
 					);
@@ -543,7 +531,7 @@ function SwitcherPopover({
 						}}
 						className="w-full flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-accent text-xs font-medium text-left hover:bg-accent/10 focus:bg-accent/10 transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
 					>
-						{dev3 ? <HarnessIcon name="user-plus" className="size-3.5 shrink-0" /> : <span aria-hidden className="text-sm leading-none">+</span>}
+						<span aria-hidden className="text-sm leading-none">+</span>
 						<span className="truncate">{t(rows.length > 0 ? "launch.accountAddAnother" : "settings.accountsAdd")}</span>
 					</button>
 				</div>
@@ -554,93 +542,6 @@ function SwitcherPopover({
 		</div>,
 		document.body,
 	);
-}
-
-/** The dev3 account new launches start on, for the settings surfaces. A launch picks its own in `Dev3AccountField`. */
-function Dev3DefaultAccount({ configId }: { configId?: string | null }) {
-	const t = useT();
-	const state = useHarnessAccounts(true);
-	const signIn = useHarnessSignIn();
-	const [anchor, setAnchor] = useState<DOMRect | null>(null);
-	const [busy, setBusy] = useState(false);
-	const buttonRef = useRef<HTMLButtonElement>(null);
-	const closePopover = useCallback(() => {
-		setAnchor(null);
-		buttonRef.current?.focus();
-	}, []);
-	/** The chosen model's provider: with it the line names the sign-in that would pay. */
-	const provider = launchModelOf(configId)?.provider;
-	const active = state && dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
-
-	async function select(account: HarnessAccountInfo) {
-		closePopover();
-		setBusy(true);
-		try {
-			await api.request.setDefaultHarnessAccount({ accountId: account.id });
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : String(err), { source: "settings" });
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
-		key: account.id,
-		label: harnessAccountText(t, { ...account, named: "auto" }),
-		sub: account.signIns.length > 0 ? accountDetail(t, account) : t("harnessAccounts.notSignedIn"),
-		planLabel: null,
-		workspaceLabel: null,
-		isApi: false,
-		isActive: account.id === active?.id,
-		usage: null,
-		onSelect: () => void select(account),
-	}));
-
-	return (
-		<>
-			<button
-				ref={buttonRef}
-				type="button"
-				data-testid="agent-account-trigger"
-				aria-haspopup="menu"
-				aria-expanded={anchor !== null}
-				onClick={() => setAnchor(buttonRef.current?.getBoundingClientRect() ?? null)}
-				className="mt-1 flex items-center gap-1 max-w-full text-micro text-fg-3 hover:text-fg transition-colors"
-				title={t("launch.accountSwitcherTooltip")}
-			>
-				<HarnessIcon name="circle-user-round" className="size-3 shrink-0" />
-				<span className="truncate" data-testid="dev3-account-label">
-					{active ? <HarnessAccountName account={active} provider={provider} ordinal={accountOrdinal(state.accounts, active, provider)} /> : t("launch.dev3NoAccount")}
-				</span>
-				<HarnessIcon name="smallDown" className="size-[0.6875rem] shrink-0 text-fg-muted" />
-			</button>
-			{anchor ? (
-				<SwitcherPopover
-					dev3
-					anchor={anchor}
-					rows={rows}
-					busy={busy}
-					hint={t("launch.dev3AccountHint")}
-					title={t("launch.accountActiveTitle")}
-					subtitle={t("launch.accountGlobalSubtitle")}
-					onAddAccount={() => signIn.open(null)}
-					onClose={closePopover}
-					triggerRef={buttonRef}
-				/>
-			) : null}
-			{signIn.modal}
-		</>
-	);
-}
-
-/**
- * The account line under a launch picker, for every agent with accounts of its own: dev3's default account (a dev3
- * launch shows `Dev3AccountField` instead), or the claude/codex/omp/pi registries, keyed on the base command.
- */
-export default function AgentAccountIndicator(props: Parameters<typeof TerminalAgentAccountIndicator>[0]) {
-	return props.agent?.id === DEV3_AGENT_ID
-		? <Dev3DefaultAccount configId={props.configId} />
-		: <TerminalAgentAccountIndicator {...props} />;
 }
 
 /**
@@ -659,7 +560,7 @@ export default function AgentAccountIndicator(props: Parameters<typeof TerminalA
  * decisions/2026/09/14/always-show-the-launch-account-line.md). Anything that is
  * not claude/codex has no account registry and still renders nothing.
  */
-function TerminalAgentAccountIndicator({
+export default function AgentAccountIndicator({
 	agent,
 	configId,
 	value,

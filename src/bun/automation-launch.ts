@@ -6,7 +6,7 @@
 import { isAutoAccountId } from "../shared/agent-accounts";
 import { automationAgentMode, automationBlockText, automationVariant } from "../shared/automation-choice";
 import { coordinatorDev3Block } from "../shared/coordinator-launch";
-import { isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
+import { isDev3Variant, launchDefault, parseDev3ConfigId } from "../shared/dev3-agent";
 import { type ChatPayment, dev3FallbackAccount, paymentNow, paymentOf } from "../shared/harness-accounts";
 import { modelOnAccount } from "../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../shared/harness-usage";
@@ -71,9 +71,10 @@ async function dev3Route(choice: AutomationAgentChoice, variant: LaunchVariant):
 	return { block: null, accountId: account.id, payer: payment.kind, payment };
 }
 
-/** The account a default run would use now, so a save remembers which one the user meant. */
+/** The account a default run would use now, so a save remembers which one the user meant. None under Auto, which chooses anew each run. */
 export function currentDefaultAccount(): string | undefined {
 	try {
+		if (isAutoAccountId(launchDefault(loadSettingsSync(), true).accountId)) return undefined;
 		const { accounts, activeId } = harnessComposerAccounts();
 		return dev3FallbackAccount(accounts, activeId, (each) => each.signedIn)?.id;
 	} catch {

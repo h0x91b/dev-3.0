@@ -37,7 +37,7 @@ vi.mock("../rpc-handlers/task-lifecycle", () => ({ createAutomationTask: vi.fn()
 vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(async () => {}) }));
 
 import { harnessTaskDataDir } from "../../shared/project-storage";
-import { AutomationBlockedError, checkAutomationLaunch, launchAutomation } from "../automation-launch";
+import { AutomationBlockedError, checkAutomationLaunch, currentDefaultAccount, launchAutomation } from "../automation-launch";
 import { noteAutomationTurn, refreshAutomationOutcomes } from "../automation-outcomes";
 import { addAutomation, loadAutomations, recordAutomationRuns, updateAutomation } from "../automations-data";
 import { runAutomationNow, runAutomationsTick } from "../automations-scheduler";
@@ -115,6 +115,21 @@ describe("what an automation runs on", () => {
 		const started = await launchAutomation(DEFAULT, launch);
 		expect(started).toMatchObject({ dev3: true, defaultAccountId: "sub" });
 		expect(launch.mock.calls[0][0]).toMatchObject({ agentId: "builtin-dev3", configId: MODEL, accountId: "sub", harnessPayment: { accountId: "sub", provider: "anthropic", kind: "subscription" } });
+	});
+
+	it("balances a default anew at each run while Settings says Auto, and remembers no account for it", async () => {
+		expect(currentDefaultAccount()).toBe("sub");
+		world.settings = { ...world.settings, defaultLaunchAccountId: "auto" };
+		expect(currentDefaultAccount()).toBeUndefined();
+		const launch = vi.fn(async (_variant: unknown) => "ok");
+		for (const accountId of ["sub", "second"]) {
+			world.auto = { ok: true, accountId, label: accountId, basis: "usage", reason: { code: "tie-short", short: 7 }, accounts: [] } as never;
+			expect(await launchAutomation(DEFAULT, launch)).toEqual({ result: "ok", dev3: true });
+			expect(launch.mock.lastCall![0]).toMatchObject({ configId: MODEL, accountId, accountPick: { subscriptionAccountId: accountId } });
+		}
+		// A pick that was saved on an account keeps it.
+		await launchAutomation(pick("sub"), launch);
+		expect(launch.mock.lastCall![0]).toMatchObject({ accountId: "sub" });
 	});
 
 	it("runs a default on the terminal default while dev3 Agent is off", async () => {

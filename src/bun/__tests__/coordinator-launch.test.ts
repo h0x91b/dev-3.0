@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_AGENTS } from "../../shared/types";
-import { coordinatorDev3Block, coordinatorLaunchDefault, coordinatorPrefersDev3, coordinatorStartDefault, migrationDev3Mode, DEFAULT_COORDINATOR_CONFIG_ID } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, effectiveDev3Mode } from "../../shared/dev3-agent";
+import { coordinatorDev3Account, dev3SwitchStart, coordinatorDev3Block, coordinatorLaunchDefault, coordinatorPrefersDev3, coordinatorStartDefault, migrationDev3Start, DEFAULT_COORDINATOR_CONFIG_ID } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, effectiveDev3Mode, launchDefault, onDefaultDev3Account } from "../../shared/dev3-agent";
 
 describe("coordinatorLaunchDefault", () => {
 	it("ships Claude on Auto (Fable 5.1, Medium) — a preset that really exists", () => {
@@ -73,10 +73,10 @@ describe("coordinatorStartDefault", () => {
 
 	it("migrates to the setting's dev3 mode", () => {
 		const own = { ...terminal, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
-		expect(migrationDev3Mode(own, true)).toBe("dev3-never-ask|model=mock/x");
-		expect(migrationDev3Mode({ ...own, coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: "dev3-ask-changes|model=mock/y" }, true)).toBe("dev3-ask-changes|model=mock/y");
-		expect(migrationDev3Mode(own, false)).toBe(own.defaultLaunchConfigId);
-		expect(migrationDev3Mode(terminal, false)).toBe(DEV3_MODE_ASK_CHANGES);
+		expect(migrationDev3Start(own, true).configId).toBe("dev3-never-ask|model=mock/x");
+		expect(migrationDev3Start({ ...own, coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: "dev3-ask-changes|model=mock/y" }, true).configId).toBe("dev3-ask-changes|model=mock/y");
+		expect(migrationDev3Start(own, false).configId).toBe(own.defaultLaunchConfigId);
+		expect(migrationDev3Start(terminal, false).configId).toBe(DEV3_MODE_ASK_CHANGES);
 	});
 
 	it("starts a review on the mode saved in Settings, else on bypass, and a chat being reopened on the mode it really runs in", () => {
@@ -84,9 +84,9 @@ describe("coordinatorStartDefault", () => {
 		const ask = { ...chosen, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
 		const never = { ...ask, defaultLaunchConfigId: "dev3-never-ask|model=mock/x" };
 		for (const coordinator of [false, true]) {
-			expect(migrationDev3Mode(chosen, coordinator, true)).toBe(DEV3_MODE_NEVER_ASK);
-			expect(migrationDev3Mode(ask, coordinator, true)).toBe(ask.defaultLaunchConfigId);
-			expect(migrationDev3Mode(never, coordinator, true)).toBe(never.defaultLaunchConfigId);
+			expect(migrationDev3Start(chosen, coordinator, true).configId).toBe(DEV3_MODE_NEVER_ASK);
+			expect(migrationDev3Start(ask, coordinator, true).configId).toBe(ask.defaultLaunchConfigId);
+			expect(migrationDev3Start(never, coordinator, true).configId).toBe(never.defaultLaunchConfigId);
 		}
 		const dialog = (settings: typeof chosen, task: object) => coordinatorStartDefault(DEFAULT_AGENTS, settings, true, { foreignCode: true, ...task })?.configId;
 		expect(dialog(chosen, {})).toBe(DEV3_MODE_NEVER_ASK);
@@ -131,5 +131,39 @@ describe("effectiveDev3Mode", () => {
 		["own code, ask", { configId: DEV3_MODE_ASK_CHANGES, foreignBypass: true }, DEV3_MODE_ASK_CHANGES],
 	] as const)("%s", (_label, chat, mode) => {
 		expect(effectiveDev3Mode(chat)).toBe(mode);
+	});
+});
+
+describe("the dev3 account new launches start on", () => {
+	const MODEL = "dev3-ask-changes|model=mock/x";
+	const terminal = { defaultAgentId: "builtin-claude", defaultConfigId: "c" };
+	const auto = { ...terminal, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: MODEL, defaultLaunchAccountId: "auto" };
+
+	it("adds Auto to the default only for dev3, and nothing for settings saved before it", () => {
+		expect(launchDefault(auto, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: MODEL, accountId: "auto" });
+		expect(launchDefault(auto, false)).toEqual({ agentId: "builtin-claude", configId: "c" });
+		expect(launchDefault({ ...auto, defaultLaunchAccountId: undefined }, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: MODEL });
+		expect(dev3SwitchStart(terminal, { coordinator: false })).toBeUndefined();
+	});
+
+	it("gives a coordinator its own account, and the default agent's while it has no dev3 pick", () => {
+		const own = { ...auto, coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: MODEL };
+		expect(coordinatorDev3Account(auto)).toBe("auto");
+		expect(coordinatorDev3Account(own)).toBeUndefined();
+		expect(coordinatorDev3Account({ ...own, coordinatorLaunchAccountId: "acc-1" })).toBe("acc-1");
+		expect(coordinatorStartDefault(DEFAULT_AGENTS, { ...own, coordinatorLaunchAccountId: "auto" }, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: MODEL, accountId: "auto" });
+		expect(coordinatorStartDefault(DEFAULT_AGENTS, { ...own, coordinatorLaunchAccountId: "auto" }, true, { accountId: "held" })).not.toHaveProperty("accountId");
+	});
+
+	it("never replaces an account a launch names, and lends Auto the saved model when a pick has none", () => {
+		const start = { configId: MODEL, accountId: "auto" };
+		const pinned = { agentId: DEV3_AGENT_ID, configId: MODEL, accountId: "acc-1" };
+		const codex = { agentId: "builtin-codex", configId: "c" };
+		expect(onDefaultDev3Account(pinned, start)).toBe(pinned);
+		expect(onDefaultDev3Account(codex, start)).toBe(codex);
+		expect(onDefaultDev3Account({ agentId: DEV3_AGENT_ID, configId: "dev3-never-ask" }, start)).toEqual({ agentId: DEV3_AGENT_ID, configId: "dev3-never-ask|model=mock/x", accountId: "auto" });
+		expect(onDefaultDev3Account({ agentId: DEV3_AGENT_ID, configId: "dev3-never-ask|model=other/y" }, start).configId).toBe("dev3-never-ask|model=other/y");
+		// No model anywhere: Auto is not swapped for a fixed account behind the user's back.
+		expect(onDefaultDev3Account({ agentId: DEV3_AGENT_ID, configId: "dev3-never-ask" }, { ...start, configId: "dev3-never-ask" })).toMatchObject({ accountId: "auto" });
 	});
 });

@@ -10,6 +10,7 @@ import { ACTIVE_STATUSES, getTaskTitle, isCoordinatorTask, type Project, type Ta
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import * as data from "../data";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget, type SourceExitTarget } from "../handoff-takeover";
+import { withRoutedDev3Launch } from "../dev3-launch-accounts";
 import { chatHandoff, chatOf, saveHandoffSummary, updateChat } from "../harness-chat-store";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { primaryChat } from "../harness-sender";
@@ -157,6 +158,15 @@ async function addHarnessChat(params: AddChat) {
 	if (params.migrate && !params.handoff) throw new Error("Migrating continues this task's conversation.");
 	if ((params.asMain || params.closeSource) && !params.handoff) throw new Error("Choose a conversation to hand off first.");
 	if (params.closeSource && !params.handoffFromPaneId) throw new Error("Choose the agent to close. Nothing was started.");
+	return withRoutedDev3Launch(
+		[{ agentId: DEV3_AGENT_ID, configId: params.configId, accountId: params.accountId, harnessThinkingLevel: params.thinkingLevel ?? null }],
+		{},
+		([{ accountId }]) => startHarnessChat({ ...params, accountId }, project),
+	);
+}
+
+/** The chat itself, on a settled account. */
+async function startHarnessChat(params: AddChat, project: Project) {
 	const account = await requireChatAccount(params.accountId);
 	const id = randomUUID();
 	// Bound before the chat is stored, so an unclosable source starts nothing. Memory only: a restart drops it.

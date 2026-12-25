@@ -1,8 +1,8 @@
 import { ACTIVE_STATUSES, isCoordinatorTask, type Task } from "../../shared/types";
-import { coordinatorDev3Config } from "../../shared/coordinator-launch";
+import { coordinatorDev3Config, dev3Start } from "../../shared/coordinator-launch";
 import { isAutoAccountId } from "../../shared/agent-accounts";
 import { paymentNow, type HarnessSignInKind } from "../../shared/harness-accounts";
-import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
@@ -55,7 +55,7 @@ export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent, coordi
 	}
 	const launch = launchDefault(settings, isOwnHarnessEnabled());
 	if (launch.agentId !== DEV3_AGENT_ID) return { task, event };
-	return withPatch({ task, event }, launch);
+	return withPatch({ task, event }, { agentId: launch.agentId, configId: launch.configId });
 }
 
 /**
@@ -96,6 +96,16 @@ export async function stampDev3LaunchAccount(
 	return withPatch(adopted, { accountId: account.id, accountLabel: account.label, harnessPayment: payment });
 }
 
+/** A dev3 start that names no account follows the setting: Auto is written here and settled right after, at this launch. */
+function adoptDefaultDev3Account(adopted: Adopted): Adopted {
+	const { task, event } = adopted;
+	if (!startsFromTodo(task, event)) return adopted;
+	const { agentId = null, configId = null, accountId } = { ...task, ...event.taskPatch };
+	const named = { agentId, configId, accountId };
+	const variant = onDefaultDev3Account(named, dev3Start(loadSettingsSync(), { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode }));
+	return variant === named ? adopted : withPatch(adopted, { configId: variant.configId, accountId: variant.accountId });
+}
+
 /** A start that skipped the launch dialogs' own check still holds "auto": it is settled here, or the start is refused. */
 async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
 	const { task, event } = adopted;
@@ -119,7 +129,7 @@ async function settleCoordinator(task: Task, event: LifecycleEvent): Promise<boo
 }
 
 export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
-	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Launch(task, event, await settleCoordinator(task, event))));
+	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Account(adoptDefaultDev3Launch(task, event, await settleCoordinator(task, event)))));
 	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
 	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
 	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");

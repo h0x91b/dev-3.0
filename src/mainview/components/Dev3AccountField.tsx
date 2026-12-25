@@ -68,10 +68,12 @@ export interface Dev3AccountFieldProps {
 	/** `model` is how the picked account keys the model; absent while none is picked. */
 	onPick: (accountId: string, model: HarnessModelRef | null) => void;
 	onSignIn: (account: HarnessComposerAccount | null) => void;
+	/** A default saved for new launches, not one launch's own account. */
+	forDefault?: boolean;
 }
 
 /** The account a dev3 launch runs on, scoped to its model: which sign-in pays, how, and what is left on it. */
-export default function Dev3AccountField({ id, launch, preview, labelClass, className = "col-span-full min-w-0", onPick, onSignIn }: Dev3AccountFieldProps) {
+export default function Dev3AccountField({ id, launch, preview, labelClass, className = "col-span-full min-w-0", onPick, onSignIn, forDefault = false }: Dev3AccountFieldProps) {
 	const t = useT();
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -84,11 +86,16 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	const { accounts, current, entry, route } = launch;
 	if (!accounts) return null;
 	const auto = isAutoAccountId(current.stored);
-	const problem = dev3LaunchProblem(launch, preview);
+	const found = dev3LaunchProblem(launch, preview);
+	// What Auto cannot tell right now is no fault of a saved default: every launch asks again.
+	const passing = forDefault && found === "auto" && !!preview && !preview.ok && preview.why !== "no-account";
+	const problem = passing ? null : found;
 	const modelName = entry?.label ?? launch.model?.id ?? "";
-	const provider = route?.option.provider ?? launch.model?.provider;
 	const signIns = current.account?.signIns ?? [];
-	const serving = provider ? signInOf(signIns, provider) : null;
+	const wanted = route?.option.provider ?? launch.model?.provider;
+	const serving = wanted ? signInOf(signIns, wanted) : null;
+	// With no sign-in for the model's provider, the account goes by the ones it has.
+	const provider = serving || signIns.length === 0 ? wanted : undefined;
 	const signInFix = problem === "no-account" || problem === "signed-out" || problem === "nobody-serves";
 	return (
 		<div className={className} data-testid="dev3-account-field">
@@ -137,6 +144,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 					launch={launch}
 					preview={preview}
 					report={report}
+					forDefault={forDefault}
 					onClose={close}
 					onPick={(accountId, model) => {
 						close();
@@ -195,12 +203,13 @@ interface AccountPanelProps {
 	launch: Dev3Launch;
 	preview: HarnessAutoPreview | null;
 	report: AgentRateLimitsReport | null;
+	forDefault: boolean;
 	onClose: () => void;
 	onPick: Dev3AccountFieldProps["onPick"];
 	onSignIn: Dev3AccountFieldProps["onSignIn"];
 }
 
-function AccountPanel({ anchor, triggerRef, launch, preview, report, onClose, onPick, onSignIn }: AccountPanelProps) {
+function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault, onClose, onPick, onSignIn }: AccountPanelProps) {
 	const t = useT();
 	const panelRef = useRef<HTMLDivElement>(null);
 	const titleId = useId();
@@ -236,8 +245,8 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, onClose, on
 			onClick={(e) => e.stopPropagation()}
 		>
 			<div className="border-b border-edge px-3 pb-2 pt-2.5">
-				<h3 id={titleId} className="text-sm font-semibold text-fg">{entry ? t("harness.routeChoose", { model: entry.label }) : t("launch.accountForLaunchTitle")}</h3>
-				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t("launch.dev3AccountForLaunchSubtitle")}</p>
+				<h3 id={titleId} className="text-sm font-semibold text-fg">{entry ? t("harness.routeChoose", { model: entry.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
+				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t(forDefault ? "launch.dev3AccountDefaultSubtitle" : "launch.dev3AccountForLaunchSubtitle")}</p>
 			</div>
 			<div className="max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
 				<div role="radiogroup" aria-labelledby={titleId} onKeyDownCapture={moveRadioFocus} className="space-y-1">

@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { isAutoAccountId } from "../../shared/agent-accounts";
+import { coordinatorDev3Account, coordinatorDev3Default, coordinatorPrefersDev3 } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useLocale, useT, type Locale } from "../i18n";
 import { randomUUID } from "../uuid";
@@ -1024,7 +1026,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const handleDefaultAgentChange = useCallback(
 		(agentId: string) => {
 			if (agentId === DEV3_AGENT_ID) {
-				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK });
+				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK, defaultLaunchAccountId: undefined });
 				return;
 			}
 			const agent = agents.find((item) => item.id === agentId);
@@ -1035,6 +1037,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 				defaultConfigId: configId,
 				defaultLaunchAgentId: undefined,
 				defaultLaunchConfigId: undefined,
+				defaultLaunchAccountId: undefined,
 			});
 		},
 		[agents, persistSettingChange],
@@ -1044,10 +1047,34 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const handleCoordinatorDefaultChange = useCallback(
 		(agentId: string, configId: string | null) => {
 			if (agentId === DEV3_AGENT_ID) {
-				persistSettingChange({ coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: configId ?? DEV3_MODE_NEVER_ASK });
+				// The first pick in this row ends its lead from the default agent, so the account it showed is written down. A switch to dev3 showed none.
+				const current = globalSettingsRef.current;
+				const account = coordinatorPrefersDev3(current, agents) ? coordinatorDev3Account(current) : undefined;
+				persistSettingChange({ coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: configId ?? DEV3_MODE_NEVER_ASK, coordinatorLaunchAccountId: account });
 				return;
 			}
-			persistSettingChange({ coordinatorAgentId: agentId, coordinatorConfigId: configId ?? undefined, coordinatorLaunchAgentId: agentId, coordinatorLaunchConfigId: undefined });
+			persistSettingChange({ coordinatorAgentId: agentId, coordinatorConfigId: configId ?? undefined, coordinatorLaunchAgentId: agentId, coordinatorLaunchConfigId: undefined, coordinatorLaunchAccountId: undefined });
+		},
+		[agents, persistSettingChange],
+	);
+
+	/** A fixed account is the registry's own default, which Settings → Accounts shows too; only Auto lives in the settings. */
+	const handleDefaultAccountChange = useCallback(
+		async (accountId: string) => {
+			if (isAutoAccountId(accountId)) return persistSettingChange({ defaultLaunchAccountId: accountId });
+			try {
+				await api.request.setDefaultHarnessAccount({ accountId });
+				persistSettingChange({ defaultLaunchAccountId: undefined });
+			} catch (error) {
+				toast.error(error instanceof Error ? error.message : String(error), { source: "settings" });
+			}
+		},
+		[persistSettingChange],
+	);
+
+	const handleCoordinatorAccountChange = useCallback(
+		(accountId: string) => {
+			persistSettingChange({ coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: coordinatorDev3Default(globalSettingsRef.current), coordinatorLaunchAccountId: accountId });
 		},
 		[persistSettingChange],
 	);
@@ -1151,8 +1178,10 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleConfirmBeforeQuitToggle,
 		handleConfirmClosePaneToggle,
 		handleCoordinatorDefaultChange,
+		handleCoordinatorAccountChange,
 		handleCoordinatorPromptChange,
 		handleDefaultAgentChange,
+		handleDefaultAccountChange,
 		handleDefaultConfigChange,
 		handleDefaultDiffViewModeChange,
 		handleDeleteExternalApp,

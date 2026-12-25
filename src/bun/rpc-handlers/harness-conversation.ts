@@ -516,9 +516,9 @@ export const harnessConversationHandlers = {
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
 	},
-	async getCoordinatorDev3Block(params: { configId: string }): Promise<CoordinatorDev3Block | null> {
+	async getCoordinatorDev3Block(params: { configId: string; accountId?: string }): Promise<CoordinatorDev3Block | null> {
 		if (!isOwnHarnessEnabled() || !parseDev3ConfigId(params.configId)) return null;
-		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId);
+		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId, params.accountId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
 		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");

@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../data", () => ({ getProject: async () => ({ id: "p", path: "/tmp/p" }) }));
 vi.mock("../rpc-handlers", () => ({ getPushMessage: () => undefined }));
-vi.mock("../settings", () => ({ loadSettingsSync: () => ({ defaultAgentId: "builtin-claude", defaultConfigId: "c", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" }) }));
+const saved = vi.hoisted(() => ({ extra: {} as object }));
+vi.mock("../settings", () => ({ loadSettingsSync: () => ({ defaultAgentId: "builtin-claude", defaultConfigId: "c", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes", ...saved.extra }) }));
 vi.mock("../automation-launch", () => ({ currentDefaultAccount: () => "acc-1" }));
 vi.mock("../automation-outcomes", () => ({ refreshAutomationOutcomes: vi.fn() }));
 vi.mock("../automations-data", () => ({
@@ -20,7 +21,10 @@ const call = (method: string, params: Record<string, unknown>) => (automationHan
 const created = () => vi.mocked(addAutomation).mock.calls[0][1];
 const updated = () => vi.mocked(updateAutomation).mock.calls[0][2];
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+	vi.clearAllMocks();
+	saved.extra = {};
+});
 
 describe("an automation's agent from the CLI", () => {
 	it("follows the user's real default when none is named", async () => {
@@ -30,6 +34,11 @@ describe("an automation's agent from the CLI", () => {
 	it("gives dev3 Agent the mode saved in Settings, never Bypass by itself", async () => {
 		await call("automations.create", { ...base, agentId: "builtin-dev3" });
 		expect(created()).toMatchObject({ agentId: "builtin-dev3", configId: "dev3-ask-changes" });
+	});
+	it("puts a dev3 Agent pick on Auto when Settings says so", async () => {
+		saved.extra = { defaultLaunchConfigId: "dev3-ask-changes|model=mock/x", defaultLaunchAccountId: "auto" };
+		await call("automations.create", { ...base, agentId: "builtin-dev3" });
+		expect(created()).toMatchObject({ launch: { agentId: "builtin-dev3", configId: "dev3-ask-changes|model=mock/x", accountId: "auto" } });
 	});
 	it("never takes a consent to an API key, as the caller may be an agent", async () => {
 		await call("automations.create", { ...base, apiKeyAccountId: "acc-1" });
