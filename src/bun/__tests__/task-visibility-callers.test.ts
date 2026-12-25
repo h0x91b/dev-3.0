@@ -20,6 +20,7 @@ const CALLERS: Record<string, Classification> = {
 		unfiltered: "restore: an empty-board check and id clashes must count hidden tasks too",
 	},
 	"src/bun/board-operations/labels.ts": { filtered: "label edits on the visible board; a hidden task keeps its ids" },
+	"src/bun/chat-image-retention.ts": { port: "takes its reader as a dependency; the scheduler passes loadTasksUnfiltered" },
 	"src/bun/claude-folder-notice.ts": { filtered: "the folder-switch warning counts active tasks; a hidden one runs no agent" },
 	"src/bun/cli-socket/approvals.ts": { filtered: "approval dialogs name visible tasks only" },
 	"src/bun/cli-socket/board-metadata-commands.ts": { filtered: "CLI surface: hidden means hidden from the CLI" },
@@ -67,7 +68,7 @@ const CALLERS: Record<string, Classification> = {
 	"src/bun/task-pr-refs.ts": { filtered: "PR refs of visible tasks" },
 	"src/bun/telemetry-profile.ts": { filtered: "bucketed board size of what the user sees" },
 	"src/bun/worktree-cleanup-scheduler.ts": {
-		port: "fills shared-media-retention's `loadTasks` dependency",
+		port: "fills the `loadTasks` dependency of shared-media-retention and chat-image-retention",
 		unfiltered: "media retention: a hidden task may still reference a file",
 	},
 	"src/bun/worktree-disk-usage.ts": { unfiltered: "disk attribution: a hidden task's worktree must not look orphaned" },
