@@ -12,6 +12,12 @@ export default function (pi: ExtensionAPI) {
 		appendFileSync(process.env.CONTRACT_HOLD_MARKER ?? "/dev/null", `${name}\n`);
 		// "forever": a handler that never settles.
 		if (process.env.CONTRACT_HOLD_MS === "forever") await new Promise(() => {});
+		// CONTRACT_HOLD_RELEASE=<path>: held until the test writes that file, not for a time.
+		const release = process.env.CONTRACT_HOLD_RELEASE;
+		if (release) {
+			while (!existsSync(release)) await new Promise((resolve) => setTimeout(resolve, 10));
+			return;
+		}
 		await new Promise((resolve) => setTimeout(resolve, Number(process.env.CONTRACT_HOLD_MS ?? 1_500)));
 	};
 	pi.on("session_start", () => hold("session_start"));

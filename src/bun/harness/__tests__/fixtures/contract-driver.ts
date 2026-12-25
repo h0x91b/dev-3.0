@@ -6542,7 +6542,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async "recall-steer"() {
 		// The user takes a pending steer back (the tray's ×) against a real pi in the worker: what the model receives is the proof.
 		setOwnHarnessEnabled(true);
-		const worker = spawnWorker();
+		const loading = { marker: join(workDir, "early-loading"), release: join(workDir, "early-release") };
+		const worker = spawnWorker({ CONTRACT_HOLD_STAGE: "session_start", CONTRACT_HOLD_MARKER: loading.marker, CONTRACT_HOLD_RELEASE: loading.release });
 		const pushes: HarnessConversationEvent[] = [];
 		const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
 		const home = join(workDir, "recall-home");
@@ -6632,12 +6633,17 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => ended(lateRun.runId), "the late turn's end");
 		const lateOut = { recall: lateRecall, reached: reached(from, "already read"), delivered: delivered(late.id), runs: await settle(late.id) };
 
-		// Sent while the session still loads: buffered in the worker, taken back before pi ever saw it.
+		// Sent while the session still loads: buffered in the worker, taken back before pi ever saw it. The load is held
+		// open: a warm worker is through it in milliseconds, and pi then takes the steer with its first request.
+		const runTurn = worker.runTurn.bind(worker);
+		worker.runTurn = (req, ...rest) => runTurn({ ...req, extensionPaths: [join(extDir, "hold.ts")] }, ...rest);
 		const early = taskFor("t-recall-early");
 		from = fake.requests.length;
 		const earlyRun = await conversations.send(project, early, "work on it");
+		await waitFor(() => existsSync(loading.marker), "the early session's load");
 		const earlySteer = (await conversations.steer(project, early, "steer: never loaded")) as { id: string };
 		const earlyRecall = await conversations.recallSteer(project, early, earlySteer.id);
+		writeFileSync(loading.release, "");
 		await waitFor(() => ended(earlyRun.runId), "the early turn's end");
 		const earlyOut = { recall: earlyRecall.status, reached: reached(from, "never loaded"), runs: await settle(early.id), delivered: delivered(early.id) };
 
