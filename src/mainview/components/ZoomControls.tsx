@@ -1,4 +1,4 @@
-import { clampTransform, MIN_SCALE, stepZoom, ZOOM_STEP, type SharedZoom } from "../hooks/usePinchZoom";
+import { MAX_SCALE, MIN_SCALE, stepZoom, ZOOM_STEP, type SharedZoom } from "../hooks/usePinchZoom";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
@@ -10,9 +10,8 @@ const ICON = "'JetBrainsMono Nerd Font Mono'";
 export default function ZoomControls({ zoom }: { zoom: SharedZoom }) {
 	const t = useT();
 	const zoomed = zoom.t.scale > MIN_SCALE;
-	const node = zoom.nodeRef.current;
-	const box = node?.getBoundingClientRect();
-	const atMax = Boolean(box && (zoom.clamp ?? clampTransform)({ ...zoom.t, scale: zoom.t.scale * 1.01 }, box.width, box.height).scale <= zoom.t.scale);
+	// The maximum comes from a measured width, so it can move by a rounding error.
+	const atMax = zoom.t.scale >= (zoom.maxScale ?? MAX_SCALE) * 0.999;
 	const actions = [
 		{ id: "media-zoom-out", label: t("imageViewer.zoomOut"), glyph: "\uf010", factor: 1 / ZOOM_STEP, disabled: !zoomed },
 		{ id: "media-zoom-reset", label: t("imageViewer.zoomReset"), glyph: "\uf066", factor: null, disabled: !zoomed },

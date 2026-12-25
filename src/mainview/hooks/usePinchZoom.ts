@@ -80,6 +80,8 @@ export interface SharedZoom {
 	nodeRef: MutableRefObject<HTMLElement | null>;
 	/** Replaces {@link clampTransform} against the surface. */
 	clamp?: (t: ZoomTransform, rectW: number, rectH: number) => ZoomTransform;
+	/** The largest scale `clamp` allows; {@link MAX_SCALE} when absent. */
+	maxScale?: number;
 	/** Given, the surface pans by native scrolling and this reads the live view back from it. */
 	read?: () => ZoomTransform;
 }

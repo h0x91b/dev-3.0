@@ -2,7 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject
 import { containedPictureBox, type StageBox } from "../components/ReviewMarkerLayer";
 import { clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
 
-interface StageFrame { picture: StageBox; width: number; height: number }
+interface StageFrame { picture: StageBox; /** The picture's width at scale 1. */ fittedWidth: number; width: number; height: number }
+
+/** A long screenshot fits at a small fraction of its size: always allow its real pixels. */
+const maxScaleOf = (frame: StageFrame | null, naturalWidth: number | null) =>
+	naturalWidth && frame && frame.fittedWidth > 0 ? Math.max(MAX_SCALE, naturalWidth / frame.fittedWidth) : MAX_SCALE;
 
 /** Where a box of the unzoomed surface is drawn once the surface's content is zoomed. */
 export function zoomedBox(box: StageBox, t: ZoomTransform, width: number, height: number): StageBox {
@@ -55,7 +59,7 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 			const [left, right, top, bottom] = [paddingLeft, paddingRight, paddingTop, paddingBottom].map((value) => parseFloat(value) || 0);
 			picture = containedPictureBox({ left, top, width: host.width - left - right, height: host.height - top - bottom }, { w: img.naturalWidth, h: img.naturalHeight });
 		}
-		frameRef.current = { picture, width: host.width, height: host.height };
+		frameRef.current = { picture, fittedWidth: scrolls ? picture.width / tRef.current.scale : picture.width, width: host.width, height: host.height };
 		setFrame(frameRef.current);
 	}, [scrolls, stageRef, imgRef]);
 
@@ -76,9 +80,7 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 	const read = useCallback(() => pendingRef.current ?? { ...(scrollOrigin() ?? IDENTITY), scale: tRef.current.scale }, [scrollOrigin]);
 	const clamp = useCallback((next: ZoomTransform, width: number, height: number) => {
 		const picture = frameRef.current?.picture;
-		const fittedWidth = picture ? (scrolls ? picture.width / tRef.current.scale : picture.width) : 0;
-		// A long screenshot fits at a small fraction of its size: always allow its real pixels.
-		const max = naturalWidth && fittedWidth > 0 ? Math.max(MAX_SCALE, naturalWidth / fittedWidth) : MAX_SCALE;
+		const max = maxScaleOf(frameRef.current, naturalWidth);
 		if (scrolls) return { ...next, scale: Math.min(max, Math.max(MIN_SCALE, next.scale)) };
 		return clampTransform(next, width, height, max, { width: picture?.width ?? width, height: picture?.height ?? height, below: CONTROLS_CLEARANCE });
 	}, [scrolls, naturalWidth]);
@@ -114,7 +116,8 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		setBase(clamp({ scale, x: x + at.left - box.left - point.x * box.width, y: y + at.top - box.top - point.y * box.height }, now.width, now.height));
 	}, [measure, scrolls, clamp, setBase]);
 
-	const zoom = useMemo<SharedZoom>(() => ({ ...base, setT, clamp, ...(scrolls ? { read } : {}) }), [base, setT, clamp, read, scrolls]);
+	const maxScale = maxScaleOf(frame, naturalWidth);
+	const zoom = useMemo<SharedZoom>(() => ({ ...base, setT, clamp, maxScale, ...(scrolls ? { read } : {}) }), [base, setT, clamp, maxScale, read, scrolls]);
 	const pictureBox = useMemo(() => frame && (scrolls ? frame.picture : zoomedBox(frame.picture, t, frame.width, frame.height)), [frame, scrolls, t]);
 	return { zoom, pictureBox, measure, holdPoint };
 }

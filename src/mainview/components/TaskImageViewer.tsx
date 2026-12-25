@@ -31,7 +31,8 @@ import ReviewMarkerLayer, { MARKER_TOOLS, containedPictureBox, type MarkerShape,
 import MediaAnnotateBar, { type AnnotateSurface } from "./MediaAnnotateBar";
 import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
 import { captureFrameStill, captureImageStill, composeCompareStill } from "../utils/frame-still";
-import { matchesShortcut, paletteShortcutKeys } from "../keymap";
+import { matchesShortcut, paletteShortcutKeys, shortcutById, slotDefaults } from "../keymap";
+import { hasOverride } from "../keymap-store";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
 import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
@@ -54,6 +55,17 @@ interface TaskImageViewerProps {
 }
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
+/** The zoom shortcuts, the sign each one types on a US keyboard, and the zoom step it takes. */
+const ZOOM_KEYS = [
+	{ id: "media-zoom-in", sign: "+", factor: ZOOM_STEP },
+	{ id: "media-zoom-out", sign: "-", factor: 1 / ZOOM_STEP },
+	{ id: "media-zoom-reset", sign: "0", factor: null },
+];
+/** Whether `code` is one of the physical keys the shortcut ships with, so not one the user picked. */
+const isDefaultKey = (id: string, code: string) => {
+	const spec = shortcutById(id);
+	return !!spec && [...slotDefaults(spec, "primary"), ...slotDefaults(spec, "alias")].some((binding) => binding.code === code);
+};
 const AUDIO_GLYPH = "\uf001";
 
 function clipErrorKey(clip: "video" | "audio" | null, loadFailed: boolean) {
@@ -842,13 +854,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (video && matchesShortcut(e, "media-compare-audio", bare)) { consume(); setCompare((c) => (c ? { ...c, audible: c.audible === "a" ? "b" : "a" } : c)); return; }
 				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
 			}
-			// Non-US layouts put +, - and 0 on other physical keys, some on the opposite zoom key: the typed sign decides.
-			const typedZoom = !e.ctrlKey && !e.metaKey && !e.altKey && ["+", "-", "0"].includes(e.key) ? e.key : null;
+			// Non-US layouts put +, - and 0 on other physical keys, some on the opposite zoom key: the typed sign decides,
+			// but a zoom key the user set always wins, and a sign whose own shortcut they changed or cleared does nothing.
+			const typedZoom = !e.ctrlKey && !e.metaKey && !e.altKey ? ZOOM_KEYS.find(({ sign }) => sign === e.key) : undefined;
+			const boundZoom = ZOOM_KEYS.find(({ id }) => matchesShortcut(e, id, bare));
+			const boundWins = boundZoom && (!typedZoom || boundZoom === typedZoom || !isDefaultKey(boundZoom.id, e.code));
+			const zoomKey = boundWins ? boundZoom : typedZoom && !hasOverride(typedZoom.id) ? typedZoom : undefined;
 			// The speed menu keeps typing: digits jump to a speed there.
 			const zoomKeys = canZoom && !target?.closest("select");
-			const boundZoom = matchesShortcut(e, "media-zoom-in", bare) ? "+" : matchesShortcut(e, "media-zoom-out", bare) ? "-" : matchesShortcut(e, "media-zoom-reset", bare) ? "0" : null;
-			const zoomWith = (sign: string) => { consume(); zoomStep(sign === "0" ? null : sign === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); };
-			if (zoomKeys && boundZoom) { zoomWith(typedZoom ?? boundZoom); return; }
+			if (zoomKeys && boundZoom && zoomKey) { consume(); zoomStep(zoomKey.factor); return; }
 			const reviewKeys = canComment;
 			if (video) {
 				// The viewer is itself a dialog, which the matcher reads as "typing"; text
@@ -888,7 +902,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
 			// Last, so a shortcut that owns the physical key has already won.
-			if (zoomKeys && typedZoom) { zoomWith(typedZoom); return; }
+			if (zoomKeys && zoomKey) { consume(); zoomStep(zoomKey.factor); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }
@@ -1472,7 +1486,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						ref={setStage}
 						onContextMenu={openMenu}
 						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-x pan-y" : "none" }}
-						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 ${zoom.zoomed ? "overflow-x-auto pb-16" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
+						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 pb-16 ${zoom.zoomed ? "overflow-x-auto" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
 					>
 						{isRemoved ? (
 							<div data-testid="viewer-media-removed" className="flex max-w-md flex-col items-center gap-2 text-center text-fg-3">

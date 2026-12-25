@@ -14,9 +14,11 @@ default, so most people never got it. In the macOS app a pinch did nothing: WKWe
 - + / - / 0 are bare keys: ⌘+ and ⌘- keep scaling the whole app.
 - The maximum is 6x the fitted size, or a single picture's real pixels when those are larger. A compared
   pair stays at 6x, because its two pictures share one zoom.
-- A zoomed picture may move 64px past its bottom edge, so nothing stays under the zoom buttons.
+- A zoomed picture may move 64px past its bottom edge, and a fit-width one always has that space, so nothing
+  stays under the zoom buttons.
 - The typed +, - and 0 decide over the physical key, unless another viewer shortcut owns it:
-  the German + key stays "thicker line" while annotating is available.
+  the German + key stays "thicker line" while annotating is available. A zoom key the user set
+  wins over the typed sign, and a sign whose own shortcut they changed or cleared does nothing.
 - Double-click zooms only with annotating off; with it on, a click is a marker.
 
 This replaces the "only in `fit` mode" limit of `2026/07/20/image-viewer-pinch-zoom.md` and the "click
