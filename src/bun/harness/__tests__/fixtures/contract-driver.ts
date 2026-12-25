@@ -15,7 +15,7 @@ import type { HarnessContextBudget } from "../../../../shared/harness-context-bu
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { spawn as spawnChild } from "node:child_process";
+import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
@@ -252,6 +252,9 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest, usageS
 	};
 }
 
+/** In memory the server runs on Node, whose own warnings would fill the short error text a crash shows. */
+const MCP_SERVER = [...(process.versions.bun ? [] : ["--no-warnings"]), resolve(import.meta.dirname, "mcp-stdio-server.ts")];
+
 async function observe(
 	worker: HarnessAccountWorker,
 	req: HarnessTurnRequest,
@@ -468,7 +471,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			name,
 			transport: "stdio",
 			command: process.execPath,
-			args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), ...extra],
+			args: [...MCP_SERVER, ...extra],
 			env: [
 				{ name: "MCP_FIXTURE_REPORT", value: report },
 				{ name: "MCP_FIXTURE_TOKEN", value: "${FIXTURE_SECRET}" },
@@ -704,7 +707,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// The first search is right even when a server is slow, and the first request does not wait for it.
 		const slow = await turn("slow", "translate", [[search("translate a text")]], { mcpServers: launches("slow", "tracker") });
 		const foreign = await turn("foreign", "theirs", [], { foreignCode: true });
-		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
+		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [...MCP_SERVER, "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
 		const evolved = await turn("evolved", "it changes", [[search("echo", "fixture")], [load("mcp__evolving__whoami")], [call("mcp__evolving__whoami")], [{ name: "bash", args: { command: "sleep 0.5" } }], [load("mcp__evolving__echo")], [call("mcp__evolving__echo", { text: "a", loud: true })]], { mcpServers: [evolving] });
 		await worker.terminate();
 		catalog.stop();
@@ -2923,8 +2926,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
 			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
 		};
-		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
-		await Bun.sleep(FAKE_SLOW_MS + 500);
+		// A late answer to the stopped summary request must not land: let the fake send it, then count again.
+		fake.releaseHeld();
+		await Bun.sleep(300);
 		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
 		await worker.terminate();
 		writeFileSync(join(agentDir, "settings.json"), "{}");
@@ -3729,7 +3733,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			symlinkSync("AGENTS.md", join(dotfiles, "agents", "loop-b"));
 		});
 		const cyclic = await turn({});
-		swap(() => Bun.spawnSync(["mkfifo", globalFile]));
+		swap(() => execFileSync("mkfifo", [globalFile]));
 		const fifo = await turn({});
 		swap(() => mkdirSync(globalFile));
 		const directory = await turn({});

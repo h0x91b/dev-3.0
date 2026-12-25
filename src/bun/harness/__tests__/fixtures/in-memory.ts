@@ -10,13 +10,15 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as zlib from "node:zlib";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
 import { closeOpenAICodexWebSocketSessions, resetOpenAICodexWebSocketDebugStats } from "@earendil-works/pi-ai/api/openai-codex-responses";
-import { vi } from "vitest";
+import { beforeAll, vi } from "vitest";
+import type { HarnessWorkerData } from "../../protocol";
+import { clockIn } from "./test-clock";
 
 interface Thread {
 	id: number;
@@ -36,6 +38,7 @@ export const IN_MEMORY_LIMIT_MS = 300_000;
 /** Which in-memory worker the running code belongs to; none is the host. */
 const thread = new AsyncLocalStorage<Thread>();
 let instances = 0;
+const HARNESS_WORKER = resolve(__dirname, "../../../workers/harness-worker.ts");
 /** The chunk is built from this package. */
 const PI_PACKAGE = resolve(__dirname, "../../../../../node_modules/@earendil-works/pi-coding-agent");
 
@@ -56,7 +59,10 @@ class MemoryWorker extends EventEmitter {
 			},
 		});
 		this.inside = { id: ++instances, env: { ...options.env }, globals: new Map(), workerData: structuredClone(options.workerData), port, timers: new Set(), sockets: new Set() };
-		const source = `${pathToFileURL(String(path)).href}?thread=${this.inside.id}`;
+		const clocked = basename(String(path)) === "clock-worker.ts";
+		if (clocked) this.inside.globals.set("Date", class extends Date { static now = clockIn((options.workerData as HarnessWorkerData).agentDir); });
+		// Only the module named here gets a copy of its own, so it has to be the worker itself.
+		const source = `${pathToFileURL(clocked ? HARNESS_WORKER : String(path)).href}?thread=${this.inside.id}`;
 		this.booted = thread.run(this.inside, () => import(/* @vite-ignore */ source)).catch((error) => {
 			if (this.ended) return;
 			this.emit("error", error);
@@ -256,7 +262,7 @@ function enter(name: string, args: (chunkPath: string, workDir: string) => strin
 	writeFileSync(chunkPath, `export * from ${JSON.stringify(resolve(__dirname, "../../pi-entry.ts"))};\n`);
 	copyFileSync(join(PI_PACKAGE, "package.json"), join(workDir, "chunk", "package.json"));
 	const home = join(workDir, "home");
-	mkdirSync(join(home, ".dev3.0"), { recursive: true });
+	mkdirSync(home);
 	Object.assign(process.env, { HOME: home, DEV3_HOME: join(home, ".dev3.0"), DEV3_TEST_ROOT: join(workDir, "dev3") });
 	process.argv = [process.argv[0], name, ...args(chunkPath, workDir)];
 	if (!installed) {
@@ -290,6 +296,13 @@ export async function runScenarioInMemory(scenario: string, refused: string[] = 
 	} finally {
 		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 	}
+}
+
+/** Runs `scenarios` one after another before the file's tests, so that they load pi once, and hands out what each observed. */
+export function scenariosInMemory<const Scenario extends string>(scenarios: readonly Scenario[]): <T>(scenario: Scenario) => T {
+	const observed = new Map<Scenario, unknown>();
+	for (const scenario of scenarios) beforeAll(async () => void observed.set(scenario, await runScenarioInMemory(scenario)), IN_MEMORY_LIMIT_MS);
+	return <T>(scenario: Scenario) => observed.get(scenario) as T;
 }
 
 /** Runs the scenarios of `subagent-async-host.ts` that need no dead process. */

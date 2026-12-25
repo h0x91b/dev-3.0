@@ -87,6 +87,8 @@ export interface FakeOpenAI {
 	count: (text: string) => number;
 	/** `fake-measured` answers one request with a 503: the first to come once this many script steps are left. */
 	failOnceAtStepsLeft: number | null;
+	/** Sends every answer still held back now. */
+	releaseHeld(): void;
 	stop(): void;
 }
 
@@ -312,6 +314,7 @@ function messageText(message: ChatMessage | undefined): string {
 
 export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
+	const held: (() => void)[] = [];
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const skillScript: FakeOpenAI["skillScript"] = [];
@@ -764,7 +767,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
-					if (delay) await Bun.sleep(delay);
+					if (delay) await Promise.race([Bun.sleep(delay), new Promise<void>((release) => held.push(release))]);
 					try {
 						if (options.streamBarrier) {
 							controller.enqueue(text("streaming")[0]);
@@ -795,6 +798,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		get failOnceAtStepsLeft() { return control.failOnceAtStepsLeft; },
 		set failOnceAtStepsLeft(left) { control.failOnceAtStepsLeft = left; },
 		requests,
+		releaseHeld: () => held.splice(0).forEach((release) => release()),
 		stop: () => server.stop(true),
 	};
 }

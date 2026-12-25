@@ -14,7 +14,9 @@ if (report) {
 	const sentinels = Object.entries(process.env)
 		.filter(([, value]) => value?.includes("sentinel-"))
 		.map(([name, value]) => `${name}=${value}`);
-	appendFileSync(report, `${JSON.stringify({ env: Object.keys(process.env).sort(), cwd: process.cwd(), sentinels, argv: process.argv.slice(2) })}\n`);
+	// macOS itself adds this one to a Node process.
+	const env = Object.keys(process.env).filter((name) => name !== "__CF_USER_TEXT_ENCODING").sort();
+	appendFileSync(report, `${JSON.stringify({ env, cwd: process.cwd(), sentinels, argv: process.argv.slice(2) })}\n`);
 }
 
 if (process.argv.includes("--crash")) {
