@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTranscriptWindow, transcriptWindowWarning } from "../transcript-window";
+import { readTranscriptWindow, transcriptPieces, transcriptWindowWarning } from "../transcript-window";
 import { parseTranscriptFile } from "../conversation-parse";
 
 let dir: string;
@@ -23,6 +23,16 @@ function write(name: string, body: string): string {
 
 const lines = (count: number, width = 9): string[] =>
 	Array.from({ length: count }, (_, i) => `L${String(i).padStart(width - 1, "0")}`);
+
+describe("transcriptPieces", () => {
+	it("returns every line whole, also one longer than a piece and letters of several bytes", () => {
+		const all = ["первая", "x", "очень длинная строка ".repeat(20), "last, no line break"];
+		const pieces = [...transcriptPieces(write("pieces.jsonl", all.join("\n")), 16)];
+		expect(pieces.length).toBeGreaterThan(2);
+		expect(pieces.join("")).toBe(all.join("\n"));
+		expect(pieces.slice(0, -1).every((piece) => piece.endsWith("\n"))).toBe(true);
+	});
+});
 
 describe("readTranscriptWindow", () => {
 	it("reads a file within the budget whole", () => {

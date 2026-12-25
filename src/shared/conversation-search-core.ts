@@ -97,30 +97,113 @@ export function projectSlug(projectPath: string): string {
 	return projectStorageKey(projectPath);
 }
 
-/** Split a free-text query into lowercased search tokens (length >= 2, deduped). */
+/** What a word is made of, in any script: letters, their combining marks, digits and `_`. */
+const WORD_CHARS = "\\p{L}\\p{M}\\p{N}_";
+const NOT_WORD = new RegExp(`[^${WORD_CHARS}]+`, "u");
+/** Scripts written without spaces between words: there a token may stand anywhere in the text. */
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const ASCII_WORD = /^\w+$/;
+
+/** One spelling for comparing words: lowercase, accents joined, `ё` as `е`, which Russian texts mix freely. */
+function foldWord(word: string): string {
+	return word.normalize("NFC").toLowerCase().replaceAll("ё", "е");
+}
+
+/** Split a free-text query into folded search tokens of any script (length >= 2, deduped). */
 export function tokenizeQuery(query: string): string[] {
-	const seen = new Set<string>();
-	const tokens: string[] = [];
-	for (const raw of query.toLowerCase().split(/[^a-z0-9_]+/i)) {
-		const t = raw.trim();
-		if (t.length < 2 || seen.has(t)) continue;
-		seen.add(t);
-		tokens.push(t);
+	const words = foldWord(query).split(NOT_WORD);
+	return [...new Set(words.filter((word) => word.length >= 2 || UNSPACED_SCRIPT.test(word)))];
+}
+
+/** Noun, adjective and common verb endings, longest first so that a cut takes the whole ending. */
+const CYRILLIC_ENDINGS = (
+	"иями ться ями ами ией иях ого его ому ему ыми ими ить ать ять еть ила ило или ала ало али ает яет ают яют "
+	+ "ах ях ов ев ей ой ий ый ая яя ое ее ые ие ую юю ом ем ам ям ых их ым им ью ия ию ии ил ал ит ят ут ют ет "
+	+ "а я о е ы и у ю ь й"
+).split(" ");
+const STEMMED_WORD = /^[\u0430-\u045f]{5,}$/;
+const MIN_STEM = 4;
+/** What another form of the word counts for, next to 1 for the form in the query. */
+const OTHER_FORM_WEIGHT = 0.5;
+
+/** The word without its ending; the word itself when it is short, not Cyrillic, or has none. */
+function stemOf(token: string): string {
+	if (!STEMMED_WORD.test(token)) return token;
+	const ending = CYRILLIC_ENDINGS.find((end) => token.endsWith(end) && token.length - end.length >= MIN_STEM);
+	return ending ? token.slice(0, -ending.length) : token;
+}
+
+/** The ways one folded letter is written: `й` also as `и` + breve (macOS file names do that), `е` also as `ё`. */
+function spellings(letter: string): string[] {
+	const forms = letter === "е" ? ["е", "ё"] : [letter];
+	return [...new Set([...forms, ...forms.map((form) => form.normalize("NFD"))])];
+}
+
+function lettersPattern(text: string, write: (spelling: string) => string): string {
+	return [...text].map((letter) => {
+		const forms = spellings(letter).map(write);
+		return forms.length === 1 ? forms[0] : `(?:${forms.join("|")})`;
+	}).join("");
+}
+
+const asIs = (text: string) => text;
+
+/** `text` as a JSON writer that keeps to ASCII stores it, in either case: `и` is `\u0438` or `\u0418`. */
+function escaped(text: string): string {
+	const unit = (char: string) => char.charCodeAt(0).toString(16).padStart(4, "0");
+	return text.split("").map((char) => {
+		if (char.charCodeAt(0) < 0x80) return char;
+		const upper = char.toUpperCase();
+		return upper.length === 1 && upper !== char ? `\\\\u(?:${unit(char)}|${unit(upper)})` : `\\\\u${unit(char)}`;
+	}).join("");
+}
+
+const ENDING_PATTERN = `(?:${CYRILLIC_ENDINGS.map((ending) => lettersPattern(ending, asIs)).join("|")})?`;
+const tokenPatterns = new Map<string, RegExp>();
+
+/** Matches one token as a whole word, a longer Cyrillic one in its other forms too. Tokens are regex-safe. */
+function tokenPattern(token: string): RegExp {
+	let pattern = tokenPatterns.get(token);
+	if (pattern) return pattern;
+	const letters = lettersPattern(token, asIs);
+	if (ASCII_WORD.test(token)) pattern = new RegExp(`\\b${token}\\b`, "gi");
+	else if (UNSPACED_SCRIPT.test(token)) pattern = new RegExp(letters, "giu");
+	else {
+		// The uncut word is a stem as well: "систем" ends like "ем" but is a form of "система".
+		const forms = STEMMED_WORD.test(token) ? `(?:${letters}|${lettersPattern(stemOf(token), asIs)})${ENDING_PATTERN}` : letters;
+		pattern = new RegExp(`(?<![${WORD_CHARS}])${forms}(?![${WORD_CHARS}])`, "giu");
 	}
-	return tokens;
+	tokenPatterns.set(token, pattern);
+	return pattern;
+}
+
+/**
+ * Whether a transcript's raw text can hold any of `tokens`, before its JSON is parsed. JSON never escapes the ASCII
+ * letters and digits; other letters stand as themselves or as `\uXXXX`.
+ */
+export function rawTextPattern(tokens: string[]): RegExp {
+	const stems = tokens.map(stemOf);
+	const forms = stems.flatMap((stem) => (ASCII_WORD.test(stem) ? [stem] : [lettersPattern(stem, asIs), lettersPattern(stem, escaped)]));
+	return new RegExp(forms.join("|"), "i");
+}
+
+/** Where the first of `tokens` stands in `text`, -1 when none does. */
+export function firstTokenIndex(text: string, tokens: string[]): number {
+	const found = tokens.map((token) => text.search(tokenPattern(token))).filter((index) => index >= 0);
+	return found.length > 0 ? Math.min(...found) : -1;
 }
 
 /**
  * Per-token whole-word occurrence counts in `text` (case-insensitive), aligned
- * to `tokens`. Word-boundary matching avoids false hits like the token "tip"
- * matching "tooltip". Tokens are restricted to [a-z0-9_] by tokenizeQuery, so
- * they are regex-safe.
+ * to `tokens`; another form of a Cyrillic word counts as `OTHER_FORM_WEIGHT`.
+ * Word-boundary matching avoids false hits like the token "tip" matching "tooltip".
  */
 export function countTermFrequencies(text: string, tokens: string[]): number[] {
 	if (!text) return tokens.map(() => 0);
 	return tokens.map((token) => {
-		const matches = text.match(new RegExp(`\\b${token}\\b`, "gi"));
-		return matches ? matches.length : 0;
+		const found = text.match(tokenPattern(token)) ?? [];
+		if (!STEMMED_WORD.test(token)) return found.length;
+		return found.reduce((sum, word) => sum + (foldWord(word) === token ? 1 : OTHER_FORM_WEIGHT), 0);
 	});
 }
 
@@ -133,7 +216,8 @@ export function countOccurrences(text: string, tokens: string[]): number {
 /** Approximate document length in word tokens (no large allocation). */
 export function countWords(text: string): number {
 	if (!text) return 0;
-	const re = /\w+/g;
+	// Code ranges, not \p classes: this runs over every searched message, and those are several times slower.
+	const re = /[\w\u00c0-\u1fff\u2c00-\u2dff\u3040-\ud7ff]+/g;
 	let n = 0;
 	while (re.exec(text) !== null) n++;
 	return n;
