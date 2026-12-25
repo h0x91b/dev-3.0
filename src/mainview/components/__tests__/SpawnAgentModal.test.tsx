@@ -82,6 +82,7 @@ vi.mock("../../rpc", () => ({
 			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "unknown" }),
 			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
+			taskPaneState: vi.fn().mockRejectedValue(new Error("no terminal")),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
 				claude: { accounts: [], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
@@ -129,10 +130,10 @@ const baseProject: Project = {
 	createdAt: "2025-01-01T00:00:00Z",
 };
 
-function renderModal(onClose = vi.fn()) {
+function renderModal(onClose = vi.fn(), task?: Partial<Task>) {
 	return render(
 		<I18nProvider>
-			<SpawnAgentModal task={baseTask} project={baseProject} onClose={onClose} />
+			<SpawnAgentModal task={{ ...baseTask, ...task }} project={baseProject} onClose={onClose} />
 		</I18nProvider>,
 	);
 }
@@ -143,6 +144,13 @@ function pressHandledEnter() {
 	const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
 	ev.preventDefault();
 	document.body.dispatchEvent(ev);
+}
+
+function deliverPaneState(backend: TaskPaneState["backend"], activePaneId: string | null = null) {
+	const state: TaskPaneState = { backend, panes: [], activePaneId, zoomedPaneId: null, layout: null, layoutPreset: null, capabilities: [] };
+	act(() => {
+		window.dispatchEvent(new CustomEvent(PANE_STATE_EVENT, { detail: { taskId: baseTask.id, state } }));
+	});
 }
 
 describe("SpawnAgentModal", () => {
@@ -234,6 +242,7 @@ describe("SpawnAgentModal", () => {
 			expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
 				taskId: "t1", projectId: "p1", handoff: true, configId: DEV3_AGENT.defaultConfigId,
 			}));
+			expect(mockedApi.request.addHarnessChat.mock.calls[0][0]).not.toHaveProperty("closeSource");
 			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
 		});
 
@@ -371,12 +380,14 @@ describe("SpawnAgentModal", () => {
 			],
 		};
 
-		function deliverPaneState(backend: TaskPaneState["backend"], activePaneId: string | null = null) {
-			const state: TaskPaneState = { backend, panes: [], activePaneId, zoomedPaneId: null, layout: null, layoutPreset: null, capabilities: [] };
-			act(() => {
-				window.dispatchEvent(new CustomEvent(PANE_STATE_EVENT, { detail: { taskId: baseTask.id, state } }));
-			});
-		}
+		it("asks for the pane state itself, so the choices show with no terminal control on screen", async () => {
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			mockedApi.request.taskPaneState.mockResolvedValueOnce({ backend: "tmux", panes: [], activePaneId: null, zoomedPaneId: null, layout: null, layoutPreset: null, capabilities: [] });
+			renderModal();
+			await userEvent.setup().click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(await screen.findByTestId("spawn-agent-as-main")).toBeInTheDocument();
+			expect(screen.getByTestId("spawn-agent-close-source")).toBeInTheDocument();
+		});
 
 		it("defaults the source to the agent the user is looking at and sends it", async () => {
 			const user = userEvent.setup();
@@ -438,8 +449,112 @@ describe("SpawnAgentModal", () => {
 			await user.click(screen.getByTestId("spawn-agent-submit"));
 
 			await vi.waitFor(() => {
-				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%1", asMain: true, closeSource: true }));
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%1", closeSource: true }));
 			});
+			expect(mockedApi.request.spawnAgentInTask.mock.calls[0][0]).not.toHaveProperty("asMain");
+		});
+
+		async function openDev3Handoff(task?: Partial<Task>, activePane: string | null = null, served: typeof options = options) {
+			const user = userEvent.setup();
+			mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT]);
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(served);
+			renderModal(vi.fn(), task);
+			deliverPaneState("tmux", activePane);
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			return user;
+		}
+		const pickHarness = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+			await user.click(screen.getByRole("combobox", { name: "Harness" }));
+			await user.click(await screen.findByRole("option", { name }));
+		};
+		const submitChat = async (user: ReturnType<typeof userEvent.setup>) => {
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledOnce());
+			return mockedApi.request.addHarnessChat.mock.calls[0][0];
+		};
+
+		it("sends neither choice for dev3 Agent when the boxes are not ticked", async () => {
+			const user = await openDev3Handoff();
+			await pickHarness(user, "dev3 Agent");
+			const sent = await submitChat(user);
+			expect(sent).not.toHaveProperty("asMain");
+			expect(sent).not.toHaveProperty("closeSource");
+		});
+
+		it("keeps the ticked choices across the harness change and sends them to the dev3 chat", async () => {
+			const user = await openDev3Handoff();
+			await user.click(screen.getByTestId("spawn-agent-as-main"));
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			await pickHarness(user, "dev3 Agent");
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeChecked();
+			expect(screen.getByTestId("spawn-agent-close-source")).toBeChecked();
+			expect(screen.getByText("Once the summary is ready, task messages go to this chat and it continues the work.")).toBeInTheDocument();
+			expect(screen.getByText("Once the summary is ready, it finishes its current turn, then quits. Its conversation stays saved.")).toBeInTheDocument();
+			expect(screen.getByText("Sent once, instead of the automatic continuation, when the chat becomes primary.")).toBeInTheDocument();
+			await pickHarness(user, "Claude");
+			expect(screen.getByTestId("spawn-agent-close-source")).toBeChecked();
+			await pickHarness(user, "dev3 Agent");
+			expect(await submitChat(user)).toMatchObject({ handoff: true, asMain: true, closeSource: true, handoffFromPaneId: "%4" });
+		});
+
+		it("names the source pane it closes even when the user never picked one", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT]);
+			mockedApi.request.previewTaskHandoff.mockResolvedValue({ newest: mainPreview, sources: [options.sources[0]] });
+			renderModal();
+			deliverPaneState("tmux");
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			await pickHarness(user, "dev3 Agent");
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeChecked();
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeDisabled();
+			const sent = await submitChat(user);
+			expect(sent).toMatchObject({ handoffFromPaneId: "%1", closeSource: true });
+			expect(sent).not.toHaveProperty("asMain");
+		});
+
+		it.each(["Claude", "dev3 Agent"])("does not force the role while a chat is primary, for %s", async (harness) => {
+			// The host calls no terminal pane main while a chat is primary.
+			const served = { ...options, sources: options.sources.map((source) => ({ ...source, main: false })) };
+			const user = await openDev3Handoff({ primaryChatId: "chat-1" }, "%1", served);
+			await pickHarness(user, harness);
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			expect(screen.getByTestId("spawn-agent-as-main")).not.toBeChecked();
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeEnabled();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			const launch = harness === "Claude" ? mockedApi.request.spawnAgentInTask : mockedApi.request.addHarnessChat;
+			await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+			expect(launch.mock.calls[0][0]).toMatchObject({ closeSource: true, handoffFromPaneId: "%1" });
+			expect(launch.mock.calls[0][0]).not.toHaveProperty("asMain");
+		});
+
+		it.each(["Claude", "dev3 Agent"])("offers no close when the conversation belongs to no running agent, for %s", async (harness) => {
+			const user = userEvent.setup();
+			mockedApi.request.getAgents.mockResolvedValue([claudeAgent, DEV3_AGENT]);
+			mockedApi.request.previewTaskHandoff.mockResolvedValue({ newest: { ...extraPreview, sessionId: "gone" }, sources: [options.sources[0]] });
+			renderModal();
+			deliverPaneState("tmux");
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			await pickHarness(user, harness);
+			expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();
+			await user.click(screen.getByTestId("spawn-agent-as-main"));
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			const launch = harness === "Claude" ? mockedApi.request.spawnAgentInTask : mockedApi.request.addHarnessChat;
+			await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+			expect(launch.mock.calls[0][0]).toMatchObject({ asMain: true });
+			expect(launch.mock.calls[0][0]).not.toHaveProperty("closeSource");
+		});
+
+		it.each(["Claude", "dev3 Agent"])("sends both choices when the user ticked both, for %s", async (harness) => {
+			const user = await openDev3Handoff(undefined, "%1");
+			await pickHarness(user, harness);
+			await user.click(screen.getByTestId("spawn-agent-as-main"));
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeDisabled();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			const launch = harness === "Claude" ? mockedApi.request.spawnAgentInTask : mockedApi.request.addHarnessChat;
+			await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+			expect(launch.mock.calls[0][0]).toMatchObject({ handoffFromPaneId: "%1", asMain: true, closeSource: true });
 		});
 
 		it("offers no takeover controls on the native terminal backend", async () => {
@@ -866,6 +981,20 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		await user.click(submit);
 		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({ handoff: true, migrate: true })));
 		expect(mockedApi.request.setPrimaryChat).not.toHaveBeenCalled();
+	});
+
+	it("offers no takeover controls on tmux with live sources, and sends neither choice", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.previewTaskHandoff.mockResolvedValue({ newest: preview.newest, sources: [{ paneId: "%1", main: true, agent: "Claude / Default", preview: preview.newest }] });
+		renderMigrate();
+		deliverPaneState("tmux", "%1");
+		expect(await screen.findByTestId("spawn-agent-instruction")).toBeInTheDocument();
+		expect(screen.queryByTestId("spawn-agent-as-main")).toBeNull();
+		expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Migrate to dev3 Agent" }));
+		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledOnce());
+		expect(mockedApi.request.addHarnessChat.mock.calls[0][0]).not.toHaveProperty("asMain");
+		expect(mockedApi.request.addHarnessChat.mock.calls[0][0]).not.toHaveProperty("closeSource");
 	});
 
 	it("says there is nothing to migrate when no conversation can be read, and starts nothing", async () => {

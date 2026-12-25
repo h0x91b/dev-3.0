@@ -126,6 +126,20 @@ describe("the task's persisted backend picks the adapter", () => {
 	});
 });
 
+describe("the caller's gate reaches the adapter", () => {
+	it("is handed to whichever adapter the task selects, outside the program", async () => {
+		const mayType = () => true;
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
+		await deliverPaneInput(task(), program(NATIVE_PIN), { mayType });
+		expect(vi.mocked(deliverNativePaneInput).mock.calls[0]?.[2]).toBe(mayType);
+		expect(vi.mocked(deliverNativePaneInput).mock.calls[0]?.[1]).not.toHaveProperty("mayType");
+
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
+		await deliverPaneInput(task(), program(TMUX_PIN), { mayType });
+		expect(vi.mocked(executeTmuxPaneInput).mock.calls[0]?.[3]).toBe(mayType);
+	});
+});
+
 describe("a request cannot steer its own routing", () => {
 	it("refuses a native task whose program claims the tmux backend", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");

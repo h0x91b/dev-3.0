@@ -5,7 +5,6 @@
  */
 
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
-import { mainPaneEntry } from "../shared/main-pane-entry";
 import type { PaneSessionEntry, Project, Task } from "../shared/types";
 import { resolveAgentExitTargets } from "./agent-graceful-exit";
 import * as data from "./data";
@@ -40,17 +39,13 @@ export async function sourceExitTarget(task: Task, entry: PaneSessionEntry): Pro
 /**
  * Schedule the handed-off agent's exit, the same way `dev3 agent exit` does: it quits once its
  * current turn is over and its conversation stays on disk. Never the main agent, which would leave
- * the task without one; that happens only when the new pane could not take the role over.
+ * the task without one; that happens only when the new one did not take the role over.
  */
 export async function closeHandoffSource(project: Project, taskId: string, target: SourceExitTarget): Promise<SpawnAgentResult["closingSource"]> {
 	const current = await data.getTask(project, taskId);
-	if (mainPaneEntry(current.sessionState?.panes ?? [])?.paneId === target.paneId) {
-		log.warn("The handoff source is still the main agent; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId });
-		return null;
-	}
 	const refusal = await exitBindingRefusal(current, target.paneId, target.binding);
 	if (refusal) {
-		log.warn("The handoff source changed before it could be closed; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId, refusal });
+		log.warn("The handoff source cannot be closed; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId, refusal });
 		return null;
 	}
 	scheduleExtraAgentExit(current, target.paneId, { self: false, binding: target.binding });
