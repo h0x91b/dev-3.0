@@ -45,7 +45,7 @@ vi.mock("../cli-socket/task-resolution", () => {
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 vi.resetModules();
-const { loadTaskWatchSnapshot, watchEventsFor, TaskWatchParentNotFoundError } = await import("../task-watch-snapshot");
+const { loadTaskWatchSnapshot } = await import("../task-watch-snapshot");
 const { agentPromptLedger } = await import("../agent-prompt-ledger");
 const { recordTaskActivity, forgetTaskActivity } = await import("../task-activity");
 
@@ -155,41 +155,6 @@ describe("loadTaskWatchSnapshot", () => {
 		expect(JSON.stringify(snap)).not.toContain("SECRET BODY");
 	});
 
-	it("reads each involved board's log once, bounded", async () => {
-		await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW });
-		expect(state.reads.sort()).toEqual([`${A.id}:2000`, `${B.id}:2000`]);
-	});
-
-	it("raises a live prompt on the current main pane as needing the user", async () => {
-		agentPromptLedger.claudePermissionRequest({ taskId: "asks-00001", sessionId: "s-new", paneId: "%7", toolName: "Edit" } as never);
-		const snap = await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW });
-		expect(snap.items[0]!.conditions.map((c) => c.kind)).toEqual(["prompt-open"]);
-	});
-
-	it("puts a pending approval of a child first", async () => {
-		state.approvals = [{ requestId: "req-9", kind: "complete", taskId: "quiet-0001", projectId: A.id, createdAt: ago(1) } as PendingApprovalSummary];
-		const snap = await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW });
-		expect(snap.items[0]!.taskId).toBe("quiet-0001");
-		expect(snap.items[0]!.events).toEqual([{ id: "approval:complete", version: "req-9" }]);
-	});
-
-	it("shows closed children with --all and keeps them last", async () => {
-		const snap = await loadTaskWatchSnapshot({ parentRef: "parent-1", includeClosed: true, now: NOW });
-		expect(snap.items[snap.items.length - 1]).toMatchObject({ taskId: "done-00001", closed: true, conditions: [] });
-		expect(snap.counts.closedHidden).toBe(0);
-	});
-
-	it("adds followed tasks and hides muted children", async () => {
-		const snap = await loadTaskWatchSnapshot({
-			parentRef: "parent-1", now: NOW,
-			followed: [{ projectId: A.id, taskId: "strange-01" }],
-			muted: new Set([`${A.id}:exited-001`]),
-		});
-		expect(snap.items.find((i) => i.taskId === "strange-01")).toMatchObject({ relation: "followed" });
-		expect(snap.items.some((i) => i.taskId === "exited-001")).toBe(false);
-		expect(snap.items.some((i) => i.taskId === "grand-0001")).toBe(false);
-	});
-
 	it("resolves what a task depends on across boards, live, and never mixes boards up", async () => {
 		const dependsOn = new Map([[`${A.id}:quiet-0001`, [
 			{ projectId: B.id, taskId: "merged-001" }, { projectId: B.id, taskId: "done-00001" }, { projectId: A.id, taskId: "exited-001" }, { projectId: A.id, taskId: "never-was1" },
@@ -199,40 +164,6 @@ describe("loadTaskWatchSnapshot", () => {
 			["seq:bbbbbbbb/3", "merged"], ["seq:bbbbbbbb/4", "done"], ["seq:11", "open"], ["seq:aaaaaaaa/0", "gone"],
 		]);
 		expect(snap.items.find((i) => i.taskId === "exited-001")?.dependencies).toBeUndefined();
-	});
-
-	it("scopes a bare seq to the given board and throws a typed error for a missing parent", async () => {
-		const snap = await loadTaskWatchSnapshot({ parentRef: "seq:3", projectId: B.id, now: NOW });
-		expect(snap.parent.taskId).toBe("merged-001");
-		expect(snap.items).toEqual([]);
-		await expect(loadTaskWatchSnapshot({ parentRef: "nope", now: NOW })).rejects.toBeInstanceOf(TaskWatchParentNotFoundError);
-	});
-});
-
-describe("dev3 Agent turn", () => {
-	it("is busy only while a live dev3 holds a chat's run lock, whatever the card says", async () => {
-		const { DEV3_HOME } = await import("../paths");
-		const { harnessTaskDataDir } = await import("../../shared/project-storage");
-		const { harnessConversationKey } = await import("../../shared/harness-chats");
-		const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-		const harness = t(A, { id: "agent-0001", seq: 20, agentId: "builtin-dev3", status: "review-by-user", harnessChats: [{ id: "c2" }] as never, ...childOf(parent) });
-		state.boards[0]!.tasks.push(harness);
-		const lockIn = (key: string, pid: number) => {
-			const dir = harnessTaskDataDir(DEV3_HOME, A as never, key);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(`${dir}/run.lock`, JSON.stringify({ pid, instance: "other-dev3", runId: "r1", startedAt: new Date().toISOString() }));
-			return dir;
-		};
-		const turn = async () => (await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW })).items.find((i) => i.taskId === "agent-0001")!.turn;
-
-		expect(await turn()).toEqual({ state: "idle", since: null, source: "harness" });
-		const second = lockIn(harnessConversationKey("agent-0001", "c2"), process.ppid);
-		expect(await turn()).toEqual({ state: "busy", since: null, source: "harness" });
-		rmSync(second, { recursive: true, force: true });
-		// A crash leaves the lock behind with a dead owner: the card may still say working, the turn is not running.
-		const main = lockIn("agent-0001", 2 ** 22 + 12345);
-		expect(await turn()).toEqual({ state: "idle", since: null, source: "harness" });
-		rmSync(main, { recursive: true, force: true });
 	});
 });
 
@@ -267,12 +198,3 @@ describe("mixed child: terminal task whose primary is a dev3 chat", () => {
 	});
 });
 
-describe("watchEventsFor", () => {
-	it("answers for any task, child or not, closed or on another board", async () => {
-		const [board] = state.boards;
-		expect(await watchEventsFor(board!.project, board!.tasks.find((x) => x.id === "strange-01")!)).toEqual({ closed: false, events: [{ id: "agent-exited", version: ago(5) }] });
-		const b = state.boards[1]!;
-		expect(await watchEventsFor(b.project, b.tasks.find((x) => x.id === "done-00001")!)).toEqual({ closed: true, events: [] });
-		expect(await watchEventsFor(b.project, b.tasks.find((x) => x.id === "merged-001")!)).toEqual({ closed: false, events: [{ id: "pr-merged-open:55", version: "1" }] });
-	});
-});

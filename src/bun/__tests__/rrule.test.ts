@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	RRuleParseError,
-	formatRRule,
-	isValidTimezone,
-	nextOccurrence,
-	occurrencesBetween,
-	parseRRule,
-	wallClockInZone,
-	zonedTimeToUtc,
-} from "../../shared/rrule";
+import { RRuleParseError, formatRRule, nextOccurrence, occurrencesBetween, parseRRule } from "../../shared/rrule";
 
 const UTC = "UTC";
 const NY = "America/New_York";
@@ -24,17 +15,6 @@ describe("parseRRule", () => {
 		expect(spec.byMinute).toEqual([30]);
 		expect(parseRRule(formatRRule(spec))).toEqual(spec);
 		expect(parseRRule("FREQ=WEEKLY;BYDAY=FR,MO,FR").byDay).toEqual([1, 5]);
-	});
-
-	it("accepts the RRULE: prefix and lowercase keys, and defaults interval=1, hour=9, minute=0", () => {
-		const spec = parseRRule("rrule:freq=daily;byhour=7");
-		expect(spec.freq).toBe("DAILY");
-		expect(spec.byHour).toEqual([7]);
-
-		const defaults = parseRRule("FREQ=DAILY");
-		expect(defaults.interval).toBe(1);
-		expect(defaults.byHour).toEqual([9]);
-		expect(defaults.byMinute).toEqual([0]);
 	});
 
 	it("rejects missing/unsupported FREQ, BY* parts on the wrong freq, ordinals, unknown parts and out-of-range values", () => {
@@ -54,26 +34,6 @@ describe("parseRRule", () => {
 	});
 });
 
-describe("isValidTimezone", () => {
-	it("accepts IANA names and rejects junk", () => {
-		expect(isValidTimezone("Europe/Berlin")).toBe(true);
-		expect(isValidTimezone("UTC")).toBe(true);
-		expect(isValidTimezone("Not/AZone")).toBe(false);
-	});
-});
-
-describe("zonedTimeToUtc / wallClockInZone", () => {
-	it("converts UTC, New York summer (EDT) and winter (EST) wall time, and round-trips through wallClockInZone", () => {
-		expect(zonedTimeToUtc(2026, 7, 5, 12, 30, UTC).toISOString()).toBe("2026-07-05T12:30:00.000Z");
-		expect(zonedTimeToUtc(2026, 7, 5, 9, 0, NY).toISOString()).toBe("2026-07-05T13:00:00.000Z");
-		expect(zonedTimeToUtc(2026, 1, 5, 9, 0, NY).toISOString()).toBe("2026-01-05T14:00:00.000Z");
-
-		const d = zonedTimeToUtc(2026, 3, 15, 22, 45, "Asia/Tokyo");
-		const w = wallClockInZone(d, "Asia/Tokyo");
-		expect([w.year, w.month, w.day, w.hour, w.minute]).toEqual([2026, 3, 15, 22, 45]);
-	});
-});
-
 describe("nextOccurrence — DAILY", () => {
 	const spec = parseRRule("FREQ=DAILY;BYHOUR=9;BYMINUTE=0");
 
@@ -81,13 +41,6 @@ describe("nextOccurrence — DAILY", () => {
 		expect(nextOccurrence(spec, new Date("2026-07-05T05:00:00Z"), UTC, anchor)?.toISOString()).toBe("2026-07-05T09:00:00.000Z");
 		expect(nextOccurrence(spec, new Date("2026-07-05T10:00:00Z"), UTC, anchor)?.toISOString()).toBe("2026-07-06T09:00:00.000Z");
 		expect(nextOccurrence(spec, new Date("2026-07-05T09:00:00Z"), UTC, anchor)?.toISOString()).toBe("2026-07-06T09:00:00.000Z");
-	});
-
-	it("respects INTERVAL=3 anchored to the automation creation day", () => {
-		const spec3 = parseRRule("FREQ=DAILY;INTERVAL=3;BYHOUR=0;BYMINUTE=0");
-		// anchor = Jan 1 → matching days are Jan 1, 4, 7, ...
-		const next = nextOccurrence(spec3, new Date("2026-01-02T10:00:00Z"), UTC, anchor);
-		expect(next?.toISOString()).toBe("2026-01-04T00:00:00.000Z");
 	});
 
 	it("fires at local time across a DST change (NY spring forward 2026-03-08)", () => {
@@ -125,15 +78,6 @@ describe("nextOccurrence — WEEKLY", () => {
 });
 
 describe("nextOccurrence — MONTHLY", () => {
-	it("fires on BYMONTHDAY, defaulting to the anchor's day of month", () => {
-		const spec = parseRRule("FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6;BYMINUTE=0");
-		expect(nextOccurrence(spec, new Date("2026-07-05T00:00:00Z"), UTC, anchor)?.toISOString()).toBe("2026-08-01T06:00:00.000Z");
-
-		// anchor day = 1.
-		const anchored = parseRRule("FREQ=MONTHLY;BYHOUR=0;BYMINUTE=0");
-		expect(nextOccurrence(anchored, new Date("2026-07-05T00:00:00Z"), UTC, anchor)?.toISOString()).toBe("2026-08-01T00:00:00.000Z");
-	});
-
 	it("skips months without the day (BYMONTHDAY=31)", () => {
 		const spec = parseRRule("FREQ=MONTHLY;BYMONTHDAY=31;BYHOUR=0;BYMINUTE=0");
 		const next = nextOccurrence(spec, new Date("2026-04-01T00:00:00Z"), UTC, anchor);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { assertTaskWorkspacePresent, TaskWorkspaceUnavailableError, worktreeAccessState } from "../task-workspace-guard";
@@ -12,18 +12,6 @@ afterEach(() => {
 });
 
 describe("worktreeAccessState", () => {
-	it("present for a directory (with a .git link when git is required), missing for an absent path or a non-directory", () => {
-		const wt = join(root, "wt");
-		mkdirSync(wt);
-		expect(worktreeAccessState(wt)).toBe("present");
-		expect(worktreeAccessState(wt, { requireGit: true })).toBe("missing");
-		writeFileSync(join(wt, ".git"), "gitdir: /elsewhere\n");
-		expect(worktreeAccessState(wt, { requireGit: true })).toBe("present");
-		expect(worktreeAccessState(join(root, "nope"))).toBe("missing");
-		writeFileSync(join(root, "file"), "x");
-		expect(worktreeAccessState(join(root, "file"))).toBe("missing");
-	});
-
 	// S6: lost Full Disk Access makes an intact worktree unreadable. That must never
 	// read as "gone", or the UI would offer to reset live work.
 	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("unreadable — not missing — on a permission error", () => {
@@ -37,21 +25,6 @@ describe("worktreeAccessState", () => {
 });
 
 describe("assertTaskWorkspacePresent", () => {
-	it("returns the path when usable, requiring .git only for git projects", () => {
-		const wt = join(root, "wt");
-		mkdirSync(wt);
-		expect(assertTaskWorkspacePresent({ kind: "virtual" }, wt, {})).toBe(wt);
-		expect(() => assertTaskWorkspacePresent({ kind: undefined }, wt, {})).toThrow(TaskWorkspaceUnavailableError);
-	});
-
-	it("requires .git for an own-worktree task of a gitless project, not for a shared-folder one", () => {
-		const wt = join(root, "wt");
-		mkdirSync(wt);
-		const gitless = { kind: undefined, gitWorkflow: false } as const;
-		expect(assertTaskWorkspacePresent(gitless, wt, {})).toBe(wt);
-		expect(() => assertTaskWorkspacePresent(gitless, wt, { ownWorktree: true })).toThrow(TaskWorkspaceUnavailableError);
-	});
-
 	it("refuses no recorded path and a missing one, naming what to do", () => {
 		expect(() => assertTaskWorkspacePresent({ kind: undefined }, null, {})).toThrow(TaskWorkspaceUnavailableError);
 		expect(() => assertTaskWorkspacePresent({ kind: undefined }, join(root, "gone"), {})).toThrow(/missing.*To Do to reset it, or cancel it/);

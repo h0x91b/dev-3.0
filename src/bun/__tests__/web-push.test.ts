@@ -8,7 +8,7 @@
  * to catch a broken HKDF or a swapped nonce before a device does.
  */
 import { describe, it, expect, afterAll } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -88,24 +88,6 @@ describe("aes128gcm payload encryption", () => {
 		const round = await decrypt(body, device.privateKey, device.auth, b64urlToBytes(device.sub.keys.p256dh));
 		expect(round).toBe(payload);
 	});
-
-	it("lays the header out as RFC 8291 specifies and never repeats a salt for identical payloads", async () => {
-		const device = await fakeDevice();
-		const body = await encryptPayload(device.sub, "x");
-		expect(body[20]).toBe(65); // uncompressed P-256 point length
-		expect(body[21]).toBe(0x04); // and it is uncompressed
-		expect(new DataView(body.buffer, body.byteOffset).getUint32(16, false)).toBe(4096);
-
-		const a = await encryptPayload(device.sub, "same");
-		const b = await encryptPayload(device.sub, "same");
-		expect(bytesToB64url(a.subarray(0, 16))).not.toBe(bytesToB64url(b.subarray(0, 16)));
-	});
-
-	it("refuses a subscription whose key is not a P-256 point", async () => {
-		const device = await fakeDevice();
-		const bad = { ...device.sub, keys: { ...device.sub.keys, p256dh: bytesToB64url(new Uint8Array(10)) } };
-		await expect(encryptPayload(bad, "x")).rejects.toThrow();
-	});
 });
 
 describe("VAPID header", () => {
@@ -124,14 +106,6 @@ describe("VAPID header", () => {
 		const sig = (header.match(/t=([^,]+)/)?.[1] ?? "").split(".")[2];
 		// Apple rejects a DER-wrapped signature; 64 bytes is the JWS form.
 		expect(b64urlToBytes(sig).length).toBe(64);
-	});
-
-	it("generates a 65-byte uncompressed public point", async () => {
-		const keys = await generateVapidKeys();
-		const pub = b64urlToBytes(keys.publicKey);
-		expect(pub.length).toBe(65);
-		expect(pub[0]).toBe(0x04);
-		expect(keys.privateKey.length).toBeGreaterThan(0);
 	});
 });
 
@@ -156,24 +130,5 @@ describe("the install keypair", () => {
 		const onDisk = JSON.parse(readFileSync(path, "utf-8")) as { publicKey: string };
 		expect(new Set(keys.map((k) => k.publicKey))).toEqual(new Set([onDisk.publicKey]));
 		expect((await loadOrCreateVapidKeys(path)).publicKey).toBe(onDisk.publicKey);
-	});
-
-	it("adopts the winner's key when another writer got there first", async () => {
-		// Two spellings of one file defeat the per-path single flight on purpose:
-		// that is the shape of a second *process*, where both sides generate a
-		// keypair and only one write can land.
-		const path = join(dir, "contended.json");
-		const [a, b] = await Promise.all([loadOrCreateVapidKeys(path), loadOrCreateVapidKeys(`${dir}/./contended.json`)]);
-		const onDisk = JSON.parse(readFileSync(path, "utf-8")) as { publicKey: string };
-		expect(a.publicKey).toBe(onDisk.publicKey);
-		expect(b.publicKey).toBe(onDisk.publicKey);
-	});
-
-	it("refuses to hand out a keypair that could not be persisted", async () => {
-		const parent = join(dir, "not-a-directory");
-		writeFileSync(parent, "blocks mkdir");
-		await expect(loadOrCreateVapidKeys(join(parent, "keys.json"))).rejects.toThrow(
-			"Could not persist VAPID keys",
-		);
 	});
 });

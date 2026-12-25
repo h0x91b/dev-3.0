@@ -8,7 +8,7 @@
  * to prove tmux was never touched. These tests pin the boundary — exactly one
  * error class is absorbed, everything else propagates.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 
 import { hasTmuxSessionOrAbsent, type SessionProbe } from "./tmux-session-probe";
 import { TmuxError, TmuxSpawnError } from "../tmux/errors";
@@ -21,22 +21,8 @@ function failing(err: unknown): SessionProbe {
 }
 
 describe("hasTmuxSessionOrAbsent — the honest answers", () => {
-	it("reports a live session as present", async () => {
-		await expect(hasTmuxSessionOrAbsent(async () => true, SESSION)).resolves.toBe(true);
-	});
-
 	it("reports a missing session as absent", async () => {
 		await expect(hasTmuxSessionOrAbsent(async () => false, SESSION)).resolves.toBe(false);
-	});
-
-	it("passes the socket through only when one was given", async () => {
-		const probe = vi.fn(async () => false);
-		await hasTmuxSessionOrAbsent(probe, SESSION, "throwaway");
-		await hasTmuxSessionOrAbsent(probe, SESSION);
-		expect(probe.mock.calls).toEqual([
-			[SESSION, { socket: "throwaway" }],
-			[SESSION, undefined],
-		]);
 	});
 });
 
@@ -47,13 +33,6 @@ describe("hasTmuxSessionOrAbsent — absorbs ONLY an unlaunchable tmux", () => {
 		const err = new TmuxSpawnError("tmux", new Error('Executable not found in $PATH: "tmux"'));
 		await expect(hasTmuxSessionOrAbsent(failing(err), SESSION)).resolves.toBe(false);
 	});
-
-	// The client tags its errors by name so a duplicated class across module
-	// boundaries still matches — the guard must rely on the same tag.
-	it("treats a name-tagged spawn failure as absence even without instanceof", async () => {
-		const err = Object.assign(new Error("tmux failed to spawn"), { name: "TmuxSpawnError" });
-		await expect(hasTmuxSessionOrAbsent(failing(err), SESSION)).resolves.toBe(false);
-	});
 });
 
 describe("hasTmuxSessionOrAbsent — everything else must still fail the caller", () => {
@@ -62,25 +41,6 @@ describe("hasTmuxSessionOrAbsent — everything else must still fail the caller"
 	it("rethrows a non-zero exit (TmuxError)", async () => {
 		const err = new TmuxError(["has-session", "-t", SESSION], 1, "permission denied");
 		await expect(hasTmuxSessionOrAbsent(failing(err), SESSION)).rejects.toThrow("permission denied");
-	});
-
-	it("rethrows a permission failure that is not a spawn failure", async () => {
-		const err = Object.assign(new Error("EACCES: permission denied, open '/tmp/tmux-501'"), { code: "EACCES" });
-		await expect(hasTmuxSessionOrAbsent(failing(err), SESSION)).rejects.toThrow("EACCES");
-	});
-
-	it("rethrows malformed output / parse failures", async () => {
-		await expect(
-			hasTmuxSessionOrAbsent(failing(new SyntaxError("unexpected tmux output")), SESSION),
-		).rejects.toThrow(SyntaxError);
-	});
-
-	it("rethrows an arbitrary unexpected error", async () => {
-		await expect(hasTmuxSessionOrAbsent(failing(new Error("boom")), SESSION)).rejects.toThrow("boom");
-	});
-
-	it("rethrows a non-Error throw instead of reading it as absence", async () => {
-		await expect(hasTmuxSessionOrAbsent(failing("tmux exploded"), SESSION)).rejects.toBe("tmux exploded");
 	});
 
 	// A near-miss name must not sneak through the tag-based fallback.

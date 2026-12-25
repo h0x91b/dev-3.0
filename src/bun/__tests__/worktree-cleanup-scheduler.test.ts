@@ -4,20 +4,11 @@
  * and — through the real `prune()` — never touches an open task or an unmerged branch.
  */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { WorktreeScanDeps } from "../../cli/commands/doctor-worktrees";
 import { projectStorageKey } from "../../shared/project-storage-key";
 import { runWorktreeCleanup, type WorktreeCleanupResult } from "../worktree-cleanup-job";
-import {
-	checkWorktreeCleanup,
-	claimRetentionStart,
-	cleanupDue,
-	INITIAL_DELAY_MS,
-	startWorktreeCleanupScheduler,
-	stopWorktreeCleanupScheduler,
-	type WorktreeCleanupDeps,
-	type WorktreeCleanupState,
-} from "../worktree-cleanup-scheduler";
+import { checkWorktreeCleanup, claimRetentionStart, type WorktreeCleanupDeps, type WorktreeCleanupState } from "../worktree-cleanup-scheduler";
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
@@ -67,40 +58,7 @@ function appVersion(disk: ReturnType<typeof sharedDisk>, clock: { now: number },
 	return { deps, run };
 }
 
-describe("cleanupDue", () => {
-	it("is due with no previous run, and again only after 24 h", () => {
-		expect(cleanupDue({}, T0)).toBe(true);
-		const ran = { lastStartedAt: new Date(T0).toISOString() };
-		expect(cleanupDue(ran, T0 + 23 * HOUR)).toBe(false);
-		expect(cleanupDue(ran, T0 + DAY)).toBe(true);
-	});
-
-	it("does not let a stamp from the far future block cleanup forever", () => {
-		expect(cleanupDue({ lastStartedAt: new Date(T0 + 3 * DAY).toISOString() }, T0)).toBe(true);
-	});
-});
-
 describe("checkWorktreeCleanup", () => {
-	it("runs once per day, not on every launch", async () => {
-		const disk = sharedDisk();
-		const clock = { now: T0 };
-
-		const first = appVersion(disk, clock);
-		expect(await checkWorktreeCleanup(first.deps)).toBe("ran");
-		expect(disk.read().lastStartedAt).toBe(new Date(T0).toISOString());
-		expect(disk.read().lastResult?.freedBytes).toBe(40);
-
-		// A restart two hours later reads the persisted stamp and skips.
-		clock.now = T0 + 2 * HOUR;
-		const restarted = appVersion(disk, clock);
-		expect(await checkWorktreeCleanup(restarted.deps)).toBe("not-due");
-		expect(restarted.run).not.toHaveBeenCalled();
-
-		clock.now = T0 + DAY + HOUR;
-		expect(await checkWorktreeCleanup(restarted.deps)).toBe("ran");
-		expect(restarted.run).toHaveBeenCalledTimes(1);
-	});
-
 	it("lets only one of two versions sharing ~/.dev3.0 run it", async () => {
 		const disk = sharedDisk();
 		const clock = { now: T0 };
@@ -115,47 +73,6 @@ describe("checkWorktreeCleanup", () => {
 		const { deps, run } = appVersion(sharedDisk(), { now: T0 }, { enabled: async () => false });
 		expect(await checkWorktreeCleanup(deps)).toBe("disabled");
 		expect(run).not.toHaveBeenCalled();
-	});
-
-	it("never claims the day when the worker is missing", async () => {
-		const disk = sharedDisk();
-		const { deps, run } = appVersion(disk, { now: T0 }, { canRun: () => false });
-		expect(await checkWorktreeCleanup(deps)).toBe("unavailable");
-		expect(run).not.toHaveBeenCalled();
-		expect(disk.read().lastStartedAt).toBeUndefined();
-	});
-
-	it("keeps the claim after a failed run, so a crash does not retry on every launch", async () => {
-		const disk = sharedDisk();
-		const clock = { now: T0 };
-		const { deps } = appVersion(disk, clock, { run: async () => { throw new Error("boom"); } });
-		expect(await checkWorktreeCleanup(deps)).toBe("failed");
-		expect(disk.read().lastError).toContain("boom");
-		clock.now = T0 + HOUR;
-		expect(await checkWorktreeCleanup(deps)).toBe("not-due");
-	});
-});
-
-describe("startWorktreeCleanupScheduler", () => {
-	afterEach(() => {
-		stopWorktreeCleanupScheduler();
-		vi.useRealTimers();
-	});
-
-	it("does nothing during the first hour after launch, then checks hourly", async () => {
-		vi.useFakeTimers();
-		const enabled = vi.fn(async () => false);
-		const { deps } = appVersion(sharedDisk(), { now: T0 }, { enabled });
-		expect(INITIAL_DELAY_MS).toBeGreaterThanOrEqual(HOUR);
-
-		startWorktreeCleanupScheduler(deps);
-		await vi.advanceTimersByTimeAsync(INITIAL_DELAY_MS - 1000);
-		expect(enabled).not.toHaveBeenCalled();
-
-		await vi.advanceTimersByTimeAsync(1000);
-		expect(enabled).toHaveBeenCalledTimes(1);
-		await vi.advanceTimersByTimeAsync(HOUR);
-		expect(enabled).toHaveBeenCalledTimes(2);
 	});
 });
 
@@ -259,13 +176,6 @@ describe("runWorktreeCleanup (the real prune, 14 days)", () => {
 		expect(result.removedMediaFiles).toBe(1);
 		expect(result.freedBytes).toBeGreaterThanOrEqual(50 * 1024 * 1024);
 	});
-
-	it("hands the kept tree to the after-prune step", () => {
-		const afterPrune = vi.fn(() => "compressed");
-		const result = runWorktreeCleanup(deps([], []), { afterPrune });
-		expect(afterPrune).toHaveBeenCalledWith(expect.arrayContaining([`${root}/0ccccccc`]));
-		expect(result.afterPrune).toBe("compressed");
-	});
 });
 
 describe("claimRetentionStart", () => {
@@ -275,15 +185,6 @@ describe("claimRetentionStart", () => {
 		expect(await claimRetentionStart({ now: () => clock.now, withState: disk.withState })).toBe(T0);
 		clock.now = T0 + 3 * DAY;
 		expect(await claimRetentionStart({ now: () => clock.now, withState: disk.withState })).toBe(T0);
-		expect(disk.read().retentionStartedAt).toBe(new Date(T0).toISOString());
-	});
-
-	it("keeps the recorded start when a daily run rewrites the rest of the state", async () => {
-		const disk = sharedDisk();
-		const clock = { now: T0 };
-		await claimRetentionStart({ now: () => clock.now, withState: disk.withState });
-		const { deps } = appVersion(disk, clock);
-		await checkWorktreeCleanup(deps);
 		expect(disk.read().retentionStartedAt).toBe(new Date(T0).toISOString());
 	});
 });

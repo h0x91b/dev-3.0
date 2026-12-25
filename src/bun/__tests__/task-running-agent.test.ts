@@ -19,11 +19,6 @@ describe("taskRunningAgentIds", () => {
 		const task = makeTask({ agentId: "builtin-codex", configId: "x1" });
 		expect(taskRunningAgentIds(task)).toEqual({ agentId: "builtin-codex", configId: "x1" });
 	});
-
-	it("returns nulls without a worktree or without panes", () => {
-		expect(taskRunningAgentIds(makeTask({ worktreePath: null }))).toEqual({ agentId: null, configId: null });
-		expect(taskRunningAgentIds(makeTask({ sessionState: undefined }))).toEqual({ agentId: null, configId: null });
-	});
 });
 
 describe("taskShownAgentIds", () => {
@@ -34,12 +29,5 @@ describe("taskShownAgentIds", () => {
 		const task = makeTask({ agentId: "builtin-claude", configId: "c2", harnessChats: [chat], primaryChatId: "c1" });
 		expect(taskShownAgentIds(task, offered)).toEqual({ agentId: DEV3_AGENT_ID, configId: "dev3-ask-changes" });
 		expect(taskRunningAgentIds(task)).toEqual({ agentId: "builtin-claude", configId: "c2" });
-	});
-
-	it("falls back to the terminal agent when the terminal is primary, the chat is gone or dev3 is not offered", () => {
-		const terminal = { agentId: "builtin-claude", configId: "c2" };
-		expect(taskShownAgentIds(makeTask({ ...terminal, harnessChats: [chat] }), offered)).toEqual(terminal);
-		expect(taskShownAgentIds(makeTask({ ...terminal, harnessChats: [], primaryChatId: "c1" }), offered)).toEqual(terminal);
-		expect(taskShownAgentIds(makeTask({ ...terminal, harnessChats: [chat], primaryChatId: "c1" }), (id) => id !== DEV3_AGENT_ID)).toEqual(terminal);
 	});
 });

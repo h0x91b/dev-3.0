@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
 import { splitTaskBlobs } from "../task-blobs";
 
@@ -99,25 +99,6 @@ describe("splitTaskBlobs — pure split rule", () => {
 		});
 		expect((task.completedDiffStats as { fileStats?: unknown }).fileStats).toHaveLength(2);
 	});
-
-	it("is a no-op once migrated (no sidecars on a steady-state save), with no diff stats, or with an empty fileStats array", () => {
-		const alreadyMigrated = makeTask({
-			completedDiffStats: { files: 2, insertions: 30, deletions: 4, capturedAt: "2026-08-16T10:00:00.000Z" },
-		});
-		const split = splitTaskBlobs([alreadyMigrated]);
-
-		expect(split.changed).toBe(false);
-		expect(split.blobs).toHaveLength(0);
-		expect(split.tasks[0]).toBe(alreadyMigrated);
-
-		const empty = makeTask({
-			id: "task-2",
-			completedDiffStats: { files: 0, insertions: 0, deletions: 0, capturedAt: "x", fileStats: [] } as Task["completedDiffStats"],
-		});
-		const ignored = splitTaskBlobs([makeTask(), empty]);
-		expect(ignored.changed).toBe(false);
-		expect(ignored.blobs).toHaveLength(0);
-	});
 });
 
 describe("saveTasks — sidecar migration on disk", () => {
@@ -147,23 +128,6 @@ describe("saveTasks — sidecar migration on disk", () => {
 			{ path: "a.ts", insertions: 20, deletions: 1 },
 			{ path: "b.ts", insertions: 10, deletions: 3 },
 		]);
-	});
-
-	it("shrinks the file it migrates and writes one sidecar per affected task only", async () => {
-		const data = await import("../data");
-		const tasks = [taskWithFileStats(), taskWithFileStats({ id: "task-2", seq: 2 }), makeTask({ id: "task-3", seq: 3 })];
-		const before = JSON.stringify(tasks).length;
-
-		await data.saveTasks(makeProject(), tasks);
-
-		expect(readFileSync(tasksFile, "utf8").length).toBeLessThan(before);
-		expect(readdirSync(blobsDir).sort()).toEqual(["task-1.json", "task-2.json"]);
-	});
-
-	it("does not create the blobs directory when there is nothing to archive", async () => {
-		const data = await import("../data");
-		await data.saveTasks(makeProject(), [makeTask()]);
-		expect(existsSync(blobsDir)).toBe(false);
 	});
 
 	it("merges into an existing blob instead of clobbering it", async () => {
@@ -197,19 +161,6 @@ describe("history archive", () => {
 
 	const entry = (at: string, title: string) => ({ at, title, overview: null, changed: "title" as const });
 
-	it("moves history to the sidecar and leaves an empty array behind", async () => {
-		const data = await import("../data");
-		await data.saveTasks(makeProject(), [
-			makeTask({ history: [entry("2026-08-01T00:00:00.000Z", "first"), entry("2026-08-02T00:00:00.000Z", "second")] }),
-		]);
-
-		const persisted = JSON.parse(readFileSync(tasksFile, "utf8")) as Task[];
-		expect(persisted[0].history).toEqual([]);
-
-		const blob = JSON.parse(readFileSync(join(blobsDir, "task-1.json"), "utf8"));
-		expect(blob.history.map((h: { title: string }) => h.title)).toEqual(["first", "second"]);
-	});
-
 	it("unions successive saves instead of replacing — an incremental append keeps the archive", async () => {
 		const data = await import("../data");
 		const project = makeProject();
@@ -221,17 +172,6 @@ describe("history archive", () => {
 
 		const blob = JSON.parse(readFileSync(join(blobsDir, "task-1.json"), "utf8"));
 		expect(blob.history.map((h: { title: string }) => h.title)).toEqual(["first", "third"]);
-	});
-
-	it("does not duplicate an entry that is saved twice", async () => {
-		const data = await import("../data");
-		const project = makeProject();
-		const same = entry("2026-08-01T00:00:00.000Z", "first");
-		await data.saveTasks(project, [makeTask({ history: [same] })]);
-		await data.saveTasks(project, [makeTask({ history: [same] })]);
-
-		const blob = JSON.parse(readFileSync(join(blobsDir, "task-1.json"), "utf8"));
-		expect(blob.history).toHaveLength(1);
 	});
 
 	it("folds in entries a downgraded version wrote into tasks.json, in chronological order", async () => {

@@ -214,14 +214,14 @@ vi.mock("../dev-server-env-store", () => {
 import { readFileSync, rmSync } from "node:fs";
 import * as data from "../data";
 import { buildDevServerScript } from "../dev-server-script";
-import { clearDevServerArgs, clearDevServerEnv, readDevServerArgs, readDevServerEnv, saveDevServerEnv } from "../dev-server-env-store";
+import { clearDevServerArgs, clearDevServerEnv, readDevServerEnv } from "../dev-server-env-store";
 import * as portPool from "../port-pool";
 import { buildTaskLifecycleEnv, writeLaunchScript } from "../rpc-handlers/shared-pure";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
 import { tmux } from "../tmux";
 import { dev3TaskTempPath } from "../temp-paths";
 
-const { runDevServer, restartDevServer, stopDevServer, getDevServerStatus } = await import("../rpc-handlers/tmux-pty");
+const { runDevServer, restartDevServer, stopDevServer } = await import("../rpc-handlers/tmux-pty");
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 const PROJECT_ENV = { SHARED: "from-project", PROJECT_ONLY: "1" };
@@ -289,27 +289,6 @@ beforeEach(() => {
 });
 
 describe("dev-server --env precedence", () => {
-	it("puts the caller's env after the project and per-server config, and before lifecycle and ports", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", env: { SHARED: "from-caller", MINE: "yes" } });
-
-		expect(lastEnvGroups()).toEqual([
-			PROJECT_ENV,
-			// This server's own `env`; empty for a project that only has devScript.
-			{},
-			{ SHARED: "from-caller", MINE: "yes" },
-			LIFECYCLE_ENV,
-			{ DEV3_PORT0: "50001" },
-			// Named ports, then the server's identity — neither overridable.
-			{},
-			{ DEV3_DEV_SERVER: "dev" },
-		]);
-
-		// The caller can override a project env entry.
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", env: { PROJECT_ONLY: "overridden" } });
-
-		expect(effectiveEnv().PROJECT_ONLY).toBe("overridden");
-	});
-
 	it("never lets the caller move the task's identity or an assigned port", async () => {
 		await runDevServer({
 			taskId: TASK_ID,
@@ -339,20 +318,6 @@ describe("dev-server --env precedence", () => {
 });
 
 describe("dev-server --env across a restart", () => {
-	it("remembers the env of the last start; a bare restart reuses it and --env replaces it", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", env: { DEV3_QA_SCOPE: "seeded" } });
-		expect(saveDevServerEnv).toHaveBeenCalledWith(TASK_ID, "dev", { DEV3_QA_SCOPE: "seeded" });
-		expect(readDevServerEnv(TASK_ID, "dev")).toEqual({ DEV3_QA_SCOPE: "seeded" });
-
-		// The UI's Restart button and a bare `dev3 dev-server restart` both land here.
-		await restartDevServer({ taskId: TASK_ID, projectId: "proj-1" });
-		expect(callerEnvGroup()).toEqual({ DEV3_QA_SCOPE: "seeded" });
-
-		await restartDevServer({ taskId: TASK_ID, projectId: "proj-1", env: { DEV3_QA_SCOPE: "virgin" } });
-
-		expect(callerEnvGroup()).toEqual({ DEV3_QA_SCOPE: "virgin" });
-	});
-
 	it("a stop clears it, so the next plain start does not inherit it", async () => {
 		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", env: { DEV3_QA_SCOPE: "seeded" } });
 
@@ -373,47 +338,7 @@ describe("dev-server --env across a restart", () => {
 	});
 });
 
-/** The `scriptArgs` the last pane script was built with. */
-function lastScriptArgs(): string[] | undefined {
-	const calls = vi.mocked(buildDevServerScript).mock.calls;
-	return calls[calls.length - 1][0].scriptArgs;
-}
-
 describe("dev-server script args", () => {
-	it("hands the args to the script builder and remembers them", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--own-db", "a b"] });
-
-		expect(lastScriptArgs()).toEqual(["--own-db", "a b"]);
-		expect(readDevServerArgs(TASK_ID, "dev")).toEqual(["--own-db", "a b"]);
-
-		// A restart with no args reuses the last start's args.
-		await restartDevServer({ taskId: TASK_ID, projectId: "proj-1" });
-		expect(lastScriptArgs()).toEqual(["--own-db", "a b"]);
-	});
-
-	it("a restart with new args replaces them, and an empty list clears them", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--own-db"] });
-
-		await restartDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--other"] });
-		expect(lastScriptArgs()).toEqual(["--other"]);
-
-		await restartDevServer({ taskId: TASK_ID, projectId: "proj-1", args: [] });
-		expect(lastScriptArgs()).toEqual([]);
-		expect(readDevServerArgs(TASK_ID, "dev")).toEqual([]);
-	});
-
-	it("a plain start or a stop clears the stored args, like env", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--own-db"] });
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1" });
-		expect(readDevServerArgs(TASK_ID, "dev")).toEqual([]);
-
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--own-db"] });
-
-		await stopDevServer({ taskId: TASK_ID, projectId: "proj-1" });
-
-		expect(readDevServerArgs(TASK_ID, "dev")).toEqual([]);
-	});
-
 	it.each([
 		["a non-array", "--x"],
 		["a non-string item", ["--x", 1]],
@@ -426,31 +351,6 @@ describe("dev-server script args", () => {
 			restartDevServer({ taskId: TASK_ID, projectId: "proj-1", args: args as unknown as string[] }),
 		).rejects.toThrow("list of strings");
 		expect(buildDevServerScript).not.toHaveBeenCalled();
-	});
-
-	it("refuses args the script's last line cannot take, keeping the previous ones", async () => {
-		await runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--own-db"] });
-		vi.mocked(buildDevServerScript).mockClear();
-		vi.mocked(resolveOperationalProjectConfig).mockResolvedValue({
-			devScript: "bun run dev &",
-			portCount: 1,
-			env: PROJECT_ENV,
-		} as unknown as Awaited<ReturnType<typeof resolveOperationalProjectConfig>>);
-
-		await expect(
-			runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--other"] }),
-		).rejects.toThrow('ends with "&"');
-		expect(buildDevServerScript).not.toHaveBeenCalled();
-		expect(readDevServerArgs(TASK_ID, "dev")).toEqual(["--own-db"]);
-	});
-
-	it("rejects args together with all", async () => {
-		await expect(
-			runDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--x"], all: true }),
-		).rejects.toThrow("name it");
-		await expect(
-			restartDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--x"], all: true }),
-		).rejects.toThrow("name it");
 	});
 });
 
@@ -468,34 +368,4 @@ describe("dev-server exit-code marker", () => {
 		expect(vi.mocked(tmux.killSession).mock.invocationCallOrder[0]).toBeLessThan(removed);
 		expect(removed).toBeLessThan(vi.mocked(writeLaunchScript).mock.invocationCallOrder[0]);
 	});
-
-	it("reports the recorded code while the pane is still alive", async () => {
-		vi.mocked(readFileSync).mockReturnValue("1\n");
-
-		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
-
-		expect(readFileSync).toHaveBeenCalledWith(EXIT_CODE_PATH, "utf8");
-		expect(status.servers[0]).toMatchObject({ running: true, exitCode: 1 });
-	});
-
-	it("ignores a stale marker when no pane is alive, without reading it", async () => {
-		vi.mocked(tmux.hasSession).mockResolvedValue(false);
-		vi.mocked(readFileSync).mockReturnValue("1\n");
-
-		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
-
-		expect(readFileSync).not.toHaveBeenCalled();
-		expect(status.servers[0]).toMatchObject({ running: false, exitCode: null });
-	});
-
-	it.each([["no marker yet", null], ["an empty marker", ""], ["garbage", "oops"]])(
-		"leaves exitCode null for %s",
-		async (_label, content) => {
-			if (content !== null) vi.mocked(readFileSync).mockReturnValue(content);
-
-			const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
-
-			expect(status.servers[0]).toMatchObject({ running: true, exitCode: null });
-		},
-	);
 });

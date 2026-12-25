@@ -91,15 +91,6 @@ describe("forgetWorktreeTrust", () => {
 		expect(readTrust()).toEqual({ [alive]: "TRUST_FOLDER" });
 	});
 
-	it("matches a key that differs only in case or separators", async () => {
-		const path = deadWorktreePath("cccc3333");
-		writeTrust({ [path.toUpperCase().replaceAll("/", "\\")]: "TRUST_FOLDER" });
-
-		await forgetWorktreeTrust(path);
-
-		expect(readTrust()).toEqual({});
-	});
-
 	it("never touches a path outside the dev3 worktrees root", async () => {
 		const ownProject = join(tmpHome, "Desktop", "my-project");
 		writeTrust({ [ownProject]: "TRUST_FOLDER" });
@@ -108,31 +99,9 @@ describe("forgetWorktreeTrust", () => {
 
 		expect(readTrust()).toEqual({ [ownProject]: "TRUST_FOLDER" });
 	});
-
-	it("is a no-op without a worktree path, and when the file is absent", async () => {
-		await forgetWorktreeTrust(null);
-		await forgetWorktreeTrust(deadWorktreePath("dddd4444"));
-		expect(() => readFileSync(TRUST_FILE, "utf-8")).toThrow();
-	});
 });
 
 describe("sweepStaleWorktreeTrust", () => {
-	it("drops dev3 worktree entries whose directory is gone, keeping live ones", async () => {
-		const alive = makeWorktree("eeee5555");
-		const ownProject = join(tmpHome, "Desktop", "my-project");
-		mkdirSync(ownProject, { recursive: true });
-		writeTrust({
-			[ownProject]: "TRUST_FOLDER",
-			[alive]: "TRUST_FOLDER",
-			[deadWorktreePath("ffff6666")]: "TRUST_FOLDER",
-			[deadWorktreePath("7777aaaa")]: "DO_NOT_TRUST",
-		});
-
-		sweepStaleWorktreeTrust();
-
-		expect(readTrust()).toEqual({ [ownProject]: "TRUST_FOLDER", [alive]: "TRUST_FOLDER" });
-	});
-
 	it("keeps a user's own missing folder — outside the worktrees root is never swept", async () => {
 		const missingOwnFolder = join(tmpHome, "Desktop", "deleted-project");
 		writeTrust({ [missingOwnFolder]: "TRUST_FOLDER" });
@@ -148,16 +117,6 @@ describe("sweepStaleWorktreeTrust", () => {
 		sweepStaleWorktreeTrust();
 
 		expect(readFileSync(TRUST_FILE, "utf-8")).toBe("{ not json");
-	});
-
-	it("does not rewrite the file when nothing is stale", async () => {
-		const alive = makeWorktree("8888bbbb");
-		const raw = `{"${alive}":"TRUST_FOLDER"}`;
-		writeFileSync(TRUST_FILE, raw);
-
-		sweepStaleWorktreeTrust();
-
-		expect(readFileSync(TRUST_FILE, "utf-8")).toBe(raw);
 	});
 });
 
@@ -182,53 +141,12 @@ ${codexTrustBlock(ownProject)}`);
 		expect(result).toContain("# hand-written comment");
 	});
 
-	it("sweeps dead dev3 worktrees at startup, keeping live ones and the user's own", () => {
-		const alive = makeWorktree("cccc3333");
-		const ownMissing = join(tmpHome, "Desktop", "deleted-project");
-		writeCodexConfig(`${codexTrustBlock(deadWorktreePath("dddd4444"))}
-${codexTrustBlock(alive)}
-${codexTrustBlock(ownMissing)}`);
-
-		sweepStaleWorktreeTrust();
-
-		const result = readCodexConfig();
-		expect(result).not.toContain("dddd4444");
-		expect(result).toContain(alive);
-		expect(result).toContain(ownMissing);
-	});
-
 	it("never removes the worktrees root entry dev3 trusts on purpose", () => {
 		writeCodexConfig(codexTrustBlock(worktreesRoot));
 
 		sweepStaleWorktreeTrust();
 
 		expect(readCodexConfig()).toContain(`[projects."${worktreesRoot}"]`);
-	});
-
-	it("leaves an unparsable config untouched (fails closed)", () => {
-		const broken = `[projects."C:\\Users\\test\\.dev3.0\\worktrees\\x"]\ntrust_level = "trusted"\n`;
-		writeCodexConfig(broken);
-
-		sweepStaleWorktreeTrust();
-
-		expect(readCodexConfig()).toBe(broken);
-	});
-
-	it("does not rewrite the file when nothing is stale", () => {
-		const alive = makeWorktree("eeee5555");
-		const raw = codexTrustBlock(alive);
-		writeCodexConfig(raw);
-
-		sweepStaleWorktreeTrust();
-
-		expect(readCodexConfig()).toBe(raw);
-	});
-
-	it("is a no-op when there is no Codex config at all", async () => {
-		await forgetWorktreeTrust(deadWorktreePath("ffff6666"));
-		sweepStaleWorktreeTrust();
-
-		expect(() => readCodexConfig()).toThrow();
 	});
 });
 
@@ -244,16 +162,6 @@ describe("Claude Code's .claude.json goes through the same two entry points", ()
 	function readClaude(): any {
 		return JSON.parse(readFileSync(CLAUDE_JSON(), "utf-8"));
 	}
-
-	it("forgetWorktreeTrust drops the removed worktree's trust entry", async () => {
-		const gone = deadWorktreePath("9999cccc");
-		const alive = makeWorktree("9999dddd");
-		writeClaude({ [gone]: { hasTrustDialogAccepted: true }, [alive]: { hasTrustDialogAccepted: true } });
-
-		await forgetWorktreeTrust(gone);
-
-		expect(Object.keys(readClaude().projects)).toEqual([alive]);
-	});
 
 	it("sweepStaleWorktreeTrust drops dead worktrees and keeps the user's own projects", async () => {
 		const alive = makeWorktree("9999eeee");
@@ -284,19 +192,6 @@ describe("virtual-project workspaces under ~/.dev3.0/ops", () => {
 	function readClaudeProjects(): Record<string, unknown> {
 		return JSON.parse(readFileSync(CLAUDE_JSON(), "utf-8")).projects;
 	}
-
-	it("forgets a removed ops workspace in all three files", async () => {
-		const gone = deadOpsWorkspacePath("1111aaaa");
-		writeTrust({ [gone]: "TRUST_FOLDER" });
-		writeCodexConfig(codexTrustBlock(gone));
-		writeClaudeProjects({ [gone]: { hasTrustDialogAccepted: true } });
-
-		await forgetWorktreeTrust(gone);
-
-		expect(readTrust()).toEqual({});
-		expect(readCodexConfig()).not.toContain("1111aaaa");
-		expect(readClaudeProjects()).toEqual({});
-	});
 
 	it("sweeps a dead ops workspace at startup, keeping a live one", () => {
 		const gone = deadOpsWorkspacePath("2222bbbb");

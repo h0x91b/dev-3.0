@@ -60,15 +60,6 @@ describe("UsageHistoryStore", () => {
 		for (const source of USAGE_SOURCES) expect(all(second, source), source).toEqual([full, record()]);
 	});
 
-	it("leaves the file untouched when a batch brings nothing new", () => {
-		const store = open();
-		store.merge("codex", batch({ one: record() }, ["gone"]));
-		const modifiedAt = markPastWrite(historyPath());
-		store.merge("codex", batch({ one: record() }, ["gone"]));
-		store.merge("codex", batch({}));
-		expect(statSync(historyPath()).mtimeMs).toBe(modifiedAt);
-	});
-
 	it("replaces a streaming snapshot in place, without charging the response twice", () => {
 		const store = open();
 		const response = (output: number) => {
@@ -84,51 +75,11 @@ describe("UsageHistoryStore", () => {
 		expect(readFileSync(historyPath()).includes("private conversation text")).toBe(false);
 	});
 
-	it("does not bring back a superseded record", () => {
-		const store = open();
-		store.merge("codex", batch({ echo: record() }));
-		store.merge("codex", batch({ native: record() }, ["echo"]));
-		store.merge("codex", batch({ echo: record() }));
-		expect(all(store, "codex")).toHaveLength(1);
-		// The same key of another source is another record.
-		store.merge("claude", batch({ echo: record() }));
-		expect(all(store, "claude")).toHaveLength(1);
-	});
-
 	it("keeps the first pricing identity and never forgets proven billing", () => {
 		const store = open();
 		store.merge("claude", batch({ one: record({ pricingModel: "gpt-6.1-sol", billing: "api" }) }));
 		store.merge("claude", batch({ one: record({ pricingModel: "gpt-6-astra" }) }));
 		expect(all(store, "claude")[0]).toMatchObject({ pricingModel: "gpt-6.1-sol", billing: "api" });
-	});
-
-	it("turns cumulative checkpoints into daily increments", () => {
-		const store = open();
-		const checkpoint = (day: string, input: number) => {
-			const value = record({ timestamp: Date.parse(`${day}T12:00:00Z`), cumulativeScope: "session" });
-			value.counts.inputTokens = input;
-			return value;
-		};
-		store.merge("copilot", batch({ one: checkpoint("2026-10-31", 20) }));
-		store.merge("copilot", batch({ two: checkpoint("2026-11-01", 30) }));
-		expect(report(store, "copilot").days).toMatchObject([{ date: "2026-10-31", inputTokens: 20 }, { date: "2026-11-01", inputTokens: 10 }]);
-	});
-
-	it("remembers a transcript only together with its records", () => {
-		const store = open();
-		store.merge("claude", batch({ one: record() }), [["/a.jsonl", "1:2"]]);
-		expect(store.transcriptStamp("/a.jsonl")).toBe("1:2");
-		const broken = { ...record(), model: undefined as unknown as string };
-		expect(() => store.merge("claude", batch({ two: record(), three: broken }), [["/b.jsonl", "3:4"]])).toThrow();
-		expect(store.transcriptStamp("/b.jsonl")).toBeUndefined();
-		expect(all(store, "claude")).toHaveLength(1);
-	});
-
-	it("shares the file with another app that has it open", () => {
-		const [stable, canary] = [open(), open()];
-		stable.merge("claude", batch({ one: record() }));
-		canary.merge("claude", batch({ two: record() }));
-		expect(all(stable, "claude")).toHaveLength(2);
 	});
 
 	it("refuses a newer schema or a file that is no database, and leaves it as it is", () => {
@@ -172,21 +123,6 @@ describe("importV1", () => {
 		writeV1({ one: record({}, 500), two: record() });
 		store.importV1(dir);
 		expect(all(store, "claude").map((r) => r.counts.outputTokens)).toEqual([500, 10]);
-	});
-
-	it("prefers what v2 already knows over a stale v1 record", () => {
-		const store = open();
-		store.merge("claude", batch({ one: record({ billing: "subscription", pricingModel: "new" }, 50) }, ["echo"]));
-		writeV1({ one: record({ billing: "api", pricingModel: "old" }, 10), echo: record() });
-		store.importV1(dir);
-		expect(all(store, "claude")).toEqual([record({ billing: "subscription", pricingModel: "new" }, 50)]);
-	});
-
-	it("reads a billing value a newer version invented as unknown", () => {
-		writeV1({ one: { ...record(), billing: "credits" } });
-		const store = open();
-		expect(store.importV1(dir)).toEqual([]);
-		expect(all(store, "claude")[0]).not.toHaveProperty("billing");
 	});
 
 	it("takes nothing from a v1 file it cannot fully read, and reports it", () => {

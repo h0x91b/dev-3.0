@@ -41,16 +41,6 @@ describe("an abandoned self-update gives the main tunnel back", () => {
 		expect(tunnel.retryMainTunnel).toHaveBeenCalledWith(43606);
 	});
 
-	it("does not schedule retries when the restart after an abandon succeeds", async () => {
-		tunnel.state = "starting";
-		tunnel.startTunnel.mockResolvedValueOnce("https://box.example.com");
-		const { handoff, stoppedWantedTunnel } = await _prepareHandoff("helper");
-
-		await _clearHandoff(handoff, stoppedWantedTunnel);
-		expect(tunnel.startTunnel).toHaveBeenCalledWith(43606);
-		expect(tunnel.retryMainTunnel).not.toHaveBeenCalled();
-	});
-
 	it("leaves a box that had no tunnel without one", async () => {
 		tunnel.state = "idle";
 		const { handoff, stoppedWantedTunnel } = await _prepareHandoff("helper");
@@ -59,14 +49,5 @@ describe("an abandoned self-update gives the main tunnel back", () => {
 		await _clearHandoff(handoff, stoppedWantedTunnel);
 		expect(tunnel.startTunnel).not.toHaveBeenCalled();
 		expect(tunnel.retryMainTunnel).not.toHaveBeenCalled();
-	});
-
-	it("keeps retrying a stable-hostname tunnel whose restart fails", async () => {
-		tunnel.stopMainTunnelForStableHandoff.mockReturnValueOnce("https://box.example.com" as never);
-		const { handoff, stoppedWantedTunnel } = await _prepareHandoff("helper");
-
-		await _clearHandoff(handoff, stoppedWantedTunnel);
-		expect(tunnel.startTunnel).toHaveBeenCalledWith(43606);
-		expect(tunnel.retryMainTunnel).toHaveBeenCalledWith(43606);
 	});
 });

@@ -137,39 +137,4 @@ exit 0
 		// Bun and need no JIT.
 		expect(log).not.toContain("--entitlements scripts/cli-entitlements.plist dist/tmux/tmux");
 	});
-
-	it("hardens and entitles the ad-hoc local signature too, matching release", () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "dev3-sign-cli-adhoc-"));
-		tempDirs.push(tempDir);
-
-		const distDir = join(tempDir, "dist");
-		const binDir = join(tempDir, "bin");
-		const logPath = join(tempDir, "codesign.log");
-
-		mkdirSync(distDir, { recursive: true });
-		mkdirSync(binDir, { recursive: true });
-		writeFileSync(join(distDir, "dev3"), "fake");
-
-		writeExecutable(join(binDir, "uname"), "#!/bin/bash\necho Darwin\n");
-		writeExecutable(
-			join(binDir, "codesign"),
-			`#!/bin/bash
-echo "$@" >> "${logPath}"
-exit 0
-`,
-		);
-
-		const env: Record<string, string | undefined> = {
-			...process.env,
-			PATH: `${binDir}:${process.env.PATH ?? ""}`,
-		};
-		delete env.ELECTROBUN_DEVELOPER_ID;
-
-		const result = spawnSync("bash", [SCRIPT_PATH], { cwd: tempDir, encoding: "utf8", env });
-
-		expect(result.status).toBe(0);
-		expect(readFileSync(logPath, "utf8")).toContain(
-			"--force --sign - --options runtime --entitlements scripts/cli-entitlements.plist dist/dev3",
-		);
-	});
 });

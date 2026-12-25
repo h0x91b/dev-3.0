@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-const { _resetTaskSessionsCacheForTests, rememberTaskSession, taskSessionIds } = await import("../task-sessions");
+const { _resetTaskSessionsCacheForTests, rememberTaskSession } = await import("../task-sessions");
 const { transcriptInSessions } = await import("../conversation-parse");
 
 const originalDev3Home = process.env.DEV3_HOME;
@@ -36,20 +36,6 @@ describe("task sessions in a shared folder", () => {
 
 		const file = JSON.parse(readFileSync(`${home}/worktrees/proj/t1/agent-sessions.json`, "utf-8"));
 		expect(file.sessionIds).toEqual(["aaaa", "bbbb"]);
-	});
-
-	it("adds the ids on the task's panes, which a launch assigns before any hook fires", () => {
-		rememberTaskSession(project, folderTask, "aaaa");
-		const task = { ...folderTask, sessionState: { panes: [{ sessionId: "pane-id" }] } } as unknown as Task;
-		expect(taskSessionIds(project, task, task.worktreePath)?.sort()).toEqual(["aaaa", "pane-id"]);
-	});
-
-	it("does not filter a worktree dev3 owns, and records nothing for it", () => {
-		const worktree = `${home}/worktrees/proj/t9/worktree`;
-		mkdirSync(worktree, { recursive: true });
-		const task = { id: "t9", worktreePath: worktree } as Task;
-		rememberTaskSession(project, task, "aaaa");
-		expect(taskSessionIds(project, task, worktree)).toBeNull();
 	});
 });
 

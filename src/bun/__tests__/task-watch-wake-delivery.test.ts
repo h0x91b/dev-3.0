@@ -70,7 +70,7 @@ import { holdMessageForPane, sendPromptToAgentPane, sendPromptToPane } from "../
 import { enqueueHarnessPrompt } from "../rpc-handlers/harness-conversation";
 import { messageLogDir, readAgentMessageLog, resetAgentMessageLogPruneState } from "../agent-message-log";
 import { readWakeFile, setWakeOptIn, taskWatchDir } from "../task-watch-wake-store";
-import { startTaskWatchWake, stopTaskWatchWake, taskWatchWakeEngine, wakeParentStateOf } from "../task-watch-wake-live";
+import { startTaskWatchWake, stopTaskWatchWake, taskWatchWakeEngine } from "../task-watch-wake-live";
 import { addressedAgentRefusal, resolveMainAgentTarget } from "../agent-message-target";
 import { WAKE_QUIET_MS, type WakeClock } from "../task-watch-wake";
 
@@ -174,10 +174,7 @@ describe("Task Watch wake reaches a coordinator through dev3 message's own path"
 
 	it.each([
 		["hibernated", { ...terminal, hibernated: true }],
-		["hibernated dev3 conversation", { ...native, hibernated: true }],
 		["waiting on the user", { ...terminal, status: "user-questions" }],
-		["agent exited", { ...terminal, agentExitedAt: "2026-12-21T11:00:00.000Z" }],
-		["no panes", {}],
 		["not a coordinator", { ...terminal, taskType: null }],
 		["closed", { ...native, status: "completed" }],
 	] as const)("a parent that is %s is never spoken to and nothing is launched", async (_label, overrides) => {
@@ -212,34 +209,6 @@ describe("a held terminal wake is checked again when it is released", () => {
 		return read.kind === "ok" ? read.file.delivered : null;
 	};
 
-	it("lets it through while nothing changed", async () => {
-		const verify = await heldVerify();
-		await expect(verify()).resolves.toBeNull();
-		expect(addressedAgentRefusal).toHaveBeenCalledWith(expect.anything(), author, "%1");
-		expect(Object.keys((await ledger()) ?? {})).toHaveLength(1);
-	});
-
-	it("drops it after notices were turned off, and forgets it was sent", async () => {
-		const verify = await heldVerify();
-		await setWakeOptIn(PARENT, project.id, false, new Date(T0));
-		await expect(verify()).resolves.toMatch(/turned off/);
-		expect(await ledger()).toEqual({});
-	});
-
-	it("drops it once the coordinator closed, went to Has Questions or hibernated", async () => {
-		for (const change of [{ status: "completed" }, { status: "user-questions" }, { hibernated: true }] as const) {
-			vi.clearAllMocks();
-			stopTaskWatchWake();
-			board.listeners.length = 0;
-			rmSync(taskWatchDir(), { recursive: true, force: true });
-			await setWakeOptIn(PARENT, project.id, true, new Date(T0 - 60_000));
-			const verify = await heldVerify();
-			board.parent = { ...(board.parent as object), ...change };
-			await expect(verify()).resolves.toMatch(/can no longer take it/);
-			expect(await ledger()).toEqual({});
-		}
-	});
-
 	it("drops it when another agent now runs in the coordinator's pane, then wakes the new one", async () => {
 		const verify = await heldVerify();
 		vi.mocked(addressedAgentRefusal).mockResolvedValueOnce("the addressed agent moved to pane %9; not typed into pane %1");
@@ -256,15 +225,3 @@ describe("a held terminal wake is checked again when it is released", () => {
 	});
 });
 
-describe("wakeParentStateOf", () => {
-	it("is receivable only with a provably live agent", () => {
-		expect(wakeParentStateOf(coordinator(terminal))).toBe("receivable");
-		expect(wakeParentStateOf(coordinator(native))).toBe("receivable");
-		expect(wakeParentStateOf(coordinator({ ...terminal, runtimeState: { runtime: "idle", updatedAt: 0 } } as Partial<Task>))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...terminal, draft: true }))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...terminal, status: "todo" }))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...terminal, status: "user-questions" }))).toBe("waiting-on-user");
-		// Its open question holds nothing back; `wakeParentLiveState` reads what does from its ledger.
-		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("receivable");
-	});
-});

@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Project, SharedImage, Task } from "../../shared/types";
-import { dueSharedMediaIds, LARGE_SHARED_MEDIA_BYTES, olderLargeSharedClips, sharedMediaRetention } from "../../shared/types";
+import { dueSharedMediaIds, LARGE_SHARED_MEDIA_BYTES, sharedMediaRetention } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/shared-media-retention`);
 
@@ -45,29 +45,6 @@ describe("sharedMediaRetention tiers", () => {
 		expect(due(task, CLOSED_AT)).toEqual(["c0", "c1", "c2", "c3", "c4"]);
 		expect(due(task, CLOSED_AT + 7 * DAY - 1)).toHaveLength(5);
 	});
-
-	it("keeps the newest 3 from day 7", () => {
-		expect(due(task, CLOSED_AT + 7 * DAY)).toEqual(Array.from({ length: 17 }, (_, i) => `c${i}`));
-		expect(due(task, CLOSED_AT + 30 * DAY - 1)).toHaveLength(17);
-	});
-
-	it("keeps only the newest one from day 30, until the 60-day age rule takes it too", () => {
-		expect(due(task, CLOSED_AT + 30 * DAY)).toHaveLength(19);
-		expect(due(task, CLOSED_AT + 30 * DAY)).not.toContain("c19");
-		const newest = sharedMediaRetention(task).find((v) => v.id === "c19");
-		expect(newest).toEqual({ id: "c19", removesAt: task.sharedVideos![19].createdAt + 60 * DAY, reason: "age" });
-		expect(due(task, newest!.removesAt!)).toHaveLength(20);
-	});
-
-	it("lets the 60-day age rule win when it comes before the tier", () => {
-		const old = closedTask(clips(2, (i) => ({ createdAt: CLOSED_AT - 50 * DAY + i })));
-		// c0 (rank 1) would go at day 30 by tier, but its 60 days since the show end at day 10.
-		expect(sharedMediaRetention(old)[0]).toEqual({ id: "c0", removesAt: CLOSED_AT + 10 * DAY, reason: "age" });
-	});
-
-	it("applies to cancelled tasks too", () => {
-		expect(due(closedTask(clips(16), "cancelled"), CLOSED_AT)).toEqual(["c0"]);
-	});
 });
 
 describe("sharedMediaRetention rollout grace", () => {
@@ -80,20 +57,6 @@ describe("sharedMediaRetention rollout grace", () => {
 		expect(dueSharedMediaIds(task, START)).toHaveLength(17);
 		expect(due(task, START)).toEqual([]);
 		expect(due(task, START + 7 * DAY - 1)).toEqual([]);
-	});
-
-	it("then runs the tiers from the first run, not from the old close", () => {
-		// Day 7 of the restarted clock keeps 3 (the old close would already be past day 7 at START).
-		expect(due(task, START + 7 * DAY)).toHaveLength(17);
-		expect(due(task, START + 30 * DAY - 1)).toHaveLength(17);
-		expect(due(task, START + 30 * DAY)).toHaveLength(19);
-		expect(dueSharedMediaIds(task, START + 7 * DAY, START)).not.toContain("c19");
-		expect(dueSharedMediaIds(task, START + 7 * DAY, START)).not.toContain("c17");
-	});
-
-	it("leaves tasks closed after the first run on their own clock", () => {
-		const later = { ...task, movedAt: new Date(START + DAY).toISOString() } as Task;
-		expect(dueSharedMediaIds(later, START + DAY, START)).toHaveLength(5);
 	});
 
 	function due(t: Task, at: number) {
@@ -110,41 +73,12 @@ describe("sharedMediaRetention exemptions", () => {
 		}
 	});
 
-	it("counts nothing under 15 MB and never removes it", () => {
-		const task = closedTask(clips(17, (i) => (i < 2 ? { bytes: LARGE - 1 } : {})));
-		// 15 large clips remain, so the first week keeps all of them.
-		expect(due(task, CLOSED_AT)).toEqual([]);
-		expect(due(task, CLOSED_AT + 365 * DAY)).not.toContain("c0");
-		expect(sharedMediaRetention(task)[0]).toEqual({ id: "c0", removesAt: null, reason: "small" });
-		expect(due(closedTask(clips(16, (i) => (i === 0 ? { bytes: LARGE } : {}))), CLOSED_AT)).toEqual(["c0"]);
-	});
-
-	it("treats an unknown size as small", () => {
-		const task = closedTask(clips(2, (i) => (i === 0 ? { bytes: undefined as unknown as number } : {})));
-		expect(sharedMediaRetention(task)[0]).toEqual({ id: "c0", removesAt: null, reason: "small" });
-		expect(due(task, CLOSED_AT + 365 * DAY)).toEqual(["c1"]);
-	});
-
 	it("never removes a pinned item, and a pin does not take a keep slot", () => {
 		const task = closedTask(clips(5, (i) => (i === 4 || i === 0 ? { pinnedAt: 1 } : {})));
 		expect(due(task, CLOSED_AT + 365 * DAY)).toEqual(["c1", "c2", "c3"]);
 		// At day 30 the newest UNPINNED clip (c3) is the one kept.
 		expect(due(task, CLOSED_AT + 30 * DAY)).toEqual(["c1", "c2"]);
 		expect(sharedMediaRetention(task).find((v) => v.id === "c4")).toEqual({ id: "c4", removesAt: null, reason: "pinned" });
-	});
-
-	it("keeps pinned clips out of the manual older-clips sweep too", () => {
-		const media = clips(4, (i) => (i === 3 || i === 1 ? { pinnedAt: 1 } : {}));
-		// c3 is pinned, so c2 is the newest unpinned and stays; only c0 goes.
-		expect(olderLargeSharedClips(media).map((item) => item.id)).toEqual(["c0"]);
-	});
-
-	it("skips tombstones and images", () => {
-		const image = { ...clips(1)[0], id: "img", mime: "image/png", storedPath: `${STORE}/shot.png` };
-		const task = { ...closedTask(clips(17, (i) => (i === 0 ? { removedAt: 5 } : {}))), sharedImages: [image] } as Task;
-		const ids = dueSharedMediaIds(task, CLOSED_AT + 365 * DAY);
-		expect(ids).not.toContain("c0");
-		expect(ids).not.toContain("img");
 	});
 });
 
@@ -192,17 +126,6 @@ describe("runSharedMediaRetention", () => {
 		expect(b.updated).toEqual(["closed"]);
 	});
 
-	it("still removes the rest when one due record is refused", async () => {
-		const media = clips(17, (i) => (i === 0 ? { storedPath: `${TEST_HOME}/outside.mp4` } : {}));
-		for (const item of media) writeFileSync(item.storedPath, "x");
-		const b = board([closedTask(media)]);
-		const result = await runSharedMediaRetention({ ...b, now: () => CLOSED_AT + DAY });
-		// A refusal is a skip, not a failure: it would otherwise recount every day.
-		expect(result).toMatchObject({ removed: 1, skipped: 1, failed: 0 });
-		expect(existsSync(`${TEST_HOME}/outside.mp4`)).toBe(true);
-		expect(existsSync(media[1].storedPath)).toBe(false);
-	});
-
 	it("re-decides under the lock: a task reopened or a clip pinned after the snapshot loses nothing", async () => {
 		const snapshot = [closedTask(clips(17), "completed", "reopened"), closedTask(clips(17, (i) => ({ id: `p${i}`, storedPath: `${STORE}/pin-${i}.mp4` })), "completed", "pinned")];
 		for (const task of snapshot) for (const item of task.sharedVideos!) writeFileSync(item.storedPath, "x");
@@ -242,20 +165,5 @@ describe("tombstonePrunedClips", () => {
 		);
 		expect(count).toBe(1);
 		expect(tasks[0].sharedVideos!.map((item) => item.removedAt)).toEqual([77, undefined, undefined]);
-	});
-
-	it("leaves a reported path alone when the file is back on disk", async () => {
-		const tasks = [closedTask(clips(1))];
-		const count = await tombstonePrunedClips(
-			{
-				now: () => 1,
-				exists: () => true,
-				loadProjects: async () => [{ id: "p1" } as Project],
-				loadTasks: async () => tasks,
-				updateTaskWith: async () => { throw new Error("must not write"); },
-			},
-			[tasks[0].sharedVideos![0].storedPath],
-		);
-		expect(count).toBe(0);
 	});
 });

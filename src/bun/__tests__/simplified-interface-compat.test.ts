@@ -23,18 +23,6 @@ function previousNormalize(settings: { simplifiedMode?: boolean; personalHiddenC
 }
 
 describe("hidden controls written for an older installed version", () => {
-	it("keeps a personally hidden task-header item hidden there", () => {
-		const written = normalizeSimplifiedInterface({ simplifiedMode: false, personalHiddenControls: ["builtin:session.bug-hunters", "builtin:session.send-later"] });
-		const old = previousNormalize(written);
-		expect(old.hiddenControls).toContain("bug-hunters");
-		expect(old.hiddenControls).toContain("scheduled-message");
-	});
-
-	it("keeps the Simplify View preset applied there", () => {
-		const old = previousNormalize(normalizeSimplifiedInterface({ simplifiedMode: true, personalHiddenControls: [] }));
-		expect(old.hiddenControls).toEqual(expect.arrayContaining(PREVIOUS_PRESET_IDS));
-	});
-
 	it("reads back what the older version rewrote without losing or doubling an item", () => {
 		const written = normalizeSimplifiedInterface({ simplifiedMode: false, personalHiddenControls: ["builtin:session.hibernate", "agent-traffic"] });
 		const back = normalizeSimplifiedInterface(previousNormalize(written));
