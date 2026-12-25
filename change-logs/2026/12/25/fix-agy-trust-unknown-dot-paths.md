@@ -1,0 +1,1 @@
+Antigravity now asks its own trust question for a review worktree when the reviewed branch adds or changes a dot file or dot folder that dev3 does not know to be harmless, so a CLI update that reads a new settings folder cannot run foreign hooks unasked.
