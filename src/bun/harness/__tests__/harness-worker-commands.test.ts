@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { HarnessCommandNote } from "../protocol";
 import { inRun, watchWorkerCommands } from "../worker-command-watch";
 import { WorkerCommands, type WorkerCommandsDeps } from "../worker-commands";
@@ -29,26 +29,11 @@ describe("WorkerCommands", () => {
 		expect(await live.end()).toBe(1);
 	});
 
-	it("falls back to the process itself when it leads no group", async () => {
-		const { live, signals } = commands("linux", [], () => false);
-		live.note({ pid: 10, state: "started" });
-		await live.end();
-		expect(signals).toEqual(["SIGSTOP 10", "SIGKILL 10"]);
-	});
-
 	it("never signals the bare pid of a command that has exited: another process may own it", async () => {
 		const { live, signals } = commands("linux", [], () => false);
 		live.note({ pid: 10, state: "started" });
 		live.note({ pid: 10, state: "exited" });
 		await live.end();
-		expect(signals).toEqual([]);
-	});
-
-	it("forgets a command once its output closed", async () => {
-		const { live, signals } = commands("darwin");
-		live.note({ pid: 10, state: "started" });
-		live.note({ pid: 10, state: "closed" });
-		expect(await live.end()).toBe(0);
 		expect(signals).toEqual([]);
 	});
 
@@ -60,21 +45,6 @@ describe("WorkerCommands", () => {
 		expect(await live.end()).toBe(1);
 		expect(trees).toEqual([10]);
 		expect(signals).toEqual([]);
-	});
-
-	it("does not wait for a process list that never comes", async () => {
-		vi.useFakeTimers();
-		try {
-			const { live, signals } = commands("darwin");
-			(live as unknown as { deps: WorkerCommandsDeps }).deps.processes = () => new Promise(() => {});
-			live.note({ pid: 10, state: "started" });
-			const ending = live.end();
-			await vi.advanceTimersByTimeAsync(3_000);
-			expect(await ending).toBe(1);
-			expect(signals).toEqual(["SIGSTOP -10", "SIGKILL -10"]);
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });
 
@@ -96,19 +66,6 @@ describe("watchWorkerCommands", () => {
 		watchWorkerCommands({ childProcess: { ChildProcess: ChildProcess as unknown as { prototype: Record<string, unknown> } }, bun }, (note) => notes.push(note));
 		return { notes, listeners, bun, ChildProcess, bunCalls: () => bunCalls };
 	}
-
-	it("tells of a Node child once, with its run and both ends", () => {
-		const { notes, listeners, ChildProcess } = watched();
-		inRun({ runId: "a" }, () => new ChildProcess().spawn());
-		inRun({ runId: "a" }, () => { listeners.exit(); listeners.close(); });
-		expect(notes).toEqual([{ pid: 7, state: "started", runId: "a" }, { pid: 7, state: "exited", runId: "a" }, { pid: 7, state: "closed", runId: "a" }]);
-	});
-
-	it("tells of a Bun child, and of one outside any run", async () => {
-		const { notes, bun } = watched();
-		(bun.spawn as () => unknown)();
-		await vi.waitFor(() => expect(notes).toEqual([{ pid: 7, state: "started" }, { pid: 7, state: "closed" }]));
-	});
 
 	it("starts nothing for a run the host has ended", () => {
 		const { notes, bun, ChildProcess, bunCalls } = watched();

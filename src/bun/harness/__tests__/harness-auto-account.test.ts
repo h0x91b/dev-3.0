@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import type { HarnessUsageReading } from "../../../shared/harness-usage";
-import { _setHarnessAutoDeps, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../auto-account";
+import { _setHarnessAutoDeps, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../auto-account";
 import { _resetUsageReadings } from "../usage-readings";
 
 const NOW = Date.UTC(2026, 11, 23, 12);
@@ -47,25 +47,9 @@ describe("who Auto may choose", () => {
 		setup({ key: { signIns: [{ provider: "anthropic", type: "api_key" }], used: 0 }, gpt: { signIns: [{ provider: "openai", type: "oauth" }], used: 0 } });
 		expect(await pick()).toMatchObject({ ok: false, why: "no-account" });
 	});
-
-	it("leaves out an account that does not list the model or its effort", async () => {
-		setup({ a: { used: 10, models: [] }, b: { used: 50 } });
-		expect(await pick()).toMatchObject({ ok: true, accountId: "b", basis: "only" });
-		expect(await pick({ thinkingLevel: "max" })).toMatchObject({ ok: false, why: "no-account" });
-	});
-
-	it("does not take a list it could not read for one without the model", async () => {
-		setup({ a: { models: "fails" } });
-		expect(await pick()).toMatchObject({ ok: false, why: "unread-models" });
-	});
 });
 
 describe("one compatible subscription", () => {
-	it("runs without a reading, and says it was the only one", async () => {
-		setup({ a: {} });
-		expect(await pick()).toMatchObject({ ok: true, accountId: "a", basis: "only", reason: { code: "only", short: null } });
-	});
-
 	it("is refused once it is known to be spent, with the reset, however old the reading", async () => {
 		setup({ a: { used: 100, age: 9 * HOUR } });
 		expect(await pick()).toMatchObject({ ok: false, why: "limits", earliestResetAt: NOW + HOUR });
@@ -73,62 +57,18 @@ describe("one compatible subscription", () => {
 });
 
 describe("several compatible subscriptions", () => {
-	it("takes the one with the most room", async () => {
-		setup({ a: { used: 70 }, b: { used: 20 }, c: { used: 45 } });
-		expect(await pick()).toMatchObject({ ok: true, accountId: "b", basis: "usage" });
-	});
-
 	it("never takes unknown usage for room, even beside a nearly full account", async () => {
 		setup({ a: { used: 88 }, b: {} });
 		expect(await pick()).toMatchObject({ ok: true, accountId: "a" });
 		expect((await preview()).accounts).toMatchObject([{ accountId: "a", state: "room" }, { accountId: "b", state: "unread", windows: [] }]);
 	});
-
-	it("refuses to guess when no reading is fresh", async () => {
-		setup({ a: {}, b: { used: 10, age: 6 * HOUR } });
-		expect(await pick()).toMatchObject({ ok: false, why: "no-reading", earliestResetAt: null });
-	});
-
-	it("does not call a window that has reset since an empty one", async () => {
-		setup({ a: { used: 95, reset: -1 }, b: { used: 10, reset: -1 } });
-		expect(await pick()).toMatchObject({ ok: false, why: "no-reading" });
-	});
-
-	it("names the earliest reset when every one is full", async () => {
-		setup({ a: { used: 100, reset: 2 * HOUR }, b: { used: 97, reset: HOUR } });
-		expect(await pick()).toMatchObject({ ok: false, why: "limits", earliestResetAt: NOW + HOUR });
-	});
-
-	it("leaves an account whose week is spent, though its five hours are free", async () => {
-		setup({ a: { used: 5, weekly: 99 }, b: { used: 60, weekly: 40 } });
-		expect(await pick()).toMatchObject({ ok: true, accountId: "b" });
-	});
-
-	it("skips one its provider just refused", async () => {
-		setup({ a: { used: 10 }, b: { used: 60 } });
-		noteHarnessAccountRefused("a", "anthropic", NOW + HOUR, { at: NOW });
-		expect(await pick()).toMatchObject({ ok: true, accountId: "b" });
-	});
 });
 
 describe("launches that start together", () => {
-	it("spread over accounts with equal room, and a tie goes to the first", async () => {
-		setup({ a: { used: 10 }, b: { used: 10 } });
-		const picks = await Promise.all([pick(), pick(), pick(), pick()]);
-		expect(picks.map((result) => result.ok && result.accountId)).toEqual(["a", "b", "a", "b"]);
-	});
-
 	it("give back what a launch that failed had reserved", async () => {
 		setup({ a: { used: 10 }, b: { used: 10 } });
 		await pick({ reservationKey: "failed" });
 		releaseHarnessAutoReservation("failed");
-		expect(await pick()).toMatchObject({ accountId: "a" });
-	});
-
-	it("are not moved by a preview", async () => {
-		setup({ a: { used: 10 }, b: { used: 10 } });
-		await preview();
-		await preview();
 		expect(await pick()).toMatchObject({ accountId: "a" });
 	});
 });

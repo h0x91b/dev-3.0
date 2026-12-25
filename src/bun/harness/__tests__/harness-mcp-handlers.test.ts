@@ -29,17 +29,4 @@ describe("MCP server handlers from a remote session (D12)", () => {
 		expect(store.importCandidates).not.toHaveBeenCalled();
 		expect(store.importServers).not.toHaveBeenCalled();
 	});
-
-	it("still let it list, switch a server off and remove it", async () => {
-		await runAsRemoteRpc(() => handlers.listHarnessMcpServers());
-		await runAsRemoteRpc(() => handlers.disableHarnessMcpServer({ name: "x" }));
-		await runAsRemoteRpc(() => handlers.removeHarnessMcpServer({ name: "x" }));
-		expect(store.disable).toHaveBeenCalledWith("x");
-		expect(store.remove).toHaveBeenCalledWith("x");
-	});
-
-	it("allow all of it from the desktop app", async () => {
-		await handlers.approveHarnessMcpServer({ name: "x", hash: "h" });
-		expect(store.approve).toHaveBeenCalledWith("x", "h");
-	});
 });

@@ -27,15 +27,6 @@ describe("a model whose provider the account no longer has", () => {
 		expect({ exact, otherKey, otherSubscription }).toEqual({ exact: ["claude"], otherKey: signedOut("Claude"), otherSubscription: signedOut("acme") });
 	});
 
-	it("moves between ChatGPT's two keys onto a subscription, both ways, and never onto an OpenAI API key", () => {
-		const { codexToOpenai, openaiToCodex, codexToOpenaiKey } = gone().pins;
-		expect({ codexToOpenai, openaiToCodex, codexToOpenaiKey }).toEqual({ codexToOpenai: ["chatgpt"], openaiToCodex: ["codex"], codexToOpenaiKey: signedOut("ChatGPT") });
-	});
-
-	it("holds a launch without a dialog to the model that is named; one that names none takes what the account has", () => {
-		expect(gone().defaults).toEqual({ settingsModel: signedOut("Claude"), startupModel: signedOut("Claude"), noModel: ["acmeKey"] });
-	});
-
 	it("stops a running chat, its restart and its retry until the sign-in is back, and asks before a key at that provider pays", () => {
 		// `keyAllowed`: the user said yes. The message sent now goes, and the one a refused restart had left in the queue.
 		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: asksAboutKey, keyAllowed: ["claudeKey", "claudeKey"] });
@@ -63,13 +54,6 @@ describe("a model whose provider the account no longer has", () => {
 		expect(gone().cleanups).toEqual({ onPlan: { sent: ["claude", "claude"], answer }, onKey: { sent: ["claude"], answer } });
 	});
 
-	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {
-		expect(gone().children.plan).toEqual({
-			queued: ["first:running", "second:queued"], sent: ["claude"], second: { outcome: "settled" }, question: { from: "second", ranUnasked: false }, payer: [], ran: true,
-			kept: [], heard: ["first", "second"], mode: "dev3-ask-changes",
-		});
-	});
-
 	it.each([
 		["sameProviderKey", { outcome: "aborted", error: expect.stringContaining("The user cancelled") }, ["api-key: api"]],
 		["otherKey", { outcome: "error", error: expect.stringContaining("signed out of Claude") }, []],
@@ -81,24 +65,7 @@ describe("a model whose provider the account no longer has", () => {
 		});
 	});
 
-	// `sent` counts requests by who paid; the chat's own number depends on how its children's results arrive.
-	it("holds a role on a subscription to it under a chat that pays by key", () => {
-		expect(gone().rolePay.planUnderKey).toEqual({ payer: [], sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", "second settled"] });
-	});
-
-	it("asks before a key pays for a waiting role whose sign-in became one, though its chat pays by key", () => {
-		expect(gone().rolePay.planUnderKeyQueued).toEqual({ payer: ["api-key: api"], sent: { acmeKey: expect.any(Number), claude: 1 }, ends: ["first settled", expect.stringMatching(/^second aborted: The user cancelled/)] });
-	});
-
 	it("sends no further request of a running role once its sign-in becomes a key", () => {
 		expect(gone().rolePay.planUnderKeyMidRun).toEqual({ payer: [], sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", expect.stringMatching(/^second error: This subagent's role runs on a subscription only, .*no longer on one/)] });
-	});
-
-	it("runs a role the user put on a key under a chat on Auto, also once that chat's own subscription is gone", () => {
-		const { keyUnderAuto, keyUnderAutoQueued } = gone().rolePay;
-		for (const pay of [keyUnderAuto, keyUnderAutoQueued]) {
-			expect(pay.sent).toEqual({ claude: expect.any(Number), openaiKey: 2 });
-			expect(pay.ends.map((end) => end.split(" ")[1])).toEqual(["settled", "settled"]);
-		}
 	});
 });

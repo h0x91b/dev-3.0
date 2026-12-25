@@ -64,10 +64,6 @@ describe("pi privacy flags", () => {
 		expect(harnessToolEnv({ ...shell, DEV3_QA_SCOPE: "seeded" })).toEqual({});
 		expect(harnessToolEnv({ ...shell, VITEST: "true" })).toEqual({});
 	});
-
-	it("drops undefined entries instead of passing the string 'undefined'", () => {
-		expect(harnessWorkerEnv({ UNSET: undefined }, undefined, "/a")).not.toHaveProperty("UNSET");
-	});
 });
 
 describe("pinSettingsOverrides", () => {

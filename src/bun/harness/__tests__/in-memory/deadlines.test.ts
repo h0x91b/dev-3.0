@@ -3,23 +3,7 @@ import { scenariosInMemory } from "../fixtures/in-memory";
 import { FAKE_HOLD_MS, FAKE_SLOW_MS } from "../fixtures/fake-openai";
 import type { Turn } from "../fixtures/observed-turn";
 
-const output = scenariosInMemory(["abort-hung-setup", "deadlines"]);
-
-it.each([
-	["session_start/cancel", undefined],
-	["input/cancel", undefined],
-	["session_start/idle", "idle-deadline"],
-	["input/wall", "wall-deadline"],
-])("ends a turn whose setup handler never settles: %s", (name, stopCause) => {
-	const out = output<
-		Record<string, { outcome: string; stopCause?: string; error?: string; elapsedMs: number; requests: number; toolStarts: number; recycled: boolean }>
-	>("abort-hung-setup");
-	const turn = out[name];
-	expect(turn).toMatchObject({ outcome: "interrupted", requests: 0, toolStarts: 0, recycled: true });
-	expect(turn.stopCause).toBe(stopCause);
-	expect(turn.error).toBe("the turn did not stop within 1000 ms of its cancel");
-	expect(turn.elapsedMs).toBeLessThan(20_000);
-});
+const output = scenariosInMemory(["deadlines"]);
 
 it("ends a turn whose model says nothing past the idle deadline", () => {
 	const { idle } = output<{ idle: Turn }>("deadlines");

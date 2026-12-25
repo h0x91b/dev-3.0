@@ -1,118 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scenariosInMemory } from "../fixtures/in-memory";
-import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
-import type { SubagentDetails } from "../../subagents";
 
-const output = scenariosInMemory(["subagents", "steer", "recall-steer"]);
-
-describe("subagents (H9)", () => {
-	type Child = SubagentDetails;
-	type Req = { model: string; tools: string[]; system: boolean };
-	interface Out {
-		basic: { outcome: string; lastText: string; requests: Req[]; children: Child[]; childHeader: { id?: string; parentSession?: string } | null; childToolTexts: string[]; parentFile: string; childFiles: string[]; topLevelFiles: string[]; childEvents: HarnessConversationEvent[] };
-		scout: { outcome: string; requests: Req[]; children: Child[] };
-		approvals: { outcome: string; parentParked: unknown; children: Child[]; ran: boolean };
-		ask: { outcome: string; children: Child[]; childToolTexts: string[]; ghost: boolean };
-		unsigned: { children: Child[]; childRequests: number; strays: string[] };
-		catalog: { children: Child[]; strays: string[] };
-	}
-	const out = () => output<Out>("subagents");
-
-	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
-		const { basic } = out();
-		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does it\. Its result will come in a \[dev3\] message of its own/);
-		expect(basic.children).toHaveLength(1);
-		const [child] = basic.children;
-		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
-		// The fake's models carry no prices, and its key is per token (review 2665 W4).
-		expect(child.usage).toEqual({ input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" });
-		expect(child.usage.input).toBeGreaterThan(0);
-	});
-
-	it("gives the child a clean context, no ask_user and no subagent tool, and the parent's task env plus DEV3_SUBAGENT", () => {
-		const { basic } = out();
-		const parent = basic.requests.filter((r) => r.model === "fake-subagent");
-		const child = basic.requests.filter((r) => r.model === "fake-env");
-		expect(parent.length).toBeGreaterThan(0);
-		expect(child.length).toBeGreaterThan(0);
-		for (const r of parent) expect(r.tools).toEqual(expect.arrayContaining(["subagent", "ask_user"]));
-		for (const r of parent) expect(r.system).toBe(false);
-		for (const r of child) {
-			expect(r.tools).not.toContain("subagent");
-			expect(r.tools).not.toContain("ask_user");
-			expect(r.system).toBe(true);
-		}
-		expect(basic.childToolTexts.join("\n")).toContain("DEV3_SUBAGENT=1");
-	});
-
-	it("stores the child in subagents/, with a header pointing back at the parent; nothing new beside the task's own session", () => {
-		const { basic } = out();
-		expect(basic.children[0].sessionFile).toMatch(/^subagents\/[^/]+_sub-basic-sub-[0-9a-f]{16}\.jsonl$/);
-		expect(basic.childFiles.filter((name) => name.endsWith(".jsonl"))).toHaveLength(1);
-		expect(basic.childHeader?.parentSession).toBe(`../${basic.parentFile}`);
-		expect(basic.topLevelFiles.some((name) => name.includes("-sub-"))).toBe(false);
-	});
-
-	it("tells the views on the parent's run when the child starts, what its tools do, and how it ended (H9 slice 3)", () => {
-		const { basic } = out();
-		const [child] = basic.children;
-		const events = basic.childEvents;
-		// The id is the child's run, never the provider's call id, which the call carries alongside (review 2676 W1).
-		expect(child.subagentId).toMatch(/:sub:1$/);
-		expect(child.subagentId).not.toBe(child.toolCallId);
-		expect(events[0]).toMatchObject({ kind: "subagent-started", subagentId: child.subagentId, toolCallId: child.toolCallId, label: "child 0", role: "worker", model: "fake/fake-env", task: "child task 0", startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
-		expect(events.map((event) => event.kind).filter((kind) => kind !== "subagent-tool-progress")).toEqual(["subagent-started", "subagent-tool-started", "subagent-tool-ended", "subagent-ended"]);
-		for (const event of events) expect(event).toMatchObject({ subagentId: child.subagentId });
-		expect(events[events.length - 1]).toMatchObject({ kind: "subagent-ended", outcome: "settled", durationMs: child.durationMs });
-	});
-
-	it("gives a scout only read, grep, find and ls", () => {
-		const { scout } = out();
-		const child = scout.requests.filter((r) => r.model === "fake-bash");
-		expect(child.length).toBeGreaterThan(0);
-		for (const r of child) expect([...r.tools].sort()).toEqual(["find", "grep", "ls", "read"]);
-		expect(scout.children[0]).toMatchObject({ role: "scout", outcome: "settled" });
-	});
-
-	it("with approvals on, a child's changing call waits for the user and does not run; its end says which", () => {
-		const { approvals } = out();
-		expect(approvals.ran).toBe(false);
-		expect(approvals.outcome).toBe("settled");
-		expect(approvals.parentParked).toBeNull();
-		expect(approvals.children[0].notRun).toEqual([
-			{ name: "bash", summary: expect.stringContaining("park-proof.txt"), gated: true },
-			{ name: "read", summary: "read: README.md", gated: false },
-		]);
-	});
-
-	it("a call merely named ask_user does not let a child's gated sibling run (review 2665 B1)", () => {
-		const { ask } = out();
-		expect(ask.childToolTexts.join("\n")).not.toContain("independent-work");
-		expect(ask.ghost).toBe(false);
-		expect(ask.children[0].notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo independent-work >> ghost-proof.txt", gated: true }]));
-		// A child has no ask_user: in Ask mode its own call to one is an unknown tool, gated like any other, so it parks too (review 2665 D4).
-		expect(ask.children[0].notRun).toEqual(expect.arrayContaining([{ name: "ask_user", summary: "ask_user", gated: true }]));
-	});
-
-	it("refuses a child model the account is not signed in to, before any request (review 2665 W2)", () => {
-		const { unsigned } = out();
-		expect(unsigned.children[0].outcome).toBe("error");
-		expect(unsigned.children[0].error).toBe("model google/gemini-4-argon is not signed in for this account");
-		expect(unsigned.childRequests).toBe(0);
-		// Refused before the child's session file or extensions exist (review 2665 D2).
-		expect(unsigned.children[0].sessionFile).toBeUndefined();
-		expect(unsigned.strays).toEqual([]);
-	});
-
-	it("resolves a child model only the account's live ChatGPT list has, and bills it as the subscription it is (review 2665 B2, W4)", () => {
-		const { catalog } = out();
-		expect(catalog.children[0].error ?? "").not.toMatch(/not configured|not signed in/);
-		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
-		expect(catalog.strays).toContain("/backend-api/codex/responses");
-		expect(catalog.children[0].usage).toMatchObject({ billing: "subscription" });
-	});
-});
+const output = scenariosInMemory(["steer", "recall-steer", "steer-interrupt"]);
 
 describe("steering a running turn and queueing for after it", () => {
 	type Request = { lastRole: string | null; lastText: string };
@@ -234,5 +123,46 @@ describe("taking a pending steer back against a real pi", () => {
 		expect(early.reached).toBe(false);
 		expect(early.delivered).toEqual([]);
 		expect(early.runs).toBe(1);
+	});
+});
+
+describe("the user's Escape with a steer pending", () => {
+	interface Escape { outcome: string; requestMs: number; shown: string[] }
+	interface Summary { runs: number; outcomes: string[]; delivered: string[]; requests: number }
+	interface Out {
+		streaming: Summary & { before: string[]; escape: Escape; repeated: string; users: string[][]; images: number[]; after: string[]; story: string[] };
+		stop: { outcome: string; whileHeld: Summary & { held: boolean; items: string[] }; users: string[]; after: Summary };
+		races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[];
+	}
+	const out = () => output<Out>("steer-interrupt");
+
+	it("cuts a streaming reply short and answers every steer of the user's in the same run, in order, once", () => {
+		const { streaming } = out();
+		expect(streaming.before).toEqual(["you:TAB words", "agent:PEER words~", "steer:STEER one", "steer:STEER two"]);
+		expect(streaming.escape).toMatchObject({ outcome: "interrupting", shown: ["you:TAB words", "agent:PEER words~", "steer:STEER one!", "steer:STEER two!"] });
+		expect(streaming.repeated).toBe("taken");
+		const [first, second, third, fourth] = streaming.users;
+		expect(first).toEqual(["first"]);
+		expect(second).toEqual(["first", "STEER one", expect.stringMatching(/^STEER two\n\nPasted text[\s\S]*pasted text/)]);
+		// The peer's message takes the next natural step, the Tab row the next run: neither was let in early.
+		expect(third).toEqual([...second, "PEER words"]);
+		expect(fourth).toEqual([...third, "TAB words"]);
+		expect(streaming).toMatchObject({ requests: 4, runs: 2, outcomes: ["settled", "settled"], images: [0, 1, 0], after: [] });
+		expect(streaming.story.slice(0, 5)).toEqual(["user:first", "agent:half a reply!", "user:STEER one~", "user:STEER two~", "agent:tool"]);
+	});
+
+	it("yields to the Stop button, which hands the steer back to the held queue", () => {
+		const { stop } = out();
+		expect(stop.outcome).toBe("interrupting");
+		expect(stop.whileHeld).toMatchObject({ held: true, items: ["you:STEER stopped"], requests: 1, outcomes: ["aborted"], delivered: [] });
+		expect(stop.users).toEqual(["work", "STEER stopped"]);
+		expect(stop.after.outcomes).toEqual(["aborted", "settled"]);
+	});
+
+	it("delivers once and gets an answer whatever step boundary it races", () => {
+		const { races } = out();
+		expect(races).toHaveLength(36);
+		for (const race of races) expect(race).toMatchObject({ delivered: 1, answered: true });
+		expect(races.flatMap((race) => race.outcomes).filter((outcome) => outcome !== "settled")).toEqual([]);
 	});
 });

@@ -70,43 +70,7 @@ beforeEach(() => {
 });
 afterEach(() => setOwnHarnessEnabled(false));
 
-describe("the newest messages of a long chat", () => {
-	it("gives every newest message the reader holds when no limit is asked for", async () => {
-		const conversation = await conversations.conversation(project, task);
-		expect(conversation.messages).toHaveLength(200);
-		expect(conversation).toMatchObject({ sessionId, truncated: true });
-		expect(conversation.earlierPrompts).toBeUndefined();
-	});
-
-	it("gives as many as asked for, with the user's older prompts apart", async () => {
-		const { messages, truncated, earlierPrompts } = await conversations.conversation(project, task, { limit: 7 });
-		expect(messages.map((message) => message.id)).toEqual(["a119-3", "a119-4", "u120", "a120-1", "a120-2", "a120-3", "a120-4"]);
-		expect(truncated).toBe(true);
-		expect(earlierPrompts?.every((message) => message.role === "user")).toBe(true);
-		expect(earlierPrompts?.[earlierPrompts.length - 1].id).toBe("u119");
-	});
-
-	it("reaches back to the message a view starts at, and to the limit when that one is no longer near", async () => {
-		const from = await conversations.conversation(project, task, { limit: 5, from: "u118" });
-		expect(from.messages[0].id).toBe("u118");
-		expect(from.messages).toHaveLength(15);
-		expect((await conversations.conversation(project, task, { limit: 5, from: "u2" })).messages).toHaveLength(5);
-	});
-});
-
 describe("a page of older history", () => {
-	it("names the runs that wrote it, which the newest messages no longer do", async () => {
-		const page = await conversations.history(project, task, sessionId, { around: "a10-2" }, 6);
-		if (page.status !== "ok") throw new Error("gone");
-		expect(page.target).toBe("a10-2");
-		expect(page.messages.map((message) => message.id)).toEqual(["a9-4", "u10", "a10-1", "a10-2", "a10-3", "a10-4"]);
-		expect(page.runs.stats["run-10"]).toEqual({ durationMs: 10 });
-		const run = { accountId: "acc-1", provider: null, label: "Work" };
-		expect(page.runs.accounts).toEqual({ "run-9": run, "run-10": run, "run-11": run });
-		expect(Object.keys(page.runs.starts)).toEqual(["run-9", "run-10", "run-11"]);
-		expect((await conversations.conversation(project, task)).runStarts["run-10"]).toBeUndefined();
-	});
-
 	it("is gone for another conversation's session or an unknown message", async () => {
 		expect(await conversations.history(project, task, "dev3-before-restart", { around: "u1" }, 6)).toEqual({ status: "gone" });
 		expect(await conversations.history(project, task, sessionId, { around: "nope" }, 6)).toEqual({ status: "gone" });

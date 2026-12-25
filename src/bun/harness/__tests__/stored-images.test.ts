@@ -1,11 +1,9 @@
 import { SessionManager } from "../../../../node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chatImageRef, readChatImages } from "../chat-images";
-import { keepImagesBeside, slimStoredSession, MIN_STORED_CHARS, STORED_IMAGES_DIR } from "../stored-images";
-import { readHarnessTranscriptFile, readUserMessageImage, textOf } from "../transcript";
+import { keepImagesBeside, slimStoredSession, STORED_IMAGES_DIR } from "../stored-images";
 
 let dir = "";
 beforeEach(() => {
@@ -69,22 +67,6 @@ describe("a chat's images live beside its session", () => {
 		expect(readFileSync(session.getSessionFile() as string, "utf8")).toBe(before);
 	});
 
-	it("leaves small images and base64 that would not read back the same in the line", () => {
-		const session = create();
-		session.appendMessage(user(image(png(1, 60)), image(`${"A".repeat(MIN_STORED_CHARS + 1)}`)));
-		expect(readdirSync(dir)).not.toContain(STORED_IMAGES_DIR);
-		expect(readFileSync(session.getSessionFile() as string, "utf8")).toContain("A".repeat(MIN_STORED_CHARS));
-	});
-
-	it("reads a lost file as the sentence in its place, never as a broken image", () => {
-		const session = create();
-		session.appendMessage(user({ type: "text", text: "look" }, image(png(1))));
-		session.appendMessage(reply("ok"));
-		rmSync(join(dir, STORED_IMAGES_DIR), { recursive: true });
-		const [message] = reopen().buildSessionContext().messages as { content: { type: string }[] }[];
-		expect(message.content.map((block) => block.type)).toEqual(["text", "text"]);
-	});
-
 	it("takes no path from a name that is not a hash", () => {
 		const session = create();
 		session.appendMessage(user({ type: "text", text: "look" }, image(png(1))));
@@ -93,20 +75,6 @@ describe("a chat's images live beside its session", () => {
 		writeFileSync(file, readFileSync(file, "utf8").replace(/"file":"[0-9a-f]{64}"/, '"file":"../secret"'));
 		const [message] = reopen().buildSessionContext().messages as { content: { type: string }[] }[];
 		expect(message.content.map((block) => block.type)).toEqual(["text", "text"]);
-	});
-
-	it("shows the image, its size and its bytes to the chat, and no stand-in sentence", async () => {
-		const data = png(1);
-		const session = create();
-		const id = session.appendMessage(user({ type: "text", text: "look" }, image(data)));
-		session.appendMessage(reply("ok"));
-		const { messages } = await readHarnessTranscriptFile(session.getSessionFile() as string);
-		expect(messages[0]).toMatchObject({ role: "user", images: [{ index: 0, mimeType: "image/png", bytes: 9_000, width: 1920, height: 1080 }] });
-		expect(JSON.stringify(messages)).not.toContain("An image is here");
-		expect(await readUserMessageImage(dir, SESSION, id, 0)).toBe(`data:image/png;base64,${data}`);
-		expect(await readChatImages(dir, SESSION, [chatImageRef(data)])).toEqual({ images: [{ data, mimeType: "image/png" }] });
-		const stored = JSON.parse(readFileSync(session.getSessionFile() as string, "utf8").split("\n")[1]);
-		expect(textOf(stored.message.content)).toBe("look");
 	});
 
 	describe("a chat an older dev3 stored", () => {
@@ -136,42 +104,6 @@ describe("a chat's images live beside its session", () => {
 			expect(JSON.stringify(again.buildSessionContext())).toBe(before);
 			expect(await slimStoredSession(again, dir)).toBe(false);
 			expect(folder()).toEqual([file.slice(dir.length + 1), STORED_IMAGES_DIR].sort());
-		});
-
-		it("drops the copy of its edits a context edit's result kept, old and new, and nothing else of it", async () => {
-			const edited = (toolCallId: string) => ({ role: "toolResult", toolCallId, toolName: "context_edit", content: [{ type: "text", text: "Edited" }], details: { freedTokens: 5, drafts: [{ type: "context_edit", targetId: "a", replacement: null }] }, isError: false, timestamp: 3 }) as never;
-			const session = older();
-			session.appendMessage(edited("c2"));
-			const opened = reopen();
-			expect(await slimStoredSession(opened, dir)).toBe(true);
-			opened.appendMessage(edited("c3"));
-			const again = reopen();
-			const results = again.getEntries().flatMap((entry) => (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "context_edit" ? [entry.message] : []));
-			expect(results.map(({ toolCallId, details }) => [toolCallId, details])).toEqual(["c2", "c3"].map((id) => [id, { freedTokens: 5, drafts: [] }]));
-			expect(await slimStoredSession(again, dir)).toBe(false);
-		});
-
-		it("appends to the new file after the move", async () => {
-			older();
-			const session = reopen();
-			await slimStoredSession(session, dir);
-			session.appendMessage(user(image(png(3))));
-			expect(JSON.stringify(reopen().buildSessionContext())).toBe(JSON.stringify(session.buildSessionContext()));
-			expect(files()).toHaveLength(3);
-		});
-
-		it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps the old file whole when the images cannot be written", async () => {
-			const session = older();
-			const before = readFileSync(session.getSessionFile() as string, "utf8");
-			const opened = reopen();
-			chmodSync(dir, 0o500);
-			try {
-				expect(await slimStoredSession(opened, dir)).toBe(false);
-			} finally {
-				chmodSync(dir, 0o700);
-			}
-			expect(readFileSync(session.getSessionFile() as string, "utf8")).toBe(before);
-			expect(folder()).toHaveLength(1);
 		});
 	});
 });

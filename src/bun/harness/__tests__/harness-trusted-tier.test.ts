@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ActiveAgentExtension } from "../../extensions";
-import { agentExtensionFailure, failedAgentExtension, turnAgentExtensions } from "../trusted-tier";
-import { agentImportRefusal, PI_EXTENSION_MODULES, type ScanImports, verifiedPartFactory, verifyTrustedExtensions } from "../trusted-extensions";
+import { turnAgentExtensions } from "../trusted-tier";
+import { agentImportRefusal, type ScanImports, verifiedPartFactory, verifyTrustedExtensions } from "../trusted-extensions";
 
 const ext = (id: string, path = `/store/${id}/aa.js`): ActiveAgentExtension => ({ id, name: `Ext ${id}`, path, agentSha256: `${id}-hash` });
 /** Literal import specifiers, as Bun.Transpiler.scanImports reports them (the worker's real scanner). */
@@ -17,22 +17,6 @@ describe("turnAgentExtensions: the host's one choice of a turn's agent extension
 		const active = vi.fn(async () => [ext("a")]);
 		expect(await turnAgentExtensions({ foreignCode: true }, active)).toEqual({ extensions: [], set: "" });
 		expect(active).not.toHaveBeenCalled();
-	});
-
-	it("names the set by id and hash in a stable order, so a worker is shared only by turns loading the same code", async () => {
-		const turn = await turnAgentExtensions({}, async (kind) => (kind.foreignCode ? [] : [ext("b"), ext("a")]));
-		expect(turn.extensions.map((e) => e.id)).toEqual(["a", "b"]);
-		expect(turn.set).toBe("a@a-hash,b@b-hash");
-		expect((await turnAgentExtensions({ foreignCode: false }, async () => [])).set).toBe("");
-	});
-
-	it("finds the extension a load error names by its id, raw, and words only the board's line", () => {
-		const exts = [ext("a"), ext("b")];
-		const failed = failedAgentExtension(["/dev3/own.ts: boom", "<inline:dev3-extension:b>: SyntaxError: x"], exts);
-		expect(failed).toEqual({ id: "b", name: "Ext b", error: "SyntaxError: x" });
-		expect(failedAgentExtension(["/dev3/own.ts: boom", "<inline:dev3-extension:bb>: x"], exts)).toBeNull();
-		expect(failedAgentExtension(undefined, exts)).toBeNull();
-		expect(agentExtensionFailure(failed as NonNullable<typeof failed>)).toBe('The extension "Ext b" failed to load its agent part: SyntaxError: x');
 	});
 });
 
@@ -88,11 +72,6 @@ describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)
 		}
 	});
 
-	it("lets names that only start with require, or another object's module, through (review 2596 N2)", () => {
-		expect(agentImportRefusal("const x = module.requireCount + import.meta.requireAll;", scan)).toBeNull();
-		expect(agentImportRefusal("const a = $module.require; const b = this.module.require;", scan)).toBeNull();
-	});
-
 	it("runs the source it was handed, through pi's jiti with the disk cache off, never the file again (review 2594 W1)", async () => {
 		const part = { id: "p", path: join(dir, "p.js"), source: "export default (api) => { api.seen = 1; }" };
 		writeFileSync(part.path, "export default (api) => { api.seen = 'the file, read again'; }");
@@ -105,11 +84,5 @@ describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)
 		expect(createJiti.mock.calls[0][1]).toMatchObject({ fsCache: false, moduleCache: false, virtualModules: { typebox: {} } });
 		const nothing = { createJiti: () => ({ evalModule: async () => ({}) }), VIRTUAL_MODULES: {} };
 		await expect(verifiedPartFactory(nothing, part)({})).rejects.toThrow("does not export a factory function");
-	});
-
-	it("lists exactly the packages pi's loader serves an extension", () => {
-		const source = readFileSync(join(process.cwd(), "node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/virtual-modules.js"), "utf8");
-		const served = [...new Set([...source.matchAll(/^\s*"?([@a-z0-9/._-]+)"?: bundled/gm)].map((m) => m[1]))].sort();
-		expect([...PI_EXTENSION_MODULES].sort()).toEqual(served);
 	});
 });

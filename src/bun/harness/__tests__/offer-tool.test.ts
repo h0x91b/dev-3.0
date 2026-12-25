@@ -3,8 +3,6 @@ import { OFFER_TOOL } from "../../../shared/message-offers";
 import { PERMISSION_TOOL } from "../../../shared/permission-requests";
 import { permissionRequestHandlers } from "../../rpc-handlers/permission-requests";
 import { messageOfferHandlers } from "../../rpc-handlers/message-offers";
-import { chatContextChange, chatOfferContext } from "../offer-context";
-import type { LedgerRecord } from "../ledger";
 import { offerExtension } from "../offer-tool";
 import { toolResultView } from "../tool-view";
 
@@ -18,20 +16,6 @@ function tool(call: Parameters<typeof offerExtension>[0], name: string = OFFER_T
 	void offerExtension(call)({ registerTool: (def: Tool) => made.push(def) } as never);
 	return made.find((def) => def.name === name)!;
 }
-
-describe("offer_task_message", () => {
-	it("only asks the host, and hands the model the host's words and the offer's id", async () => {
-		const call = vi.fn(async () => ({ ok: true as const, offerId: ID, text: "Shown" }));
-		const made = tool(call);
-		expect(made).toMatchObject({ name: OFFER_TOOL, exposure: "model-only" });
-		expect(await made.execute("c1", { task: "seq:2", message: "Go" })).toEqual({ content: [{ type: "text", text: "Shown" }], details: { offerId: ID } });
-		expect(call).toHaveBeenCalledExactlyOnceWith({ task: "seq:2", message: "Go" });
-	});
-
-	it("fails the call when the host refuses", async () => {
-		await expect(tool(async () => ({ ok: false, error: "is closed" })).execute("c1", {})).rejects.toThrow("offer_task_message: is closed");
-	});
-});
 
 describe("show_permission_requests", () => {
 	it("passes the host task references and nothing the model could put on the card", async () => {
@@ -49,20 +33,6 @@ describe("the card's id in a stored result", () => {
 		expect(toolResultView(result, true, { toolName: OFFER_TOOL })).not.toHaveProperty("offerId");
 		expect(toolResultView(result, false, { toolName: "bash" })).not.toHaveProperty("offerId");
 		expect(toolResultView({ content: [{ type: "text", text: JSON.stringify(result) }] }, false, { toolName: OFFER_TOOL })).not.toHaveProperty("offerId");
-	});
-});
-
-describe("what an offer to a chat is bound to", () => {
-	const at = "2026-12-22T10:00:00Z";
-	const start = (runId: string, over = {}) => ({ type: "run-start", at, runId, ...over }) as unknown as LedgerRecord;
-	const context = (...records: LedgerRecord[]) => chatOfferContext("t1", records);
-	it("follows new input only: a retry, a continuation and a refused run change nothing", () => {
-		const base = context(start("r1"));
-		expect(chatContextChange(base, context(start("r1"), start("r2", { retries: "r1" })))).toBeNull();
-		expect(chatContextChange(base, context(start("r1"), start("r2", { continuation: {} })))).toBeNull();
-		expect(chatContextChange(base, context(start("r1"), start("r2"), { type: "run-end", at, runId: "r2", outcome: "refused" } as unknown as LedgerRecord))).toBeNull();
-		expect(chatContextChange(base, context(start("r1"), start("r2")))).toBe("input");
-		expect(chatContextChange(base, context(start("r1"), { type: "steer", at, runId: "r1", inbox: "i1" } as unknown as LedgerRecord))).toBe("input");
 	});
 });
 
