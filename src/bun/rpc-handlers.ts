@@ -86,7 +86,7 @@ import { reviewCommentHandlers } from "./rpc-handlers/review-comments";
 import { remoteAccessHandlers } from "./rpc-handlers/remote-access";
 import { scriptsHandlers } from "./rpc-handlers/scripts";
 import { portTunnelHandlers } from "./rpc-handlers/port-tunnels";
-import { conversationSearchHandlers } from "./rpc-handlers/conversation-search-handlers";
+import { taskConversationHandlers } from "./rpc-handlers/task-conversation-handlers";
 import { conversationImportHandlers } from "./rpc-handlers/conversation-import-handlers";
 import { productivityStatsHandlers } from "./rpc-handlers/productivity-stats";
 import { libraryHandlers } from "./rpc-handlers/library";
@@ -142,7 +142,7 @@ export const handlers = withCodeErrorLog({
 	...remoteAccessHandlers,
 	...scriptsHandlers,
 	...portTunnelHandlers,
-	...conversationSearchHandlers,
+	...taskConversationHandlers,
 	...conversationImportHandlers,
 	...productivityStatsHandlers,
 	...libraryHandlers,
