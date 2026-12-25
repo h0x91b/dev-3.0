@@ -91,6 +91,8 @@ export interface StatusHookGateInput {
 	paneId?: string | null;
 	toolName?: string;
 	toolUseId?: string;
+	/** The subagent that ran the hook, where the harness names it (Codex). */
+	agentId?: string | null;
 	/** The harness says this PostToolUse ends its prompt, not a tool (omp, pi). */
 	promptEnd?: boolean;
 	/** agy's "still waiting" refresh: never a second prompt. */
@@ -279,13 +281,13 @@ export class AgentPromptLedger {
 	 * The prompt-gate half of a status hook (Codex, Copilot, omp, pi, agy). Separate from
 	 * {@link applyStatusHook}, which owns the card's question status and its own keys.
 	 */
-	applyStatusHookGate(input: StatusHookGateInput): void {
+	applyStatusHookGate(input: StatusHookGateInput, awaitsAnswer?: (agentId: string) => boolean): void {
 		const toolName = input.toolName?.replace(/^functions\./, "") ?? null;
-		const call: ToolCall = { harness: input.harness, taskId: input.taskId, sessionId: input.sessionId, toolName, toolUseId: input.toolUseId, paneId: input.paneId };
+		const call: ToolCall = { harness: input.harness, taskId: input.taskId, sessionId: input.sessionId, toolName, toolUseId: input.toolUseId, paneId: input.paneId, agentId: input.agentId };
 		if (input.event === "PreToolUse") this.callStarted(call);
 		else if (input.event === "PermissionRequest") this.promptRequested(call, input.heartbeat === true);
 		else if (input.event === "PostToolUse") this.callEnded(call, input.promptEnd === true);
-		else if (SESSION_RETURN_EVENTS.has(input.event)) this.sessionReturned(input.taskId, input.sessionId, input.harness);
+		else if (SESSION_RETURN_EVENTS.has(input.event)) this.sessionReturned(input.taskId, input.sessionId, input.harness, awaitsAnswer);
 	}
 
 	/** Claude's PreToolUse: the call is in flight, and an AskUserQuestion opens a picker. */
@@ -316,12 +318,12 @@ export class AgentPromptLedger {
 		this.sessionReturned(taskId, sessionId, "claude", awaitsAnswer);
 	}
 
-	/** A denial that interrupts stops this one agent. Claude reports no end of its call then. */
-	claudeAgentInterrupted(taskId: string, sessionId: string, agentId: string | null): void {
+	/** The user refused this one agent's call through its hook: no harness reports that call's end. */
+	callDenied(harness: PromptHarness, taskId: string, sessionId: string, agentId: string | null): void {
 		const task = this.tasks.get(taskId);
 		if (!task) return;
 		const closed = new Set<string>();
-		this.takeWhere(task, (p) => !p.statusTracked && p.harness === "claude" && p.sessionId === sessionId && p.agentId === agentId, closed);
+		this.takeWhere(task, (p) => !p.statusTracked && p.harness === harness && p.sessionId === sessionId && p.agentId === agentId, closed);
 		task.inFlight.delete(agentKey(sessionId, agentId));
 		this.announce(taskId, closed);
 		this.dropIfEmpty(taskId, task);

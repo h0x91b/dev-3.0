@@ -4,7 +4,7 @@ import { PermissionRegistry, type PermissionRequestInput } from "../registry";
 let now = 1_000;
 let registry: PermissionRegistry;
 const request = (over: Partial<PermissionRequestInput> = {}): PermissionRequestInput => ({
-	id: "r1", projectId: "p", taskId: "t", sessionId: "s", agentId: null, agent: "Claude Code", toolName: "Bash", toolInput: { command: "ls" }, inputDigest: "d1",
+	id: "r1", projectId: "p", taskId: "t", sessionId: "s", agentId: null, harness: "claude", toolName: "Bash", toolInput: { command: "ls" }, inputDigest: "d1",
 	paneId: "%1", since: "2026-12-24T10:00:00Z", menuHidden: false, until: 600_000, ...over,
 });
 const call = (over = {}) => ({ taskId: "t", sessionId: "s", agentId: null, toolName: "Bash", inputDigest: "d1", ...over });

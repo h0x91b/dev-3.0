@@ -15,6 +15,7 @@ import { ensureParentClaudeMdExcluded, isDev3OwnedFolder, type MatcherGroup } fr
 import { getPrimaryStopTarget, type TaskStatus } from "../../shared/types";
 import {
 	CODEX_DEV3_HOOK_COMMAND,
+	codexPermissionWaitCommand,
 	dev3BashPermissions,
 	ensureDefaultMode,
 	ensureDevPermission,
@@ -204,6 +205,7 @@ describe("buildCodexHooks", () => {
 			for (const group of groups) {
 				expect(group.hooks, event).toEqual([
 					{ type: "command", command: CODEX_DEV3_HOOK_COMMAND, timeout: event === "Interrupt" || event === "SessionEnd" ? 3 : 5 },
+					...(event === "PermissionRequest" ? [{ type: "command", command: codexPermissionWaitCommand(), timeout: 660 }] : []),
 				]);
 			}
 		}

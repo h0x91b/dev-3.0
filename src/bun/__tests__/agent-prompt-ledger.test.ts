@@ -194,9 +194,9 @@ describe("AgentPromptLedger — Claude prompts gate their pane", () => {
 		const ledger = new AgentPromptLedger();
 		ledger.claudePermissionRequest(tool("Bash", undefined, { agentId: "agent-a" }));
 		ledger.claudePermissionRequest(tool("Bash"));
-		ledger.claudeAgentInterrupted("task", "s1", "agent-a");
+		ledger.callDenied("claude", "task", "s1", "agent-a");
 		expect(ledger.isPromptOpen("task", "%1")).toBe(true);
-		ledger.claudeAgentInterrupted("task", "s1", null);
+		ledger.callDenied("claude", "task", "s1", null);
 		expect(ledger.isPromptOpen("task", "%1")).toBe(false);
 	});
 

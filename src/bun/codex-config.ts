@@ -1179,7 +1179,7 @@ function isDev3StatusEvent(event: string): boolean {
  */
 function isDev3CodexHookCommand(command: string): boolean {
 	if (!mentionsDev3Cli(command)) return false;
-	return /(^|[\s'"])hook\s+codex(['"\s]|$)/.test(command);
+	return /(^|[\s'"])hook\s+codex(?:-permission-wait)?(['"\s]|$)/.test(command);
 }
 
 /**

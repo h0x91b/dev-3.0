@@ -639,7 +639,7 @@ describe.each([
 	const NEW = { codexVersion: "0.147.0", dialect };
 	const ensure = (content: string | null) =>
 		ensureCodexConfig(content, WORKTREES_PATH, SOCKETS_PATH, [], NEW);
-	/** Handlers carrying the `hook codex` subcommand, in any CLI spelling. */
+	/** Handlers carrying a `hook codex…` subcommand, in any CLI spelling: one per event, plus the permission wait. */
 	const dev3Handlers = (config: string) => (config.match(/hook codex/g) ?? []).length;
 	const groups = (config: string) => (config.match(/^\[\[hooks\.[A-Za-z]+\]\]$/gm) ?? []).length;
 	/** The exact `command = "…"` line this dialect writes, TOML escaping included. */
@@ -650,17 +650,17 @@ describe.each([
 	it("declares each status hook exactly once however often it runs, collapsing a block whose opening marker was lost", () => {
 		let config = ensure(null);
 		for (let i = 0; i < 3; i++) config = ensure(config);
-		expect(dev3Handlers(config)).toBe(8);
+		expect(dev3Handlers(config)).toBe(9);
 		expect(groups(config)).toBe(8);
 		{
 		// Exactly the shape found in the wild (h0x91b/dev-3.0#1527): one block that
 		// no longer starts with its marker, so the marker-based replace misses it and
 		// every launch appends one more copy.
 		const orphaned = ensure(null).replace("# >>> dev3 status hooks (generated — do not edit) >>>\n", "");
-		expect(dev3Handlers(orphaned)).toBe(8);
+		expect(dev3Handlers(orphaned)).toBe(9);
 
 		const healed = ensure(orphaned);
-		expect(dev3Handlers(healed)).toBe(8);
+		expect(dev3Handlers(healed)).toBe(9);
 		expect(groups(healed)).toBe(8);
 		expect(ensure(healed)).toBe(healed);
 		}
@@ -697,7 +697,7 @@ describe.each([
 		expect(config).toContain("# my own notification hook — do not touch");
 		expect(config).toContain('trusted_hash = "sha256:abc"');
 		expect(config).toContain('model = "gpt-5"');
-		expect(dev3Handlers(config)).toBe(8);
+		expect(dev3Handlers(config)).toBe(9);
 		// Ours plus the user's two groups.
 		expect(groups(config)).toBe(10);
 		{
@@ -719,7 +719,7 @@ describe.each([
 		const config = ensure(mixed);
 		expect(config).toContain('command = "~/bin/notify-me.sh"');
 		// The user's group survives untouched, so its dev3 handler is still counted.
-		expect(dev3Handlers(config)).toBe(9);
+		expect(dev3Handlers(config)).toBe(10);
 		}
 	});
 
@@ -751,10 +751,10 @@ describe.each([
 			// would have written it — then heal it with THIS dialect.
 			const foreign = orphaned.replaceAll(ourCommandLine, commandLine(spelling));
 			const healed = ensure(foreign);
-			expect(dev3Handlers(healed)).toBe(8);
+			expect(dev3Handlers(healed)).toBe(9);
 			expect(groups(healed)).toBe(8);
 			// Nothing but the freshly written block is left.
-			expect((healed.match(/^command = /gm) ?? []).length).toBe(8);
+			expect((healed.match(/^command = /gm) ?? []).length).toBe(9);
 			expect(count(healed, ourCommandLine)).toBe(8);
 		}
 	});
