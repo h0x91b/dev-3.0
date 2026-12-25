@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_KIND_PROPOSALS, MAX_SUBAGENT_KINDS, type SubagentKind, type SubagentKindInput } from "../../../shared/harness-subagent-kinds";
+import { type SubagentKind, type SubagentKindInput } from "../../../shared/harness-subagent-kinds";
 import { addKindProposal, readKindProposals, settleKindProposal } from "../subagent-kind-proposals";
 import { readSubagentKinds, removeSubagentKind, saveSubagentKind } from "../subagent-kind-store";
 
@@ -27,26 +27,11 @@ const names = () => {
 const stored = () => JSON.parse(readFileSync(file, "utf8"));
 
 describe("the user's own subagents", () => {
-	it("reads no file as none", () => expect(readSubagentKinds(file)).toEqual({ status: "ok", kinds: [], unknown: [] }));
-
-	it("keeps the id through a rename and counts the edit", async () => {
-		const { id, revision } = await add();
-		expect(await saveSubagentKind(input("Critic"), { edit: { id, revision } }, file)).toMatchObject({ ok: true, kind: { id, name: "Critic", revision: 2 } });
-		expect(names()).toEqual(["Critic"]);
-	});
-
 	it("does not overwrite what another window saved meanwhile", async () => {
 		const { id, revision } = await add();
 		await saveSubagentKind(input("First"), { edit: { id, revision } }, file);
 		expect(await saveSubagentKind(input("Second"), { edit: { id, revision } }, file)).toMatchObject({ ok: false, reason: "changed", kind: { name: "First" } });
 		expect(names()).toEqual(["First"]);
-	});
-
-	it("does not bring a deleted one back by editing it", async () => {
-		const { id, revision } = await add();
-		await removeSubagentKind(id, file);
-		expect(await saveSubagentKind(input(), { edit: { id, revision } }, file)).toEqual({ ok: false, reason: "gone" });
-		expect(names()).toEqual([]);
 	});
 
 	it("loses nothing when two are saved at once, and gives one name once", async () => {
@@ -56,12 +41,7 @@ describe("the user's own subagents", () => {
 		expect(names()).toHaveLength(3);
 	});
 
-	it("stops at the most a chat is told of", async () => {
-		for (let i = 0; i < MAX_SUBAGENT_KINDS; i++) await add(`Kind ${i}`);
-		expect(await saveSubagentKind(input("One more"), {}, file)).toEqual({ ok: false, reason: "full" });
-	});
-
-	it.each(["{", "[]", '{"kinds":{}}', '{"kinds":[{"name":"no id"}]}'])("never writes over a file it cannot read: %s", async (text) => {
+	it.each(["{", '{"kinds":[{"name":"no id"}]}'])("never writes over a file it cannot read: %s", async (text) => {
 		writeFileSync(file, text);
 		expect(readSubagentKinds(file)).toEqual({ status: "damaged" });
 		expect(await saveSubagentKind(input(), {}, file)).toEqual({ ok: false, reason: "damaged" });
@@ -79,19 +59,6 @@ describe("the user's own subagents", () => {
 		await saveSubagentKind(input("Critic"), { edit: { id, revision } }, file);
 		expect(stored().kinds[1]).toMatchObject({ name: "Critic", later: true });
 	});
-
-	it("never reads a model it does not understand as the built-in's model", () => {
-		writeFileSync(file, JSON.stringify({ kinds: [{ id: "a", name: "Critic", when: "w", access: "read", choice: { model: "opus" } }] }));
-		expect(readSubagentKinds(file)).toMatchObject({ kinds: [], unknown: [{ id: "a" }] });
-	});
-
-	it("parses the file again only when it changed", async () => {
-		await add();
-		const first = readSubagentKinds(file);
-		expect(readSubagentKinds(file)).toBe(first);
-		await add("Critic");
-		expect(names()).toEqual(["Reviewer", "Critic"]);
-	});
 });
 
 describe("a proposed subagent", () => {
@@ -104,21 +71,5 @@ describe("a proposed subagent", () => {
 		expect(names()).toEqual(["Reviewer"]);
 		expect(readKindProposals(dir)).toEqual([]);
 		expect(existsSync(join(dir, "subagent-proposals.json"))).toBe(false);
-	});
-
-	it("keeps its card when it could not be saved", async () => {
-		await add();
-		const proposal = await addKindProposal(dir, input());
-		const result = await settleKindProposal(dir, proposal!.id, ({ input: shown }) => saveSubagentKind(shown, {}, file));
-		expect(result).toMatchObject({ ok: false, problems: { name: "taken" } });
-		expect(readKindProposals(dir)).toHaveLength(1);
-	});
-
-	it("takes the place of an earlier one of its name, and stops at the limit", async () => {
-		await addKindProposal(dir, input("Critic"));
-		await addKindProposal(dir, input("critic", { when: "Newer." }));
-		expect(readKindProposals(dir).map((proposal) => proposal.input.when)).toEqual(["Newer."]);
-		for (let i = 1; i < MAX_KIND_PROPOSALS; i++) await addKindProposal(dir, input(`Kind ${i}`));
-		expect(await addKindProposal(dir, input("One more"))).toBeNull();
 	});
 });

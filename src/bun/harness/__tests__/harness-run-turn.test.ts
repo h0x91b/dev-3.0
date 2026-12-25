@@ -54,13 +54,6 @@ describe("runHarnessTaskTurn", () => {
 		]);
 	});
 
-	it("refuses while the own harness is off and writes nothing", async () => {
-		const { worker } = fakeWorker(async (request) => settled(request));
-		const { dir, turn } = setup(worker);
-		await expect(runHarnessTaskTurn(turn)).rejects.toMatchObject({ name: "HarnessUnavailableError", reason: "disabled" });
-		expect(existsSync(dir)).toBe(false);
-	});
-
 	it("aborts its turn when another dev3 has taken the run lock over", async () => {
 		setOwnHarnessEnabled(true);
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

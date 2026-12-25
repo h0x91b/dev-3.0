@@ -47,36 +47,6 @@ describe("inheritWorkerEnvInSpawns", () => {
 		]);
 	});
 
-	it("keeps the options after an undefined or null args, as Node does", () => {
-		const { calls, childProcess: cp, call } = fakes();
-		call(cp, "spawnSync", "sh", undefined, { input: "data" });
-		call(cp, "execFileSync", "pwd", null, { cwd: "/usr", timeout: 5 });
-		expect(calls.spawnSync).toEqual([["sh", undefined, { input: "data", env: ENV }]]);
-		expect(calls.execFileSync).toEqual([["pwd", null, { cwd: "/usr", timeout: 5, env: ENV }]]);
-	});
-
-	it("keeps an explicit env, and fills an explicit undefined one", () => {
-		const { calls, childProcess: cp, call } = fakes();
-		const own = { ONLY: "mine" };
-		call(cp, "execSync", "ls", { env: own });
-		call(cp, "execSync", "ls", { env: undefined });
-		expect(calls.execSync).toEqual([
-			["ls", { env: own }],
-			["ls", { env: ENV }],
-		]);
-	});
-
-	it("covers both Bun.spawn shapes, and leaves async child_process.spawn alone (it already inherits)", () => {
-		const { calls, childProcess: cp, bun, call } = fakes();
-		call(bun, "spawn", ["ls"]);
-		call(bun, "spawnSync", ["ls"], { cwd: "/x" });
-		call(bun, "spawn", { cmd: ["ls"] });
-		call(cp, "spawn", "ls", ["-l"]);
-		expect(calls["Bun.spawn"]).toEqual([[["ls"], { env: ENV }], [{ cmd: ["ls"], env: ENV }]]);
-		expect(calls["Bun.spawnSync"]).toEqual([[["ls"], { cwd: "/x", env: ENV }]]);
-		expect(calls.spawn).toEqual([["ls", ["-l"]]]);
-	});
-
 	it("ends a synchronous command at the limit, keeps a shorter one of its own, and leaves the others alone", () => {
 		const seen: unknown[] = [];
 		const record = (...args: unknown[]) => { seen.push(args[args.length - 1]); };

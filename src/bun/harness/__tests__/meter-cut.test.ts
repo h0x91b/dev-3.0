@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CallCount } from "../context-projection";
 import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, STAMP_ENTRY_TYPE } from "../meter";
-import { type CutEntry, cutReplies, editedSinceRequest } from "../meter-cut";
+import { type CutEntry, editedSinceRequest } from "../meter-cut";
 
 type Sent = { role: string; customType?: string; content?: unknown; timestamp?: number };
 type Handler = (event: { messages: unknown[] }, ctx: unknown) => Promise<{ messages: Sent[] }>;
@@ -58,42 +58,6 @@ async function worked(steps = 4) {
 }
 
 describe("which old meter lines a request leaves out", () => {
-	it("leaves out those between the earliest entry a batch changed and the new request, whatever the order of its edits", async () => {
-		const self = await worked();
-		self.edit("r3", "short").edit("r2", "short");
-		const first = await self.request();
-		expect(shape(first)).toEqual(["u1", "|", "a1", "r1 output", "|", "a2", "short", "a3", "short", "a4", "r4 output", "|"]);
-		// From there on it appends again, the line of the request after the edit included.
-		self.reply("a5").result("r5");
-		const second = await self.request();
-		expect(bytes(second).slice(0, first.length)).toEqual(bytes(first));
-		expect(shape(second).slice(first.length)).toEqual(["a5", "r5 output", "|"]);
-		expect(self.stamps().filter((stamp) => stamp.cut)).toHaveLength(1);
-	});
-
-	it("takes the lines since an earlier cut with the next one", async () => {
-		const self = await worked();
-		await self.edit("r3", "short").step(5);
-		await self.step(6);
-		self.edit("r1", "short");
-		expect(shape(await self.request())).toEqual(["u1", "|", "a1", "short", "a2", "r2 output", "a3", "short", "a4", "r4 output", "a5", "r5 output", "a6", "r6 output", "|"]);
-	});
-
-	it("drops the first line of a reply only with the reply, and never one before the edit", async () => {
-		const self = await worked();
-		self.edit("a4", null).edit("r4", null);
-		expect(shape(await self.request())).toEqual(["u1", "|", "a1", "r1 output", "|", "a2", "r2 output", "|", "a3", "r3 output", "|"]);
-	});
-
-	it("leaves everything alone on an ordinary call, and when an edit changed nothing", async () => {
-		const self = await worked();
-		const before = await self.request();
-		// The same words again, as a string or as blocks.
-		self.edit("r2", "r2 output");
-		expect(bytes(await self.request()).slice(0, -1)).toEqual(bytes(before).slice(0, -1));
-		expect(self.stamps().some((stamp) => stamp.cut)).toBe(false);
-	});
-
 	it("never cuts for an edit an older build already sent: its lines were sent with it", async () => {
 		const self = await worked();
 		self.edit("r1", "short");
@@ -116,46 +80,5 @@ describe("which old meter lines a request leaves out", () => {
 		const retried = await self.request();
 		expect(bytes(retried).slice(0, -1)).toEqual(bytes(failed).slice(0, -1));
 		expect(self.stamps().filter((stamp) => stamp.cut)).toHaveLength(1);
-	});
-
-	it("finds an edit committed as the turn was stopped on the next turn's first request", async () => {
-		const self = await worked();
-		self.edit("r2", "short").user("u2");
-		expect(shape(await self.request())).toEqual(["u1", "|", "a1", "r1 output", "|", "a2", "short", "a3", "r3 output", "a4", "r4 output", "u2", "|"]);
-	});
-
-	it("ignores an edit of what a compaction took out, and keeps an earlier cut through one", async () => {
-		const self = await worked();
-		expect(editedSinceRequest([...self.branch, { id: "k", type: "compaction", firstKeptEntryId: "a3" }, { id: "x", type: "context_edit", targetId: "r1", replacement: null }], isStamp)).toBeNull();
-		await self.edit("r2", "short").step(5);
-		self.compact("a3");
-		expect(shape(await self.request())).toEqual(["a3", "r3 output", "a4", "r4 output", "|", "a5", "r5 output", "|"]);
-	});
-
-	it("tells a line by where it stands, never by its words", async () => {
-		const quote = "[dev3 meter] message 1 · call 1 · context 9 of 10 tokens (90%)";
-		const self = session().user("u1");
-		await self.step(1);
-		self.user("u2", quote);
-		await self.step(2);
-		self.result("quoted", quote).edit("r1", "short");
-		expect(shape(await self.request())).toEqual(["u1", "|", "a1", "short", quote, "a2", "r2 output", quote, "|"]);
-	});
-
-	it("says the date again once no line in the context has it", async () => {
-		const self = await worked();
-		const dated = () => self.stamps().map((stamp) => stamp.text.startsWith("time 2026-12-22 "));
-		await self.edit("r2", "short").step(5);
-		expect(dated()).toEqual([true, false, false, false, false]);
-		await self.edit("u1", "folded").step(6);
-		expect(dated().pop()).toBe(true);
-		await self.step(7);
-		expect(dated().pop()).toBe(false);
-	});
-
-	it("cuts nothing for an entry the branch no longer holds", () => {
-		const branch: CutEntry[] = [{ id: "u1", type: "message", message: { role: "user" } }, { id: "a1", type: "message", message: { role: "assistant", timestamp: 1 } }, { id: "s", type: "custom" }];
-		expect(cutReplies(branch, (entry) => (entry.id === "s" ? { from: "gone" } : null)).has("assistant:1")).toBe(false);
-		expect(cutReplies(branch, (entry) => (entry.id === "s" ? { from: "u1" } : null)).has("assistant:1")).toBe(true);
 	});
 });

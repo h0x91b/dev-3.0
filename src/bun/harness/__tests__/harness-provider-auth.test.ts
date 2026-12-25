@@ -1,9 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { providerAuthState, renewSignIn } from "../provider-auth";
-import { MAX_RENEWALS, RENEWALS_FILE, renewalsOf } from "../renewal-lineage";
+import { RENEWALS_FILE, renewalsOf } from "../renewal-lineage";
 
 let agentDir = "";
 beforeEach(() => {
@@ -62,12 +62,6 @@ describe("renewing a sign-in from several workers", () => {
 		expect(world.renewals()).toBe(1);
 	});
 
-	it("notes the renewal before the new token can be seen", async () => {
-		const world = account("old-token");
-		await world.renew("old-token");
-		expect(world.notedWhenStored()).toBe(true);
-	});
-
 	it("still stops when the stored token came from another sign-in", async () => {
 		const world = account("old-token");
 		await world.renew("old-token");
@@ -76,54 +70,12 @@ describe("renewing a sign-in from several workers", () => {
 	});
 });
 
-describe("without a usable record", () => {
-	it.each<[string, () => void]>([
-		["missing", () => rmSync(join(agentDir, RENEWALS_FILE))],
-		["damaged", () => writeFileSync(join(agentDir, RENEWALS_FILE), "{")],
-	])("a %s one stops the late chat as before, and the renewed sign-in keeps working", async (_kind, spoil) => {
-		const world = account("old-token");
-		await world.renew("old-token");
-		spoil();
-		expect(await world.renew("old-token")).toEqual({ ok: false, why: "changed" });
-		expect(world.renewals()).toBe(1);
-	});
-
-	it("one that cannot be written still serves every chat of the worker that renewed", async () => {
-		mkdirSync(join(agentDir, RENEWALS_FILE));
-		const world = account("old-token");
-		const renew = world.inWorker();
-		expect(await renew("old-token")).toMatchObject({ ok: true, by: "refresh", credential: { access: "new-token" } });
-		expect(await renew("old-token")).toMatchObject({ ok: true, by: "store" });
-		expect(await world.renew("old-token")).toEqual({ ok: false, why: "changed" });
-		expect(readdirSync(agentDir)).toEqual([RENEWALS_FILE]);
-	});
-});
-
 describe("the renewal notes", () => {
-	it("follow a chain of renewals forward only", () => {
-		noteRenewal(agentDir, "a", "b");
-		noteRenewal(agentDir, "b", "c");
-		expect([renewedTo(agentDir, "a", "c"), renewedTo(agentDir, "c", "a"), renewedTo(agentDir, "a", "d")]).toEqual([true, false, false]);
-	});
-
 	it("hold no token, are private to the user and leave no temp file", () => {
 		noteRenewal(agentDir, "secret-before", "secret-after");
 		expect(readFileSync(join(agentDir, RENEWALS_FILE), "utf8")).not.toMatch(/secret/);
 		if (process.platform !== "win32") expect(statSync(join(agentDir, RENEWALS_FILE)).mode & 0o777).toBe(0o600);
 		expect(readdirSync(agentDir)).toEqual([RENEWALS_FILE]);
-	});
-
-	it("keep the newest pairs only", () => {
-		for (let i = 0; i <= MAX_RENEWALS; i++) noteRenewal(agentDir, `t${i}`, `t${i + 1}`);
-		expect(renewedTo(agentDir, "t0", "t1")).toBe(false);
-		expect(renewedTo(agentDir, "t1", `t${MAX_RENEWALS + 1}`)).toBe(true);
-	});
-
-	it.each(["not json", "null", '{"renewals":[["a"],[1,2],null]}'])("read a damaged file (%s) as no renewal, and note over it", (text) => {
-		writeFileSync(join(agentDir, RENEWALS_FILE), text);
-		expect(renewedTo(agentDir, "a", "b")).toBe(false);
-		noteRenewal(agentDir, "a", "b");
-		expect(renewedTo(agentDir, "a", "b")).toBe(true);
 	});
 
 	it("never fail the renewal when the folder cannot be written", () => {

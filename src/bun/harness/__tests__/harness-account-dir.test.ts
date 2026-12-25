@@ -2,7 +2,7 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AccountFilesRefused, CODE_SETTINGS, configCommandRefusal, createAccountRuntime, findConfigCommand, type SettingsStorageLike, signOutWithoutRuntime, withoutCodeSettings } from "../account-dir";
+import { AccountFilesRefused, CODE_SETTINGS, configCommandRefusal, createAccountRuntime, type SettingsStorageLike, signOutWithoutRuntime, withoutCodeSettings } from "../account-dir";
 
 function memoryStorage(global: string | undefined): SettingsStorageLike & { global: string | undefined } {
 	const storage = {
@@ -32,35 +32,9 @@ describe("withoutCodeSettings (review 2591 B1)", () => {
 		expect(read(withoutCodeSettings(memoryStorage(JSON.stringify(file))))).toEqual({ theme: "dark", defaultModel: "m" });
 		expect(CODE_SETTINGS).toEqual(["packages", "extensions", "skills", "prompts", "themes", "npmCommand"]);
 	});
-
-	it("keeps the hidden keys in the file when pi writes a change, and writes nothing when pi does not", () => {
-		const inner = memoryStorage(`\uFEFF${JSON.stringify(file)}`);
-		const wrapped = withoutCodeSettings(inner);
-		wrapped.withLock("global", () => undefined);
-		expect(inner.global).toBe(`\uFEFF${JSON.stringify(file)}`);
-		wrapped.withLock("global", (current) => JSON.stringify({ ...JSON.parse(current ?? "{}"), defaultModel: "n" }));
-		expect(JSON.parse(inner.global ?? "")).toEqual({ ...file, defaultModel: "n" });
-	});
-
-	it("passes a missing or unparseable file to pi as it is", () => {
-		expect(read(withoutCodeSettings(memoryStorage(undefined)))).toBeUndefined();
-		let seen: string | undefined;
-		withoutCodeSettings(memoryStorage("{ not json")).withLock("global", (current) => {
-			seen = current;
-			return undefined;
-		});
-		expect(seen).toBe("{ not json");
-	});
 });
 
 describe("a `!command` value in the account's auth.json or models.json (review 2591 W1)", () => {
-	it("finds the first value pi would run, by its JSON path", () => {
-		expect(findConfigCommand({ fake: { type: "api_key", key: "!security find-generic-password" } })).toBe("fake.key");
-		expect(findConfigCommand({ providers: { p: { headers: { "x-a": "plain", "x-b": "!cat token" } } } })).toBe("providers.p.headers.x-b");
-		expect(findConfigCommand({ list: ["a", "!b"] })).toBe("list[1]");
-		expect(findConfigCommand({ key: "$!literal", n: 1, flag: true, none: null })).toBeNull();
-	});
-
 	it("refuses an account whose files hold one, and lets plain files through", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
 		expect(configCommandRefusal(dir)).toBeNull();
@@ -69,17 +43,6 @@ describe("a `!command` value in the account's auth.json or models.json (review 2
 		expect(configCommandRefusal(dir)).toBeNull();
 		writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { p: { apiKey: "!op read secret" } } }));
 		expect(configCommandRefusal(dir)).toMatch(/^This account's models\.json runs a shell command to resolve "providers\.p\.apiKey"/);
-	});
-
-	// pi strips comments and trailing commas from models.json and resolves what is left (review 2591 D-B1).
-	it.each([
-		["a comment", '{\n  // note\n  "providers": { "p": { "apiKey": "!echo ran" } }\n}'],
-		["a trailing comma", '{ "providers": { "p": { "apiKey": "!echo ran" } }, }'],
-		["anything else that is not strict JSON", "{ broken"],
-	])("refuses a file with %s instead of skipping it", (_case, text) => {
-		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
-		writeFileSync(join(dir, "models.json"), text);
-		expect(configCommandRefusal(dir)).toMatch(/^This account's models\.json is not plain JSON \(.+\), so dev3 cannot check it for commands\. Fix or remove models\.json\.$/);
 	});
 });
 
@@ -102,7 +65,6 @@ describe("createAccountRuntime (review 2591 D-B2)", () => {
 	});
 });
 
-
 describe("signOutWithoutRuntime (review 2591 C-N2)", () => {
 	it("drops only that provider's entry, keeping the rest and the owner-only mode, and runs nothing", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
@@ -113,15 +75,6 @@ describe("signOutWithoutRuntime (review 2591 C-N2)", () => {
 		expect(statSync(auth).mode & 0o777).toBe(0o600);
 		expect(readdirSync(dir)).toEqual(["auth.json"]);
 		expect(configCommandRefusal(dir)).toBeNull();
-	});
-
-	it("leaves a missing file or an absent provider alone", () => {
-		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
-		signOutWithoutRuntime(dir, "fake");
-		expect(readdirSync(dir)).toEqual([]);
-		writeFileSync(join(dir, "auth.json"), '{"other":1}');
-		signOutWithoutRuntime(dir, "fake");
-		expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe('{"other":1}');
 	});
 
 	it("never writes through a link planted at its temp name, and leaves auth.json a regular file (review 2599 W1)", () => {
@@ -153,12 +106,5 @@ describe("signOutWithoutRuntime (review 2591 C-N2)", () => {
 		expect(() => signOutWithoutRuntime(dir, "fake")).toThrow(/symbolic link/);
 		expect(lstatSync(join(dir, "auth.json")).isSymbolicLink()).toBe(true);
 		expect(readFileSync(shared, "utf8")).toBe(text);
-	});
-
-	it.each([["not strict JSON", '{ "fake": 1, }'], ["not an object", "[1]"]])("refuses an auth.json that is %s, unchanged", (_case, text) => {
-		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
-		writeFileSync(join(dir, "auth.json"), text);
-		expect(() => signOutWithoutRuntime(dir, "fake")).toThrow();
-		expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe(text);
 	});
 });

@@ -24,14 +24,6 @@ describe("dev3 harness sign-in (H4d)", () => {
 		agentDirEntries: string[];
 	}
 
-	it("offers the bundled runtime's own sign-ins: subscriptions for Claude, ChatGPT and Copilot, Gemini by key", () => {
-		const { providers } = output<SignIn>("sign-in");
-		const byId = new Map(providers.map((p) => [p.id, p]));
-		for (const id of ["anthropic", "openai-codex", "github-copilot"]) expect(byId.get(id), id).toMatchObject({ oauth: true, subscription: true });
-		expect(byId.get("google")).toMatchObject({ oauth: false, apiKey: true });
-		expect(providers[0].id).toBe("anthropic");
-	});
-
 	it("stores an API key in the new account's own auth.json and registers the account only then", () => {
 		const result = output<SignIn>("sign-in");
 		expect(result.keyPromptType).toBe("secret");

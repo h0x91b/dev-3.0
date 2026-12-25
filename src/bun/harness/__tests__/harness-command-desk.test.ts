@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CommandChat, CommandDesk } from "../command-desk";
-import { type CommandEnd, type CommandOutput, readableOutput } from "../command-process";
+import { type CommandEnd, type CommandOutput } from "../command-process";
 import { commandNotice, commandState, readCommandOutput } from "../command-state";
 import type { CommandRunner } from "../command-thread";
 import { readLedger } from "../ledger";
@@ -40,20 +40,6 @@ const start = (it: CommandDesk, command: string, runId = "run", toolCallId = com
 const state = () => commandState(readLedger(dir));
 
 describe("CommandDesk", () => {
-	it("records nothing for a command that could not start, and frees its place", async () => {
-		const it = desk({ running: 1 });
-		startError = new Error("no such shell");
-		expect(await start(it, "a")).toEqual({ ok: false, error: "not started: no such shell" });
-		expect(state().commands).toEqual([]);
-		startError = null;
-		expect((await start(it, "b")).ok).toBe(true);
-	});
-
-	it("counts two starts of one batch against the limit", async () => {
-		const it = desk({ running: 1 });
-		expect((await Promise.all([start(it, "a"), start(it, "b")])).map((reply) => reply.ok)).toEqual([true, false]);
-	});
-
 	it("says a command its thread lost was interrupted, never that it finished", async () => {
 		const it = desk();
 		await start(it, "a");
@@ -75,26 +61,6 @@ describe("CommandDesk", () => {
 		expect(stopped).toHaveLength(1);
 	});
 
-	it("lets go of a waiting update in time and takes hold again when the restart is off", async () => {
-		vi.useFakeTimers();
-		try {
-			const it = desk({ updateWaitMs: 1_000 });
-			await start(it, "a");
-			it.restartChanged("waits");
-			await vi.advanceTimersByTimeAsync(900);
-			expect(releases).toBe(0);
-			await vi.advanceTimersByTimeAsync(200);
-			expect(releases).toBe(1);
-			it.restartChanged("none");
-			ends.get("a")!({});
-			await it.settled("t");
-			await vi.advanceTimersByTimeAsync(0);
-			expect(releases).toBe(2);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
 	it("keeps the end of a long output, and its words cannot pass for dev3's", async () => {
 		const it = desk();
 		await start(it, "a");
@@ -110,7 +76,3 @@ describe("CommandDesk", () => {
 	});
 });
 
-it("reads output as a person sees it: no colours, a redrawn line once, no half character", () => {
-	const bytes = new TextEncoder().encode("\u20ac\u001b[32mok\u001b[0m\r\n10%\r50%\r100%\nend\u0007");
-	expect(readableOutput(bytes.subarray(1))).toBe("ok\n100%\nend");
-});

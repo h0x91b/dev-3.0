@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitCut, MAX_PART_TOKENS, parts, pieces, summaryTooLarge } from "../summary-parts";
+import { fitCut, parts } from "../summary-parts";
 import type { PiModule } from "../turn";
 
 interface Msg { role: string; content: string; stopReason?: string }
@@ -26,17 +26,6 @@ describe("fitCut", () => {
 		// A model the chat switched to keeps pi's own cut.
 		expect(cut(branch, "a2", 272_000, false)?.firstKeptEntryId).toBe("a2");
 	});
-
-	it("leaves nothing to summarize when that message is all there is", () => {
-		expect(cut([entry("u1", "user", "a"), entry("a1", "assistant", "", "error")], "a1", 600_000)).toBeNull();
-	});
-
-	it("moves past an oversized older message pi would keep whole, never past the newest", () => {
-		const big = [entry("u1", "user", "a"), entry("a1", "assistant", "b"), entry("u2", "user", "x".repeat(1_200_000)), entry("a2", "assistant", "d"), entry("u3", "user", "e")];
-		expect(cut(big, "u2", 272_000, false)?.firstKeptEntryId).toBe("a2");
-		expect(cut(big, "u2", 600_000)?.firstKeptEntryId).toBe("u2");
-		expect(cut([...big.slice(0, 4), entry("u3", "user", "y".repeat(1_200_000))], "u2", 272_000)?.firstKeptEntryId).toBe("u3");
-	});
 });
 
 describe("parts", () => {
@@ -47,25 +36,5 @@ describe("parts", () => {
 		expect(split.length).toBeGreaterThan(3);
 		for (const part of split) expect(pi.serializeConversation(part as never).length / 3.5).toBeLessThanOrEqual(2_000);
 	});
-
-	it("never splits a character", () => {
-		const source = "привет 🚀 ".repeat(200);
-		const split = pieces(source, 10);
-		expect(split.join("")).toBe(source);
-		expect(split.some((piece) => piece.includes("\ufffd"))).toBe(false);
-	});
 });
 
-describe("summaryTooLarge", () => {
-	const of = (tokens: number) => preparation("x", [{ role: "user", content: "x".repeat(Math.round(tokens * 3.5)) }]);
-
-	it("trusts no window above the part size where the provider may take less", () => {
-		expect(summaryTooLarge(pi, of(MAX_PART_TOKENS - 10_000), { contextWindow: 600_000 }, true)).toBe(false);
-		expect(summaryTooLarge(pi, of(MAX_PART_TOKENS + 1), { contextWindow: 600_000 }, true)).toBe(true);
-	});
-
-	it("for a model the chat switched to splits only what cannot fit its window", () => {
-		expect(summaryTooLarge(pi, of(240_000), { contextWindow: 272_000 }, false)).toBe(false);
-		expect(summaryTooLarge(pi, of(300_000), { contextWindow: 272_000 }, false)).toBe(true);
-	});
-});

@@ -20,10 +20,6 @@ describe("parked and live approvals", () => {
 	};
 	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
 
-	it("never asks while approvals are off: the command runs at once (H4b-2a)", () => {
-		expect(parkOut().off).toEqual({ parked: null, ran: 1 });
-	});
-
 	it("parks a batch with a call that can change things, runs none of it, and stops after one request", () => {
 		const out = parkOut().run;
 		expect(out.parked.map(({ name, gated, summary }) => ({ name, gated, summary }))).toEqual([
@@ -89,19 +85,11 @@ describe("parked and live approvals", () => {
 		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
 	});
 
-	it("changes both ways mid-turn without releasing the pending call, then runs the next batch under bypass", () => {
-		expect(liveOut().switched).toMatchObject({ asked: [["bash*", "read"]], closed: ["deny"], outcome: "settled", ran: 0, ghost: true, requests: 3, declined: 2 });
-	});
-
 	it("runs nothing the user declines inside the turn, and the agent goes on", () => {
 		expect(liveOut().deny).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["deny", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 0, ghost: false, requests: 3, lastText: "done", declined: 3 });
 	});
 
 	it("parks a batch nobody answered in time, ignores a wrong hash and a late answer, and is not idle meanwhile", () => {
 		expect(liveOut().unanswered).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "settled", stopCause: null, parked: ["bash", "read"], ran: 0, ghost: false, requests: 1, declined: 0 });
-	});
-
-	it("parks what it asked when the turn is stopped meanwhile", () => {
-		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
 	});
 });

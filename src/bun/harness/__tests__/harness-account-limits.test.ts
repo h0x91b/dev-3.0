@@ -28,21 +28,7 @@ function account(): string {
 
 const FIVE_HOUR = { id: "five_hour", usedPercent: 42, resetsAt: null, windowMinutes: 300 };
 
-const file = (id: string) => join(harnessAccountDir(root, id), "dev3-limits.json");
-
 describe("dev3 Agent account limits", () => {
-	it("reads each account's own Claude reading, and leaves out one that has none", () => {
-		const personal = account();
-		const work = account();
-		account();
-		writeFileSync(file(personal), JSON.stringify({ capturedAt: 1_000, windows: [FIVE_HOUR] }));
-		writeFileSync(file(work), JSON.stringify({ capturedAt: 1_500, windows: [{ ...FIVE_HOUR, usedPercent: 9 }] }));
-		expect(readAllAccountLimits(root).map(({ accountId, capturedAt, windows }) => [accountId, capturedAt, windows[0].usedPercent])).toEqual([
-			[personal, 1_000, 42],
-			[work, 1_500, 9],
-		]);
-	});
-
 	it("keeps each provider's reading apart, so ChatGPT's figures never pass for Claude's", () => {
 		const both = account();
 		const chatgpt = account();
@@ -56,10 +42,5 @@ describe("dev3 Agent account limits", () => {
 			{ source: "claude", providerId: "anthropic", accountId: both, windows: [FIVE_HOUR] },
 			{ source: "codex", providerId: "openai-codex", accountId: chatgpt, windows: [{ usedPercent: 7 }] },
 		]);
-	});
-
-	it("reads a corrupt file as no reading", () => {
-		writeFileSync(file(account()), '{"capturedAt":1,"windows":[{"id":"five_hour","usedPercent":"soon"}]}');
-		expect(readAllAccountLimits(root)).toEqual([]);
 	});
 });

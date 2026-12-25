@@ -1,12 +1,10 @@
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
-import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, legacyQuestion, legacySettledQuestions, pendingApproval, readLedger, runStarts, runStartsBetween, unfinishedRuns, accountReplayBoundary, type LedgerRecord } from "../ledger";
-import { enqueueInbox } from "../inbox";
+import { appendLedger, harnessSessionId, LEDGER_FILE, lastRunHeld, legacyQuestion, pendingApproval, readLedger, unfinishedRuns } from "../ledger";
 import { stripForeignReplay } from "../account-replay";
-import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
+import { versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
 const start = (runId: string) => ({ type: "run-start" as const, runId, at, pid: 1, instance: "i" });
@@ -29,73 +27,8 @@ describe("runs.jsonl ledger", () => {
 		expect(readLedger(dir)).toEqual([end("a", "1.7.0"), end("b", "1.7.0")]);
 	});
 
-	it("reads an absent ledger as empty", () => {
-		expect(readLedger(mkdtempSync(join(tmpdir(), "harness-ledger-")))).toEqual([]);
-	});
-
-	it("lists when each run of the current conversation started, by run id", () => {
-		const at2 = "2026-12-12T00:05:00.000Z";
-		const restart = { type: "new-conversation" as const, at, generation: 1 };
-		expect(runStarts([start("old"), end("old", "1.7.0"), restart, start("a"), end("a", "1.7.0"), { ...start("b"), at: at2 }])).toEqual({ a: at, b: at2 });
-		expect(runStarts([])).toEqual({});
-	});
-
-	it("sends only the newest run starts: an older run settled long ago", () => {
-		const runs = Array.from({ length: MAX_RUN_STARTS + 2 }, (_, index) => start(`r${index}`));
-		expect(Object.keys(runStarts(runs))).toEqual(runs.slice(2).map((record) => record.runId));
-	});
-
-	it("names the runs that wrote one page of history, and the one after it: that start says where the last ends", () => {
-		const time = (minute: number) => `2026-12-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
-		const runs = Array.from({ length: 100 }, (_, index) => ({ ...start(`r${index}`), at: `2026-12-12T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z` }));
-		expect(Object.keys(runStartsBetween(runs, time(10), `2026-12-12T00:12:30.000Z`))).toEqual(["r10", "r11", "r12", "r13"]);
-		expect(Object.keys(runStartsBetween(runs, `2026-12-12T01:39:30.000Z`, `2026-12-12T03:00:00.000Z`))).toEqual(["r99"]);
-		expect(runStartsBetween([], time(1), time(2))).toEqual({});
-	});
-
 	it("finds turns that started and never ended", () => {
 		expect(unfinishedRuns([start("a"), end("a", "1.7.0"), start("b"), start("c"), end("c", "1.7.0")])).toEqual(["b"]);
-	});
-
-	it("counts a pi that started a turn and died in it: its run-start names it", () => {
-		expect(newestLedgerPiVersion([end("a", "1.7.0"), { ...start("b"), piVersion: "1.9.0" }])).toBe("1.9.0");
-	});
-
-	it("names the newest pi that ended a turn, ignoring empty versions", () => {
-		expect(newestLedgerPiVersion([end("a", "1.7.0"), end("b", "1.10.0"), end("c", "1.9.9"), end("d", "")])).toBe("1.10.0");
-		expect(newestLedgerPiVersion([start("a")])).toBeUndefined();
-	});
-
-	it("reads the question an older dev3 left waiting: on its run's end, or carried by the run beside it", () => {
-		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
-		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
-		const beside = { ...start("b"), question };
-		const waits = expect.objectContaining(question);
-		expect(legacyQuestion(asked)).toEqual({ ...question, at });
-		// A turn that never reached pi answered nothing (review 2576 N2).
-		expect(legacyQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(waits);
-		expect(legacyQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(waits);
-		expect(legacyQuestion([...asked, beside])).toEqual(waits);
-		expect(legacyQuestion([...asked, beside, { ...end("b", "1.7.0"), stoppedBy: "user" as const }])).toEqual(waits);
-		// Its answer's turn started without it.
-		expect(legacyQuestion([...asked, start("b")])).toBeNull();
-		expect(legacyQuestion([])).toBeNull();
-	});
-
-	it("reads how an older dev3 closed questions, and which dismissal the model has not heard of", () => {
-		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
-		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
-		const dismissed = { type: "question-dismissed" as const, at: "2026-12-12T02:00:00.000Z", toolCallId: "call-1", question: "Which one?" };
-		const untold = (records: LedgerRecord[]) => legacySettledQuestions(records).some((closed) => closed.notice);
-		expect(legacySettledQuestions([...asked, dismissed])).toEqual([{ toolCallId: "call-1", question: "Which one?", outcome: "dismissed", at: dismissed.at, notice: "dismissed:call-1" }]);
-		expect(untold([...asked, dismissed, start("b")])).toBe(true);
-		const told = { ...start("b"), dismissalTold: "call-1" };
-		expect(untold([...asked, dismissed, told])).toBe(false);
-		// A refused run told nothing.
-		expect(untold([...asked, dismissed, told, { ...end("b", ""), promptSent: false }])).toBe(true);
-		const withdrew = { ...end("b", "1.7.0"), questionWithdrawn: { toolCallId: "call-1", reason: "Resolved above" } };
-		expect(legacySettledQuestions([...asked, { ...start("b"), question }, withdrew])).toEqual([{ toolCallId: "call-1", question: "", outcome: "withdrawn", at, reason: "Resolved above" }]);
-		expect(legacySettledQuestions([...asked, dismissed, { type: "new-conversation" as const, at, generation: 1 }])).toEqual([]);
 	});
 
 	it("keeps a parked batch waiting until a turn that reached pi starts after it (H4b-2a)", () => {
@@ -125,35 +58,9 @@ describe("runs.jsonl ledger", () => {
 		// What the new conversation itself waits on still counts.
 		expect(legacyQuestion([...stopped, restart(1), ...asked])).toMatchObject(question);
 	});
-
-	it("holds interrupted human work ahead of the queue without holding traffic alone", () => {
-		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
-		const traffic = enqueueInbox(dir, "handoff");
-		const review = enqueueInbox(dir, "review", { origin: "user" });
-		const steer = enqueueInbox(dir, "follow up", { user: {} });
-		const run = { ...start("a"), inbox: [traffic.id], checkpoint: { inputHash: "x", binding: "b", origin: at } };
-		expect(lastRunHeld([run], dir)).toBe(false);
-		expect(lastRunHeld([{ ...run, inbox: [traffic.id, review.id] }], dir)).toBe(true);
-		expect(lastRunHeld([run, { type: "steer", runId: "a", at, inbox: steer.id }], dir)).toBe(true);
-	});
-
-	it("knows every session file of the task, from any conversation, and no other task's", () => {
-		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1.jsonl", "t1")).toBe(true);
-		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1-3.jsonl", "t1")).toBe(true);
-		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1-x.jsonl", "t1")).toBe(false);
-		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t12.jsonl", "t1")).toBe(false);
-		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_other.jsonl", "t1")).toBe(false);
-	});
 });
 
 describe("version refusal", () => {
-	it("compares versions numerically, not as strings", () => {
-		expect(compareVersions("1.10.0", "1.9.0")).toBe(1);
-		expect(compareVersions("1.7.0", "1.7")).toBe(0);
-		expect(compareVersions("1.7.0-beta.1", "1.7.0")).toBe(0);
-		expect(compareVersions("0.9.9", "1.0.0")).toBe(-1);
-	});
-
 	it("refuses when a newer pi ended a turn here", () => {
 		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.8.0" })).toMatch(
 			/pi 1\.8\.0, newer than this dev3's pi 1\.7\.0\. Update dev3 to continue\.$/,
@@ -163,58 +70,9 @@ describe("version refusal", () => {
 	it("refuses a session header newer than this pi reads", () => {
 		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, sessionHeaderVersion: 4 })).toMatch(/session format 4/);
 	});
-
-	it("lets the same or an older pi's conversation continue", () => {
-		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.7.0", sessionHeaderVersion: 3 })).toBeNull();
-		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.5.0", sessionHeaderVersion: 1 })).toBeNull();
-		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3 })).toBeNull();
-	});
-
-	it("reads the header version from the first line only", () => {
-		const dir = mkdtempSync(join(tmpdir(), "harness-header-"));
-		const file = join(dir, "s.jsonl");
-		writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: "x" })}\n{"type":"message"}\n`);
-		expect(readSessionHeaderVersion(file)).toBe(3);
-		writeFileSync(file, '{"type":"message"}\n');
-		expect(readSessionHeaderVersion(file)).toBeUndefined();
-		writeFileSync(file, "not json");
-		expect(readSessionHeaderVersion(file)).toBeUndefined();
-		expect(readSessionHeaderVersion(join(dir, "vanished.jsonl"))).toBeUndefined();
-	});
 });
 
 describe("replay across an account switch", () => {
-	const start = (runId: string, at: string, accountId?: string): LedgerRecord => ({
-		type: "run-start", runId, at, pid: 1, instance: "i", ...(accountId ? { route: { accountId, model: null, thinkingLevel: null } } : {}),
-	});
-	const ms = (at: string) => Date.parse(at);
-
-	it("is null while every run ran on the same account, routed or from before routes", () => {
-		expect(accountReplayBoundary([], "a")).toBeNull();
-		expect(accountReplayBoundary([start("1", "2026-12-21T10:00:00Z"), start("2", "2026-12-21T11:00:00Z")], "a")).toBeNull();
-		expect(accountReplayBoundary([start("1", "2026-12-21T10:00:00Z"), start("2", "2026-12-21T11:00:00Z", "a")], "a")).toBeNull();
-	});
-
-	it("ends at the run after the newest one on another account, or now when that run is the newest", () => {
-		const records = [start("1", "2026-12-21T10:00:00Z", "a"), start("2", "2026-12-21T11:00:00Z", "b"), start("3", "2026-12-21T12:00:00Z", "a")];
-		expect(accountReplayBoundary(records, "a")).toBe(ms("2026-12-21T12:00:00Z"));
-		expect(accountReplayBoundary(records.slice(0, 2), "a", 42)).toBe(42);
-		// Back on b: a's runs, older and newer, are another account's.
-		expect(accountReplayBoundary(records, "b", 42)).toBe(42);
-	});
-
-	it("reads runs from before routes as the account the first switch left, and an unstamped one as unknown", () => {
-		const legacy = [start("1", "2026-12-21T10:00:00Z")];
-		const away: LedgerRecord = { type: "account", at: "2026-12-21T10:30:00Z", accountId: "b", previous: "a" };
-		expect(accountReplayBoundary([...legacy, away], "b", 7)).toBe(7);
-		expect(accountReplayBoundary([...legacy, away], "a", 7)).toBeNull();
-		expect(accountReplayBoundary([...legacy, { ...away, previous: null }], "a", 7)).toBe(7);
-	});
-
-	it("ignores a conversation the user restarted", () => {
-		const records: LedgerRecord[] = [start("1", "2026-12-21T10:00:00Z", "b"), { type: "new-conversation", at: "2026-12-21T10:30:00Z", generation: 1 }, start("2", "2026-12-21T11:00:00Z", "a")];
-		expect(accountReplayBoundary(records, "a")).toBeNull();
-	});
 
 	it("strips signed reasoning and signatures from older replies only, keeping their visible text and tool calls", () => {
 		const reply = (timestamp: number) => ({

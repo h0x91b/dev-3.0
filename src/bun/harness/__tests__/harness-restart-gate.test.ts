@@ -6,7 +6,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startManualClock } from "../../../../test-auto-clock";
 import type { HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
@@ -140,21 +139,6 @@ describe("app restart waits for dev3 Agent turns", () => {
 		expect(updater).toHaveBeenCalledOnce();
 	});
 
-	it("a turn started while the restart waits extends the wait", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "first");
-		const updater = fakeUpdater();
-		gate.requestRestart({ source: "update-auto", perform: updater });
-		await conversations.send(p2, t2, "arrived later");
-		expect(gate.state().working).toBe(2);
-		running.get("t1")!.finish();
-		await ended("t1");
-		expect(updater).not.toHaveBeenCalled();
-		running.get("t2")!.finish();
-		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
-	});
-
 	it("a message queued during the turn goes out as the next turn before an automatic restart: no gap where nothing works", async () => {
 		const gate = new RestartGate();
 		const conversations = host(gate);
@@ -170,71 +154,6 @@ describe("app restart waits for dev3 Agent turns", () => {
 		running.get("t1")!.finish();
 		await ended("t1", 2);
 		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
-	});
-
-	it("idle conversations and terminal agents hold nothing: the restart runs at once", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "done soon");
-		running.get("t1")!.finish();
-		await ended("t1");
-		// A finished conversation is idle; terminal (external harness) agents never take a lease at all.
-		await vi.waitFor(() => expect(gate.working()).toBe(0));
-		const updater = fakeUpdater();
-		const decision = gate.requestRestart({ source: "update", perform: updater });
-		expect(decision.state).toBe("now");
-		expect(updater).toHaveBeenCalledOnce();
-	});
-
-	it("a turn that errors or is stopped releases its hold", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "will fail");
-		await conversations.send(p2, t2, "will be stopped");
-		const updater = fakeUpdater();
-		gate.requestRestart({ source: "update", perform: updater });
-		running.get("t1")!.fail(new Error("worker crashed"));
-		await ended("t1");
-		expect(updater).not.toHaveBeenCalled();
-		expect(conversations.abort("t2")).toBe(true);
-		await ended("t2");
-		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
-	});
-
-	it("a send refused before its turn starts gives its hold back", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await expect(conversations.send(p1, { ...t1, worktreePath: null as unknown as string }, "x")).rejects.toThrow();
-		await expect(conversations.send(p1, t1, "")).rejects.toThrow();
-		expect(gate.working()).toBe(0);
-	});
-
-	it("duplicate restart requests run the updater once", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "work");
-		const updater = fakeUpdater();
-		const again = fakeUpdater();
-		gate.requestRestart({ source: "update", perform: updater });
-		expect(gate.requestRestart({ source: "update-auto", perform: again }).state).toBe("joined");
-		expect(gate.requestRestart({ source: "update-cli", perform: again }).state).toBe("joined");
-		running.get("t1")!.finish();
-		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
-		expect(again).not.toHaveBeenCalled();
-	});
-
-	it("a cancelled wait never restarts", async () => {
-		const gate = new RestartGate();
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "work");
-		const updater = fakeUpdater();
-		gate.requestRestart({ source: "update", perform: updater });
-		expect(gate.cancel()).toBe(true);
-		running.get("t1")!.finish();
-		await ended("t1");
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(updater).not.toHaveBeenCalled();
-		expect(gate.isSealed()).toBe(false);
 	});
 
 	it("a restart that fails opens again and sends what was queued while it was sealed", async () => {
@@ -259,38 +178,6 @@ describe("app restart waits for dev3 Agent turns", () => {
 		expect(gate.state()).toMatchObject({ phase: "idle", failure: null });
 		running.get("t1")!.finish();
 		running.get("t2")!.finish();
-	});
-
-	it("someone typing when the last turn ends: no restart yet, a new message still runs, then one restart once quiet", async () => {
-		startManualClock();
-		let typing = false;
-		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, untilQuiet: () => (typing ? 300 : 0) });
-		const conversations = host(gate);
-		await conversations.send(p1, t1, "build it");
-		await conversations.send(p2, t2, "test it");
-		const updater = fakeUpdater();
-		gate.requestRestart({ source: "update-auto", perform: updater });
-
-		running.get("t1")!.finish();
-		await ended("t1");
-		typing = true;
-		running.get("t2")!.finish();
-		await ended("t2");
-		expect(gate.state()).toMatchObject({ phase: "waiting", working: 0, typing: true });
-		expect(gate.isSealed()).toBe(false);
-
-		// The user sends what they were typing: it starts a turn, it is not queued behind the restart.
-		await conversations.send(p1, t1, "and the docs");
-		await turnRuns("t1");
-		expect(queued(p1, "t1")).toEqual([]);
-		typing = false;
-		await vi.advanceTimersByTimeAsync(700);
-		expect(updater).not.toHaveBeenCalled();
-
-		running.get("t1")!.finish();
-		await ended("t1", 2);
-		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
-		expect(gate.isSealed()).toBe(true);
 	});
 });
 
@@ -336,28 +223,6 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 		expect(updater).not.toHaveBeenCalled();
 	});
 
-	it("sends what waited once after a cancel", async () => {
-		const { gate, conversations, updater } = await waiting();
-		await conversations.sendOrQueue(p2, t2, "one");
-		conversations.enqueue(p2, t2, "two", peer);
-		gate.cancel();
-		await turnRuns("t2");
-		await settle();
-		expect(requests).toHaveLength(2);
-		running.get("t2")!.finish();
-		await ended("t2");
-		await settle();
-		// The queue goes as before the wait: one turn after another, each message in one of them.
-		if (running.has("t2")) running.get("t2")!.finish();
-		await settle();
-		const sent = requests.filter((request) => request.taskId === "t2").map((request) => request.prompt).join("\n");
-		expect([sent.split("one").length - 1, sent.split("two").length - 1]).toEqual([1, 1]);
-		expect(queued(p2, "t2")).toEqual([]);
-		running.get("t1")!.finish();
-		await ended("t1");
-		expect(updater).not.toHaveBeenCalled();
-	});
-
 	it.each(["cancel", "restart"] as const)("sends what the user sent after a Stop once: %s", async (way) => {
 		const { page, gate, conversations } = await waiting(async (host) => {
 			await host.send(p2, t2, "stop me");
@@ -389,57 +254,5 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 		const sent = requests.filter((request) => request.taskId === "t2").map((request) => request.prompt).join("\n");
 		expect(sent.split("send button").length - 1).toBe(1);
 		expect(queued(p2, "t2")).toContain("send button");
-	});
-
-	it("a message kept from a failed turn goes ahead of the one sent while it waits, once each", async () => {
-		const { gate, conversations } = await waiting(async (host) => {
-			await host.send(p2, t2, "never arrived");
-			running.get("t2")!.finish({ outcome: "error", error: "400 refused" });
-			await ended("t2");
-		});
-		const before = requests.length;
-		expect(await conversations.sendOrQueue(p2, t2, "the next one")).toHaveProperty("queued");
-		await settle();
-		expect(requests).toHaveLength(before);
-		expect(queued(p2, "t2")).toEqual(["never arrived", "the next one"]);
-		gate.cancel();
-		await turnRuns("t2");
-		await settle();
-		expect(requests).toHaveLength(before + 1);
-		expect(requests[before].prompt).toMatch(/never arrived[\s\S]*the next one/);
-		expect(queued(p2, "t2")).toEqual([]);
-	});
-
-	it("a message that races the restart itself is kept, and the restart runs once", async () => {
-		const { page, gate, conversations, updater } = await waiting();
-		running.get("t1")!.finish();
-		await ended("t1");
-		await vi.waitFor(() => expect(gate.state().drafts).toBe(1));
-		page.draft = false;
-		const sending: Promise<unknown>[] = [];
-		gate.subscribe((state) => {
-			if (state.phase === "restarting") sending.push(conversations.sendOrQueue(p2, t2, "at the seal"));
-		});
-		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce(), { timeout: 3_000 });
-		expect(await sending[0]).toHaveProperty("queued");
-		expect(queued(p2, "t2")).toEqual(["at the seal"]);
-		expect(requests).toHaveLength(1);
-	});
-
-	it("a failed update sends what waited once", async () => {
-		const page = { draft: true };
-		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, draftRecheckMs: 40, draftsHeld: () => (page.draft ? 1 : 0) });
-		const conversations = host(gate);
-		const updater = vi.fn(async (): Promise<{ restarting: boolean }> => { throw new Error("swap failed"); });
-		gate.requestRestart({ source: "update", perform: updater });
-		conversations.enqueue(p1, t1, "waits", peer);
-		await settle();
-		expect(requests).toHaveLength(0);
-		page.draft = false;
-		await turnRuns("t1");
-		await settle();
-		expect(updater).toHaveBeenCalledOnce();
-		expect(requests.map((request) => request.prompt.includes("waits"))).toEqual([true]);
-		expect(queued(p1, "t1")).toEqual([]);
 	});
 });

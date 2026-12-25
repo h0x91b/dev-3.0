@@ -307,7 +307,7 @@ export function scenariosInMemory<const Scenario extends string>(scenarios: read
 
 /** Runs the scenarios of `subagent-async-host.ts` that need no dead process. */
 export async function runAsyncSubagentsInMemory(): Promise<unknown> {
-	const workDir = enter("async-subagents", (chunkPath, dir) => [chunkPath, dir, "live"]);
+	const workDir = enter("async-subagents", (chunkPath, dir) => [chunkPath, dir]);
 	try {
 		const output = asFile(await (await import("./subagent-async-host")).runPhase());
 		staysHere("async-subagents", []);
