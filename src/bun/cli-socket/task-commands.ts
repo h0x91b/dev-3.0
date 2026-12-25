@@ -29,7 +29,7 @@ import { addDependencies, planDependencyChange, writeDependencyPlan } from "../t
 import { dependencyInfo, indexDependencies, summarizeDependencies, type DependencyBoard, type TaskDependencyInfo } from "../../shared/task-dependencies";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, requestAgentLaunchApproval, requestDestructiveApproval, resolveLaunchSuggestion } from "./approvals";
-import { log, type Handler, withSenderVariant } from "./shared";
+import { githubLoginParam, log, type Handler, withSenderVariant } from "./shared";
 import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, sourceTaskProjectId, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -338,7 +338,7 @@ export const taskHandlers: Record<string, Handler> = {
 		// What the task is ABOUT, resolved before it exists — creation derives
 		// foreignCode from this ref, and a ref set afterwards would leave the trust
 		// decision already made on the base branch (see task-start-ref.ts).
-		const existingBranch = await resolveTaskStartRef({ project, pr: prRef, branch: branchRef, ownWorktree });
+		const existingBranch = await resolveTaskStartRef({ project, pr: prRef, branch: branchRef, ownWorktree, githubLogin: githubLoginParam(params) });
 		// Before the task exists, so an unknown prerequisite or agent id leaves nothing behind.
 		const startAfter = await readStartAfter(params, project);
 		if (!startAfter && launchSuggestionRequested(params)) throw new Error("--agent/--config on task create only apply together with --start-after.");

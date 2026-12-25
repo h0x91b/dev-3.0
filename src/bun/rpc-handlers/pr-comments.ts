@@ -1,7 +1,7 @@
 import type { PRReviewComment, PRReviewThread, PRReviewThreadSide, Project, Task, TaskPRCommentsPayload } from "../../shared/types";
 import { type SentAgentMessage, sentAgentMessage } from "../../shared/agent-prompt-delivery";
 import * as data from "../data";
-import * as github from "../github";
+import { runGitHubRead } from "../github-reader";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 import { createLogger } from "../logger";
 import { parseGitHubPullRequestUrl } from "../../shared/pr-status";
@@ -132,7 +132,7 @@ async function fetchAllPages(
 	const nodes: unknown[] = [];
 	let after: string | null = null;
 	for (let page = 0; page < MAX_PAGES; page++) {
-		const result = await github.runGitHub(
+		const result = await runGitHubRead(
 			project,
 			cwd,
 			[

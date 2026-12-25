@@ -1,7 +1,9 @@
 import type { GitHubAccount, PRInfo, Project } from "../shared/types";
 import { createLogger } from "./logger";
 import { countUnresolvedReviewThreads } from "./rpc-handlers/pr-status";
-import { GitHubGraphQLError, isNotAGitHubRepoError, queryGitHub, resolveGitHubAccount, runGitHub, type PullRequestSnapshot } from "./github";
+import { GH_TIMEOUT_EXIT_CODE, GitHubGraphQLError, isNotAGitHubRepoError, queryGitHub, runGitHub, type PullRequestSnapshot } from "./github";
+import { deniedRepositoryName, GitHubTimeoutError, isRepositoryDenied, PullRequestMissingError, RepositoryAccessError, RepositoryDeniedError } from "./github-read-errors";
+import { readAsVisibleAccount, readerAccounts, type ReaderOptions } from "./github-reader";
 
 const log = createLogger("github-pr-status");
 const STATUS_TTL_MS = 60_000;
@@ -43,24 +45,19 @@ const repositories = new Map<string, Entry<Repository | null> & { lastResolved?:
 const statuses = new Map<string, Entry<Probe | null>>();
 const snapshots = new Map<string, { at: number; pr: GitHubPullRequestSummary }>();
 const lists = new Map<string, Entry<PRInfo[]>>();
-// A repository GitHub says does not exist (deleted, renamed away, access revoked) is not
-// asked again on every poll: exponential backoff per repository, cleared by any success.
-const MISSING_REPOSITORY_BACKOFF_BASE_MS = 5 * 60_000;
-const MISSING_REPOSITORY_BACKOFF_MAX_MS = 6 * 60 * 60_000;
-const missingRepositories = new Map<string, { at: number; failures: number }>();
 
-function missingRepositoryBackoffMs(failures: number): number {
-	return Math.min(MISSING_REPOSITORY_BACKOFF_BASE_MS * 2 ** (failures - 1), MISSING_REPOSITORY_BACKOFF_MAX_MS);
-}
-
-function isRepositoryInBackoff(repoKey: string, now: number): boolean {
-	const missing = missingRepositories.get(repoKey);
-	return !!missing && now - missing.at < missingRepositoryBackoffMs(missing.failures);
-}
-
-function isMissingRepositoryError(error: unknown): boolean {
+function isDeniedRepositoryError(error: unknown): boolean {
 	return error instanceof GitHubGraphQLError
-		&& error.errors.some((item) => item.type === "NOT_FOUND" && item.path?.length === 1 && item.path[0] === "repository");
+		&& error.errors.some((item) => (item.type === "NOT_FOUND" || item.type === "FORBIDDEN") && item.path?.length === 1 && item.path[0] === "repository");
+}
+
+/** `queryGitHub` that tells "this account cannot see the repository" from any other failure. */
+async function queryRepository<T>(account: GitHubAccount, repo: Repository, query: string, variables: Record<string, unknown>, signal: AbortSignal): Promise<T> {
+	try { return await queryGitHub<T>(account, query, variables, signal); }
+	catch (error) {
+		if (isDeniedRepositoryError(error)) throw new RepositoryDeniedError(fullName(repo));
+		throw error;
+	}
 }
 
 const CHECK_FIELDS = `nodes {
@@ -94,20 +91,29 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
   } }
 }`;
 
-function identity(account: GitHubAccount, repository: Repository): string {
-	return `${account.host}\0${account.login}\0${repository.owner}/${repository.name}`;
+function fullName(repository: Repository): string {
+	return `${repository.owner}/${repository.name}`;
 }
 
-async function resolveRepository(project: Selection, cwd: string, account: GitHubAccount, timeoutMs: number, forMergeProof = false): Promise<Repository | null> {
-	const key = `${account.host}\0${account.login}\0${cwd}`;
+function identity(account: GitHubAccount, repository: Repository): string {
+	return `${account.host}\0${account.login}\0${fullName(repository)}`;
+}
+
+function repositoryKey(account: GitHubAccount, cwd: string): string {
+	return `${account.host}\0${account.login}\0${cwd}`;
+}
+
+async function resolveRepository(cwd: string, account: GitHubAccount, timeoutMs: number): Promise<Repository | null> {
+	const key = repositoryKey(account, cwd);
 	const cached = repositories.get(key);
-	if (forMergeProof && cached?.lastResolved !== undefined) return cached.lastResolved;
 	if (cached && Date.now() - cached.at < REPOSITORY_TTL_MS) return await cached.promise;
 	const promise = (async () => {
 		// gh resolves SSH aliases and its selected base repository; parsing origin loses both.
-		const result = await runGitHub(project, cwd, ["repo", "view", "--json", "nameWithOwner,url"], { timeoutMs: Math.min(10_000, timeoutMs) });
+		const result = await runGitHub({ githubAuthHost: account.host, githubAuthLogin: account.login }, cwd, ["repo", "view", "--json", "nameWithOwner,url"], { timeoutMs: Math.min(10_000, timeoutMs) });
 		if (!result.ok) {
 			if (isNotAGitHubRepoError(result)) return null;
+			if (isRepositoryDenied(result.stderr)) throw new RepositoryDeniedError(deniedRepositoryName(result.stderr));
+			if (result.code === GH_TIMEOUT_EXIT_CODE) throw new GitHubTimeoutError(result.stderr);
 			throw new Error(result.stderr || "Could not resolve GitHub repository");
 		}
 		const repo = JSON.parse(result.stdout) as { nameWithOwner: string; url: string };
@@ -174,7 +180,7 @@ async function withinDeadline<T>(fn: (signal: AbortSignal, deadline: number) => 
 	let timer: ReturnType<typeof setTimeout>;
 	const timeout = new Promise<never>((_, reject) => {
 		timer = setTimeout(() => {
-			const error = new Error(`GitHub PR read timed out after ${timeoutMs}ms`);
+			const error = new GitHubTimeoutError(`GitHub PR read timed out after ${timeoutMs}ms`);
 			controller.abort(error);
 			reject(error);
 		}, timeoutMs);
@@ -194,8 +200,8 @@ function settleOnAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
 	});
 }
 
-async function queryPR(account: GitHubAccount, query: string, variables: Record<string, unknown>, signal: AbortSignal): Promise<PRResponse> {
-	try { return await queryGitHub<PRResponse>(account, query, variables, signal); }
+async function queryPR(account: GitHubAccount, repo: Repository, query: string, variables: Record<string, unknown>, signal: AbortSignal): Promise<PRResponse> {
+	try { return await queryRepository<PRResponse>(account, repo, query, variables, signal); }
 	catch (error) {
 		if (error instanceof GitHubGraphQLError && error.data && error.errors.length > 0
 			&& error.errors.every((item) => item.type === "NOT_FOUND" && item.path?.length === 2 && item.path[0] === "repository" && item.path[1] === "known")) {
@@ -207,18 +213,16 @@ async function queryPR(account: GitHubAccount, query: string, variables: Record<
 
 export async function getPullRequestSnapshot(project: Selection, cwd: string, prNumber: number): Promise<PullRequestSnapshot | null> {
 	try {
-		return await withinDeadline(async (signal, deadline) => {
-			const account = await resolveGitHubAccount(project);
-			signal.throwIfAborted();
-			const repo = await resolveRepository(project, cwd, account, deadline - Date.now(), true);
-			signal.throwIfAborted();
-			if (!repo) return null;
-			const cached = snapshots.get(`${identity(account, repo)}#${prNumber}`)?.pr;
-			// MERGED is immutable; only rich CI/review status needs to expire.
+		return await withinDeadline(async (_signal, deadline) => {
 			const describe = (pr: GitHubPullRequestSummary): PullRequestSnapshot => ({
 				state: pr.state, headRefName: pr.headRefName, title: pr.title || null, headRefOid: pr.headRefOid || null,
 			});
-			if (cached?.state === "MERGED") return describe(cached);
+			// MERGED is immutable, so it needs no fresh repository lookup; only rich CI/review status expires.
+			for (const account of await readerAccounts(project, cwd)) {
+				const repo = repositories.get(repositoryKey(account, cwd))?.lastResolved;
+				const cached = repo && snapshots.get(`${identity(account, repo)}#${prNumber}`)?.pr;
+				if (cached?.state === "MERGED") return describe(cached);
+			}
 			const result = await readTaskPullRequest(project, cwd, "", prNumber, { timeoutMs: deadline - Date.now() });
 			return result?.pr ? describe(result.pr) : null;
 		}, 15_000);
@@ -228,22 +232,27 @@ export async function getPullRequestSnapshot(project: Selection, cwd: string, pr
 	}
 }
 
+export interface PullRequestReadOptions extends ReaderOptions {
+	timeoutMs?: number;
+	/** Reject with the reason (see github-read-errors.ts) instead of answering null. */
+	throwOnFailure?: boolean;
+}
+
 export async function readTaskPullRequest(
 	project: Selection,
 	cwd: string,
 	branch: string,
 	prNumber?: number | null,
-	options?: { force?: boolean; timeoutMs?: number },
+	options?: PullRequestReadOptions,
 ): Promise<Probe | null> {
 	try {
-		return await withinDeadline(async (signal, deadline) => {
-			const account = await resolveGitHubAccount(project);
+		return await withinDeadline((signal, deadline) => readAsVisibleAccount(project, cwd, { ...options, signal }, async (account, seen) => {
 			signal.throwIfAborted();
-			const repo = await resolveRepository(project, cwd, account, deadline - Date.now());
+			const repo = await resolveRepository(cwd, account, deadline - Date.now());
 			signal.throwIfAborted();
 			if (!repo) return { pr: null, isGitHub: false, checkedAt: Date.now() };
+			seen(fullName(repo));
 			const repoKey = identity(account, repo);
-			if (!options?.force && isRepositoryInBackoff(repoKey, Date.now())) return null;
 			if (!branch && prNumber != null && !options?.force) {
 				const cached = snapshots.get(`${repoKey}#${prNumber}`);
 				if (cached && Date.now() - cached.at < STATUS_TTL_MS) return { pr: cached.pr, isGitHub: true, checkedAt: cached.at };
@@ -256,20 +265,14 @@ export async function readTaskPullRequest(
 				let data;
 				const variables = { owner: repo.owner, name: repo.name, branch, number: prNumber ?? 0, byBranch: !!branch, known: prNumber != null };
 				try {
-					data = await queryPR(account, PR_QUERY, variables, signal);
+					data = await queryPR(account, repo, PR_QUERY, variables, signal);
 				} catch (error) {
 					if (!(error instanceof GitHubGraphQLError)) throw error;
-					if (isMissingRepositoryError(error)) {
-						const failures = (missingRepositories.get(repoKey)?.failures ?? 0) + 1;
-						missingRepositories.set(repoKey, { at: Date.now(), failures });
-						throw new Error(`${error.message} (next check in ${Math.round(missingRepositoryBackoffMs(failures) / 60_000)} min)`);
-					}
 					signal.throwIfAborted();
-					data = await queryPR(account, PR_METADATA_QUERY, variables, signal);
+					data = await queryPR(account, repo, PR_METADATA_QUERY, variables, signal);
 				}
 				const raw = data.repository.open?.nodes[0] ?? data.repository.known;
-				if (prNumber != null && !raw) throw new Error("GitHub did not return the saved pull request");
-				missingRepositories.delete(repoKey);
+				if (prNumber != null && !raw) throw new PullRequestMissingError(prNumber, fullName(repo), account.login);
 				const pr = raw ? await completePR(account, repo, raw, signal) : null;
 				const checkedAt = Date.now();
 				if (pr) snapshots.set(`${repoKey}#${pr.number}`, { at: checkedAt, pr });
@@ -286,24 +289,26 @@ export async function readTaskPullRequest(
 				if (statuses.get(key) === entry) statuses.delete(key);
 				throw error;
 			}
-		}, options?.timeoutMs ?? 15_000);
+		}), options?.timeoutMs ?? 15_000);
 	} catch (error) {
-		log.warn("PR status lookup failed", { pr: prNumber, error: String(error) });
+		if (options?.throwOnFailure) throw error;
+		// The reader already logged this one, once per repository.
+		if (!(error instanceof RepositoryAccessError)) log.warn("PR status lookup failed", { pr: prNumber, error: String(error) });
 		return null;
 	}
 }
 
 export async function listOpenPullRequests(project: Selection, cwd: string): Promise<PRInfo[]> {
-	return withinDeadline(async (signal, deadline) => {
-		const account = await resolveGitHubAccount(project);
+	return withinDeadline((signal, deadline) => readAsVisibleAccount(project, cwd, { signal }, async (account, seen) => {
 		signal.throwIfAborted();
-		const repo = await resolveRepository(project, cwd, account, deadline - Date.now());
+		const repo = await resolveRepository(cwd, account, deadline - Date.now());
 		signal.throwIfAborted();
 		if (!repo) return [];
+		seen(fullName(repo));
 		const key = identity(account, repo);
 		const cached = lists.get(key);
 		if (cached && Date.now() - cached.at < STATUS_TTL_MS) return await cached.promise;
-		const promise = settleOnAbort(queryGitHub<{ repository: { pullRequests: { nodes: PRInfo[] } } }>(account,
+		const promise = settleOnAbort(queryRepository<{ repository: { pullRequests: { nodes: PRInfo[] } } }>(account, repo,
 			`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
 			  pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number url headRefName } }
 			} }`, { owner: repo.owner, name: repo.name }, signal,
@@ -314,7 +319,7 @@ export async function listOpenPullRequests(project: Selection, cwd: string): Pro
 			if (lists.get(key) === entry) lists.delete(key);
 			throw error;
 		}
-	}, 15_000);
+	}), 15_000);
 }
 
 /** One PR's lifecycle facts, for PRs whose CI and review status nobody shows. */
@@ -338,18 +343,17 @@ export async function readPullRequestStates(project: Selection, cwd: string, num
 	const wanted = [...new Set(numbers.filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_PULL_REQUEST_STATES_PER_READ);
 	if (wanted.length === 0) return new Map();
 	try {
-		return await withinDeadline(async (signal, deadline) => {
-			const account = await resolveGitHubAccount(project);
+		return await withinDeadline((signal, deadline) => readAsVisibleAccount(project, cwd, { signal }, async (account, seen) => {
 			signal.throwIfAborted();
-			const repo = await resolveRepository(project, cwd, account, deadline - Date.now());
+			const repo = await resolveRepository(cwd, account, deadline - Date.now());
 			signal.throwIfAborted();
-			// Honours the missing-repository backoff but never sets it: the task's own poll, which runs first, does.
-			if (!repo || isRepositoryInBackoff(identity(account, repo), Date.now())) return null;
+			if (!repo) return null;
+			seen(fullName(repo));
 			const fields = wanted.map((n) => `pr${n}: pullRequest(number: ${n}) { number url title state mergedAt }`).join("\n");
 			type Raw = { number: number; url: string; title: string | null; state: string; mergedAt: string | null } | null;
 			let data: { repository: Record<string, Raw> };
 			try {
-				data = await queryGitHub(account, `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {\n${fields}\n} }`, { owner: repo.owner, name: repo.name }, signal);
+				data = await queryRepository(account, repo, `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {\n${fields}\n} }`, { owner: repo.owner, name: repo.name }, signal);
 			} catch (error) {
 				// A PR that is gone answers NOT_FOUND on its own alias; the others still came back.
 				if (!(error instanceof GitHubGraphQLError && error.data && error.errors.length > 0
@@ -364,9 +368,9 @@ export async function readPullRequestStates(project: Selection, cwd: string, num
 				states.set(n, { number: n, url: raw.url, title: raw.title || null, state, ...(raw.mergedAt ? { mergedAt: raw.mergedAt } : {}) });
 			}
 			return states;
-		}, 15_000);
+		}), 15_000);
 	} catch (error) {
-		log.warn("PR state lookup failed", { prs: wanted.length, error: String(error) });
+		if (!(error instanceof RepositoryAccessError)) log.warn("PR state lookup failed", { prs: wanted.length, error: String(error) });
 		return null;
 	}
 }

@@ -487,6 +487,8 @@ export type PrResolveFailureReason =
 	| "gh-missing"
 	| "gh-auth"
 	| "no-github-remote"
+	/** No account dev3 may read with can see the repository; `error` names them. */
+	| "no-access"
 	| "foreign-repo"
 	| "fork-fetch"
 	| "origin-fetch"

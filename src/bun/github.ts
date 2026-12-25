@@ -2,7 +2,8 @@ import type { GitHubAccount, GitHubCliStatus, Project } from "../shared/types";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { which } from "./which";
-import { getPullRequestSnapshot, readTaskPullRequest, type GitHubPullRequestSummary } from "./github-pr-status";
+import { getPullRequestSnapshot, readTaskPullRequest, type GitHubPullRequestSummary, type PullRequestReadOptions } from "./github-pr-status";
+import { runGitHubRead } from "./github-reader";
 export { readTaskPullRequest, readPullRequestStates, listOpenPullRequests, getPullRequestSnapshot } from "./github-pr-status";
 
 const log = createLogger("github");
@@ -75,7 +76,7 @@ function buildTokenEnv(host: string, token: string): Record<string, string> {
 
 // Exit code reported when a gh command is killed for exceeding its timeout
 // (matches GNU `timeout`'s convention).
-const GH_TIMEOUT_EXIT_CODE = 124;
+export const GH_TIMEOUT_EXIT_CODE = 124;
 
 async function runGh(
 	args: string[],
@@ -442,7 +443,7 @@ export async function findOpenPullRequest(
 	project: ProjectGitHubSelection,
 	cwd: string,
 	headBranch: string,
-	options?: { timeoutMs?: number; force?: boolean; prNumber?: number | null },
+	options?: PullRequestReadOptions & { prNumber?: number | null },
 ): Promise<OpenPullRequestProbe> {
 	if (!headBranch) return { pr: null, isGitHub: true };
 	const result = await readTaskPullRequest(project, cwd, headBranch, options?.prNumber, options);
@@ -495,7 +496,7 @@ export async function findPullRequestForHead(
 	options: { forkOwner: string | null; headSha: string | null; timeoutMs?: number },
 ): Promise<NonNullable<OpenPullRequestProbe["pr"]> | null> {
 	if (!headBranch) return null;
-	const result = await runGitHub(
+	const result = await runGitHubRead(
 		project,
 		cwd,
 		["pr", "list", "--head", headBranch, "--state", "all", "--json", "number,url,title,author,state,isCrossRepository,headRepositoryOwner,headRefOid", "--limit", "20"],

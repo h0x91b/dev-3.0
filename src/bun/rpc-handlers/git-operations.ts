@@ -63,6 +63,7 @@ import {
 	reportTaskPrStatus,
 } from "../lifecycle/activities";
 import { getMergeCompletionFingerprint } from "../lifecycle/merge-fingerprint";
+import { isRepositoryDenied, RepositoryAccessError } from "../github-read-errors";
 import { resolvePrUrl } from "../task-start-ref";
 import { isRebasePaused, pausedTaskRebase, resolveTaskRebase as resolvePausedRebase, startTaskRebase } from "../task-rebase";
 
@@ -679,6 +680,9 @@ async function mergeViaPullRequest(
 		{ timeoutMs: PR_MERGE_TIMEOUT_MS },
 	);
 	if (!result.ok) {
+		if (isRepositoryDenied(result.stderr)) {
+			throw new Error(`${result.stderr}\ndev3 can read this pull request with another signed-in account but never picks one to merge with: choose it in Project Settings → GitHub account.`);
+		}
 		// gh's own message is the useful one — "not mergeable", "review required",
 		// "checks are pending" — so it reaches the user's toast verbatim.
 		throw new Error(result.stderr || result.stdout || `gh pr merge #${prNumber} failed (exit ${result.code})`);
@@ -1172,7 +1176,8 @@ async function getProjectPRs(params: { projectId: string }): Promise<PRInfo[]> {
 		log.info("← getProjectPRs", { count: infos.length });
 		return infos;
 	} catch (err) {
-		log.warn("getProjectPRs failed (non-fatal)", { error: String(err) });
+		// Lack of access is logged once, by the reader.
+		if (!(err instanceof RepositoryAccessError)) log.warn("getProjectPRs failed (non-fatal)", { error: String(err) });
 	}
 
 	return [];

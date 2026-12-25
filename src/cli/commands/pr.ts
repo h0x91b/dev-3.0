@@ -7,8 +7,9 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { DEV3_HOME } from "../../bun/paths";
 import { buildTaskPrDeepLinkSection, deepLinkSchemeRegistered } from "../../shared/deep-link";
 import { taskProtocolMode } from "../../shared/types";
-import { CLI_EXIT_CODE_GH_TLS_UNVERIFIED, CLI_EXIT_CODE_GH_UNAVAILABLE } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_COMMAND_FAILED, CLI_EXIT_CODE_GITHUB_NO_ACCESS, CLI_EXIT_CODE_GH_TLS_UNVERIFIED, CLI_EXIT_CODE_GH_UNAVAILABLE } from "../../shared/cli-exit-codes";
 import { sendRequest } from "../socket-client";
+import { GH_LOGIN_ARGS, GH_TOKEN_ENV_VARS, hasGitHubTokenInEnv, parseGitHubLogin } from "../gh-login";
 import { senderAgentParams } from "../sender-agent";
 import { readStdin } from "../stdin";
 
@@ -35,8 +36,8 @@ export interface PrDeps {
 	originTaskLinkEnabled(): boolean;
 	/** The piped stdin; `null` when stdin is a terminal, where reading would wait for a human. */
 	readPipedStdin(): Promise<string | null>;
-	/** Subscribe the calling agent to its branch PR's merge; `false` when the app cannot. */
-	watchUntilMerged(context: CliContext): Promise<boolean>;
+	/** Subscribe the calling agent to its branch PR's merge, read as the login that opened it; `false` when the app cannot. */
+	watchUntilMerged(context: CliContext, githubLogin?: string): Promise<boolean>;
 }
 
 export const realPrDeps: PrDeps = {
@@ -69,7 +70,7 @@ export const realPrDeps: PrDeps = {
 		}
 	},
 	readPipedStdin: async () => (process.stdin.isTTY ? null : readStdin()),
-	watchUntilMerged: async (context) => {
+	watchUntilMerged: async (context, githubLogin) => {
 		if (!context.socketPath || !context.taskId) return false;
 		// No PR number: a number the app cannot tie to this branch would become a "followed" PR, not the task's own.
 		// Just over the app's 15 s cap on its `gh` lookup, so a stalled socket costs seconds, not a minute.
@@ -78,6 +79,7 @@ export const realPrDeps: PrDeps = {
 			projectId: context.projectId,
 			until: "merged",
 			sourceTaskId: context.taskId,
+			...(githubLogin ? { githubLogin } : {}),
 			...senderAgentParams(context),
 		}, { timeoutMs: 20_000 }).catch(() => null);
 		return resp?.ok === true;
@@ -132,7 +134,8 @@ async function setAutoMerge(args: ParsedArgs, context: CliContext | null, deps: 
 	if (res.status !== 0) {
 		exitError(
 			off ? "gh could not clear auto-merge" : `gh could not enable auto-merge (${strategy})`,
-			ghFailureDetail(res),
+			[ghFailureDetail(res), accountHint(res, cwd, deps)].filter(Boolean).join("\n"),
+			accessExitCode(res),
 		);
 	}
 
@@ -191,7 +194,8 @@ async function createPr(args: ParsedArgs, context: CliContext | null, deps: PrDe
 	if (created.status !== 0) {
 		exitError(
 			"gh pr create failed",
-			ghFailureDetail(created, `The branch ${branch} is already pushed; check whether the pull request exists before retrying.`),
+			[ghFailureDetail(created, `The branch ${branch} is already pushed; check whether the pull request exists before retrying.`), accountHint(created, cwd, deps)].filter(Boolean).join("\n"),
+			accessExitCode(created),
 		);
 	}
 
@@ -200,7 +204,7 @@ async function createPr(args: ParsedArgs, context: CliContext | null, deps: PrDe
 	process.stdout.write(`Pull request ${url || "created (gh printed no URL)"}\n`);
 	if (base) process.stdout.write(`Base         ${base}\n`);
 
-	if (context?.taskId) await announceMergeWatch(context, deps);
+	if (context?.taskId) await announceMergeWatch(context, cwd, deps);
 
 	if (mergeMethod) {
 		// Auto-merge is a second call, so the PR exists either way: a repo with the
@@ -233,10 +237,10 @@ async function descriptionFromStdin(deps: PrDeps): Promise<string> {
  * The merge lands long after this turn ends; the watch is what wakes the agent to
  * request completion. Armed before auto-merge, whose failure exits.
  */
-async function announceMergeWatch(context: CliContext, deps: PrDeps): Promise<void> {
+async function announceMergeWatch(context: CliContext, cwd: string, deps: PrDeps): Promise<void> {
 	if (readProjectDirect(context.projectId)?.kind === "virtual") {
 		process.stdout.write("PR watch is not available for Operations tasks yet — check the pull request with gh.\n");
-	} else if (await deps.watchUntilMerged(context)) {
+	} else if (await deps.watchUntilMerged(context, actingLogin(cwd, deps))) {
 		process.stdout.write("Watching     until merged — dev3 messages you on the merge or a red CI run; do not poll gh.\n");
 	} else {
 		process.stdout.write("No watch armed. Run `dev3 pr watch --until merged` — dev3 messages you on the merge or a red CI run; do not poll gh.\n");
@@ -341,8 +345,6 @@ function resolveMergeMethod(raw: string | undefined, flag = "--auto-merge"): Mer
 	return value as MergeMethod;
 }
 
-const TOKEN_ENV_VARS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
-
 /**
  * Run every `gh`/`git` call as the GitHub account chosen for this project in
  * Project Settings (`githubAuthLogin`/`githubAuthHost`), the same account the
@@ -355,14 +357,14 @@ const TOKEN_ENV_VARS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITH
  */
 export function withProjectGitHubAccount(deps: PrDeps, context: CliContext | null, cwd: string): PrDeps {
 	if (!context?.projectId) return deps;
-	if (TOKEN_ENV_VARS.some((name) => process.env[name]?.trim())) return deps;
+	if (hasGitHubTokenInEnv()) return deps;
 	const project = readProjectDirect(context.projectId);
 	const login = project?.githubAuthLogin?.trim();
 	if (!login) return deps;
 	const host = project?.githubAuthHost?.trim() || "github.com";
 
 	// Ambient token vars blanked so they cannot answer for a different --user.
-	const neutral = Object.fromEntries(TOKEN_ENV_VARS.map((name) => [name, ""]));
+	const neutral = Object.fromEntries(GH_TOKEN_ENV_VARS.map((name) => [name, ""]));
 	const res = deps.run("gh", ["auth", "token", "--hostname", host, "--user", login], cwd, neutral);
 	// gh could not even start: leave the "gh is not installed" verdict to requireAuthenticatedGh.
 	if (res.status === null) return deps;
@@ -447,6 +449,28 @@ function ghFailureDetail(res: PrCommandResult, afterTls = ""): string {
 	const output = ghOutput(res);
 	if (!isTlsVerificationFailure(output)) return output;
 	return [GH_TLS_HINT, afterTls, output].filter(Boolean).join("\n");
+}
+
+/** `gh` as an account that cannot see the repository, or may not open or merge a pull request in it. */
+const NO_ACCESS = /could not resolve to a repository\b|organization SAML enforcement|must be a collaborator|does not have the correct permissions to execute/i;
+
+function accessExitCode(res: PrCommandResult): number {
+	return NO_ACCESS.test(ghOutput(res)) ? CLI_EXIT_CODE_GITHUB_NO_ACCESS : CLI_EXIT_CODE_COMMAND_FAILED;
+}
+
+/** The login these `gh` calls act as; undefined when GitHub does not say (an app token, no network). */
+function actingLogin(cwd: string, deps: PrDeps): string | undefined {
+	const res = deps.run("gh", GH_LOGIN_ARGS, cwd);
+	return res.status === 0 ? parseGitHubLogin(res.stdout) : undefined;
+}
+
+/** Name the account that lacked access. dev3 never switches it for a write, so say how to. */
+function accountHint(res: PrCommandResult, cwd: string, deps: PrDeps): string {
+	if (!NO_ACCESS.test(ghOutput(res))) return "";
+	return [
+		`GitHub account used: ${actingLogin(cwd, deps) ?? "unknown"}. It has no access to this repository, or not enough for this.`,
+		'`gh auth status` lists the signed-in accounts. Run this again as another one with GH_TOKEN="$(gh auth token --user <login>)" in front, or choose it in Project Settings → GitHub account.',
+	].join("\n");
 }
 
 function currentBranch(cwd: string, deps: PrDeps): string {

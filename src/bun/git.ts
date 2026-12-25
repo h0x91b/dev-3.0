@@ -24,7 +24,7 @@ import { startBranchMissingMessage } from "../shared/preparation-failure";
 import { allProjectWorktreesRoots, taskDirFor } from "../shared/project-storage";
 import { ensureInProjectStorageDirs } from "./in-project-storage";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "./worktree-leftover";
-import * as github from "./github";
+import { runGitHubRead } from "./github-reader";
 
 const log = createLogger("git");
 const MAX_INLINE_DIFF_FILE_BYTES = 250_000;
@@ -3326,7 +3326,7 @@ export async function isBranchMergedViaGitHubPR(
 	const headSha = headShaResult.stdout.trim();
 	try {
 		const ghResult = project
-			? await github.runGitHub(
+			? await runGitHubRead(
 				project,
 				worktreePath,
 				["pr", "list", "--head", branchResult.stdout, "--state", "merged", "--json", "number,headRefOid", "--limit", "1"],
