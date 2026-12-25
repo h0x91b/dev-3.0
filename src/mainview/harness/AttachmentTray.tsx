@@ -11,8 +11,6 @@ import { formatBytes } from "../utils/formatBytes";
 import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
-	type: "harness.imageRefusedType",
-	pdf: "harness.fileRefusedPdf",
 	unavailable: "harness.fileRefusedUnavailable",
 	drawer: "harness.fileRefusedDrawer",
 	count: "harness.imageRefusedCount",

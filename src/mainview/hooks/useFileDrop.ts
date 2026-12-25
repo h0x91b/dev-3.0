@@ -1,8 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useT } from "../i18n";
-import { toast } from "../toast";
-import { uploadDroppedFile } from "../utils/uploadDroppedFile";
-import { oversizedDropPath } from "../utils/droppedFiles";
+import { uploadOrHostPath } from "../utils/droppedFiles";
 
 export function useFileDrop(
 	projectId: string,
@@ -78,17 +76,8 @@ export function useFileDrop(
 			uploadsInFlight.current += files.length;
 			void Promise.all(files.map(async (file) => {
 				try {
-					const uploadedPath = await uploadDroppedFile(projectId, file);
-					if (uploadedPath) {
-						onFileDropped(uploadedPath);
-					}
-				} catch (err) {
-					console.error(`[useFileDrop] file upload failed for "${file.name}":`, err);
-					const hostPath = await oversizedDropPath(file);
-					if (hostPath) onFileDropped(hostPath);
-					toast.error(hostPath
-						? t("fileDrop.tooLargePathInserted", { name: file.name })
-						: t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
+					const dropped = await uploadOrHostPath(projectId, file, true, t, taskId);
+					if ("path" in dropped) onFileDropped(dropped.path);
 				} finally {
 					uploadsInFlight.current--;
 				}

@@ -93,12 +93,12 @@ beforeEach(() => {
 
 describe("admitImages", () => {
 	it("admits files in order up to each limit and names every limit a file hit once", () => {
-		const big = { type: "image/png", size: MAX_PROMPT_IMAGE_BYTES };
-		const result = admitImages([{ bytes: 10 }], [{ type: "image/svg+xml", size: 1 }, big, { type: "image/png", size: MAX_PROMPT_IMAGE_BYTES + 1 }, big, big, big, { type: "image/jpeg", size: 1 }]);
-		// 10 + 4 × 4 MB passes 16 MB on the fourth big one; the small JPEG still fits.
-		expect(result.admitted).toEqual([1, 3, 4, 6]);
-		expect(result.refused).toEqual(["type", "size", "total"]);
-		expect(admitImages(Array.from({ length: MAX_PROMPT_IMAGES }, () => ({ bytes: 1 })), [{ type: "image/png", size: 1 }]).refused).toEqual(["count"]);
+		const big = { size: MAX_PROMPT_IMAGE_BYTES };
+		const result = admitImages([{ bytes: 10 }], [big, { size: MAX_PROMPT_IMAGE_BYTES + 1 }, big, big, big, { size: 1 }]);
+		// 10 + 4 × 4 MB passes 16 MB on the fourth big one; the small one still fits.
+		expect(result.admitted).toEqual([0, 2, 3, 5]);
+		expect(result.refused).toEqual(["size", "total"]);
+		expect(admitImages(Array.from({ length: MAX_PROMPT_IMAGES }, () => ({ bytes: 1 })), [{ size: 1 }]).refused).toEqual(["count"]);
 	});
 });
 
@@ -154,11 +154,11 @@ describe("attaching images to a message (A1)", () => {
 
 	it("says which files stayed out and why, instead of dropping them silently", async () => {
 		await renderView();
-		pick(new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }), ...Array.from({ length: MAX_PROMPT_IMAGES + 1 }, (_, n) => png(`${n}.png`)));
+		pick(...Array.from({ length: MAX_PROMPT_IMAGES + 1 }, (_, n) => png(`${n}.png`)));
 		await waitFor(() => expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES));
 		const refused = screen.getAllByTestId("harness-tray-refused");
-		expect(refused.map((line) => line.dataset.reason)).toEqual(["type", "count"]);
-		expect(refused[1]).toHaveTextContent(`at most ${MAX_PROMPT_IMAGES} images`);
+		expect(refused.map((line) => line.dataset.reason)).toEqual(["count"]);
+		expect(refused[0]).toHaveTextContent(`at most ${MAX_PROMPT_IMAGES} images`);
 		// Removing one clears the notes and frees a place.
 		fireEvent.click(screen.getAllByTestId("harness-tray-remove")[0]);
 		expect(trayImages()).toHaveLength(MAX_PROMPT_IMAGES - 1);

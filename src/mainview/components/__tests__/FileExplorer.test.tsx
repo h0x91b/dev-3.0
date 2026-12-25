@@ -22,7 +22,7 @@ vi.mock("../../rpc", () => ({
 
 import { api } from "../../rpc";
 import FileExplorerFrame from "../FileExplorerFrame";
-import { quoteForShell } from "../../file-menu/builtins";
+import { quoteForShell } from "../../utils/quoteForShell";
 import { installFileMenuBuiltins } from "../../file-menu/__tests__/install-builtins";
 import { OPEN_FILE_PREVIEW_EVENT } from "../../terminal-path-open";
 import { subscribeTerminalPaste } from "../../terminal-paste-request";

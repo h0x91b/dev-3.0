@@ -14,9 +14,9 @@ export interface TrayImage extends HarnessPromptImage {
  * Why something stayed out of the tray, an edited message's attachment is missing, or a draft lost its attachments;
  * the tray says so instead of dropping it silently.
  */
-export type TrayRefusal = "type" | "pdf" | "unavailable" | "drawer" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
+export type TrayRefusal = "unavailable" | "drawer" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
 
-const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
+const PICTURE_TYPES: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;
 export const IMAGE_LIMITS = { count: MAX_PROMPT_IMAGES, eachMb: MAX_PROMPT_IMAGE_BYTES / MB, totalMb: MAX_PROMPT_IMAGES_BYTES / MB };
 
@@ -29,27 +29,23 @@ export function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
-/** A PDF gets its own refusal: it is the file people most often expect to attach. */
-const isPdf = (file: { type: string; name?: string }) => file.type === "application/pdf" || /\.pdf$/i.test(file.name ?? "");
+/** A picture goes into the tray as model input; any other file is uploaded and its path typed into the message. */
+export const isPicture = (file: { type: string }): boolean => PICTURE_TYPES.has(file.type);
 
-/** Which files fit after what the tray already holds, in order, and why each other one did not. */
-export function admitImages(current: readonly { bytes: number }[], files: readonly { type: string; size: number; name?: string }[]): { admitted: number[]; refused: TrayRefusal[] } {
+/** Which pictures fit after what the tray already holds, in order, and why each other one did not. */
+export function admitImages(current: readonly { bytes: number }[], files: readonly { size: number }[]): { admitted: number[]; refused: TrayRefusal[] } {
 	const admitted: number[] = [];
 	const refused: TrayRefusal[] = [];
 	let count = current.length;
 	let total = current.reduce((sum, image) => sum + image.bytes, 0);
 	files.forEach((file, index) => {
-		const reason: TrayRefusal | null = !ACCEPTED.has(file.type)
-			? isPdf(file)
-				? "pdf"
-				: "type"
-			: count >= MAX_PROMPT_IMAGES
-				? "count"
-				: file.size > MAX_PROMPT_IMAGE_BYTES
-					? "size"
-					: total + file.size > MAX_PROMPT_IMAGES_BYTES
-						? "total"
-						: null;
+		const reason: TrayRefusal | null = count >= MAX_PROMPT_IMAGES
+			? "count"
+			: file.size > MAX_PROMPT_IMAGE_BYTES
+				? "size"
+				: total + file.size > MAX_PROMPT_IMAGES_BYTES
+					? "total"
+					: null;
 		if (reason) {
 			if (!refused.includes(reason)) refused.push(reason);
 			return;
@@ -93,7 +89,7 @@ export async function readImageFiles(current: readonly TrayImage[], files: reado
 
 export const imageSrc = (image: HarnessPromptImage): string => `data:${image.mimeType};base64,${image.data}`;
 
-/** Every file dropped, pasted or picked: one that is not a supported image is refused by name, not skipped. */
+/** Every file dropped, pasted or picked, whatever its type. */
 export function filesOf(list: FileList | null | undefined): File[] {
 	return list ? Array.from(list) : [];
 }
