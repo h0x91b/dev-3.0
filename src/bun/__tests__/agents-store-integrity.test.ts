@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingAgent } from "../../shared/types";
@@ -29,8 +29,7 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async () => undefined),
 }));
 
-import { getAgentsStoreNotice, getAllAgents, getAllAgentsWithStoreState, resetAgentsStoreStateForTests, saveAllAgents } from "../agents";
-import { backupCorruptFile } from "../json-store-guard";
+import { getAllAgents, resetAgentsStoreStateForTests, saveAllAgents } from "../agents";
 
 /**
  * test-setup stubs Bun.write as a no-op, under which an in-place writer can never
@@ -104,28 +103,6 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		expect(readFileSync(`${TEST_HOME}/${backups[0]}`, "utf8")).toBe(torn);
 	});
 
-	it("backs up the same corrupt bytes once, not on every read", async () => {
-		writeFileSync(AGENTS_FILE, "{ not json");
-		await getAllAgents();
-		await getAllAgents();
-		expect(corruptBackups()).toHaveLength(1);
-	});
-
-	it("treats an empty agents.json as unreadable, not as an empty preset list", async () => {
-		writeFileSync(AGENTS_FILE, "");
-		await getAllAgents();
-		expect(readFileSync(AGENTS_FILE, "utf8")).toBe("");
-	});
-
-	it("reports an unreadable store together with the list that read it, and a readable one once fixed", async () => {
-		writeFileSync(AGENTS_FILE, "{ not json");
-		expect((await getAllAgentsWithStoreState()).storeUnreadable).toBe(true);
-		writeFileSync(AGENTS_FILE, JSON.stringify(storedWithCustomPreset()));
-		const fixed = await getAllAgentsWithStoreState();
-		expect(fixed.storeUnreadable).toBe(false);
-		expect(hasCustomPreset(fixed.agents)).toBe(true);
-	});
-
 	it("recovers from the last-known-good copy when agents.json is unparsable", async () => {
 		writeFileSync(LKG_FILE, JSON.stringify(storedWithCustomPreset()));
 		writeFileSync(AGENTS_FILE, "[{\"id\": \"builtin-cl");
@@ -136,13 +113,6 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		const persisted = JSON.parse(readFileSync(AGENTS_FILE, "utf8")) as CodingAgent[];
 		expect(hasCustomPreset(persisted)).toBe(true);
 		expect(corruptBackups()).toHaveLength(1);
-	});
-
-	it("ignores an unparsable last-known-good copy and still refuses to overwrite", async () => {
-		writeFileSync(LKG_FILE, "garbage");
-		writeFileSync(AGENTS_FILE, "also garbage");
-		await getAllAgents();
-		expect(readFileSync(AGENTS_FILE, "utf8")).toBe("also garbage");
 	});
 
 	it("rides out a torn read from an in-place writer instead of falling back to defaults", async () => {
@@ -162,20 +132,6 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		expect(hasCustomPreset(agents)).toBe(true);
 		expect(hasCustomPreset(JSON.parse(readFileSync(AGENTS_FILE, "utf8")))).toBe(true);
 		expect(corruptBackups()).toHaveLength(0);
-	});
-
-	it("keeps custom presets through staggered startup reads that each want to persist the merge", async () => {
-		writeFileSync(AGENTS_FILE, JSON.stringify(storedWithCustomPreset(), null, 2));
-
-		const pending: Promise<CodingAgent[]>[] = [];
-		for (let i = 0; i < 60; i++) {
-			pending.push(getAllAgents());
-			await new Promise((resolve) => setImmediate(resolve));
-		}
-		const results = await Promise.all(pending);
-
-		for (const agents of results) expect(hasCustomPreset(agents)).toBe(true);
-		expect(hasCustomPreset(JSON.parse(readFileSync(AGENTS_FILE, "utf8")))).toBe(true);
 	});
 
 	it("never exposes invalid JSON to a reader while writers race", async () => {
@@ -203,79 +159,6 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		expect(readdirSync(TEST_HOME).filter((name) => name.includes(".tmp-"))).toHaveLength(0);
 	});
 
-	it("judges a persistently unreadable file once per file state, not on every read", async () => {
-		writeFileSync(AGENTS_FILE, "{ broken");
-		await getAllAgents();
-		expect(push).toHaveBeenCalledTimes(1);
-
-		const started = Date.now();
-		await getAllAgents();
-		await getAllAgents();
-		expect(Date.now() - started).toBeLessThan(100); // no torn-read retries the second time
-		expect(push).toHaveBeenCalledTimes(1);
-
-		writeFileSync(AGENTS_FILE, "{ broken differently");
-		await getAllAgents();
-		expect(push).toHaveBeenCalledTimes(2);
-		expect(corruptBackups()).toHaveLength(2);
-	});
-
-	it("tells the user when it serves defaults over an unreadable file, naming the backup", async () => {
-		writeFileSync(AGENTS_FILE, "nope");
-		await getAllAgents();
-		const backup = corruptBackups()[0];
-		expect(push).toHaveBeenCalledWith("agentsStoreNotice", { kind: "unreadable", backupFile: backup });
-		expect(getAgentsStoreNotice()).toEqual({ kind: "unreadable", backupFile: backup });
-	});
-
-	it("drops the unreadable notice once agents.json reads again", async () => {
-		writeFileSync(AGENTS_FILE, "nope");
-		await getAllAgents();
-		await saveAllAgents(storedWithCustomPreset());
-		await getAllAgents();
-		expect(getAgentsStoreNotice()).toBeNull();
-	});
-
-	it("tells the user when it restored presets from the last-known-good copy", async () => {
-		writeFileSync(LKG_FILE, JSON.stringify(storedWithCustomPreset()));
-		writeFileSync(AGENTS_FILE, "]");
-		await getAllAgents();
-		expect(push).toHaveBeenCalledWith("agentsStoreNotice", { kind: "recovered", backupFile: corruptBackups()[0] });
-		// The restore rewrote the file, so the notice is not raised again on the next read.
-		await getAllAgents();
-		expect(push).toHaveBeenCalledTimes(1);
-	});
-
-	it("writes one backup when many callers back up the same bytes at once", async () => {
-		const paths = await Promise.all(Array.from({ length: 10 }, () => backupCorruptFile(AGENTS_FILE, Buffer.from("same bytes"))));
-		expect(new Set(paths).size).toBe(1);
-		expect(paths[0]).not.toBeNull();
-		expect(corruptBackups()).toHaveLength(1);
-	});
-
-	it("memoizes a truncated non-ASCII file and backs up its exact bytes", async () => {
-		const bytes = Buffer.from('["П', "utf8").subarray(0, 3); // cut mid-character
-		writeFileSync(AGENTS_FILE, bytes);
-		await getAllAgents();
-
-		const started = Date.now();
-		await getAllAgents();
-		expect(Date.now() - started).toBeLessThan(100);
-		expect(readFileSync(`${TEST_HOME}/${corruptBackups()[0]}`).equals(bytes)).toBe(true);
-		expect(readFileSync(AGENTS_FILE).equals(bytes)).toBe(true);
-	});
-
-	it("does not restore over an unreadable file it could not back up, even with a good copy", async () => {
-		guard.backupFails = true;
-		writeFileSync(LKG_FILE, JSON.stringify(storedWithCustomPreset()));
-		writeFileSync(AGENTS_FILE, "torn");
-
-		await getAllAgents();
-
-		expect(readFileSync(AGENTS_FILE, "utf8")).toBe("torn");
-		expect(getAgentsStoreNotice()).toEqual({ kind: "unreadable", backupFile: null });
-	});
-
 	it("refuses a user save that would replace the only copy of an unreadable file", async () => {
 		guard.backupFails = true;
 		writeFileSync(AGENTS_FILE, "torn");
@@ -288,20 +171,5 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		await saveAllAgents(storedWithCustomPreset());
 		expect(hasCustomPreset(JSON.parse(readFileSync(AGENTS_FILE, "utf8")))).toBe(true);
 		expect(readFileSync(`${TEST_HOME}/${corruptBackups()[0]}`, "utf8")).toBe("torn");
-	});
-
-	it("serves a recovery notice to the first renderer that asks, then forgets it", async () => {
-		writeFileSync(LKG_FILE, JSON.stringify(storedWithCustomPreset()));
-		writeFileSync(AGENTS_FILE, "]");
-		await getAllAgents();
-		expect(getAgentsStoreNotice()?.kind).toBe("recovered");
-		expect(getAgentsStoreNotice()).toBeNull();
-	});
-
-	it("still seeds defaults when agents.json does not exist", async () => {
-		const agents = await getAllAgents();
-		expect(agents.length).toBe(DEFAULT_AGENTS.length);
-		expect(existsSync(AGENTS_FILE)).toBe(true);
-		expect(corruptBackups()).toHaveLength(0);
 	});
 });

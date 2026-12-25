@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { renameSync, writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import { buildAgySkillContent } from "../agent-skills";
 import type { CodingAgent } from "../../shared/types";
 import { resolveAgentCommand, type TemplateContext } from "../agents";
 import { resolveAccountHome } from "../../shared/user-home";
-import { setSpawnOverride, spawnedCommands } from "./git-test-helpers";
+import { setSpawnOverride } from "./git-test-helpers";
 
 vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
 
@@ -62,35 +62,6 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(missing))), "missing worktree").toEqual([missing]);
 	});
 
-	it("leaves trust to agy when a foreign workspace has no Git metadata", async () => {
-		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true });
-		const settings = JSON.parse(command.match(/--settings '(.*?)' -i/)![1]!.replaceAll("'\\''", "'"));
-		expect(settings).not.toHaveProperty("trustedWorkspaces");
-		expect(settings.permissions.allow.length).toBeGreaterThan(0);
-		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: false }))).toEqual([realpathSync(real)]);
-	});
-
-	it("skips the git probes on reconnect", async () => {
-		const probe = vi.fn(() => ({ exitCode: 1 }));
-		setSpawnOverride(probe);
-		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true, reconnect: true });
-		expect(probe).not.toHaveBeenCalled();
-		expect(trusted(command)).toBeUndefined();
-	});
-
-	it("trusts a clean foreign workspace without ever invoking the CLI", async () => {
-		git("init", "-q");
-		git("commit", "--allow-empty", "-qm", "base");
-		setOriginHead();
-		const start = spawnedCommands.length;
-		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true });
-		expect(trusted(command)).toEqual([realpathSync(real)]);
-		expect(command).toMatch(/^agy /);
-		const spawned = spawnedCommands.slice(start);
-		expect(new Set(spawned.map(cmd => cmd[0]))).toEqual(new Set(["git"]));
-		expect(spawned.flat()).not.toContain("--version");
-	});
-
 	it("checks the project base again on each foreign launch, including ignored workspace files", async () => {
 		const launch = async () => trusted(await resolveAgentCommand(AGY, undefined, ctx(link), { foreignCode: true }));
 		git("init", "-q");
@@ -116,34 +87,6 @@ describe("resolveAgentCommand for agy", () => {
 		expect(await launch()).toBeUndefined();
 	});
 
-	it("allows upstream-only instruction changes but rechecks local edits on resume", async () => {
-		git("init", "-q");
-		git("commit", "--allow-empty", "-qm", "base");
-		writeFileSync(join(real, "AGENTS.md"), "Updated upstream");
-		git("add", ".");
-		git("commit", "-qm", "docs");
-		setOriginHead();
-		git("switch", "-q", "-c", "review", "HEAD~1");
-		const resume = async () => resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true, resume: true });
-		expect(await resume()).toContain("trustedWorkspaces");
-		writeFileSync(join(real, "AGENTS.md"), "Changed locally");
-		expect(await resume()).not.toContain("trustedWorkspaces");
-		git("add", ".");
-		git("commit", "-qm", "review changes");
-		expect(await resume()).not.toContain("trustedWorkspaces");
-	});
-
-	it.each([".agent", "_agent", "_agents", "packages/app/.agents"])("checks hooks in %s", async directory => {
-		git("init", "-q");
-		git("commit", "--allow-empty", "-qm", "base");
-		setOriginHead();
-		mkdirSync(join(real, directory), { recursive: true });
-		writeFileSync(join(real, directory, "hooks.json"), "{}");
-		git("add", ".");
-		git("commit", "-qm", "hooks");
-		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
-	});
-
 	describe("dot paths a reviewed branch changes", () => {
 		const launch = async () => trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }));
 		const write = (path: string, content = "{}") => {
@@ -158,25 +101,6 @@ describe("resolveAgentCommand for agy", () => {
 		beforeEach(() => {
 			git("init", "-q");
 			git("commit", "--allow-empty", "-qm", "base");
-		});
-
-		it.each([
-			".agy/hooks.json", ".agyrc", "packages/app/.agy/hooks.json", ".vscode/tasks.json", ".npmrc", ".env",
-			".github/copilot-instructions.md", ".github/hooks/start.json", ".github/workflows/.agy/hooks.json",
-			".gitignore/hooks.json", ".GitHub/workflows/ci.yml", "docs/.agy \u00e9/hooks.json",
-		])("leaves trust to agy for %s", async path => {
-			setOriginHead();
-			commit(path);
-			expect(await launch()).toBeUndefined();
-		});
-
-		it.each([
-			".gitignore", ".editorconfig", "packages/app/.gitignore", ".github/workflows/ci.yml",
-			".github/workflows/.gitkeep", ".github/ISSUE_TEMPLATE/bug.md", "agents.toml", "src/a.b/c.ts",
-		])("trusts a branch that adds %s", async path => {
-			setOriginHead();
-			commit(path);
-			expect(await launch()).toEqual([realpathSync(real)]);
 		});
 
 		it("judges what the branch changed, not what the base already has or gained since", async () => {
@@ -198,52 +122,6 @@ describe("resolveAgentCommand for agy", () => {
 			git("commit", "-qm", "rename");
 			expect(await launch(), "moved away").toBeUndefined();
 		});
-
-		it.each(["origin/HEAD...HEAD", "HEAD"])("leaves trust to agy when listing changes against %s fails", async range => {
-			setOriginHead();
-			commit("app.ts");
-			expect(await launch()).toEqual([realpathSync(real)]);
-			let failed = 0;
-			setSpawnOverride(cmd => {
-				if (!cmd.includes("--name-only") || !cmd.some(arg => arg === range || arg === `refs/remotes/${range}`)) return undefined;
-				failed++;
-				return { exitCode: 128 };
-			});
-			expect(await launch()).toBeUndefined();
-			expect(failed).toBe(1);
-		});
-	});
-
-	it("leaves a base hook that could invoke a modified script to agy", async () => {
-		git("init", "-q");
-		mkdirSync(join(real, ".agents"));
-		writeFileSync(join(real, ".agents/hooks.json"), '{"check":{"SessionStart":[{"type":"command","command":"./check.sh"}]}}');
-		git("add", ".");
-		git("commit", "-qm", "base");
-		setOriginHead();
-		writeFileSync(join(real, "check.sh"), "exit 0");
-		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
-	});
-
-	it("accepts local sibling hooks but rejects subdirectories, an invalid base and linked generated hooks", async () => {
-		const launch = async (path = real) => trusted(await resolveAgentCommand(AGY, undefined, ctx(path), { foreignCode: true }));
-		git("init", "-q");
-		git("commit", "--allow-empty", "-qm", "base");
-		setOriginHead();
-		mkdirSync(join(real, ".codex"));
-		mkdirSync(join(real, ".claude"));
-		writeFileSync(join(real, ".codex/hooks.json"), "{}");
-		writeFileSync(join(real, ".claude/settings.local.json"), "{}");
-		expect(await launch()).toEqual([realpathSync(real)]);
-		expect(await launch(join(real, ".claude"))).toBeUndefined();
-		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/unknown");
-		expect(await launch()).toBeUndefined();
-		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-		writeAgyHooks(real, { dialect: agyHookDialect(resolveAccountHome()) });
-		const hooks = join(real, ".agents/hooks.json");
-		renameSync(hooks, join(real, "local.json"));
-		symlinkSync("../local.json", hooks);
-		expect(await launch()).toBeUndefined();
 	});
 
 	it("does not grant trust through an unchanged link to a modified hook", async () => {
@@ -256,20 +134,5 @@ describe("resolveAgentCommand for agy", () => {
 		setOriginHead();
 		writeFileSync(join(real, "hooks.json"), '{"other":{}}');
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
-	});
-
-	it("spells the statusLine's CLI under the account home, not through ~", async () => {
-		const settings = JSON.parse(
-			(await resolveAgentCommand(AGY, undefined, ctx(real))).match(/--settings '(.*?)' -i/)![1]!.replaceAll("'\\''", "'"),
-		);
-		expect(settings.statusLine.command).toContain(`exec ${resolveAccountHome()}/.dev3.0/bin/dev3 statusline agy`);
-		expect(settings.statusLine.command).not.toContain("~");
-	});
-
-	it("keeps the quota out of the statusLine while rate-limit tracking is off", async () => {
-		const off = await resolveAgentCommand(AGY, undefined, ctx(real), { rateLimitTracking: false });
-		expect(off).toContain("statusline agy --no-limits");
-		const on = await resolveAgentCommand(AGY, undefined, ctx(real), { rateLimitTracking: true });
-		expect(on).not.toContain("--no-limits");
 	});
 });

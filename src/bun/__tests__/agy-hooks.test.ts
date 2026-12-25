@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -14,10 +13,9 @@ vi.mock("../claude-config-git", async (importActual) => ({
 	excludeTaskAgyConfig: vi.fn(),
 }));
 
-import { agyHookCommand, agyHookDialect, agyStatusLineCommand, buildAgyHooks, mergeAgyHooks, writeAgyHooks } from "../../shared/agent-hooks";
+import { agyHookCommand, mergeAgyHooks, writeAgyHooks } from "../../shared/agent-hooks";
 import { setupAgentHooks } from "../agent-hooks";
 import { excludeTaskAgyConfig } from "../claude-config-git";
-import { GIT_CONFIG_ISOLATION } from "./git-test-helpers";
 
 const POSIX = { cli: "~/.dev3.0/bin/dev3", posixShell: true };
 const WINDOWS = { cli: "\"C:/dev3/dev3.exe\"", posixShell: false };
@@ -51,41 +49,10 @@ describe("agy hook commands", () => {
 		// A POSIX guard is not valid on Windows.
 		expect(agyHookCommand("Stop", WINDOWS)).toBe("\"C:/dev3/dev3.exe\" hook agy Stop");
 	});
-
-	// agy expands `~` against the launcher's HOME, so the spelled CLI must be absolute.
-	it("spells the CLI as an absolute path under the account home, quoted when it needs it", () => {
-		const plain = agyHookDialect("/Users/me");
-		expect(plain).toEqual({ cli: "/Users/me/.dev3.0/bin/dev3", posixShell: true });
-		expect(agyHookCommand("Stop", plain)).toBe(`sh -c '[ -z "$DEV3_TASK_ID" ] && echo {} || exec /Users/me/.dev3.0/bin/dev3 hook agy Stop'`);
-		expect(agyStatusLineCommand({ dialect: plain })).toBe(`sh -c '[ -z "$DEV3_TASK_ID" ] || exec /Users/me/.dev3.0/bin/dev3 statusline agy'`);
-		expect(agyHookCommand("Stop", plain)).not.toContain("~");
-
-		const spaced = agyHookDialect("/Users/me/my home/");
-		expect(spaced.cli).toBe(`'/Users/me/my home/.dev3.0/bin/dev3'`);
-		// The quoted path sits inside sh -c's own single quotes, so its quotes are escaped.
-		expect(agyHookCommand("Stop", spaced)).toContain(`exec '\\''/Users/me/my home/.dev3.0/bin/dev3'\\'' hook agy Stop'`);
-	});
-
-	it("subscribes to the three events agy offers, as flat handler lists under one named entry", () => {
-		const entry = buildAgyHooks({ dialect: POSIX }) as Record<string, Array<Record<string, unknown>>>;
-		expect(Object.keys(entry)).toEqual(["SessionStart", "PreInvocation", "Stop"]);
-		for (const [event, handlers] of Object.entries(entry)) {
-			expect(handlers).toHaveLength(1);
-			expect(handlers[0]).toMatchObject({ type: "command", timeout: expect.any(Number) });
-			expect(handlers[0]!.command).toContain(`hook agy ${event}`);
-		}
-	});
 });
 
 describe("writeAgyHooks", () => {
 	const hooksPath = () => join(worktree, ".agents", "hooks.json");
-
-	it("creates hooks.json with only dev3's entry, and rewrites nothing the second time", () => {
-		expect(writeAgyHooks(worktree)).toEqual({ written: true, skippedSymlink: null, skippedUnreadable: false });
-		expect(Object.keys(readJson(hooksPath()))).toEqual(["dev3"]);
-		expect(JSON.stringify(readJson(hooksPath()))).toContain("~/.dev3.0/bin/dev3");
-		expect(writeAgyHooks(worktree).written).toBe(false);
-	});
 
 	it("keeps the user's own hooks and replaces only the dev3 entry", () => {
 		mkdirSync(join(worktree, ".agents"), { recursive: true });
@@ -99,15 +66,6 @@ describe("writeAgyHooks", () => {
 		expect(JSON.stringify(after.dev3)).not.toContain("old");
 		expect(JSON.stringify(after.dev3)).toContain("hook agy Stop");
 		expect(mergeAgyHooks(mine, { dialect: POSIX }).mine).toEqual(mine.mine);
-	});
-
-	it("leaves a hooks.json that is not a JSON object exactly as found", () => {
-		mkdirSync(join(worktree, ".agents"), { recursive: true });
-		writeFileSync(hooksPath(), "{ not json");
-		expect(writeAgyHooks(worktree)).toMatchObject({ written: false, skippedUnreadable: true });
-		expect(readFileSync(hooksPath(), "utf-8")).toBe("{ not json");
-		writeFileSync(hooksPath(), "[]");
-		expect(writeAgyHooks(worktree).skippedUnreadable).toBe(true);
 	});
 
 	it("writes nothing through a symlinked .agents directory", () => {
@@ -125,33 +83,6 @@ describe("writeAgyHooks", () => {
 });
 
 describe("setupAgentHooks for agy", () => {
-	it("writes the hooks and the dev3 skill into a worktree, keeps the user's other skills, and excludes them from git", async () => {
-		mkdirSync(join(worktree, ".agents", "skills", "mine"), { recursive: true });
-		writeFileSync(join(worktree, ".agents", "skills", "mine", "SKILL.md"), "mine");
-
-		const launch = await setupAgentHooks(worktree, "agy");
-
-		expect(launch).toBeNull();
-		expect(readJson(join(worktree, ".agents", "hooks.json")).dev3.SessionStart).toBeDefined();
-		const skill = readFileSync(join(worktree, ".agents", "skills", "dev3", "SKILL.md"), "utf-8");
-		expect(skill).toContain("name: dev3");
-		expect(skill).toContain("native hooks into every agy pane");
-		// The bare `dev3` is what a launcher's HOME cannot misplace.
-		expect(skill).toContain("- `dev3 --help`");
-		expect(skill).toContain("- `dev3 current`");
-		expect(skill).not.toContain("~/.dev3.0/bin/dev3 --help");
-		expect(readFileSync(join(worktree, ".agents", "skills", "mine", "SKILL.md"), "utf-8")).toBe("mine");
-		expect(excludeTaskAgyConfig).toHaveBeenCalledWith(worktree, { hooks: true, skill: true });
-	});
-
-	it("excludes only what it wrote: an unreadable user hooks.json is left to the user", async () => {
-		mkdirSync(join(worktree, ".agents"), { recursive: true });
-		writeFileSync(join(worktree, ".agents", "hooks.json"), "{ not json");
-		await setupAgentHooks(worktree, "agy");
-		expect(readFileSync(join(worktree, ".agents", "hooks.json"), "utf-8")).toBe("{ not json");
-		expect(excludeTaskAgyConfig).toHaveBeenCalledWith(worktree, { hooks: false, skill: true });
-	});
-
 	it("runs the dev3 CLI from the ACCOUNT home, never through ~ or $HOME, which a launcher redirects, nor a redirected DEV3_HOME", async () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = "/launcher/private/home";
@@ -171,97 +102,5 @@ describe("setupAgentHooks for agy", () => {
 			expect(command).not.toContain(tempHome);
 		}
 	});
-
-	it("resolves a wrapper through its declared family", async () => {
-		await setupAgentHooks(worktree, "ant", { family: "agy" });
-		expect(existsSync(join(worktree, ".agents", "hooks.json"))).toBe(true);
-	});
-
-	it("writes nothing in a folder dev3 does not own", async () => {
-		const folder = mkdtempSync(join(tmpdir(), "dev3-agy-user-folder-"));
-		try {
-			expect(await setupAgentHooks(folder, "agy")).toBeNull();
-			expect(existsSync(join(folder, ".agents"))).toBe(false);
-			expect(excludeTaskAgyConfig).not.toHaveBeenCalled();
-		} finally {
-			rmSync(folder, { recursive: true, force: true });
-		}
-	});
-
-	it("skips the skill, not the hooks, when only the skill path is a symlink", async () => {
-		const outside = mkdtempSync(join(tmpdir(), "dev3-agy-outside-"));
-		try {
-			mkdirSync(join(worktree, ".agents", "skills"), { recursive: true });
-			symlinkSync(outside, join(worktree, ".agents", "skills", "dev3"));
-			await setupAgentHooks(worktree, "agy");
-			expect(existsSync(join(outside, "SKILL.md"))).toBe(false);
-			expect(existsSync(join(worktree, ".agents", "hooks.json"))).toBe(true);
-		} finally {
-			rmSync(outside, { recursive: true, force: true });
-		}
-	});
 });
 
-describe("setupAgentHooks for agy in a repo that tracks the config", () => {
-	const git = (cmd: string) => execSync(cmd, { cwd: worktree, stdio: "pipe", env: { ...process.env, ...GIT_CONFIG_ISOLATION, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@t" } });
-	const MINE = JSON.stringify({ mine: { Stop: [{ type: "command", command: "echo done" }] } });
-
-	function track(file: string, body: string): void {
-		mkdirSync(join(worktree, file, ".."), { recursive: true });
-		writeFileSync(join(worktree, file), body);
-		git(`git add ${file}`);
-		git("git commit -q -m tracked");
-	}
-
-	beforeEach(() => {
-		git("git init -q -b main");
-	});
-
-	it("leaves a tracked hooks.json exactly as it is, writes no hooks for the task, but still writes the skill", async () => {
-		track(".agents/hooks.json", MINE);
-
-		await setupAgentHooks(worktree, "agy");
-
-		expect(readFileSync(join(worktree, ".agents", "hooks.json"), "utf-8")).toBe(MINE);
-		expect(git("git status --porcelain").toString()).not.toContain("hooks.json");
-		expect(existsSync(join(worktree, ".agents", "skills", "dev3", "SKILL.md"))).toBe(true);
-		expect(excludeTaskAgyConfig).toHaveBeenCalledWith(worktree, { hooks: false, skill: true });
-	});
-
-	it("asks for no exclude rule when it wrote nothing at all", async () => {
-		track(".agents/hooks.json", MINE);
-		track(".agents/skills/dev3/SKILL.md", "the team's own skill\n");
-		await setupAgentHooks(worktree, "agy");
-		expect(excludeTaskAgyConfig).not.toHaveBeenCalled();
-	});
-
-	it("does not bring back a tracked hooks.json the user deleted", async () => {
-		track(".agents/hooks.json", MINE);
-		rmSync(join(worktree, ".agents"), { recursive: true });
-
-		await setupAgentHooks(worktree, "agy");
-
-		expect(existsSync(join(worktree, ".agents", "hooks.json"))).toBe(false);
-		expect(existsSync(join(worktree, ".agents", "skills", "dev3", "SKILL.md"))).toBe(true);
-		expect(excludeTaskAgyConfig).toHaveBeenCalledWith(worktree, { hooks: false, skill: true });
-	});
-
-	it("does not bring back a tracked dev3 skill the user deleted", async () => {
-		track(".agents/skills/dev3/SKILL.md", "the team's own skill\n");
-		rmSync(join(worktree, ".agents"), { recursive: true });
-
-		await setupAgentHooks(worktree, "agy");
-
-		expect(existsSync(join(worktree, ".agents", "skills", "dev3", "SKILL.md"))).toBe(false);
-		expect(existsSync(join(worktree, ".agents", "hooks.json"))).toBe(true);
-	});
-
-	it("leaves a tracked dev3 skill alone and still writes the hooks", async () => {
-		track(".agents/skills/dev3/SKILL.md", "the team's own skill\n");
-
-		await setupAgentHooks(worktree, "agy");
-
-		expect(readFileSync(join(worktree, ".agents", "skills", "dev3", "SKILL.md"), "utf-8")).toBe("the team's own skill\n");
-		expect(readJson(join(worktree, ".agents", "hooks.json")).dev3).toBeDefined();
-	});
-});

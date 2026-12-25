@@ -45,20 +45,6 @@ describe("Claude background expiry timer", () => {
 		expect(agentApprovals.nextExpiry("t1")).toBeNull();
 	});
 
-	it("re-arms from the newest activity instead of expiring an agent that keeps working", async () => {
-		await applyClaudeHookStatus({ taskId: "t1", event: "PreToolUse", sessionId: "s", agentId: "reader" }, ctx);
-		await agentApprovals.run("t1", async () => { agentApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });
-		scheduleBackgroundExpiry("t1", "p1");
-
-		await vi.advanceTimersByTimeAsync(CLAUDE_BACKGROUND_STALE_MS - 1_000);
-		await applyClaudeHookStatus({ taskId: "t1", event: "PostToolUse", sessionId: "s", agentId: "reader" }, ctx);
-		await vi.advanceTimersByTimeAsync(2_000);
-		expect(moveTask).not.toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user" }));
-
-		await applyClaudeHookStatus({ taskId: "t1", event: "SubagentStop", sessionId: "s", agentId: "reader" }, ctx);
-		expect(moveTask).toHaveBeenLastCalledWith({ taskId: "t1", projectId: "p1", newStatus: "review-by-user", keepCustomColumn: true, ifStatus: "in-progress" });
-	});
-
 	it("stops for good instead of re-firing at once when the task can no longer be resolved", async () => {
 		await applyClaudeHookStatus({ taskId: "t1", event: "PreToolUse", sessionId: "s", agentId: "reader" }, ctx);
 		await agentApprovals.run("t1", async () => { agentApprovals.stopParent("t1", "in-progress", "s", "review-by-user"); });

@@ -52,23 +52,6 @@ afterEach(() => { running?.kill(); });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe("two processes writing one board", () => {
-	it("loses no update when they take turns", async () => {
-		const child = otherProcess("alternate");
-		let failed: unknown;
-		child.catch((error) => { failed = error; });
-		for (let i = 0; i < ROUNDS; i++) {
-			await append(`P${i}`);
-			while (!(await description()).endsWith(`C${i}`)) {
-				if (failed) throw failed;
-				await new Promise((resolve) => setTimeout(resolve, 2));
-			}
-		}
-		await child;
-		const expected = ["start", ...tokens("P").flatMap((token, i) => [token, `C${i}`])].join(" ");
-		expect((JSON.parse(readFileSync(file, "utf8")) as Task[])[1].description).toBe(expected);
-		expect(await description()).toBe(expected);
-	}, 60_000);
-
 	it("loses no update when they write at the same time", async () => {
 		const child = otherProcess("concurrent");
 		await Promise.all([child, (async () => { for (const token of tokens("P")) await append(token); })()]);

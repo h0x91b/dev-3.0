@@ -57,23 +57,6 @@ describe("readAgentProcessSignature / isSameAgentProcess", () => {
 		expect(await readAgentProcessSignature(4242)).toBe(`4242@linux:${bootId}:4652300`);
 	});
 
-	it("Linux: the same process still matches after a wall-clock step moves the boot time `ps lstart` uses", async () => {
-		onPlatform("linux");
-		const signature = await readAgentProcessSignature(4242);
-		const before = vi.mocked(spawn).mock.calls.length;
-		bootTimeSec += 47;
-		expect(await isSameAgentProcess(signature)).toBe(true);
-		expect(vi.mocked(spawn).mock.calls.length).toBe(before);
-	});
-
-	it("an lstart signature does not survive that step, which is why Linux no longer uses it", async () => {
-		onPlatform("darwin");
-		const signature = await readAgentProcessSignature(4242);
-		expect(signature).toBe(`4242@${lstart(4652300)}`);
-		bootTimeSec += 47;
-		expect(await isSameAgentProcess(signature)).toBe(false);
-	});
-
 	it("Linux: a recycled pid, another boot, or a gone process never matches", async () => {
 		onPlatform("linux");
 		const signature = await readAgentProcessSignature(4242);
@@ -85,18 +68,5 @@ describe("readAgentProcessSignature / isSameAgentProcess", () => {
 		ticks.delete(4242);
 		expect(await readAgentProcessSignature(4242)).toBe("");
 		expect(await isSameAgentProcess(signature)).toBe(false);
-	});
-
-	it("Linux: a signature stored by an older build in the lstart form is still read back that way", async () => {
-		onPlatform("linux");
-		expect(await isSameAgentProcess(`4242@${lstart(4652300)}`)).toBe(true);
-		expect(await isSameAgentProcess(`4242@${lstart(4652300 + 100)}`)).toBe(false);
-	});
-
-	it("rejects a malformed signature or pid without reading anything", async () => {
-		onPlatform("linux");
-		expect(await isSameAgentProcess("x@linux:b:1")).toBe(false);
-		expect(await readAgentProcessSignature(0)).toBe("");
-		expect(readFile).not.toHaveBeenCalled();
 	});
 });

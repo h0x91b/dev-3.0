@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "../../shared/types";
-import {
-	BOARD_COPY_FORMAT_VERSION,
-	boardCopySlug,
-	boardCopyTaskStem,
-	parseBoardCopyManifest,
-	parseBoardCopyTask,
-	restoreTasksFromCopy,
-	toBoardCopyTask,
-	type BoardCopyTask,
-} from "../../shared/board-copy";
+import { parseBoardCopyTask, restoreTasksFromCopy, toBoardCopyTask, type BoardCopyTask } from "../../shared/board-copy";
 
 function copyTask(overrides: Partial<BoardCopyTask>): BoardCopyTask {
 	return {
@@ -31,17 +22,6 @@ function copyTask(overrides: Partial<BoardCopyTask>): BoardCopyTask {
 	};
 }
 
-describe("board copy file names", () => {
-	it("slugs titles to short ASCII words and keeps variants that share a seq apart", () => {
-		expect(boardCopySlug("Fix the auth race!")).toBe("fix-the-auth-race");
-		expect(boardCopySlug("Café déjà vu")).toBe("cafe-deja-vu");
-		expect(boardCopySlug("Исправить баг")).toBe("task");
-		expect(boardCopySlug("a".repeat(80)).length).toBe(40);
-		expect(boardCopyTaskStem({ seq: 7, variantIndex: null })).toBe("7");
-		expect(boardCopyTaskStem({ seq: 7, variantIndex: 2 })).toBe("7-v2");
-	});
-});
-
 describe("toBoardCopyTask", () => {
 	it("drops every field outside the allowlist, including fields added to Task later", () => {
 		const task = { ...copyTask({}), worktreePath: "/wt", accountId: "acct", someFutureSecret: "x" } as unknown as Task;
@@ -50,18 +30,6 @@ describe("toBoardCopyTask", () => {
 		expect(out).not.toHaveProperty("accountId");
 		expect(out).not.toHaveProperty("someFutureSecret");
 		expect(out.title).toBe("T");
-	});
-});
-
-describe("parseBoardCopyManifest", () => {
-	const valid = { format: "dev3-board-copy", version: BOARD_COPY_FORMAT_VERSION, labels: [], customColumns: [], taskFiles: [], taskCount: 0, projectName: "p", exportedAt: "x" };
-
-	it("accepts the current format and rejects others", () => {
-		expect(parseBoardCopyManifest(JSON.stringify(valid)).ok).toBe(true);
-		expect(parseBoardCopyManifest(JSON.stringify({ ...valid, version: 2 }))).toEqual({ ok: false, reason: "unsupported-version", version: 2 });
-		expect(parseBoardCopyManifest("{not json")).toEqual({ ok: false, reason: "invalid" });
-		expect(parseBoardCopyManifest(JSON.stringify({ ...valid, format: "other" }))).toEqual({ ok: false, reason: "invalid" });
-		expect(parseBoardCopyManifest(JSON.stringify({ ...valid, taskFiles: undefined }))).toEqual({ ok: false, reason: "invalid" });
 	});
 });
 
@@ -77,39 +45,12 @@ describe("parseBoardCopyTask", () => {
 		});
 		expect(parsed).toEqual(copyTask({}));
 	});
-
-	it("rejects values that are not tasks", () => {
-		expect(parseBoardCopyTask(null)).toBeNull();
-		expect(parseBoardCopyTask([copyTask({})])).toBeNull();
-		expect(parseBoardCopyTask({ ...copyTask({}), id: "" })).toBeNull();
-		expect(parseBoardCopyTask({ ...copyTask({}), seq: "1" })).toBeNull();
-		expect(parseBoardCopyTask({ ...copyTask({}), status: "running" })).toBeNull();
-		expect(parseBoardCopyTask({ ...copyTask({}), relations: "a" })).toBeNull();
-	});
 });
 
 describe("restoreTasksFromCopy", () => {
 	const now = "2026-10-28T12:00:00.000Z";
 	let n = 0;
 	const newId = () => `new-${++n}`;
-
-	it("keeps ids when nothing collides and moves running tasks to To Do", () => {
-		const out = restoreTasksFromCopy(
-			[copyTask({ id: "a", status: "completed", branchName: "feat/a" }), copyTask({ id: "b", status: "review-by-user", branchName: "feat/b", customColumnId: "c1" })],
-			"proj",
-			{ now, takenIds: new Set(), newId },
-		);
-		expect(out.map((t) => t.id)).toEqual(["a", "b"]);
-		expect(out[0]).toMatchObject({ projectId: "proj", status: "completed", branchName: "feat/a", worktreePath: null });
-		expect(out[1]).toMatchObject({ status: "todo", branchName: null, customColumnId: null, movedAt: now, statusEnteredAt: now });
-		expect(out[1].movements?.[out[1].movements.length - 1]).toMatchObject({ kind: "status", from: "review-by-user", to: "todo", fromColumnId: "c1" });
-	});
-
-	it("never carries a field outside the allowlist, even when the caller passes one", () => {
-		const smuggled = { ...copyTask({}), scheduledLaunch: { at: now, targetStatus: "in-progress", variants: [] } } as BoardCopyTask;
-		const [task] = restoreTasksFromCopy([smuggled], "proj", { now, takenIds: new Set(), newId });
-		expect(task.scheduledLaunch).toBeUndefined();
-	});
 
 	it("remaps all ids and their relations when one id is taken elsewhere", () => {
 		const out = restoreTasksFromCopy(

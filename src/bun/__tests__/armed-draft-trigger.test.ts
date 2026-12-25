@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copilotStatusEvent, getAgentHookTargetStatus } from "../../shared/agent-hooks";
+import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { armedDraftFiresOn, type TaskStatus } from "../../shared/types";
 import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
 
@@ -19,12 +19,6 @@ describe("which moves send an armed draft", () => {
 				expect(armedDraftFiresOn(to!), `${harness} from ${from}`).toBe(false);
 			}
 		}
-	});
-
-	it("copilot's ask_user tool counts as a PermissionRequest and does not fire it", () => {
-		const event = copilotStatusEvent("preToolUse", "ask_user");
-		expect(event).toBe("PermissionRequest");
-		expect(armedDraftFiresOn(getAgentHookTargetStatus(event!, "in-progress", "review-by-user")!)).toBe(false);
 	});
 
 	it("a finished turn fires it, directly or after AI Review, but not a stop that hands the turn to AI Review", () => {

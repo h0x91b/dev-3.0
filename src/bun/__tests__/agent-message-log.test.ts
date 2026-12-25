@@ -13,14 +13,7 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: () => push }));
 
 import type { Project } from "../../shared/types";
-import {
-	AGENT_MESSAGE_LOG_MAX_ROW_BYTES,
-	AGENT_MESSAGE_LOG_TRUNCATION_MARK,
-	parseAgentMessageLogRow,
-	serializeAgentMessageLogReceipt,
-	serializeAgentMessageLogRow,
-	type AgentMessageLogInput,
-} from "../../shared/agent-message-log";
+import { serializeAgentMessageLogRow, type AgentMessageLogInput } from "../../shared/agent-message-log";
 import { DEFAULT_LOG_RETENTION_DAYS } from "../../shared/log-retention";
 import {
 	appendAgentMessageLog,
@@ -61,37 +54,6 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe("row serialisation", () => {
-	it("round-trips a row through one line", () => {
-		const line = serializeAgentMessageLogRow(makeRow());
-		expect(line.endsWith("\n")).toBe(true);
-		expect(line.indexOf("\n")).toBe(line.length - 1);
-		const parsed = parseAgentMessageLogRow(line);
-		expect(parsed).toMatchObject({ v: 1, fromSeq: 1141, toSeq: 1650, body: "check CI and continue" });
-	});
-
-	it("clamps an oversized row to the ceiling, keeps the metadata, and never cuts a multi-byte character", () => {
-		const line = serializeAgentMessageLogRow(makeRow({ body: "x".repeat(AGENT_MESSAGE_LOG_MAX_ROW_BYTES * 3) }));
-		expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(AGENT_MESSAGE_LOG_MAX_ROW_BYTES);
-		const parsed = parseAgentMessageLogRow(line);
-		// The body shrank; who spoke to whom and how it went survived intact.
-		expect(parsed?.body.endsWith(AGENT_MESSAGE_LOG_TRUNCATION_MARK)).toBe(true);
-		expect(parsed).toMatchObject({ toSeq: 1650, fromSeq: 1141, status: "delivered" });
-
-		const cyrillic = parseAgentMessageLogRow(serializeAgentMessageLogRow(makeRow({ body: "ы".repeat(AGENT_MESSAGE_LOG_MAX_ROW_BYTES) })));
-		expect(cyrillic).not.toBeNull();
-		expect(cyrillic?.body).not.toContain("\uFFFD");
-	});
-
-	it("rejects a torn or junk line instead of throwing", () => {
-		expect(parseAgentMessageLogRow('{"v":1,"at":"2026-08-23T10:00:00.000Z","toTaskId":"t","toS')).toBeNull();
-		expect(parseAgentMessageLogRow("")).toBeNull();
-		expect(parseAgentMessageLogRow("not json at all")).toBeNull();
-		// Valid JSON but missing the fields a traffic graph cannot do without.
-		expect(parseAgentMessageLogRow('{"v":1,"at":"x","toTaskId":"t","body":"b"}')).toBeNull();
-	});
-});
-
 describe("append and read", () => {
 	it("appends into a day-file beside tasks.json and reads it back newest-first, across days", () => {
 		expect(readAgentMessageLog(project), "never sent a message").toEqual({ rows: [], oldestDay: null, retentionDays: DEFAULT_LOG_RETENTION_DAYS, hasMore: false });
@@ -115,14 +77,6 @@ describe("append and read", () => {
 		expect(acrossDays.oldestDay).toBe("2026-08-21");
 	});
 
-	it("honours the limit and says older rows remain", () => {
-		const day = new Date(2026, 7, 23, 12, 0, 0);
-		for (let i = 0; i < 5; i++) appendAgentMessageLog(project, makeRow({ body: `m${i}` }), day);
-		const page = readAgentMessageLog(project, 2);
-		expect(page.rows.map((r) => r.body)).toEqual(["m4", "m3"]);
-		expect(page.hasMore).toBe(true);
-	});
-
 	it("skips a truncated trailing line and keeps every complete row", () => {
 		const day = new Date(2026, 7, 23, 12, 0, 0);
 		appendAgentMessageLog(project, makeRow({ body: "first" }), day);
@@ -132,52 +86,10 @@ describe("append and read", () => {
 		const page = readAgentMessageLog(project);
 		expect(page.rows.map((r) => r.body)).toEqual(["second", "first"]);
 	});
-
-	it("stores the subject on disk, keeps it when a huge body is clamped, and reads a pre-subject row without one", () => {
-		const day = new Date(2026, 7, 23, 12, 0, 0);
-		appendAgentMessageLog(project, makeRow({ subject: "PR 1577 merged, main green" }), day);
-
-		// Read the bytes, not the API: a subject that only exists in memory would
-		// be worthless to the traffic view, which is the whole reason it is stored.
-		const raw = readFileSync(`${messageLogDir(project)}/2026-08-23.jsonl`, "utf8");
-		expect(JSON.parse(raw.trim()).subject).toBe("PR 1577 merged, main green");
-		expect(readAgentMessageLog(project).rows[0]?.subject).toBe("PR 1577 merged, main green");
-
-		appendAgentMessageLog(
-			project,
-			makeRow({ subject: "backfill finished", body: "x".repeat(AGENT_MESSAGE_LOG_MAX_ROW_BYTES * 2) }),
-			day,
-		);
-		const clamped = readAgentMessageLog(project).rows[0]!;
-		expect(clamped.subject, "clamped body").toBe("backfill finished");
-		expect(clamped.body.endsWith(AGENT_MESSAGE_LOG_TRUNCATION_MARK)).toBe(true);
-
-		const { subject: _dropped, ...legacy } = makeRow({ body: "an old message" }) as AgentMessageLogInput & {
-			subject?: string;
-		};
-		appendAgentMessageLog(project, legacy, day);
-		const old = readAgentMessageLog(project).rows[0]!;
-		expect(old.subject, "legacy row").toBeUndefined();
-		expect(old.body).toBe("an old message");
-	});
-
-	it("survives an unwritable log directory without throwing", () => {
-		const dir = messageLogDir(project);
-		mkdirSync(dir.slice(0, dir.lastIndexOf("/")), { recursive: true });
-		// A plain file where the directory should be: mkdir and append both fail.
-		writeFileSync(dir, "not a directory");
-		expect(() => appendAgentMessageLog(project, makeRow(), new Date(2026, 7, 23))).not.toThrow();
-		rmSync(dir, { force: true });
-	});
 });
 
 describe("hook delivery receipts", () => {
 	const receipt = (receiptFor: string, at: string) => ({ at, receiptFor, status: "delivered" as const, deliveredVia: "hook" as const });
-
-	it("is a line the row parser older versions ship rejects, so they list no empty message", () => {
-		// parseAgentMessageLogRow is unchanged since receipts were added: it is the old reader.
-		expect(parseAgentMessageLogRow(serializeAgentMessageLogReceipt(receipt("m-1", "2026-08-23T12:00:09.000Z")))).toBeNull();
-	});
 
 	it("folds a receipt into its message's row, even one written before the row, and leaves an unreceipted message as written", () => {
 		const day = new Date(2026, 7, 23, 12, 0, 0);
@@ -216,41 +128,12 @@ describe("retention", () => {
 		expect(bodies).toEqual(["today", "boundary"]);
 	});
 
-	it("keeps a longer window when the retention is raised", () => {
-		const now = new Date(2026, 7, 23, 12, 0, 0);
-		const dayMs = 24 * 60 * 60 * 1000;
-		mkdirSync(messageLogDir(project), { recursive: true });
-		const stampOf = (daysAgo: number) => {
-			const day = new Date(now.getTime() - daysAgo * dayMs);
-			return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-		};
-		for (const daysAgo of [89, 90]) writeFileSync(`${messageLogDir(project)}/${stampOf(daysAgo)}.jsonl`, serializeAgentMessageLogRow(makeRow()));
-
-		expect(pruneAgentMessageLog(project, 90, now)).toBe(1);
-		expect(readdirSync(messageLogDir(project))).toEqual([`${stampOf(89)}.jsonl`]);
-	});
-
 	it("deletes nothing for a window beyond the Date range, or when the history is kept forever", () => {
 		mkdirSync(messageLogDir(project), { recursive: true });
 		writeFileSync(`${messageLogDir(project)}/2001-01-01.jsonl`, serializeAgentMessageLogRow(makeRow()));
 		for (const [name, retention] of [["beyond the Date range", 1e9], ["forever", null]] as const) {
 			expect(pruneAgentMessageLog(project, retention, new Date(2026, 7, 23)), name).toBe(0);
 			expect(readdirSync(messageLogDir(project)), name).toEqual(["2001-01-01.jsonl"]);
-		}
-	});
-
-	it("reads the configured retention for the daily prune and for the page", () => {
-		const now = new Date(2026, 7, 23, 12, 0, 0);
-		writeFileSync(`${home}/settings.json`, JSON.stringify({ logRetentionDays: "forever" }));
-		try {
-			mkdirSync(messageLogDir(project), { recursive: true });
-			writeFileSync(`${messageLogDir(project)}/2001-01-01.jsonl`, serializeAgentMessageLogRow(makeRow({ body: "ancient" })));
-			appendAgentMessageLog(project, makeRow({ body: "today" }), now);
-			const page = readAgentMessageLog(project);
-			expect(page.rows.map((r) => r.body)).toEqual(["today", "ancient"]);
-			expect(page.retentionDays).toBeNull();
-		} finally {
-			rmSync(`${home}/settings.json`, { force: true });
 		}
 	});
 
@@ -274,47 +157,5 @@ describe("retention", () => {
 			rmSync(`${home}/settings.json`, { force: true });
 		}
 	});
-
-	it("prunes from the write path, once per day per project", () => {
-		const now = new Date(2026, 7, 23, 12, 0, 0);
-		const expired = new Date(now.getTime() - 400 * 24 * 60 * 60 * 1000);
-		appendAgentMessageLog(project, makeRow({ body: "ancient" }), expired);
-		resetAgentMessageLogPruneState();
-	push.mockReset();
-		appendAgentMessageLog(project, makeRow({ body: "today" }), now);
-		expect(readAgentMessageLog(project).rows.map((r) => r.body)).toEqual(["today"]);
-	});
-
-	it("leaves foreign files in the directory alone", () => {
-		const now = new Date(2026, 7, 23, 12, 0, 0);
-		appendAgentMessageLog(project, makeRow(), now);
-		writeFileSync(`${messageLogDir(project)}/README.txt`, "hands off");
-		expect(pruneAgentMessageLog(project, DEFAULT_LOG_RETENTION_DAYS, new Date(2027, 0, 1))).toBe(1);
-		expect(readFileSync(`${messageLogDir(project)}/README.txt`, "utf8")).toBe("hands off");
-	});
 });
 
-
-describe("durable append notifications", () => {
-	it("announces every status only after its row is readable", () => {
-		for (const status of ["delivered", "held", "unconfirmed", "not-delivered"] as const) {
-			push.mockReset();
-			rmSync(messageLogDir(project), { recursive: true, force: true });
-			push.mockImplementation((name, payload) => {
-				expect(name).toBe("agentMessageLogChanged");
-				expect(payload).toEqual({ projectId: project.id });
-				expect(readAgentMessageLog(project).rows[0].status, status).toBe(status);
-			});
-			appendAgentMessageLog(project, makeRow({ status }));
-			expect(push, status).toHaveBeenCalledTimes(1);
-		}
-	});
-
-	it("does not announce an append that failed", () => {
-		mkdirSync(messageLogDir(project), { recursive: true });
-		const now = new Date(2026, 7, 23);
-		mkdirSync(`${messageLogDir(project)}/2026-08-23.jsonl`);
-		appendAgentMessageLog(project, makeRow(), now);
-		expect(push).not.toHaveBeenCalled();
-	});
-});

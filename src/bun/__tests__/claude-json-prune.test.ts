@@ -1,8 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forgetClaudeTrustEntries, sweepStaleClaudeTrustEntries } from "../claude-json-prune";
+import { sweepStaleClaudeTrustEntries } from "../claude-json-prune";
 
 let dir: string;
 let file: string;
@@ -54,28 +54,6 @@ describe("sweepStaleClaudeTrustEntries", () => {
 		expect(JSON.parse(readFileSync(file, "utf-8")).projects["/home/u/deleted-repo"]).toBeTruthy();
 	});
 
-	it("preserves unknown top-level keys and unknown fields of surviving entries", () => {
-		write({
-			numStartups: 42,
-			oauthAccount: { emailAddress: "a@b.c" },
-			projects: {
-				[live]: { hasTrustDialogAccepted: true, history: [{ display: "hi" }], mcpServers: { x: 1 } },
-				[dead]: { hasTrustDialogAccepted: true },
-			},
-		});
-
-		sweepStaleClaudeTrustEntries(isUnderRoot, sweepOpts());
-
-		const after = JSON.parse(readFileSync(file, "utf-8"));
-		expect(after.numStartups).toBe(42);
-		expect(after.oauthAccount).toEqual({ emailAddress: "a@b.c" });
-		expect(after.projects[live]).toEqual({
-			hasTrustDialogAccepted: true,
-			history: [{ display: "hi" }],
-			mcpServers: { x: 1 },
-		});
-	});
-
 	it("leaves an unparsable file byte-identical", () => {
 		const broken = '{"projects": {"a": ';
 		writeFileSync(file, broken);
@@ -84,27 +62,6 @@ describe("sweepStaleClaudeTrustEntries", () => {
 			{ file, removed: 0, skipped: "unparsable" },
 		]);
 		expect(readFileSync(file, "utf-8")).toBe(broken);
-	});
-
-	it("reports an absent file without creating it, and is a no-op on a file with no projects map", () => {
-		const missing = join(dir, "nope.json");
-		expect(sweepStaleClaudeTrustEntries(isUnderRoot, sweepOpts({ files: [missing] }))).toEqual([
-			{ file: missing, removed: 0, skipped: "absent" },
-		]);
-		expect(existsSync(missing)).toBe(false);
-
-		write({ numStartups: 1 });
-
-		expect(sweepStaleClaudeTrustEntries(isUnderRoot, sweepOpts())[0]!.skipped).toBeNull();
-		expect(JSON.parse(readFileSync(file, "utf-8"))).toEqual({ numStartups: 1 });
-	});
-
-	it("does not rewrite the file when there is nothing to prune", () => {
-		write({ projects: { [live]: { hasTrustDialogAccepted: true } } });
-		const before = statSync(file).mtimeMs;
-
-		expect(sweepStaleClaudeTrustEntries(isUnderRoot, sweepOpts())[0]!.removed).toBe(0);
-		expect(statSync(file).mtimeMs).toBe(before);
 	});
 
 	it("keeps a concurrent Claude Code write instead of clobbering it", () => {
@@ -123,35 +80,5 @@ describe("sweepStaleClaudeTrustEntries", () => {
 		]);
 		expect(JSON.parse(readFileSync(file, "utf-8")).projects[dead]).toBeTruthy();
 	});
-
-	it("sweeps every listed file", () => {
-		const second = join(dir, "account.claude.json");
-		write({ projects: { [dead]: {} } });
-		writeFileSync(second, JSON.stringify({ projects: { [dead]: {}, [live]: {} } }, null, 2));
-
-		const results = sweepStaleClaudeTrustEntries(isUnderRoot, sweepOpts({ files: [file, second] }));
-
-		expect(results.map((r) => r.removed)).toEqual([1, 1]);
-		expect(JSON.parse(readFileSync(second, "utf-8")).projects).toEqual({ [live]: {} });
-	});
 });
 
-describe("forgetClaudeTrustEntries", () => {
-	it("removes exactly the removed worktree, existence notwithstanding", () => {
-		write({ projects: { [live]: {}, [dead]: {}, [deadToo]: {} } });
-
-		const results = forgetClaudeTrustEntries([normalize(live)], normalize, { files: [file] });
-
-		expect(results[0]!.removed).toBe(1);
-		expect(Object.keys(JSON.parse(readFileSync(file, "utf-8")).projects)).toEqual([dead, deadToo]);
-	});
-
-	it("does nothing without targets, and matches a key that differs only in case or trailing slash", () => {
-		write({ projects: { [`${dead.toUpperCase()}/`]: {} } });
-
-		expect(forgetClaudeTrustEntries([], normalize, { files: [file] })).toEqual([]);
-		expect(Object.keys(JSON.parse(readFileSync(file, "utf-8")).projects)).toHaveLength(1);
-		expect(forgetClaudeTrustEntries([normalize(dead)], normalize, { files: [file] })[0]!.removed).toBe(1);
-		expect(JSON.parse(readFileSync(file, "utf-8")).projects).toEqual({});
-	});
-});

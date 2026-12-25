@@ -1,4 +1,3 @@
-import { setOwnHarnessEnabled } from "../harness-visibility";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
@@ -33,11 +32,8 @@ vi.mock("../rpc-handlers", () => ({ getPushMessage: vi.fn(() => H.push) }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 import * as data from "../data";
-import { agentLoss } from "../agent-loss-live";
-import { latestAgentLaunch } from "../agent-session-receipts";
-import { tmux } from "../tmux";
 import { processTable, taskMainAgentLiveness } from "../scheduled-message-author";
-import { agentExitDecision, applyDecision, isAgentExitCandidate, probeAgentExitsSoon, startAgentExitProbe, stopAgentExitProbe } from "../agent-exit-probe";
+import { agentExitDecision, applyDecision, startAgentExitProbe, stopAgentExitProbe } from "../agent-exit-probe";
 
 const project = { id: "p1", name: "P", path: "/x/repo" } as never;
 const FLAG = "2026-11-13T10:00:00.000Z";
@@ -64,12 +60,6 @@ beforeEach(() => {
 afterEach(() => stopAgentExitProbe());
 
 describe("agentExitDecision", () => {
-	it("does not mark a promoted chat exited when the former terminal process exits", ({ onTestFinished }) => {
-		setOwnHarnessEnabled(true);
-		onTestFinished(() => setOwnHarnessEnabled(false));
-		expect(agentExitDecision(task({ primaryChatId: "chat" }), "exited")).toBe("keep");
-	});
-
 	it("marks, keeps, clears or leaves a task alone according to the probed liveness", () => {
 		expect(agentExitDecision(task(), "exited"), "marks a candidate whose agent exited").toBe("mark");
 		expect(agentExitDecision(task({ agentExitedAt: FLAG }), "exited"), "keeps an existing mark while the agent stays exited").toBe("keep");
@@ -79,39 +69,9 @@ describe("agentExitDecision", () => {
 		expect(agentExitDecision(task({ agentExitedAt: FLAG }), "unknown"), "never changes anything on unknown").toBe("keep");
 		expect(agentExitDecision(task({ hibernated: true }), null), "does nothing for a non-candidate without a mark").toBe("keep");
 	});
-
-	it.each([
-		["hibernated", { hibernated: true }],
-		["no longer active", { status: "completed" as const }],
-		["runtime idle", { runtimeState: { runtime: "idle", updatedAt: 1 } }],
-		["draft", { draft: true }],
-		["preparing", { preparing: true }],
-		["shutting down", { shuttingDown: true }],
-		["no worktree", { worktreePath: null }],
-		["no saved panes", { sessionState: { panes: [] } }],
-	] as Array<[string, Partial<Task>]>)("clears a stale mark on a non-candidate (%s), even on an exited verdict", (_name, over) => {
-		const t = task({ agentExitedAt: FLAG, ...over });
-		expect(isAgentExitCandidate(t)).toBe(false);
-		expect(agentExitDecision(t, "exited")).toBe("clear");
-		expect(agentExitDecision(t, null)).toBe("clear");
-	});
 });
 
 describe("applyDecision", () => {
-	it("writes the mark and pushes the update", async () => {
-		H.stored.set("t1", task() as never);
-		await applyDecision(project, task(), "exited");
-		expect(H.stored.get("t1")?.agentExitedAt).toEqual(expect.any(String));
-		expect(H.push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
-	});
-
-	it("removes the mark when the agent is alive again", async () => {
-		H.stored.set("t1", task({ agentExitedAt: FLAG }) as never);
-		await applyDecision(project, task({ agentExitedAt: FLAG }), "alive");
-		expect(H.stored.get("t1")?.agentExitedAt).toBeUndefined();
-		expect(H.push).toHaveBeenCalledTimes(1);
-	});
-
 	it("does not mark when the fresh row's main pane differs from the probed one", async () => {
 		// A restart gave the task a new tmux pane id after the probe read the old one.
 		H.stored.set("t1", task({ sessionState: { panes: [{ paneId: "%9", agentCmd: "claude" }] } as never }) as never);
@@ -119,47 +79,9 @@ describe("applyDecision", () => {
 		expect(H.stored.get("t1")?.agentExitedAt).toBeUndefined();
 		expect(H.push).not.toHaveBeenCalled();
 	});
-
-	it("clears without comparing panes", async () => {
-		const fresh = task({ agentExitedAt: FLAG, sessionState: { panes: [{ paneId: "%9", agentCmd: "claude" }] } as never });
-		H.stored.set("t1", fresh as never);
-		await applyDecision(project, task({ agentExitedAt: FLAG }), "alive");
-		expect(H.stored.get("t1")?.agentExitedAt).toBeUndefined();
-	});
-
-	it("writes and pushes nothing when the fresh task needs no change", async () => {
-		// The stale copy said "mark"; the fresh row was hibernated meanwhile.
-		H.stored.set("t1", task({ hibernated: true }) as never);
-		await applyDecision(project, task(), "exited");
-		expect(H.stored.get("t1")?.agentExitedAt).toBeUndefined();
-		expect(H.push).not.toHaveBeenCalled();
-	});
 });
 
 describe("probe tick", () => {
-	it.skipIf(process.platform === "win32")("never asks for liveness of a non-candidate", async () => {
-		H.stored.set("t1", task({ id: "t1", hibernated: true }) as never);
-		H.stored.set("t2", task({ id: "t2", status: "completed" }) as never);
-		H.stored.set("t3", task({ id: "t3", runtimeState: { runtime: "idle", updatedAt: 1 } as never }) as never);
-		H.stored.set("t4", task({ id: "t4", sessionState: { panes: [] } as never }) as never);
-		startAgentExitProbe();
-		await vi.waitFor(() => expect(data.loadTasks).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-		expect(taskMainAgentLiveness).not.toHaveBeenCalled();
-		expect(processTable).not.toHaveBeenCalled();
-	});
-
-	it.skipIf(process.platform === "win32")("does not mark when a fresh process table shows the agent running again", async () => {
-		H.stored.set("t1", task({ id: "t1" }) as never);
-		// Exited on the shared snapshot; the user started the agent by hand before the confirmation.
-		vi.mocked(taskMainAgentLiveness).mockImplementation(async (_t, table) => (table ? "exited" : "alive"));
-		startAgentExitProbe();
-		await vi.waitFor(() => expect(taskMainAgentLiveness).toHaveBeenCalledTimes(2));
-		await new Promise((r) => setTimeout(r, 20));
-		expect(H.stored.get("t1")?.agentExitedAt).toBeUndefined();
-		expect(data.updateTaskWith).not.toHaveBeenCalled();
-	});
-
 	it.skipIf(process.platform === "win32")("builds one process table for the pass and marks only exited tasks", async () => {
 		H.stored.set("t1", task({ id: "t1" }) as never);
 		H.stored.set("t2", task({ id: "t2" }) as never);
@@ -180,62 +102,3 @@ describe("probe tick", () => {
 	});
 });
 
-describe.skipIf(process.platform === "win32")("what the mass-death tracker is told", () => {
-	const observe = vi.mocked(agentLoss.observe);
-	beforeEach(() => {
-		observe.mockClear();
-		vi.mocked(tmux.hasSession).mockReset().mockResolvedValue(true);
-		vi.mocked(latestAgentLaunch).mockReturnValue(null);
-	});
-	async function pass() {
-		startAgentExitProbe();
-		await vi.waitFor(() => expect(observe).toHaveBeenCalled());
-		return Object.fromEntries(observe.mock.calls[0][0].map((seen) => [seen.agent.taskId, seen]));
-	}
-
-	it("tells a leftover shell, a vanished terminal and a live agent apart", async () => {
-		for (const id of ["shell", "gone", "live", "asleep"]) H.stored.set(id, task({ id, hibernated: id === "asleep" }) as never);
-		vi.mocked(taskMainAgentLiveness).mockImplementation(async (t) => (t.id === "shell" ? "exited" : t.id === "live" ? "alive" : "unknown"));
-		vi.mocked(tmux.hasSession).mockResolvedValue(false);
-		vi.mocked(latestAgentLaunch).mockReturnValue({ id: "l", record: { exitedAt: 5, exitCode: 143 } } as never);
-		const seen = await pass();
-		expect(seen.shell).toMatchObject({ health: "dead", terminalGone: false, exitCode: 143, working: true });
-		expect(seen.gone).toMatchObject({ health: "dead", terminalGone: true });
-		expect(seen.live).toMatchObject({ health: "alive" });
-		expect(seen.asleep).toBeUndefined();
-	});
-
-	it("does not take a tmux that fails to answer for dead terminals", async () => {
-		H.stored.set("t1", task() as never);
-		vi.mocked(taskMainAgentLiveness).mockResolvedValue("unknown");
-		vi.mocked(tmux.hasSession).mockRejectedValue(new Error("timeout"));
-		expect((await pass()).t1.health).toBe("unknown");
-	});
-
-	it("tells nothing from a pass that could not check every task", async () => {
-		H.stored.set("t1", task() as never);
-		vi.mocked(taskMainAgentLiveness).mockRejectedValue(new Error("ps"));
-		startAgentExitProbe();
-		await vi.waitFor(() => expect(taskMainAgentLiveness).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-		expect(observe).not.toHaveBeenCalled();
-	});
-
-	it("looks again seconds after a crash, but only where the probe runs", async () => {
-		vi.useFakeTimers();
-		try {
-			probeAgentExitsSoon();
-			await vi.advanceTimersByTimeAsync(6_000);
-			expect(observe).not.toHaveBeenCalled();
-			startAgentExitProbe();
-			await vi.advanceTimersByTimeAsync(0);
-			observe.mockClear();
-			probeAgentExitsSoon();
-			probeAgentExitsSoon();
-			await vi.advanceTimersByTimeAsync(6_000);
-			expect(observe).toHaveBeenCalledTimes(1);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-});

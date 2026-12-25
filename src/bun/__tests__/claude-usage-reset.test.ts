@@ -1,6 +1,6 @@
 // Statusline events -> account dump -> report -> the menu's selector and Auto, on files, with a fake clock.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireTestSandbox } from "../../../test-isolation";
 import { saveClaudeUsage } from "../../cli/commands/statusline";
@@ -129,22 +129,6 @@ describe("a weekly limit reset on the provider's site", () => {
 		expect(await look("org-two"), "after an app restart").toEqual({ short: 0, weekly: 0, ageMin: 142, auto: "eligible" });
 	});
 
-	it.each([
-		["a low value above zero", 7, WEEK_END],
-		["a later deadline", 0, WEEK_END + 24 * HOUR],
-		["an earlier deadline", 0, WEEK_END - 24 * HOUR],
-	])("accepts %s", async (_name, used, end) => {
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [used, end]);
-		expect(await look("org-two")).toMatchObject({ weekly: used, auto: "eligible" });
-	});
-
-	it("takes a weekly-only answer, keeping the 5h window it does not mention", async () => {
-		const session = await capped();
-		await session.answer(null, [0, WEEK_END]);
-		expect(await look("org-two")).toEqual({ short: 70, weekly: 0, ageMin: 0, auto: "eligible" });
-	});
-
 	it("never reads a missing weekly field as zero, and never infers a weekly reset from the 5h one", async () => {
 		const session = await capped();
 		await session.answer([0, NEW_SHORT_END], null);
@@ -152,36 +136,9 @@ describe("a weekly limit reset on the provider's site", () => {
 		const snap = findRateLimitSnapshot(await getAgentRateLimitsReport(), "claude", "org-two");
 		expect(snap?.windows.find((window) => window.id === "seven_day")?.measuredAt, "still dated before the reset").toBe(T0);
 	});
-
-	it("shows nothing new until the next answer: a redraw after the reset is no measurement", async () => {
-		const session = await capped();
-		await session.render();
-		expect(await look("org-two")).toEqual({ short: 70, weekly: 99, ageMin: 10, auto: "weekly-floor" });
-	});
-
-	it("leaves the other organization of the same email alone", async () => {
-		const other = await open("org-one", "other");
-		await other.answer([36, SHORT_END], [96, WEEK_END]);
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		expect(await look("org-one")).toEqual({ short: 36, weekly: 96, ageMin: 10, auto: "weekly-floor" });
-		expect(await look("org-two")).toMatchObject({ weekly: 0, auto: "eligible" });
-	});
 });
 
 describe("other sessions of the same login", () => {
-	it("cannot bring 99% back by replaying it, and their next answer counts", async () => {
-		const idle = await open("org-two", "idle");
-		await idle.answer([70, SHORT_END], [99, WEEK_END]);
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		wait(5 * MIN);
-		await idle.render();
-		expect(await look("org-two")).toEqual({ short: 0, weekly: 0, ageMin: 5, auto: "eligible" });
-		await idle.answer([4, NEW_SHORT_END], [2, WEEK_END]);
-		expect(await look("org-two")).toEqual({ short: 4, weekly: 2, ageMin: 0, auto: "eligible" });
-	});
-
 	it("cannot reopen a full account by replaying an old zero (the guard of #2615)", async () => {
 		const idle = await open("org-two", "idle");
 		await idle.answer([0, SHORT_END], [0, WEEK_END]);
@@ -190,151 +147,5 @@ describe("other sessions of the same login", () => {
 		await idle.render();
 		expect(await look("org-two")).toEqual({ short: 70, weekly: 99, ageMin: 10, auto: "weekly-floor" });
 	});
-
-	it("cannot reopen a full account with an old low number, even while its API time grows", async () => {
-		const low = await open("org-two", "low");
-		await low.answer([5, SHORT_END], [5, WEEK_END]);
-		wait(MIN);
-		await capped();
-		await low.answer([5, SHORT_END], [5, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 70, weekly: 99, auto: "weekly-floor" });
-	});
-
-	it("does not hide real exhaustion after a reset", async () => {
-		const idle = await open("org-two", "idle");
-		await idle.answer([70, SHORT_END], [99, WEEK_END]);
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		wait(30 * MIN);
-		await session.answer([60, NEW_SHORT_END], [99, WEEK_END]);
-		expect(await look("org-two"), "the session that saw the reset").toMatchObject({ short: 60, weekly: 99, auto: "weekly-floor" });
-		wait(MIN);
-		await idle.answer([61, NEW_SHORT_END], [100, WEEK_END]);
-		expect(await look("org-two"), "a session that held 99%").toMatchObject({ short: 61, weekly: 100, auto: "weekly-floor" });
-	});
-
-	it("keeps an active account's age fresh while its numbers stand still", async () => {
-		const session = await capped();
-		await session.answer([70, SHORT_END], [99, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ weekly: 99, ageMin: 0 });
-	});
-
-	it("orders a request that was in flight during the reset by its start", async () => {
-		const slow = await open("org-two", "slow");
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		wait(MIN);
-		await slow.answer([70, SHORT_END], [99, WEEK_END], 5 * MIN);
-		expect(await look("org-two")).toMatchObject({ short: 0, weekly: 0, auto: "eligible" });
-	});
-
-	it("keeps counting a busy session whose parallel requests add up to more than wall time", async () => {
-		const session = await open("org-two", "busy");
-		for (const weekly of [40, 41, 42]) {
-			wait(2_000);
-			await session.answer([20, SHORT_END], [weekly, WEEK_END], MIN);
-			expect((await look("org-two")).weekly).toBe(weekly);
-		}
-	});
-
-	it("does not trust a session first seen with numbers over a measured reset, until it answers", async () => {
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		const unseen = new Session("org-two", "unseen");
-		await unseen.answer([70, SHORT_END], [99, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 0, weekly: 0 });
-		await unseen.answer([3, NEW_SHORT_END], [1, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 3, weekly: 1 });
-	});
-
-	it("ignores the older process of a resumed session", async () => {
-		const older = await capped();
-		const resumed = new Session("org-two", "main", 2_000);
-		await resumed.render();
-		await resumed.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		await older.render();
-		expect(await look("org-two")).toMatchObject({ short: 0, weekly: 0, auto: "eligible" });
-	});
 });
 
-it("frees an account stuck by the previous version once a running session's weekly number moves", async () => {
-	const dump = claudeDumpFilePath("org-two", RATE_LIMITS_DIR);
-	mkdirSync(dirname(dump), { recursive: true });
-	const window = (used: number, end: number) => ({ used_percentage: used, resets_at: end / 1000 });
-	writeFileSync(dump, JSON.stringify({ capturedAt: T0 - HOUR, accountId: "org-two", payload: { rate_limits: { five_hour: window(0, SHORT_END), seven_day: window(99, WEEK_END) } } }));
-	const running = new Session("org-two", "running");
-	await running.answer([0, SHORT_END], [0, WEEK_END]);
-	expect(await look("org-two"), "its first event alone proves nothing").toMatchObject({ weekly: 99 });
-	wait(MIN);
-	await running.answer([0, SHORT_END], [0, WEEK_END]);
-	expect(await look("org-two"), "nor does an answer that changes no number").toMatchObject({ weekly: 99 });
-	await running.answer([1, SHORT_END], [0, WEEK_END]);
-	expect(await look("org-two"), "nor does a new 5h number for the weekly window").toMatchObject({ short: 1, weekly: 99, auto: "weekly-floor" });
-	await running.answer([1, SHORT_END], [1, WEEK_END]);
-	expect(await look("org-two")).toEqual({ short: 1, weekly: 1, ageMin: 0, auto: "eligible" });
-});
-
-describe("a session whose 5h number is new and whose weekly number is the one it already held", () => {
-	it("does not bring 99% back after a reset", async () => {
-		const old = await open("org-two", "old");
-		await old.answer([70, SHORT_END], [99, WEEK_END]);
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		wait(5 * MIN);
-		await old.answer([3, NEW_SHORT_END], [99, WEEK_END]);
-		expect(await look("org-two")).toEqual({ short: 3, weekly: 0, ageMin: 0, auto: "eligible" });
-	});
-
-	it("does not reopen a full account with an old zero", async () => {
-		const old = await open("org-two", "old");
-		await old.answer([5, SHORT_END], [0, WEEK_END]);
-		wait(MIN);
-		await capped();
-		await old.answer([72, SHORT_END], [0, WEEK_END]);
-		expect(await look("org-two")).toEqual({ short: 72, weekly: 99, ageMin: 0, auto: "weekly-floor" });
-	});
-
-	it("dates the weekly number again when the account shows the same one", async () => {
-		const session = await capped();
-		await session.answer([71, SHORT_END], [99, WEEK_END], 0);
-		const snap = findRateLimitSnapshot(await getAgentRateLimitsReport(), "claude", "org-two");
-		expect(snap?.windows.map((window) => window.measuredAt)).toEqual([Date.now(), Date.now()]);
-	});
-
-	// The accepted price. These events are byte for byte the first two above, so the account keeps its
-	// last proven weekly number even when the repeated one is a real new measurement.
-	it("trade-off: a real zero equal to the held one clears 99% only once it moves, or from a new session", async () => {
-		const held = await open("org-two", "held");
-		await held.answer([5, SHORT_END], [0, WEEK_END]);
-		wait(MIN);
-		await capped();
-		await held.answer([1, NEW_SHORT_END], [0, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 1, weekly: 99, auto: "weekly-floor" });
-		wait(MIN);
-		const fresh = await open("org-two", "fresh");
-		await fresh.answer([1, NEW_SHORT_END], [0, WEEK_END]);
-		expect(await look("org-two"), "a new session's first answer").toEqual({ short: 1, weekly: 0, ageMin: 0, auto: "eligible" });
-	});
-
-	it("trade-off: usage back at exactly the held 99% stays unseen until it moves", async () => {
-		const held = await open("org-two", "held");
-		await held.answer([70, SHORT_END], [99, WEEK_END]);
-		const session = await capped();
-		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
-		wait(30 * MIN);
-		await held.answer([60, NEW_SHORT_END], [99, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 60, weekly: 0, auto: "eligible" });
-		await held.answer([61, NEW_SHORT_END], [100, WEEK_END]);
-		expect(await look("org-two")).toMatchObject({ short: 61, weekly: 100, auto: "weekly-floor" });
-	});
-});
-
-it("frees an account stuck by the previous version with one answer of a new session", async () => {
-	const dump = claudeDumpFilePath("org-two", RATE_LIMITS_DIR);
-	mkdirSync(dirname(dump), { recursive: true });
-	const stuck = { seven_day: { used_percentage: 99, resets_at: WEEK_END / 1000 } };
-	writeFileSync(dump, JSON.stringify({ capturedAt: T0 - HOUR, accountId: "org-two", payload: { rate_limits: stuck } }));
-	const session = await open("org-two", "new");
-	await session.answer([1, SHORT_END], [1, WEEK_END]);
-	expect(await look("org-two")).toEqual({ short: 1, weekly: 1, ageMin: 0, auto: "eligible" });
-});

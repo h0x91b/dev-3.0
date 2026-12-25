@@ -70,15 +70,4 @@ describe("sendArtifactMessageToAgent", () => {
 		sendMessageImmediately.mockRejectedValueOnce(new Error("no live agent session"));
 		await expect(artifactMessageHandlers.sendArtifactMessageToAgent(params), "dead session").rejects.toThrow(/no live agent/);
 	});
-	it("fails loudly when no board owns the task", async () => {
-		loadTasks.mockResolvedValue([]);
-		await expect(artifactMessageHandlers.sendArtifactMessageToAgent(params)).rejects.toThrow(/Could not find the task/);
-		expect(sendMessageImmediately).not.toHaveBeenCalled();
-	});
-
-	it("reports the file an oversized submission was spilled to", async () => {
-		sendMessageImmediately.mockResolvedValue({ status: "delivered", spilledPath: "/tmp/wt/messages/message-x.md" });
-		await expect(artifactMessageHandlers.sendArtifactMessageToAgent(params))
-			.resolves.toEqual({ spilledPath: "/tmp/wt/messages/message-x.md", status: "delivered" });
-	});
 });

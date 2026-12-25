@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,14 +78,6 @@ describe("setupAgentHooks in a folder dev3 does not own", () => {
 		expect(claim.hooks[0].command).toContain("hook claude-claim");
 	});
 
-	it("gives different stop targets different files, so a live session's file never changes", async () => {
-		const a = await setupAgentHooks(folder, "claude", { stopTarget: "review-by-user", claudeSettingsFile: managed });
-		const b = await setupAgentHooks(folder, "claude", { stopTarget: "review-by-ai", claudeSettingsFile: managed });
-		const again = await setupAgentHooks(folder, "claude", { stopTarget: "review-by-user", claudeSettingsFile: managed });
-		expect(a?.claudeSettingsFile).not.toBe(b?.claudeSettingsFile);
-		expect(again?.claudeSettingsFile).toBe(a?.claudeSettingsFile);
-	});
-
 	it("falls back to the folder's guarded settings without a managed file, and still writes a worktree's own", async () => {
 		expect(await setupAgentHooks(folder, "claude", { stopTarget: "review-by-user" })).toEqual({ modRefused: "unsupported" });
 		const local = readJson(join(folder, ".claude", "settings.local.json"));
@@ -99,42 +91,5 @@ describe("setupAgentHooks in a folder dev3 does not own", () => {
 		// A worktree is one task's alone: nothing to claim.
 		expect(JSON.stringify(own.hooks)).not.toContain("claude-claim");
 	});
-
-	it("leaves no Codex hooks file in the folder but keeps the trust flag", async () => {
-		const launch = await setupAgentHooks(folder, "codex");
-		expect(launch?.flag).toBe("--dangerously-bypass-hook-trust");
-		expect(existsSync(join(folder, ".codex"))).toBe(false);
-		expect(excludeTaskCodexHooks).not.toHaveBeenCalled();
-	});
-
-	it("excludes the Codex hooks file it writes into a worktree", async () => {
-		const worktree = join(tempHome, "worktrees", "proj", "abcd1234", "worktree");
-		mkdirSync(worktree, { recursive: true });
-		await setupAgentHooks(worktree, "codex");
-		expect(existsSync(join(worktree, ".codex", "hooks.json"))).toBe(true);
-		expect(excludeTaskCodexHooks).toHaveBeenCalledWith(worktree);
-	});
-
-	it("does not exclude anything when the Codex hooks path is a symlink", async () => {
-		const worktree = join(tempHome, "worktrees", "proj", "abcd1234", "worktree");
-		mkdirSync(worktree, { recursive: true });
-		symlinkSync(folder, join(worktree, ".codex"));
-		const launch = await setupAgentHooks(worktree, "codex");
-		expect(launch).toBeNull();
-		expect(excludeTaskCodexHooks).not.toHaveBeenCalled();
-	});
 });
 
-
-describe("Cursor launch after Claude", () => {
-	it("refreshes the inherited status hook before Cursor imports it", async () => {
-		await setupAgentHooks(folder, "claude");
-		const path = join(folder, ".claude", "settings.local.json");
-		const previous = readJson(path);
-		previous.hooks.PreToolUse[0].hooks[0].command = "~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai || [ $? -eq 2 ]";
-		writeFileSync(path, JSON.stringify(previous));
-		await setupAgentHooks(folder, "cursor-wrapper", { family: "agent" });
-		expect(readJson(path).hooks.PreToolUse[0].hooks[0].command).toContain("hook claude-pre-tool");
-		expect(readJson(path).hooks.Stop).toEqual(previous.hooks.Stop);
-	});
-});

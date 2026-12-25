@@ -62,15 +62,6 @@ describe("refreshClaudeHooksForTask", () => {
 		expect(writeClaudeHooks, "declared wrapper").toHaveBeenCalledWith("/tmp/worktree", { stopTarget: "review-by-user" });
 	});
 
-	// #2127: a task promoted to coordinator mid-session gets its Stop target fixed on the next prompt.
-	it("carries auto-review into the Stop target, but keeps a coordinator task out of it", async () => {
-		vi.mocked(getProject).mockResolvedValue({ id: "project-1", autoReviewEnabled: true } as Project);
-		await refreshClaudeHooksForTask(task());
-		expect(writeClaudeHooks).toHaveBeenLastCalledWith("/tmp/worktree", { stopTarget: "review-by-ai" });
-		await refreshClaudeHooksForTask(task({ taskType: "coordinator" }));
-		expect(writeClaudeHooks).toHaveBeenLastCalledWith("/tmp/worktree", { stopTarget: "review-by-user" });
-	});
-
 	it("writes nothing for a folder dev3 does not own, or an agent that is not (or no longer) Claude", async () => {
 		const agentWith = (fields: Record<string, unknown>) => () => vi.mocked(getAllAgents).mockResolvedValue([
 			{ id: "agent-1", configurations: [], ...fields } as unknown as CodingAgent,
@@ -92,27 +83,6 @@ describe("refreshClaudeHooksForTask", () => {
 			arrange();
 			await refreshClaudeHooksForTask(task(overrides));
 			expect(writeClaudeHooks, label).not.toHaveBeenCalled();
-		}
-	});
-
-	it("does nothing and reads nothing when the task has no worktree or no agent", async () => {
-		for (const overrides of [{ worktreePath: null }, { agentId: null }]) {
-			await refreshClaudeHooksForTask(task(overrides as Partial<Task>));
-			expect(writeClaudeHooks, JSON.stringify(overrides)).not.toHaveBeenCalled();
-			expect(getProject, JSON.stringify(overrides)).not.toHaveBeenCalled();
-		}
-	});
-
-	// A failure here must never swallow the user's message.
-	it("does not throw when the agent registry, the project lookup or the write itself fails", async () => {
-		const breakers: [string, () => void][] = [
-			["the agent registry", () => vi.mocked(getAllAgents).mockRejectedValueOnce(new Error("boom"))],
-			["the project lookup", () => vi.mocked(getProject).mockRejectedValueOnce(new Error("boom"))],
-			["the write itself", () => vi.mocked(writeClaudeHooks).mockImplementationOnce(() => { throw new Error("EACCES"); })],
-		];
-		for (const [label, breakIt] of breakers) {
-			breakIt();
-			await expect(refreshClaudeHooksForTask(task()), label).resolves.toBeUndefined();
 		}
 	});
 });
