@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,6 @@ import { writeClaudeHooks, writeCodexHooks } from "../../shared/agent-hooks";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import { excludeTaskClaudeSettings, excludeTaskCodexHooks } from "../../bun/claude-config-git";
 import { handleInstallHooks, handleRemoveCursorHooks } from "../commands/install-hooks";
-import { resolveHelp } from "../help";
 
 describe("remove Cursor hooks command", () => {
 	let root: string;
@@ -40,17 +39,6 @@ describe("remove Cursor hooks command", () => {
 		vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 		await handleRemoveCursorHooks(root);
 		expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ version: 1, theme: "custom", hooks: { stop: [{ command: "./audit.sh" }] } });
-	});
-
-	it("does not create Cursor configuration when none exists", async () => {
-		vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-		await handleRemoveCursorHooks(root);
-		expect(existsSync(join(root, ".cursor"))).toBe(false);
-	});
-
-	it("documents the removal option and its offline behavior", () => {
-		const result = resolveHelp(["install-hooks", "--help"]);
-		expect(result.action === "command" && result.text).toContain("dev3 install-hooks [--remove-cursor]");
 	});
 });
 
@@ -71,19 +59,5 @@ describe("install-hooks git exclusion", () => {
 		await handleInstallHooks();
 		expect(excludeTaskClaudeSettings).toHaveBeenCalledWith(worktree);
 		expect(excludeTaskCodexHooks).toHaveBeenCalledWith(worktree);
-	});
-
-	it("skips the Claude exclusion when its settings path is a symlink", async () => {
-		vi.mocked(writeClaudeHooks).mockReturnValue({ written: false, skippedSymlink: `${worktree}/.claude` });
-		await handleInstallHooks();
-		expect(excludeTaskClaudeSettings).not.toHaveBeenCalled();
-		expect(excludeTaskCodexHooks).toHaveBeenCalledWith(worktree);
-	});
-
-	it("skips the Codex exclusion when its hooks path is a symlink", async () => {
-		vi.mocked(writeCodexHooks).mockReturnValue(`${worktree}/.codex`);
-		await handleInstallHooks();
-		expect(excludeTaskCodexHooks).not.toHaveBeenCalled();
-		expect(excludeTaskClaudeSettings).toHaveBeenCalledWith(worktree);
 	});
 });

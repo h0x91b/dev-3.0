@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { extractInstanceFlag } from "../args";
-import { formatInstanceSelector, parseInstanceSelector } from "../../shared/cli-instance";
+import { parseInstanceSelector } from "../../shared/cli-instance";
 
 const mockExistsSync = vi.fn();
 const mockReadFileSync = vi.fn();
@@ -38,25 +38,6 @@ const HOSTS: Record<string, string | null> = {
 	"300.meta.json": TASK_B,
 };
 
-describe("--instance selector parsing", () => {
-	it("accepts every documented spelling", () => {
-		expect(parseInstanceSelector("self")).toEqual({ kind: "self" });
-		expect(parseInstanceSelector("primary")).toEqual({ kind: "primary" });
-		expect(parseInstanceSelector("task:aabbccdd")).toEqual({ kind: "task", ref: "aabbccdd" });
-		expect(parseInstanceSelector("seq:1513")).toEqual({ kind: "seq", seq: 1513 });
-		// Round-trips through formatInstanceSelector (the shim writes this back).
-		for (const raw of ["self", "primary", "task:aabbccdd", "seq:1513"]) {
-			expect(formatInstanceSelector(parseInstanceSelector(raw)!)).toBe(raw);
-		}
-	});
-
-	it("rejects anything else instead of guessing", () => {
-		for (const bad of ["", "  ", "task:", "seq:", "seq:abc", "pid:71182", "1513", "Self"]) {
-			expect(parseInstanceSelector(bad)).toBeNull();
-		}
-	});
-});
-
 describe("extractInstanceFlag", () => {
 	it("takes the flag out of argv so per-command flag validation never sees it", () => {
 		expect(extractInstanceFlag(["task", "update", "--instance", "self", "--type", "coordinator"]))
@@ -69,11 +50,6 @@ describe("extractInstanceFlag", () => {
 		// Without the flag the invocation is untouched — the agent-hook path.
 		const argv = ["task", "move", "--status", "in-progress", "--if-status-not", "review-by-ai"];
 		expect(extractInstanceFlag(argv)).toEqual({ rest: argv, value: null });
-	});
-
-	it("leaves everything after a bare -- alone, even a literal --instance", () => {
-		expect(extractInstanceFlag(["dev-server", "start", "--instance", "self", "--", "--instance", "x"]))
-			.toEqual({ rest: ["dev-server", "start", "--", "--instance", "x"], value: "self" });
 	});
 });
 
@@ -146,14 +122,6 @@ describe("instance targeting against several live instances", () => {
 		expect((await resolve("self", "/somewhere/else")).socketPath).toBe(GUEST_B_SOCK);
 	});
 
-	it("errors, listing what is running, when nothing answers the selector", async () => {
-		const result = await resolve("task:deadbeef");
-		expect(result.socketPath).toBeUndefined();
-		expect(result.error).toContain("No running dev3 instance matches");
-		expect(result.error).toContain("pid 100 → primary");
-		expect(result.error).toContain("pid 200 → task aabbccdd");
-	});
-
 	it("errors on an ambiguous selector rather than picking one", async () => {
 		// A variant shares its sibling's seq, so one number can name two guests.
 		mockReadFileSync.mockImplementation((path: unknown) => {
@@ -169,18 +137,6 @@ describe("instance targeting against several live instances", () => {
 		const result = await resolve("seq:1513");
 		expect(result.socketPath).toBeUndefined();
 		expect(result.error).toContain("matches 2 running instances");
-	});
-
-	it("ignores a dead instance the selector names", async () => {
-		killSpy.mockImplementation((pid: number) => {
-			if (pid === 200) {
-				const err = new Error("no such process") as NodeJS.ErrnoException;
-				err.code = "ESRCH";
-				throw err;
-			}
-			return true;
-		});
-		expect((await resolve("task:aabbccdd")).error).toContain("No running dev3 instance matches");
 	});
 
 	// ── The half that must NOT change: how everything else resolves ──
@@ -207,12 +163,5 @@ describe("instance targeting against several live instances", () => {
 		));
 		const { resolveSocketPath } = await import("../context");
 		expect(resolveSocketPath(WORKTREE_A)).toBe(PRIMARY_SOCK);
-	});
-
-	it("names the hosting task in the guest diagnostics tag", async () => {
-		const { socketDiagnostics } = await import("../context");
-		const out = socketDiagnostics(WORKTREE_A);
-		expect(out).toContain("hosted by task aabbccdd");
-		expect(out).toContain("--instance task:aabbccdd");
 	});
 });

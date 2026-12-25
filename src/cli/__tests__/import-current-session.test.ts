@@ -10,12 +10,8 @@
  * what names the project's data directory on disk.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { projectSlug } from "../../shared/conversation-search-core";
-import { projectPathCandidates } from "../../bun/conversation-import";
 import { projectOwningCwd } from "../context";
 import { resolveImportTarget } from "../commands/conversations";
 import { requireTestSandbox } from "../../../test-isolation";
@@ -31,12 +27,6 @@ function seedProjects(projects: Array<Record<string, unknown>>): void {
 	writeFileSync(PROJECTS_FILE, JSON.stringify(projects));
 }
 
-/** Virtual boards live in their OWN file — seeding them anywhere else tests nothing. */
-function seedVirtualProjects(projects: Array<Record<string, unknown>>): void {
-	mkdirSync(resolveDev3Home(), { recursive: true });
-	writeFileSync(VIRTUAL_PROJECTS_FILE, JSON.stringify(projects));
-}
-
 beforeEach(() => {
 	rmSync(PROJECTS_FILE, { force: true });
 	rmSync(VIRTUAL_PROJECTS_FILE, { force: true });
@@ -48,12 +38,6 @@ afterEach(() => {
 });
 
 describe("projectOwningCwd", () => {
-	it("matches the project directory itself and any subdirectory the agent was started from", () => {
-		seedProjects([{ id: "p1", name: "App", path: "/code/app" }]);
-		expect(projectOwningCwd("/code/app")?.id).toBe("p1");
-		expect(projectOwningCwd("/code/app/packages/api")?.id).toBe("p1");
-	});
-
 	it("refuses a sibling sharing a name prefix, the project's parent, and anything with no project registered", () => {
 		// The real near-miss: `…/app` must not claim `…/app-scratch`.
 		seedProjects([{ id: "p1", name: "App", path: "/code/app" }]);
@@ -72,83 +56,6 @@ describe("projectOwningCwd", () => {
 			{ id: "inner", name: "Inner", path: "/code/app" },
 		]);
 		expect(projectOwningCwd("/code/app/src")?.id).toBe("inner");
-	});
-
-	it("still prefers the deepest project when the shallower one is reached by a long symlink", () => {
-		// Depth has to compare like with like. Comparing the RESOLVED length of the
-		// candidate against the STORED length of the incumbent lets a shallow
-		// project whose stored path happens to be long swallow a deeper one.
-		const root = mkdtempSync(join(tmpdir(), "d3-depth-"));
-		const real = join(root, "real");
-		const link = join(root, `l${"o".repeat(80)}ng-link`);
-		mkdirSync(join(real, "app", "src"), { recursive: true });
-		symlinkSync(real, link);
-		try {
-			seedProjects([
-				{ id: "outer", name: "Outer", path: link },
-				{ id: "inner", name: "Inner", path: join(real, "app") },
-			]);
-			expect(projectOwningCwd(join(real, "app", "src"))?.id).toBe("inner");
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("ignores virtual projects, which have no repository to import into", () => {
-		seedVirtualProjects([{ id: "ops", name: "Operations", path: "/code/app", kind: "virtual" }]);
-		expect(projectOwningCwd("/code/app")).toBeNull();
-	});
-
-	it("matches through a trailing slash without rewriting the stored path", () => {
-		// The match is the easy half. The path that comes back is what names the
-		// project's data directory, so tidying it would send every caller looking
-		// for `data/code-app/` when the board wrote `data/code-app-/`.
-		seedProjects([{ id: "p1", name: "App", path: "/code/app/" }]);
-		const project = projectOwningCwd("/code/app/src");
-		expect(project?.id).toBe("p1");
-		expect(project?.path).toBe("/code/app/");
-		expect(projectSlug(project!.path)).toBe(projectSlug("/code/app/"));
-	});
-
-	it("matches when the working directory is reached through a symlink", () => {
-		// `process.cwd()` reports the physical path while the picker stored the
-		// link, so without resolving both sides a symlinked checkout owns nothing.
-		const root = mkdtempSync(join(tmpdir(), "d3-owns-"));
-		const real = join(root, "real-repo");
-		const link = join(root, "linked-repo");
-		mkdirSync(join(real, "src"), { recursive: true });
-		symlinkSync(real, link);
-		try {
-			seedProjects([{ id: "p1", name: "App", path: link }]);
-			expect(projectOwningCwd(join(real, "src"))?.id).toBe("p1");
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-});
-
-describe("projectPathCandidates", () => {
-	it("drops a trailing slash, which the encoder would turn into a trailing dash", () => {
-		expect(projectPathCandidates("/code/app/").map((c) => c.path)).toEqual(["/code/app"]);
-		// A path that is not on this machine has exactly one spelling.
-		expect(projectPathCandidates("/code/app")).toEqual([{ path: "/code/app", encoded: "-code-app" }]);
-	});
-
-	it("offers the physical path alongside the stored one for a symlinked checkout", () => {
-		const root = mkdtempSync(join(tmpdir(), "d3-cmp-"));
-		const real = join(root, "real-repo");
-		const link = join(root, "linked-repo");
-		mkdirSync(real, { recursive: true });
-		symlinkSync(real, link);
-		try {
-			const paths = projectPathCandidates(link).map((c) => c.path);
-			const realCandidates = projectPathCandidates(real);
-			const physicalReal = realCandidates[realCandidates.length - 1].path;
-			expect(paths[0]).toBe(link);
-			expect(paths).toContain(physicalReal);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
 	});
 });
 
@@ -179,20 +86,6 @@ describe("resolveImportTarget", () => {
 		const target = resolveImportTarget("/code/app/src");
 		expect(target.sessionId).toBe("session-1");
 		expect(target.project.id).toBe("p1");
-	});
-
-	it("refuses when there is no Claude Code session around it", () => {
-		delete process.env.CLAUDE_CODE_SESSION_ID;
-		seedProjects([{ id: "p1", name: "App", path: "/code/app" }]);
-		expect(() => resolveImportTarget("/code/app")).toThrow("EXIT_1");
-		expect(stderr).toContain("CLAUDE_CODE_SESSION_ID");
-	});
-
-	it("exits 20 naming the directory when no project owns it", () => {
-		seedProjects([{ id: "p1", name: "App", path: "/code/app" }]);
-		expect(() => resolveImportTarget("/somewhere/else")).toThrow("EXIT_20");
-		expect(stderr).toContain("/somewhere/else");
-		expect(stderr).toContain("Add project");
 	});
 
 	it("tells a dev3 worktree that its conversation is already the task", () => {

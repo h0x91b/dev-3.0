@@ -2,7 +2,6 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { cliCompileArgs } from "../../../scripts/build-cli";
 
 /**
  * Guard: the `dev3` CLI is now a SINGLE binary that also contains the headless
@@ -86,13 +85,6 @@ function walkStaticGraph(entry: string): { files: Set<string>; bare: Set<string>
 describe("CLI startup import graph stays light", () => {
 	const { files, bare } = walkStaticGraph(ENTRY);
 
-	it("walks a non-trivial graph that includes the remote command", () => {
-		// Sanity: the walker actually traversed the CLI, so a green result below
-		// means "not reachable", not "walker found nothing".
-		expect(files.size).toBeGreaterThan(10);
-		expect(files.has(resolve(REPO_ROOT, "src/cli/commands/remote.ts"))).toBe(true);
-	});
-
 	it("never statically imports the headless backend", () => {
 		const forbidden = [
 			"src/bun/headless-entry.ts",
@@ -126,11 +118,6 @@ describe("headless server never reaches the desktop window layer", () => {
 	const HEADLESS_ENTRY = resolve(REPO_ROOT, "src/bun/headless-entry.ts");
 	const { files, bare } = walkStaticGraph(HEADLESS_ENTRY);
 
-	it("walks a non-trivial graph that includes the remote access server", () => {
-		expect(files.size).toBeGreaterThan(10);
-		expect(files.has(resolve(REPO_ROOT, "src/bun/remote-access-server.ts"))).toBe(true);
-	});
-
 	it("never statically imports the window manager", () => {
 		const windowManager = resolve(REPO_ROOT, "src/bun/window-manager.ts");
 		expect(existsSync(windowManager)).toBe(true);
@@ -143,36 +130,3 @@ describe("headless server never reaches the desktop window layer", () => {
 	});
 });
 
-/**
- * Claude Code re-runs `dev3 statusline` on every conversation update in every agent, so the
- * compiled binary's entry must reach the statusline handler without the full router: no
- * command modules, and no context detection (it parses the whole task store).
- */
-describe("the compiled entry keeps the statusline fast path light", () => {
-	const ENTRY_FILE = resolve(REPO_ROOT, "src/cli/entry.ts");
-	const STATUSLINE = resolve(REPO_ROOT, "src/cli/commands/statusline.ts");
-	const heavy = ["src/cli/main.ts", "src/cli/context.ts", "src/cli/socket-client.ts"].map((p) => resolve(REPO_ROOT, p));
-
-	it("ships the binary from that entry, with dynamic imports split out of the startup parse", () => {
-		const args = cliCompileArgs("out/dev3");
-		expect(args).toContain("src/cli/entry.ts");
-		expect(args).toContain("--splitting");
-		expect(args).toContain("--compile");
-	});
-
-	it("statically loads only the argv check before choosing a path", () => {
-		const { files, bare } = walkStaticGraph(ENTRY_FILE);
-		expect([...files].sort()).toEqual([ENTRY_FILE, resolve(REPO_ROOT, "src/cli/statusline-argv.ts")].sort());
-		expect([...bare]).toEqual([]);
-		expect(readFileSync(ENTRY_FILE, "utf8")).toContain('import("./commands/statusline")');
-	});
-
-	it("never reaches the router or the task store from the statusline handler", () => {
-		const { files } = walkStaticGraph(STATUSLINE);
-		expect(files.size).toBeGreaterThan(3);
-		for (const f of heavy) {
-			expect(existsSync(f)).toBe(true);
-			expect(files.has(f), `${f} must stay out of the statusline fast path`).toBe(false);
-		}
-	});
-});

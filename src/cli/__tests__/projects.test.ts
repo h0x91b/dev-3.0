@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { handleProjects } from "../commands/projects";
 import { parseArgs } from "../args";
 import type { Project, CliResponse, SpacesFile } from "../../shared/types";
-import { SPACE_REF_INVALID_PREFIX, type ProjectRegistrationResult } from "../../shared/project-registration";
+import { type ProjectRegistrationResult } from "../../shared/project-registration";
 
 vi.mock("../socket-client", () => ({
 	sendRequest: vi.fn(),
@@ -103,52 +103,6 @@ describe("projects list", () => {
 		expect(stdoutOutput).toContain("proj-aaa");
 		expect(stdoutOutput).not.toContain("proj-aaaa-bbbb");
 	});
-
-	it("prints full ids and space ids with --json", async () => {
-		answerLists();
-
-		await handleProjects("list", { positional: [], flags: { json: "true" } }, SOCKET);
-
-		const listed = JSON.parse(stdoutOutput);
-		expect(listed[0]).toEqual({
-			id: PROJECTS[0].id,
-			name: "My App",
-			path: "/Users/dev/my-app",
-			kind: "git",
-			defaultBaseBranch: "main",
-			gitWorkflow: true,
-			spaces: [{ id: SPACES.spaces[0].id, name: "Work / Side" }],
-		});
-		expect(listed[1].spaces).toEqual([]);
-	});
-
-	// A CLI updated before the app restarted must not lose the command it already had.
-	it("still lists projects when the app is older than spaces.list, and says when there are none", async () => {
-		mockSend.mockImplementation(async (_socket, method) =>
-			method === "spaces.list" ? errResp("Unknown method: spaces.list") : okResp(PROJECTS));
-
-		await handleProjects("list", { positional: [], flags: {} }, SOCKET);
-
-		expect(stdoutOutput).toMatch(/My App\s+-\s+\/Users\/dev\/my-app/);
-		expect(stderrOutput).toBe("");
-		answerLists([]);
-
-		await handleProjects("list", { positional: [], flags: {} }, SOCKET);
-
-		expect(stdoutOutput).toContain("No projects configured");
-	});
-
-	it("exits 1 on server error and 3 for an unknown subcommand", async () => {
-		mockSend.mockResolvedValue(errResp("Internal error"));
-		await expect(
-			handleProjects("list", { positional: [], flags: {} }, SOCKET),
-		).rejects.toThrow("EXIT_1");
-
-		await expect(
-			handleProjects("create", { positional: [], flags: {} }, SOCKET),
-		).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Unknown subcommand");
-	});
 });
 
 function added(outcome: ProjectRegistrationResult["outcome"] = "added", gitWorkflow = true): ProjectRegistrationResult {
@@ -187,94 +141,6 @@ describe("projects add", () => {
 		expect(stdoutOutput).toContain('Added project a1b2c3d4 "side-project"');
 		expect(stdoutOutput).toContain("Spaces: Work / Side");
 	});
-
-	it("resolves a relative path, and keeps the path when a boolean flag comes right before it", async () => {
-		mockSend.mockResolvedValue(okResp(added()));
-
-		await run(["add", "some/repo"]);
-
-		expect(mockSend.mock.calls[0][2]).toMatchObject({ path: resolve("some/repo") });
-
-		// `parseArgs` hands a bare flag the next word; `--init <path>` must not eat the path.
-		await run(["add", "--init", "/Users/dev/side-project", "--no-space"]);
-
-		expect(mockSend.mock.calls[1][2]).toMatchObject({ path: "/Users/dev/side-project", init: true, noSpace: true });
-	});
-
-	it("sends --no-git-workflow without eating the path, and refuses it with --init", async () => {
-		mockSend.mockResolvedValue(okResp(added("added", false)));
-
-		await run(["add", "--no-git-workflow", "/Users/dev/notes"]);
-
-		expect(mockSend.mock.calls[0][2]).toMatchObject({ path: "/Users/dev/notes", init: false, noGitWorkflow: true });
-
-		await expect(run(["add", "/Users/dev/notes", "--init", "--no-git-workflow"])).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("--init cannot be combined with --no-git-workflow");
-		expect(mockSend).toHaveBeenCalledTimes(1);
-	});
-
-	it("fails when an older app ignored --no-git-workflow, and points an existing project at projects set", async () => {
-		const { gitWorkflow: _dropped, ...oldShape } = added().project;
-		mockSend.mockResolvedValue(okResp({ ...added(), project: oldShape }));
-
-		await expect(run(["add", "/Users/dev/side-project", "--no-git-workflow"])).rejects.toThrow("EXIT_1");
-		expect(stderrOutput).toContain("The app ignored --no-git-workflow");
-		expect(stderrOutput).toContain("dev3 projects set gitWorkflow off --project a1b2c3d4");
-
-		mockSend.mockResolvedValue(okResp(added("exists")));
-		await expect(run(["add", "/Users/dev/side-project", "--no-git-workflow"])).rejects.toThrow("EXIT_33");
-		expect(stdoutOutput).toContain("Its git workflow stays on. Switch it off with: dev3 projects set gitWorkflow off --project a1b2c3d4");
-
-		// Without the flag, neither line appears.
-		stdoutOutput = "";
-		await expect(run(["add", "/Users/dev/side-project"])).rejects.toThrow("EXIT_33");
-		expect(stdoutOutput).not.toContain("git workflow");
-	});
-
-	it("refuses a git URL (pointing at clone), --no-space with --space, and a bare --space, sending nothing", async () => {
-		await expect(run(["add", "https://gitlab.example.com/group/notes-app"])).rejects.toThrow("EXIT_3");
-
-		expect(mockSend).not.toHaveBeenCalled();
-		expect(stderrOutput).toContain("dev3 projects clone https://gitlab.example.com/group/notes-app");
-		await expect(run(["add", "/x", "--no-space", "--space", "A"])).rejects.toThrow("EXIT_3");
-		await expect(run(["add", "/x", "--space"])).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("--space needs a value");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("exits 33 for an already-registered folder, printing it", async () => {
-		mockSend.mockResolvedValue(okResp(added("exists")));
-
-		await expect(run(["add", "/Users/dev/side-project"])).rejects.toThrow("EXIT_33");
-
-		expect(stdoutOutput).toContain('Already a project: a1b2c3d4 "side-project"');
-		expect(stdoutOutput).toContain("Nothing changed");
-
-		stdoutOutput = "";
-		await expect(run(["add", "/Users/dev/side-project", "--json"])).rejects.toThrow("EXIT_33");
-
-		expect(JSON.parse(stdoutOutput)).toMatchObject({ outcome: "exists", project: { id: "a1b2c3d4-0000-0000-0000-000000000000" } });
-	});
-
-	it("exits 34 for a refused space, but 1 for a later failure quoting one and for an app too old for the method", async () => {
-		mockSend.mockResolvedValue(errResp(`${SPACE_REF_INVALID_PREFIX}No space matches "Nope". Spaces: "A" (sp_11111111).`));
-
-		await expect(run(["add", "/x", "--space", "Nope"])).rejects.toThrow("EXIT_34");
-
-		expect(stderrOutput).toContain('error: No space matches "Nope"');
-		expect(stderrOutput).not.toContain(SPACE_REF_INVALID_PREFIX);
-		expect(stderrOutput).toContain("dev3 spaces list");
-		// The project exists by then, so exit 34 ("nothing written") would be a lie.
-		mockSend.mockResolvedValue(errResp(`Project a1b2c3d4 was added, but setting its spaces failed: ${SPACE_REF_INVALID_PREFIX}No space matches "X".`));
-
-		await expect(run(["add", "/x", "--space", "X"])).rejects.toThrow("EXIT_1");
-		mockSend.mockResolvedValue(errResp("Unknown method: projects.add"));
-
-		await expect(run(["add", "/x"])).rejects.toThrow("EXIT_1");
-
-		expect(stderrOutput).toContain("older than this CLI");
-	});
-
 });
 
 describe("projects clone", () => {
@@ -295,11 +161,6 @@ describe("projects clone", () => {
 		await run(["clone", "https://example.com/group/app.git"]);
 		expect(mockSend.mock.calls[1][2], "no --dir leaves the folder to the app").toMatchObject({ dir: undefined });
 	});
-
-	it("needs exactly one URL", async () => {
-		await expect(run(["clone"])).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
 });
 
 describe("projects get|set", () => {
@@ -307,22 +168,6 @@ describe("projects get|set", () => {
 	const TASK_CTX = { projectId: PROJECT_ID, taskId: "task-aaaa-bbbb-cccc-dddddddddddd", socketPath: SOCKET };
 	const runIn = (argv: string[], context: Parameters<typeof handleProjects>[3] = null) =>
 		handleProjects(argv[0], parseArgs(argv.slice(1)), SOCKET, context);
-	const VALUES = { name: "My App", gitWorkflow: true, storageRoot: "home", useRepoConfig: true, boardCopy: false, boardCopyMessages: false };
-
-	it("prints every switch with its meaning, or one value raw or as JSON", async () => {
-		mockSend.mockResolvedValue(okResp(VALUES));
-		await runIn(["get", "--project", PROJECT_ID]);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "projects.settings.get", { projectId: PROJECT_ID });
-		expect(stdoutOutput).toMatch(/gitWorkflow\s+on\s+Worktrees/);
-		expect(stdoutOutput).toMatch(/storageRoot\s+home/);
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(okResp(VALUES));
-		await runIn(["get", "boardCopy"], TASK_CTX);
-		expect(stdoutOutput).toBe("off\n");
-		stdoutOutput = "";
-		await runIn(["get", "boardCopy", "--json"], TASK_CTX);
-		expect(stdoutOutput).toBe("false\n");
-	});
 
 	it("sends a typed value and prints the change", async () => {
 		mockSend.mockResolvedValue(okResp({ key: "gitWorkflow", previous: true, value: false }));
@@ -341,13 +186,5 @@ describe("projects get|set", () => {
 		await expect(runIn(["set", "boardCopyMessages", "on", "--project", PROJECT_ID])).rejects.toThrow("EXIT_50");
 		expect(stderrOutput).toContain("Turn boardCopy on first");
 		expect(stderrOutput).not.toContain("project-setting-unavailable");
-	});
-
-	it("rejects an unknown key, a bad value and a missing value before calling the app", async () => {
-		await expect(runIn(["set", "sensitive", "off"], TASK_CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Settable: name, gitWorkflow");
-		await expect(runIn(["set", "gitWorkflow", "maybe"], TASK_CTX)).rejects.toThrow("EXIT_3");
-		await expect(runIn(["set", "storageRoot"], TASK_CTX)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 });

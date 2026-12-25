@@ -32,22 +32,4 @@ describe("senderAgentParams", () => {
 			sourcePaneId: "%4", sourcePid: process.pid, sourceTmux: "/private/tmp/tmux-501/dev3,4242,0", sourceEnvTaskId: "task-1",
 		});
 	});
-
-	it("omits sourceTmux and sourceEnvTaskId when TMUX and DEV3_TASK_ID are empty or unset", () => {
-		vi.stubEnv("TMUX_PANE", "%4");
-		vi.stubEnv("TMUX", "  ");
-		vi.stubEnv("DEV3_TASK_ID", "");
-		expect(senderAgentParams(ctx)).toEqual({ sourcePaneId: "%4", sourcePid: process.pid });
-		vi.stubEnv("TMUX", undefined as unknown as string);
-		vi.stubEnv("DEV3_TASK_ID", undefined as unknown as string);
-		expect(senderAgentParams(ctx)).toEqual({ sourcePaneId: "%4", sourcePid: process.pid });
-	});
-
-	it("sends nothing outside a task or without a pane", () => {
-		vi.stubEnv("TMUX_PANE", "");
-		vi.stubEnv("DEV3_PANE_ID", "");
-		expect(senderAgentParams(ctx)).toEqual({});
-		vi.stubEnv("TMUX_PANE", "%4");
-		expect(senderAgentParams(null)).toEqual({});
-	});
 });

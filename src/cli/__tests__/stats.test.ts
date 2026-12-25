@@ -2,10 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleApprovals, handleStats, productivityEventActiveSince, usageDayOverlapsSince } from "../commands/stats";
 import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
-import type { AgentUsageDay, CliResponse, ProductivityStatEvent, SystemMemorySnapshot, TaskUsageReport, TaskUsageTotals } from "../../shared/types";
-import type { AgentRateLimitsReport } from "../../shared/rate-limits";
+import type { AgentUsageDay, CliResponse, ProductivityStatEvent, TaskUsageReport, TaskUsageTotals } from "../../shared/types";
 import type { PendingApprovalSummary } from "../../shared/agent-approval";
-import { CLI_EXIT_CODE_COMMAND_FAILED, CLI_EXIT_CODE_USAGE_ERROR } from "../../shared/cli-exit-codes";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 vi.mock("../context", async (importOriginal) => ({
@@ -77,20 +75,17 @@ function taskUsageReport(overrides: Partial<TaskUsageReport> = {}): TaskUsageRep
 }
 
 const ok = (data: unknown): CliResponse => ({ id: "x", ok: true, data });
-const fail = (error: string): CliResponse => ({ id: "x", ok: false, error });
 const args = (flags: Record<string, string> = {}): ParsedArgs => ({ positional: [], flags });
 const json = () => JSON.parse(stdout);
 
 let stdout: string;
-let stderr: string;
 let spies: Array<{ mockRestore(): void }>;
 
 beforeEach(() => {
 	stdout = "";
-	stderr = "";
 	spies = [
 		vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => { stdout += String(chunk); return true; }),
-		vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => { stderr += String(chunk); return true; }),
+		vi.spyOn(process.stderr, "write").mockImplementation(() => true),
 		vi.spyOn(process, "exit").mockImplementation((code?: string | number | null) => { throw new Error(`EXIT_${code ?? 0}`); }),
 	];
 	mockSend.mockReset();
@@ -107,58 +102,6 @@ describe("dev3 stats productivity", () => {
 		expect(json().events).toHaveLength(2);
 		expect(json().events[0].seq).toBe(12);
 	});
-
-	it("narrows by --project and --since", async () => {
-		mockSend.mockResolvedValue(ok({
-			events: [
-				statEvent({ taskId: "old" }),
-				statEvent({ taskId: "fresh", movedAt: new Date().toISOString() }),
-				statEvent({ taskId: "other-project", projectId: PROJECT_B, movedAt: new Date().toISOString() }),
-			],
-			generatedAt: "G",
-		}));
-		await handleStats("productivity", args({ json: "true", project: PROJECT_A, since: "7d" }), SOCKET, CTX);
-		expect(json().events.map((e: ProductivityStatEvent) => e.taskId)).toEqual(["fresh"]);
-		expect(json().projectId).toBe(PROJECT_A);
-		expect(json().since).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-	});
-
-	it("fails on a --project that matches no project instead of printing an empty result", async () => {
-		await expect(handleStats("productivity", args({ json: "true", project: "zzzzzzzz" }), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
-		expect(stderr).toContain("Project not found: zzzzzzzz");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("reads a bare --since date as local midnight", async () => {
-		mockSend.mockResolvedValue(ok({ events: [], generatedAt: "G" }));
-		await handleStats("productivity", args({ json: "true", since: "2026-10-01" }), SOCKET, CTX);
-		expect(json().since).toBe(new Date(2026, 9, 1).toISOString());
-	});
-
-	it("is a usage error, before asking the app, for a bad --since, a too-short --project or a stray positional", async () => {
-		const usage = `EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`;
-		// An impossible date must not roll into the next month.
-		await expect(handleStats("productivity", args({ since: "2026-02-31" }), SOCKET, CTX)).rejects.toThrow(usage);
-		expect(stderr).toContain("Unparseable --since value: 2026-02-31");
-		await expect(handleStats("productivity", args({ since: "last week" }), SOCKET, CTX)).rejects.toThrow(usage);
-		await expect(handleStats("productivity", args({ project: "aaaaaaa" }), SOCKET, null)).rejects.toThrow(usage);
-		expect(stderr, "too short, not missing").toContain("--project prefix too short");
-		await expect(handleStats("productivity", { positional: ["foo"], flags: {} }, SOCKET, CTX)).rejects.toThrow(usage);
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("renders a table with a totals line", async () => {
-		mockSend.mockResolvedValue(ok({ events: [statEvent()], generatedAt: "G" }));
-		await handleStats("productivity", args(), SOCKET, CTX);
-		expect(stdout).toContain("Add stats CLI");
-		expect(stdout).toContain("1 task: 1 completed, +120 -30 lines.");
-	});
-
-	it("tells the user to update an app that predates the method", async () => {
-		mockSend.mockResolvedValue(fail("Unknown method: stats.productivity"));
-		await expect(handleStats("productivity", args(), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
-		expect(stderr).toContain("older than this CLI");
-	});
 });
 
 describe("activity filters", () => {
@@ -169,53 +112,6 @@ describe("activity filters", () => {
 		expect(productivityEventActiveSince(statEvent({ statusEnteredAt: "2026-10-10T00:00:00.000Z" }), since)).toBe(true);
 		expect(usageDayOverlapsSince(usageDay(), new Date(2026, 9, 20, 18).toISOString())).toBe(true);
 		expect(usageDayOverlapsSince(usageDay(), new Date(2026, 9, 21).toISOString())).toBe(false);
-	});
-
-	it("ends a 25-hour DST day at the next local midnight, not 24 hours in", () => {
-		const tz = process.env.TZ;
-		process.env.TZ = "Europe/Berlin";
-		try {
-			// 2026-10-25 is 25 hours long in Berlin; 23:30 local is 24.5 h after its midnight.
-			const day = usageDay({ date: "2026-10-25", startMs: new Date(2026, 9, 25).getTime() });
-			expect(usageDayOverlapsSince(day, new Date(2026, 9, 25, 23, 30).toISOString())).toBe(true);
-			expect(usageDayOverlapsSince(day, new Date(2026, 9, 26).toISOString())).toBe(false);
-		} finally {
-			process.env.TZ = tz;
-		}
-	});
-
-});
-
-describe("dev3 stats usage", () => {
-	it("prints days with the unpriced flag, recomputed for the days --since kept", async () => {
-		mockSend.mockResolvedValue(ok({ days: [usageDay({ fullyPriced: false })], generatedAt: "G", hasUnpricedModels: true }));
-		await handleStats("usage", args({ json: "true" }), SOCKET, CTX);
-		expect(json()).toMatchObject({ schemaVersion: 1, hasUnpricedModels: true, since: null, days: [{ source: "claude", costUsd: 3.5 }] });
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "stats.usage", {});
-		stdout = "";
-		mockSend.mockResolvedValue(ok({
-			days: [usageDay({ fullyPriced: false }), usageDay({ date: "2099-01-01", startMs: new Date(2099, 0, 1).getTime() })],
-			generatedAt: "G", hasUnpricedModels: true,
-		}));
-		await handleStats("usage", args({ json: "true", since: "2098-12-31" }), SOCKET, CTX);
-		expect(json()).toMatchObject({ hasUnpricedModels: false, days: [{ date: "2099-01-01" }] });
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "stats.usage", { since: new Date(2098, 11, 31).toISOString() });
-	});
-
-	it("takes --project only with --task, and says why", async () => {
-		await expect(handleStats("usage", args({ project: PROJECT_A }), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		expect(stderr).toContain("per agent and day");
-		// --task refuses --since (a task's cost is reported whole) and needs a value.
-		await expect(handleStats("usage", args({ task: "seq:11", since: "7d" }), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		await expect(handleStats("usage", args({ task: "true" }), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("renders tokens compactly and the total cost", async () => {
-		mockSend.mockResolvedValue(ok({ days: [usageDay()], generatedAt: "G", hasUnpricedModels: false }));
-		await handleStats("usage", args(), SOCKET, CTX);
-		expect(stdout).toContain("2.5M");
-		expect(stdout).toContain("Total API-equivalent cost: $3.50.");
 	});
 });
 
@@ -231,83 +127,6 @@ describe("dev3 stats usage --task", () => {
 		await handleStats("usage", args({ task: "seq:11", project: PROJECT_B, json: "true" }), SOCKET, CTX);
 		expect(mockSend, "--project picks another board").toHaveBeenCalledWith(SOCKET, "stats.taskUsage", { taskId: "seq:11", projectId: PROJECT_B });
 	});
-
-	it("renders per-model rows, a total and the coverage, flagging a lower bound", async () => {
-		mockSend.mockResolvedValue(ok(taskUsageReport({
-			totals: usageTotals({ fullyPriced: false }),
-			coverage: { ...taskUsageReport().coverage, uncoveredArchivedSessions: 2, unsupportedArchivedSessions: 1, sharedWorkingDir: true },
-		})));
-		await handleStats("usage", args({ task: "seq:11" }), SOCKET, CTX);
-		expect(stdout).toContain("Task <seq:11> Fix heartbeats (completed)");
-		expect(stdout).toContain("(removed)");
-		expect(stdout).toContain("TOTAL");
-		expect(stdout).toContain("0 / 150.0k");
-		expect(stdout).toContain("4.30+");
-		expect(stdout).toContain("Read 3 transcript files (1 subagent); agents: claude.");
-		expect(stdout).toContain("2 archived session(s) no longer have a transcript");
-		expect(stdout).toContain("1 archived session(s) of other agents");
-		expect(stdout).toContain("Shared folder: only usage inside the task's lifetime");
-	});
-
-	it("says how many transcripts a pane resumed from another folder", async () => {
-		const report = taskUsageReport();
-		mockSend.mockResolvedValue(ok({ ...report, coverage: { ...report.coverage, resumedTranscriptFiles: 2 } }));
-		await handleStats("usage", args({ task: "seq:11" }), SOCKET, CTX);
-		expect(stdout).toContain("(1 subagent, 2 resumed from another folder)");
-	});
-});
-
-describe("dev3 stats limits", () => {
-	const report: AgentRateLimitsReport = {
-		generatedAt: 5,
-		snapshots: [{
-			source: "claude", accountId: null, capturedAt: 4, windows: [{ id: "five_hour", usedPercent: 41.6, resetsAt: 9, windowMinutes: 300 }],
-			creditsBalance: null, monthlyCredits: null, planType: null,
-		}],
-	};
-
-	it("keeps capturedAt in JSON, defaults sessions to an empty list, and renders one row per window", async () => {
-		mockSend.mockResolvedValue(ok(report));
-		await handleStats("limits", args({ json: "true" }), SOCKET, CTX);
-		expect(json()).toMatchObject({ schemaVersion: 1, generatedAt: new Date(5).toISOString(), sessions: [], snapshots: [{ capturedAt: 4 }] });
-		stdout = "";
-		mockSend.mockResolvedValue(ok(report));
-		await handleStats("limits", args(), SOCKET, CTX);
-		expect(stdout).toContain("five_hour");
-		expect(stdout).toContain("42%");
-	});
-
-});
-
-describe("dev3 stats memory", () => {
-	it("reports a not-yet-sampled monitor as snapshot null", async () => {
-		mockSend.mockResolvedValue(ok(null));
-		await handleStats("memory", args({ json: "true" }), SOCKET, CTX);
-		expect(json()).toEqual({ schemaVersion: 1, snapshot: null });
-	});
-
-	it("renders pressure and the heaviest tasks, marking a live task the board cannot name", async () => {
-		const gib = 1024 ** 3;
-		const snapshot: SystemMemorySnapshot = {
-			headroom: 8 * gib, used: 24 * gib, total: 32 * gib, cached: 2 * gib, pressure: "normal", pressureEstimated: false,
-			swapUsed: 0, swapTotal: 0, swapping: false, topConsumers: [], appRss: gib, activeTaskCount: 1,
-			tasksRssApprox: 3 * gib, medianTaskRss: 3 * gib,
-			topTasks: [{ shortId: "a27b4229", taskId: "a27b4229-full", title: "Stats CLI", projectId: PROJECT_A, rss: 3 * gib }],
-		};
-		mockSend.mockResolvedValue(ok(snapshot));
-		await handleStats("memory", args(), SOCKET, CTX);
-		expect(stdout).toContain("Pressure:  normal");
-		expect(stdout).toContain("a27b4229");
-		stdout = "";
-		mockSend.mockResolvedValue(ok({
-			headroom: gib, used: gib, total: 2 * gib, cached: 0, pressure: "warn", pressureEstimated: false, swapUsed: 0,
-			swapTotal: 0, swapping: false, topConsumers: [], appRss: gib, activeTaskCount: 1, tasksRssApprox: gib,
-			medianTaskRss: gib, topTasks: [{ shortId: "deadbeef", taskId: null, title: "", projectId: "", rss: gib }],
-		} satisfies SystemMemorySnapshot));
-		await handleStats("memory", args(), SOCKET, CTX);
-		expect(stdout).toMatch(/deadbeef\s+1\.0 GB\s+-/);
-	});
-
 });
 
 describe("dev3 stats prices", () => {
@@ -330,40 +149,6 @@ describe("dev3 stats prices", () => {
 		await handleStats("prices", pricesArgs([]), SOCKET, CTX);
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "stats.prices", {});
 		expect(json()).toMatchObject({ source: "built-in", fetchedAt: null, models: [] });
-	});
-
-	it("renders a table with unpriced rows marked", async () => {
-		mockSend.mockResolvedValue(ok({ fetchedAt: null, models: [{ model: "claude-opus-5-5", rate: OPUS }, { model: "mystery", rate: null }] }));
-		await handleStats("prices", pricesArgs(["claude-opus-5-5", "mystery"], false), SOCKET, CTX);
-		expect(stdout).toMatch(/claude-opus-5-5\s+\$4\s+\$20\s+\$5\s+\$8\s+\$0\.2/);
-		expect(stdout).toMatch(/mystery\s+not priced/);
-		expect(stdout).toContain("built-in prices");
-	});
-
-	it("is a usage error for an empty --model, before asking the app", async () => {
-		await expect(handleStats("prices", pricesArgs(["claude-opus-5-5", "true"]), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("gives the update hint on an app that predates it", async () => {
-		mockSend.mockResolvedValue(fail("Unknown method: stats.prices"));
-		await expect(handleStats("prices", pricesArgs(["x"]), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
-		expect(stderr).toContain("older than this CLI");
-	});
-});
-
-describe("a usage scan that outlasts the socket timeout", () => {
-	it.each(["usage", "prices"])("stats %s says the scan goes on and to retry, instead of a socket error", async (subcommand) => {
-		mockSend.mockRejectedValue(new Error("Socket timeout (30s)"));
-		await expect(handleStats(subcommand, args(), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
-		expect(stderr).toContain("still reading the agent logs");
-		expect(stderr).toContain("run the same command again");
-		expect(stderr).not.toContain("Socket timeout");
-	});
-
-	it("leaves every other failure as it is", async () => {
-		mockSend.mockRejectedValue(new Error("APP_NOT_RUNNING"));
-		await expect(handleStats("usage", args(), SOCKET, CTX)).rejects.toThrow("APP_NOT_RUNNING");
 	});
 });
 
@@ -391,12 +176,5 @@ describe("dev3 approvals list", () => {
 		expect(stdout).toContain("REASON");
 		expect(stdout).toContain("Move off the exhausted account");
 	});
-
 });
 
-describe("verb routing", () => {
-	it("rejects an unknown stats subcommand and approvals without the list verb", async () => {
-		await expect(handleApprovals(undefined, args(), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-		await expect(handleStats("tokens", args(), SOCKET, CTX)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-	});
-});

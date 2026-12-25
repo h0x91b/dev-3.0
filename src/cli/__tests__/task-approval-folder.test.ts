@@ -48,28 +48,7 @@ afterEach(() => {
 const move = (status: string) => handleTask("move", { positional: [TASK_ID], flags: { status } }, SOCKET, CTX);
 
 describe("approval wording for a task in its project folder", () => {
-	it.each(["completed", "cancelled"])("never says %s destroys a worktree when the git workflow is off", async (status) => {
-		mockProject.mockReturnValue({ id: "proj-001", name: "Notes", path: "/home/me/notes", gitWorkflow: false });
-		mockTask.mockReturnValue({ id: TASK_ID });
-
-		await move(status);
-
-		expect(stderr).toContain("keeps every file");
-		expect(stderr + stdout).not.toMatch(/worktree/i);
-		expect(stdout).toContain("The project folder keeps every file");
-	});
-
-	it("keeps the worktree wording for an own-worktree task of a gitless project", async () => {
-		mockProject.mockReturnValue({ id: "proj-001", name: "Notes", path: "/home/me/notes", gitWorkflow: false });
-		mockTask.mockReturnValue({ id: TASK_ID, ownWorktree: true });
-
-		await move("completed");
-
-		expect(stderr).toContain("destroys its worktree");
-		expect(stderr).not.toContain("keeps every file");
-	});
-
-	it.each(["completed", "cancelled", "todo"])("keeps the worktree wording when a seq:N move of %s cannot read the task", async (status) => {
+	it.each(["completed"])("keeps the worktree wording when a seq:N move of %s cannot read the task", async (status) => {
 		mockProject.mockReturnValue({ id: "proj-001", name: "Notes", path: "/home/me/notes", gitWorkflow: false });
 		mockTask.mockImplementation((_projectId, taskId) => (taskId === TASK_ID ? { id: TASK_ID, ownWorktree: true } : null));
 

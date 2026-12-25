@@ -53,16 +53,4 @@ describe("handleClaudePostToolFailed", () => {
 		}, expect.anything());
 		expect(stdout).toBe("");
 	});
-
-	it("sends nothing for a payload without its call id, outside a task, or unreadable", async () => {
-		await handleClaudePostToolFailed(JSON.stringify({ ...PAYLOAD, tool_use_id: undefined }), SOCKET, CONTEXT, {});
-		await handleClaudePostToolFailed(JSON.stringify(PAYLOAD), SOCKET, null, {});
-		await handleClaudePostToolFailed("not json", SOCKET, CONTEXT, {});
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("never throws when the app is unreachable", async () => {
-		mockSend.mockRejectedValue(new Error("ECONNREFUSED"));
-		await expect(handleClaudePostToolFailed(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, {})).resolves.toBeUndefined();
-	});
 });

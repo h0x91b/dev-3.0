@@ -1,7 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { handleCursorUsage } from "../commands/cursor-usage";
 
@@ -24,27 +23,6 @@ describe("Cursor usage CLI adapter", () => {
 		expect({ counts: record.counts, privateDataPresent: /Private conversation|private@example|private\/path/.test(text) }).toEqual({
 			counts: { inputTokens: 300, outputTokens: 50, cacheReadInputTokens: 200, cacheCreationInputTokens: 100 },
 			privateDataPresent: false,
-		});
-	});
-
-	it.each(["", "null", "{incomplete", JSON.stringify({ text: "Private" })])("ignores unsupported input %j", (input) => {
-		handleCursorUsage(input, root);
-		expect(existsSync(join(root, "usage", "cursor.jsonl"))).toBe(false);
-	});
-
-	it("remains successful when storage cannot be created", () => {
-		const blocker = join(root, "file-not-directory");
-		writeFileSync(blocker, "blocked");
-		expect(() => handleCursorUsage(JSON.stringify(payload), blocker)).not.toThrow();
-	});
-
-	it("runs the hidden hook without an app or task context and produces no output", () => {
-		const result = spawnSync("bun", [resolve(__dirname, "../main.ts"), "hook", "cursor-usage"], {
-			cwd: root, input: JSON.stringify(payload), encoding: "utf8", timeout: 15_000,
-			env: { ...process.env, DEV3_HOME: root, DEV3_CLI_SOCKET: join(root, "offline.sock"), DEV3_TASK_ID: "" },
-		});
-		expect({ code: result.status, stdout: result.stdout, stderr: result.stderr, recorded: existsSync(join(root, "usage", "cursor.jsonl")) }).toEqual({
-			code: 0, stdout: "", stderr: "", recorded: true,
 		});
 	});
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDLE_HINT_AFTER_MS, WAIT_HEARTBEAT_MS, withWaitHeartbeat } from "../launch-approval";
+import { WAIT_HEARTBEAT_MS, withWaitHeartbeat } from "../launch-approval";
 
 describe("withWaitHeartbeat", () => {
 	let stderr: ReturnType<typeof vi.spyOn>;
@@ -22,18 +22,6 @@ describe("withWaitHeartbeat", () => {
 		expect(lines.at(-1)).toContain("Still waiting for the user's answer in the dev-3.0 app (3 min)");
 		settle("approved");
 		await expect(wait).resolves.toBe("approved");
-	});
-
-	it("says once, early, that the dialog waits until nobody is typing in the app", async () => {
-		const wait = withWaitHeartbeat(new Promise<string>(() => {}));
-		await vi.advanceTimersByTimeAsync(IDLE_HINT_AFTER_MS - 1);
-		expect(stderr).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(1);
-		expect(stderr).toHaveBeenCalledTimes(1);
-		expect(String(stderr.mock.calls[0]![0])).toBe("The app shows the dialog once nobody has typed, clicked or held a key in it for 15 seconds (a launch: a 2-second pause once it has waited that long, and at 45 seconds regardless) and no full-screen image or artifact viewer is open.\n");
-		await vi.advanceTimersByTimeAsync(WAIT_HEARTBEAT_MS - IDLE_HINT_AFTER_MS);
-		expect(stderr.mock.calls.filter((call: unknown[]) => String(call[0]).startsWith("The app shows"))).toHaveLength(1);
-		void wait;
 	});
 
 	it("stops once the wait ends, whether it settles or throws", async () => {

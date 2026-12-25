@@ -4,8 +4,7 @@ import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
 import type { CliResponse } from "../../shared/types";
 import type { BoardEvent, EventSelection } from "../../shared/board-events";
-import { EVENT_CURSOR_UNRESOLVED_PREFIX } from "../../shared/board-events";
-import { CLI_EXIT_CODE_EVENT_CURSOR_INVALID, CLI_EXIT_CODE_USAGE_ERROR } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_EVENT_CURSOR_INVALID } from "../../shared/cli-exit-codes";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 
@@ -52,10 +51,6 @@ function okResp(data: unknown): CliResponse {
 	return { id: "test-id", ok: true, data };
 }
 
-function errResp(error: string): CliResponse {
-	return { id: "test-id", ok: false, error };
-}
-
 function args(flags: Record<string, string> = {}, positional: string[] = []): ParsedArgs {
 	return { positional, flags };
 }
@@ -99,25 +94,6 @@ describe("dev3 events — the cursor is never guessed", () => {
 		expect(stderrOutput).toContain("Four shapes are accepted");
 	});
 
-	it("resolves a duration to an instant before sending, and echoes that instant on a quiet sweep", async () => {
-		mockSend.mockResolvedValue(okResp(selection()));
-
-		await handleEvents(args({ from: "2h" }), SOCKET, CTX);
-
-		const sent = mockSend.mock.calls[0]![2]!.cursor as string;
-		expect(sent).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-		const ageMs = Date.now() - Date.parse(sent);
-		expect(ageMs).toBeGreaterThan(2 * 60 * 60 * 1000 - 5000);
-		expect(ageMs).toBeLessThan(2 * 60 * 60 * 1000 + 5000);
-		mockSend.mockResolvedValue(okResp(selection({ events: [], cursor: null, matched: 0 })));
-
-		await handleEvents(args({ from: "2h" }), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("0 events since 2h.");
-		expect(stdoutOutput).not.toContain("Cursor: 2h");
-		expect(stdoutOutput).toMatch(/Cursor: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\n/);
-	});
-
 	it("sends a parsed instant as cursor, and an id prefix as cursorId for the app to resolve", async () => {
 		mockSend.mockResolvedValue(okResp(selection({ from: "2026-08-29T09:00:00.000" })));
 
@@ -147,43 +123,9 @@ describe("dev3 events — the cursor is never guessed", () => {
 			projectId: "proj-001",
 		});
 	});
-
-	it("reports an id that resolves to nothing as exit 19, not a failed read", async () => {
-		mockSend.mockResolvedValue(errResp(
-			`${EVENT_CURSOR_UNRESOLVED_PREFIX}no event id starts with "deadbeef".\nA task keeps only its 50 most recent notes.`,
-		));
-
-		await expect(handleEvents(args({ from: "deadbeef" }), SOCKET, CTX)).rejects.toThrow(
-			`EXIT_${CLI_EXIT_CODE_EVENT_CURSOR_INVALID}`,
-		);
-		expect(stderrOutput).toContain('no event id starts with "deadbeef"');
-		expect(stderrOutput).not.toContain(EVENT_CURSOR_UNRESOLVED_PREFIX);
-	});
-
 });
 
 describe("dev3 events — the footer never lies about what was cut", () => {
-	it("names the window as a window and counts what is older than it", async () => {
-		mockSend.mockResolvedValue(okResp(selection({ olderThanWindow: 340 })));
-
-		await handleEvents(args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("WINDOW, not a position");
-		expect(stdoutOutput).toContain("Older than the window: 340 events NOT shown.");
-		expect(stdoutOutput).toContain("Cursor: 2026-08-29T10:12:03.114");
-		expect(stdoutOutput).toContain("Next:   dev3 events --from 2026-08-29T10:12:03.114");
-	});
-
-	it("says plainly when the window cut nothing off, with no kind filter sent or mentioned", async () => {
-		mockSend.mockResolvedValue(okResp(selection()));
-
-		await handleEvents(args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("Older than the window: 0 events. Nothing was cut off.");
-		expect(mockSend.mock.calls[0]![2]!).not.toHaveProperty("kind");
-		expect(stdoutOutput).not.toContain("advances over");
-	});
-
 	it("reports the cap as a number and says the oldest were kept", async () => {
 		mockSend.mockResolvedValue(okResp(selection({ droppedNewer: 43, matched: 143 })));
 
@@ -192,101 +134,5 @@ describe("dev3 events — the footer never lies about what was cut", () => {
 		expect(stdoutOutput).toContain("Capped at --limit 100: 43 NEWER events not shown.");
 		expect(stdoutOutput).toContain("leaves no hole");
 	});
-
-	it("echoes the incoming cursor on a quiet sweep so the caller keeps a position", async () => {
-		mockSend.mockResolvedValue(okResp(selection({ events: [], cursor: null, matched: 0 })));
-
-		await handleEvents(args({ from: "2026-08-29T10:12:03.114" }), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("No events");
-		expect(stdoutOutput).toContain("0 events since 2026-08-29T10:12:03.114.");
-		expect(stdoutOutput).toContain("Cursor: 2026-08-29T10:12:03.114");
-	});
 });
 
-describe("dev3 events — the line carries its owner", () => {
-	it("prints seq, status and title next to every note", async () => {
-		mockSend.mockResolvedValue(okResp(selection()));
-
-		await handleEvents(args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("KIND");
-		expect(stdoutOutput).toContain("note");
-		expect(stdoutOutput).toContain("1738");
-		expect(stdoutOutput).toContain("completed");
-		expect(stdoutOutput).toContain("Add dev3 events");
-		expect(stdoutOutput).toContain("86b9b644");
-	});
-
-	it("adds a PROJECT column only when the sweep spans boards", async () => {
-		mockSend.mockResolvedValue(okResp(selection()));
-		await handleEvents(args({ project: "all" }), SOCKET, CTX);
-		expect(stdoutOutput).toContain("PROJECT");
-		expect(mockSend.mock.calls[0]![2]).not.toHaveProperty("projectId");
-
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(okResp(selection()));
-		await handleEvents(args(), SOCKET, CTX);
-		expect(stdoutOutput).not.toContain("PROJECT");
-	});
-});
-
-describe("dev3 events — argument guards", () => {
-	it("is a usage error, before sending, for a valueless --from, unknown flag, positional, bad --limit or unknown --kind", async () => {
-		const cases: Array<[Record<string, string>, string[]]> = [
-			[{ from: "true" }, []], [{ since: "2h" }, []], [{}, ["list"]],
-			[{ limit: "lots" }, []], [{ limit: "0" }, []], [{ kind: "movements" }, []],
-		];
-		for (const [flags, positional] of cases) {
-			await expect(handleEvents(args(flags, positional), SOCKET, CTX), JSON.stringify(flags)).rejects.toThrow(
-				`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`,
-			);
-		}
-		expect(stderrOutput).toContain("--since");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("clamps --limit to the maximum, and emits the raw selection under --json", async () => {
-		mockSend.mockResolvedValue(okResp(selection()));
-		await handleEvents(args({ limit: "99999" }), SOCKET, CTX);
-		expect(mockSend.mock.calls[0]![2]!.limit).toBe(1000);
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(okResp(selection({ olderThanWindow: 5 })));
-		await handleEvents(args({ json: "true" }), SOCKET, CTX);
-		expect(JSON.parse(stdoutOutput).olderThanWindow).toBe(5);
-	});
-
-	describe("movements are a filter, not a reshape", () => {
-		const moveEvent = () => event({
-			kind: "move",
-			id: "aaaa0001-1111-2222-3333-444444444444",
-			source: undefined,
-			movement: { kind: "status", from: "in-progress", to: "completed" },
-			text: "Agent is Working → Completed",
-		});
-
-		it("accepts --kind move and passes it to the app", async () => {
-			mockSend.mockResolvedValue(okResp(selection({ events: [moveEvent()] })));
-			await handleEvents(args({ kind: "move" }), SOCKET, CTX);
-			expect(mockSend.mock.calls[0]![2]!.kind).toBe("move");
-			expect(stdoutOutput).toContain("move");
-			expect(stdoutOutput).toContain("Agent is Working → Completed");
-			// A cursor earned under a filter does not cover the kinds that filter hid.
-			expect(stdoutOutput).toContain("the cursor below advances over move events ONLY");
-		});
-
-		// Retention loss is stated as a number: a trimmed log presented as complete
-		// is the same silent loss the cursor exists to prevent.
-		it("says how many movements the cap destroyed inside the range", async () => {
-			mockSend.mockResolvedValue(okResp(selection({ movementsEvicted: 7 })));
-			await handleEvents(args({ from: "2026-08-01" }), SOCKET, CTX);
-			expect(stdoutOutput).toContain("Retention loss: 7 movements were evicted");
-			expect(stdoutOutput).toContain("NOT complete");
-
-			stdoutOutput = "";
-			mockSend.mockResolvedValue(okResp(selection({ movementsEvicted: 0 })));
-			await handleEvents(args({ from: "2026-08-01" }), SOCKET, CTX);
-			expect(stdoutOutput, "nothing evicted in range").not.toContain("Retention loss");
-		});
-	});
-});

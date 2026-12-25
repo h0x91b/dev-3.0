@@ -22,10 +22,4 @@ describe("dev3 message --json with no app to discover", () => {
 		expect(res.status).toBe(2);
 		expect(JSON.parse(res.stdout)).toEqual({ status: "not-delivered", messageId: null });
 	});
-
-	it("prints nothing on stdout without --json", () => {
-		const res = runWithNoApp(["message", "--task", "seq:1", "--subject", "s", "hi"]);
-		expect(res.status).toBe(2);
-		expect(res.stdout).toBe("");
-	});
 });

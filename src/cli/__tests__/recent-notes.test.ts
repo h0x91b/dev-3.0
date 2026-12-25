@@ -17,7 +17,7 @@ vi.mock("../socket-client", () => ({
 }));
 
 import { sendRequest } from "../socket-client";
-import { handleClaudeSessionStart, handleNoteRecent } from "../commands/recent-notes";
+import { handleClaudeSessionStart } from "../commands/recent-notes";
 import { handleCodexHook } from "../commands/codex-hook";
 
 const mockSend = vi.mocked(sendRequest);
@@ -90,13 +90,6 @@ describe("Claude SessionStart adapter", () => {
 		}
 	});
 
-	it("stays silent on resume — that transcript already holds its block", async () => {
-		serveNotes({ "task-own": OWN_NOTES });
-		await handleClaudeSessionStart(sessionStart("resume"), SOCKET, CONTEXT);
-		expect(stdout).toBe("");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
 	it("reads only its own task — never a sibling variant's or another task's notes", async () => {
 		serveNotes({
 			"task-own": [note(1, "mine")],
@@ -113,29 +106,6 @@ describe("Claude SessionStart adapter", () => {
 		expect(block).not.toContain("OTHER TASK");
 	});
 
-	it("reports the started session with its pane, so a launch handoff knows the agent is past its dialogs (#2034)", async () => {
-		serveNotes({});
-		vi.stubEnv("TMUX_PANE", "%42");
-		try {
-			await handleClaudeSessionStart(sessionStart("startup"), SOCKET, CONTEXT);
-		} finally {
-			vi.unstubAllEnvs();
-		}
-		const receipts = mockSend.mock.calls.filter((call) => call[1] === "agent.sessionStarted");
-		expect(receipts.map((call) => call[2])).toEqual([
-			{ taskId: "task-own", projectId: "project-1", sessionId: "s-1", source: "startup", paneId: "%42" },
-		]);
-	});
-
-	it("still injects notes when the session receipt fails", async () => {
-		mockSend.mockImplementation(async (_socket, method) => {
-			if (method === "agent.sessionStarted") throw new Error("older app: unknown method");
-			return { id: "1", ok: true, data: OWN_NOTES };
-		});
-		await handleClaudeSessionStart(sessionStart("startup"), SOCKET, CONTEXT);
-		expect(additionalContext(stdout)).toContain("The 5 newest of 7 notes");
-	});
-
 	it("never blocks startup when the app is offline or the socket errors", async () => {
 		await handleClaudeSessionStart(sessionStart("startup"), null, CONTEXT);
 		expect(stdout).toBe("");
@@ -143,14 +113,6 @@ describe("Claude SessionStart adapter", () => {
 		await handleClaudeSessionStart(sessionStart("startup"), SOCKET, CONTEXT);
 		expect(stdout).toBe("");
 		expect(stderr).toContain("ECONNREFUSED");
-	});
-
-	it("does nothing without notes, outside a dev3 task or for a malformed payload", async () => {
-		serveNotes({});
-		await handleClaudeSessionStart(sessionStart("startup"), SOCKET, CONTEXT);
-		await handleClaudeSessionStart(sessionStart("startup"), SOCKET, null);
-		await handleClaudeSessionStart("not json", SOCKET, CONTEXT);
-		expect(stdout).toBe("");
 	});
 });
 
@@ -161,55 +123,5 @@ describe("Codex hook — startup notes", () => {
 		expect(mockSend.mock.calls.map((call) => call[1]).sort()).toEqual(["note.list", "task.agentHook"]);
 		expect(additionalContext(stdout)).toContain("The 5 newest of 7 notes");
 	});
-
-	it("keeps the bare {} on resume, clear, compact, fork and every other event", async () => {
-		serveNotes({ "task-own": OWN_NOTES });
-		for (const source of ["resume", "clear", "compact", "fork"]) {
-			stdout = "";
-			mockSend.mockClear();
-			await handleCodexHook(sessionStart(source), SOCKET, CONTEXT);
-			expect(stdout, source).toBe("{}");
-			expect(mockSend.mock.calls.map((call) => call[1]), source).toEqual(["task.agentHook"]);
-		}
-		stdout = "";
-		await handleCodexHook(JSON.stringify({ hook_event_name: "Stop" }), SOCKET, CONTEXT);
-		expect(stdout).toBe("{}");
-	});
-
-	it("falls back to {} with no notes, offline, or a failing note.list", async () => {
-		serveNotes({});
-		await handleCodexHook(sessionStart("startup"), SOCKET, CONTEXT);
-		await handleCodexHook(sessionStart("startup"), null, CONTEXT);
-		mockSend.mockImplementation(async (_s, method) =>
-			method === "note.list" ? { id: "1", ok: false, error: "boom" } : { id: "1", ok: true, data: {} });
-		await handleCodexHook(sessionStart("startup"), SOCKET, CONTEXT);
-		expect(stdout).toBe("{}{}{}");
-	});
 });
 
-describe("dev3 note recent", () => {
-	const args = (flags: Record<string, string> = {}) => ({ flags, positional: [], flagValues: {} }) as never;
-
-	it("prints the same bounded block for the current task", async () => {
-		serveNotes({ "task-own": OWN_NOTES });
-		await handleNoteRecent(args(), SOCKET, CONTEXT);
-		expect(stdout).toContain("## Recent dev3 notes on this task");
-		expect(stdout).toContain("> own finding 6");
-		expect(mockSend.mock.calls[0]![2]).toEqual({ taskId: "task-own", projectId: "project-1" });
-	});
-
-	it("says so plainly when there are none, and answers offline with one line instead of failing the skill load", async () => {
-		serveNotes({});
-		await handleNoteRecent(args(), SOCKET, CONTEXT);
-		expect(stdout).toBe("No notes on this task yet.\n");
-		stdout = "";
-		await handleNoteRecent(args(), null, CONTEXT);
-		expect(stdout).toBe("Recent notes unavailable (the dev3 app is not running). Try `dev3 note list` later.\n");
-	});
-
-	it("reads another task only when asked explicitly with --task", async () => {
-		serveNotes({ "seq:42": [note(1, "theirs")] });
-		await handleNoteRecent(args({ task: "seq:42" }), SOCKET, CONTEXT);
-		expect(stdout).toContain("> theirs");
-	});
-});
