@@ -269,6 +269,7 @@ describe("serveStatic path traversal protection", () => {
 // serveStatic — real function (materialized body, decision 113)
 // ================================================================
 
+import { gunzipSync } from "node:zlib";
 import { serveStatic } from "../remote-access-server";
 
 describe("serveStatic (real function)", () => {
@@ -299,6 +300,32 @@ describe("serveStatic (real function)", () => {
 		expect(resp).not.toBeNull();
 		expect(resp!.headers.get("content-type")).toBe("text/html; charset=utf-8");
 		expect(await resp!.text()).toContain("window.__DEV3_INITIAL_THEME__");
+	});
+
+	it("lets a browser keep content-named assets for good, gzipped when it can read that", async () => {
+		const js = "const y = 2;\n".repeat(2000);
+		writeFileSync(join(testStaticRoot, "assets", "index-Ab_1-xYz.js"), js);
+		const serve = (accept: string | null) => serveStatic("/assets/index-Ab_1-xYz.js", testStaticRoot, accept);
+		const zipped = (await serve("br;q=1.0, gzip"))!;
+		expect(Object.fromEntries(zipped.headers)).toMatchObject({
+			"content-encoding": "gzip", vary: "Accept-Encoding", "content-type": "application/javascript; charset=utf-8",
+			"cache-control": "public, max-age=31536000, immutable",
+		});
+		expect(gunzipSync(Buffer.from(await zipped.arrayBuffer())).toString()).toBe(js);
+		for (const accept of [null, "br", "gzip;q=0"]) {
+			const plain = (await serve(accept))!;
+			expect(plain.headers.get("content-encoding")).toBeNull();
+			expect(await plain.text()).toBe(js);
+		}
+	});
+
+	it("keeps no copy of the page itself or of a file without a content hash in its name", async () => {
+		writeFileSync(join(testStaticRoot, "assets", "plain.js"), "1");
+		for (const path of ["/", "/index.html", "/assets/plain.js"]) {
+			const resp = (await serveStatic(path, testStaticRoot, "gzip"))!;
+			expect(resp.headers.get("cache-control")).toContain("no-store");
+			expect(resp.headers.get("content-encoding")).toBeNull();
+		}
 	});
 
 	it("returns null for a missing file", async () => {
