@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Task } from "../shared/types";
 import { atomicWriteFile } from "./atomic-write";
+import { draftFromClone } from "./clone-draft";
 import { createLogger } from "./logger";
 import { traceBlocking, traceJob } from "./stall-breadcrumbs";
 
@@ -277,7 +278,16 @@ function encodeBoard(stored: readonly Task[], sources: readonly (number | null)[
 	return { bytes, starts };
 }
 
-/** Atomically replaces `file` with `tasks` as compact JSON and keeps them cached. The caller holds the file's lock. */
+/** Whether `file` is, right now, the very file whose bytes `board` holds. Only an identity that never repeats says so. */
+function stillHolds(file: string, board: CachedBoard): boolean {
+	const identity = board.settled && stampsAreUnique(file) ? identityOf(file) : null;
+	return identity !== null && sameIdentity(board.identity, identity);
+}
+
+/**
+ * Atomically replaces `file` with `tasks` as compact JSON and keeps them cached. The caller holds the file's lock. On APFS
+ * only the part from the first changed task on reaches the disk (decisions/2026/12/25/board-writes-clone-the-file.md).
+ */
 export async function writeBoard(file: string, tasks: readonly Task[], normalize: NormalizeTasks): Promise<void> {
 	const previous = boards.get(file);
 	const { stored, bytes, starts, sources } = traceBlocking("board encode", () => {
@@ -288,9 +298,12 @@ export async function writeBoard(file: string, tasks: readonly Task[], normalize
 	const board = { tasks: stored, pending: [], bytes, starts };
 	let written: FileIdentity | null = null;
 	try {
-		await traceJob("board write", () => atomicWriteFile(file, bytes, (temp) => {
-			written = identityOf(temp);
-			if (written) arriving.set(file, { ...board, identity: written, settled: false });
+		await traceJob("board write", () => atomicWriteFile(file, bytes, {
+			draft: async (temp) => !!previous && draftFromClone(file, temp, previous.bytes, bytes, () => stillHolds(file, previous)),
+			beforeRename: (temp) => {
+				written = identityOf(temp);
+				if (written) arriving.set(file, { ...board, identity: written, settled: false });
+			},
 		}));
 	} finally {
 		arriving.delete(file);
