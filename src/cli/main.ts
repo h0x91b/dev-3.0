@@ -147,7 +147,7 @@ Commands:
   dev3 automations delete <id>          Delete an automation
   dev3 automations run <id>             Fire an automation now (creates its task)
   dev3 automations templates            List built-in templates
-  dev3 conversations search "<query>" [--limit N] [--all-statuses] [--json]  Search past task conversations (completed/cancelled)
+  dev3 conversations search "<query>" [--limit N] [--all-statuses] [--full] [--json]  Search past task conversations (completed/cancelled)
   dev3 conversations dump [--latest] [--stdout]  Parse this task's agent transcripts into JSON
   dev3 conversations handoff [--for claude|codex]  Retell this conversation as one message for another agent
   dev3 import [--json]                  Put the Claude Code conversation you are running inside onto the board as a task

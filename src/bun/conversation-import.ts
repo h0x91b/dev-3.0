@@ -3,11 +3,11 @@ import { readTranscriptWindow } from "./transcript-window";
 import { toPosixSeparators } from "../shared/project-storage-key";
 import { resolveUserHome } from "../shared/user-home";
 import { resolveDev3Home } from "../shared/dev3-home";
-import { claudeEncodePath, claudeProjectsDir } from "../shared/conversation-search-core";
+import { claudeEncodePath } from "../shared/conversation-search-core";
 import { RECENT_ACTIVITY_WINDOW_MS, type ImportTargetStatus } from "../shared/conversation-import-model";
 import type { ConversationSource } from "../shared/conversation-model";
 import { isCodexInjectedUserText } from "../shared/conversation-parsers/codex";
-import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
+import { claudeProjectRoots, codexSessionRoots } from "./agent-store-roots";
 
 /**
  * Finding the Claude Code and Codex conversations that ran in a project's own
@@ -367,7 +367,7 @@ export function scanImportableConversations(options: ScanOptions): ImportableCon
 function scanClaudeStore(context: ScanContext): ImportableConversation[] {
 	const found: ImportableConversation[] = [];
 
-	for (const storeRoot of claudeConfigDirs(context.home).map(claudeProjectsDir)) {
+	for (const storeRoot of claudeProjectRoots(context.home)) {
 		for (const storeName of subdirs(storeRoot)) {
 			// Cheap prefix filter, not the boundary: encoding maps `/` and `.` to `-`,
 			// so a sibling `<project>-scratch` matches here too. `resolveWorkingDir`

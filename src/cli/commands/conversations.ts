@@ -99,12 +99,28 @@ export function loadArchivedHistory(dataDir: string): Map<string, TaskHistoryEnt
 	return byTask;
 }
 
+/** When a search stops reading transcripts, counted from process start, unless `--full` asks for all of them. */
+const SEARCH_BUDGET_MS = 5_000;
+/** What is left for the transcripts when a loaded machine spent the budget on loading the tasks. */
+const MIN_READ_MS = 1_000;
+const PROGRESS_EVERY_MS = 2_000;
+
+/** Counts on stderr, only once a full search takes a while. */
+function progressReporter(): (searched: number, total: number) => void {
+	let last = Date.now();
+	return (searched, total) => {
+		if (Date.now() - last < PROGRESS_EVERY_MS) return;
+		last = Date.now();
+		process.stderr.write(`Searching transcripts: ${searched} of ${total} tasks…\n`);
+	};
+}
+
 async function searchCmd(args: ParsedArgs, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["limit", "all-statuses", "json", "project", "task", "task-id"]);
+	rejectUnknownFlags(args, ["limit", "all-statuses", "full", "json", "project", "task", "task-id"]);
 
 	const query = (args.positional[0] || "").trim();
 	if (!query) {
-		exitUsage('Usage: dev3 conversations search "<query>" [--limit N] [--all-statuses] [--json]');
+		exitUsage('Usage: dev3 conversations search "<query>" [--limit N] [--all-statuses] [--full] [--json]');
 	}
 
 	const projectId = resolveProjectId(args.flags.project, context);
@@ -148,7 +164,8 @@ async function searchCmd(args: ParsedArgs, context: CliContext | null): Promise<
 		worktreePath: t.worktreePath,
 	}));
 
-	const results = searchConversations({
+	const full = args.flags.full === "true";
+	const { matches: results, searchedTasks, totalTasks } = searchConversations({
 		query,
 		tasks: engineTasks,
 		project,
@@ -158,15 +175,22 @@ async function searchCmd(args: ParsedArgs, context: CliContext | null): Promise<
 		limit,
 		home,
 		dev3Home,
+		...(full ? { onProgress: progressReporter() } : { budgetMs: Math.max(MIN_READ_MS, SEARCH_BUDGET_MS - performance.now()) }),
 	});
+	const leftOut = searchedTasks < totalTasks
+		? `Time limit reached: searched the transcripts of the ${searchedTasks} newest of ${totalTasks} tasks, older ones were left out.`
+			+ " Titles, overviews and notes of all tasks were searched. Add --full to read every transcript.\n"
+		: "";
 
 	if (args.flags.json === "true") {
+		// stdout stays one parseable array.
+		process.stderr.write(leftOut);
 		process.stdout.write(JSON.stringify(results, null, 2) + "\n");
 		return;
 	}
 
 	if (results.length === 0) {
-		process.stdout.write(`No matching conversations for "${query}".\n`);
+		process.stdout.write(`No matching conversations for "${query}".\n${leftOut}`);
 		return;
 	}
 
@@ -183,6 +207,7 @@ async function searchCmd(args: ParsedArgs, context: CliContext | null): Promise<
 		}
 		process.stdout.write("\n");
 	});
+	process.stdout.write(leftOut);
 }
 
 /** Parse a numeric flag, rejecting garbage rather than silently defaulting. */
