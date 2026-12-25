@@ -54,10 +54,10 @@ afterEach(() => {
 });
 
 describe("a host that says Option is down", () => {
-	it("keeps a launch dialog off while the host says down, though the page saw no key, and opens it 15 s after the host release", async () => {
+	it("keeps a launch dialog off past the 45 s cap while the host says down, though the page saw no key, and opens it 15 s after the host release", async () => {
 		const host = hostOption(true);
 		render(<Probe id="launch" boundedWait />);
-		await advance(30_000);
+		await advance(60_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 

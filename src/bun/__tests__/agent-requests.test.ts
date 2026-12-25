@@ -257,6 +257,15 @@ describe("a launch every waiting CLI has given up on", () => {
 		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
 	});
 
+	it("is withdrawn, never approved, when its deadline falls in the grace with no client to show it", async () => {
+		const caller = new AbortController();
+		const { decision } = await runAsCliCall(caller.signal, async () =>
+			createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 5_000 }));
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+	});
+
 	it("never withdraws a request an in-process caller waits on", async () => {
 		const caller = new AbortController();
 		const { requestId } = await asCaller(caller);
