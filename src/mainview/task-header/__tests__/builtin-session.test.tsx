@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { applyBuiltinPlugins, resetPluginsForTests } from "../../plugins/runtime";
@@ -8,7 +8,6 @@ import type { Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES } from "../../../shared/types";
 import type { TaskBranchStatusController } from "../../components/task-info-panel/useTaskBranchStatus";
 import { BUILTIN_TASK_HEADER_PLUGIN } from "../builtins";
-import { _resetHostTmuxForTests } from "../../hooks/useHostTmux";
 import { api } from "../../rpc";
 import { focusHarnessChat } from "../../harness/chat-selection";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
@@ -106,11 +105,11 @@ describe("session items", () => {
 		expect(labels()).toEqual(["New terminal", "Add another agent to this task", "Message agent", "Hibernate", "scheduled-chip"]);
 	});
 
-	it("offers no + Agent on a dev3 task that cannot open a tmux terminal or is not running", () => {
+	it("offers no + Agent on a dev3 task that cannot open a tmux terminal or is not running, and a terminal of its own on any backend", () => {
 		for (const extra of [{ terminalBackend: "native" }, { hibernated: true }, { preparing: true }]) {
 			renderSession({ task: { ...baseTask, agentId: "builtin-dev3", ...extra } as Task });
 			expect(labels(), JSON.stringify(extra)).not.toContain("Add another agent to this task");
-			expect(labels(), JSON.stringify(extra)).not.toContain("New terminal");
+			expect(labels().includes("New terminal"), JSON.stringify(extra)).toBe("terminalBackend" in extra);
 			cleanup();
 		}
 	});
@@ -126,14 +125,6 @@ describe("session items", () => {
 		fireEvent.click(screen.getByTestId("task-actions-new-terminal"));
 		expect(sheet.openTerminal).toHaveBeenCalledOnce();
 		expect(closeSheet).toHaveBeenCalledOnce();
-	});
-
-	it("offers no new terminal once a Windows host says it has no tmux", async () => {
-		_resetHostTmuxForTests();
-		vi.mocked(api.request.getNativeTerminalAvailability).mockResolvedValueOnce({ tmuxSupported: false } as never);
-		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		await waitFor(() => expect(screen.queryByTestId("task-new-terminal")).toBeNull());
-		_resetHostTmuxForTests();
 	});
 
 	it("shows only the pane controls once the task has no live session", () => {

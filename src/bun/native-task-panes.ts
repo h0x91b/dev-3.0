@@ -21,6 +21,7 @@ import { forgetPaneExitState, forgetTaskExitState } from "./extra-agent-exit-sta
 import type { NativeMainHalfBaseline } from "../shared/main-half-layout";
 import type { SplitTree } from "../shared/split-tree";
 import { serializeSplitTree } from "../shared/split-tree";
+import { readJournalTail } from "./native-terminal-registry/journal-read";
 import { readRecord } from "./native-terminal-registry/record";
 import { stop as stopSession } from "./native-terminal-registry/registry";
 import {
@@ -359,6 +360,32 @@ export function captureNativeTaskPane(
 	historyLines: number,
 ): Promise<TerminalPaneCapture> {
 	return getBackend().captureView(coordinatorId(taskId), paneId, { historyLines });
+}
+
+const JOURNAL_HISTORY_LINES = 3000;
+/** Ghostty counts its scrollback in bytes. */
+const JOURNAL_SCROLLBACK_BYTES = 10_000_000;
+
+/**
+ * One pane's recent text, replayed from the bounded raw output its host journals. {@link captureNativeTaskPane} has
+ * nothing to read: production hosts publish no screen (capture mode `none`).
+ */
+export async function nativeTaskPaneText(pane: Pick<NativeTaskPane, "sessionId" | "cols" | "rows">): Promise<string> {
+	const { GhosttyLiveParser } = await import("./native-terminal-registry/ghostty-live");
+	const parser = await GhosttyLiveParser.create({ cols: pane.cols, rows: pane.rows, scrollbackLimit: JOURNAL_SCROLLBACK_BYTES, embedded: true });
+	try {
+		for (const chunk of readJournalTail(pane.sessionId)) parser.ingest(chunk);
+		const { history, viewport } = parser.project(JOURNAL_HISTORY_LINES);
+		return [...history, ...viewport].join("\n");
+	} finally {
+		parser.dispose();
+	}
+}
+
+/** The platform's plain shell, for a pane set that starts with one. */
+export function nativeShellLaunch(cwd: string): TerminalLaunchSpec {
+	const { executable, argv } = defaultNativeShellLaunchSpec({ platform: process.platform, cwd, env: process.env });
+	return { executable, argv: [...argv] };
 }
 
 export async function stopNativeTaskPanes(taskId: string): Promise<void> {

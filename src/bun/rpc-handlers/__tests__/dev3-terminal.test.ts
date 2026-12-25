@@ -13,11 +13,15 @@ const mocks = vi.hoisted(() => ({
 	newWindow: vi.fn(async () => ({ paneId: "%9", stderr: "" })),
 	userShellEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", CSV_LIMIT: "500" })),
 	push: vi.fn(),
+	createNative: vi.fn(async () => {}),
+	nativeLayout: vi.fn(),
+	nativeSplit: vi.fn(),
 }));
 
 vi.mock("../tmux-pty/task-state", () => ({ findTaskAcrossProjects: mocks.find }));
 vi.mock("../../data", () => ({ updateTaskWith: mocks.updateTaskWith, getProject: mocks.getProject, getTask: mocks.getTask }));
-vi.mock("../../pty-server", () => ({ tmuxSessionExists: mocks.tmuxSessionExists, createSession: mocks.createSession, hasSession: mocks.hasSession, destroySessionAwaited: mocks.destroySessionAwaited }));
+vi.mock("../../pty-server", () => ({ tmuxSessionExists: mocks.tmuxSessionExists, createSession: mocks.createSession, hasSession: mocks.hasSession, destroySessionAwaited: mocks.destroySessionAwaited, createNativeTaskSession: mocks.createNative, isNativeSessionSettling: () => false }));
+vi.mock("../../native-task-panes", () => ({ nativeShellLaunch: () => ({ executable: "/bin/sh", argv: [] }), nativeTaskPaneLayout: mocks.nativeLayout, splitNativeTaskPane: mocks.nativeSplit, nativeTaskPanesAlive: async () => !!(await mocks.nativeLayout()) }));
 vi.mock("../../tmux", async (original) => ({ ...(await original<typeof import("../../tmux")>()), tmux: { setEnvironment: mocks.setEnvironment, newWindow: mocks.newWindow } }));
 vi.mock("../../harness-task-env", () => ({ userShellEnv: mocks.userShellEnv }));
 vi.mock("../../shell-env", () => ({ getUserShell: () => "/bin/zsh" }));
@@ -27,6 +31,7 @@ vi.mock("../tmux-pty/task-launch", () => ({ waitForTaskTmuxSession: vi.fn() }));
 vi.mock("../shared-pure", () => ({ getPushMessage: () => mocks.push, log: { info: vi.fn(), warn: vi.fn() } }));
 
 import { assertCanOpenUserTerminal } from "../../dev3-task-terminal";
+import { openTerminalBackend } from "../../task-terminal-backend";
 import { attachDev3TerminalSession, forgetEndedDev3Terminal, openUserTerminal } from "../tmux-pty/dev3-terminal";
 
 const project = { id: "p1" };
@@ -131,10 +136,25 @@ describe("the user's own terminal beside dev3 Agent", () => {
 		expect(mocks.createSession).not.toHaveBeenCalled();
 	});
 
-	it("refuses a terminal task, the native backend and a Windows host", () => {
-		expect(() => assertCanOpenUserTerminal({ ...dev3, agentId: "builtin-claude" } as never, "darwin")).toThrow("already runs in a terminal");
-		expect(() => assertCanOpenUserTerminal({ ...dev3, terminalBackend: "native" } as never, "darwin")).toThrow("needs tmux");
-		expect(() => assertCanOpenUserTerminal(dev3 as never, "win32")).toThrow("needs tmux");
-		expect(() => assertCanOpenUserTerminal(dev3 as never, "darwin")).not.toThrow();
+	it("refuses a terminal task, which has its own", () => {
+		expect(() => assertCanOpenUserTerminal({ ...dev3, agentId: "builtin-claude" } as never)).toThrow("already runs in a terminal");
+	});
+
+	it("opens a native terminal for a task on that backend, then splits it, and never asks tmux", async () => {
+		mocks.getTask.mockResolvedValue({ ...dev3, terminalBackend: "native", worktreePath: "/wt", sessionState: null });
+		await openUserTerminal(ids);
+		expect(mocks.createNative).toHaveBeenCalledWith("t1", "p1", "/wt", expect.objectContaining({ executable: expect.any(String) }), expect.objectContaining({ CSV_LIMIT: "500" }));
+		expect(recorded()).toEqual({ userTerminal: { backend: "native", openedAt: expect.any(String) } });
+		mocks.nativeLayout.mockResolvedValue({ activePaneId: "pane-1" });
+		await openUserTerminal(ids);
+		expect(mocks.createNative).toHaveBeenCalledOnce();
+		expect(mocks.nativeSplit).toHaveBeenCalledWith("t1", "pane-1", "horizontal", expect.objectContaining({ cwd: "/wt" }));
+		expect(mocks.tmuxSessionExists).not.toHaveBeenCalled();
+	});
+
+	it("takes the backend from the open terminal, and the native one on a Windows host", () => {
+		expect(openTerminalBackend(dev3 as never, "win32")).toBe("native");
+		expect(openTerminalBackend(dev3 as never, "darwin")).toBe("tmux");
+		expect(openTerminalBackend({ ...dev3, userTerminal: { ...userTerminal, backend: "native" } } as never, "darwin")).toBe("native");
 	});
 });

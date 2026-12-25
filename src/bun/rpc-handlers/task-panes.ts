@@ -24,11 +24,12 @@ import {
 	WINDOW_PANE_FORMAT,
 } from "../tmux";
 import { normalizeWindowName } from "../../shared/window-name";
-import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { openTerminalBackend } from "../task-terminal-backend";
 import { terminalIsSecondary } from "../harness-sender";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { terminalCommands } from "../dev3-terminal-commands";
-import { openUserTerminal } from "./tmux-pty/dev3-terminal";
+import { userShellEnv } from "../harness-task-env";
+import { forgetEndedDev3Terminal, openUserTerminal } from "./tmux-pty/dev3-terminal";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
@@ -306,7 +307,7 @@ async function taskPaneState(params: { taskId: string }): Promise<TaskPaneState>
 		return tmuxTaskPaneState(params.taskId, null);
 	}
 
-	const identity = taskTerminalBackendIdentity(task);
+	const identity = openTerminalBackend(task);
 
 	if (identity === "native") {
 		const nativeState = await nativeTaskPanesState(params.taskId);
@@ -337,8 +338,9 @@ async function taskPaneAction(params: { taskId: string; action: TaskPaneAction }
 	const { task } = await findTaskAcrossProjects(taskId);
 	if (!task) throw new Error(`Task ${taskId.slice(0, 8)} not found`);
 
-	const identity = taskTerminalBackendIdentity(task);
-	return identity === "native" ? nativePaneAction(task, action) : tmuxPaneAction(task, action);
+	const identity = openTerminalBackend(task);
+	// A dev3 task is not stamped with a backend, and what the action calls asks the task.
+	return identity === "native" ? nativePaneAction({ ...task, terminalBackend: "native" }, action) : tmuxPaneAction(task, action);
 }
 
 // ── tmux pane action dispatch ─────────────────────────────────────────────────
@@ -443,7 +445,7 @@ async function splitContext(taskId: string): Promise<{ cwd: string; env: Record<
 		throw new Error(`Cannot split: no worktree on record for task ${taskId.slice(0, 8)}`);
 	}
 	assertTaskWorkspacePresent(project, cwd, task);
-	return { cwd, env: buildTaskLifecycleEnv(project, task, cwd) };
+	return { cwd, env: isDev3Variant(task) ? await userShellEnv(project, task, cwd) : buildTaskLifecycleEnv(project, task, cwd) };
 }
 
 async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<TaskPaneState> {
@@ -597,13 +599,13 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 
 async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 	const { task } = await findTaskAcrossProjects(params.taskId);
-	// No-op for native tasks — newWindow is tmux-only
-	if (task && taskTerminalBackendIdentity(task) === "native") return;
 	// Beside dev3 Agent a new window is the user's own terminal, recorded so it outlives any agent there.
 	if (task && isDev3Variant(task)) {
 		await openUserTerminal({ projectId: task.projectId, taskId: task.id }, PANE_CWD_FORMAT);
 		return;
 	}
+	// No-op for native tasks — newWindow is tmux-only
+	if (task && openTerminalBackend(task) === "native") return;
 
 	const socket = pty.getSessionSocket(params.taskId);
 	const tmuxSession = pty.getSessionTmuxName(params.taskId);
@@ -617,6 +619,17 @@ async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 
 // ── Handler: tmuxCloseWindow ──────────────────────────────────────────────────
 
+/** The native terminal beside dev3 Agent has one tab, so closing it ends every split in it. */
+async function closeNativeUserTerminal(task: Task, force: boolean): Promise<TmuxCloseWindowResult> {
+	if (!force) {
+		const commands = await terminalCommands(task);
+		if (commands === null || commands?.length) return { closed: false, reason: "busy", commands };
+	}
+	await pty.destroyNativeTaskSession(task.id);
+	await forgetEndedDev3Terminal(task.id);
+	return { closed: true };
+}
+
 /**
  * Close one window of the task session — `windowId` (`@N`), else the active one.
  * The last window ends the task's terminal, so it closes only when that terminal is secondary.
@@ -625,7 +638,7 @@ async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 async function tmuxCloseWindow(params: { taskId: string; windowId?: string; force?: boolean }): Promise<TmuxCloseWindowResult> {
 	const notFound: TmuxCloseWindowResult = { closed: false, reason: "notFound" };
 	const { task } = await findTaskAcrossProjects(params.taskId);
-	if (task && taskTerminalBackendIdentity(task) === "native") return notFound;
+	if (task && openTerminalBackend(task) === "native") return isDev3Variant(task) ? closeNativeUserTerminal(task, params.force === true) : notFound;
 	if (params.windowId !== undefined && !/^@\d+$/.test(params.windowId)) return notFound;
 
 	const socket = pty.getSessionSocket(params.taskId);
@@ -671,7 +684,7 @@ async function tmuxCloseWindow(params: { taskId: string; windowId?: string; forc
  */
 async function tmuxRenameWindow(params: { taskId: string; windowId: string; name: string }): Promise<{ renamed: boolean }> {
 	const { task } = await findTaskAcrossProjects(params.taskId);
-	if (task && taskTerminalBackendIdentity(task) === "native") return { renamed: false };
+	if (task && openTerminalBackend(task) === "native") return { renamed: false };
 	if (!/^@\d+$/.test(params.windowId)) return { renamed: false };
 
 	const socket = pty.getSessionSocket(params.taskId);
@@ -705,7 +718,7 @@ async function getPanePtyUrl(params: { taskId: string; paneId: string }): Promis
 	if (!foundTask || !foundProject) {
 		throw new Error(`Task ${params.taskId.slice(0, 8)} not found`);
 	}
-	const identity = taskTerminalBackendIdentity(foundTask);
+	const identity = openTerminalBackend(foundTask);
 	if (identity !== "native") {
 		throw new Error(`getPanePtyUrl is only available for native tasks (got: ${identity})`);
 	}

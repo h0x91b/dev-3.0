@@ -99,7 +99,7 @@ vi.mock("../../native-task-panes", () => ({
 }));
 
 vi.mock("../settings-config", () => ({ resolveOperationalProjectConfig: vi.fn() }));
-vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
+vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux"), openTerminalBackend: () => "tmux" }));
 vi.mock("../../process-reaper", () => ({ getPidCwd: vi.fn(), terminatePidsVerified: vi.fn(async () => []) }));
 vi.mock("../../resource-monitor", () => ({ getResourceUsage: vi.fn(() => undefined) }));
 vi.mock("../../port-scanner", () => ({

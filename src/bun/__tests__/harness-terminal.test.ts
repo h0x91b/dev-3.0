@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ hasSession: vi.fn(), listPanes: vi.fn(), capturePane: vi.fn(), getTask: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ hasSession: vi.fn(), listPanes: vi.fn(), capturePane: vi.fn(), getTask: vi.fn(), warn: vi.fn(), nativeState: vi.fn(), nativeText: vi.fn() }));
 vi.mock("../tmux", async (original) => ({ ...(await original<typeof import("../tmux")>()), tmux: { hasSession: mocks.hasSession, listPanes: mocks.listPanes, capturePane: mocks.capturePane } }));
+vi.mock("../native-task-panes", () => ({
+	nativeTaskPanesAlive: async () => !!(await mocks.nativeState()),
+	nativeTaskPanesState: mocks.nativeState,
+	nativeTaskPaneCommandsOf: (state: { panes: { paneId: string }[] }) => state.panes.map(({ paneId }) => ({ paneId, command: ["C:\\Windows\\powershell.exe"] })),
+	nativeTaskPaneText: mocks.nativeText,
+}));
 vi.mock("../data", () => ({ getProject: vi.fn(async (id: string) => ({ id })), getTask: mocks.getTask }));
 vi.mock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: mocks.warn, error: vi.fn(), debug: vi.fn() }) }));
 
@@ -63,9 +69,18 @@ describe("reading a dev3 task's own terminal", () => {
 		expect(mocks.capturePane).not.toHaveBeenCalled();
 	});
 
+	it("reads a native terminal's splits, and never asks tmux about them", async () => {
+		mocks.getTask.mockResolvedValue({ ...TASK, sessionState: undefined, userTerminal: { backend: "native", openedAt: "x" } });
+		mocks.nativeState.mockResolvedValue({ activePaneId: "pane-2", panes: ["pane-1", "pane-2"].map((paneId) => ({ paneId, sessionId: `s-${paneId}`, alive: true, cols: 40, rows: 5 })) });
+mocks.nativeText.mockResolvedValue("PS> bun test\n3 pass\n");
+		expect(await read()).toMatch(/^Tabs: 1 powershell\.exe · 2 powershell\.exe \(open\)\nShowing tab 2\..*\n<terminal_output>\nPS> bun test\n3 pass\n/);
+		expect(mocks.nativeText).toHaveBeenCalledWith(expect.objectContaining({ paneId: "pane-2" }));
+		expect(mocks.hasSession).not.toHaveBeenCalled();
+	});
+
 	it("says so when the terminal closed or tmux fails, and logs none of its text", async () => {
 		mocks.capturePane.mockRejectedValue(new Error("boom"));
-		expect(await read()).toBe("refused: tmux did not answer");
+		expect(await read()).toBe("refused: the terminal did not answer");
 		mocks.hasSession.mockResolvedValue(false);
 		expect(await read()).toBe("refused: this task has no open terminal now");
 		expect(JSON.stringify(mocks.warn.mock.calls)).not.toContain("bun test");
