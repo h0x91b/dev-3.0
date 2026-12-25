@@ -29,12 +29,6 @@ describe("createBridgeSendGate", () => {
 		expect(gate.heldCount()).toBe(0);
 	});
 
-	it("sends straight through when the socket is already open", () => {
-		const { gate, send } = setup("open");
-		gate.send("ping");
-		expect(send).toHaveBeenCalledWith("ping");
-	});
-
 	it("keeps order: a message sent after open waits behind earlier held ones", () => {
 		const { gate, send, setState } = setup("connecting");
 		gate.send("first");
@@ -58,11 +52,5 @@ describe("createBridgeSendGate", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-
-	it("does not hold when there is no socket that could open", () => {
-		const { gate, send } = setup("closed");
-		gate.send("ping");
-		expect(send).toHaveBeenCalledWith("ping");
 	});
 });

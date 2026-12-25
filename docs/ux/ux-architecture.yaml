@@ -1026,7 +1026,7 @@ ux_architecture:
       rule: "One sr-only h1 per route; document.title follows the route"
       rationale: "In remote mode the tab title is the only orientation cue"
     zoom:
-      pinch_capped_on_purpose: "user-scalable=no + maximum-scale=1 stay on browser remote (useViewport.ts BROWSER_VIEWPORT, index.html boot value) — a live terminal owns touch and pinch fights pane geometry. Locked by hooks/__tests__/useViewport.test.tsx; do not remove as an a11y fix."
+      pinch_capped_on_purpose: "user-scalable=no + maximum-scale=1 stay on browser remote (useViewport.ts BROWSER_VIEWPORT, index.html boot value) — a live terminal owns touch and pinch fights pane geometry. Do not remove as an a11y fix."
       must_work_at: ["200% browser zoom", "320px viewport width"]
     live_regions:
       polite: "routine updates"

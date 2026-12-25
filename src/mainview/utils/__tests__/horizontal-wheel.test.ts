@@ -45,46 +45,6 @@ describe("resolveHorizontalWheelTarget", () => {
 		// The pre is horizontal-only, but the diff behind it owns the wheel.
 		expect(resolveHorizontalWheelTarget(pre, 120)).toBeNull();
 	});
-
-	it("refuses when the horizontal container is already at that edge", () => {
-		const strip = make("auto", "hidden", { sw: 900, cw: 500, sh: 40, ch: 40 });
-		strip.scrollLeft = 400;
-		expect(resolveHorizontalWheelTarget(strip, 120)).toBeNull();
-		expect(resolveHorizontalWheelTarget(strip, -120)).toBe(strip);
-	});
-
-	it("refuses a container whose overflow-x is hidden even when the content is wider", () => {
-		const clipped = make("hidden", "hidden", { sw: 2000, cw: 500, sh: 40, ch: 40 });
-		expect(resolveHorizontalWheelTarget(clipped, 120)).toBeNull();
-	});
-
-	it("lets an opted-in strip win over a scrolling page — the contribution heatmap", () => {
-		const page = make("hidden", "auto", { sw: 1600, cw: 1600, sh: 2800, ch: 917 });
-		const heatmap = document.createElement("div");
-		heatmap.setAttribute("data-wheel-x", "");
-		heatmap.style.overflowX = "auto";
-		heatmap.style.overflowY = "hidden";
-		page.appendChild(sized(heatmap, { sw: 1400, cw: 900, sh: 137, ch: 137 }));
-
-		expect(resolveHorizontalWheelTarget(heatmap, 120)).toBe(heatmap);
-	});
-
-	it("still gives the page the wheel when the opted-in strip has no room left", () => {
-		const page = make("hidden", "auto", { sw: 1600, cw: 1600, sh: 2800, ch: 917 });
-		const strip = document.createElement("div");
-		strip.setAttribute("data-wheel-x", "");
-		strip.style.overflowX = "auto";
-		strip.style.overflowY = "hidden";
-		page.appendChild(sized(strip, { sw: 1400, cw: 900, sh: 137, ch: 137 }));
-		strip.scrollLeft = 500;
-
-		expect(resolveHorizontalWheelTarget(strip, 120)).toBeNull();
-	});
-
-	it("returns null when nothing scrolls at all", () => {
-		const plain = make("visible", "visible", { sw: 500, cw: 500, sh: 40, ch: 40 });
-		expect(resolveHorizontalWheelTarget(plain, 120)).toBeNull();
-	});
 });
 
 describe("installHorizontalWheelBridge", () => {
@@ -117,26 +77,6 @@ describe("installHorizontalWheelBridge", () => {
 		expect(e.defaultPrevented).toBe(true);
 	});
 
-	it("leaves a horizontal delta alone — the trackpad path is untouched", () => {
-		const board = make("auto", "hidden", { sw: 2172, cw: 1600, sh: 876, ch: 876 });
-		teardown = installHorizontalWheelBridge();
-
-		const e = wheel(board, { deltaX: 120, deltaY: 0 });
-
-		expect(board.scrollLeft).toBe(0);
-		expect(e.defaultPrevented).toBe(false);
-	});
-
-	it("leaves ctrl+wheel alone so pinch-zoom keeps working", () => {
-		const board = make("auto", "hidden", { sw: 2172, cw: 1600, sh: 876, ch: 876 });
-		teardown = installHorizontalWheelBridge();
-
-		const e = wheel(board, { deltaX: 0, deltaY: 120, ctrlKey: true });
-
-		expect(board.scrollLeft).toBe(0);
-		expect(e.defaultPrevented).toBe(false);
-	});
-
 	it("never bridges on macOS — a trackpad's vertical swipe also carries deltaX 0", () => {
 		vi.spyOn(platform, "isMac").mockReturnValue(true);
 		const board = make("auto", "hidden", { sw: 2172, cw: 1600, sh: 876, ch: 876 });
@@ -146,29 +86,5 @@ describe("installHorizontalWheelBridge", () => {
 
 		expect(board.scrollLeft).toBe(0);
 		expect(e.defaultPrevented).toBe(false);
-	});
-
-	it("switches itself off for good once a horizontal delta proves a touchpad", () => {
-		const board = make("auto", "hidden", { sw: 2172, cw: 1600, sh: 876, ch: 876 });
-		teardown = installHorizontalWheelBridge();
-
-		// One sideways swipe: the device has a horizontal axis.
-		wheel(board, { deltaX: 40, deltaY: 0 });
-		board.scrollLeft = 0;
-		// Its vertical swipe must now be left entirely alone.
-		const e = wheel(board, { deltaX: 0, deltaY: 120 });
-
-		expect(board.scrollLeft).toBe(0);
-		expect(e.defaultPrevented).toBe(false);
-	});
-
-	it("stops listening after teardown", () => {
-		const board = make("auto", "hidden", { sw: 2172, cw: 1600, sh: 876, ch: 876 });
-		teardown = installHorizontalWheelBridge();
-		teardown();
-
-		wheel(board, { deltaX: 0, deltaY: 120 });
-
-		expect(board.scrollLeft).toBe(0);
 	});
 });

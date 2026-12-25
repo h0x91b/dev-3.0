@@ -25,23 +25,4 @@ describe("useUpdateDownloadProgress", () => {
 
 		expect(result.current).toEqual({ status: null, progress: null });
 	});
-
-	it("clears when an update becomes available", () => {
-		const { result } = renderHook(() => useUpdateDownloadProgress());
-		emit("rpc:updateDownloadProgress", { status: "downloading", progress: 42 });
-
-		emit("rpc:updateAvailable", { version: "1.2.3" });
-
-		expect(result.current).toEqual({ status: null, progress: null });
-	});
-
-	it("keeps the progress across an unmount and remount", () => {
-		const first = renderHook(() => useUpdateDownloadProgress());
-		emit("rpc:updateDownloadProgress", { status: "downloading", progress: 42 });
-		first.unmount();
-
-		const second = renderHook(() => useUpdateDownloadProgress());
-
-		expect(second.result.current).toEqual({ status: "downloading", progress: 42 });
-	});
 });

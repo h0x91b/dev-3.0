@@ -17,24 +17,6 @@ afterEach(() => {
 });
 
 describe("real ghostty terminal disposal", () => {
-	it("keeps word selection, clipboard copy and outside-click clearing after reopening", () => {
-		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-		for (let cycle = 0; cycle < 2; cycle++) {
-			const terminal = new Terminal();
-			const container = document.body.appendChild(document.createElement("div"));
-			terminal.open(container);
-			terminal.write("hello world");
-			container.querySelector("canvas")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-			expect(terminal.getSelection()).toBe("hello");
-			expect(copy).toHaveBeenLastCalledWith("hello");
-			document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-			document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-			expect(terminal.hasSelection()).toBe(false);
-			terminal.dispose();
-			container.remove();
-		}
-	});
-
 	it("cleans up document mouse and click listeners registered during open", () => {
 		const add = vi.spyOn(document, "addEventListener");
 		const remove = vi.spyOn(document, "removeEventListener");

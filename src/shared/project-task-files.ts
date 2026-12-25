@@ -8,8 +8,8 @@ import { projectTasksFile, type StorageProject } from "./project-storage";
 
 /**
  * The one way code outside the bun data layer reads a project's task records, so none of them can forget that dev3
- * tasks are hidden while the own harness is off (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`) —
- * `task-visibility-callers.test.ts` fails on a new direct parse of `tasks.json`.
+ * tasks are hidden while the own harness is off (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
+ * Never parse `tasks.json` directly.
  */
 
 export type TaskRecordVisibility = "visible" | "all";

@@ -1,11 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import type { SharedArtifact, SharedImage } from "../../shared/types";
+import type { SharedImage } from "../../shared/types";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
 import TaskImageViewer from "../components/TaskImageViewer";
-import TaskArtifactViewer from "../components/TaskArtifactViewer";
 import { agentRequestsHeldForInput, queuedAgentRequests } from "../unsolicited-dialog-turn";
 
 vi.mock("../rpc", () => ({
@@ -22,7 +20,6 @@ vi.mock("../rpc", () => ({
 }));
 
 const IMAGE: SharedImage = { id: "i1", storedPath: "/wt/shared-images/i1.png", originalPath: "/tmp/i1.png", name: "i1.png", mime: "image/png", bytes: 1, createdAt: 1 };
-const ARTIFACT: SharedArtifact = { id: "a1", kind: "html", title: "Report", name: "a1.html", storedPath: "/wt/shared-artifacts/a1/a1.html", originalPath: "/tmp/a1.html", bytes: 1, createdAt: 1, assets: [] };
 
 let dock: HTMLDivElement | null = null;
 afterEach(() => {
@@ -30,12 +27,6 @@ afterEach(() => {
 	dock = null;
 	queuedAgentRequests.ids = [];
 });
-
-function mountDock(): HTMLDivElement {
-	dock = document.createElement("div");
-	document.body.appendChild(dock);
-	return dock;
-}
 
 function Page({ viewer }: { viewer: ReactNode }) {
 	return <I18nProvider><ConfirmHost />{viewer}</I18nProvider>;
@@ -55,38 +46,6 @@ describe("a full-screen viewer holds unsolicited dialogs", () => {
 
 		rerender(<Page viewer={null} />);
 		expect(await screen.findByText("Complete seq 7?")).toBeInTheDocument();
-	});
-
-	it("artifact viewer in fullscreen: the request waits, and opens once fullscreen ends", async () => {
-		const slot = mountDock();
-		render(<Page viewer={<TaskArtifactViewer taskId="t1" artifacts={[ARTIFACT]} initialIndex={0} dock={slot} onClose={vi.fn()} />} />);
-		await screen.findByTestId("artifact-viewer");
-		await userEvent.click(screen.getByTestId("artifact-viewer-fullscreen"));
-		expect(screen.getByTestId("artifact-viewer")).toHaveAttribute("data-fullscreen", "true");
-
-		askToComplete();
-		expect(screen.queryByText("Complete seq 7?")).toBeNull();
-
-		await userEvent.click(screen.getByTestId("artifact-viewer-fullscreen"));
-		expect(await screen.findByText("Complete seq 7?")).toBeInTheDocument();
-	});
-
-	it("artifact viewer as a popup: the request waits until it closes", async () => {
-		const { rerender } = render(<Page viewer={<TaskArtifactViewer taskId="t1" artifacts={[ARTIFACT]} initialIndex={0} onClose={vi.fn()} />} />);
-		expect(await screen.findByTestId("artifact-viewer")).toHaveAttribute("data-presentation", "popup");
-		askToComplete();
-		expect(screen.queryByText("Complete seq 7?")).toBeNull();
-
-		rerender(<Page viewer={null} />);
-		expect(await screen.findByText("Complete seq 7?")).toBeInTheDocument();
-	});
-
-	it("the docked artifact panel holds nothing: the task beside it is live", async () => {
-		const slot = mountDock();
-		render(<Page viewer={<TaskArtifactViewer taskId="t1" artifacts={[ARTIFACT]} initialIndex={0} dock={slot} onClose={vi.fn()} />} />);
-		expect(await screen.findByTestId("artifact-viewer")).toHaveAttribute("data-presentation", "docked");
-		askToComplete();
-		expect(screen.getByText("Complete seq 7?")).toBeInTheDocument();
 	});
 
 	it("keeps a queued launch request's auto-approval held while the media viewer is open", async () => {

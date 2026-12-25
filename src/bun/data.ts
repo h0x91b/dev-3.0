@@ -1073,8 +1073,8 @@ async function writeHourlyTasksBackup(project: Project, filePath: string, dirNam
  * The project's tasks as the user may see them: dev3 tasks are dropped while
  * `experimentalOwnHarness` is off. Every RPC list, socket command, poller and
  * scheduler reads here. A consumer that would lose data or mislead a decision by
- * not seeing a hidden task reads {@link loadTasksUnfiltered} instead — the
- * classification is pinned by `task-visibility-callers.test.ts`. The tasks are shared by all readers and frozen;
+ * not seeing a hidden task reads {@link loadTasksUnfiltered} instead.
+ * The tasks are shared by all readers and frozen;
  * {@link getTask} returns a copy of its own.
  */
 export async function loadTasks(project: Project): Promise<Task[]> {

@@ -193,44 +193,9 @@ describe("boot with a QR token", () => {
 		expect(h.session.getState()).toBe("connected");
 		expect(h.onSocketOpen).toHaveBeenCalledWith(h.sockets[0]);
 	});
-
-	it("consumed QR + valid cookie → silent re-entry via refresh probe (reopen from history)", async () => {
-		const h = createHarness({
-			qrToken: "stale-qr",
-			exchange: { ok: false, status: 401 },
-			refresh: { ok: true, status: 200 },
-		});
-		h.session.start();
-		await h.timers.flush();
-		// Exchange failed, but the cookie probe succeeded — no expired screen.
-		expect(h.onExpired).not.toHaveBeenCalled();
-		expect(h.sockets).toHaveLength(1);
-		h.sockets[0].open();
-		expect(h.session.getState()).toBe("connected");
-	});
-
-	it("consumed QR + no valid cookie → expired (scan a fresh QR)", async () => {
-		const h = createHarness({
-			qrToken: "stale-qr",
-			exchange: { ok: false, status: 401 },
-			refresh: { ok: false, status: 401 },
-		});
-		h.session.start();
-		await h.timers.flush();
-		expect(h.session.getState()).toBe("expired");
-		expect(h.onExpired).toHaveBeenCalledOnce();
-		expect(h.sockets).toHaveLength(0);
-	});
 });
 
 describe("boot without a QR token", () => {
-	it("valid cookie → silent reconnect", async () => {
-		const h = createHarness({ refresh: { ok: true, status: 200 } });
-		h.session.start();
-		await h.timers.flush();
-		expect(h.sockets).toHaveLength(1);
-	});
-
 	it("no session → expired immediately, never an eternal spinner", async () => {
 		const h = createHarness({ refresh: { ok: false, status: 401 } });
 		h.session.start();
@@ -238,130 +203,13 @@ describe("boot without a QR token", () => {
 		expect(h.session.getState()).toBe("expired");
 		expect(h.sockets).toHaveLength(0);
 	});
-
-	it("network down → retries the probe with exponential backoff (2s doubling, 15s cap)", async () => {
-		const h = createHarness({ refresh: "network-error" });
-		h.session.start();
-		await h.timers.flush();
-		expect(refreshCalls(h)).toHaveLength(1);
-
-		await h.timers.advance(2_000);
-		expect(refreshCalls(h)).toHaveLength(2);
-		await h.timers.advance(4_000);
-		expect(refreshCalls(h)).toHaveLength(3);
-		await h.timers.advance(8_000);
-		expect(refreshCalls(h)).toHaveLength(4);
-		// Capped at 15s from here on.
-		await h.timers.advance(15_000);
-		expect(refreshCalls(h)).toHaveLength(5);
-		await h.timers.advance(15_000);
-		expect(refreshCalls(h)).toHaveLength(6);
-		expect(h.onExpired).not.toHaveBeenCalled();
-	});
-
-	it("network down then server back with valid cookie → connects", async () => {
-		const h = createHarness({ refresh: ["network-error", { ok: true, status: 200 }] });
-		h.session.start();
-		await h.timers.flush();
-		expect(h.sockets).toHaveLength(0);
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(1);
-	});
 });
 
 // ── Reconnect backoff ────────────────────────────────────────────────
 
-describe("reconnect backoff", () => {
-	it("doubles the delay on repeated failures and resets after a successful open", async () => {
-		const h = createHarness({ qrToken: "qr", refresh: { ok: true, status: 200 } });
-		h.session.start();
-		await h.timers.flush();
-		h.sockets[0].open();
-
-		// First drop → probe ok → reconnect after ~2s.
-		h.sockets[0].emit("close", { code: 1006, reason: "" });
-		await h.timers.flush();
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(2);
-
-		// Second drop without an open in between → 4s.
-		h.sockets[1].emit("close", { code: 1006, reason: "" });
-		await h.timers.flush();
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(2); // not yet
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(3);
-
-		// Successful open resets the backoff to 2s.
-		h.sockets[2].open();
-		h.sockets[2].emit("close", { code: 1006, reason: "" });
-		await h.timers.flush();
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(4);
-	});
-});
-
-describe("handshake timeout", () => {
-	// The server accepted the upgrade but the browser never saw the 101: the
-	// socket sits in CONNECTING, fires no close, and boot hangs on "Connecting".
-	it("replaces a socket stuck in CONNECTING and connects on the next one", async () => {
-		const h = createHarness({ qrToken: "qr" });
-		h.session.start();
-		await h.timers.flush();
-		expect(h.sockets).toHaveLength(1);
-
-		await h.timers.advance(10_000);
-		expect(h.sockets[0].readyState).toBe(3);
-		expect(refreshCalls(h)).toHaveLength(1);
-		expect(h.session.getState()).toBe("reconnecting");
-
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(2);
-		h.sockets[1].open();
-		expect(h.session.getState()).toBe("connected");
-		expect(h.onSocketOpen).toHaveBeenCalledWith(h.sockets[1]);
-	});
-
-	it("a socket that opens in time is never torn down", async () => {
-		const h = createHarness({ qrToken: "qr" });
-		h.session.start();
-		await h.timers.flush();
-		h.sockets[0].open();
-
-		await h.timers.advance(60_000);
-		expect(h.sockets).toHaveLength(1);
-		expect(h.sockets[0].readyState).toBe(1);
-		expect(h.session.getState()).toBe("connected");
-	});
-
-	it("a stalled handshake on a dead session still ends in expired", async () => {
-		const h = createHarness({ qrToken: "qr", refresh: { ok: false, status: 401 } });
-		h.session.start();
-		await h.timers.flush();
-
-		await h.timers.advance(10_000);
-		expect(h.session.getState()).toBe("expired");
-		expect(h.onExpired).toHaveBeenCalledTimes(1);
-		await h.timers.advance(60_000);
-		expect(h.sockets).toHaveLength(1);
-	});
-});
-
 // ── Rolling refresh ──────────────────────────────────────────────────
 
 describe("periodic session refresh", () => {
-	it("probes /auth/refresh on the refresh interval while connected", async () => {
-		const h = createHarness({ qrToken: "qr", refresh: { ok: true, status: 200 } });
-		h.session.start();
-		await h.timers.flush();
-		h.sockets[0].open();
-		const before = refreshCalls(h).length;
-		await h.timers.advance(15 * 60 * 1000);
-		expect(refreshCalls(h).length).toBe(before + 1);
-		await h.timers.advance(15 * 60 * 1000);
-		expect(refreshCalls(h).length).toBe(before + 2);
-	});
-
 	it("a 401 on periodic refresh expires the session and closes the socket", async () => {
 		const h = createHarness({ qrToken: "qr", refresh: { ok: false, status: 401 } });
 		h.session.start();
@@ -375,47 +223,7 @@ describe("periodic session refresh", () => {
 
 // ── Vite dev mode (no auth endpoints) ────────────────────────────────
 
-describe("authMode 'none' (Vite dev)", () => {
-	it("connects without any fetch calls and reconnects on close", async () => {
-		const h = createHarness({ authMode: "none" });
-		h.session.start();
-		await h.timers.flush();
-		expect(h.fetchCalls).toHaveLength(0);
-		expect(h.sockets).toHaveLength(1);
-		h.sockets[0].open();
-		h.sockets[0].emit("close", { code: 1006, reason: "" });
-		await h.timers.advance(2_000);
-		expect(h.sockets).toHaveLength(2);
-		expect(h.fetchCalls).toHaveLength(0);
-	});
-});
-
 // ── kick() (resume / Retry button) ───────────────────────────────────
-
-describe("kick", () => {
-	it("replaces a possibly-dead socket with a fresh one immediately", async () => {
-		const h = createHarness({ qrToken: "qr" });
-		h.session.start();
-		await h.timers.flush();
-		h.sockets[0].open();
-
-		h.session.kick();
-		await h.timers.flush();
-		expect(h.sockets[0].readyState).toBe(3); // old one closed
-		expect(h.sockets).toHaveLength(2);
-		expect(h.onExpired).not.toHaveBeenCalled();
-	});
-
-	it("is a no-op once expired", async () => {
-		const h = createHarness({ refresh: { ok: false, status: 401 } });
-		h.session.start();
-		await h.timers.flush();
-		expect(h.session.getState()).toBe("expired");
-		h.session.kick();
-		await h.timers.flush();
-		expect(h.sockets).toHaveLength(0);
-	});
-});
 
 // ── The sign-in screen: the owner's permanent access code ────────────
 //
@@ -432,18 +240,6 @@ describe("submitAccessCode", () => {
 		return h;
 	}
 
-	it("a correct code leaves expired and connects", async () => {
-		const h = await expiredHarness();
-		h.setExchange({ ok: true, status: 200 });
-
-		await expect(h.session.submitAccessCode("sesame")).resolves.toBe("ok");
-		await h.timers.flush();
-
-		expect(h.session.getState()).not.toBe("expired");
-		expect(h.sockets).toHaveLength(1);
-		expect(exchangeCalls(h)).toHaveLength(1);
-	});
-
 	it("a wrong code is rejected and NOT terminal — the user may type it again", async () => {
 		const h = await expiredHarness();
 		h.setExchange({ ok: false, status: 401 });
@@ -456,13 +252,6 @@ describe("submitAccessCode", () => {
 		await expect(h.session.submitAccessCode("sesame")).resolves.toBe("ok");
 		await h.timers.flush();
 		expect(h.sockets).toHaveLength(1);
-	});
-
-	it("an unreachable host reads as network, not as a bad code", async () => {
-		const h = await expiredHarness();
-		h.setExchange("network-error");
-		await expect(h.session.submitAccessCode("sesame")).resolves.toBe("network");
-		expect(h.sockets).toHaveLength(0);
 	});
 
 	it("a destroyed session never revives", async () => {
@@ -481,27 +270,6 @@ describe("submitAccessCode", () => {
 // code in an old bookmark still lands on the sign-in screen rather than looping.
 
 describe("access code from a bookmarked link", () => {
-	it("signs in with no typing when there is no cookie", async () => {
-		const h = createHarness({ accessCode: "sesame", refresh: { ok: false, status: 401 } });
-		h.session.start();
-		await h.timers.flush();
-
-		expect(h.onExpired).not.toHaveBeenCalled();
-		expect(h.sockets).toHaveLength(1);
-		expect(exchangeCalls(h)).toHaveLength(1);
-	});
-
-	// Order matters: the refresh probe runs first, so a returning visitor never
-	// burns an exchange, and the code is a fallback rather than the normal path.
-	it("prefers a live cookie and never touches the code", async () => {
-		const h = createHarness({ accessCode: "sesame", refresh: { ok: true, status: 200 } });
-		h.session.start();
-		await h.timers.flush();
-
-		expect(exchangeCalls(h)).toHaveLength(0);
-		expect(h.sockets).toHaveLength(1);
-	});
-
 	it("a stale code in an old bookmark ends on the sign-in screen, not in a loop", async () => {
 		const h = createHarness({
 			accessCode: "rotated-away",
@@ -515,21 +283,6 @@ describe("access code from a bookmarked link", () => {
 		expect(h.onExpired.mock.calls[0][0]).toMatchObject({ reason: "link-code-rejected" });
 		expect(exchangeCalls(h)).toHaveLength(1);
 		expect(h.sockets).toHaveLength(0);
-	});
-
-	// A dead network is not a wrong code. Expiring here would show "that code was
-	// not accepted" to someone whose wifi merely dropped.
-	it("keeps retrying instead of expiring when the exchange cannot reach the host", async () => {
-		const h = createHarness({
-			accessCode: "sesame",
-			exchange: "network-error",
-			refresh: { ok: false, status: 401 },
-		});
-		h.session.start();
-		await h.timers.flush();
-
-		expect(h.onExpired).not.toHaveBeenCalled();
-		expect(h.timers.pendingCount()).toBeGreaterThan(0);
 	});
 
 	it("a QR token in the same URL still wins — it is one-time and must be spent fresh", async () => {

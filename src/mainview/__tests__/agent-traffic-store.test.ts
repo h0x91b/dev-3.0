@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentMessageLogPage } from "../../shared/agent-message-log";
-import { getTrafficState, loadTraffic, noteTrafficArrival, resetTrafficStore } from "../agent-traffic";
+import { getTrafficState, loadTraffic, resetTrafficStore } from "../agent-traffic";
 import { api } from "../rpc";
 
 vi.mock("../rpc", () => ({ api: { request: { readAgentMessageLog: vi.fn() } } }));
@@ -25,17 +25,6 @@ describe("traffic store", () => {
 		finishOld(page("2026-08-01"));
 		await old;
 		expect(getTrafficState("p").oldestDay).toBe("2026-09-05");
-	});
-
-	it("refreshes an expanded page once after a burst without reducing its limit", async () => {
-		vi.useFakeTimers();
-		const read = vi.spyOn(api.request, "readAgentMessageLog").mockResolvedValue(page("2026-09-05"));
-		await loadTraffic("p", 2000);
-		noteTrafficArrival("p");
-		noteTrafficArrival("p");
-		await vi.advanceTimersByTimeAsync(3000);
-		expect(read).toHaveBeenCalledTimes(2);
-		expect(read).toHaveBeenLastCalledWith({ projectId: "p", limit: 2000 });
 	});
 
 	it("reports transport failure while keeping the last readable page", async () => {

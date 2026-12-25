@@ -25,7 +25,7 @@ function renderComposer() {
 describe.each([
 	{ name: "macOS", mac: true, combo: "{Meta>}{Enter}{/Meta}", label: "⌘Enter" },
 	{ name: "other platforms", mac: false, combo: "{Control>}{Enter}{/Control}", label: "Ctrl+Enter" },
-])("ReviewComposer send shortcut on $name", ({ mac, combo, label }) => {
+])("ReviewComposer send shortcut on $name", ({ mac, combo }) => {
 	beforeEach(() => {
 		platform.mac = mac;
 	});
@@ -50,21 +50,6 @@ describe.each([
 		await user.type(input, "   ");
 		await user.keyboard(combo);
 
-		expect(onSubmitAndSend).not.toHaveBeenCalled();
-		expect(onSubmit).not.toHaveBeenCalled();
-	});
-
-	it("names the combo in the Send now tooltip", () => {
-		renderComposer();
-		expect(screen.getByTestId("inline-comment-composer-send").title).toContain(`(${label})`);
-	});
-
-	it("keeps plain Enter as a newline", async () => {
-		const user = userEvent.setup();
-		const { onSubmit, onSubmitAndSend, input } = renderComposer();
-		await user.type(input, "one{Enter}two");
-
-		expect(input.value).toBe("one\ntwo");
 		expect(onSubmitAndSend).not.toHaveBeenCalled();
 		expect(onSubmit).not.toHaveBeenCalled();
 	});

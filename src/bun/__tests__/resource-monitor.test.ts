@@ -28,7 +28,7 @@ vi.mock("../caffeinate", () => ({
 }));
 
 // The poller must not know which platform it is on — the probe is the seam, and
-// platform parsing is covered directly in system-memory.test.ts.
+// platform parsing is not covered.
 vi.mock("../system-memory-probe", () => ({
 	probeMemoryFacts: vi.fn(),
 }));

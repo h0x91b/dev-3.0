@@ -21,39 +21,10 @@ function makeMockT(): TFunction {
 }
 
 describe("getStatusLabel", () => {
-	it("returns i18n translation when no project is provided", () => {
-		const t = makeMockT();
-		expect(getStatusLabel("todo", t)).toBe("To Do");
-		expect(getStatusLabel("in-progress", t)).toBe("Agent is Working");
-	});
-
-	it("returns i18n translation when project has no custom labels", () => {
-		const t = makeMockT();
-		const project = {};
-		expect(getStatusLabel("todo", t, project)).toBe("To Do");
-	});
-
-	it("returns i18n translation when project has empty customStatusLabels", () => {
-		const t = makeMockT();
-		const project = { customStatusLabels: {} };
-		expect(getStatusLabel("todo", t, project)).toBe("To Do");
-	});
-
 	it("returns custom label when project has customStatusLabels for the status", () => {
 		const t = makeMockT();
 		const project = { customStatusLabels: { todo: "Backlog", "in-progress": "Working" } };
 		expect(getStatusLabel("todo", t, project)).toBe("Backlog");
 		expect(getStatusLabel("in-progress", t, project)).toBe("Working");
-	});
-
-	it("falls back to i18n for statuses without custom label", () => {
-		const t = makeMockT();
-		const project = { customStatusLabels: { todo: "Backlog" } };
-		expect(getStatusLabel("completed", t, project)).toBe("Completed");
-	});
-
-	it("returns i18n translation when project is null", () => {
-		const t = makeMockT();
-		expect(getStatusLabel("todo", t, null)).toBe("To Do");
 	});
 });

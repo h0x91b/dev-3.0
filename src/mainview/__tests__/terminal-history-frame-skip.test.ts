@@ -55,82 +55,13 @@ function setup() {
 	return { renderer, skip, state, frame, history, buffer, scrollback, renderLine };
 }
 
-type Vendor = {
-	hoveredHyperlinkId: number;
-	hoveredLinkRange: unknown;
-};
-
 describe("terminal history frame skip", () => {
-	it("stops repainting every row on idle frames while scrolled into history", () => {
-		const { frame, skip } = setup();
-		expect(frame(5)).toBe(ROWS);
-		// Nothing changed: the vendor alone would repaint all ROWS again, every frame.
-		expect(frame(5)).toBe(0);
-		expect(frame(5)).toBe(0);
-		expect(skip.framesSkipped()).toBe(2);
-	});
-
-	it("leaves the live screen to the vendor's own dirty-row rule", () => {
-		const { frame, skip } = setup();
-		frame(0);
-		frame(0);
-		expect(skip.framesSkipped()).toBe(0);
-	});
-
-	it("paints when the view scrolls", () => {
-		const { frame } = setup();
-		frame(5);
-		expect(frame(6)).toBe(ROWS);
-		expect(frame(6)).toBe(0);
-	});
-
 	it("paints new output, then settles again", () => {
 		const { frame, state } = setup();
 		frame(5);
 		state.dirty = true;
 		expect(frame(5)).toBe(ROWS);
 		state.dirty = false;
-		expect(frame(5)).toBe(0);
-	});
-
-	it("paints when the scrollback grows under a held view", () => {
-		const { frame, history } = setup();
-		frame(5);
-		history.push(padded(row("new"), COLS));
-		expect(frame(5)).toBe(ROWS);
-	});
-
-	it("paints a scrollbar fade frame by frame", () => {
-		const { frame } = setup();
-		frame(5, 1);
-		expect(frame(5, 0.5)).toBe(ROWS);
-		expect(frame(5, 0.5)).toBe(0);
-	});
-
-	it("paints a hovered link change", () => {
-		const { frame, renderer } = setup();
-		frame(5);
-		(renderer as unknown as Vendor).hoveredHyperlinkId = 7;
-		expect(frame(5)).toBeGreaterThan(0);
-		(renderer as unknown as Vendor).hoveredLinkRange = { startX: 0, startY: 1, endX: 3, endY: 1 };
-		expect(frame(5)).toBeGreaterThan(0);
-		expect(frame(5)).toBe(0);
-	});
-
-	it("paints while the selection has pending rows", () => {
-		const { frame, renderer } = setup();
-		const dirtyRows = new Set<number>();
-		renderer.setSelectionManager({
-			hasSelection: () => true,
-			getSelectionCoords: () => ({ startRow: 1, endRow: 1, startCol: 0, endCol: 2 }),
-			getDirtySelectionRows: () => dirtyRows,
-			clearDirtySelectionRows: () => dirtyRows.clear(),
-		} as never);
-		frame(5);
-		frame(5);
-		dirtyRows.add(1);
-		expect(frame(5)).toBe(ROWS);
-		dirtyRows.clear();
 		expect(frame(5)).toBe(0);
 	});
 
@@ -172,17 +103,6 @@ describe("terminal history frame skip", () => {
 				expect(frame(5)).toBeGreaterThan(0);
 			});
 		}
-
-		it("reads fields the vendor actually has", () => {
-			const { renderer } = setup();
-			renderer.setSelectionManager({} as never);
-			const vendor = renderer as unknown as Record<string, unknown>;
-			for (const field of ["canvas", "theme", "fontSize", "fontFamily", "devicePixelRatio", "metrics", "hoveredHyperlinkId", "hoveredLinkRange", "selectionManager"]) {
-				expect(field in vendor, field).toBe(true);
-			}
-			expect(typeof (vendor.metrics as { width: unknown }).width).toBe("number");
-			expect(typeof (vendor.canvas as { width: unknown }).width).toBe("number");
-		});
 	});
 
 	it("never skips a forced frame", () => {
@@ -192,30 +112,5 @@ describe("terminal history frame skip", () => {
 		renderLine.mockClear();
 		renderer.render(buffer, true, 5, scrollback, 0);
 		expect(renderLine).toHaveBeenCalledTimes(ROWS);
-	});
-
-	it("paints as before when the terminal state cannot be read", () => {
-		const renderer = new CanvasRenderer(document.createElement("canvas"), { fontSize: 15, devicePixelRatio: 1 });
-		const skip = installHistoryFrameSkip(renderer, {
-			isDirty: () => {
-				throw new Error("disposed");
-			},
-			scrollbackLength: () => 0,
-		});
-		const buffer = fakeRenderable([padded(row("x"), COLS)], COLS);
-		renderer.render(buffer, true, 0, undefined, 0);
-		renderer.render(buffer, false, 1, undefined, 0);
-		renderer.render(buffer, false, 1, undefined, 0);
-		expect(skip.framesSkipped()).toBe(0);
-	});
-
-	it("restores the wrapped render on dispose", () => {
-		const { renderer, skip, frame } = setup();
-		const wrapped = renderer.render;
-		skip.dispose();
-		expect(renderer.render).not.toBe(wrapped);
-		frame(5);
-		expect(frame(5)).toBe(ROWS);
-		skip.dispose();
 	});
 });

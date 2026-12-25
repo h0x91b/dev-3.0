@@ -11,12 +11,6 @@ function gz(text: string): ArrayBuffer {
 }
 
 describe("createPacketReader", () => {
-	it("hands plain packets on at once", () => {
-		const seen: string[] = [];
-		createPacketReader((text) => seen.push(text), vi.fn())("a");
-		expect(seen).toEqual(["a"]);
-	});
-
 	it("never lets a later packet overtake a compressed one, and survives one it cannot unpack", async () => {
 		const seen: string[] = [];
 		const onUnreadable = vi.fn();

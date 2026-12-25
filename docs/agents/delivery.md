@@ -74,7 +74,7 @@ Full format: `change-logs/README.md`. What agents get wrong most:
 - **Cite by path or slug**, never by a bare number.
 - **Supersede, do not let records rot.** If your change makes a record false, add at its top "Superseded on YYYY-MM-DD by `decisions/YYYY/MM/DD/<new-slug>.md`: <what changed>" and write the new record, in the same commit.
 - **Sections:** Context; Investigation (if applicable); Decision (what, and where in the code); Risks; Alternatives considered. 2-4 sentences each, one screen in total. Commit it with the code.
-- `src/bun/__tests__/decision-record-names.test.ts` enforces path, unique slug and the README map.
+- Nothing checks the path, the unique slug or the README map: look before you name one.
 
 ## Telling the user how to check the work
 

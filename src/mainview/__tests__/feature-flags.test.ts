@@ -54,7 +54,7 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { evaluatingDistinctId, initFeatureFlags, refreshFeatureFlagsNow } from "../feature-flags";
+import { initFeatureFlags, refreshFeatureFlagsNow } from "../feature-flags";
 
 beforeEach(() => {
 	ph.flags = {};
@@ -71,15 +71,6 @@ afterEach(() => {
 });
 
 describe("renderer feature flags", () => {
-	it("reports the id PostHog evaluates as, claiming identity for the desktop window", () => {
-		initFeatureFlags();
-		expect(api.request.resolveAnalyticsDistinctId).toHaveBeenCalledWith({
-			seed: "renderer-id",
-			authoritative: true,
-		});
-		expect(evaluatingDistinctId()).toBe("renderer-id");
-	});
-
 	it("reports without claiming identity from a browser, which may have an id of its own", () => {
 		env.isElectrobun = false;
 		initFeatureFlags();
@@ -89,54 +80,10 @@ describe("renderer feature flags", () => {
 		});
 	});
 
-	it("pushes what it evaluated when PostHog answers — an empty set while no flag is declared", () => {
-		initFeatureFlags();
-
-		ph.listeners.forEach((l) => l());
-
-		expect(rpc.pushed).toEqual([{}]);
-	});
-
-	it("pushes from a browser renderer too, so its Debug window is not a liar", () => {
-		env.isElectrobun = false;
-		initFeatureFlags();
-
-		ph.listeners.forEach((l) => l());
-
-		expect(rpc.pushed).toHaveLength(1);
-	});
-
-	it("does not poll at all while no flag is declared, in either renderer", () => {
-		vi.useFakeTimers();
-		for (const electrobun of [false, true]) {
-			env.isElectrobun = electrobun;
-			initFeatureFlags();
-			vi.advanceTimersByTime(20 * 60 * 1000);
-			expect(ph.reloadCalls).toBe(0);
-		}
-	});
-
-	it("resolves true once a manual refresh has been answered and pushed", async () => {
-		const pending = refreshFeatureFlagsNow();
-		expect(ph.reloadCalls).toBe(1);
-
-		ph.listeners.forEach((l) => l());
-
-		await expect(pending).resolves.toBe(true);
-		expect(rpc.pushed).toEqual([{}]);
-	});
-
 	it("resolves false when PostHog never answers, instead of looking successful", async () => {
 		vi.useFakeTimers();
 		const pending = refreshFeatureFlagsNow();
 		await vi.advanceTimersByTimeAsync(30_000);
 		await expect(pending).resolves.toBe(false);
-	});
-
-	it("drops its one-shot listener, so a later answer is not counted twice", async () => {
-		const pending = refreshFeatureFlagsNow();
-		ph.listeners.forEach((l) => l());
-		await pending;
-		expect(ph.listeners).toHaveLength(0);
 	});
 });

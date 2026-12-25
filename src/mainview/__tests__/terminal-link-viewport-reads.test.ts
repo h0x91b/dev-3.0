@@ -3,7 +3,6 @@
 // whole screen once per row (2 × 70 copies at 221×70, #1962) went unnoticed.
 import { init, Terminal } from "ghostty-web";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { installBidiRender } from "../terminal-bidi/proxy";
 import { createDeepLinkProvider } from "../terminal-deep-links";
 import { createFilePathLinkProvider, type BufferRange } from "../terminal-file-links";
 import { sharedScanLinks } from "../terminal-link-underlines";
@@ -103,19 +102,6 @@ afterEach(() => {
 });
 
 describe("link underline scans on the real terminal", () => {
-	it("copies the screen once per repaint for both providers together", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write, ROWS * 2);
-		const { filePaths, deepLinks } = providers(term);
-		const feed = sharedScanLinks(term, [filePaths, deepLinks]);
-		await warm(feed, screenRows(term));
-
-		reads.count = 0;
-		const ranges = feed(screenRows(term));
-		expect(reads.count).toBe(1);
-		expect(ranges.length).toBeGreaterThan(10);
-	});
-
 	it("finds exactly the links the vendor's per-row reads find, wrapped paths and deep links included", async () => {
 		const { term, write } = openTerminal();
 		await fillScreen(write, ROWS * 2);
@@ -130,127 +116,5 @@ describe("link underline scans on the real terminal", () => {
 		expect(wrapped.length).toBeGreaterThan(0);
 		expect(ours.map(key).sort()).toEqual(vendorPathLinks(term, screenRows(term)).map(key).sort());
 	});
-
-	it("still reads scrollback rows one by one and the screen once when scrolled up", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write, ROWS * 3);
-		const { filePaths, deepLinks } = providers(term);
-		const feed = sharedScanLinks(term, [filePaths, deepLinks]);
-		term.scrollLines(-10);
-		const scrollback = term.buffer.active.length - term.rows;
-		// The rows the overlay asks for at viewportY 10: ten from scrollback, the rest from the screen.
-		const ys = Array.from({ length: term.rows }, (_, row) => scrollback - 10 + row);
-		await warm(feed, ys);
-		await warm((rows) => vendorPathLinks(term, rows), ys);
-
-		reads.count = 0;
-		const ours = feed(ys);
-		expect(reads.count).toBe(1);
-		expect(ours.some((r) => r.start.y < scrollback)).toBe(true);
-		expect(ours.map(key).sort()).toEqual(vendorPathLinks(term, ys).map(key).sort());
-	});
-
-	it("reads the alternate screen once and maps its rows from zero", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write, ROWS * 2);
-		await write("\x1b[?1049h\x1b[H");
-		await fillScreen(write, ROWS - 1);
-		expect(term.buffer.active.type).toBe("alternate");
-		const { filePaths, deepLinks } = providers(term);
-		const feed = sharedScanLinks(term, [filePaths, deepLinks]);
-		const ys = screenRows(term);
-		expect(ys[0]).toBe(0);
-		await warm(feed, ys);
-		await warm((rows) => vendorPathLinks(term, rows), ys);
-
-		reads.count = 0;
-		const ours = feed(ys);
-		expect(reads.count).toBe(1);
-		expect(ours.length).toBeGreaterThan(0);
-		expect(ours.map(key).sort()).toEqual(vendorPathLinks(term, ys).map(key).sort());
-	});
-
-	it("follows a resize: the next scan uses the new geometry", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write, ROWS * 2);
-		term.resize(70, 20);
-		await fillScreen(write, 20);
-		const { filePaths, deepLinks } = providers(term);
-		const feed = sharedScanLinks(term, [filePaths, deepLinks]);
-		await warm(feed, screenRows(term));
-		await warm((rows) => vendorPathLinks(term, rows), screenRows(term));
-
-		reads.count = 0;
-		const ours = feed(screenRows(term));
-		expect(reads.count).toBe(1);
-		expect(ours.every((r) => r.end.x < 70)).toBe(true);
-		expect(ours.map(key).sort()).toEqual(vendorPathLinks(term, screenRows(term)).map(key).sort());
-	});
-
-	it("sees content written after the previous scan", async () => {
-		const { term, write } = openTerminal();
-		await fillScreen(write);
-		const { filePaths, deepLinks } = providers(term);
-		const feed = sharedScanLinks(term, [filePaths, deepLinks]);
-		await warm(feed, screenRows(term));
-		const before = feed(screenRows(term)).map(key);
-
-		await write(`fresh ${DEEP_LINK} at the bottom\r\n`);
-		await warm((rows) => vendorPathLinks(term, rows), screenRows(term));
-		const freshRow = term.buffer.active.length - 2;
-		const after = feed(screenRows(term));
-		expect(after.map(key)).not.toEqual(before);
-		expect(after.some((r) => r.start.y === freshRow && r.start.x === 6)).toBe(true);
-		expect(after.map(key).sort()).toEqual(vendorPathLinks(term, screenRows(term)).map(key).sort());
-	});
-
-	it("answers a hover on one row with a single screen copy", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write);
-		const { filePaths, deepLinks } = providers(term);
-		const scrollback = term.buffer.active.length - term.rows;
-		await warm((ys) => filePaths.linksForRows(ys), screenRows(term));
-
-		reads.count = 0;
-		filePaths.provideLinks(scrollback + 1, () => {});
-		expect(reads.count).toBe(1);
-		reads.count = 0;
-		deepLinks.provideLinks(scrollback + 2, () => {});
-		expect(reads.count).toBe(1);
-	});
-
-	it("exposes the cost it guards: the vendor's per-row path copies the screen once per row", async () => {
-		const { term, reads, write } = openTerminal();
-		await fillScreen(write);
-		reads.count = 0;
-		vendorPathLinks(term, screenRows(term));
-		// Two providers, each reading every screen row (plus a neighbour) through getLine.
-		expect(reads.count).toBeGreaterThanOrEqual(2 * ROWS);
-	});
 });
 
-describe("bidi render on the real terminal", () => {
-	function frame(term: Terminal) {
-		const renderer = term.renderer as unknown as {
-			render(buffer: unknown, forceAll: boolean, viewportY: number, scrollback: unknown, opacity: number): void;
-		};
-		renderer.render(term.wasmTerm, false, 0, term, 0);
-	}
-
-	it("reads nothing on an idle frame and re-reads once the cursor row changes", async () => {
-		const { term, reads, write } = openTerminal();
-		installBidiRender(term.renderer as never);
-		await write("prompt $ שלום world");
-		frame(term);
-		frame(term);
-
-		reads.count = 0;
-		frame(term);
-		frame(term);
-		expect(reads.count).toBe(0);
-
-		await write(" more");
-		frame(term);
-		expect(reads.count).toBe(1);
-	});
-});

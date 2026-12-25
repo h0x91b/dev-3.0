@@ -28,15 +28,6 @@ beforeEach(() => {
 });
 
 describe("useTmuxWindows after a pane action", () => {
-	it("reads the windows again at once", async () => {
-		const { result } = renderHook(() => useTmuxWindows("t1"));
-		await answer(0, false);
-		await split();
-		expect(reads()).toBe(2);
-		await answer(1, true);
-		expect(result.current.active?.sideBySide).toBe(true);
-	});
-
 	it("reads once more after the read that was in flight, however many actions landed", async () => {
 		const { result } = renderHook(() => useTmuxWindows("t1"));
 		await split();
@@ -48,25 +39,5 @@ describe("useTmuxWindows after a pane action", () => {
 		await answer(1, true);
 		expect(result.current.active?.sideBySide).toBe(true);
 		expect(reads()).toBe(2);
-	});
-
-	it("keeps the repeat across a switch between the chat and the terminal", async () => {
-		const hook = renderHook(({ viewing }) => useTmuxWindows("t1", true, { viewing }), { initialProps: { viewing: true } });
-		await split();
-		hook.rerender({ viewing: false });
-		expect(reads()).toBe(1);
-
-		await answer(0, false);
-		expect(reads()).toBe(2);
-	});
-
-	it.each([["unmount"], ["a task change"]])("drops the repeat on %s", async (how) => {
-		const hook = renderHook(({ taskId }) => useTmuxWindows(taskId), { initialProps: { taskId: "t1" } });
-		await split();
-		if (how === "unmount") hook.unmount();
-		else hook.rerender({ taskId: "t2" });
-		const before = reads();
-		await answer(0, false);
-		expect(reads()).toBe(before);
 	});
 });

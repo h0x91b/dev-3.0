@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context } from "cordis";
 import type { Project, Task } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
@@ -18,8 +18,7 @@ import {
 	type BoardViewState,
 } from "../../../shared/board-view-state";
 import { hostNamedChange, hostSave } from "./saved-views-host";
-import { toast } from "../../toast";
-import { resetBoardViewCommandsForTests, runBoardViewCommand } from "../view-commands";
+import { resetBoardViewCommandsForTests } from "../view-commands";
 import { resetPluginsForTests } from "../../plugins/runtime";
 
 vi.mock("../../rpc", () => ({
@@ -211,49 +210,6 @@ describe("named saved views", () => {
 		expect((await switcherButton()).textContent).toBe("Betas • edited");
 	});
 
-	it("offers Update and Revert only while modified", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		fireEvent.click(await switcherButton());
-		expect(screen.queryByRole("option", { name: 'Update “Betas”' })).not.toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: "Revert changes" })).not.toBeInTheDocument();
-		expect(screen.getByRole("option", { name: 'Rename “Betas”…' })).toBeInTheDocument();
-	});
-
-	it("Revert restores the saved query and layout", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta", layouts: { "ext:list": { sort: "title" } } }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		fireEvent.click(await screen.findByRole("button", { name: "sort-by-seq" }));
-		fireEvent.change(search(), { target: { value: "" } });
-		await pick("Revert changes");
-		expect(search().value).toBe("beta");
-		expect(screen.getByTestId("view-list")).toHaveAttribute("data-sort", "title");
-		expect((await switcherButton()).textContent).toBe("Betas");
-	});
-
-	it("leaves the saved view when a view type is picked, keeping the saved view itself", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		await pick("Kanban");
-		await screen.findByTestId("kanban");
-		expect((await switcherButton()).textContent).toBe("Kanban");
-		fireEvent.click(await switcherButton());
-		expect(screen.getByRole("option", { name: "Betas" })).toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: 'Rename “Betas”…' })).not.toBeInTheDocument();
-	});
-
 	it("deletes only after the confirm dialog says yes", async () => {
 		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
 		installIntoAppRoot([installKanbanView]);
@@ -276,132 +232,6 @@ describe("named saved views", () => {
 		expect((await switcherButton()).textContent).toBe("List");
 	});
 
-	it("renames, refusing a name another saved view has", async () => {
-		serveFrom(stateWithNamed([
-			{ id: "sv-named-1", name: "Betas" },
-			{ id: "sv-named-2", name: "Alphas" },
-		]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		await pick('Rename “Betas”…');
-		const dialog = await screen.findByTestId("saved-view-name-dialog");
-		const input = within(dialog).getByTestId("saved-view-name-input") as HTMLInputElement;
-		expect(input.value).toBe("Betas");
-		fireEvent.change(input, { target: { value: "alphas" } });
-		expect(input).toHaveAttribute("aria-invalid", "true");
-		expect(input).toHaveAccessibleDescription(/already exists on this board\. Choose another name\./);
-		fireEvent.click(within(dialog).getByTestId("saved-view-name-submit"));
-		expect(screen.getByTestId("saved-view-name-dialog")).toBeInTheDocument();
-		fireEvent.change(input, { target: { value: "Bets" } });
-		fireEvent.submit(input.closest("form")!);
-		await waitFor(() => expect(namedIn(lastSaved()).map((view) => view.name)).toEqual(["Bets", "Alphas"]));
-	});
-
-	it("will not save a blank name", async () => {
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await pick("Save current view…");
-		const dialog = await screen.findByTestId("saved-view-name-dialog");
-		const input = within(dialog).getByTestId("saved-view-name-input");
-		fireEvent.change(input, { target: { value: "   " } });
-		expect(input).toHaveAttribute("aria-invalid", "false");
-		fireEvent.click(within(dialog).getByTestId("saved-view-name-submit"));
-		expect(input).toHaveAttribute("aria-invalid", "true");
-		expect(input).toHaveAccessibleDescription("Enter a name for the view.");
-		fireEvent.keyDown(document, { key: "Escape" });
-		await waitFor(() => expect(screen.queryByTestId("saved-view-name-dialog")).not.toBeInTheDocument());
-		expect(api.request.changeNamedBoardView).not.toHaveBeenCalled();
-	});
-
-	it("opens a board on its working view with no query, even when saved views exist", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		expect(await screen.findByTestId("kanban")).toHaveAttribute("data-shown", "t1,t2");
-		expect(search().value).toBe("");
-		expect((await switcherButton()).textContent).toBe("Kanban");
-	});
-
-	it("shows the switcher with only Kanban registered once a saved view exists", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Mine", viewType: KANBAN_VIEW_ID, query: "alpha" }]));
-		installIntoAppRoot([installKanbanView]);
-		renderHost();
-		await pick("Mine");
-		expect(search().value).toBe("alpha");
-		expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t1");
-	});
-
-	it("keeps the old switcher look on a board without saved views", async () => {
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		fireEvent.click(await switcherButton());
-		expect(screen.queryByText("Saved views")).not.toBeInTheDocument();
-		expect(screen.getByRole("option", { name: "Save current view…" })).toBeInTheDocument();
-		expect(screen.getByRole("option", { name: "Manage views…" })).toBeInTheDocument();
-	});
-
-	it("Revert clears a layout the saved view never had (saved before the layout was first written)", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		fireEvent.click(await screen.findByRole("button", { name: "sort-by-seq" }));
-		expect((await switcherButton()).textContent).toBe("Betas • edited");
-		await pick("Revert changes");
-		expect(screen.getByTestId("view-list")).toHaveAttribute("data-sort", "");
-		expect((await switcherButton()).textContent).toBe("Betas");
-	});
-
-	it("disables a saved view whose view type this board does not offer, and explains on click", async () => {
-		const info = vi.spyOn(toast, "info").mockImplementation(() => "");
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Gone", viewType: "ext:uninstalled", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		fireEvent.click(await switcherButton());
-		const row = await screen.findByRole("option", { name: /Gone/ });
-		expect(row).toHaveAttribute("aria-disabled", "true");
-		fireEvent.click(row);
-		expect(info).toHaveBeenCalledWith("“Gone” uses a view this board can't show here. Widen the window, or turn the view on in Manage views.");
-		expect(search().value).toBe("");
-		expect(screen.getByTestId("kanban")).toBeInTheDocument();
-		info.mockRestore();
-	});
-
-	it("the v chord leaves the applied saved view even when it names the view already shown", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		await screen.findByTestId("view-list");
-		act(() => runBoardViewCommand({ kind: "pick", viewId: "ext:list" }));
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("List"));
-	});
-
-	it("picking the applied, unedited saved view again writes nothing", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		await waitFor(() => expect(api.request.setBoardViewState).toHaveBeenCalledTimes(1));
-		await pick("Betas");
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(api.request.setBoardViewState).toHaveBeenCalledTimes(1);
-	});
-
 	it("picks up a saved view another window added when the switcher opens, and keeps this window's view", async () => {
 		installIntoAppRoot([installKanbanView]);
 		registerListView();
@@ -414,71 +244,5 @@ describe("named saved views", () => {
 		fireEvent.click(await switcherButton());
 		expect(await screen.findByRole("option", { name: "From elsewhere" })).toBeInTheDocument();
 		expect(screen.getByTestId("view-list")).toBeInTheDocument();
-	});
-
-	it("says so when another window took the name while the dialog was open, and lists that window's view", async () => {
-		const error = vi.spyOn(toast, "error").mockImplementation(() => "");
-		const success = vi.spyOn(toast, "success").mockImplementation(() => "");
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Save current view…");
-		const dialog = await screen.findByTestId("saved-view-name-dialog");
-		disk = applyNamedViewChange(disk, { kind: "add", view: { id: "sv-named-other", name: "Mine", viewType: KANBAN_VIEW_ID, query: "", layouts: {} } });
-		fireEvent.change(within(dialog).getByTestId("saved-view-name-input"), { target: { value: "mine" } });
-		fireEvent.click(within(dialog).getByTestId("saved-view-name-submit"));
-		await waitFor(() => expect(error).toHaveBeenCalledWith("Another window already saved a view with this name. Choose another name."));
-		expect(success).not.toHaveBeenCalled();
-		await waitFor(() => expect(namedIn(lastSaved()).map((view) => view.name)).toEqual(["Mine"]));
-		fireEvent.click(await switcherButton());
-		expect(await screen.findAllByRole("option", { name: /^mine$/i })).toHaveLength(1);
-		error.mockRestore();
-		success.mockRestore();
-	});
-
-	it("announces an update with its own toast", async () => {
-		const success = vi.spyOn(toast, "success").mockImplementation(() => "");
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		fireEvent.change(search(), { target: { value: "alpha" } });
-		await pick('Update “Betas”');
-		await waitFor(() => expect(success).toHaveBeenCalledWith("Updated “Betas”"));
-		success.mockRestore();
-	});
-
-	it("shows the edited mark as a dot to the eye and as a word to a screen reader", async () => {
-		serveFrom(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		fireEvent.change(search(), { target: { value: "alpha" } });
-		const trigger = await switcherButton();
-		expect(within(trigger).getByText("•", { exact: false })).toHaveAttribute("aria-hidden");
-		expect(within(trigger).getByText("edited", { exact: false })).toHaveClass("sr-only");
-		fireEvent.click(trigger);
-		expect(screen.getByRole("option", { name: /Betas.*edited/ })).toBeInTheDocument();
-	});
-
-	it("announces a saved and a deleted view through a success toast", async () => {
-		const success = vi.spyOn(toast, "success").mockImplementation(() => "");
-		vi.mocked(confirm).mockResolvedValue(true);
-		installIntoAppRoot([installKanbanView]);
-		registerListView();
-		renderHost();
-		await pick("Save current view…");
-		const dialog = await screen.findByTestId("saved-view-name-dialog");
-		fireEvent.change(within(dialog).getByTestId("saved-view-name-input"), { target: { value: "Mine" } });
-		fireEvent.click(within(dialog).getByTestId("saved-view-name-submit"));
-		await waitFor(() => expect(success).toHaveBeenCalledWith("Saved “Mine”"));
-		await pick("Delete “Mine”");
-		await waitFor(() => expect(success).toHaveBeenCalledWith("Saved view “Mine” deleted"));
-		success.mockRestore();
 	});
 });

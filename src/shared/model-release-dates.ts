@@ -9,8 +9,8 @@
  * breaks those ties. A harness-specific alias (Cursor's
  * `claude-opus-5-thinking-high`) carries the date of the model it serves.
  *
- * Every model slug in DEFAULT_AGENTS needs an entry — `model-release-dates.test.ts`
- * fails otherwise, so a new model cannot sink to the bottom of the list unnoticed.
+ * Every model slug in DEFAULT_AGENTS needs an entry, or a new model sinks to the
+ * bottom of the list unnoticed.
  */
 export const MODEL_RELEASE_DATES: Record<string, string> = {
 	// Claude

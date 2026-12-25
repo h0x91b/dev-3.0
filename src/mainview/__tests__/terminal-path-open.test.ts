@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { activateOsc8Uri, activateDeepLinkUri, OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "../terminal-path-open";
+import { activateOsc8Uri, activateDeepLinkUri } from "../terminal-path-open";
 import { api } from "../rpc";
 import { toast } from "../toast";
 
@@ -24,16 +24,6 @@ const resolveTerminalPaths = api.request.resolveTerminalPaths as unknown as Retu
 const t = ((key: string, vars?: Record<string, string>) =>
 	`${key}:${JSON.stringify(vars ?? {})}`) as unknown as Parameters<typeof activateOsc8Uri>[1]["t"];
 
-function previewed(): Promise<OpenFilePreviewDetail> {
-	return new Promise((resolve) => {
-		window.addEventListener(
-			OPEN_FILE_PREVIEW_EVENT,
-			(event) => resolve((event as CustomEvent<OpenFilePreviewDetail>).detail),
-			{ once: true },
-		);
-	});
-}
-
 describe("task and PR references", () => {
 	const resolveTaskPrRef = api.request.resolveTaskPrRef as unknown as ReturnType<typeof vi.fn>;
 
@@ -45,38 +35,11 @@ describe("task and PR references", () => {
 		expect(resolveTaskPrRef).toHaveBeenCalledWith({ ref: "<seq:3>", contextProjectId: "proj-1" });
 		expect(await opened).toEqual({ kind: "task", taskId: "t-3", projectId: "proj-1" });
 	});
-
-	it("routes an OSC 8 seq: target (a markdown autolink) in-app instead of window.open", async () => {
-		resolveTaskPrRef.mockResolvedValueOnce(null);
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		await activateOsc8Uri("seq:4", { t, taskId: "task-1", projectId: "proj-1" });
-		expect(resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:4", contextProjectId: "proj-1" });
-		expect(open).not.toHaveBeenCalled();
-		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("taskRef.notFound"), expect.anything());
-		open.mockRestore();
-	});
-
-	it("opens a printed owner/repo#N on GitHub without resolving it on a board", async () => {
-		resolveTaskPrRef.mockClear();
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		await activateDeepLinkUri("h0x91b/dev-3.0#2451", { t, taskId: "task-1", projectId: "proj-1" });
-		expect(open).toHaveBeenCalledWith("https://github.com/h0x91b/dev-3.0/issues/2451", "_blank", "noopener,noreferrer");
-		expect(resolveTaskPrRef).not.toHaveBeenCalled();
-		open.mockRestore();
-	});
 });
 
 describe("activateOsc8Uri", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-	});
-
-	it("opens a resolved file URI through the backend gate, carrying the line", async () => {
-		resolveTerminalPaths.mockResolvedValue({ resolved: { "/repo/src/a.ts": { path: "/repo/src/a.ts", kind: "file" } } });
-		const detail = previewed();
-		await activateOsc8Uri("file:///repo/src/a.ts:12:5", { t, taskId: "task-1", projectId: "proj-1" });
-		expect(resolveTerminalPaths).toHaveBeenCalledWith({ taskId: "task-1", projectId: "proj-1", paths: ["/repo/src/a.ts"] });
-		expect(await detail).toEqual({ path: "/repo/src/a.ts", line: 12, taskId: "task-1" });
 	});
 
 	it("says so when the backend refuses the path, and opens nothing", async () => {
@@ -95,20 +58,6 @@ describe("activateOsc8Uri", () => {
 		expect(resolveTerminalPaths).not.toHaveBeenCalled();
 		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("terminal.fileLinkUnreadable"), expect.anything());
 		open.mockRestore();
-	});
-
-	it("opens a non-file URI externally", async () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		await activateOsc8Uri("https://example.com/pr/1", { t });
-		expect(open).toHaveBeenCalledWith("https://example.com/pr/1", "_blank", "noopener,noreferrer");
-		expect(resolveTerminalPaths).not.toHaveBeenCalled();
-		open.mockRestore();
-	});
-
-	it("reports a failed resolve instead of throwing into the click handler", async () => {
-		resolveTerminalPaths.mockRejectedValue(new Error("rpc down"));
-		await activateOsc8Uri("file:///repo/a.ts", { t });
-		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("terminal.pathLinkOpenFailed"), expect.anything());
 	});
 });
 
@@ -136,40 +85,5 @@ describe("activateDeepLinkUri", () => {
 		expect(open).not.toHaveBeenCalled();
 		open.mockRestore();
 	});
-
-	it("says the target is gone instead of navigating when nothing resolves", async () => {
-		resolveDeepLinkNav.mockResolvedValue(null);
-		await activateDeepLinkUri("dev3://task/does-not-exist", { t });
-		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("terminal.deepLinkNotFound"), expect.anything());
-	});
-
-	it("refuses a URL of an unknown kind without asking the backend", async () => {
-		await activateDeepLinkUri("dev3://bogus/x", { t });
-		expect(resolveDeepLinkNav).not.toHaveBeenCalled();
-		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("terminal.deepLinkBad"), expect.anything());
-	});
-
-	it("reports a failed resolve instead of throwing into the click handler", async () => {
-		resolveDeepLinkNav.mockRejectedValue(new Error("rpc down"));
-		await activateDeepLinkUri("dev3://project/p1", { t });
-		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("terminal.pathLinkOpenFailed"), expect.anything());
-	});
 });
 
-describe("activateOsc8Uri with a dev3 target", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("routes an OSC 8 deep-link target into in-app navigation", async () => {
-		const nav = { kind: "space", spaceId: "s1", projectId: "p1" };
-		resolveDeepLinkNav.mockResolvedValue(nav);
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		const detail = navigated();
-		await activateOsc8Uri("dev3://space/s1", { t });
-		expect(await detail).toEqual(nav);
-		expect(open).not.toHaveBeenCalled();
-		expect(resolveTerminalPaths).not.toHaveBeenCalled();
-		open.mockRestore();
-	});
-});

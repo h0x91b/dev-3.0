@@ -97,12 +97,9 @@ and `DEV3_EXTENSIONS=off`, "Restart with extensions off" on crash screens, deskt
 anonymous telemetry (`builtin:<id>` or `third_party`). Every slot has a dispose test: `plugins/__tests__/slot-dispose.test.ts`
 finds the slots by importing the app, fails on one it does not know, points to each surface's `[dispose]` test, and
 runs one registry case per slot (all share `SlotRegistry.register` today, so the cases are a tripwire for an override).
-Every slot also has a crash-escape row: `plugins/__tests__/slot-crash-escape.test.tsx` throws from each callback a
-contribution hands the host and checks that the surface stays up and the guard logged it.
-Performance budgets are tests: `board-perf-budget-e2e.test.tsx` (CI and `test:full` only, ~10 s) (2400 cards and a 2400-row sidebar: at most one
-subscription per slot, and a change in a slot a row does not read re-renders no row), `task-header-perf-budget.test.tsx`
-(one subscription per header region, none to other slots) and `plugins/__tests__/extension-load-budget.test.ts`
-(100 extensions through `syncPlugins`). They assert counts; their wall-clock ceilings only catch an order-of-magnitude regression.
+A few slots stand in for all in `plugins/__tests__/slot-crash-escape.test.tsx`: it throws from the callbacks a
+contribution hands the host and checks that the surface stays up and the guard logged it. No test measures
+performance; when you touch the runtime, count renders and reads by hand.
 
 Open:
 
@@ -202,8 +199,7 @@ the example extension and the `dev3-extensions` skill. Three rules learned on `c
   file, a link or an app's row), a separate decision before each opens. `tips` has its own item below.
 - Done (2026-12-09): the extension guard checks only the item that was just registered (`SlotRegistry.onRegistered`,
   `enforceDeclared` in `plugins/runtime.ts`), and finds its owner through a fiber index instead of a scan of every
-  extension. It used to rescan every item of every slot on each change, so loading grew as N²;
-  `extension-load-budget.test.ts` now counts the items it reads and fails on a rescan.
+  extension. It used to rescan every item of every slot on each change, so loading grew as N².
 - Before `taskMenu` opens, a crashed submenu should show the one-line slot notice instead of an empty flyout
   (today it falls back to nothing, logged; a crashed phone sheet just closes).
 - Before `terminalCompanion` opens, the terminal must survive a companion swap (load, unload or crash); for example the

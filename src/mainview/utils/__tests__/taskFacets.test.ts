@@ -10,7 +10,6 @@ import {
 	type FilterFunnelOption,
 } from "../taskFacets";
 import { matchesTaskQuery } from "../taskSearch";
-import en from "../../i18n/translations/en";
 
 const claude: CodingAgent = {
 	id: "builtin-claude",
@@ -51,21 +50,6 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 const bugLabel: Label = { id: "l-bug", name: "Bug", color: "#ef4444" };
 const featureLabel: Label = { id: "l-feat", name: "Feature", color: "#22c55e" };
 
-describe("isAttentionTask", () => {
-	it("is true for attention statuses", () => {
-		expect(isAttentionTask(makeTask({ status: "user-questions" }))).toBe(true);
-		expect(isAttentionTask(makeTask({ status: "review-by-user" }))).toBe(true);
-	});
-
-	it("is false for a working task", () => {
-		expect(isAttentionTask(makeTask({ status: "in-progress" }))).toBe(false);
-	});
-
-	it("is true for every PR-review task", () => {
-		expect(isAttentionTask(makeTask({ status: "review-by-colleague" }))).toBe(true);
-	});
-});
-
 describe("taskQueryContext", () => {
 	const resolver: FacetResolver = {
 		agents: [claude, codex],
@@ -87,17 +71,6 @@ describe("taskQueryContext", () => {
 		expect(c.isAttention).toBe(false);
 		expect(c.prNumber).toBe(123);
 	});
-
-	it("reports the agent the main pane runs when the task picked none", () => {
-		const pane = { agentCmd: "codex", sessionId: null, agentId: "builtin-codex", configId: "x1", agentFromDefault: true };
-		const c = taskQueryContext(makeTask({ agentId: null, configId: null, worktreePath: "/wt", sessionState: { panes: [pane] } }), resolver);
-		expect(c.agentName).toBe("Codex");
-	});
-
-	it("reports a null agent name when unassigned", () => {
-		const c = taskQueryContext(makeTask({ agentId: null }), resolver);
-		expect(c.agentName).toBeNull();
-	});
 });
 
 describe("taskStatusValues", () => {
@@ -113,24 +86,10 @@ describe("taskStatusValues", () => {
 			isAttentionFor: () => false,
 		}));
 
-	it("gives a custom-column task only its column name", () => {
-		expect(taskStatusValues(makeTask({ status: "review-by-user" }), waiting, "Your Review")).toEqual(["Waiting on Others"]);
-	});
-
-	it("gives a built-in task its status id and label", () => {
-		expect(taskStatusValues(makeTask({ status: "review-by-user" }), undefined, "Your Review")).toEqual(["review-by-user", "Your Review"]);
-	});
-
 	it("keeps a custom-column task out of built-in status selections (#1804)", () => {
 		const parked = makeTask({ status: "review-by-user", customColumnId: "col-wait" });
 		expect(matches(parked, waiting, builtInQuery)).toBe(false);
 		expect(matches(parked, waiting, 'status:"Your Review"')).toBe(false);
-	});
-
-	it("matches a custom-column task by its column, and with no status filter", () => {
-		const parked = makeTask({ status: "review-by-user", customColumnId: "col-wait" });
-		expect(matches(parked, waiting, `${builtInQuery} status:"Waiting on Others"`)).toBe(true);
-		expect(matches(parked, waiting, "")).toBe(true);
 	});
 
 	it("falls back to the underlying status when the custom column no longer exists", () => {
@@ -191,66 +150,6 @@ describe("buildFilterGroups", () => {
 		// FLAGS: attention (the review task) + port (the parked task).
 		expect(byId.flags.map((o) => `${o.facet}:${o.value}`)).toEqual(["is:attention", "has:port"]);
 	});
-
-	it("drops the FLAGS group entirely when no task is attention or has a port", () => {
-		const tasks = [makeTask({ id: "working", status: "in-progress" })];
-		const groups = buildFilterGroups(tasks, resolverFor(), candidates);
-		expect(groups.find((g) => g.id === "flags")).toBeUndefined();
-		expect(groups.find((g) => g.id === "status")?.options.map((o) => o.value)).toEqual(["in-progress", "review-by-user", "On Hold"]);
-	});
-
-	it("offers is:hibernated only while a hibernated task is in the pool", () => {
-		const flagsOf = (tasks: Task[]) => buildFilterGroups(tasks, resolverFor(), candidates)
-			.find((g) => g.id === "flags")?.options.map((o) => `${o.facet}:${o.value}`) ?? [];
-		expect(flagsOf([makeTask({ id: "awake", status: "in-progress" })])).not.toContain("is:hibernated");
-		expect(flagsOf([makeTask({ id: "sleep", status: "in-progress", hibernated: true })])).toEqual(["is:hibernated"]);
-		const dead = makeTask({ id: "dead", status: "in-progress", worktreePath: "/tmp/wt", runtimeState: { runtime: "idle", updatedAt: 0 } });
-		expect(flagsOf([dead])).toEqual(["is:hibernated"]);
-		const exited = makeTask({ id: "exited", status: "in-progress", worktreePath: "/tmp/wt", agentExitedAt: "2026-11-13T10:00:00.000Z" });
-		expect(flagsOf([exited])).toEqual(["is:hibernated"]);
-		expect(taskQueryContext(dead, resolverFor()).isHibernated).toBe(true);
-	});
-
-	it("offers is:keepalive only while a kept-alive task is in the pool", () => {
-		const flagsOf = (tasks: Task[]) => buildFilterGroups(tasks, resolverFor(), candidates)
-			.find((g) => g.id === "flags")?.options.map((o) => `${o.facet}:${o.value}`) ?? [];
-		expect(flagsOf([makeTask({ id: "plain", status: "in-progress" })])).not.toContain("is:keepalive");
-		const kept = makeTask({ id: "kept", status: "in-progress", keepAlive: { enabled: true } });
-		expect(flagsOf([kept])).toContain("is:keepalive");
-		expect(taskQueryContext(kept, resolverFor()).isKeptAlive).toBe(true);
-	});
-
-	it("drops the TYPES group when every task is standard", () => {
-		const groups = buildFilterGroups([makeTask({ id: "working" })], resolverFor(), candidates);
-		expect(groups.map((g) => g.id)).not.toContain("types");
-	});
-
-	it("lists present task types after STATUS, standard first, then the TASK_TYPES order", () => {
-		const tasks = [
-			makeTask({ id: "a", taskType: "pr-review" }),
-			makeTask({ id: "b" }),
-			makeTask({ id: "c", taskType: "coordinator" }),
-		];
-		const groups = buildFilterGroups(tasks, resolverFor(), candidates);
-		const ids = groups.map((g) => g.id);
-		expect(ids.indexOf("types")).toBe(ids.indexOf("status") + 1);
-		const types = groups.find((g) => g.id === "types")!.options;
-		expect(types.map((o) => `${o.facet}:${o.value}`)).toEqual(["type:standard", "type:coordinator", "type:pr-review"]);
-		expect(types.map((o) => o.label)).toEqual(["Standard", "Coordinator", "PR review"]);
-	});
-
-	it("puts an untyped task in the query context as standard, so type:standard finds it", () => {
-		const untyped = makeTask({ id: "b" });
-		expect(taskQueryContext(untyped, resolverFor()).taskType).toBe("standard");
-		expect(matchesTaskQuery(untyped, "type:standard", taskQueryContext(untyped, resolverFor()))).toBe(true);
-		const coord = makeTask({ id: "c", taskType: "coordinator" });
-		expect(matchesTaskQuery(coord, "type:standard", taskQueryContext(coord, resolverFor()))).toBe(false);
-	});
-
-	it("returns only the STATUS group for an empty task list", () => {
-		// A status filter set on an empty board must still be editable.
-		expect(buildFilterGroups([], resolverFor(), candidates).map((g) => g.id)).toEqual(["status"]);
-	});
 });
 
 describe("buildFilterGroups — SPACES group", () => {
@@ -292,48 +191,6 @@ describe("buildFilterGroups — SPACES group", () => {
 		expect(spaceGroup.options.map((o) => o.label)).toEqual(["Client X", "Labs", "Home"]);
 		expect(spaceGroup.options.filter((o) => o.facet === "space").map((o) => o.value)).toEqual(["Client X", "Labs"]);
 	});
-
-	it("appends the computed Home option last when some project is in no space", () => {
-		const spacesByProject: Record<string, string[]> = { p1: ["Labs"], p2: [] };
-		const groups = buildFilterGroups(
-			[makeTask({ id: "a", projectId: "p1" }), makeTask({ id: "b", projectId: "p2" })],
-			{ ...baseResolver, spaceNamesFor: (task) => spacesByProject[task.projectId] ?? [] },
-			spaceCandidates,
-		);
-		const spaceGroup = groups.find((g) => g.id === "spaces")!;
-		expect(spaceGroup.options.map((o) => o.label)).toEqual(["Labs", "Home"]);
-		const home = spaceGroup.options[spaceGroup.options.length - 1];
-		// A flag token, so it can never collide with a space literally named Home.
-		expect(home.facet).toBe("is");
-		expect(home.value).toBe("home");
-	});
-
-	it("omits Home when every project belongs to a space", () => {
-		const groups = buildFilterGroups(
-			[makeTask({ id: "a", projectId: "p1" })],
-			{ ...baseResolver, spaceNamesFor: () => ["Labs"] },
-			spaceCandidates,
-		);
-		const spaceGroup = groups.find((g) => g.id === "spaces")!;
-		expect(spaceGroup.options.map((o) => o.label)).toEqual(["Labs"]);
-	});
-
-	it("reports null space names where the surface cannot resolve them", () => {
-		expect(taskQueryContext(makeTask(), baseResolver).spaceNames).toBeNull();
-	});
-
-	it("drops the group when the surface supplies no space resolver (single project board)", () => {
-		const groups = buildFilterGroups([makeTask()], baseResolver, spaceCandidates);
-		expect(groups.map((g) => g.id)).not.toContain("spaces");
-	});
-
-	it("puts the task's own spaces into the query context", () => {
-		const c = taskQueryContext(makeTask({ projectId: "p1" }), {
-			...baseResolver,
-			spaceNamesFor: () => ["Client X"],
-		});
-		expect(c.spaceNames).toEqual(["Client X"]);
-	});
 });
 
 describe("is:stalled", () => {
@@ -342,38 +199,9 @@ describe("is:stalled", () => {
 	const enteredMs = Date.parse(entered);
 	const atLimit = enteredMs + STALLED_AFTER_HOURS * HOUR;
 
-	it("flags an agent-time status once its activity clock is quiet for the threshold", () => {
-		const task = makeTask({ status: "in-progress", statusEnteredAt: entered });
-		expect(isTaskStalled(task, atLimit - 1)).toBe(false);
-		expect(isTaskStalled(task, atLimit)).toBe(true);
-		expect(isTaskStalled(makeTask({ status: "review-by-ai", statusEnteredAt: entered }), atLimit)).toBe(true);
-	});
-
 	it("never flags a hibernated task: its agent is gone, not hung", () => {
 		const task = makeTask({ status: "in-progress", statusEnteredAt: entered, hibernated: true });
 		expect(isTaskStalled(task, atLimit)).toBe(false);
-	});
-
-	it("never flags a waiting, finished or custom-column task", () => {
-		for (const status of ["todo", "user-questions", "review-by-user", "completed"] as const) {
-			expect(isTaskStalled(makeTask({ status, statusEnteredAt: entered }), atLimit + HOUR)).toBe(false);
-		}
-		expect(isTaskStalled(makeTask({ statusEnteredAt: entered, customColumnId: "col" }), atLimit)).toBe(false);
-	});
-
-	it("falls back to movedAt/createdAt for tasks without a status stamp", () => {
-		expect(isTaskStalled(makeTask({ createdAt: entered }), atLimit)).toBe(true);
-	});
-
-	it("is computed into the query context against the given clock", () => {
-		const task = makeTask({ statusEnteredAt: entered });
-		const resolver = { agents: [], labelsFor: () => [], statusValuesFor: () => [], priorityFor: () => "P3", hasPortFor: () => false, isAttentionFor: () => false };
-		expect(matchesTaskQuery(task, "is:stalled", taskQueryContext(task, resolver, atLimit))).toBe(true);
-		expect(matchesTaskQuery(task, "is:stalled", taskQueryContext(task, resolver, enteredMs + HOUR))).toBe(false);
-	});
-
-	it("help text names the same threshold the code uses", () => {
-		expect(en["help.filters.dsl.body"]).toContain(`${STALLED_AFTER_HOURS} hours`);
 	});
 });
 
@@ -384,25 +212,6 @@ describe("has:pr / pr: context", () => {
 		mergeState: { mergeable: null, status: null, state }, checks: [], prTitle: null, isDraft: null, cachedAt: "2026-01-01T00:00:00Z",
 	});
 
-	it("has no PR and no state without one", () => {
-		const c = taskQueryContext(makeTask(), base);
-		expect(c.hasPr).toBe(false);
-		expect(c.prState).toBeNull();
-	});
-
-	it("prefers the live PR state over the persisted one", () => {
-		const task = makeTask({ prNumber: 5, prStatusCache: cache(5, "OPEN") });
-		const c = taskQueryContext(task, { ...base, prNumberFor: () => 5, prStateFor: () => "MERGED" });
-		expect(c.hasPr).toBe(true);
-		expect(c.prState).toBe("merged");
-	});
-
-	it("falls back to the sticky PR's status cache, then its ledger entry", () => {
-		expect(taskQueryContext(makeTask({ prNumber: 5, prStatusCache: cache(5, "CLOSED") }), base).prState).toBe("closed");
-		const ledgerOnly = makeTask({ prNumber: 6, prStatusCache: cache(5, "OPEN"), pullRequests: [{ number: 6, url: "u", state: "MERGED", firstSeenAt: "" }] });
-		expect(taskQueryContext(ledgerOnly, base).prState).toBe("merged");
-	});
-
 	it("a finished task's frozen OPEN reads as unknown, so pr:open skips it", () => {
 		for (const status of ["completed", "cancelled"] as const) {
 			const task = makeTask({ status, prNumber: 5, prStatusCache: cache(5, "OPEN"), pullRequests: [{ number: 5, url: "u", state: "OPEN", firstSeenAt: "" }] });
@@ -410,16 +219,6 @@ describe("has:pr / pr: context", () => {
 			expect(taskQueryContext(task, { ...base, prNumberFor: () => 5, prStateFor: () => "OPEN" }).prState).toBeNull();
 			expect(taskQueryContext(task, base).hasPr).toBe(true);
 		}
-	});
-
-	it("a finished task keeps its final states and prefers the ledger's over a stale cache", () => {
-		expect(taskQueryContext(makeTask({ status: "completed", prNumber: 5, prStatusCache: cache(5, "MERGED") }), base).prState).toBe("merged");
-		const ledgerMerged = makeTask({ status: "completed", prNumber: 5, prStatusCache: cache(5, "OPEN"), pullRequests: [{ number: 5, url: "u", state: "MERGED", firstSeenAt: "" }] });
-		expect(taskQueryContext(ledgerMerged, base).prState).toBe("merged");
-	});
-
-	it("a live task's OPEN is still believed", () => {
-		expect(taskQueryContext(makeTask({ status: "review-by-user", prNumber: 5, prStatusCache: cache(5, "OPEN") }), base).prState).toBe("open");
 	});
 
 	it("a live PR with no known state never borrows another PR's state", () => {

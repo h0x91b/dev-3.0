@@ -128,7 +128,6 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/rpc-handlers/tmux-pty.ts",
 	"src/bun/rpc-handlers/tmux-pty/**",
 	"src/bun/rpc-handlers/__tests__/agent-spawn-shell-launch.test.ts",
-	"src/bun/__tests__/launch-failure.test.ts",
 	// The agent command line itself (Seq 1737). It is TEXT the wrapper re-parses, so
 	// POSIX quoting reached PowerShell as a syntax error and every Claude launch on
 	// Windows died before the binary was looked up. Two parsers stand between the

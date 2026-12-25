@@ -4,7 +4,7 @@
  *
  * Answers one question: how long does the server take to answer a pane action, by
  * pane count. It is the machine half of click-to-settled; the renderer half is
- * covered deterministically by `PaneActionPropagation.test.tsx`, because a
+ * not measured, because a
  * wall-clock assertion on a shared dev machine is noise, not a gate.
  *
  * Run: `bun run measure:native-pane-latency` (writes JSON to stdout, logs to stderr).

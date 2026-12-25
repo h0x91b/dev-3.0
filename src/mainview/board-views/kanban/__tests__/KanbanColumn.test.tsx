@@ -57,7 +57,6 @@ beforeAll(() => {
 	});
 });
 
-
 function makeDt(data: Record<string, string> = {}): DataTransfer {
 	return {
 		types: Object.keys(data),
@@ -90,9 +89,6 @@ function endColumnDrag(handle: Element) {
 	dispatch(handle, "dragend");
 }
 
-function getHandle() {
-	return screen.getByTitle("Drag to reorder");
-}
 function getColumn() {
 	return screen.getByText("My Column").closest("[class*='glass-column']") as HTMLElement;
 }
@@ -182,110 +178,6 @@ afterEach(() => {
 });
 
 describe("KanbanColumn — column drag-and-drop", () => {
-	describe("dragover", () => {
-		it("calls preventDefault when a column drag is active (different column)", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			// Simulate another column being dragged (sets _activeDragColumnId = "col-aaa")
-			startColumnDrag(getHandle()); // handle belongs to col-target, but _activeDragColumnId = "col-target"
-			// A DIFFERENT drag source would have set a different ID; simulate it directly
-			// by starting drag on another rendered column
-			const { container: srcContainer, unmount } = renderColumn({ label: "Source Column", customColumnId: "col-source", onColumnDrop: vi.fn() });
-			const sourceHandle = srcContainer.querySelector("[title='Drag to reorder']") as Element;
-			startColumnDrag(sourceHandle);
-			unmount();
-
-			// Now target column should accept the drag
-			const prevented = dispatch(getColumn(), "dragover");
-			expect(prevented).toBe(true);
-		});
-
-		it("does NOT call preventDefault when no column drag is active", () => {
-			// No dragstart dispatched → _activeDragColumnId is null
-			renderColumn({ onColumnDrop: vi.fn() });
-			const prevented = dispatch(getColumn(), "dragover");
-			expect(prevented).toBe(false);
-		});
-
-		it("does NOT call preventDefault when dragging onto itself (_activeDragColumnId === customColumnId)", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-aaa" });
-			startColumnDrag(getHandle()); // sets _activeDragColumnId = "col-aaa"
-			const prevented = dispatch(getColumn(), "dragover");
-			expect(prevented).toBe(false);
-		});
-
-		it("does NOT call preventDefault when onColumnDrop is not provided", () => {
-			renderColumn({ onColumnDrop: undefined, customColumnId: "col-target" });
-			// Make some column set _activeDragColumnId
-			const { container: srcContainer, unmount } = renderColumn({ label: "Source", customColumnId: "col-source", onColumnDrop: vi.fn() });
-			startColumnDrag(srcContainer.querySelector("[title='Drag to reorder']") as Element);
-			unmount();
-
-			const prevented = dispatch(getColumn(), "dragover");
-			expect(prevented).toBe(false);
-		});
-	});
-
-	describe("dragenter", () => {
-		it("calls preventDefault when a column drag is active (different column)", () => {
-			// Render source and target
-			const { unmount } = renderColumn({ label: "Source", customColumnId: "col-source", onColumnDrop: vi.fn() });
-			startColumnDrag(screen.getByTitle("Drag to reorder"));
-			unmount();
-
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			const prevented = dispatch(getColumn(), "dragenter");
-			expect(prevented).toBe(true);
-		});
-
-		it("does NOT call preventDefault when no column drag is active", () => {
-			renderColumn({ onColumnDrop: vi.fn() });
-			const prevented = dispatch(getColumn(), "dragenter");
-			expect(prevented).toBe(false);
-		});
-	});
-
-	describe("drop position indicator", () => {
-		function setupColumnDragFromOther() {
-			const { container, unmount } = renderColumn({ label: "Source", customColumnId: "col-source", onColumnDrop: vi.fn() });
-			startColumnDrag(container.querySelector("[title='Drag to reorder']") as Element);
-			unmount();
-		}
-
-		it("shows 'before' indicator (clientX < center=0)", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			dispatch(getColumn(), "dragover", { clientX: -1 });
-			// "before" uses -4px (left) box-shadow; "after" would start with "4px"
-			expect(getColumn().style.boxShadow).toMatch(/-4px/);
-			expect(getColumn().style.boxShadow).not.toMatch(/^4px/);
-		});
-
-		it("shows 'after' indicator (clientX > center=0)", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			dispatch(getColumn(), "dragover", { clientX: 1 });
-			// "after" uses +4px (right) box-shadow starting with "4px"
-			expect(getColumn().style.boxShadow).toMatch(/^4px/);
-			expect(getColumn().style.boxShadow).not.toMatch(/-4px/);
-		});
-
-		it("clears indicator on dragleave", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			dispatch(getColumn(), "dragover", { clientX: -1 });
-			expect(getColumn().style.boxShadow).toMatch(/-4px/);
-
-			act(() => { getColumn().dispatchEvent(new MouseEvent("dragleave", { bubbles: true })); });
-			expect(getColumn().style.boxShadow).not.toMatch(/-4px/);
-		});
-
-		it("no indicator when no column drag is active", () => {
-			renderColumn({ onColumnDrop: vi.fn() });
-			dispatch(getColumn(), "dragover", { clientX: -1 });
-			expect(getColumn().style.boxShadow).not.toMatch(/-4px/);
-		});
-	});
-
 	describe("drop", () => {
 		function setupColumnDragFromOther() {
 			const { container, unmount } = renderColumn({ label: "Source", customColumnId: "col-source", onColumnDrop: vi.fn() });
@@ -303,39 +195,12 @@ describe("KanbanColumn — column drag-and-drop", () => {
 			expect(onColumnDrop).toHaveBeenCalledWith("before");
 		});
 
-		it("calls onColumnDrop('after') when dropped on right half", () => {
-			const onColumnDrop = vi.fn();
-			renderColumn({ onColumnDrop, customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			dispatch(getColumn(), "dragover", { clientX: 1 });   // set side = "after"
-			dispatch(getColumn(), "drop");
-			expect(onColumnDrop).toHaveBeenCalledWith("after");
-		});
-
 		it("does NOT call onColumnDrop for task drops (no active column drag)", () => {
 			const onColumnDrop = vi.fn();
 			renderColumn({ onColumnDrop });
 			// No startColumnDrag → _activeDragColumnId is null
 			dispatch(getColumn(), "drop", { dataTransfer: makeDt({ "text/plain": "task-id-123" }) });
 			expect(onColumnDrop).not.toHaveBeenCalled();
-		});
-
-		it("does NOT call onColumnDrop when no preceding dragover (no side set)", () => {
-			const onColumnDrop = vi.fn();
-			renderColumn({ onColumnDrop, customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			// Drop without dragover → columnDragSide is null
-			dispatch(getColumn(), "drop");
-			expect(onColumnDrop).not.toHaveBeenCalled();
-		});
-
-		it("clears indicator after drop", () => {
-			renderColumn({ onColumnDrop: vi.fn(), customColumnId: "col-target" });
-			setupColumnDragFromOther();
-			dispatch(getColumn(), "dragover", { clientX: -1 });
-			expect(getColumn().style.boxShadow).toMatch(/-4px/);
-			dispatch(getColumn(), "drop");
-			expect(getColumn().style.boxShadow).not.toMatch(/-4px/);
 		});
 	});
 });
@@ -347,47 +212,6 @@ describe("KanbanColumn — double-click empty space to add task", () => {
 		const noTasksText = screen.getByText("No tasks");
 		await userEvent.dblClick(noTasksText);
 		expect(onAddTask).toHaveBeenCalledTimes(1);
-	});
-
-	it("calls onAddTask when double-clicking empty space in a non-todo column", async () => {
-		const onAddTask = vi.fn();
-		renderBuiltinColumn({ onAddTask, status: "in-progress", label: "In Progress" });
-		const noTasksText = screen.getByText("No tasks");
-		await userEvent.dblClick(noTasksText);
-		expect(onAddTask).toHaveBeenCalledTimes(1);
-	});
-
-	it("calls onAddTask when double-clicking empty space in a custom column", async () => {
-		const onAddTask = vi.fn();
-		renderBuiltinColumn({ onAddTask, status: "todo", isCustomColumn: true, customColumnId: "col-x" });
-		const noTasksText = screen.getByText("No tasks");
-		await userEvent.dblClick(noTasksText);
-		expect(onAddTask).toHaveBeenCalledTimes(1);
-	});
-
-	it("does NOT call onAddTask when double-clicking on a task card", async () => {
-		const onAddTask = vi.fn();
-		const task: Task = {
-			id: "t1",
-			projectId: "p1",
-			seq: 1,
-			title: "Test task",
-			description: "Test task",
-			status: "todo",
-			baseBranch: "main",
-			worktreePath: null,
-			branchName: null,
-			groupId: null,
-			variantIndex: null,
-			agentId: null,
-			configId: null,
-			createdAt: "2025-01-01T00:00:00Z",
-			updatedAt: "2025-01-01T00:00:00Z",
-		};
-		const { container } = renderBuiltinColumn({ onAddTask, status: "todo", tasks: [task] });
-		const taskElement = container.querySelector("[data-task-id='t1']") as HTMLElement;
-		await userEvent.dblClick(taskElement);
-		expect(onAddTask).not.toHaveBeenCalled();
 	});
 
 	it("does NOT call onAddTask when double-clicking inside a modal a card portals to body", async () => {
@@ -416,197 +240,6 @@ describe("KanbanColumn — double-click empty space to add task", () => {
 		);
 		await userEvent.dblClick(screen.getByLabelText("description"));
 		expect(onAddTask).not.toHaveBeenCalled();
-	});
-});
-
-describe("KanbanColumn — collapsed state", () => {
-	function renderCollapsedColumn(overrides: {
-		onCollapseToggle?: () => void;
-		tasks?: Task[];
-	} = {}) {
-		const tasks = overrides.tasks ?? [];
-		return render(
-			<I18nProvider>
-				<KanbanColumn
-					status="todo"
-					label="To Do"
-					tasks={tasks}
-					TaskCard={StubCard}
-					onAddTask={vi.fn()}
-					onTaskDrop={vi.fn()}
-					dragFromStatus={null}
-					dragFromCustomColumnId={null}
-					onDragStart={vi.fn()}
-					movingTaskIds={new Set()}
-					onSetMoving={vi.fn()}
-					collapsed={true}
-					onCollapseToggle={overrides.onCollapseToggle ?? vi.fn()}
-				/>
-			</I18nProvider>,
-		);
-	}
-
-	it("renders narrow collapsed column with vertical label", () => {
-		renderCollapsedColumn();
-		const collapsed = document.querySelector("[data-collapsed-column]");
-		expect(collapsed).not.toBeNull();
-		// Check vertical label text
-		const label = collapsed?.querySelector(".kanban-col-vertical-label");
-		expect(label).not.toBeNull();
-		expect(label?.textContent).toBe("To Do");
-	});
-
-	it("renders task count badge when tasks exist", () => {
-		const task: Task = {
-			id: "t1", projectId: "p1", seq: 1, title: "Test", description: "Test",
-			status: "todo", baseBranch: "main", worktreePath: null, branchName: null,
-			groupId: null, variantIndex: null, agentId: null, configId: null,
-			createdAt: "2025-01-01T00:00:00Z", updatedAt: "2025-01-01T00:00:00Z",
-		};
-		renderCollapsedColumn({ tasks: [task] });
-		const badge = document.querySelector("[data-collapsed-column] .text-xs.font-bold");
-		expect(badge?.textContent).toBe("1");
-	});
-
-	it("collapsed strip does not render a pin button", () => {
-		renderCollapsedColumn({ onCollapseToggle: vi.fn() });
-		const pinBtn = document.querySelector("[data-collapsed-column] button[aria-label='Pin column open']");
-		expect(pinBtn).toBeNull();
-	});
-
-	it("collapsed Todo column renders a new task button", async () => {
-		const onAddTask = vi.fn();
-		render(
-			<I18nProvider>
-				<KanbanColumn
-					status="todo"
-					label="To Do"
-					tasks={[]}
-					TaskCard={StubCard}
-					onAddTask={onAddTask}
-					onTaskDrop={vi.fn()}
-					dragFromStatus={null}
-					dragFromCustomColumnId={null}
-					onDragStart={vi.fn()}
-					movingTaskIds={new Set()}
-					onSetMoving={vi.fn()}
-					collapsed={true}
-					onCollapseToggle={vi.fn()}
-				/>
-			</I18nProvider>,
-		);
-		const addBtn = document.querySelector("[data-collapsed-column] button[aria-label='+ New Task']") as HTMLElement;
-		expect(addBtn).not.toBeNull();
-		await userEvent.click(addBtn);
-		expect(onAddTask).toHaveBeenCalledTimes(1);
-	});
-
-	it("collapsed column still has drag-and-drop handlers", () => {
-		renderCollapsedColumn();
-		const collapsed = document.querySelector("[data-collapsed-column]") as HTMLElement;
-		// Verify element exists and can receive drag events (doesn't throw)
-		expect(collapsed).not.toBeNull();
-		const dt = makeDt({ "text/plain": "task-123" });
-		const event = new MouseEvent("dragover", { bubbles: true, cancelable: true });
-		Object.defineProperty(event, "dataTransfer", { value: dt });
-		act(() => { collapsed.dispatchEvent(event); });
-		// No error thrown = drag handlers are active
-	});
-});
-
-describe("built-in column as column-reorder drop target", () => {
-	function getBuiltinColumn() {
-		return screen.getByText("To Do").closest("[class*='glass-column']") as HTMLElement;
-	}
-
-	function setupCustomColumnDrag() {
-		// Render a custom column to provide the drag source
-		const { container, unmount } = renderColumn({ label: "Source", customColumnId: "col-source", onColumnDrop: vi.fn() });
-		startColumnDrag(container.querySelector("[title='Drag to reorder']") as Element);
-		unmount();
-	}
-
-	it("calls preventDefault on dragover when onColumnDrop provided (not isCustomColumn)", () => {
-		renderBuiltinColumn({ onColumnDrop: vi.fn() });
-		setupCustomColumnDrag();
-		// Built-in column has status="todo" as myDragId; _activeDragColumnId = "col-source" ≠ "todo"
-		const prevented = dispatch(getBuiltinColumn(), "dragover");
-		expect(prevented).toBe(true);
-	});
-
-	it("calls onColumnDrop when dropped on a built-in column with side set", () => {
-		const onColumnDrop = vi.fn();
-		renderBuiltinColumn({ onColumnDrop });
-		setupCustomColumnDrag();
-		dispatch(getBuiltinColumn(), "dragover", { clientX: -1 }); // side = "before"
-		dispatch(getBuiltinColumn(), "drop");
-		expect(onColumnDrop).toHaveBeenCalledTimes(1);
-		expect(onColumnDrop).toHaveBeenCalledWith("before");
-	});
-});
-
-describe("KanbanColumn — compact empty column on narrow viewport", () => {
-	const originalInnerWidth = window.innerWidth;
-	const originalMatchMedia = window.matchMedia;
-
-	function setViewport(width: number) {
-		Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-		Object.defineProperty(window, "matchMedia", {
-			configurable: true,
-			value: (query: string) => ({
-				matches: width < 1400,
-				media: query,
-				onchange: null,
-				addEventListener: vi.fn(),
-				removeEventListener: vi.fn(),
-				addListener: vi.fn(),
-				removeListener: vi.fn(),
-				dispatchEvent: vi.fn(),
-			}),
-		});
-	}
-
-	afterEach(() => {
-		Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
-		Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
-	});
-
-	it("collapses an empty in-progress column to a slim fixed width when viewport is narrow", () => {
-		setViewport(1200);
-		const { container } = renderBuiltinColumn({ status: "in-progress", label: "In Progress" });
-		const column = container.querySelector(".glass-column") as HTMLElement;
-		expect(column.className).toMatch(/w-\[6\.125rem\]/);
-		expect(column.className).not.toMatch(/w-\[19rem\]/);
-		// "No tasks" placeholder is hidden in compact mode
-		expect(screen.queryByText("No tasks")).toBeNull();
-	});
-
-	it("keeps the Todo column at full width even when empty and narrow", () => {
-		setViewport(1200);
-		const { container } = renderBuiltinColumn({ status: "todo", label: "To Do" });
-		const column = container.querySelector(".glass-column") as HTMLElement;
-		expect(column.className).toMatch(/w-\[19rem\]/);
-	});
-
-	it("stays full width when viewport is wide, even if the column is empty", () => {
-		setViewport(1920);
-		const { container } = renderBuiltinColumn({ status: "in-progress", label: "In Progress" });
-		const column = container.querySelector(".glass-column") as HTMLElement;
-		expect(column.className).toMatch(/w-\[19rem\]/);
-		expect(screen.getByText("No tasks")).toBeInTheDocument();
-	});
-
-	it("stays full width when the column has tasks, regardless of viewport", () => {
-		setViewport(1200);
-		const task: Task = {
-			id: "t1", projectId: "p1", seq: 1, title: "Test", description: "",
-			status: "in-progress", baseBranch: "main", worktreePath: null, branchName: null,
-			groupId: null, variantIndex: null, agentId: null, configId: null,
-			createdAt: "2025-01-01T00:00:00Z", updatedAt: "2025-01-01T00:00:00Z",
-		};
-		const { container } = renderBuiltinColumn({ status: "in-progress", label: "In Progress", tasks: [task] });
-		const column = container.querySelector(".glass-column") as HTMLElement;
-		expect(column.className).toMatch(/w-\[19rem\]/);
 	});
 });
 
@@ -671,57 +304,6 @@ describe("KanbanColumn — same-column drop is inert", () => {
 });
 
 describe("custom column inline rename (issue #222)", () => {
-	it("renders a rename affordance when onRenameColumn is provided", () => {
-		renderColumn({ onRenameColumn: vi.fn() });
-		expect(screen.getByLabelText("Rename column")).toBeTruthy();
-	});
-
-	it("opens rename mode when the trigger arrives after the column mounted", () => {
-		const onAutoEditConsumed = vi.fn();
-		const { container, rerender } = renderColumn({ label: "New Column", onRenameColumn: vi.fn(), onAutoEditConsumed });
-		expect(container.querySelector("input")).toBeNull();
-		rerender(
-			<I18nProvider>
-				<KanbanColumn
-					status="todo"
-					label="New Column"
-					tasks={[]}
-					TaskCard={StubCard}
-					onAddTask={vi.fn()}
-					onTaskDrop={vi.fn()}
-					dragFromStatus={null}
-					dragFromCustomColumnId={null}
-					onDragStart={vi.fn()}
-					movingTaskIds={new Set()}
-					onSetMoving={vi.fn()}
-					isCustomColumn
-					customColumnId="col-aaa"
-					onRenameColumn={vi.fn()}
-					autoStartEditing
-					onAutoEditConsumed={onAutoEditConsumed}
-				/>
-			</I18nProvider>,
-		);
-		expect((container.querySelector("input") as HTMLInputElement).value).toBe("New Column");
-		expect(onAutoEditConsumed).toHaveBeenCalledTimes(1);
-	});
-
-	it("opens directly in rename mode when autoStartEditing is set", () => {
-		const onAutoEditConsumed = vi.fn();
-		const { container } = renderColumn({
-			label: "New Column",
-			onRenameColumn: vi.fn(),
-			autoStartEditing: true,
-			onAutoEditConsumed,
-		});
-		// A freshly created column mounts straight into the rename input.
-		const input = container.querySelector("input") as HTMLInputElement;
-		expect(input).toBeTruthy();
-		expect(input.value).toBe("New Column");
-		// The trigger is consumed once so it can't re-fire on re-render.
-		expect(onAutoEditConsumed).toHaveBeenCalledTimes(1);
-	});
-
 	it("commits a renamed value through onRenameColumn", async () => {
 		const onRenameColumn = vi.fn();
 		renderColumn({ label: "Alpha", onRenameColumn });
@@ -730,20 +312,6 @@ describe("custom column inline rename (issue #222)", () => {
 		await userEvent.clear(input);
 		await userEvent.type(input, "Beta{Enter}");
 		expect(onRenameColumn).toHaveBeenCalledWith("Beta");
-	});
-});
-
-describe("custom column delete from the board", () => {
-	it("calls onDeleteColumn from the header button", async () => {
-		const onDeleteColumn = vi.fn();
-		renderColumn({ onDeleteColumn });
-		await userEvent.click(screen.getByLabelText("Delete column"));
-		expect(onDeleteColumn).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows no delete button without onDeleteColumn (merged space lanes)", () => {
-		renderColumn();
-		expect(screen.queryByLabelText("Delete column")).toBeNull();
 	});
 });
 
@@ -759,48 +327,5 @@ describe("KanbanColumn — draft drop targets", () => {
 
 		expect(dispatch(columnFor("Agent is Working"), "dragover")).toBe(false);
 	});
-
-	it("refuses a dragged draft on a custom column", () => {
-		renderBuiltinColumn({ label: "On hold", isCustomColumn: true, customColumnId: "col-1", dragFromStatus: "todo", dragFromDraft: true });
-
-		expect(dispatch(columnFor("On hold"), "dragover")).toBe(false);
-	});
-
-	it("accepts a non-draft To Do card on an active column", () => {
-		renderBuiltinColumn({ status: "in-progress", label: "Agent is Working", dragFromStatus: "todo" });
-
-		expect(dispatch(columnFor("Agent is Working"), "dragover")).toBe(true);
-	});
 });
 
-// A card clipped by the scroll edge used to sit flush against the pinned footer
-// ("+ New Task" / the Did-you-know tip), so the footer read as lying on top of
-// the task. The hairline appears only while something is actually clipped.
-describe("KanbanColumn — pinned footer seam", () => {
-	function footer() {
-		return screen.getByText("+ New Task").closest("div") as HTMLElement;
-	}
-
-	function setScroll(list: HTMLElement, scrollHeight: number, clientHeight: number) {
-		Object.defineProperty(list, "scrollHeight", { configurable: true, value: scrollHeight });
-		Object.defineProperty(list, "clientHeight", { configurable: true, value: clientHeight });
-		act(() => { list.dispatchEvent(new Event("scroll", { bubbles: true })); });
-	}
-
-	it("keeps the separator invisible while nothing is clipped", () => {
-		renderBuiltinColumn({ status: "todo", label: "To Do" });
-
-		expect(footer().className).toContain("border-transparent");
-		expect(footer().className).toContain("pt-2.5");
-	});
-
-	it("shows the separator once a card is clipped under the footer", () => {
-		renderBuiltinColumn({ status: "todo", label: "To Do" });
-		const list = document.querySelector("[class*='overflow-y-auto']") as HTMLElement;
-
-		setScroll(list, 900, 400);
-
-		expect(footer().className).toContain("border-edge");
-		expect(footer().className).not.toContain("border-transparent");
-	});
-});

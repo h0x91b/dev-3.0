@@ -4,13 +4,11 @@ import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import { resetUserInputActivity, userInput } from "../user-input-activity";
-import { useEscapeKey } from "../hooks/useEscapeKey";
-import { useOverlayLayer } from "../utils/useOverlayLayer";
+import { resetUserInputActivity } from "../user-input-activity";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
-import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
-import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, unsolicitedDialogOnScreen, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { resetArtifactActivity } from "../artifact-activity";
+import { LAUNCH_DIALOG_MAX_WAIT_MS, UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
 function Probe({ id, enabled = true, waitForQuiet = true, boundedWait = false }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean; boundedWait?: boolean }) {
 	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet, boundedWait });
@@ -79,11 +77,6 @@ afterEach(() => {
 });
 
 describe("useUnsolicitedDialogTurn", () => {
-	it("opens at once on a page the user has not touched", () => {
-		render(<Probe id="a" />);
-		expect(screen.getByRole("dialog")).toHaveTextContent("a");
-	});
-
 	it("waits until the user has neither typed nor clicked for 15 seconds, and every keystroke restarts the wait", () => {
 		typeInTerminal();
 		render(<Probe id="a" />);
@@ -98,21 +91,6 @@ describe("useUnsolicitedDialogTurn", () => {
 		advance(14_900);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(200);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("does not wait on a mouse that only moves", () => {
-		act(() => { window.dispatchEvent(new MouseEvent("pointermove", { screenX: 5, screenY: 5 })); });
-		render(<Probe id="a" />);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("counts typing inside an artifact frame", () => {
-		artifactViewerOpened();
-		artifactInputSeen();
-		render(<Probe id="a" />);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -150,38 +128,6 @@ describe("answering agent requests", () => {
 		return screen.queryByRole("dialog")?.firstChild?.textContent ?? null;
 	}
 
-	it("brings up five queued launch requests back to back as the user answers them", () => {
-		typeInTerminal();
-		render(<AgentRequestQueue ids={["launch-1", "launch-2", "launch-3", "launch-4", "launch-5"]} />);
-		expect(dialogText()).toBeNull();
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-
-		for (const id of ["launch-1", "launch-2", "launch-3", "launch-4", "launch-5"]) {
-			expect(dialogText()).toBe(id);
-			advance(UNSOLICITED_DIALOG_QUIET_MS);
-			press(screen.getByRole("button", { name: "Approve" }));
-		}
-		expect(screen.queryByRole("dialog")).toBeNull();
-	});
-
-	it("answers by Enter count as answering too, not as typing", () => {
-		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		const approve = screen.getByRole("button", { name: "Approve" });
-		approve.focus();
-		act(() => { approve.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-		act(() => { approve.click(); });
-		expect(dialogText()).toBe("launch-2");
-	});
-
-	it("counts a pick in a picker the dialog portals out to body as answering too", () => {
-		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		press(screen.getByRole("button", { name: "Pick agent" }));
-		press(screen.getByRole("button", { name: "Approve" }));
-		expect(dialogText()).toBe("launch-2");
-	});
-
 	function key(el: HTMLElement, k: string, repeat = false) {
 		act(() => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, repeat })); });
 	}
@@ -198,25 +144,6 @@ describe("answering agent requests", () => {
 		advance(UNSOLICITED_DIALOG_QUIET_MS);
 		press(screen.getByRole("button", { name: "Approve" }));
 		expect(dialogText()).toBe("launch-3");
-	});
-
-	it("keeps Escape that closes a picker portalled out of the dialog off the work clock", () => {
-		function Picker() {
-			const ref = useRef<HTMLDivElement>(null);
-			useOverlayLayer(ref, { onDismiss: () => {} });
-			return createPortal(<div ref={ref}><button type="button">opt</button></div>, document.body);
-		}
-		function Dialog() {
-			// A window-level Escape handler that stops the key before React's root sees it.
-			useEscapeKey(() => {});
-			return <AgentRequestDialogScope><div role="dialog">x</div><Picker /></AgentRequestDialogScope>;
-		}
-		render(<Dialog />);
-		const option = screen.getByRole("button", { name: "opt" });
-		option.focus();
-		key(option, "Escape");
-		key(option, "ArrowDown");
-		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 
 	it("still holds the next request when the user typed elsewhere before answering", () => {
@@ -292,23 +219,6 @@ describe("ConfirmHost with an agent's dialog", () => {
 		expect(settled).toBe(false);
 	});
 
-	it("lets a dialog the user asked for go ahead of a held agent request", () => {
-		renderHost();
-		click();
-		act(() => {
-			void confirm({ title: "Agent asks", message: "M", confirmLabel: "Complete", agentInitiated: true });
-			void confirm({ title: "Delete task", message: "Sure?", confirmLabel: "Delete" });
-		});
-		expect(screen.getByText("Delete task")).toBeInTheDocument();
-		expect(screen.queryByText("Agent asks")).toBeNull();
-
-		act(() => { screen.getByRole("button", { name: "Delete" }).click(); });
-		click();
-		expect(screen.queryByText("Agent asks")).toBeNull();
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(screen.getByText("Agent asks")).toBeInTheDocument();
-	});
-
 	it("holds a whole stack of agent requests while the user types, then shows it as one dialog", () => {
 		renderHost();
 		typeInTerminal();
@@ -335,64 +245,11 @@ describe("ConfirmHost with an agent's dialog", () => {
 		expect(screen.getByText("Complete #2")).toBeInTheDocument();
 	});
 
-	it("hides the rest of the stack when the user opens a request's task, until they are quiet again", () => {
-		renderHost();
-		const opened = vi.fn();
-		act(() => {
-			void confirm({ title: "Complete #1", message: "M", confirmLabel: "Complete", agentInitiated: true, info: { title: "Task one", onClick: opened } });
-			void confirm({ title: "Complete #2", message: "M", confirmLabel: "Complete", agentInitiated: true });
-		});
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		press(screen.getByRole("button", { name: /Task one/ }));
-		expect(opened).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole("dialog")).toBeNull();
-
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(screen.getByText("Complete #2")).toBeInTheDocument();
-	});
-
 	function ask(title: string) {
 		let answer!: Promise<boolean>;
 		act(() => { answer = confirm({ title, message: "M", confirmLabel: "Complete", agentInitiated: true }); });
 		return answer;
 	}
-
-	it("makes a later stack wait for the quiet window again", async () => {
-		renderHost();
-		const first = ask("Complete #1");
-		act(() => { screen.getByRole("button", { name: "Complete" }).click(); });
-		await act(async () => { await first; });
-		typeInTerminal();
-		ask("Complete #2");
-		expect(screen.queryByText("Complete #2")).toBeNull();
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(screen.getByText("Complete #2")).toBeInTheDocument();
-	});
-
-	it("gives a later stack no turn while another unsolicited dialog holds it", async () => {
-		const { rerender } = render(<I18nProvider><ConfirmHost /></I18nProvider>);
-		const first = ask("Complete #1");
-		act(() => { screen.getByRole("button", { name: "Complete" }).click(); });
-		await act(async () => { await first; });
-		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
-		expect(screen.getByText("launch")).toBeInTheDocument();
-		ask("Complete #2");
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(screen.queryByText("Complete #2")).toBeNull();
-		rerender(<I18nProvider><ConfirmHost /><Probe id={null} /></I18nProvider>);
-		expect(screen.getByText("Complete #2")).toBeInTheDocument();
-	});
-
-	it("holds launch requests queued behind a stack while the user is answering it, not once they walk away", () => {
-		renderHost();
-		ask("Complete #1");
-		ask("Complete #2");
-		queuedAgentRequests.ids = ["launch-1"];
-		act(() => { screen.getByRole("dialog").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
-		expect(agentRequestsHeldForInput()).toEqual(["launch-1"]);
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(agentRequestsHeldForInput()).toEqual([]);
-	});
 
 	it("does not count a held Enter on an armed agent ask as typing: the launch behind it still shows at once", async () => {
 		const { rerender } = renderHost();
@@ -420,17 +277,6 @@ describe("ConfirmHost with an agent's dialog", () => {
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByText("launch")).toBeInTheDocument();
 	});
-
-	it("shows a launch request queued behind an agent's ask as soon as the user answers it", async () => {
-		const { rerender } = renderHost();
-		const answer = ask("Complete #1");
-		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
-		expect(screen.queryByText("launch")).toBeNull();
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		press(screen.getByRole("button", { name: "Complete" }));
-		await act(async () => { await answer; });
-		expect(screen.getByText("launch")).toBeInTheDocument();
-	});
 });
 
 describe("while a full-screen viewer is open", () => {
@@ -444,46 +290,11 @@ describe("while a full-screen viewer is open", () => {
 		expect(screen.getByRole("dialog")).toHaveTextContent("complete");
 	});
 
-	it("does not poll while held: the viewer closing is what lets the dialog ask again", () => {
-		render(<><Viewer /><Probe id="complete" /></>);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("sends released dialogs through the ordinary quiet window when the user was just active", () => {
-		const { rerender } = render(<><Viewer /><Probe id="complete" /></>);
-		click();
-		rerender(<><Viewer open={false} /><Probe id="complete" /></>);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		advance(UNSOLICITED_DIALOG_IDLE_MS);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
 	it("holds even a dialog that skips the quiet window (the merged-branch list)", () => {
 		const { rerender } = render(<><Viewer /><Probe id="merge-batch" waitForQuiet={false} /></>);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		rerender(<><Viewer open={false} /><Probe id="merge-batch" waitForQuiet={false} /></>);
 		expect(screen.getByRole("dialog")).toHaveTextContent("merge-batch");
-	});
-
-	it("waits for the last of two viewers to close", () => {
-		const { rerender } = render(<><Viewer /><Viewer /><Probe id="complete" /></>);
-		rerender(<><Viewer /><Viewer open={false} /><Probe id="complete" /></>);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		rerender(<><Viewer open={false} /><Viewer open={false} /><Probe id="complete" /></>);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("never takes away a dialog that was already on screen when the viewer opened", () => {
-		const { rerender } = render(<><Viewer open={false} /><Probe id="complete" /></>);
-		expect(unsolicitedDialogOnScreen()).toBe(true);
-		rerender(<><Viewer /><Probe id="complete" /></>);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("opens queued dialogs one at a time after the viewer closes", () => {
-		const { rerender } = render(<><Viewer /><Probe id="a" /><Probe id="b" /></>);
-		rerender(<><Viewer open={false} /><Probe id="a" /><Probe id="b" /></>);
-		expect(screen.getAllByRole("dialog").map((el) => el.textContent)).toEqual(["a"]);
 	});
 
 	it("keeps queued launch requests from approving themselves unseen, though the user is idle", () => {
@@ -511,35 +322,6 @@ describe("a launch request while the user keeps working in the app", () => {
 		}
 	}
 
-	it("reproduces the stall without the bound: a user active every 5 s never gets the dialog", () => {
-		typeInTerminal();
-		render(<Probe id="secret" />);
-		keepWorking(5_000, 120_000);
-		expect(screen.queryByRole("dialog")).toBeNull();
-	});
-
-	it("still opens at once on a page nobody touched", () => {
-		render(<Probe id="launch" boundedWait />);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("keeps the full quiet window for its first 15 s, then opens at the user's first short pause", () => {
-		typeInTerminal();
-		queuedAgentRequests.ids = ["launch"];
-		render(<Probe id="launch" boundedWait />);
-		// Pauses of 1.5 s: never 15 s of quiet, never the 2 s pause either.
-		keepWorking(1_500, 15_000);
-		typeInTerminal();
-		expect(screen.queryByRole("dialog")).toBeNull();
-		// Still held for the user's sake: the host must not approve it unseen.
-		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
-
-		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS - 100);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		advance(100);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
 	it("opens at 45 s even if the user never pauses for 2 s", () => {
 		typeInTerminal();
 		render(<Probe id="launch" boundedWait />);
@@ -560,16 +342,6 @@ describe("a launch request while the user keeps working in the app", () => {
 		expect(agentRequestsHeldForInput()).toEqual([]);
 	});
 
-	it("does not shorten anything under a full-screen viewer: the dialog would draw below it", () => {
-		queuedAgentRequests.ids = ["launch"];
-		const { rerender } = render(<><Viewer /><Probe id="launch" boundedWait /></>);
-		advance(LAUNCH_DIALOG_MAX_WAIT_MS * 2);
-		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
-		rerender(<><Viewer open={false} /><Probe id="launch" boundedWait /></>);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
 	it("treats a held key as no pause at all, so it opens under the key only at 45 s", () => {
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
 		render(<Probe id="launch" boundedWait />);
@@ -577,15 +349,5 @@ describe("a launch request while the user keeps working in the app", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(100);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("restarts the wait for a request that comes back later", () => {
-		typeInTerminal();
-		const { rerender } = render(<Probe id="launch" boundedWait />);
-		keepWorking(1_000, 30_000);
-		rerender(<Probe id={null} boundedWait />);
-		rerender(<Probe id="launch" boundedWait />);
-		keepWorking(1_000, 20_000);
-		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

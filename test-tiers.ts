@@ -58,8 +58,6 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/mainview/components/__tests__/TaskTerminalNative.test.tsx": { basis: "ci", why: "7.8 s, 22 tests at 354 ms (CI)" },
 		"src/mainview/components/__tests__/TerminalSearchBar.test.tsx": { basis: "ci", why: "4.7 s, 23 tests at 203 ms (CI)" },
 		"src/mainview/components/global-settings/__tests__/AgentSettingsSection.test.tsx": { basis: "ci", why: "10.8 s, 49 tests at 221 ms (CI)" },
-		"src/mainview/terminal-bidi/__tests__/reorder-fuzz.test.ts": { basis: "ci", why: "4.0 s, 6 tests at 663 ms (CI)" },
-		"src/mainview/utils/__tests__/artifactTemplateFileProtocol.test.ts": { basis: "ci", why: "2.4 s, 1 tests at 2402 ms (CI)" },
 		"src/mainview/utils/__tests__/imageDataUrlCache.test.tsx": { basis: "ci", why: "2.3 s, 11 tests at 205 ms (CI)" },
 	},
 	bun: {

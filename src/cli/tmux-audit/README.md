@@ -23,7 +23,6 @@ Existing production imports and callers are read-only inputs.
 | `verify.ts` | Pure verification rules (manifest problems, snapshot drift, report formatting). |
 | `inventory.json` | **Generated.** Full machine-readable inventory (per-file classification + fingerprint). |
 | `inventory.md` | **Generated.** Concise human summary: baseline counts + per-category tables. |
-| `__tests__/tmux-audit.test.ts` | Pure unit tests only — fingerprints, boundary, classification, verification rules. No live scan. |
 
 ## What it detects
 

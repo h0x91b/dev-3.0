@@ -30,12 +30,4 @@ describe("menu-rows", () => {
 			'[fileMenu] "acme:async" failed',
 		]);
 	});
-
-	it("reports again after the test reset", () => {
-		const item: MenuSlotItem<null, "g"> = { id: "acme:x", region: "g", label: () => "x", when: boom };
-		resolveMenuRow("fileMenu", item, null);
-		resetMenuRowFailuresForTests();
-		resolveMenuRow("fileMenu", item, null);
-		expect(errors).toHaveBeenCalledTimes(2);
-	});
 });

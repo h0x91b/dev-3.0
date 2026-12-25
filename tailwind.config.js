@@ -34,7 +34,7 @@ export default {
 				"3xl":     [scaled("1.875rem"),  { lineHeight: scaled("2.25rem") }], // 30px (Tailwind default)
 			},
 			// Off-scale modifiers compile to nothing in v3 — extend here, never snap
-			// silently. Guarded by tailwind-opacity-scale.test.ts.
+			// silently.
 			opacity: { 8: "0.08", 12: "0.12" },
 			fontFamily: {
 				// The user's chosen monospace font, so `font-mono` text — branch names,
