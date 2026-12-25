@@ -7,6 +7,8 @@ import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
 import { questionState } from "./questions";
+import { harnessProviderName } from "../../shared/harness-accounts";
+import type { AccountAsk, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { currentConversation, type LedgerRecord, openRetryWait, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
 import { liveSubagents } from "./subagent-state";
@@ -23,8 +25,10 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 export type HarnessTurnChange =
 	/** `waits`: a subagent still asks the user, who was told of it. */
 	| { kind: "started"; open?: string[]; waits?: true }
-	/** Subagents wait until the user says who does `roles`. */
-	| { kind: "setup"; roles: string[] }
+	/** Subagents wait until the user says who runs them; `reason` is the badge. */
+	| { kind: "setup"; reason: string }
+	/** Those questions are gone, answered or not: their badges go down. */
+	| { kind: "setup-closed"; reasons: string[] }
 	/** Nothing was sent: an API key would pay for a chat the user gave to a subscription. */
 	| { kind: "payment" }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
@@ -69,11 +73,37 @@ function approvalReason(summary: string): string {
 	return `Approval needed: ${clipReason(summary)}`;
 }
 
-/** The badge reason a closed question raised, unless another open one reads the same. */
-export function closedQuestionReason(change: HarnessTurnChange): string | null {
-	if (change.kind !== "question-closed") return null;
+/** The badge reasons what closed had raised, unless another open one reads the same. */
+export function closedReasons(change: HarnessTurnChange): string[] {
+	if (change.kind === "setup-closed") return change.reasons;
+	if (change.kind !== "question-closed") return [];
 	const reason = questionReason(change.question);
-	return change.open?.some((question) => questionReason(question) === reason) ? null : reason;
+	return change.open?.some((question) => questionReason(question) === reason) ? [] : [reason];
+}
+
+const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
+	choose: (name) => `no ${name} account is chosen for them`,
+	differs: (name) => `this chat used another ${name} account`,
+	key: (name) => `only an API key could pay on ${name}`,
+	"api-key": (name) => `an API key would now pay on ${name}`,
+	limit: (name) => `the ${name} account they use is at its limit`,
+	refused: (name) => `${name} refused the account they use`,
+	"signed-out": (name) => `the ${name} account they use is signed out`,
+	removed: (name) => `the ${name} account they use was removed`,
+	"no-account": (name) => `no account is signed in to ${name}`,
+	model: (name) => `the ${name} account they use does not have the model`,
+	effort: (name) => `the ${name} account they use does not have that effort`,
+	images: () => "the model takes no images",
+	"auto-none": (name) => `no ${name} subscription has the model`,
+	"auto-no-data": (name) => `the usage of the ${name} accounts is unknown`,
+	"auto-limits": (name) => `every ${name} subscription is at its limit`,
+	failed: (name) => `the ${name} account they use could not be checked`,
+};
+
+/** Why a card of the subagent sheet needs the user. */
+export function setupReason({ role, account, replaces }: SubagentSetupItem): string {
+	if (account) return `Subagents have not started. Choose their account: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
+	return `Subagents have not started. Choose who runs ${replaces ? "the restarted" : "the"} ${role} subagents`;
 }
 
 const FAILURE_REASONS: Record<HarnessProviderFailureKind, (name: string) => string> = {
@@ -105,7 +135,8 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
-	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who runs the ${change.roles.join(" and ")} subagents` };
+	if (change.kind === "setup") return { status: "user-questions", attention: change.reason };
+	if (change.kind === "setup-closed") return null;
 	if (change.kind === "payment") return { status: "user-questions", attention: "Nothing was sent: an API key would now pay for this chat. Choose whether to use it" };
 	if (change.kind === "started") {
 		if (change.open?.length || change.waits) return { status: "user-questions" };

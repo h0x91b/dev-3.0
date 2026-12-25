@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseUsageWindows, spentUntil, usageWindowsFromHeaders } from "../../../shared/harness-usage";
 import { USAGE_LIMITS_EVENT } from "../protocol";
 import { UsageMeter } from "../usage-meter";
 import { _resetUsageReadings, harnessAccountRefusedUntil, readUsageReadings, usageSink } from "../usage-readings";
@@ -20,6 +21,20 @@ describe("one model call's report", () => {
 		usage.response("anthropic", headers);
 		usage.ended({ provider: "anthropic", stopReason: "stop" });
 		expect(events).toEqual([{ type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [{ id: "five_hour", usedPercent: 50, resetsAt: null, windowMinutes: 300 }], answered: true }]);
+	});
+});
+
+describe("a full window", () => {
+	const spent = (headers: Record<string, string>) => {
+		const now = Date.now();
+		const resetsAt = Math.ceil(now / 1000) + 3600;
+		const windows = usageWindowsFromHeaders("anthropic", { "anthropic-ratelimit-unified-5h-utilization": "1", "anthropic-ratelimit-unified-5h-reset": String(resetsAt), ...headers });
+		return spentUntil({ capturedAt: now, windows: parseUsageWindows(JSON.parse(JSON.stringify(windows))) }, now) !== null;
+	};
+
+	it("is not spent while the plan still serves, and is once replies are refused or paid as extra usage", () => {
+		const status = "anthropic-ratelimit-unified-status";
+		expect([{ [status]: "allowed_warning" }, { [status]: "rejected" }, { [status]: "allowed", "anthropic-ratelimit-unified-overage-in-use": "true" }, {}].map((headers) => spent(headers as Record<string, string>))).toEqual([false, true, true, true]);
 	});
 });
 

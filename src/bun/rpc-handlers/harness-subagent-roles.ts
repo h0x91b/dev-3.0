@@ -20,6 +20,8 @@ import { harnessSessionId, readLedger } from "../harness/ledger";
 import { readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
 import { RolePickError, type RoutedChat, SubagentRouting } from "../harness/subagent-routing";
 import type { SubagentRoutes } from "../harness/subagent-desk";
+import { setupReason } from "../harness/board";
+import type { SetupAsk } from "../harness/conversation";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { DEV3_HOME } from "../paths";
 import { harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
@@ -52,18 +54,18 @@ export const subagentRouting = new SubagentRouting({
 });
 
 /** What a chat's own turns need to start subagents (`ConversationDeps.subagentRoutes`). */
-export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (roles: string[]) => void): Omit<SubagentRoutes, "contextLimits"> => {
+export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (asks: SetupAsk[]) => void): Omit<SubagentRoutes, "contextLimits"> => {
 	const chat = routedChat(ids, asked);
 	return {
 		named: (call) => subagentRouting.named(chat, call),
-		prepare: (spawn, signal) => subagentRouting.prepare(chat, spawn, signal),
+		prepare: (spawn, signal, asks) => subagentRouting.prepare(chat, spawn, signal, asks),
 		open: (route, role, own) => subagentRouting.open(route, role, extensionSet, ids.taskId, own),
 		check: (route, role) => subagentRouting.check(route, role),
 		failed: (route, end) => subagentRouting.failed(route, end),
 	};
 };
 
-export function routedChat(ids: ChatIds, asked: (roles: string[]) => void = () => {}): RoutedChat {
+export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () => {}): RoutedChat {
 	return {
 		id: ids.taskId,
 		choices: async () => parseRoleChoices((await harnessTask(ids)).task.harnessSubagentRoles),
@@ -78,7 +80,7 @@ export function routedChat(ids: ChatIds, asked: (roles: string[]) => void = () =
 		},
 		setupChanged: (items) => {
 			getPushMessage()?.("harnessSubagentSetupChanged", { taskId: ids.taskId, items });
-			asked([...new Set(items.map((item) => item.role))]);
+			asked(items.map((item) => ({ key: item.key, reason: setupReason(item) })));
 		},
 	};
 }

@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, HarnessSubagentWaitsPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
@@ -68,6 +68,8 @@ export interface InboxLogRecord {
 	command?: HarnessCommandPart;
 	/** The user's Restart of a failed one: never a row of the queue either. */
 	subagentRestart?: HarnessSubagentRestartPart;
+	/** One that waits for the user to choose who runs it: never a row of the queue either. */
+	subagentWaits?: HarnessSubagentWaitsPart;
 	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
 	human?: true;
 	pieces?: PromptPiece[];
@@ -76,14 +78,15 @@ export interface InboxLogRecord {
 }
 
 /** What dev3 tells the agent outside the queue: for the user, or about a subagent or a background command. */
-export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessCommandPart;
+export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | HarnessCommandPart;
 
-export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion ?? record?.subagent ?? record?.subagentRestart ?? record?.command;
+export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion ?? record?.subagent ?? record?.subagentRestart ?? record?.subagentWaits ?? record?.command;
 
 function noticeRecord(part: HarnessNoticePart): Partial<InboxLogRecord> {
 	if (part.kind === "subagent") return { subagent: part };
 	if (part.kind === "command") return { command: part };
 	if (part.kind === "subagent-restart") return { subagentRestart: part, human: true };
+	if (part.kind === "subagent-waits") return { subagentWaits: part };
 	if (part.kind === "discussion") return { discussion: part, human: true };
 	return { question: part, ...(part.event === "answered" ? { human: true as const } : {}) };
 }

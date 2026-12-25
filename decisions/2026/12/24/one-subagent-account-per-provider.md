@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-25 by `decisions/2026/12/25/subagents-say-when-they-wait-for-an-account.md`: a subagent no longer waits overnight for an answer. It starts by itself once the chosen account works again, and its parent is told that it waits.
+
 # Subagents: a model on request, one account per provider
 
 ## Context

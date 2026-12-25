@@ -221,6 +221,8 @@ export type LedgerRecord =
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
+	/** It waits for the user to choose who runs it, and `notice` tells its parent. `again`: it still does. */
+	| { type: "subagent-waits"; at: string; id: string; notice: string; again?: true }
 	/** Its parent wrote to it while it ran or waited; `text` is clipped, its session has it whole. */
 	| { type: "subagent-message"; at: string; id: string; text: string }
 	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */

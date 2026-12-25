@@ -15,7 +15,7 @@ import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
 import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
-const STATE_TONE = { setup: "text-fg-3", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
+const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
@@ -42,7 +42,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:max-w-[45%] [@container(min-width:34rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>}
-						<span className={`shrink-0 truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
+						<span className={`${state === "choosing" ? "min-w-0" : "shrink-0"} truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
 							{t(elsewhere ? "harnessSubagent.elsewhere" : SUBAGENT_STATE[state])}
 						</span>
 					</span>
@@ -103,7 +103,9 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, projectId, taskI
 	const stoppable = [...children, ...running];
 	const inlineOpen = openId !== null && ids.split("\n").includes(openId);
 	const toggle = (id: string) => () => setOpenId((current) => (current === id ? null : id));
-	const heading = commands.length === 0 ? t.plural("harnessSubagent.activeCount", count) : active.length === 0 ? t.plural("harnessCommand.activeCount", count) : t("harnessCommand.activeMixed", { count: String(count) });
+	const choosing = active.filter((child) => child.state === "choosing").length;
+	const atWork = [count > choosing && t.plural("harnessSubagent.activeCount", count - choosing), choosing > 0 && t.plural("harnessSubagent.choosingCount", choosing)].filter(Boolean).join(" · ");
+	const heading = commands.length === 0 ? atWork : active.length === 0 ? t.plural("harnessCommand.activeCount", count) : t("harnessCommand.activeMixed", { count: String(count) });
 	return (
 		<section
 			ref={root}

@@ -7,7 +7,11 @@ import type { HarnessModelRef } from "./harness-conversation";
 import type { RateLimitWindow } from "./rate-limits";
 
 /** `measuredAt` when a later reply left this window out; absent means the reading's own time. */
-export type HarnessUsageWindow = RateLimitWindow & { measuredAt?: number };
+export type HarnessUsageWindow = RateLimitWindow & {
+	measuredAt?: number;
+	/** The reply that reported it as full was still served within the plan, so full is not spent. */
+	served?: true;
+};
 
 export interface HarnessUsageReading {
 	/** The oldest of its windows, so an age shown for the whole reading is never too fresh. */
@@ -39,11 +43,18 @@ function lowerCased(headers: Headers): Map<string, string> {
 	return new Map(Object.entries(headers).flatMap(([name, value]) => (typeof value === "string" ? [[name.toLowerCase(), value] as const] : [])));
 }
 
-function claudeWindows(headers: Map<string, string>): RateLimitWindow[] {
+/**
+ * Whether the plan itself paid for this reply. Past the limit Claude may still answer, on extra usage the user pays for:
+ * the status is then `rejected`, or the overage is named as in use, and that never counts as room.
+ */
+const claudeServesPlan = (headers: Map<string, string>): boolean =>
+	/^allowed(?:_warning)?$/.test(headers.get(`${CLAUDE_PREFIX}status`) ?? "") && headers.get(`${CLAUDE_PREFIX}overage-in-use`)?.toLowerCase() !== "true";
+
+function claudeWindows(headers: Map<string, string>): HarnessUsageWindow[] {
 	return CLAUDE_WINDOWS.flatMap(([part, id, windowMinutes]) => {
 		const used = finite(headers.get(`${CLAUDE_PREFIX}${part}-utilization`));
 		// The header is a fraction, 0 to 1. Two decimals: 0.07 * 100 is 7.000000000000001.
-		return used === null ? [] : [{ id, usedPercent: Math.round(used * 10_000) / 100, resetsAt: epochMs(headers.get(`${CLAUDE_PREFIX}${part}-reset`)), windowMinutes }];
+		return used === null ? [] : [{ id, usedPercent: Math.round(used * 10_000) / 100, resetsAt: epochMs(headers.get(`${CLAUDE_PREFIX}${part}-reset`)), windowMinutes, ...(used >= 1 && claudeServesPlan(headers) ? { served: true as const } : {}) }];
 	});
 }
 
@@ -57,7 +68,7 @@ function codexWindows(headers: Map<string, string>): RateLimitWindow[] {
 }
 
 /** The limit windows a reply's headers name for the sign-in that paid for it; empty when they name none. */
-export function usageWindowsFromHeaders(provider: string, headers: Headers): RateLimitWindow[] {
+export function usageWindowsFromHeaders(provider: string, headers: Headers): HarnessUsageWindow[] {
 	const byName = lowerCased(headers);
 	if (provider === "anthropic") return claudeWindows(byName);
 	return provider === "openai-codex" || provider === "openai" ? codexWindows(byName) : [];
@@ -95,7 +106,7 @@ export function parseUsageWindows(value: unknown): HarnessUsageWindow[] {
 		const window = record(item);
 		const usedPercent = finite(window?.usedPercent);
 		if (!window || typeof window.id !== "string" || usedPercent === null) return [];
-		return [{ id: window.id.slice(0, 40), usedPercent, resetsAt: finite(window.resetsAt), windowMinutes: finite(window.windowMinutes), ...(finite(window.measuredAt) ? { measuredAt: finite(window.measuredAt)! } : {}) }];
+		return [{ id: window.id.slice(0, 40), usedPercent, resetsAt: finite(window.resetsAt), windowMinutes: finite(window.windowMinutes), ...(finite(window.measuredAt) ? { measuredAt: finite(window.measuredAt)! } : {}), ...(window.served === true ? { served: true as const } : {}) }];
 	});
 }
 
@@ -127,7 +138,7 @@ export function isReadingFresh(reading: HarnessUsageReading, now: number): boole
 
 /** The spent window that opens last: until it does, the account is known to refuse. It counts at any age. */
 export function spentUntil(reading: HarnessUsageReading, now: number): number | null {
-	const resets = reading.windows.flatMap((window) => (window.usedPercent >= 100 && window.resetsAt !== null && window.resetsAt > now ? [window.resetsAt] : []));
+	const resets = reading.windows.flatMap((window) => (window.usedPercent >= 100 && !window.served && window.resetsAt !== null && window.resetsAt > now ? [window.resetsAt] : []));
 	return resets.length ? Math.max(...resets) : null;
 }
 

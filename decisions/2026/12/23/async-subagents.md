@@ -1,3 +1,4 @@
+Extended on 2026-12-25 by `decisions/2026/12/25/subagents-say-when-they-wait-for-an-account.md`: the call's answer waits up to 2 seconds to say whether the child starts or waits for the user.
 Extended on 2026-12-25 by `decisions/2026/12/25/write-to-and-continue-subagents.md`: the parent can write to a child, stop it, and continue one that ended, a crashed one included.
 Partially superseded on 2026-12-23 by `decisions/2026/12/23/manual-restart-parks-agents.md`. A child that has not started when a person asks for a restart is kept on disk and starts after it, without holding a lease.
 

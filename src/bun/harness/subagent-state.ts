@@ -26,6 +26,8 @@ export interface SubagentRecord extends Omit<StartedRecord, "type" | "at"> {
 	/** The user asked its parent to go on with it, by the id of what tells the parent. */
 	restart?: string;
 	end?: { at: string; notice: string; details: SubagentDetails; quiet: boolean };
+	/** It waits for the user to choose who runs it, by the id of what tells its parent; gone once it is routed. */
+	waits?: { notice: string; again?: true };
 }
 
 /** A finished child the agent has not heard of, or a Restart of one. */
@@ -42,6 +44,8 @@ export interface SubagentState {
 	children: SubagentRecord[];
 	/** In the order the children ended. */
 	notices: SubagentNotice[];
+	/** Children that wait for the user's choice, and whose parent was not told yet. */
+	waits: { notice: string; again?: true; child: SubagentRecord }[];
 }
 
 /** Runs whose prompt never reached the model. */
@@ -75,7 +79,10 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			const child = children.get(record.id);
 			if (!child || child.end) continue;
 			const { model } = record.route;
-			Object.assign(child, { route: record.route, modelLabel: undefined, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
+			Object.assign(child, { route: record.route, waits: undefined, modelLabel: undefined, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
+		} else if (record.type === "subagent-waits") {
+			const child = children.get(record.id);
+			if (child && !child.end) child.waits = { notice: record.notice, ...(record.again ? { again: true as const } : {}) };
 		} else if (record.type === "subagent-restart") {
 			const child = children.get(record.id);
 			if (!child?.end) continue;
@@ -111,6 +118,7 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 				return [{ notice: child.restart, quiet: false, restart: true as const, child: child as SubagentNotice["child"] }];
 			}),
 		],
+		waits: [...children.values()].flatMap((child) => (child.waits && !child.end && !dropped.has(child.id) && !told.has(child.waits.notice) ? [{ ...child.waits, child }] : [])),
 	};
 }
 

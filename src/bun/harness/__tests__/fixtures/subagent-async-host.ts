@@ -16,7 +16,7 @@ import { harnessIdleState, type HarnessTurnChange } from "../../board";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
-import type { SubagentDeskLimits } from "../../subagent-desk";
+import type { SubagentDeskLimits, SubagentRoutes } from "../../subagent-desk";
 import { findHarnessSessionFile } from "../../transcript";
 import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
@@ -90,6 +90,7 @@ interface Options {
 	/** The same task's second conversation. */
 	id?: string;
 	turnContext?: ConversationDeps["turnContext"];
+	prepare?: SubagentRoutes["prepare"];
 }
 
 function chat(scenario: string, script: Script, options: Options = {}) {
@@ -110,7 +111,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
 		worker: workers.place,
-		subagentRoutes: { chat: () => fixedRoutes(async () => workers.place({ chat: id })), userSpoke: () => {} },
+		subagentRoutes: { chat: () => fixedRoutes(async () => workers.place({ chat: id }), options.prepare ? { prepare: options.prepare } : {}), userSpoke: () => {} },
 		push: (event) => { events.push({ at: since(), event }); },
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async (_, change) => { board.push(change); },
@@ -340,6 +341,35 @@ const live: Record<string, () => Promise<unknown>> = {
 			answers: parts.map((part) => part.answer), wrote: parts.map((part) => part.messages),
 			same: again.handle === first.handle && again.sessionId === first.sessionId, turns: [await own(first.id), await own(again.id)], half: readFileSync(join(worktree, "half.txt"), "utf8"),
 		};
+	},
+
+	/** Nobody chose who runs the child: its parent reads so at once, is woken when that lasts, and stops it. */
+	async choosing() {
+		const read: string[] = [];
+		let closed = false;
+		const it = chat("choosing", {
+			parent: (step, messages) => {
+				read.push(messages.map((message) => message.text).join("\n"));
+				if (step === 0) return spawn("choosing", ["a"]);
+				const [child] = it.records().flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+				if (!it.records().some((record) => record.type === "subagent-waits")) return { text: "it waits for the user" };
+				return closed ? { text: "did it myself" } : { calls: [{ name: "subagent", args: { to: child.handle, task: "I do it myself", stop: true } }] };
+			},
+			child: () => ({ text: "never" }),
+		}, {
+			limits: { tellAgainMs: 1_500 },
+			prepare: (_spawn, signal, asks) => new Promise((resolve) => {
+				asks("its account is at its limit");
+				signal.addEventListener("abort", () => {
+					closed = true;
+					resolve({ ok: false, code: "cancelled", message: "stopped" });
+				});
+			}),
+		});
+		await it.send();
+		await until("the child was stopped", () => it.records().some((record) => record.type === "subagent-ended"));
+		await it.idle(2);
+		return { closed, atOnce: read[1]?.includes("is waiting for the user to choose an account, not started (its account is at its limit)"), woken: read.some((text) => text.includes("still waiting for the user to choose an account, not started")), childCalls: calls.filter((call) => call.scenario === "choosing" && call.who !== "parent").length };
 	},
 
 	/** A message to a child that waits for the user's permission approves nothing; unanswered, the child stops there and goes on with it. */

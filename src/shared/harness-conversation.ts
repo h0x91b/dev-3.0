@@ -93,10 +93,12 @@ export interface HarnessSubagentStart {
 	run?: number;
 	/** What the call did when it started none: wrote to one that had not ended, or stopped it. */
 	act?: "message" | "stop";
+	/** The call did not start it: the user had to choose who runs it first. */
+	choosing?: true;
 }
 
-/** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
-export type HarnessSubagentState = "setup" | "queued" | "running" | "approval" | "stopping";
+/** `setup`: dev3 finds who runs it. `choosing`: it has not started and waits for the user to say who does. `approval`: it runs, and one of its calls waits for the user. */
+export type HarnessSubagentState = "setup" | "choosing" | "queued" | "running" | "approval" | "stopping";
 
 /** A subagent that has not finished, as the area above the composer lists it. */
 export interface HarnessActiveSubagent extends HarnessSubagentStart {
@@ -168,6 +170,15 @@ export interface HarnessSubagentRestartPart {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+}
+
+/** A subagent that waits for the user to choose who runs it, as its parent was told. `again`: it was told before. */
+export interface HarnessSubagentWaitsPart {
+	kind: "subagent-waits";
+	subagentId: string;
+	handle: string;
+	label: string;
+	again?: true;
 }
 
 /** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
@@ -282,7 +293,7 @@ export interface HarnessTextPart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessCommandPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | HarnessCommandPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -1097,7 +1108,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "command") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "command") ? null : message.id;
 	}
 	return null;
 }

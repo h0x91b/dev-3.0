@@ -18,6 +18,9 @@ import { useDev3Launch } from "./use-dev3-launch";
 const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 const ITEM = "flex min-w-0 flex-col gap-2 border-t border-edge pt-3 first:border-t-0 first:pt-0";
 
+/** What ends by itself, and the wait with it. */
+const PASSES: ReadonlySet<string> = new Set(["limit", "refused", "signed-out"]);
+
 const NO_PROVIDERS: SubagentProvider[] = [];
 
 /** A provider whose account is still to choose, for one of the picked models. */
@@ -194,7 +197,7 @@ function AccountQuestion({ id, question, busy, jobs, cancel, onPick }: { id: str
 				<button type="button" disabled={busy} onClick={() => onPick(option.accountId, true)} className={ROLE_BUTTON} aria-describedby={`${id}-note`} data-testid="subagent-account-once">{t("subagentRoles.justOnce")}</button>
 				{cancel}
 			</div>
-			<p id={`${id}-note`} className="text-xs text-fg-3 text-pretty">{t(byKey ? "subagentRoles.noteKey" : "subagentRoles.noteSubscription", { provider: providerName })}</p>
+			<p id={`${id}-note`} className="text-xs text-fg-3 text-pretty">{t(byKey ? "subagentRoles.noteKey" : "subagentRoles.noteSubscription", { provider: providerName })}{PASSES.has(why.code) && ` ${t("subagentRoles.noteRecheck")}`}</p>
 		</>
 	);
 }
