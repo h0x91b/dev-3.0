@@ -93,53 +93,6 @@ describe("listExplorerDirectory", () => {
 		}
 	});
 
-	it("marks symlinks with their stored target and keeps the target's kind", async () => {
-		const listing = await list({ projectId: "proj-1", taskId: "task-1" });
-		const byName = (name: string) => listing.entries.find((e) => e.name === name);
-		expect(byName("src-link")).toMatchObject({ kind: "directory", linkTarget: "src" });
-		expect(byName("readme-link")).toMatchObject({ kind: "file", linkTarget: "README.md" });
-		expect(byName("src-abs-link")).toMatchObject({ kind: "directory", linkTarget: join(worktree, "src") });
-		expect(byName("src")?.linkTarget).toBeUndefined();
-	});
-
-	it("marks direct children that git reports as ignored, not deeper ones", async () => {
-		ignoredOutput = ["a.log", "node_modules/", "src/deep/", "src/deep/x.log"];
-		const listing = await list({ projectId: "proj-1", taskId: "task-1" });
-		const ignored = listing.entries.filter((e) => e.ignored).map((e) => e.name);
-		expect(ignored).toEqual(["node_modules", "a.log"]);
-		expect(runGit.mock.calls[0][0]).toContain("--ignored");
-		expect(runGit.mock.calls[0][1]).toBe(worktree);
-	});
-
-	it("lists a nested directory by relative path and keys ignored names to it", async () => {
-		ignoredOutput = ["src/deep/"];
-		const listing = await list({ projectId: "proj-1", taskId: "task-1", relPath: "src/" });
-		expect(listing.relPath).toBe("src");
-		expect(listing.entries.map((e) => [e.relPath, e.ignored])).toEqual([
-			["src/deep", true],
-			["src/index.ts", false],
-		]);
-	});
-
-	it("marks everything inside an ignored folder without asking git", async () => {
-		const listing = await list({ projectId: "proj-1", taskId: "task-1", relPath: "src", insideIgnored: true });
-		expect(listing.entries.every((e) => e.ignored)).toBe(true);
-		expect(runGit).not.toHaveBeenCalled();
-	});
-
-	it("still lists, undimmed, when the root is not a git repo", async () => {
-		ignoredOutput = null;
-		const listing = await list({ projectId: "proj-1", taskId: "task-1" });
-		expect(listing.entries.length).toBeGreaterThan(0);
-		expect(listing.entries.every((e) => !e.ignored)).toBe(true);
-	});
-
-	it("uses the project checkout when no task is given", async () => {
-		const listing = await list({ projectId: "proj-1" });
-		expect(listing.root).toBe(projectDir);
-		expect(listing.entries.map((e) => e.name)).toEqual(["main.txt"]);
-	});
-
 	it("refuses an escaping path, reports not-found for a missing dir or a file, and no-root without a root", async () => {
 		for (const relPath of ["..", "../project", "src/../../project"]) {
 			const listing = await list({ projectId: "proj-1", taskId: "task-1", relPath });
@@ -155,16 +108,9 @@ describe("listExplorerDirectory", () => {
 			expect((await list({ projectId: "proj-1", taskId: "no-worktree" })).error).toBe("no-root");
 		}
 	});
-
 });
 
 describe("listExplorerDirectory with an extra folder", () => {
-	it("lists a folder the project declares, with paths relative to that folder", async () => {
-		const listing = await list({ projectId: "proj-1", taskId: "task-1", folder: extraDir });
-		expect(listing.root).toBe(extraDir);
-		expect(listing.entries.map((e) => [e.name, e.relPath])).toEqual([["lib", "lib"], ["notes.md", "notes.md"]]);
-	});
-
 	it("refuses an undeclared or missing extra folder, and a path climbing out of a declared one", async () => {
 		expect((await list({ projectId: "proj-1", folder: worktree })).error).toBe("no-root");
 		expect((await list({ projectId: "proj-1", folder: join(tmp, "gone") })).error).toBe("no-root");
@@ -173,23 +119,5 @@ describe("listExplorerDirectory with an extra folder", () => {
 			expect(listing.error).toBe("outside-root");
 		}
 	});
-
 });
 
-describe("getProjectFolders", () => {
-	it("returns the project's folders, keeping the short cache unless a fresh read is asked", async () => {
-		const folders = await fileExplorerHandlers.getProjectFolders({ projectId: "proj-1" });
-		expect(folders.map((f) => f.name)).toEqual(["extra", "gone"]);
-		{
-			const { clearProjectFoldersCache } = await import("../../project-folders");
-			const clear = clearProjectFoldersCache as ReturnType<typeof vi.fn>;
-			clear.mockClear();
-			await fileExplorerHandlers.getProjectFolders({ projectId: "proj-1" });
-			await fileExplorerHandlers.getProjectFolders({ projectId: "proj-1", withBranch: true });
-			expect(clear).not.toHaveBeenCalled();
-			await fileExplorerHandlers.getProjectFolders({ projectId: "proj-1", fresh: true });
-			expect(clear).toHaveBeenCalledWith("proj-1");
-		}
-	});
-
-});

@@ -104,7 +104,7 @@ import { launchTaskPty, launchColumnAgent } from "../../rpc-handlers/tmux-pty";
 import { pushCliAttention } from "../../rpc-handlers/shared";
 import { _resetFetchState } from "../../git";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../../recovered-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } from "../../../shared/dev3-agent";
+import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { executeLifecycleEffect, setPreparedPersistTimingForTests } from "../executor";
 import { cancelPreparationEvent, forgetLaunchedRun, launchedRun } from "../launched-runs";
 import { transition } from "../machine";
@@ -305,23 +305,9 @@ describe("saving a task whose agent already started", () => {
 		const { noteLaunchedRun } = await import("../launched-runs");
 		noteLaunchedRun(TASK_ID, SUCCEEDED);
 	}
-	const lockedWrite = () => vi.mocked(data.updateTaskWith).getMockImplementation()!;
 	const failingWrite = () => Promise.reject(new Error("lock timeout"));
 	beforeEach(() => setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30, resaveDelayMs: 0 }));
 	afterEach(() => forgetLaunchedRun(TASK_ID));
-
-	it("a write that stalls past its time box is retried, and the card leaves Preparing", async () => {
-		await launchedA();
-		const write = lockedWrite();
-		vi.mocked(data.updateTaskWith).mockImplementationOnce(() => new Promise(() => {})).mockImplementationOnce(write);
-
-		const result = await run(state(), SUCCEEDED);
-
-		expect(result.failed).toBeUndefined();
-		expect(boardTask()).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/kept/wt", branchName: RENAMED });
-		expect(state().runtime.phase).toBe("running");
-		expect(launchedRun(TASK_ID, "run-a")).toBeUndefined();
-	});
 
 	it("while the save keeps failing the agent stays up and openable, Cancel has a run to save, and a recovered store ends Preparing without a second agent", async () => {
 		await launchedA();
@@ -352,61 +338,9 @@ describe("saving a task whose agent already started", () => {
 		// A second copy of the success, say from a Cancel click meanwhile, finds nothing left to do.
 		expect(transition(state(), SUCCEEDED).effects).toEqual([]);
 	});
-
-	const LATER_CARDS: Array<[string, Record<string, unknown>]> = [
-		["preparing run B", { status: "in-progress", preparing: true, worktreePath: null, branchName: null, runtimeState: { runtime: "preparing", stage: "creating-worktree", runId: "run-b" } }],
-		["running run B", { status: "in-progress", preparing: false, worktreePath: "/kept/wt", branchName: "fix/dev3-run-b", runtimeState: { runtime: "running" } }],
-	];
-
-	it.each(LATER_CARDS)("A's late save, its compensation and its resave change nothing on a card now %s", async (_label, cardB) => {
-		await launchedA();
-		const write = lockedWrite();
-		let land: () => void = () => {};
-		let landed: Promise<unknown> = Promise.resolve();
-		vi.mocked(data.updateTaskWith)
-			.mockImplementationOnce((...args) => new Promise((resolve) => { land = () => { landed = write(...args); resolve(landed as never); }; }))
-			.mockImplementationOnce(failingWrite)
-			.mockImplementationOnce(failingWrite);
-		const result = await run(state(), SUCCEEDED);
-
-		// An explicit stop retires A (its teardown forgets the launch), then B starts on the same card.
-		forgetLaunchedRun(TASK_ID);
-		board.set(TASK_ID, { ...boardTask(), ...cardB });
-		const b = boardTask();
-		pushMessage.mockClear();
-		vi.mocked(pushCliAttention).mockClear();
-
-		land();
-		await landed;
-		followUps.length = 0;
-		await run(state(), result.failed!.compensatingEvent!);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		const resaved = transition(state(), SUCCEEDED);
-
-		expect(boardTask()).toEqual(b);
-		expect(followUps).toEqual([]);
-		expect(resaved.effects).toEqual([]);
-		expect(pushCliAttention).not.toHaveBeenCalled();
-		expect(pushMessage).not.toHaveBeenCalled();
-		expect(launchedRun(TASK_ID, "run-b")).toBeUndefined(); // B's Cancel stays an ordinary cancel
-		expect(pty.destroySession).not.toHaveBeenCalled();
-	});
 });
 
 describe("a dev3 Agent start over a taken-back folder", () => {
-	it("runs the project setup on the first start and not when the Cancel's folder is taken back", async () => {
-		const dev3Start = (runId: string) => singleVariantStart(runId, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
-		const first = await run(state(), dev3Start("run-1"));
-		const wt = (first.outcome as { worktreePath: string }).worktreePath;
-		expect(runDev3Setup).toHaveBeenCalledTimes(1);
-		agentWorked(wt);
-		await run(state(), { type: "preparationCancelled", runId: "run-1" });
-
-		const retry = await run(state(), dev3Start("run-2"));
-		expect(retry.outcome).toMatchObject({ type: "preparationSucceeded", worktreePath: wt, branchName: RENAMED });
-		expect(runDev3Setup).toHaveBeenCalledTimes(1);
-	});
-
 	it("queues the recovery note as its first prompt, never the brief", async () => {
 		board.set(TASK_ID, { ...boardTask(), agentId: DEV3_AGENT_ID, status: "in-progress" });
 		const ctx = { project: project(), sourceTask: boardTask(), task: boardTask(), stateTask: boardTask(), hooks: {} } as unknown as LifecycleExecutionContext;

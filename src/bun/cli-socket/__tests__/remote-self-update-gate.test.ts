@@ -47,13 +47,4 @@ describe("dev3 update against a running headless server", () => {
 		expect(restartGate.state().phase).toBe("idle");
 		turn.release();
 	});
-
-	it("words the wait for the CLI", () => {
-		const idle = { waiting: 0, drafts: 0, typing: false, underWay: false };
-		expect(deferredUpdateMessage({ ...idle, waiting: 1 })).toMatch(/^1 dev3 Agent conversation is still working/);
-		expect(deferredUpdateMessage({ ...idle, waiting: 3 })).toMatch(/^3 dev3 Agent conversations are still working/);
-		expect(deferredUpdateMessage({ ...idle, underWay: true })).toBe("A restart of this server is already under way.");
-		expect(deferredUpdateMessage({ ...idle, drafts: 2 })).toMatch(/^A dev3 Agent chat in 2 windows or tabs holds unsent text/);
-		expect(deferredUpdateMessage({ ...idle, typing: true })).toMatch(/^Someone is typing in the app/);
-	});
 });

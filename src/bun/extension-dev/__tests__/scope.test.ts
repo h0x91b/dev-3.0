@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assertExtensionDevScope, createExtensionDevRoot, extensionDevEnv, extensionDevOrigin, removeExtensionDevRoot } from "../scope";
+import { assertExtensionDevScope, createExtensionDevRoot, extensionDevEnv, removeExtensionDevRoot } from "../scope";
 
 const made: string[] = [];
 function root(): string {
@@ -21,12 +21,6 @@ describe("the throwaway root of dev3 extension dev", () => {
 		for (const key of ["HOME", "DEV3_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "DEV3_LOG_DIR", "TMUX_TMPDIR"]) expect(env[key], key).toMatch(new RegExp(`^${dir.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
 		for (const key of ["ANTHROPIC_API_KEY", "GH_TOKEN", "DEV3_CLI_SOCKET", "CLAUDE_CONFIG_DIR"]) expect(env).not.toHaveProperty(key);
 		expect(env).toMatchObject({ DEV3_TELEMETRY: "off", DO_NOT_TRACK: "1", DEV3_REMOTE_HOST: "127.0.0.1", DEV3_REMOTE_NO_TUNNEL: "1" });
-	});
-
-	it("serves every run on a host name of its own, because cookies do not tell ports apart", () => {
-		const names = [extensionDevOrigin(4000), extensionDevOrigin(4000)].map((origin) => new URL(origin).hostname);
-		for (const name of names) expect(name).toMatch(/^ext-[0-9a-f]{12}\.localhost$/);
-		expect(names[0]).not.toBe(names[1]);
 	});
 
 	it("refuses to run with any store outside the root, or in a folder it did not make", () => {

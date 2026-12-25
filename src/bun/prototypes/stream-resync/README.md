@@ -124,12 +124,6 @@ identical uninterrupted stream.
 | `fake-transport.ts` | In-memory `FakeLink` with scripted drop/duplicate/hold/disconnect. |
 | `harness.ts` | Wires sequencer + ground truth + clients; drives scenarios. |
 
-## Run
-
-```bash
-bun run test:stream-resync-spike
-```
-
 ## If this rule is adopted (production follow-ups, not done here)
 
 This spike deliberately changes no production code. Adopting the rule would need,
@@ -146,5 +140,4 @@ outside this prototype:
 
 ## Removal
 
-Delete `src/bun/prototypes/stream-resync/` and the `test:stream-resync-spike`
-package script. No daemon, stored state, migration, or production import to undo.
+Delete `src/bun/prototypes/stream-resync/`. No daemon, stored state, migration, or production import to undo.

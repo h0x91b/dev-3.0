@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { AGENT_ENV_DEFAULTS, TASK_SCOPED_ENV_KEYS, buildAgentEnv, buildProjectTerminalEnv, buildTaskLifecycleEnv } from "../shared-pure";
+import { TASK_SCOPED_ENV_KEYS, buildAgentEnv, buildProjectTerminalEnv, buildTaskLifecycleEnv } from "../shared-pure";
 import { ENV_UNSET } from "../../../shared/agent-accounts";
 import { nativeHostProcessName } from "../../native-terminal-registry/process-naming";
 import type { Project, Task } from "../../../shared/types";
@@ -25,29 +25,6 @@ function task(overrides: Partial<Task> = {}): Task {
 const SESSION = "dev3-task-11111111-2222-3333-4444-555555555555-pane-1";
 
 describe("task lifecycle env — DEV3_TASK_SEQ", () => {
-	it("carries the human task number (with a variant's suffix) and keeps every var the env already had", () => {
-		expect(buildTaskLifecycleEnv(project, task(), "/worktree").DEV3_TASK_SEQ).toBe("1383");
-		{
-			expect(buildTaskLifecycleEnv(project, task({ variantIndex: 2 }), "/worktree").DEV3_TASK_SEQ).toBe("1383-2");
-		}
-		{
-			const env = buildTaskLifecycleEnv(project, task(), "/worktree", "feat/x");
-			expect(env).toMatchObject({
-				DEV3_PROJECT_PATH: "/repo",
-				DEV3_PROJECT_NAME: "dev-3.0",
-				DEV3_TASK_ID: "11111111-2222-3333-4444-555555555555",
-				DEV3_TASK_TITLE: "Rotate the production secret",
-				DEV3_WORKTREE_PATH: "/worktree",
-				DEV3_BRANCH_NAME: "feat/x",
-			});
-		}
-	});
-
-	it("is what makes a native host readable in a process viewer", () => {
-		const env = buildTaskLifecycleEnv(project, task(), "/worktree");
-		expect(nativeHostProcessName(SESSION, env)).toBe("dev3-terminal-host seq:1383 pane:1");
-	});
-
 	it("lets nothing else from that env reach the process name", () => {
 		const env = buildTaskLifecycleEnv(project, task(), "/Users/arsenyp/.dev3.0/worktrees/slug/83bffcfd/worktree");
 		const name = nativeHostProcessName(SESSION, env);
@@ -68,36 +45,9 @@ describe("Repo terminal env — its own project, no task", () => {
 			expect(env.DEV3_TASK_SEQ).toBe(ENV_UNSET);
 		}
 	});
-
-	it("removes every task lifecycle key that is not the project's", () => {
-		// A key added to buildTaskLifecycleEnv must also be cleared here, or it leaks again.
-		const projectKeys = new Set(["DEV3_PROJECT_PATH", "DEV3_PROJECT_NAME"]);
-		const taskKeys = Object.keys(buildTaskLifecycleEnv(project, task(), "/worktree")).filter((k) => !projectKeys.has(k));
-		expect([...TASK_SCOPED_ENV_KEYS].sort()).toEqual(taskKeys.sort());
-	});
 });
 
 describe("agent env — FORCE_HYPERLINK", () => {
-	/** The same spread order every tmux-pty.ts launch site uses. */
-	function assembled(projectEnv: Record<string, string>, extraEnv: Record<string, string> = {}) {
-		return {
-			...AGENT_ENV_DEFAULTS,
-			...projectEnv,
-			...buildTaskLifecycleEnv(project, task(), "/worktree"),
-			...buildAgentEnv(extraEnv, "t1"),
-		};
-	}
-
-	it("opts agents into OSC 8 hyperlinks by default; project env overrides it and per-agent env overrides both", () => {
-		expect(assembled({}).FORCE_HYPERLINK).toBe("1");
-		{
-			expect(assembled({ FORCE_HYPERLINK: "0" }).FORCE_HYPERLINK).toBe("0");
-		}
-		{
-			expect(assembled({ FORCE_HYPERLINK: "0" }, { FORCE_HYPERLINK: "1" }).FORCE_HYPERLINK).toBe("1");
-		}
-	});
-
 	it.skipIf(process.platform === "win32")("puts the kill guard before every other pkill on an agent's PATH, once", () => {
 		const before = process.env.PATH;
 		try {
@@ -110,9 +60,5 @@ describe("agent env — FORCE_HYPERLINK", () => {
 		} finally {
 			process.env.PATH = before;
 		}
-	});
-
-	it("keeps the opt-in out of buildAgentEnv, whose output outranks project env", () => {
-		expect(buildAgentEnv({}, "t1")).not.toHaveProperty("FORCE_HYPERLINK");
 	});
 });

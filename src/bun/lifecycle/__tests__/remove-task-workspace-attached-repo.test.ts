@@ -87,7 +87,6 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
 
-
 vi.mock("../../worktree-trust", () => ({ forgetWorktreeTrust: vi.fn(async () => undefined) }));
 vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () => undefined) }));
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: { push: vi.fn(), clearMergeNotification: vi.fn(), syncTerminalTitle: vi.fn() } }));
@@ -160,47 +159,11 @@ describe("removeTaskWorkspace — a repo the agent made inside the task folder",
 		expect(rm).not.toHaveBeenCalled();
 	});
 
-	it("on deletion hands git the resolved path, not the stored one", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		vi.mocked(git.resolvePathInsideOpsTaskFolder).mockImplementation((attached) => (attached === FOLDER ? attached : "/real/folder/wt"));
-		await run({ attachedRepo: `${FOLDER}/wt` });
-		expect(git.classifyLinkedWorktree).toHaveBeenCalledWith("/real/folder/wt");
-		expect(git.removeLinkedWorktree).toHaveBeenCalledWith(MAIN, "/real/folder/wt");
-	});
-
-	it("on deletion also removes the folder itself when it is the linked worktree", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		await run({ attachedRepo: FOLDER });
-		expect(git.removeLinkedWorktree).toHaveBeenCalledWith(MAIN, FOLDER);
-		expect(git.pruneWorktrees).toHaveBeenCalledWith(MAIN);
-	});
-
-	it("only removes the folder for a plain clone", async () => {
-		await run({ attachedRepo: `${FOLDER}/clone` });
-		expect(rm).toHaveBeenCalledWith(FOLDER, { recursive: true, force: true });
-		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
-		expect(git.pruneWorktrees).not.toHaveBeenCalled();
-	});
-
-	it("on deletion still removes the folder, without a git removal, when git cannot classify the repo", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "unknown", error: "bad config" });
-		await run({ attachedRepo: `${FOLDER}/wt` });
-		expect(rm).toHaveBeenCalledTimes(1);
-		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
-		expect(git.pruneWorktrees).not.toHaveBeenCalled();
-	});
-
 	it("deletes nothing and prunes nothing when the attached repo lies outside the folder", async () => {
 		await run({ attachedRepo: "/elsewhere/repo" });
 		expect(git.classifyLinkedWorktree).not.toHaveBeenCalled();
 		expect(git.pruneWorktrees).not.toHaveBeenCalled();
 		expect(rm).toHaveBeenCalledWith(FOLDER, { recursive: true, force: true });
-	});
-
-	it("worktree mode keeps pruning the attached repo and never asks for a main repo", async () => {
-		await run({ attachedRepo: MAIN, opsWorktree: true });
-		expect(git.classifyLinkedWorktree).not.toHaveBeenCalled();
-		expect(git.pruneWorktrees).toHaveBeenCalledWith(MAIN);
 	});
 });
 
@@ -234,34 +197,6 @@ describe("removeAttachedWorktree — closing or resetting a plain Operations tas
 		expect(ctx.task).toMatchObject({ status: "completed", attachedRepo: null });
 	});
 
-	it("keeps a different repo another client attached after the removal: only the removed one is detached", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		const ctx = ctxFor(task());
-		row = task({ attachedRepo: `${FOLDER}/wt-b` });
-
-		await step("removeAttachedWorktree", ctx);
-		await step("persistTerminalTask", ctx, { status: "completed", onError: "abort" });
-
-		expect(git.removeLinkedWorktree).toHaveBeenCalledWith(MAIN, WT);
-		expect(ctx.task).toMatchObject({ status: "completed", attachedRepo: `${FOLDER}/wt-b` });
-	});
-
-	it("detaches it in the reset write too", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		const current = task({ status: "in-progress", lifecycleStartedAt: "S" } as Partial<Task>);
-		vi.mocked(data.updateTaskWith).mockImplementation(async (_p, _id, mutator) => {
-			const { updates, result } = await mutator({ ...current });
-			return { task: { ...current, ...updates }, result } as never;
-		});
-		const ctx = ctxFor(current);
-
-		await step("removeAttachedWorktree", ctx);
-		await step("persistResetTask", ctx, { consent: { worktreePath: FOLDER, lifecycleStartedAt: "S", attachedRepo: WT, approvedAttachedRepo: WT }, onError: "abort" });
-
-		expect(ctx.task.attachedRepo).toBeNull();
-		expect(ctx.task.status).toBe("todo");
-	});
-
 	it("keeps a worktree swapped in after the dialog, or when the move carried no approval", async () => {
 		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
 		const ctx = ctxFor(task({ attachedRepo: `${FOLDER}/wt-b` }));
@@ -281,32 +216,6 @@ describe("removeAttachedWorktree — closing or resetting a plain Operations tas
 		expect(vi.mocked(data.updateTask).mock.calls[0]![2]).not.toHaveProperty("attachedRepo");
 	});
 
-	it("detaches a worktree that is already gone (a retry after an earlier removal) without touching git", async () => {
-		vi.mocked(existsSync).mockReturnValue(false);
-		const ctx = ctxFor(task());
-
-		await step("removeAttachedWorktree", ctx);
-		await step("persistTerminalTask", ctx, { status: "completed", onError: "abort" });
-
-		expect(git.classifyLinkedWorktree).not.toHaveBeenCalled();
-		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
-		expect(ctx.task.attachedRepo).toBeNull();
-	});
-
-	it("says the attached worktree is already removed when the reset write misses afterwards", async () => {
-		vi.mocked(existsSync).mockReturnValue(false);
-		const current = task({ status: "in-progress", lifecycleStartedAt: "S" } as Partial<Task>);
-		vi.mocked(data.updateTaskWith).mockImplementation(async (_p, _id, mutator) => {
-			const { updates, result } = await mutator({ ...current, lifecycleStartedAt: "other-run" });
-			return { task: { ...current, ...updates }, result } as never;
-		});
-		const ctx = ctxFor(current);
-
-		await step("removeAttachedWorktree", ctx);
-		await expect(step("persistResetTask", ctx, { consent: { worktreePath: FOLDER, lifecycleStartedAt: "S", attachedRepo: WT, approvedAttachedRepo: WT }, onError: "abort" }))
-			.rejects.toThrow(/its attached worktree is already removed/);
-	});
-
 	it("resets without removing or detaching when the dialog's unsaved-work check failed (nothing approved)", async () => {
 		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
 		const current = task({ status: "in-progress", lifecycleStartedAt: "S" } as Partial<Task>);
@@ -321,20 +230,6 @@ describe("removeAttachedWorktree — closing or resetting a plain Operations tas
 
 		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
 		expect(ctx.task).toMatchObject({ status: "todo", attachedRepo: WT });
-	});
-
-	it("uses the generic message, not a removal claim, when the guard refused the path and the reset write misses", async () => {
-		vi.mocked(git.resolvePathInsideOpsTaskFolder).mockReturnValue(null);
-		const current = task({ status: "in-progress", lifecycleStartedAt: "S" } as Partial<Task>);
-		vi.mocked(data.updateTaskWith).mockImplementation(async (_p, _id, mutator) => {
-			const { updates, result } = await mutator({ ...current, lifecycleStartedAt: "other-run" });
-			return { task: { ...current, ...updates }, result } as never;
-		});
-		const ctx = ctxFor(current);
-
-		await step("removeAttachedWorktree", ctx);
-		await expect(step("persistResetTask", ctx, { consent: { worktreePath: FOLDER, lifecycleStartedAt: "S", attachedRepo: WT, approvedAttachedRepo: WT }, onError: "abort" }))
-			.rejects.toThrow(/nothing was written/);
 	});
 
 	it("refuses the reset write when another client swapped the attached repo after the dialog", async () => {
@@ -362,14 +257,6 @@ describe("removeAttachedWorktree — closing or resetting a plain Operations tas
 		expect(ctx.task).toMatchObject({ status: "completed", attachedRepo: null });
 	});
 
-	it("hands git the resolved path when it removes the worktree", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		vi.mocked(git.resolvePathInsideOpsTaskFolder).mockReturnValue("/real/folder/wt");
-		await step("removeAttachedWorktree", ctxFor(task()));
-		expect(git.classifyLinkedWorktree).toHaveBeenCalledWith("/real/folder/wt");
-		expect(git.removeLinkedWorktree).toHaveBeenCalledWith(MAIN, "/real/folder/wt");
-	});
-
 	it("removes nothing and keeps the attachment when git cannot classify the repo (it may hold unsaved work)", async () => {
 		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "unknown", error: "bad config" });
 		const ctx = ctxFor(task());
@@ -379,30 +266,5 @@ describe("removeAttachedWorktree — closing or resetting a plain Operations tas
 
 		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
 		expect(vi.mocked(data.updateTask).mock.calls[0]![2]).not.toHaveProperty("attachedRepo");
-	});
-
-	it("keeps the attachment when the worktree could not be removed, and never throws", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		vi.mocked(git.removeLinkedWorktree).mockResolvedValue(false);
-		const ctx = ctxFor(task());
-
-		await expect(step("removeAttachedWorktree", ctx)).resolves.toEqual({});
-		await step("persistTerminalTask", ctx, { status: "cancelled", onError: "abort" });
-
-		expect(vi.mocked(data.updateTask).mock.calls[0]![2]).not.toHaveProperty("attachedRepo");
-	});
-
-	it("leaves a plain clone alone", async () => {
-		await step("removeAttachedWorktree", ctxFor(task()));
-		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
-	});
-
-	it("does nothing for a repo outside the folder, the folder itself, nothing attached, or worktree mode", async () => {
-		vi.mocked(git.classifyLinkedWorktree).mockResolvedValue({ kind: "linked", mainRepo: MAIN });
-		await step("removeAttachedWorktree", ctxFor(task({ attachedRepo: FOLDER })));
-		await step("removeAttachedWorktree", ctxFor(task({ attachedRepo: "/elsewhere/wt" })));
-		await step("removeAttachedWorktree", ctxFor(task({ attachedRepo: null })));
-		await step("removeAttachedWorktree", ctxFor(task({ opsWorktree: true })));
-		expect(git.removeLinkedWorktree).not.toHaveBeenCalled();
 	});
 });

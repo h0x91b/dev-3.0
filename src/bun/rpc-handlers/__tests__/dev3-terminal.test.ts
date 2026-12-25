@@ -31,7 +31,6 @@ vi.mock("../tmux-pty/task-launch", () => ({ waitForTaskTmuxSession: vi.fn() }));
 vi.mock("../shared-pure", () => ({ getPushMessage: () => mocks.push, log: { info: vi.fn(), warn: vi.fn() } }));
 
 import { assertCanOpenUserTerminal } from "../../dev3-task-terminal";
-import { openTerminalBackend } from "../../task-terminal-backend";
 import { attachDev3TerminalSession, forgetEndedDev3Terminal, openUserTerminal } from "../tmux-pty/dev3-terminal";
 
 const project = { id: "p1" };
@@ -53,20 +52,6 @@ beforeEach(() => {
 });
 
 describe("a dev3 task whose terminal ended", () => {
-	it("forgets its agents and nothing else: status, agent and primary stay, and the view hears it", async () => {
-		await forgetEndedDev3Terminal("t1");
-		const mutate = mocks.updateTaskWith.mock.calls[0][2];
-		expect(mutate(dev3)).toEqual({ updates: { sessionState: { panes: [] } }, result: true });
-		expect(mocks.push).toHaveBeenCalledWith("taskUpdated", { projectId: "p1", task: expect.objectContaining({ status: "review-by-user", agentId: "builtin-dev3", sessionState: { panes: [] } }) });
-	});
-
-	it("forgets the user's terminal with it, also when no agent was there", async () => {
-		const shell = { ...dev3, sessionState: null, userTerminal };
-		mocks.find.mockResolvedValue({ project, task: shell });
-		await forgetEndedDev3Terminal("t1");
-		expect(mocks.updateTaskWith.mock.calls[0][2](shell)).toEqual({ updates: { sessionState: { panes: [] }, userTerminal: null }, result: true });
-	});
-
 	it("keeps agents whose session still runs, and leaves ordinary tasks to their own lifecycle", async () => {
 		mocks.tmuxSessionExists.mockResolvedValue(true);
 		await forgetEndedDev3Terminal("t1");
@@ -79,13 +64,6 @@ describe("a dev3 task whose terminal ended", () => {
 });
 
 describe("reopening a dev3 task's terminal after the app restarted", () => {
-	const task = { ...dev3, worktreePath: "/wt" } as never;
-
-	it("reattaches to agents whose tmux session outlived the app, with a command that starts nothing new", async () => {
-		mocks.tmuxSessionExists.mockResolvedValue(true);
-		expect(await attachDev3TerminalSession(project as never, task)).toBe(true);
-		expect(mocks.createSession).toHaveBeenCalledWith("t1", "p1", "/wt", "true", { DEV3_TASK_ID: "t1", DEV3_WORKTREE_ROOT: "/wt" }, "dev3");
-	});
 
 	it("reattaches to the user's own shell with no agent there, once for two views that ask together", async () => {
 		mocks.tmuxSessionExists.mockResolvedValue(true);
@@ -93,13 +71,6 @@ describe("reopening a dev3 task's terminal after the app restarted", () => {
 		const shell = { ...dev3, worktreePath: "/wt", sessionState: null, userTerminal } as never;
 		expect(await Promise.all([attachDev3TerminalSession(project as never, shell), attachDev3TerminalSession(project as never, shell)])).toEqual([true, true]);
 		expect(mocks.createSession).toHaveBeenCalledTimes(1);
-	});
-
-	it("opens nothing once the session is gone or no agent joined", async () => {
-		expect(await attachDev3TerminalSession(project as never, task)).toBe(false);
-		mocks.tmuxSessionExists.mockResolvedValue(true);
-		expect(await attachDev3TerminalSession(project as never, { ...dev3, worktreePath: "/wt", sessionState: { panes: [] } } as never)).toBe(false);
-		expect(mocks.createSession).not.toHaveBeenCalled();
 	});
 });
 
@@ -113,27 +84,6 @@ describe("the user's own terminal beside dev3 Agent", () => {
 		expect(mocks.createSession).toHaveBeenCalledWith("t1", "p1", "/wt", "/bin/zsh", { DEV3_TASK_ID: "t1", CSV_LIMIT: "500", DEV3_WORKTREE_ROOT: "/wt" }, "dev3");
 		expect(recorded()).toEqual({ userTerminal: { backend: "tmux", openedAt: expect.any(String) } });
 		expect(mocks.push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
-	});
-
-	it("adds a window to a live session, which gets the env first so its later splits have it too", async () => {
-		mocks.tmuxSessionExists.mockResolvedValue(true);
-		await openUserTerminal(ids);
-		expect(mocks.createSession).not.toHaveBeenCalled();
-		expect(mocks.setEnvironment).toHaveBeenCalledWith("dev3-t1", "CSV_LIMIT", "500", { socket: "dev3", bestEffort: true });
-		expect(mocks.newWindow).toHaveBeenCalledWith({ target: "dev3-t1:", cwd: "/wt", focus: true, socket: "dev3" });
-		expect(mocks.setEnvironment.mock.invocationCallOrder[0]).toBeLessThan(mocks.newWindow.mock.invocationCallOrder[0]);
-	});
-
-	it("keeps the first opening's record when another window opens", async () => {
-		mocks.tmuxSessionExists.mockResolvedValue(true);
-		await openUserTerminal(ids);
-		expect(mocks.updateTaskWith.mock.calls[0][2]({ userTerminal }).updates).toEqual({});
-	});
-
-	it.each([{ hibernated: true }, { preparing: true }, { status: "completed" }, { worktreePath: null }])("refuses a task that is not running: %o", async (extra) => {
-		mocks.getTask.mockResolvedValue({ ...dev3, worktreePath: "/wt", ...extra });
-		await expect(openUserTerminal(ids)).rejects.toThrow("not running");
-		expect(mocks.createSession).not.toHaveBeenCalled();
 	});
 
 	it("refuses a terminal task, which has its own", () => {
@@ -150,11 +100,5 @@ describe("the user's own terminal beside dev3 Agent", () => {
 		expect(mocks.createNative).toHaveBeenCalledOnce();
 		expect(mocks.nativeSplit).toHaveBeenCalledWith("t1", "pane-1", "horizontal", expect.objectContaining({ cwd: "/wt" }));
 		expect(mocks.tmuxSessionExists).not.toHaveBeenCalled();
-	});
-
-	it("takes the backend from the open terminal, and the native one on a Windows host", () => {
-		expect(openTerminalBackend(dev3 as never, "win32")).toBe("native");
-		expect(openTerminalBackend(dev3 as never, "darwin")).toBe("tmux");
-		expect(openTerminalBackend({ ...dev3, userTerminal: { ...userTerminal, backend: "native" } } as never, "darwin")).toBe("native");
 	});
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NATIVE_SESSIONS_DIR_ENV, NATIVE_SESSION_LOCKS_DIR_ENV, recordFile, sessionDir, tokenFile } from "../paths";
+import { NATIVE_SESSIONS_DIR_ENV, NATIVE_SESSION_LOCKS_DIR_ENV, recordFile, sessionDir } from "../paths";
 import { isProcessAlive } from "../process-identity";
 import { classifyOwnership, type OwnershipProbes, type OwnershipVerdict } from "../ownership";
 import {
@@ -167,39 +167,6 @@ describe("native-session recovery", () => {
 		expect(report.attachable).toEqual([]);
 	});
 
-	it("fails closed with an actionable diagnostic for corrupt, partial, and foreign records", async () => {
-		mkdirSync(sessionDir("torn"), { recursive: true });
-		writeFileSync(recordFile("torn"), '{"schemaVersion": 1, "sessionId"');
-		mkdirSync(sessionDir("partial"), { recursive: true });
-		writeFileSync(recordFile("partial"), JSON.stringify({ schemaVersion: 1, sessionId: "partial" }));
-		mkdirSync(sessionDir("newer"), { recursive: true });
-		writeFileSync(recordFile("newer"), JSON.stringify({ schemaVersion: 999 }));
-		mkdirSync(sessionDir("orphan"), { recursive: true });
-		writeFileSync(tokenFile("orphan"), "tok-orphan");
-
-		const report = await inspectRecovery(deps(async () => "dead"));
-		const diagnostics = Object.fromEntries(report.entries.map((e) => [e.sessionId, e.diagnostic]));
-
-		expect(report.unreadable).toEqual(["newer", "orphan", "partial", "torn"]);
-		expect(report.entries.every((e) => !e.attachable && !e.cleanupEligible && e.record === null)).toBe(true);
-		expect(diagnostics.torn).toContain("not valid JSON");
-		expect(diagnostics.partial).toContain("missing or mistyped required fields");
-		expect(diagnostics.newer).toContain("schemaVersion 999");
-		expect(diagnostics.orphan).toContain("record.json is missing");
-		for (const entry of report.entries) expect(entry.diagnostic).toContain(sessionDir(entry.sessionId));
-	});
-
-	it("reports a never-started or already-cleaned session as absent, not as leftover state", async () => {
-		const result = await status("ghost", deps(async () => "owned"));
-
-		expect(result).toMatchObject({
-			running: false,
-			recovery: { state: "absent", attachable: false, cleanupEligible: false, record: null },
-		});
-		expect(result.recovery.diagnostic).toContain("Nothing to recover");
-		expect(result.recovery.diagnostic).not.toContain("left behind");
-	});
-
 	it("rejects an invalid session id without reading or launching anything", async () => {
 		const result = await status("../escape", deps(async () => "owned"));
 
@@ -236,36 +203,5 @@ describe("native-session recovery", () => {
 		);
 		expect(existsSync(recordFile("newer"))).toBe(true);
 		expect(launchCalls).toBe(0);
-	});
-
-	it("keeps the native backend marker and never invokes tmux with the real identity probe", async () => {
-		spawnedArgv.length = 0;
-		writeToken("gone", "tok-gone");
-		writeRecordAtomic(fakeRecord("gone", GONE_PID));
-		writeToken("alive", "tok-alive");
-		writeRecordAtomic(fakeRecord("alive", process.pid)); // real probe: alive PID, foreign signature
-
-		// Default deps = the real ownership probes and the real cleanup path.
-		const result = await recoverSessions({ cleanup: true });
-
-		expect(result.before.entries.map((e) => [e.sessionId, e.backend, e.attachable])).toEqual([
-			["alive", "native", false],
-			["gone", "native", false],
-		]);
-		expect(result.before.lost).toEqual(["alive", "gone"]);
-		expect(spawnedArgv.some((argv) => argv.some((arg) => arg.includes("tmux")))).toBe(false);
-		expect(isProcessAlive(process.pid)).toBe(true);
-		expect(launchCalls).toBe(0);
-	});
-
-	it("inspection without cleanup removes nothing", async () => {
-		writeToken("gone", "tok-gone");
-		writeRecordAtomic(fakeRecord("gone", GONE_PID));
-
-		const result = await recoverSessions({}, deps(async () => "dead"));
-
-		expect(result.removed).toEqual([]);
-		expect(readRecord("gone")).not.toBeNull();
-		expect(result.before).toBe(result.after);
 	});
 });

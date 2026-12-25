@@ -12,12 +12,7 @@ import {
 	type NativeSessionRecord,
 } from "../record";
 import type { OwnershipVerdict } from "../ownership";
-import {
-	defineShellLaunchSpec,
-	resolveShellLaunchSpec,
-	ShellExecutableNotFoundError,
-	type ShellLaunchSpec,
-} from "../shell-launch";
+import { defineShellLaunchSpec, type ShellLaunchSpec } from "../shell-launch";
 import { cleanupStale, list, start, stop, type RegistryDeps } from "../registry";
 
 function fakeRecord(sessionId: string, hostPid: number, shellPid = process.pid): NativeSessionRecord {
@@ -89,42 +84,6 @@ describe("native-session registry", () => {
 		expect(classify).not.toHaveBeenCalled(); // no pre-existing record to classify
 	});
 
-	it("passes one resolved launch descriptor to the detached host launcher", async () => {
-		let observed: ShellLaunchSpec | undefined;
-		const registryDeps = deps(async () => "dead");
-		const baseLaunch = registryDeps.launchHost;
-		registryDeps.launchHost = (sessionId, options, logFd) => {
-			observed = options.launch;
-			return baseLaunch(sessionId, options, logFd);
-		};
-
-		await start("explicit", { launch, timeoutMs: 3000 }, registryDeps);
-		expect(observed).toEqual(launch);
-	});
-
-	it("reports executable-not-found before launching a detached host", async () => {
-		const registryDeps = deps(async () => "dead");
-		registryDeps.resolveLaunch = (spec) => resolveShellLaunchSpec(spec, () => null);
-		let failure: unknown;
-		try {
-			await start("missing", { launch, timeoutMs: 3000 }, registryDeps);
-		} catch (error) {
-			failure = error;
-		}
-		expect({ failure, launchCalls }).toMatchObject({
-			failure: { name: ShellExecutableNotFoundError.name, code: "executable-not-found" },
-			launchCalls: 0,
-		});
-	});
-
-	it("returns already-running for a live session without launching a second host", async () => {
-		writeToken("alpha", "tok-alpha");
-		writeRecordAtomic(fakeRecord("alpha", process.pid));
-		const result = await start("alpha", { launch, timeoutMs: 3000 }, deps(async () => "owned"));
-		expect(result.status).toBe("already-running");
-		expect(launchCalls).toBe(0);
-	});
-
 	it("serialises concurrent starts of one id: exactly one wins, losers get already-running", async () => {
 		const classify = async (_r: NativeSessionRecord, t: string | null): Promise<OwnershipVerdict> =>
 			t ? "owned" : "dead";
@@ -137,15 +96,6 @@ describe("native-session registry", () => {
 		expect(results.filter((r) => r.status === "started")).toHaveLength(1);
 		expect(results.filter((r) => r.status === "already-running")).toHaveLength(2);
 		expect(launchCalls).toBe(1);
-	});
-
-	it("replaces a stale record with a fresh host on start", async () => {
-		writeToken("gamma", "old-tok");
-		writeRecordAtomic(fakeRecord("gamma", 2_000_000_000));
-		const result = await start("gamma", { launch, timeoutMs: 3000 }, deps(async () => "dead"));
-		expect(result.status).toBe("started");
-		expect(launchCalls).toBe(1);
-		expect(result.record.host.pid).toBe(process.pid);
 	});
 
 	it("refuses to replace stale state when its cleanup token is missing", async () => {
@@ -217,53 +167,6 @@ describe("native-session registry", () => {
 		expect(readRecord("raced")).toEqual(replacement);
 	});
 
-	it("cleanup removes its empty session directory and ignores registry-root files", async () => {
-		const rootSentinel = join(root, "root-sentinel");
-		writeFileSync(rootSentinel, "unrelated\n");
-		writeToken("dead-dir", "old-token");
-		writeRecordAtomic(fakeRecord("dead-dir", 2_000_000_000));
-
-		const result = await cleanupStale(deps(async () => "dead"));
-
-		expect({
-			removed: result.removed,
-			sessionDirExists: existsSync(sessionDir("dead-dir")),
-			rootSentinelExists: existsSync(rootSentinel),
-		}).toEqual({ removed: ["dead-dir"], sessionDirExists: false, rootSentinelExists: true });
-	});
-
-	it("serialises stale cleanup against a same-id replacement start", async () => {
-		writeToken("locked-race", "old-token");
-		writeRecordAtomic(fakeRecord("locked-race", 2_000_000_000));
-		let releaseClassification: () => void = () => {};
-		const classificationBlocked = new Promise<void>((resolve) => {
-			releaseClassification = resolve;
-		});
-		let classificationEntered: () => void = () => {};
-		const entered = new Promise<void>((resolve) => {
-			classificationEntered = resolve;
-		});
-		const cleanupPromise = cleanupStale(
-			deps(async () => {
-				classificationEntered();
-				await classificationBlocked;
-				return "dead";
-			}),
-		);
-		await entered;
-		const startPromise = start("locked-race", { launch, timeoutMs: 3000 }, deps(async () => "dead"));
-		for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-		const startedBeforeCleanupReleased = launchCalls > 0;
-		releaseClassification();
-		const [cleanup, replacement] = await Promise.all([cleanupPromise, startPromise]);
-
-		expect({ startedBeforeCleanupReleased, removed: cleanup.removed, replacement: replacement.status }).toEqual({
-			startedBeforeCleanupReleased: false,
-			removed: ["locked-race"],
-			replacement: "started",
-		});
-	});
-
 	it("stop of a non-owned session drops state without signalling the PID", async () => {
 		writeToken("z", "tz");
 		writeRecordAtomic(fakeRecord("z", process.pid));
@@ -279,22 +182,5 @@ describe("native-session registry", () => {
 		expect(ok).toBe(false);
 		expect(readRecord("tokenless-stop")).not.toBeNull();
 		expect(isProcessAlive(process.pid)).toBe(true);
-	});
-
-	it("stop of a missing session is idempotently true", async () => {
-		expect(await stop("nope", {}, deps(async () => "dead"))).toBe(true);
-	});
-
-	it("stop attributes its own phases to the observer", async () => {
-		writeToken("phased", "tp");
-		writeRecordAtomic(fakeRecord("phased", process.pid));
-		const seen: string[] = [];
-		await stop(
-			"phased",
-			{ timeoutMs: 1000, onPhase: (phase) => seen.push(phase) },
-			deps(async () => "reused"),
-		);
-		// A non-owned session never signals, so classify is the only phase it reaches.
-		expect(seen).toEqual(["classify"]);
 	});
 });

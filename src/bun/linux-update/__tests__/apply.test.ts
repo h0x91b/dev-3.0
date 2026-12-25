@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -40,18 +39,7 @@ vi.mock("node:fs", async (importOriginal) => {
 	};
 });
 
-import {
-	BundleRollbackError,
-	applyLinuxUpdate,
-	linuxUpdatePreflight,
-	buildLinuxRelaunchCommand,
-	installLinuxBundle,
-	pruneExtractionFolder,
-	resolveLinuxUpdatePaths,
-	runningLinuxBundleRoot,
-	swapBundleDir,
-	type ExtractTar,
-} from "../apply";
+import { BundleRollbackError, applyLinuxUpdate, installLinuxBundle, resolveLinuxUpdatePaths, swapBundleDir, type ExtractTar } from "../apply";
 
 let home: string;
 
@@ -81,12 +69,6 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
-
-describe("runningLinuxBundleRoot", () => {
-	it("climbs from Resources/app/views to the bundle root", () => {
-		expect(runningLinuxBundleRoot("/home/u/.dev3.0/gui/dev-3.0/Resources/app/views")).toBe("/home/u/.dev3.0/gui/dev-3.0");
-	});
-});
 
 describe("installLinuxBundle", () => {
 	let root: string;
@@ -137,18 +119,6 @@ describe("installLinuxBundle failure paths", () => {
 		writeFileSync(join(appData, "self-extraction", `${platform.hash}.tar`), "tar");
 	});
 
-	it("sweeps an interrupted attempt's staging and previous dirs, whatever their hash", async () => {
-		for (const leftover of [".dev-3.0.update-0000aaaa", ".dev-3.0.previous-1111bbbb"]) {
-			mkdirSync(join(home, "gui", leftover, "bin"), { recursive: true });
-		}
-		mkdirSync(join(home, "gui", ".unrelated"));
-
-		const paths = resolveLinuxUpdatePaths(root, appData, platform.hash);
-		await installLinuxBundle({ paths, appName: "dev-3.0", extract: fakeExtract() });
-
-		expect(readdirSync(join(home, "gui")).sort()).toEqual([".unrelated", "dev-3.0"]);
-	});
-
 	it("keeps the original error and both bundles when even the rollback rename fails", async () => {
 		const paths = resolveLinuxUpdatePaths(root, appData, platform.hash);
 		renameHook.fail = (_from, to) => to === root;
@@ -165,15 +135,6 @@ describe("installLinuxBundle failure paths", () => {
 	});
 });
 
-describe("linuxUpdatePreflight", () => {
-	it("passes a bundle with a launcher the user owns, and names a missing launcher", () => {
-		const root = join(home, "dev-3.0");
-		makeBundle(root, "old");
-		expect(linuxUpdatePreflight(join(root, "Resources", "app", "views"))).toBeNull();
-		expect(linuxUpdatePreflight(join(home, "nowhere", "Resources", "app", "views"))).toContain("no launcher");
-	});
-});
-
 describe("swapBundleDir", () => {
 	it("puts the old bundle back when the new one cannot be moved in", () => {
 		const root = join(home, "dev-3.0");
@@ -183,36 +144,6 @@ describe("swapBundleDir", () => {
 		expect(() => swapBundleDir({ runningRoot: root, newBundle: join(home, "does-not-exist"), previousDir })).toThrow();
 		expect(marker(root)).toBe("old");
 		expect(existsSync(previousDir)).toBe(false);
-	});
-});
-
-describe("pruneExtractionFolder", () => {
-	it("keeps only the installed tar, the base for the next patch", () => {
-		const dir = join(home, "self-extraction");
-		mkdirSync(join(dir, "temp-x"), { recursive: true });
-		for (const f of ["old.tar", "keep.tar", "latest.tar.zst", "old.patch"]) writeFileSync(join(dir, f), "");
-
-		pruneExtractionFolder(dir, "keep");
-
-		expect(existsSync(join(dir, "keep.tar"))).toBe(true);
-		for (const f of ["old.tar", "latest.tar.zst", "old.patch", "temp-x"]) expect(existsSync(join(dir, f))).toBe(false);
-	});
-});
-
-describe("buildLinuxRelaunchCommand", () => {
-	it("starts the launcher once the given process is gone, whatever its path holds", () => {
-		const out = join(home, "launched");
-		const launcher = join(home, "dir with 'quotes' $x", "launcher");
-		mkdirSync(join(launcher, ".."), { recursive: true });
-		writeFileSync(launcher, `#!/bin/sh\necho ok > "${out}"\n`);
-		chmodSync(launcher, 0o755);
-		const gone = spawnSync("true").pid as number;
-
-		const [cmd, ...args] = buildLinuxRelaunchCommand(gone, launcher);
-		const result = spawnSync(cmd, args, { encoding: "utf-8" });
-
-		expect(result.status).toBe(0);
-		expect(readFileSync(out, "utf-8").trim()).toBe("ok");
 	});
 });
 

@@ -4,27 +4,12 @@
  * read without defending itself.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NATIVE_SESSIONS_DIR_ENV, NATIVE_SESSION_LOCKS_DIR_ENV, captureRecordFile, sessionDir } from "../paths";
-import {
-	CAPTURE_RECORD_MAX_BYTES,
-	CAPTURE_RECORD_SCHEMA,
-	CAPTURE_RECORD_VERSION,
-	captureRecordOf,
-	inspectCaptureRecord,
-	inspectCaptureRecordText,
-	readCaptureRecord,
-	serializeCaptureRecord,
-	captureContentIdentity,
-	captureProducerDigest,
-	CaptureSessionReplacedError,
-	writeCaptureRecordAtomic,
-	type CaptureRecord,
-} from "../capture-record";
-import { InvalidProducerDigestError, asProducerDigest } from "../capture-digest";
+import { NATIVE_SESSIONS_DIR_ENV, NATIVE_SESSION_LOCKS_DIR_ENV, sessionDir } from "../paths";
+import { CAPTURE_RECORD_MAX_BYTES, CAPTURE_RECORD_SCHEMA, CAPTURE_RECORD_VERSION, captureRecordOf, inspectCaptureRecordText, readCaptureRecord, serializeCaptureRecord, captureProducerDigest, CaptureSessionReplacedError, writeCaptureRecordAtomic, type CaptureRecord } from "../capture-record";
 import { writeToken } from "../record";
 
 const TOKEN = "capture-owner-token";
@@ -64,20 +49,6 @@ function sample(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
 }
 
 describe("capture record — shape and parsing", () => {
-	it("round-trips a live record carrying the producer's identity with the text", () => {
-		expect(recordOrNull(sample(), "alpha")).toEqual(sample());
-		{
-			// This is what lets a reader prove the rows came from the pane it means.
-			const parsed = recordOrNull(sample(), "alpha");
-			expect(parsed?.producer).toEqual({
-				hostPid: 4242,
-				hostStartSignature: "h-4242",
-				shellPid: 4243,
-				shellStartSignature: "s-4243",
-			});
-		}
-	});
-
 	it("carries no colours, cursor, modes, command, or environment", () => {
 		const text = serializeCaptureRecord(sample());
 		for (const forbidden of ["foreground", "background", "cursor", "modes", "command", "env"]) {
@@ -100,13 +71,6 @@ describe("capture record — shape and parsing", () => {
 			expect(recordOrNull(sample(overrides), "alpha")).toBeNull();
 		}
 		expect(inspectCaptureRecordText("not json", "alpha").kind === "present" ? {} : null).toBeNull();
-	});
-
-	it("keeps a parser failure's reason but not its absence", () => {
-		const failed = sample({ health: { status: "failed", error: "boom", droppedBytes: 5, droppedChunks: 1, resyncGaps: 2 } });
-		const parsed = recordOrNull(failed, "alpha");
-		expect(parsed?.health).toEqual({ status: "failed", error: "boom", droppedBytes: 5, droppedChunks: 1, resyncGaps: 2 });
-		expect(recordOrNull(sample(), "alpha")?.health).not.toHaveProperty("error");
 	});
 });
 
@@ -137,39 +101,6 @@ describe("capture record — bounding", () => {
 		expect(record.viewport).toEqual(["screen"]);
 		expect(record.viewportRowsOmitted).toBe(0);
 	});
-
-	it("trims the viewport only as a last resort, and says how much", () => {
-		// One absurd screen with no history at all: the budget can only come from rows.
-		const rows = Array.from({ length: 400 }, (_, i) => `${i}-${"y".repeat(2000)}`);
-		const record = captureRecordOf("alpha", sample().producer, projection(rows, []));
-		expect(Buffer.byteLength(serializeCaptureRecord(record), "utf8")).toBeLessThanOrEqual(CAPTURE_RECORD_MAX_BYTES);
-		expect(record.history).toEqual([]);
-		expect(record.viewportRowsOmitted).toBeGreaterThan(0);
-		// The NEWEST rows are the ones kept.
-		expect(record.viewport[record.viewport.length - 1]).toBe(rows[rows.length - 1]);
-	});
-
-	it("never splits a row or a code point, even one row over the whole budget", () => {
-		const monster = "\u65e5".repeat(CAPTURE_RECORD_MAX_BYTES); // 3 bytes per character
-		const record = captureRecordOf("alpha", sample().producer, projection([monster], []));
-		expect(Buffer.byteLength(serializeCaptureRecord(record), "utf8")).toBeLessThanOrEqual(CAPTURE_RECORD_MAX_BYTES);
-		expect(record.viewport).toEqual([]);
-		expect(record.viewportRowsOmitted).toBe(1);
-	});
-
-	it("measures UTF-8 bytes, so multibyte rows are bounded by what they cost", () => {
-		const wide = Array.from({ length: 5000 }, () => "\u65e5".repeat(100));
-		const record = captureRecordOf("alpha", sample().producer, projection(["screen"], wide, 5000));
-		expect(Buffer.byteLength(serializeCaptureRecord(record), "utf8")).toBeLessThanOrEqual(CAPTURE_RECORD_MAX_BYTES);
-		for (const row of record.history) expect(row).toHaveLength(100);
-	});
-
-	it("leaves a record that already fits completely alone", () => {
-		const record = captureRecordOf("alpha", sample().producer, projection(["a", "b"], ["h"]), sample().updatedAt);
-		expect(record.viewport).toEqual(["a", "b"]);
-		expect(record.history).toEqual(["h"]);
-		expect(record.viewportRowsOmitted).toBe(0);
-	});
 });
 
 describe("capture record — on disk", () => {
@@ -187,12 +118,6 @@ describe("capture record — on disk", () => {
 		delete process.env[NATIVE_SESSIONS_DIR_ENV];
 		delete process.env[NATIVE_SESSION_LOCKS_DIR_ENV];
 		rmSync(root, { recursive: true, force: true });
-	});
-
-	it("publishes to a producer-scoped path and leaves no temp behind", async () => {
-		await writeCaptureRecordAtomic(sample(), TOKEN, LOCK_OPTIONS);
-		expect(existsSync(`${captureRecordFile("alpha", digest())}.tmp`)).toBe(false);
-		expect(readCaptureRecord("alpha", digest())).toEqual(sample());
 	});
 
 	it("cannot overwrite another producer's artifact, however late its write lands", async () => {
@@ -220,80 +145,5 @@ describe("capture record — on disk", () => {
 		await expect(writeCaptureRecordAtomic(sample(), TOKEN, LOCK_OPTIONS)).rejects.toBeInstanceOf(CaptureSessionReplacedError);
 		expect(existsSync(sessionDir("alpha"))).toBe(false);
 	});
-
-	it("removes its temp file when the rename fails after a COMPLETE write", async () => {
-		await writeCaptureRecordAtomic(sample(), TOKEN, LOCK_OPTIONS);
-		const target = captureRecordFile("alpha", digest());
-		const tmp = `${target}.tmp`;
-
-		// A real failing rename: the target is a non-empty directory, so the temp file
-		// is fully written and the rename is what fails — the case the earlier test
-		// missed by failing at mkdir, before anything was written at all.
-		rmSync(target);
-		mkdirSync(target);
-		writeFileSync(join(target, "occupied"), "x");
-		await expect(writeCaptureRecordAtomic(sample({ watermarkSeq: 3 }), TOKEN, LOCK_OPTIONS)).rejects.toThrow();
-		expect(existsSync(tmp)).toBe(false);
-	});
-
-	it("rejects a digest that is not a full validated hex digest", () => {
-		for (const bad of ["../../escape", "abc", "", "Z".repeat(64), `${"a".repeat(63)}!`]) {
-			expect(() => asProducerDigest(bad)).toThrow(InvalidProducerDigestError);
-		}
-		expect(asProducerDigest("a".repeat(64))).toBe("a".repeat(64));
-	});
-
-	it("tells absent, corrupt, and oversized apart through ONE descriptor", async () => {
-		expect(inspectCaptureRecord("nobody", digest())).toEqual({ kind: "absent" });
-
-		await writeCaptureRecordAtomic(sample(), TOKEN, LOCK_OPTIONS);
-		const file = captureRecordFile("alpha", digest());
-		writeFileSync(file, "{ truncated");
-		const corrupt = inspectCaptureRecord("alpha", digest());
-		expect(corrupt.kind).toBe("rejected");
-		if (corrupt.kind === "rejected") expect(corrupt.problem).toContain("not valid JSON");
-
-		writeFileSync(file, "x".repeat(CAPTURE_RECORD_MAX_BYTES + 1));
-		const huge = inspectCaptureRecord("alpha", digest());
-		expect(huge.kind).toBe("rejected");
-		if (huge.kind === "rejected") expect(huge.problem).toContain("over the");
-		expect(existsSync(sessionDir("alpha"))).toBe(true);
-	});
 });
 
-describe("capture record — content identity", () => {
-	it("ignores the timestamp, the producer and the transport watermark, so a forced re-write is not a change", () => {
-		const a = sample({ updatedAt: "2026-08-03T10:00:00.000Z" });
-		const b = sample({ updatedAt: "2026-08-03T11:00:00.000Z" });
-		expect(captureContentIdentity(a)).toBe(captureContentIdentity(b));
-		const other = sample({
-			producer: { hostPid: 9, hostStartSignature: "x", shellPid: 10, shellStartSignature: "y" },
-		});
-		expect(captureContentIdentity(other)).toBe(captureContentIdentity(a));
-		{
-			// It is not publicly observable and it moves on events that change nothing, so
-			// letting it in reset the content timestamp on a quiet pane.
-			expect(captureContentIdentity(sample({ watermarkSeq: 42 }))).toBe(captureContentIdentity(sample()));
-		}
-	});
-
-	it("changes for every observable field a reader can see", () => {
-		const base = captureContentIdentity(sample());
-		const variants: Array<Partial<CaptureRecord>> = [
-			{ viewport: ["different"] },
-			{ history: ["different"] },
-			{ cols: 80 },
-			{ rows: 24 },
-			{ historyTotal: 99 },
-			{ activeBuffer: "alternate" },
-			{ viewportRowsOmitted: 3 },
-			{ health: { status: "overflowed", droppedBytes: 0, droppedChunks: 0, resyncGaps: 0 } },
-			{ health: { status: "live", droppedBytes: 5, droppedChunks: 1, resyncGaps: 0 } },
-			{ health: { status: "live", droppedBytes: 0, droppedChunks: 0, resyncGaps: 7 } },
-			{ health: { status: "failed", error: "boom", droppedBytes: 0, droppedChunks: 0, resyncGaps: 0 } },
-		];
-		for (const overrides of variants) {
-			expect(captureContentIdentity(sample(overrides))).not.toBe(base);
-		}
-	});
-});

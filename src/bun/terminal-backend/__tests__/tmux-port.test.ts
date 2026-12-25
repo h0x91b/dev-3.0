@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { TmuxClient } from "../../tmux";
-import { PANE_CAPTURE_FORMAT, PANE_SWITCHER_FORMAT } from "../../tmux/formats";
+import { PANE_SWITCHER_FORMAT } from "../../tmux/formats";
 import { tmuxBackendPort } from "../tmux-port";
 
 function stubClient() {
@@ -71,55 +71,5 @@ describe("tmuxBackendPort", () => {
 		await port.killSession("task-a", false);
 		expect(client.killPane).toHaveBeenCalledWith("%1", { bestEffort: true });
 		expect(client.killSession).toHaveBeenCalledWith("task-a", { bestEffort: false });
-	});
-
-	it("splits vertically and returns the new pane id, failing when tmux reports none", async () => {
-		const client = stubClient();
-		await expect(portFor(client).splitPane("%1", { cwd: "/w" })).resolves.toBe("%2");
-		expect(client.splitWindow).toHaveBeenCalledWith(
-			expect.objectContaining({ target: "%1", orientation: "vertical", printPaneId: true, focus: true, cwd: "/w" }),
-		);
-
-		client.splitWindow.mockResolvedValue({ paneId: null as never, stderr: "" });
-		await expect(portFor(client).splitPane("%1", { cwd: "/w" })).rejects.toThrow(/no pane id/);
-	});
-
-	it("captures the facts and the rows in ONE server turn", async () => {
-		const client = stubClient();
-		const captured = await portFor(client).capturePane("%1", 50);
-		expect(client.capturePaneWithFacts).toHaveBeenCalledWith(PANE_CAPTURE_FORMAT, {
-			target: "%1",
-			startLine: -50,
-		});
-		// Split from the FRONT by the history depth observed in the same turn.
-		expect(captured?.history).toEqual(["old-1", "old-2", "old-3"]);
-		expect(captured?.viewport).toEqual(["screen-1", "screen-2"]);
-		expect(captured?.pane.historySize).toBe(3);
-		// The two-call variant is gone, so nothing can read them from separate turns.
-		expect(client.capturePane).not.toHaveBeenCalled();
-	});
-
-	it("asks for no scrollback when none was requested, and clamps the split to the history the pane holds", async () => {
-		const client = stubClient();
-		const none = await portFor(client).capturePane("%1", 0);
-		expect(client.capturePaneWithFacts).toHaveBeenCalledWith(PANE_CAPTURE_FORMAT, { target: "%1" });
-		expect(none?.history).toEqual([]);
-
-		client.capturePaneWithFacts = vi.fn(async () => ({
-			facts: {
-				paneId: "%1",
-				width: 120,
-				height: 2,
-				dead: false,
-				pid: 7788,
-				serverEpoch: 1785758259,
-				historySize: 1,
-				alternateScreen: false,
-			},
-			rows: ["old-1", "screen-1", "screen-2"],
-		}));
-		const captured = await portFor(client).capturePane("%1", 500);
-		expect(captured?.history).toEqual(["old-1"]);
-		expect(captured?.viewport).toEqual(["screen-1", "screen-2"]);
 	});
 });

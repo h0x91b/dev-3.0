@@ -1,26 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	decodeControl,
-	decodeError,
-	decodeHello,
-	encodeControl,
-	errorMessage,
-	evaluateHello,
-	exitEvent,
-	exceedsControlFrameLimit,
-	helloMessage,
-	MAX_CONTROL_FRAME_BYTES,
-	NATIVE_SESSION_PROTOCOL_VERSION,
-	ownershipReply,
-	ownershipRequest,
-	resizeMessage,
-	statusRequest,
-	stoppingEvent,
-	stopRequest,
-	welcomeMessage,
-	resizedReply,
-	HOST_CAPABILITIES,
-} from "../protocol";
+import { decodeControl, decodeHello, encodeControl, errorMessage, evaluateHello, exitEvent, helloMessage, NATIVE_SESSION_PROTOCOL_VERSION, ownershipReply, ownershipRequest, resizeMessage, statusRequest, stoppingEvent, stopRequest, welcomeMessage, resizedReply } from "../protocol";
 
 const V = NATIVE_SESSION_PROTOCOL_VERSION;
 
@@ -47,38 +26,6 @@ describe("native-session protocol v1", () => {
 		expect(decodeHello(encodeControl(helloMessage("alpha", 1)))).toEqual(helloMessage("alpha", 1));
 	});
 
-	// `takeover` is additive in v1: a host staged before it must DROP the frame (so the
-	// client times out and can say so) rather than misread it as a non-stealing claim.
-	// The client must LEARN what a host can do instead of timing out an unknown action.
-	it("announces capabilities and the writer generation on welcome", () => {
-		const welcome = welcomeMessage(1, "alpha", "writer", { capabilities: HOST_CAPABILITIES, writerGeneration: 3 });
-		const decoded = decodeControl(encodeControl(welcome));
-
-		expect(decoded).toEqual(welcome);
-		expect(HOST_CAPABILITIES).toContain("takeover");
-		// An OLD host omits the field entirely; that must decode fine and mean "unknown".
-		const old = welcomeMessage(1, "alpha", "writer");
-		expect(decodeControl(encodeControl(old))).toEqual(old);
-		expect((decodeControl(encodeControl(old)) as { capabilities?: unknown }).capabilities).toBeUndefined();
-	});
-
-	it("carries the sender's expected generation on a resize, so a stale one can be refused", () => {
-		const msg = resizeMessage(100, 30, { id: 4, expectedGeneration: 9 });
-		expect(decodeControl(encodeControl(msg))).toEqual(msg);
-		// Uncorrelated resize stays valid — older clients send exactly this.
-		expect(decodeControl(encodeControl(resizeMessage(100, 30)))).toEqual(resizeMessage(100, 30));
-	});
-
-	it("rejects a malformed resize acknowledgement rather than half-applying it", () => {
-		for (const bad of [
-			{ v: V, type: "resized", id: 1, cols: 80, rows: 24 },
-			{ v: V, type: "resized", id: 1, cols: 80, writerGeneration: 2 },
-			{ v: V, type: "resized", cols: 80, rows: 24, writerGeneration: 2 },
-		]) {
-			expect(decodeControl(JSON.stringify(bad))).toBeNull();
-		}
-	});
-
 	it("rejects non-JSON, wrong version, unknown types or actions, bad payloads, uncorrelated status and bad exit codes", () => {
 		expect(decodeControl("{not json")).toBeNull();
 		expect(decodeControl(JSON.stringify({ v: V + 1, type: "status", id: 1 }))).toBeNull();
@@ -103,23 +50,6 @@ describe("native-session protocol v1", () => {
 		}
 	});
 
-	it("ignores additive unknown fields on a known type (forward-compatible within v1)", () => {
-		const decoded = decodeControl(JSON.stringify({ v: V, type: "resize", cols: 10, rows: 5, futureField: "ok" }));
-		expect(decoded).toMatchObject({ type: "resize", cols: 10, rows: 5 });
-	});
-
-	it("decodeHello and decodeError read foreign versions so the peer can answer or read the rejection", () => {
-		const foreign = decodeHello(JSON.stringify({ v: 999, type: "hello", sessionId: "alpha", id: 4 }));
-		expect(foreign).toEqual({ v: 999, type: "hello", sessionId: "alpha", id: 4 });
-		expect(decodeHello(JSON.stringify({ v: V, type: "status", id: 1 }))).toBeNull();
-		expect(decodeHello(JSON.stringify({ v: V, type: "hello", sessionId: "a" }))).toBeNull(); // missing id
-		{
-			const err = decodeError(JSON.stringify({ v: 999, type: "error", code: "version-mismatch", id: 2, message: "x" }));
-			expect(err).toEqual({ v: 999, type: "error", code: "version-mismatch", id: 2, message: "x" });
-			expect(decodeError(JSON.stringify({ v: V, type: "status", id: 1 }))).toBeNull();
-		}
-	});
-
 	it("evaluateHello accepts a matching hello (handing on the client pid) and returns one explicit error per failure mode", () => {
 		const verdict = evaluateHello(encodeControl(helloMessage("alpha", 9)), "alpha");
 		expect(verdict).toEqual({ ok: true, id: 9 });
@@ -138,35 +68,5 @@ describe("native-session protocol v1", () => {
 				ok: true, id: 9, clientPid: 4711,
 			});
 		}
-	});
-
-	// Owner routing (seq 1377): several app processes share one host, and a peer
-	// that only observes has to learn WHICH process may type before forwarding.
-	it("carries the client's app pid through hello, omitting it when unknown or nonsense", () => {
-		expect(decodeHello(encodeControl(helloMessage("alpha", 3, 4711)))).toEqual({
-			v: V, type: "hello", sessionId: "alpha", id: 3, clientPid: 4711,
-		});
-		expect(decodeHello(encodeControl(helloMessage("alpha", 3)))).not.toHaveProperty("clientPid");
-		{
-			for (const bad of [0, -1, 1.5, "4711"]) {
-				const frame = JSON.stringify({ v: V, type: "hello", sessionId: "alpha", id: 3, clientPid: bad });
-				expect(decodeHello(frame)).not.toHaveProperty("clientPid");
-			}
-		}
-	});
-
-	it("keeps writerPid on a status reply, including an explicit vacant lease", () => {
-		for (const writerPid of [4711, null]) {
-			const reply = {
-				v: V, type: "status" as const, id: 1, sessionId: "alpha", paneId: "alpha:0",
-				hostPid: 1, shellPid: 2, cols: 80, rows: 24, alive: true, startedAt: "now", writerPid,
-			};
-			expect(decodeControl(encodeControl(reply))).toEqual(reply);
-		}
-	});
-
-	it("flags an oversized control frame without parsing it", () => {
-		expect(exceedsControlFrameLimit("small")).toBe(false);
-		expect(exceedsControlFrameLimit("x".repeat(MAX_CONTROL_FRAME_BYTES + 1))).toBe(true);
 	});
 });

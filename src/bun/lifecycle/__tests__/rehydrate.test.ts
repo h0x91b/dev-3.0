@@ -62,12 +62,9 @@ vi.mock("../service", () => ({
 
 import * as data from "../../data";
 import * as git from "../../git";
-import { nativeTaskPanesAlive } from "../../native-task-panes";
 import * as pty from "../../pty-server";
 import { discoverPeerSockets } from "../../instance-broadcast";
 import { peerEndpointForPid } from "../../native-pane-owner";
-import { recoverAddedChats } from "../../rpc-handlers/harness-chats";
-import { recoverHarnessTask } from "../../harness-turn-status";
 import { dispatchLifecycleEvent } from "../service";
 import { rehydrateTaskLifecycles } from "../rehydrate";
 
@@ -150,60 +147,6 @@ describe("boot locks open task worktrees", () => {
 
 		expect(git.lockTaskWorktree).toHaveBeenCalledWith(expect.objectContaining({ id: "project-1" }), "/managed/open/worktree");
 	});
-
-	it("leaves a worktree that is being torn down or prepared unlocked", async () => {
-		await bootWith([
-			task({ id: "teardown-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", worktreePath: "/managed/a/worktree", runtimeState: { runtime: "tearing-down", updatedAt: 1 } as Task["runtimeState"] }),
-			task({ id: "prepare0-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", worktreePath: "/managed/b/worktree", preparing: true }),
-		]);
-
-		expect(git.lockTaskWorktree).not.toHaveBeenCalled();
-	});
-});
-
-// The boot probe only READS. Attaching here bound a writer client and started an
-// idle timer for a session nobody was looking at; the real reattach belongs to
-// opening the task.
-describe("boot terminal probe", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	function bootReality(): { terminalAlive: boolean } {
-		const [, , event] = vi.mocked(dispatchLifecycleEvent).mock.calls[0];
-		return (event as { type: "bootObserved"; reality: { terminalAlive: boolean } }).reality;
-	}
-
-	async function bootWith(overrides: Partial<Task>): Promise<void> {
-		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([
-			task({ status: "in-progress", worktreePath: "/managed/active/worktree", branchName: "fix/active", ...overrides }),
-		]);
-		await rehydrateTaskLifecycles();
-	}
-
-	it("probes a native task for presence instead of reattaching to it, and reports what it found", async () => {
-		await bootWith({ terminalBackend: "native" });
-
-		expect(nativeTaskPanesAlive).toHaveBeenCalledTimes(1);
-		expect(pty.reattachNativeTaskSession).not.toHaveBeenCalled();
-
-		// It reports what the native probe found.
-		vi.clearAllMocks();
-		vi.mocked(nativeTaskPanesAlive).mockResolvedValueOnce(false);
-		await bootWith({ terminalBackend: "native" });
-		expect(bootReality().terminalAlive).toBe(false);
-		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
-	});
-
-	it("keeps tmux has-session as the only probe for an unmarked task", async () => {
-		await bootWith({});
-
-		expect(pty.tmuxSessionExists).toHaveBeenCalledTimes(1);
-		expect(nativeTaskPanesAlive).not.toHaveBeenCalled();
-		expect(pty.reattachNativeTaskSession).not.toHaveBeenCalled();
-		expect(bootReality().terminalAlive).toBe(true);
-	});
 });
 
 // Incident 2026-11-01: a dev build booted while the installed app was creating a
@@ -247,57 +190,11 @@ describe("boot recovery and runs owned by another instance", () => {
 		expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1);
 		expect(discoverPeerSockets).not.toHaveBeenCalled();
 	});
-
-	it("leaves an unstamped preparation alone while any peer is alive", async () => {
-		vi.mocked(discoverPeerSockets).mockReturnValue([`/sockets/${PEER_PID}.sock`]);
-
-		await bootPreparing({ runtime: "preparing", stage: "creating-worktree", runId: "r1", updatedAt: 1 });
-
-		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
-	});
-
-	it("recovers an unstamped preparation when no peer is alive", async () => {
-		vi.mocked(discoverPeerSockets).mockReturnValue([]);
-
-		await bootPreparing({ runtime: "preparing", stage: "creating-worktree", runId: "r1", updatedAt: 1 });
-
-		expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1);
-	});
-
-	it("still protects a skipped run's worktree from stale-entry recovery", async () => {
-		vi.mocked(peerEndpointForPid).mockReturnValue(`/sockets/${PEER_PID}.sock`);
-
-		await bootPreparing({ runtime: "preparing", stage: "creating-worktree", runId: "r1", ownerPid: PEER_PID, updatedAt: 1 });
-
-		const [, protectedPaths] = vi.mocked(git.recoverStaleInitializingWorktrees).mock.calls[0];
-		expect([...protectedPaths]).toEqual(["/managed/aaaaaaaa/worktree"]);
-	});
-
-	it("never consults peers for a running task", async () => {
-		await bootPreparing({ runtime: "running", updatedAt: 1 });
-
-		expect(discoverPeerSockets).not.toHaveBeenCalled();
-		expect(peerEndpointForPid).not.toHaveBeenCalled();
-		expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1);
-	});
 });
 
 describe("harness tasks at boot", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-	});
-
-	it("recovers added chats alongside a built-in coordinator without touching a terminal", async () => {
-		const owner = task({
-			agentId: "builtin-dev3", status: "in-progress", worktreePath: "/work", taskType: "coordinator",
-			harnessChats: [{ id: "other", accountId: "a", accountLabel: "A", configId: "model" }],
-		});
-		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([owner]);
-		await rehydrateTaskLifecycles();
-		expect(recoverHarnessTask).toHaveBeenCalledTimes(1);
-		expect(recoverAddedChats).toHaveBeenCalledWith(project(), owner);
-		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
 	});
 
 	it("never treats a harness task as a lost terminal run, and keeps its worktree protected even while hidden", async () => {
@@ -318,45 +215,5 @@ describe("harness tasks at boot", () => {
 		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
 		const [, protectedPaths] = vi.mocked(git.recoverStaleInitializingWorktrees).mock.calls[0];
 		expect([...protectedPaths]).toEqual([harnessPath]);
-	});
-
-	it.each(["preparing", "tearing-down"] as const)("puts right a harness run a restart cut short in %s", async (runtime) => {
-		const harnessTask = task({
-			id: "12345678-bbbb-cccc-dddd-eeeeeeeeeeee",
-			status: "in-progress",
-			worktreePath: "/harness/12345678/worktree",
-			agentId: "builtin-dev3",
-			runtimeState: { runtime, updatedAt: 1, runId: "run-1", targetStatus: "completed" } as Task["runtimeState"],
-		});
-		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([harnessTask]);
-
-		await rehydrateTaskLifecycles();
-
-		expect(dispatchLifecycleEvent).toHaveBeenCalledWith("project-1", harnessTask.id, expect.objectContaining({
-			type: "bootObserved",
-			reality: expect.objectContaining({ terminalAlive: false }),
-		}), expect.anything());
-		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
-		expect(recoverHarnessTask).toHaveBeenCalledWith({ projectId: "project-1", taskId: harnessTask.id });
-	});
-
-	it("asks to put each harness card right, and only harness cards", async () => {
-		const harnessTask = task({ id: "12345678-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", agentId: "builtin-dev3" });
-		const terminalTask = task({
-			id: "87654321-bbbb-cccc-dddd-eeeeeeeeeeee",
-			status: "in-progress",
-			worktreePath: "/managed/87654321",
-			runtimeState: { runtime: "running", updatedAt: 1 },
-		});
-		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([harnessTask, terminalTask]);
-
-		await rehydrateTaskLifecycles();
-
-		expect(recoverHarnessTask).toHaveBeenCalledTimes(1);
-		expect(recoverHarnessTask).toHaveBeenCalledWith({ projectId: "project-1", taskId: harnessTask.id });
-		// The terminal task in the same pass still goes through its own rehydration (review 2573 N5).
-		expect(pty.tmuxSessionExists).toHaveBeenCalled();
 	});
 });

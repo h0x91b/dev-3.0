@@ -128,7 +128,6 @@ byte-for-byte, and the platform-specific replay and memory costs are recorded in
 ## Run
 
 ```bash
-bun run test:terminal-state-spike
 bun run benchmark:terminal-state-spike
 ```
 
