@@ -11,7 +11,7 @@ export const EXTENSION_DEV_RPC_METHODS = [
 	// The extension itself.
 	"listExtensions", "getExtensionSource", "getExtensionFailures", "reportExtensionFailure", "reportExtensionLoaded", "reportExtensionRendered",
 	// The synthetic board, readable and editable.
-	"getProjects", "getTasks", "getAllProjectTasks", "getSpaces", "getEpics", "getBoardViewState", "setBoardViewState", "changeNamedBoardView",
+	"getProjects", "getTasks", "getTaskDetails", "getFinishedTaskDescriptions", "getAllProjectTasks", "getSpaces", "getEpics", "getBoardViewState", "setBoardViewState", "changeNamedBoardView",
 	"getBoardFilterState", "setBoardFilterState", "getLastRoute", "saveLastRoute", "getGlobalSettings", "getAgents", "getAppVersion", "getEpicMembers",
 	"createTask", "editTask", "renameTask", "setTaskPriority", "setTaskLabels", "createLabel", "updateLabel", "deleteLabel",
 ] as const satisfies ReadonlyArray<keyof Requests>;

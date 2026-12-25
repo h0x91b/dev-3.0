@@ -154,6 +154,7 @@ Bundling JSX or TypeScript is fine — emit one ESM file with `react`, `react-do
   form factor; applying a saved view replaces it, so read it on every render rather than caching it), `TaskCard` (the real dev3 card component), and the actions `openTask`, `openContextMenu`, `moveTask`,
   `setPriority`, `setLabels`, `createLabel`, `createTask`, `launch`, `remove`; on a project board also `renameColumn`, `createColumn`, `renameCustomColumn`, `deleteCustomColumn` and `reorderColumns`. Destructive actions still go through
   dev3's own confirmations.
+  In the browser (`dev3 remote`) completed and cancelled tasks first arrive as cards: `cardOnly` is set, `description` is `""`, and notes, shared files and histories are absent. While your board view is open dev3 loads them whole and fires `board/changed`; a palette command run over another view may still meet such cards.
 - **`ctx.on("board/changed", fn)`** fires after every change to the board's data.
 
 `dev3 extension types` prints all of this as types. The source of truth is [`src/mainview/board-views/board-service.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/board-service.ts) and [`registry.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/registry.ts) in the dev3 repository.

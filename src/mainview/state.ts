@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
 import { readAttentionBadges, writeAttentionBadges } from "./attention-badge-storage";
 import type { DevServerSummary, PortInfo, Project, Task, ResourceUsage } from "../shared/types";
+import { keepLoadedDetails, withFinishedDescriptions } from "../shared/finished-task-cards";
 import type { SettingsEntryAnchor, SettingsRouteSectionId } from "./settings-registry";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
 
@@ -389,6 +390,7 @@ export type AppAction =
 	| { type: "setProjects"; projects: Project[] }
 	| { type: "reorderProjects"; projectIds: string[] }
 	| { type: "setTasks"; projectId: string; tasks: Task[] }
+	| { type: "setFinishedDescriptions"; projectId: string; descriptions: Readonly<Record<string, string>> }
 	| { type: "updateTask"; task: Task }
 	| { type: "addTask"; task: Task }
 	| { type: "removeTask"; taskId: string; projectId?: string }
@@ -571,6 +573,10 @@ function reduceSnapshots(snapshots: Record<string, Task[]>, action: AppAction): 
 	switch (action.type) {
 		case "setTasks":
 			return { ...snapshots, [action.projectId]: action.tasks };
+		case "setFinishedDescriptions": {
+			const list = snapshots[action.projectId];
+			return list ? { ...snapshots, [action.projectId]: withFinishedDescriptions(list, action.projectId, action.descriptions) } : snapshots;
+		}
 		case "updateTask": {
 			let next = snapshots;
 			for (const [projectId, list] of Object.entries(snapshots)) {
@@ -617,7 +623,10 @@ function reduceSnapshots(snapshots: Record<string, Task[]>, action: AppAction): 
 	}
 }
 
-export function reducer(state: AppState, action: AppAction): AppState {
+export function reducer(state: AppState, incoming: AppAction): AppState {
+	const action: AppAction = incoming.type === "setTasks"
+		? { ...incoming, tasks: keepLoadedDetails(state.taskSnapshots[incoming.projectId], incoming.tasks) }
+		: incoming;
 	const taskSnapshots = reduceSnapshots(state.taskSnapshots, action);
 	return reduceBoard(taskSnapshots === state.taskSnapshots ? state : { ...state, taskSnapshots }, action);
 }
@@ -678,6 +687,8 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			const others = state.currentProjectTasks.filter((task) => task.projectId !== action.projectId);
 			return { ...state, currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks };
 		}
+		case "setFinishedDescriptions":
+			return { ...state, currentProjectTasks: withFinishedDescriptions(state.currentProjectTasks, action.projectId, action.descriptions) };
 		case "updateTask": {
 			const next = dropQuestionBell(state, action.task);
 			const exists = next.currentProjectTasks.some((t) => t.id === action.task.id);

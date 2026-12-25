@@ -311,6 +311,11 @@ export interface Task {
 	 * mid-teardown or an app reload can never leave a task stuck "shutting down".
 	 */
 	shuttingDown?: boolean;
+	/**
+	 * Only on a finished task sent to a browser (`cardsForFinishedTasks`), never persisted: its long texts and histories
+	 * were left out and `description` is "" until `described`. A `getTaskDetails` answer replaces it with the whole task.
+	 */
+	cardOnly?: "bare" | "described";
 	/** When true, native macOS notifications fire on status changes. */
 	watched?: boolean;
 	/** When true, merge detection reports the merge without suggesting completion. */

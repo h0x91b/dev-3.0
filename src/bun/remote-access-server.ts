@@ -13,6 +13,7 @@
  */
 
 import { RpcOutbox } from "./rpc-outbox";
+import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { isAbsolute, join, extname, relative, resolve } from "node:path";
 import { networkInterfaces } from "node:os";
@@ -509,8 +510,9 @@ let requestHandler: RpcRequestHandler | null = null;
 
 function outboxOf(ws: any): RpcOutbox {
 	const wsData = ws.data as WsData;
-	wsData.outbox ??= new RpcOutbox(ws, (waitingBytes) => {
-		log.warn("A browser page is too far behind to take more", { waitingBytes });
+	wsData.outbox ??= new RpcOutbox(ws, {
+		gzip: wsData.gzip === true,
+		onOverloaded: (waitingBytes) => log.warn("A browser page is too far behind to take more", { waitingBytes }),
 	});
 	return wsData.outbox;
 }
@@ -553,6 +555,8 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 interface WsData {
 	type: "rpc" | "pty" | "shared-proxy";
 	sessionId?: string;
+	/** For `rpc`: the page reads gzip frames. */
+	gzip?: boolean;
 	/** For `rpc`: what this page has still to receive. */
 	outbox?: RpcOutbox;
 	pendingResize?: string;
@@ -755,7 +759,7 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 					return new Response("Unauthorized", { status: 401 });
 				}
 				log.info("RPC WS upgrade: authorized", { ip: clientIp, ua });
-				if (server.upgrade(req, { data: { type: "rpc" } as WsData })) return;
+				if (server.upgrade(req, { data: { type: "rpc", gzip: url.searchParams.get(RPC_GZIP_PARAM) === "1" } as WsData })) return;
 				return new Response("WebSocket upgrade failed", { status: 400 });
 			}
 

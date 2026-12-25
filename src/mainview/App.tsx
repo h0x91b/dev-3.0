@@ -151,6 +151,7 @@ import StatusDock from "./components/StatusDock";
 import TerminalImmersiveChrome from "./components/TerminalImmersiveChrome";
 import { useRpcStatus } from "./hooks/useDiagnostics";
 import { reconnectRpc } from "./rpc";
+import { FINISHED_DESCRIPTIONS_EVENT, type FinishedDescriptions } from "./finished-task-details";
 import { DIAGNOSTICS_OPEN_EVENT, RPC_STATUS_EVENT } from "./diagnostics";
 import { getAdjacentAliveVariant } from "./utils/variantGroups";
 import { isTaskTerminalRoute } from "./utils/terminalFullscreen";
@@ -1988,8 +1989,15 @@ function App() {
 			const { task } = (e as CustomEvent).detail;
 			dispatch({ type: "updateTask", task });
 		}
+		function onDescriptions(e: Event) {
+			dispatch({ type: "setFinishedDescriptions", ...(e as CustomEvent<FinishedDescriptions>).detail });
+		}
 		window.addEventListener("rpc:taskUpdated", onTaskUpdated);
-		return () => window.removeEventListener("rpc:taskUpdated", onTaskUpdated);
+		window.addEventListener(FINISHED_DESCRIPTIONS_EVENT, onDescriptions);
+		return () => {
+			window.removeEventListener("rpc:taskUpdated", onTaskUpdated);
+			window.removeEventListener(FINISHED_DESCRIPTIONS_EVENT, onDescriptions);
+		};
 	}, [dispatch]);
 
 	useEffect(() => {

@@ -5,6 +5,8 @@ import type { Context } from "cordis";
 import type { Project, Space, Task } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
+import { RPC_STATUS_EVENT } from "../../diagnostics";
+import { FINISHED_DESCRIPTIONS_EVENT } from "../../finished-task-details";
 import { trackEvent } from "../../analytics";
 import { setHiddenControlsForTests } from "../../hidden-controls";
 import BoardHost from "../BoardHost";
@@ -34,6 +36,8 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getAgents: vi.fn().mockResolvedValue([]),
 			getProjectPRs: vi.fn().mockResolvedValue([]),
+			getTasks: vi.fn(),
+			getFinishedTaskDescriptions: vi.fn(),
 			getTaskLineage: vi.fn().mockResolvedValue({ nodes: [] }),
 			getEpics: vi.fn().mockResolvedValue({ version: 1, epics: [] }),
 			getEpicMembers: vi.fn().mockResolvedValue([]),
@@ -225,6 +229,59 @@ describe("BoardHost", () => {
 		expect(screen.getByTestId("kanban")).toHaveAttribute("data-total", "2");
 		expect(getAppRoot().board.query).toBe("beta");
 		expect(getAppRoot().board.matches(tasks[0], "alpha")).toBe(true);
+	});
+
+	describe("finished tasks the browser holds only as cards", () => {
+		const card = makeTask("t2", "beta", { status: "completed", description: "", cardOnly: "bare" });
+
+		it("fetches their descriptions once for a text search, never for a filter alone", async () => {
+			vi.mocked(api.request.getFinishedTaskDescriptions).mockClear().mockResolvedValue({ t2: "needle" });
+			const loaded = vi.fn();
+			window.addEventListener(FINISHED_DESCRIPTIONS_EVENT, loaded);
+			const { rerenderWith } = renderHost({ tasks: [tasks[0]!, card] });
+			await screen.findByTestId("kanban");
+			const search = screen.getByRole("textbox", { name: /search/i });
+			fireEvent.change(search, { target: { value: "priority:P3" } });
+			expect(api.request.getFinishedTaskDescriptions).not.toHaveBeenCalled();
+			fireEvent.change(search, { target: { value: "need" } });
+			fireEvent.change(search, { target: { value: "needle" } });
+			await waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
+			window.removeEventListener(FINISHED_DESCRIPTIONS_EVENT, loaded);
+			expect((loaded.mock.calls[0]![0] as CustomEvent).detail).toEqual({ projectId: "p1", descriptions: { t2: "needle" } });
+			rerenderWith([tasks[0]!, { ...card, description: "needle", cardOnly: "described" }]);
+			expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t2");
+			expect(api.request.getFinishedTaskDescriptions).toHaveBeenCalledTimes(1);
+		});
+
+		it("says so when the descriptions could not be read, and asks again once the link is back", async () => {
+			vi.mocked(api.request.getFinishedTaskDescriptions).mockClear().mockRejectedValue(new Error("offline"));
+			const error = vi.spyOn(toast, "error").mockImplementation(() => "id" as never);
+			renderHost({ tasks: [card] });
+			await screen.findByTestId("kanban");
+			fireEvent.change(screen.getByRole("textbox", { name: /search/i }), { target: { value: "needle" } });
+			await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining("offline")));
+			error.mockRestore();
+			expect(api.request.getFinishedTaskDescriptions).toHaveBeenCalledTimes(1);
+			vi.mocked(api.request.getFinishedTaskDescriptions).mockResolvedValue({ t2: "needle" });
+			fireEvent(window, new CustomEvent(RPC_STATUS_EVENT, { detail: { state: "connected" } }));
+			await waitFor(() => expect(api.request.getFinishedTaskDescriptions).toHaveBeenCalledTimes(2));
+		});
+
+		it("gives an extension's view the whole tasks, and Kanban none it does not need", async () => {
+			vi.mocked(api.request.getTasks).mockClear().mockResolvedValue([tasks[1]!]);
+			const dispatch = vi.fn();
+			const { unmount } = renderHost({ tasks: [card], dispatch });
+			await screen.findByTestId("kanban");
+			expect(api.request.getTasks).not.toHaveBeenCalled();
+			unmount();
+
+			resetBoardViewStateCacheForTests();
+			vi.mocked(api.request.getBoardViewState).mockResolvedValue(withViewType(defaultBoardViewState(), "wide", "ext:list"));
+			registerView("ext:list");
+			renderHost({ tasks: [card], dispatch });
+			await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "setTasks", projectId: "p1", tasks: [tasks[1]] }));
+			expect(api.request.getTasks).toHaveBeenCalledWith({ projectId: "p1", finishedTasks: "whole" });
+		});
 	});
 
 	it("hides completed and cancelled tasks from tasks() under Active, keeping scopeTasks() whole", async () => {

@@ -24,6 +24,7 @@ vi.mock("../../rpc", () => ({
 			uploadFileBase64: vi.fn(),
 			pasteClipboardImage: vi.fn(),
 			readImageBase64: vi.fn(),
+			getTaskDetails: vi.fn(),
 			getTaskTerminalBackend: vi.fn(() => new Promise(() => {})),
 			getNativeTerminalAvailability: vi.fn(() => new Promise(() => {})),
 		},
@@ -725,6 +726,25 @@ describe("TaskDetailModal", () => {
 		it("lists the agent's images and artifacts for a completed task", () => {
 			renderModal(makeTodoTask({ status: "completed", sharedImages: [image], sharedArtifacts: [artifact] }));
 			expect(screen.getByTestId("shared-image-link")).toHaveTextContent("qa-before.png");
+			expect(screen.getByTestId("shared-artifact-link")).toHaveTextContent("QA report");
+		});
+
+		it("loads the rest of a task the browser board holds only as a card, and shows no empty sections meanwhile", async () => {
+			const card = makeTodoTask({ status: "completed", description: "", cardOnly: "bare" });
+			const whole = makeTodoTask({ status: "completed", description: "The whole story", sharedArtifacts: [artifact] });
+			mockedApi.request.getTaskDetails.mockResolvedValue(whole);
+			const pushed = vi.fn();
+			window.addEventListener("rpc:taskUpdated", pushed);
+			const { rerender } = renderModal(card);
+			expect(screen.getByRole("status")).toHaveTextContent("Loading task details…");
+			expect(screen.queryByText("Notes")).toBeNull();
+			await waitFor(() => expect(pushed).toHaveBeenCalledTimes(1));
+			window.removeEventListener("rpc:taskUpdated", pushed);
+			expect(mockedApi.request.getTaskDetails).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1" });
+			const { task } = (pushed.mock.calls[0]![0] as CustomEvent<{ task: Task }>).detail;
+			rerender(<I18nProvider><TaskDetailModal task={task} project={mockProject} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
+			expect(screen.queryByRole("status")).toBeNull();
+			expect(screen.getByText("The whole story")).toBeInTheDocument();
 			expect(screen.getByTestId("shared-artifact-link")).toHaveTextContent("QA report");
 		});
 
