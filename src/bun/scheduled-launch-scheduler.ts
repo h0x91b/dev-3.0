@@ -2,6 +2,7 @@ import type { Project } from "../shared/types";
 import * as data from "./data";
 import { fireScheduledLaunch } from "./rpc-handlers/task-lifecycle";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { AgentNotInstalledError } from "./agent-launch-availability";
 import { NoEligibleAccountError } from "./account-router";
 import { Dev3LaunchAccountError } from "./dev3-launch-accounts";
@@ -33,7 +34,7 @@ export function startScheduledLaunchScheduler(): void {
 	log.info("Scheduled-launch scheduler started", { tickMs: TICK_INTERVAL_MS });
 	// First tick runs immediately: it is also the offline late-fire catch-up.
 	void tick();
-	timer = setInterval(() => void tick(), TICK_INTERVAL_MS);
+	timer = setInterval(() => void traceJob("launch tick", tick), TICK_INTERVAL_MS);
 }
 
 export function stopScheduledLaunchScheduler(): void {

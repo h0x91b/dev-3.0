@@ -32,6 +32,7 @@ import { ENV_UNSET } from "../shared/agent-accounts";
 import { isQaScope, qaAgentsFirst, qaScopedCommand } from "../shared/qa-scope";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
 import { DEV3_HOME } from "./paths";
+import { programCrumb, traceBlocking } from "./stall-breadcrumbs";
 
 function childEnv(overrides: Record<string, string | undefined> = {}): Record<string, string | undefined> {
 	const env = { ...process.env, ...overrides };
@@ -51,7 +52,7 @@ function withDefaults(opts?: any) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
-	const proc = Bun.spawn(qaScopedCommand(cmd), withDefaults(opts));
+	const proc = traceBlocking(`start ${programCrumb(cmd)}`, () => Bun.spawn(qaScopedCommand(cmd), withDefaults(opts)));
 	const registration = registerCurrentPreparationSpawn(proc.pid, cmd, proc.exited);
 	if (registration?.cancelled) {
 		try {
@@ -74,7 +75,7 @@ const SLOW_SPAWN_SYNC_MS = 250;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawnSync(cmd: string[], opts?: any) {
 	const startedAt = Date.now();
-	const result = Bun.spawnSync(qaScopedCommand(cmd), withDefaults(opts));
+	const result = traceBlocking(`sync ${programCrumb(cmd)}`, () => Bun.spawnSync(qaScopedCommand(cmd), withDefaults(opts)));
 	const elapsedMs = Date.now() - startedAt;
 	if (elapsedMs >= SLOW_SPAWN_SYNC_MS) {
 		import("./logger")

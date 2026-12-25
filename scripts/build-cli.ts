@@ -42,6 +42,7 @@ export const WORKER_ENTRIES = [
 	"src/bun/workers/harness-search-worker.ts",
 	"src/bun/workers/agent-usage-worker.ts",
 	"src/bun/workers/background-commands-worker.ts",
+	"src/bun/workers/stall-watch-worker.ts",
 ];
 
 function runOrExit(command: string[], label: string): void {

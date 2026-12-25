@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
+import { traceJob } from "./stall-breadcrumbs";
 
 const log = createLogger("cow-clone");
 
@@ -295,7 +296,7 @@ async function cloneSingle(
 		};
 	}
 
-	return withCloneSlot(() => copyIntoPlace(src, dst, relativePath, start));
+	return withCloneSlot(() => traceJob("worktree clone", () => copyIntoPlace(src, dst, relativePath, start)));
 }
 
 async function copyIntoPlace(src: string, dst: string, relativePath: string, start: number): Promise<CloneResult> {

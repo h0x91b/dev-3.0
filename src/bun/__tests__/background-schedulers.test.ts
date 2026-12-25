@@ -75,6 +75,7 @@ const DESKTOP_ONLY: Record<string, string> = {
 	startDisplayWatch: "watches native window geometry",
 	startRendererWatchdog: "watches the desktop renderer's heartbeat",
 	startLoopMonitor: "desktop stall diagnostic",
+	startStallWatch: "needs the loop monitor's beat",
 };
 
 describe("background schedulers", () => {

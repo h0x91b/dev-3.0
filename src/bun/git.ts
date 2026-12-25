@@ -17,6 +17,7 @@ import { createLogger } from "./logger";
 import { CloneProgressParser } from "./clone-progress";
 import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
 import { spawn } from "./spawn";
+import { programCrumb, traceJob } from "./stall-breadcrumbs";
 import { DEV3_HOME } from "./paths";
 import { listDiffSnapshots, readDiffSnapshot, writeDiffSnapshot } from "./diff-snapshots";
 import { projectStorageKey } from "../shared/project-storage-key";
@@ -199,6 +200,7 @@ export async function run(
 	});
 	// A cancel kills what git spawned too: a killed `worktree add` alone left its `reset --hard` checking out.
 	markCurrentPreparationTree(proc.pid);
+	void traceJob(programCrumb(finalCmd), () => proc.exited).catch(() => {});
 	const untrackProbe = defaultTimeoutFor(finalCmd) ? trackProbeGroup(proc.pid) : () => {};
 	// Start draining stdout/stderr immediately, BEFORE awaiting exit. Otherwise a
 	// command whose output exceeds the OS pipe buffer (~64KB) blocks on write with

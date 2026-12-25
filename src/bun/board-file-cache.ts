@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { Task } from "../shared/types";
 import { atomicWriteFile } from "./atomic-write";
 import { createLogger } from "./logger";
+import { traceBlocking, traceJob } from "./stall-breadcrumbs";
 
 const log = createLogger("board-file-cache");
 
@@ -200,7 +201,7 @@ export async function readBoard(file: string, normalize: NormalizeTasks, compare
 	const before = identityOf(file);
 	const bytes = await readFile(file);
 	const after = identityOf(file);
-	const parsed = parseDifference(bytes, replaced) ?? parseWhole(bytes);
+	const parsed = traceBlocking("board parse", () => parseDifference(bytes, replaced) ?? parseWhole(bytes));
 	const { tasks } = parsed;
 	const pending = normalize(tasks);
 	// After the backfill, so a task that gained a field counts as changed and the next write stores it.
@@ -279,16 +280,18 @@ function encodeBoard(stored: readonly Task[], sources: readonly (number | null)[
 /** Atomically replaces `file` with `tasks` as compact JSON and keeps them cached. The caller holds the file's lock. */
 export async function writeBoard(file: string, tasks: readonly Task[], normalize: NormalizeTasks): Promise<void> {
 	const previous = boards.get(file);
-	const { stored, sources } = storedBoard(tasks, previous, normalize);
-	const { bytes, starts } = encodeBoard(stored, sources, previous);
+	const { stored, bytes, starts, sources } = traceBlocking("board encode", () => {
+		const next = storedBoard(tasks, previous, normalize);
+		return { ...next, ...encodeBoard(next.stored, next.sources, previous) };
+	});
 	for (let i = 0; i < stored.length; i++) if (sources[i] === null) deepFreeze(stored[i]);
 	const board = { tasks: stored, pending: [], bytes, starts };
 	let written: FileIdentity | null = null;
 	try {
-		await atomicWriteFile(file, bytes, (temp) => {
+		await traceJob("board write", () => atomicWriteFile(file, bytes, (temp) => {
 			written = identityOf(temp);
 			if (written) arriving.set(file, { ...board, identity: written, settled: false });
-		});
+		}));
 	} finally {
 		arriving.delete(file);
 	}

@@ -1,6 +1,8 @@
 import { loadavg } from "node:os";
 import { probeHostSleep, type SleepProbe } from "./host-sleep-probe";
 import { createLogger } from "./logger";
+import { forgetCrumbs, stallCrumbs } from "./stall-breadcrumbs";
+import { beatStallWatch } from "./stall-watch";
 import type { ThreadScheduling, ThreadState } from "./thread-scheduling";
 
 const log = createLogger("loop");
@@ -40,6 +42,7 @@ export function startLoopMonitor(scheduling: ThreadScheduling | null = null, sle
 	let last = Date.now();
 	let before = scheduling?.thread() ?? null;
 	timer = setInterval(() => {
+		beatStallWatch();
 		const now = Date.now();
 		const drift = now - last - TICK_MS;
 		const gapStart = last;
@@ -55,11 +58,13 @@ export function startLoopMonitor(scheduling: ThreadScheduling | null = null, sle
 				maxPriority: after?.maxPriority,
 				load: Math.round(loadavg()[0] ?? 0),
 				footprintMb: scheduling?.footprintMb() ?? undefined,
+				...stallCrumbs(),
 			};
 			if (drift < SLEEP_CHECK_MS) log.warn("Event loop stall detected", report);
 			else void sleepProbe(gapStart, now).then((slept) => log.warn("Event loop stall detected", slept === "slept" ? { ...report, cause: "slept" } : report));
 		}
 		before = after;
+		forgetCrumbs();
 	}, TICK_MS);
 }
 

@@ -21,7 +21,7 @@ describe("app thread scheduling", () => {
 	});
 
 	it("says in the log whether the raise worked", () => {
-		const scheduling = (ok: boolean): ThreadScheduling => ({ raise: () => ok, thread: () => ({ cpuMs: 1, priority: 47, maxPriority: 63 }), footprintMb: () => 1 });
+		const scheduling = (ok: boolean): ThreadScheduling => ({ threadId: "7", raise: () => ok, thread: () => ({ cpuMs: 1, priority: 47, maxPriority: 63 }), footprintMb: () => 1 });
 		raiseAppThread(scheduling(true));
 		expect(info).toHaveBeenCalledWith(expect.any(String), { priority: 47 });
 		expect(warn).not.toHaveBeenCalled();
