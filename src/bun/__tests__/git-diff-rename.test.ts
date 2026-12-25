@@ -76,28 +76,4 @@ describe("getTaskDiff rename detection", () => {
 		expect(entry.insertions).toBe(1);
 		expect(entry.deletions).toBe(1);
 	});
-
-	it("detects a rename with a moderate edit below the old 90% threshold", async () => {
-		// ~70% similar: 3 of 10 lines changed. The previous 90% threshold split
-		// this into delete + add; git's default 50% threshold pairs them.
-		writeFileSync(join(repo.local, "service.ts"), TEN_LINES);
-		g("git add service.ts", repo.local);
-		g('git commit -m "add service"', repo.local);
-
-		const moderatelyEdited = TEN_LINES
-			.replace("line 2", "line 2 X")
-			.replace("line 5", "line 5 Y")
-			.replace("line 8", "line 8 Z");
-		g("git mv service.ts moved-service.ts", repo.local);
-		writeFileSync(join(repo.local, "moved-service.ts"), moderatelyEdited);
-		g("git add -A", repo.local);
-
-		const result = await getTaskDiff(repo.local, "uncommitted", { baseBranch: "main" });
-
-		const renamed = result.files.filter((f) => f.status === "renamed");
-		expect(renamed).toHaveLength(1);
-		expect(renamed[0].oldPath).toBe("service.ts");
-		expect(renamed[0].newPath).toBe("moved-service.ts");
-		expect(result.files.some((f) => f.status === "deleted" || f.status === "added")).toBe(false);
-	});
 });

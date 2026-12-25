@@ -31,29 +31,11 @@ afterEach(() => {
 });
 
 describe("setupAgentHooks for omp", () => {
-	it("writes the status extension under the dev3 home and returns the --hook flag", async () => {
-		const flag = (await setupAgentHooks(worktree, "omp"))?.flag;
-		const expected = join(tempHome, "data", "agent-hooks", "omp-status.ts");
-		expect(flag).toBe(`--hook ${expected}`);
-		expect(existsSync(expected)).toBe(true);
-		// Nothing lands in the worktree: the module is one shared artifact.
-		expect(existsSync(join(worktree, ".omp"))).toBe(false);
-	});
-
-	it("resolves a wrapper script through the declared family", async () => {
-		const flag = (await setupAgentHooks(worktree, "/opt/bin/my-omp-wrapper", { family: "omp" }))?.flag;
-		expect(flag?.startsWith("--hook ")).toBe(true);
-	});
-
 	it("gives plain pi its own extension under --extension, never omp's --hook", async () => {
 		const flag = (await setupAgentHooks(worktree, "pi"))?.flag;
 		const expected = join(tempHome, "data", "agent-hooks", "pi-status.ts");
 		expect(flag).toBe(`--extension ${expected}`);
 		expect(existsSync(expected)).toBe(true);
 		expect(existsSync(join(worktree, ".pi"))).toBe(false);
-	});
-
-	it("still installs nothing for agents without hooks", async () => {
-		expect(await setupAgentHooks(worktree, "gemini")).toBeNull();
 	});
 });

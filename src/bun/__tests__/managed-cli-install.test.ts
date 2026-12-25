@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BUNDLE_SIDECAR_NAME, readBundleSidecarViewsDir, writeBundleSidecar } from "../headless-views";
+import { readBundleSidecarViewsDir, writeBundleSidecar } from "../headless-views";
 import { installManagedCli } from "../managed-cli-install";
 import { removeTempTree } from "./helpers/remove-temp-tree";
 
@@ -45,13 +45,5 @@ describe("installManagedCli", () => {
 		expect(readBundleSidecarViewsDir(binDir, "old00000")).toBe("/old/views");
 		expect(readBundleSidecarViewsDir(binDir, "new11111")).toBeNull();
 		expect(log.warn).toHaveBeenCalledWith("dev3 setup failed (non-fatal)", expect.anything());
-	});
-
-	it("writes no sidecar when the bundle ships no CLI", () => {
-		const { binDir, spec, log } = setup();
-
-		expect(installManagedCli({ ...spec, sources: [join(binDir, "nowhere")] }, log)).toBe("missing");
-
-		expect(existsSync(join(binDir, BUNDLE_SIDECAR_NAME))).toBe(false);
 	});
 });

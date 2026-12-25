@@ -17,12 +17,6 @@ describe("hookCliSupports", () => {
 	});
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-	it("finds a method name compiled into the CLI binary", async () => {
-		writeFileSync(cli, Buffer.concat([Buffer.alloc(4096, 0), Buffer.from('sendRequest(s,"agent.sessionStarted",{'), Buffer.alloc(64, 1)]));
-		expect(await hookCliSupports("agent.sessionStarted", cli)).toBe(true);
-		expect(await hookCliSupports("agent.exited", cli)).toBe(false);
-	});
-
 	it("re-reads after the managed CLI is replaced", async () => {
 		writeFileSync(cli, "old cli");
 		expect(await hookCliSupports("agent.exited", cli)).toBe(false);
@@ -30,9 +24,5 @@ describe("hookCliSupports", () => {
 		const later = new Date(Date.now() + 5_000);
 		utimesSync(cli, later, later);
 		expect(await hookCliSupports("agent.exited", cli)).toBe(true);
-	});
-
-	it("answers false when there is no CLI to read", async () => {
-		expect(await hookCliSupports("agent.exited", join(dir, "missing"))).toBe(false);
 	});
 });

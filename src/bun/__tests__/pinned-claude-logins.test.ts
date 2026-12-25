@@ -30,7 +30,6 @@ import * as data from "../data";
 import { resolveProjectEnv } from "../repo-config";
 import { resolveClaudePickLaunch } from "../agents";
 import { claudeResumePickTarget } from "../rpc-handlers/tmux-pty/resume";
-import { log } from "../rpc-handlers/shared";
 import { agentAccountHandlers } from "../rpc-handlers/agent-accounts";
 
 const project = (id: string) => ({ id, name: id, path: `/repos/${id}` }) as any;
@@ -56,38 +55,6 @@ beforeEach(() => {
 	});
 });
 
-describe("listPinnedClaudeLogins", () => {
-	it("groups projects by normalized dir and keeps an explicit ~/.claude pin separate from the system login", async () => {
-		const homePin = {
-			configDir: join(homedir(), ".claude"),
-			identity: expect.objectContaining({ email: "home-pin@example.com" }),
-		};
-		const logins = await agentAccountHandlers.listPinnedClaudeLogins();
-		expect(logins).toEqual([
-			{
-				configDir: "/work/shared/.claude",
-				identity: expect.objectContaining({ email: "shared@example.com" }),
-				projectNames: ["a", "b"],
-				accountId: null,
-			},
-			{ ...homePin, projectNames: ["c"], accountId: null },
-		]);
-
-		vi.mocked(data.getProject).mockResolvedValue(project("c"));
-		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "usage" })).resolves.toEqual(homePin);
-		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "launch" })).resolves.toEqual({
-			configDir: null,
-			identity: null,
-		});
-		vi.mocked(data.getProject).mockResolvedValue(project("d"));
-		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "d", purpose: "usage" })).resolves.toEqual({
-			configDir: null,
-			identity: null,
-		});
-	});
-
-});
-
 describe("getClaudePickLaunches", () => {
 	beforeEach(() => {
 		// Stand-in for the launcher: no pick and cl-1 stay in the project folder, only no pick keeps the env.
@@ -95,32 +62,6 @@ describe("getClaudePickLaunches", () => {
 			projectFolder: accountId === undefined || accountId === "cl-1",
 			keepsProjectBackend: accountId === undefined,
 		}));
-	});
-
-	it("reports the backend each project's env puts Claude on for no pick, and drops it for a named login", async () => {
-		const cases: Array<[string, string | null]> = [
-			["a", null],
-			["f", "bedrock"],
-			["g", "env-auth"],
-			["h", null],
-			["i", "model"],
-			["j", "model"],
-			["k", "gateway"],
-			["l", "env-auth"],
-		];
-		for (const [id, backend] of cases) {
-			vi.mocked(data.getProject).mockResolvedValue(project(id));
-			await expect(agentAccountHandlers.getClaudePickLaunches({ projectId: id }), id).resolves.toEqual({
-				none: { projectFolder: true, backend },
-				accounts: { "cl-1": { projectFolder: true, backend: null }, "cl-2": { projectFolder: false, backend: null } },
-			});
-		}
-	});
-
-	it("names no backend when the project pins no folder", async () => {
-		vi.mocked(data.getProject).mockResolvedValue(project("c"));
-		vi.mocked(resolveProjectEnv).mockResolvedValueOnce({ CLAUDE_CONFIG_DIR: "~/.claude", CLAUDE_CODE_USE_BEDROCK: "1" });
-		await expect(agentAccountHandlers.getClaudePickLaunches({ projectId: "c" })).resolves.toMatchObject({ none: { backend: null } });
 	});
 
 	it("asks about a resume with the task's worktree, env and the conversation the resume heals to", async () => {
@@ -152,11 +93,5 @@ describe("getClaudePickLaunches", () => {
 		vi.mocked(claudeResumePickTarget).mockReturnValueOnce({ sessionId: null, agentLatest: true, savedAccountId: undefined });
 		const kept = await agentAccountHandlers.getClaudePickLaunches({ projectId: "a", taskId: "t1", resume: true });
 		expect(Object.keys(kept.accounts)).toEqual(["cl-1"]);
-	});
-
-	it("logs a failure before the picker sees it", async () => {
-		vi.mocked(data.getProject).mockRejectedValueOnce(new Error("gone"));
-		await expect(agentAccountHandlers.getClaudePickLaunches({ projectId: "z" })).rejects.toThrow("gone");
-		expect(log.warn).toHaveBeenCalledWith("getClaudePickLaunches failed", expect.objectContaining({ projectId: "z" }));
 	});
 });

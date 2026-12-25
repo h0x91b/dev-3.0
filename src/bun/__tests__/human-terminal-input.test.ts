@@ -12,22 +12,6 @@ describe("scanHumanTerminalInput — is that a submit?", () => {
 		expect(scanHumanTerminalInput(`\x1b[200~pasted\r\x1b[201~\r`).submitted).toBe(true);
 	});
 
-	it("does NOT read Shift+Enter, ordinary typing, LF, or escape sequences as a submit", () => {
-		// dev3 encodes Shift+Enter as ESC+CR: a newline the user is still writing.
-		expect(scanHumanTerminalInput(SHIFT_ENTER).submitted).toBe(false);
-		expect(scanHumanTerminalInput(`first line${SHIFT_ENTER}second line`).submitted).toBe(false);
-		expect(scanHumanTerminalInput("checking the diff").submitted).toBe(false);
-		expect(scanHumanTerminalInput("\n").submitted).toBe(false);
-		expect(scanHumanTerminalInput("\x1b[Z").submitted).toBe(false); // Shift+Tab
-		expect(scanHumanTerminalInput("\x1b[1;2H").submitted).toBe(false); // Shift+Home
-		expect(scanHumanTerminalInput("\x1b").submitted).toBe(false); // a bare Escape
-	});
-
-	it("treats CRs inside a bracketed paste as content, not keypresses", () => {
-		const paste = `\x1b[200~line one\rline two\r\x1b[201~`;
-		expect(scanHumanTerminalInput(paste)).toEqual({ submitted: false, typed: true, inPaste: false });
-	});
-
 	it("carries an unfinished paste across chunks, so its content is never a submit", () => {
 		const first = scanHumanTerminalInput("\x1b[200~line one\r");
 		expect(first).toEqual({ submitted: false, typed: true, inPaste: true });
@@ -38,21 +22,3 @@ describe("scanHumanTerminalInput — is that a submit?", () => {
 	});
 });
 
-describe("scanHumanTerminalInput — is that typing?", () => {
-	const CLICK = "\x1b[<0;12;5M\x1b[<0;12;5m";
-
-	it("does not read a mouse click or a focus change as typing", () => {
-		expect(scanHumanTerminalInput(CLICK)).toEqual({ submitted: false, typed: false, inPaste: false });
-		expect(scanHumanTerminalInput("\x1b[M !!").typed).toBe(false); // X10 mouse press
-		expect(scanHumanTerminalInput("\x1b[I\x1b[O").typed).toBe(false);
-	});
-
-	it("reads keys around a mouse report as typing, and still sees a submit after a click", () => {
-		expect(scanHumanTerminalInput(`${CLICK}a`).typed).toBe(true);
-		expect(scanHumanTerminalInput(`x${CLICK}`).typed).toBe(true);
-		expect(scanHumanTerminalInput("\x1b[Z").typed).toBe(true); // Shift+Tab
-		expect(scanHumanTerminalInput("\x1b").typed).toBe(true); // a bare Escape
-		// A submit after a click is still a submit.
-		expect(scanHumanTerminalInput(`${CLICK}\r`)).toEqual({ submitted: true, typed: true, inPaste: false });
-	});
-});

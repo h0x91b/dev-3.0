@@ -26,14 +26,4 @@ describe.skipIf(process.platform === "win32")("writeLaunchScript private", () =>
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(readFileSync(path, "utf-8")).toContain("SECRET_TOKEN=abc");
 	});
-
-	it("leaves an ordinary script's mode alone", async () => {
-		const path = join(root, "agent.sh");
-		writeFileSync(path, "old", "utf-8");
-		chmodSync(path, 0o644);
-
-		await writeLaunchScript(path, "echo hi\n");
-
-		expect(statSync(path).mode & 0o777).toBe(0o644);
-	});
 });

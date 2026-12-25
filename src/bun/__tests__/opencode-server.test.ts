@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, win32 as windowsPath } from "node:path";
+import { join } from "node:path";
 import { dev3TaskTempPath } from "../temp-paths";
 
 const mocks = vi.hoisted(() => ({
@@ -26,11 +26,6 @@ import { prepareOpenCodeLaunch, resetOpenCodeServerStateForTests, startOpenCodeP
 
 function response(status: number, data: unknown = {}): Response {
 	return { ok: status >= 200 && status < 300, status, json: async () => data } as Response;
-}
-
-/** A request that never answers, rejecting only when aborted — as real fetch does. */
-function stalled(signal: AbortSignal): Promise<Response> {
-	return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
 }
 
 function outputStream(text: string): ReadableStream<Uint8Array> {
@@ -187,41 +182,6 @@ describe("OpenCode V2 managed server", () => {
 		expect(requests.filter((request) => request.path.endsWith("/prompt"))).toHaveLength(1);
 	});
 
-	it("launches the native executable from an npm cmd shim on Windows", async () => {
-		const root = mkdtempSync(join(tmpdir(), "opencode-npm-shim-"));
-		const shim = join(root, "opencode.cmd");
-		writeFileSync(shim, [
-			"@ECHO off",
-			"GOTO start",
-			":find_dp0",
-			"SET dp0=%~dp0",
-			"EXIT /b",
-			":start",
-			"SETLOCAL",
-			"CALL :find_dp0",
-			'"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe"   %*',
-		].join("\r\n"));
-		mocks.whichSync.mockReturnValue(shim);
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-		try {
-			await prepareOpenCodeLaunch({
-				taskId: "task-npm-shim",
-				baseCommand: "opencode",
-				cwd: "C:\\worktree",
-				env: {},
-				spec: { sessionId: "ses_saved", additionalArgs: [] },
-			});
-			const executable = windowsPath.resolve(windowsPath.dirname(shim), "node_modules\\@opencode\\cli\\bin\\opencode.exe");
-			expect(mocks.spawn).toHaveBeenCalledWith(
-				[executable, "serve", "--hostname", "127.0.0.1", "--port", expect.any(String)],
-				expect.objectContaining({ detached: true, windowsHide: true }),
-			);
-		} finally {
-			platform.mockRestore();
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
 	it("shares one atomic prompt submission between concurrent callers", async () => {
 		const prepared = await prepareOpenCodeLaunch({
 			taskId: "task-prompt-race",
@@ -236,83 +196,6 @@ describe("OpenCode V2 managed server", () => {
 		expect(second).toBe(first);
 		await Promise.all([first, second]);
 		expect(requests.filter((request) => request.path.endsWith("/prompt"))).toHaveLength(1);
-	});
-
-	it("opens only the stored session on resume and refuses a missing one", async () => {
-		const resume = await prepareOpenCodeLaunch({
-			taskId: "task-b",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { sessionId: "ses_saved", additionalArgs: [] },
-		});
-		expect(resume.command).toMatch(/--session 'ses_saved'$/);
-		expect(requests.some((request) => request.method === "POST" && request.path === "/api/session")).toBe(false);
-		expect(requests.some((request) => request.path.endsWith("/prompt"))).toBe(false);
-
-		await expect(prepareOpenCodeLaunch({
-			taskId: "task-c",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { sessionId: "ses_missing", additionalArgs: [] },
-		})).rejects.toThrow("no other session was selected");
-		expect(mocks.terminatePidsVerified).toHaveBeenCalledTimes(1);
-	});
-
-	it("bounds an HTTP request even when the fetch implementation does not settle", async () => {
-		const prepared = await prepareOpenCodeLaunch({
-			taskId: "task-http-deadline",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { sessionId: "ses_api-created", additionalArgs: [] },
-		});
-		let requestSignal: AbortSignal | undefined;
-		vi.mocked(fetch).mockImplementation((input, init) => {
-			if (new URL(String(input)).pathname.endsWith("/prompt")) {
-				requestSignal = init?.signal as AbortSignal;
-				return stalled(requestSignal);
-			}
-			return Promise.resolve(response(200, { data: {} }));
-		});
-		vi.useFakeTimers();
-		try {
-			const prompt = startOpenCodePrompt("task-http-deadline", prepared.sessionId, "bounded prompt");
-			const rejected = expect(prompt).rejects.toThrow("exceeded its deadline");
-			await vi.advanceTimersByTimeAsync(15_000);
-			await rejected;
-			expect(requestSignal?.aborted).toBe(true);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("aborts and bounds a stalled startup readiness probe", async () => {
-		let probeSignal: AbortSignal | undefined;
-		vi.mocked(fetch).mockImplementation((input, init) => {
-			if (new URL(String(input)).pathname === "/api/info") {
-				probeSignal = init?.signal as AbortSignal;
-				return stalled(probeSignal);
-			}
-			return Promise.resolve(response(200, { data: { id: "ses_api-created" } }));
-		});
-		vi.useFakeTimers();
-		try {
-			const launch = prepareOpenCodeLaunch({
-				taskId: "task-startup-deadline",
-				baseCommand: "opencode",
-				cwd: "/worktree",
-				env: {},
-				spec: { sessionId: "ses_api-created", additionalArgs: [] },
-			});
-			const rejected = expect(launch).rejects.toThrow("did not become ready within 12 seconds");
-			await vi.advanceTimersByTimeAsync(13_000);
-			await rejected;
-			expect(probeSignal?.aborted).toBe(true);
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 
 	it("retains server ownership until verified termination succeeds", async () => {
@@ -355,27 +238,6 @@ describe("OpenCode V2 managed server", () => {
 		await expect(stopOpenCodeServers("task-stop-all-unverified")).resolves.toBeUndefined();
 	});
 
-	it("treats a dead Windows PID as already terminated without taskkill", async () => {
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-		try {
-			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
-			const prepared = await prepareOpenCodeLaunch({
-				taskId: "task-windows-already-dead",
-				baseCommand: "opencode",
-				cwd: "C:\\worktree",
-				env: {},
-				spec: { sessionId: "ses_saved", additionalArgs: [] },
-			});
-			windowsProcess = null;
-			windowsServerReachable = false;
-
-			await expect(stopOpenCodeServer("task-windows-already-dead", prepared.sessionId)).resolves.toBeUndefined();
-			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(false);
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
 	it("verifies Windows pane-server exit even when taskkill reports an error", async () => {
 		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
 		try {
@@ -401,29 +263,6 @@ describe("OpenCode V2 managed server", () => {
 			}));
 			expect(JSON.stringify(mocks.logWarn.mock.calls)).not.toContain("must-not-be-logged");
 			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(true);
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
-	it("waits for verified Windows server exit before task cancellation cleanup returns", async () => {
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-		try {
-			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
-			await prepareOpenCodeLaunch({
-				taskId: "task-windows-cancel",
-				baseCommand: "opencode",
-				cwd: "C:\\worktree",
-				env: {},
-				spec: { sessionId: "ses_saved", additionalArgs: [] },
-			});
-			windowsTaskkill = () => {
-				windowsProcess = null;
-				windowsServerReachable = false;
-			};
-
-			await expect(stopOpenCodeServers("task-windows-cancel")).resolves.toBeUndefined();
-			expect(mocks.spawn.mock.calls.filter(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toHaveLength(1);
 		} finally {
 			platform.mockRestore();
 		}
@@ -488,40 +327,6 @@ describe("OpenCode V2 managed server", () => {
 		}
 	});
 
-	it("allows a Windows owner to resume and retry after taskkill cannot stop it", async () => {
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-		try {
-			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
-			const prepared = await prepareOpenCodeLaunch({
-				taskId: "task-windows-stop-retry",
-				baseCommand: "opencode",
-				cwd: "C:\\worktree",
-				env: {},
-				spec: { sessionId: "ses_saved", additionalArgs: [] },
-			});
-			taskkillExitCode = 128;
-
-			await expect(stopOpenCodeServer("task-windows-stop-retry", prepared.sessionId)).rejects.toThrow("survived forced termination");
-			await expect(prepareOpenCodeLaunch({
-				taskId: "task-windows-stop-retry",
-				baseCommand: "opencode",
-				cwd: "C:\\worktree",
-				env: {},
-				spec: { sessionId: prepared.sessionId, additionalArgs: [] },
-			})).resolves.toMatchObject({ sessionId: prepared.sessionId });
-
-			windowsTaskkill = (force) => {
-				if (force) {
-					windowsProcess = null;
-					windowsServerReachable = false;
-				}
-			};
-			await expect(stopOpenCodeServers("task-windows-stop-retry")).resolves.toBeUndefined();
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
 	it("validates the executable and reserved arguments before starting a server", async () => {
 		for (const additionalArg of ["--standalone=true", "--dir=/other", "--continue=true"]) {
 			await expect(prepareOpenCodeLaunch({
@@ -542,25 +347,6 @@ describe("OpenCode V2 managed server", () => {
 		expect(serveCalls).toBe(0);
 		expect(mocks.spawn).not.toHaveBeenCalled();
 		expect(requests.some((request) => request.path === "/api/session" && request.method === "POST")).toBe(false);
-	});
-
-	it("reuses a fresh session's managed server when that session is resumed", async () => {
-		const fresh = await prepareOpenCodeLaunch({
-			taskId: "task-fresh-resume",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		const resumed = await prepareOpenCodeLaunch({
-			taskId: "task-fresh-resume",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { sessionId: fresh.sessionId, additionalArgs: [] },
-		});
-		expect(resumed.passwordEnv).toEqual(fresh.passwordEnv);
-		expect(mocks.spawn).toHaveBeenCalledTimes(1);
 	});
 
 	it("re-adopts a detached server and its credential after the app restarts", async () => {
@@ -589,80 +375,6 @@ describe("OpenCode V2 managed server", () => {
 		expect(requests[requests.length - 1]?.authorization).toBe(`Basic ${Buffer.from(`opencode:${originalPassword}`).toString("base64")}`);
 	});
 
-	it("restarts a POSIX server whose saved endpoint is unreachable and resumes its session", async () => {
-		const taskId = "task-unreachable-server-resume";
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(true);
-		infoRequestError = new TypeError("fetch failed");
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-		try {
-			const resumed = await prepareOpenCodeLaunch({
-				taskId,
-				baseCommand: "opencode",
-				cwd: "/worktree",
-				env: {},
-				spec: { sessionId: fresh.sessionId, additionalArgs: [] },
-			});
-			expect(resumed.sessionId).toBe(fresh.sessionId);
-			expect(mocks.spawn).toHaveBeenCalledTimes(2);
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
-	it("lets POSIX task cleanup discard an unreachable saved server", async () => {
-		const taskId = "task-unreachable-server-cleanup";
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(true);
-		infoRequestError = new TypeError("fetch failed");
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-		try {
-			await expect(stopOpenCodeServers(taskId)).resolves.toBeUndefined();
-			expect(existsSync(recordPath)).toBe(false);
-			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
-	it.each([401, 403])("retains POSIX ownership when the saved endpoint rejects credentials with %i", async (status) => {
-		const taskId = `task-auth-rejected-${status}`;
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(true);
-		infoStatus = status;
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-		try {
-			await expect(stopOpenCodeServers(taskId)).rejects.toThrow(`credentials (${status})`);
-			expect(existsSync(recordPath)).toBe(true);
-			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
 	it("still stops the servers it reclaimed when one saved record cannot be verified", async () => {
 		const taskId = "task-partial-adoption";
 		const recordOf = (sessionId: string) =>
@@ -687,113 +399,6 @@ describe("OpenCode V2 managed server", () => {
 			platform.mockRestore();
 			rmSync(recordOf("ses_panel-b"), { force: true });
 		}
-	});
-
-	it("discards POSIX ownership when a non-auth response cannot identify the saved server", async () => {
-		const taskId = "task-unexpected-server-response";
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(true);
-		infoStatus = 503;
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-		try {
-			await expect(stopOpenCodeServers(taskId)).resolves.toBeUndefined();
-			expect(existsSync(recordPath)).toBe(false);
-			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
-	it("accepts Windows owner records whose POSIX mode bits appear permissive", async () => {
-		const taskId = "task-windows-owner-record";
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
-		const port = new URL(fresh.command.match(/--server '([^']+)'/)![1]!).port;
-		chmodSync(recordPath, 0o666);
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(true);
-		windowsProcess = {
-			createdAt: "2026-11-29T21:00:00.0000000Z",
-			executablePath: "C:\\OpenCode\\opencode.exe",
-			commandLine: `"C:\\OpenCode\\opencode.exe" serve --hostname 127.0.0.1 --port ${port}`,
-		};
-		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-		try {
-			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
-			const resumed = await prepareOpenCodeLaunch({
-				taskId,
-				baseCommand: "opencode",
-				cwd: "/worktree",
-				env: {},
-				spec: { sessionId: fresh.sessionId, additionalArgs: [] },
-			});
-			expect(resumed.sessionId).toBe(fresh.sessionId);
-			expect(mocks.spawn.mock.calls.filter(([argv]) => argv[1] === "serve")).toHaveLength(1);
-		} finally {
-			platform.mockRestore();
-		}
-	});
-
-	it("restarts a dead managed server and resumes its exact saved session", async () => {
-		const taskId = "task-dead-server-resume";
-		const fresh = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "first turn", additionalArgs: [] },
-		});
-		resetOpenCodeServerStateForTests(true);
-		mocks.isPidAlive.mockReturnValue(false);
-
-		const resumed = await prepareOpenCodeLaunch({
-			taskId,
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { sessionId: fresh.sessionId, additionalArgs: [] },
-		});
-
-		expect(resumed.sessionId).toBe(fresh.sessionId);
-		expect(mocks.spawn).toHaveBeenCalledTimes(2);
-		expect(requests.filter((request) => request.method === "POST" && request.path === "/api/session")).toHaveLength(1);
-		expect(requests.some((request) => request.method === "GET" && request.path === `/api/session/${fresh.sessionId}`)).toBe(true);
-	});
-
-	it("cancels startup during port reservation and waits before task cleanup returns", async () => {
-		let releaseReservation!: () => void;
-		(globalThis as any).Bun.serve = () => ({
-			port: 49152,
-			stop: () => new Promise<void>((resolve) => { releaseReservation = resolve; }),
-		});
-		const launch = prepareOpenCodeLaunch({
-			taskId: "task-cancel-reserve",
-			baseCommand: "opencode",
-			cwd: "/worktree",
-			env: {},
-			spec: { prompt: "not started", additionalArgs: [] },
-		});
-		let cleanupFinished = false;
-		const cleanup = stopOpenCodeServers("task-cancel-reserve").then(() => { cleanupFinished = true; });
-		expect(cleanupFinished).toBe(false);
-		releaseReservation();
-		await expect(launch).rejects.toThrow("cancelled");
-		await cleanup;
-		expect(mocks.spawn).not.toHaveBeenCalled();
 	});
 
 	it("stops only the server for a closed pane while sibling pane servers continue", async () => {

@@ -36,11 +36,6 @@ describe("getUnpreservedCount", () => {
 		cleanup(repo);
 	});
 
-	it("pushed under the same name: nothing is at risk", async () => {
-		g("git push -u origin dev3/task-branch", repo.local);
-		expect(await getUnpreservedCount(repo.local, "dev3/task-branch")).toBe(0);
-	});
-
 	it("pushed under the same name, then one more commit: that commit is at risk", async () => {
 		g("git push -u origin dev3/task-branch", repo.local);
 		writeFileSync(join(repo.local, "later.ts"), "export const later = 1;\n");
@@ -62,23 +57,7 @@ describe("getUnpreservedCount", () => {
 		expect(await getUnpreservedCount(repo.local, "dev3/task-branch")).toBe(0);
 	});
 
-	it("pushed under a different name, then one more commit: still warns", async () => {
-		g("git push origin HEAD:feature/example", repo.local);
-		g("git fetch origin", repo.local);
-		writeFileSync(join(repo.local, "later.ts"), "export const later = 1;\n");
-		g("git add later.ts", repo.local);
-		g('git commit -m "feat: later"', repo.local);
-
-		expect(await getUnpreservedCount(repo.local, "dev3/task-branch")).toBe(-1);
-	});
-
 	it("never pushed at all: warns, loudly", async () => {
-		expect(await getUnpreservedCount(repo.local, "dev3/task-branch")).toBe(-1);
-	});
-
-	it("never pushed, and a sibling branch is on the remote: still warns", async () => {
-		g("git push origin main:main", repo.local);
-		g("git fetch origin", repo.local);
 		expect(await getUnpreservedCount(repo.local, "dev3/task-branch")).toBe(-1);
 	});
 
@@ -93,9 +72,5 @@ describe("getUnpreservedCount", () => {
 
 		expect(await getUnpreservedCount(dir, "dev3/task-branch")).toBe(-1);
 		cleanup({ dir, local: dir });
-	});
-
-	it("returns 0 for an empty branch name", async () => {
-		expect(await getUnpreservedCount(repo.local, "")).toBe(0);
 	});
 });

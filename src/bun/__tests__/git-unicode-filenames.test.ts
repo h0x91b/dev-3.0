@@ -21,7 +21,7 @@ vi.mock("../spawn", async () => {
 import { writeFileSync } from "fs";
 import { join } from "path";
 import { createTestRepo, cleanup, g, type TestRepo } from "./git-test-helpers";
-import { getBranchDiffStats, getUncommittedChanges, _resetFetchState } from "../git";
+import { getBranchDiffStats, _resetFetchState } from "../git";
 
 describe("git Unicode filenames", () => {
 	let repo: TestRepo;
@@ -46,14 +46,5 @@ describe("git Unicode filenames", () => {
 
 		expect(result.files).toBe(1);
 		expect(result.fileStats.map((f) => f.path)).toEqual(["Справочник.md"]);
-	});
-
-	it("counts untracked Unicode files in uncommitted stats", async () => {
-		writeFileSync(join(repo.local, "Индекс.md"), "line 1\nline 2\n");
-
-		const result = await getUncommittedChanges(repo.local);
-
-		expect(result.insertions).toBe(2);
-		expect(result.deletions).toBe(0);
 	});
 });

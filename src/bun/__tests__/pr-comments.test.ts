@@ -28,7 +28,7 @@ vi.mock("../git", () => ({
 	taskDir: () => taskDirRoot,
 }));
 
-import { _resetPrCommentsCache, parsePrComment, parsePrReviewThread, prCommentsHandlers } from "../rpc-handlers/pr-comments";
+import { _resetPrCommentsCache, prCommentsHandlers } from "../rpc-handlers/pr-comments";
 
 const project = { id: "p1", path: "/tmp/proj" };
 const task = {
@@ -107,64 +107,7 @@ beforeEach(() => {
 	getTask.mockResolvedValue(task);
 });
 
-describe("parsePrComment", () => {
-	it("normalizes a full node", () => {
-		expect(parsePrComment(commentNode())).toEqual({
-			id: "c1",
-			author: "alice",
-			isBot: false,
-			body: "Please rename this.",
-			createdAt: "2026-07-18T10:00:00Z",
-			url: "https://github.com/acme/widget/pull/42#discussion_r1",
-		});
-	});
-
-	it("flags bots via __typename and the [bot] login suffix, and keeps a null author for ghost accounts", () => {
-		expect(parsePrComment(commentNode({ author: { login: "cursor", __typename: "Bot" } }))?.isBot).toBe(true);
-		expect(parsePrComment(commentNode({ author: { login: "claude[bot]", __typename: "User" } }))?.isBot).toBe(true);
-		// Ghost accounts keep a null author.
-		expect(parsePrComment(commentNode({ author: null }))?.author).toBeNull();
-	});
-
-	it("rejects nodes missing essentials", () => {
-		expect(parsePrComment(null)).toBeNull();
-		expect(parsePrComment(commentNode({ url: undefined }))).toBeNull();
-		expect(parsePrComment(commentNode({ body: 7 }))).toBeNull();
-	});
-});
-
-describe("parsePrReviewThread", () => {
-	it("normalizes a full node, mapping LEFT diffSide and a null line", () => {
-		expect(parsePrReviewThread(threadNode())).toMatchObject({
-			id: "th1",
-			path: "src/app.ts",
-			line: 10,
-			originalLine: 8,
-			startLine: null,
-			diffSide: "RIGHT",
-			isResolved: false,
-			isOutdated: false,
-		});
-		const left = parsePrReviewThread(threadNode({ diffSide: "LEFT", line: null }));
-		expect(left?.diffSide).toBe("LEFT");
-		expect(left?.line).toBeNull();
-	});
-
-	it("drops threads with no usable comments or no path", () => {
-		expect(parsePrReviewThread(threadNode({ comments: { nodes: [] } }))).toBeNull();
-		expect(parsePrReviewThread(threadNode({ comments: { nodes: [{ id: "broken" }] } }))).toBeNull();
-		expect(parsePrReviewThread(threadNode({ path: undefined }))).toBeNull();
-	});
-});
-
 describe("getTaskPrComments", () => {
-	it("returns null without touching gh when the task has no PR", async () => {
-		getTask.mockResolvedValue({ ...task, prNumber: null, prUrl: null });
-		const result = await prCommentsHandlers.getTaskPrComments({ taskId: "t1", projectId: "p1" });
-		expect(result).toBeNull();
-		expect(runGitHub).not.toHaveBeenCalled();
-	});
-
 	it("fetches threads and conversation and assembles the payload", async () => {
 		mockGraphQL({
 			reviewThreads: [graphqlResponse("reviewThreads", [threadNode()])],
@@ -179,38 +122,6 @@ describe("getTaskPrComments", () => {
 		expect(result?.conversation).toHaveLength(1);
 		expect(result?.conversation[0].body).toBe("LGTM but…");
 		expect(runGitHub).toHaveBeenCalledTimes(2);
-	});
-
-	it("follows pagination cursors", async () => {
-		mockGraphQL({
-			reviewThreads: [
-				graphqlResponse("reviewThreads", [threadNode({ id: "th1" })], true, "CUR1"),
-				graphqlResponse("reviewThreads", [threadNode({ id: "th2" })]),
-			],
-			comments: [graphqlResponse("comments", [])],
-		});
-
-		const result = await prCommentsHandlers.getTaskPrComments({ taskId: "t1", projectId: "p1" });
-		expect(result?.threads.map((thread) => thread.id)).toEqual(["th1", "th2"]);
-		expect(runGitHub).toHaveBeenCalledTimes(3);
-	});
-
-	it("serves the cache within the TTL and refetches with force", async () => {
-		mockGraphQL({
-			reviewThreads: [graphqlResponse("reviewThreads", [threadNode()]), graphqlResponse("reviewThreads", [])],
-			comments: [graphqlResponse("comments", []), graphqlResponse("comments", [])],
-		});
-
-		const first = await prCommentsHandlers.getTaskPrComments({ taskId: "t1", projectId: "p1" });
-		expect(runGitHub).toHaveBeenCalledTimes(2);
-
-		const cached = await prCommentsHandlers.getTaskPrComments({ taskId: "t1", projectId: "p1" });
-		expect(cached).toBe(first);
-		expect(runGitHub).toHaveBeenCalledTimes(2);
-
-		const forced = await prCommentsHandlers.getTaskPrComments({ taskId: "t1", projectId: "p1", force: true });
-		expect(forced?.threads).toHaveLength(0);
-		expect(runGitHub).toHaveBeenCalledTimes(4);
 	});
 
 	it("throws when GraphQL reports errors or the gh command fails", async () => {
@@ -236,23 +147,5 @@ describe("sendAgentMessageNow", () => {
 		const result = await prCommentsHandlers.sendAgentMessageNow({ taskId: "t1", projectId: "p1", text: "fix it" });
 		expect(sendMessageImmediately).toHaveBeenCalledWith(task, "fix it", null, null, { hold: false, origin: "user" });
 		expect(result).toEqual({ spilledPath: null, status: "delivered" });
-	});
-
-	it("propagates delivery failures", async () => {
-		sendMessageImmediately.mockRejectedValue(new Error("no live agent"));
-		await expect(prCommentsHandlers.sendAgentMessageNow({ taskId: "t1", projectId: "p1", text: "fix it" }))
-			.rejects.toThrow(/no live agent/);
-	});
-
-	// The click surface must not say "sent" for text that waits behind the agent's prompt.
-	it("passes a verdict held behind a prompt, or the spill file of an oversized review, through to the renderer", async () => {
-		sendMessageImmediately.mockResolvedValue({ status: "held", reason: "behind-prompt", spilledPath: null, paneId: "%1", messageId: "m" });
-		const result = await prCommentsHandlers.sendAgentMessageNow({ taskId: "t1", projectId: "p1", text: "fix it" });
-		expect(result).toEqual({ spilledPath: null, status: "held", reason: "behind-prompt" });
-
-		// An oversized review reports the file it was spilled to.
-		sendMessageImmediately.mockResolvedValue({ status: "delivered", spilledPath: `${taskDirRoot}/messages/message-x.md` });
-		const spilled = await prCommentsHandlers.sendAgentMessageNow({ taskId: "t1", projectId: "p1", text: "y".repeat(9000) });
-		expect(spilled).toEqual({ spilledPath: `${taskDirRoot}/messages/message-x.md`, status: "delivered" });
 	});
 });

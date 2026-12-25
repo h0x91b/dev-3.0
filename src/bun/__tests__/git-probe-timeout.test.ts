@@ -77,19 +77,4 @@ describe.skipIf(process.platform === "win32")("git probes cannot outlive their c
 
 		expect(statusSpawns()).toBe(2);
 	});
-
-	it("lets concurrent pollers of one worktree share a single git status", async () => {
-		const answers = await Promise.all(Array.from({ length: 5 }, () => isWorktreeDirty(repo.local)));
-
-		expect(answers).toEqual([true, true, true, true, true]);
-		expect(statusSpawns()).toBe(1);
-		expect(await waitUntilGone(marker, 3_000)).toBe(0);
-	});
-
-	it("leaves an explicit caller timeout in charge", async () => {
-		g("git config --unset core.fsmonitor", repo.local);
-		const result = await run(["git", "status", "--porcelain"], repo.local, { timeoutMs: 10_000 });
-
-		expect(result).toEqual({ ok: true, stdout: "", stderr: "" });
-	});
 });

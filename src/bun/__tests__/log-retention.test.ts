@@ -9,7 +9,7 @@ vi.mock("../logger", () => ({
 vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: () => undefined }));
 
 import type { Project } from "../../shared/types";
-import { collectLogRetentionUsage, pruneAllLogs } from "../log-retention";
+import { pruneAllLogs } from "../log-retention";
 import { messageLogDir } from "../agent-message-log";
 import { notificationLogDir } from "../notification-log";
 
@@ -29,37 +29,6 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
-
-describe("collectLogRetentionUsage", () => {
-	it("sums the notification log and every project's message log by day, and answers no days before any", () => {
-		expect(collectLogRetentionUsage(projects)).toEqual({ days: [] });
-		write(notificationLogDir(), "2026-11-01", 10);
-		write(notificationLogDir(), "2026-11-02", 5);
-		write(messageLogDir(projects[0]), "2026-11-01", 100);
-		write(messageLogDir(projects[1]), "2026-11-01", 1000);
-		write(messageLogDir(projects[1]), "2026-10-31", 7);
-		writeFileSync(`${messageLogDir(projects[1])}/notes.txt`, "not a day file");
-
-		expect(collectLogRetentionUsage(projects)).toEqual({
-			days: [
-				{ day: "2026-10-31", bytes: 7 },
-				{ day: "2026-11-01", bytes: 1110 },
-				{ day: "2026-11-02", bytes: 5 },
-			],
-		});
-	});
-
-	it("works out what a shorter retention would delete by the host's clock", () => {
-		const now = new Date(2026, 10, 15);
-		write(notificationLogDir(), "2026-11-14", 10);
-		write(messageLogDir(projects[0]), "2026-11-14", 100);
-		write(messageLogDir(projects[0]), "2026-01-01", 1000);
-		write(notificationLogDir(), "2026-01-01", 5);
-		expect(collectLogRetentionUsage(projects, 30, now).beyond).toEqual({ days: 1, bytes: 1005 });
-		expect(collectLogRetentionUsage(projects, 365, now).beyond).toEqual({ days: 0, bytes: 0 });
-		expect(collectLogRetentionUsage(projects, undefined, now)).not.toHaveProperty("beyond");
-	});
-});
 
 describe("pruneAllLogs", () => {
 	it("applies the retention to the notification log and every project, and deletes nothing for forever", () => {

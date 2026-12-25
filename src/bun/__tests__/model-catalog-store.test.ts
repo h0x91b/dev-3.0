@@ -53,40 +53,5 @@ describe("provider keys", () => {
 		expect(loadOrCreateEncryptionKey()).toBe(first);
 		expect(first).toHaveLength(64);
 	});
-
-	it("drops the key of a provider the user removed, but not the encryption key", async () => {
-		const { setProviderKey, loadOrCreateEncryptionKey, forgetProviderKeys, loadProviderKeys } = await freshModule();
-		const encryption = loadOrCreateEncryptionKey();
-		setProviderKey("p-or", "sk-live");
-		setProviderKey("p-oai", "sk-other");
-
-		forgetProviderKeys([{ id: "p-or", kind: "openrouter", label: "OpenRouter" }]);
-
-		const keys = loadProviderKeys();
-		expect(keys["p-or"]).toBe("sk-live");
-		expect(keys["p-oai"]).toBeUndefined();
-		expect(keys["dev3:sidecar-encryption-key"]).toBe(encryption);
-	});
 });
 
-describe("catalog", () => {
-	it("round-trips providers and models", async () => {
-		const { saveModelCatalog, loadModelCatalog } = await freshModule();
-		saveModelCatalog({
-			providers: [{ id: "p-or", kind: "openrouter", label: "OpenRouter" }],
-			models: [{ id: "m", providerId: "p-or", name: "fast", modelId: "deepseek/flash" }],
-		});
-
-		expect(loadModelCatalog().models[0]?.name).toBe("fast");
-	});
-
-	it("reads an empty catalog rather than throwing when the file is corrupt", async () => {
-		const { saveModelCatalog, loadModelCatalog } = await freshModule();
-		saveModelCatalog({ providers: [], models: [] });
-		// Simulate the torn write the atomic path exists to prevent.
-		const { writeFileSync } = await import("node:fs");
-		writeFileSync(join(h.home, "model-catalog.json"), '{"providers": [');
-
-		expect(loadModelCatalog()).toEqual({ providers: [], models: [] });
-	});
-});

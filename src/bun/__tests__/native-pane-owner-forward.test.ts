@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
 import net from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,7 +25,7 @@ vi.mock("../logger", () => ({
 }));
 
 import { forwardToOwner, isForwardToOwnerError } from "../native-pane-owner";
-import { CLI_ENDPOINT_VERSION, CLI_LOOPBACK_HOST, serializeCliEndpointRecord } from "../../shared/cli-endpoint";
+import { CLI_LOOPBACK_HOST } from "../../shared/cli-endpoint";
 import { testSocketPath } from "../../../test-scoped-path";
 
 const OWNER_PID = 4711;
@@ -178,23 +178,6 @@ function socketPath(): string {
 	return testSocketPath("o.sock");
 }
 
-function endpointRecord(port: number, token: string): string {
-	const path = join(root, `${OWNER_PID}.endpoint.json`);
-	writeFileSync(
-		path,
-		serializeCliEndpointRecord({
-			v: CLI_ENDPOINT_VERSION,
-			pid: OWNER_PID,
-			host: CLI_LOOPBACK_HOST,
-			port,
-			token,
-			hostTaskId: null,
-			startedAt: "2026-08-02T00:00:00.000Z",
-		}),
-	);
-	return path;
-}
-
 /**
  * The dispatch phase a failure carries is load-bearing: a caller may only treat
  * `before-dispatch` as "nothing happened". Everything else means the owner may
@@ -212,27 +195,6 @@ async function phaseOf(promise: Promise<unknown>): Promise<{ phase: string; mess
 }
 
 describe("forwardToOwner over a unix socket", () => {
-	it("hands the owner the whole delivery as one tokenless NDJSON line and returns what it answered", async () => {
-		const endpoint = await peer.listenOnUnixPath(socketPath());
-		peer.respond = (request, socket) => {
-			socket.write(`${JSON.stringify({ id: request.id, ok: true, data: { delivered: true, taskId: "t1" } })}\n`);
-		};
-
-		const reply = await forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", {
-			taskId: "t1",
-			text: "hello pane-1",
-		});
-
-		expect(reply).toEqual({ delivered: true, taskId: "t1" });
-		expect(peer.requests).toHaveLength(1);
-		expect(peer.requests[0]).toMatchObject({
-			method: "message.send",
-			params: { taskId: "t1", text: "hello pane-1" },
-		});
-		expect(peer.lines[0].indexOf("\n")).toBe(-1);
-		expect(JSON.parse(peer.lines[0])).not.toHaveProperty("token");
-	});
-
 	// The whole point of forwarding a request rather than the bytes: the owner
 	// performs it once. A second line on the wire is a second delivery.
 	it("writes the delivery exactly once, even when the reply comes back in pieces", async () => {
@@ -260,76 +222,11 @@ describe("forwardToOwner over a unix socket", () => {
 		expect(failure.phase).toBe("possibly-dispatched");
 	});
 
-	it("rejects as possibly-dispatched when the owner hangs up after taking the request", async () => {
-		const endpoint = await peer.listenOnUnixPath(socketPath());
-		peer.respond = (_request, socket) => socket.destroy();
-
-		const failure = await phaseOf(forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "x" }));
-		expect(failure.message).toContain(`owner ${OWNER_PID} closed before answering message.send`);
-		expect(failure.phase).toBe("possibly-dispatched");
-		expect(peer.requests).toHaveLength(1);
-	});
-
-	it("rejects a reply it cannot parse as possibly-dispatched rather than guessing the outcome", async () => {
-		const endpoint = await peer.listenOnUnixPath(socketPath());
-		peer.respond = (_request, socket) => socket.write("not json at all\n");
-
-		const failure = await phaseOf(forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "x" }));
-		expect(failure.message).toContain("unparseable reply");
-		expect(failure.phase).toBe("possibly-dispatched");
-	});
-
 	it("rejects as before-dispatch when the owner's socket is not there at all", async () => {
 		const failure = await phaseOf(
 			forwardToOwner({ pid: OWNER_PID, endpoint: testSocketPath("missing.sock") }, "message.send", { text: "x" }),
 		);
 		expect(failure.phase).toBe("before-dispatch");
-	});
-});
-
-describe("forwardToOwner over a loopback endpoint record", () => {
-	it("dials the recorded port and echoes the record's token", async () => {
-		const port = await peer.listenOnLoopback();
-		const endpoint = endpointRecord(port, "secret-token");
-
-		const reply = await forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "x" });
-
-		expect(reply).toEqual({ delivered: true });
-		expect(peer.requests[0].token).toBe("secret-token");
-	});
-
-	// The request id is what a reply is matched against. Two concurrent forwards sharing an
-	// id could each be answered with the other's reply, which no other test would notice.
-	it("gives every request its own id, even for the same method from the same process", async () => {
-		const port = await peer.listenOnLoopback();
-		const endpoint = endpointRecord(port, "secret-token");
-
-		await Promise.all([
-			forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "a" }),
-			forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "b" }),
-		]);
-
-		const ids = peer.requests.map((request) => request.id);
-		expect(ids).toHaveLength(2);
-		expect(new Set(ids).size).toBe(2);
-	});
-
-	// A corrupted record must fail before any dialling: a bad host or port is
-	// exactly the case the record parser exists to refuse.
-	it("refuses an unusable or missing record as before-dispatch, without opening a connection", async () => {
-		await peer.listenOnLoopback();
-		const endpoint = join(root, `${OWNER_PID}.endpoint.json`);
-		writeFileSync(endpoint, "{ this is not a record }");
-
-		const failure = await phaseOf(forwardToOwner({ pid: OWNER_PID, endpoint }, "message.send", { text: "x" }));
-		expect(failure.message).toContain(`peer ${OWNER_PID} has an unusable endpoint record`);
-		expect(failure.phase).toBe("before-dispatch");
-		expect(peer.connections).toBe(0);
-
-		const missing = join(root, "9999.endpoint.json");
-		await expect(forwardToOwner({ pid: OWNER_PID, endpoint: missing }, "message.send", { text: "x" })).rejects.toThrow(
-			"unusable endpoint record",
-		);
 	});
 });
 

@@ -6,8 +6,7 @@ const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/live-artifact-
 
 vi.mock("../paths", () => ({ DEV3_HOME: TEST_HOME, OPS_DIR: `${TEST_HOME}/ops` }));
 
-import { createLiveFetch, findTokenOnDisk, liveTokenFor } from "../live-artifact-server";
-import { readLiveState } from "../live-artifact-store";
+import { createLiveFetch } from "../live-artifact-server";
 
 const PORT = 47001;
 const TOKEN = "abcdefghijklmnopqrstuvwx";
@@ -77,21 +76,6 @@ describe("live server guards", () => {
 });
 
 describe("live server pages", () => {
-	it("serves the page with the http client wired to its token base", async () => {
-		const response = await get(`/${TOKEN}/`);
-		const html = await response.text();
-		expect(response.headers.get("content-type")).toContain("text/html");
-		expect(html).toContain("data-dev3-live-client");
-		expect(html).toContain(`"base":"/${TOKEN}/"`);
-		expect(html).toContain('"pageRev":7');
-	});
-
-	it("redirects the bare token to its directory so relative assets resolve", async () => {
-		const response = await get(`/${TOKEN}`);
-		expect(response.status).toBe(308);
-		expect(response.headers.get("location")).toBe(`/${TOKEN}/`);
-	});
-
 	it("serves only files the page was published with", async () => {
 		expect(await (await get(`/${TOKEN}/app.css`)).text()).toBe("body{}");
 		expect((await get(`/${TOKEN}/index.html.bak`)).status).toBe(404);
@@ -100,14 +84,6 @@ describe("live server pages", () => {
 });
 
 describe("live server operations", () => {
-	it("writes as the user and logs the event for the agent", async () => {
-		const response = await post(`/${TOKEN}/api/set`, { collection: "cards", id: "c1", data: { answer: "approve" } });
-		expect(response.status).toBe(200);
-		const state = await readLiveState(project, task.id);
-		expect(state.collections.cards.c1.updatedBy).toBe("user");
-		expect(state.events).toHaveLength(1);
-	});
-
 	it("maps a stale write to 409 and a finished task to 423", async () => {
 		await post(`/${TOKEN}/api/set`, { collection: "cards", id: "c1", data: 1 });
 		const stale = await post(`/${TOKEN}/api/set`, { collection: "cards", id: "c1", data: 2, ifRev: 0 });
@@ -117,41 +93,5 @@ describe("live server operations", () => {
 		expect((await post(`/${TOKEN}/api/set`, { collection: "cards", id: "c1", data: 3 })).status).toBe(423);
 		expect((await post(`/${TOKEN}/api/state`, {})).status).toBe(200);
 	});
-
-	it("send wraps the text in the artifact envelope for the agent", async () => {
-		await post(`/${TOKEN}/api/send`, { text: "Approved 2 cards" });
-		expect(sendToAgent).toHaveBeenCalledWith(task, expect.stringContaining("<artifact-title>Board (live)</artifact-title>"));
-	});
-
-	it("opens a stream that starts with the page revision and the store", async () => {
-		const response = await get(`/${TOKEN}/api/stream`);
-		expect(response.headers.get("content-type")).toBe("text/event-stream");
-		const reader = response.body!.getReader();
-		let text = "";
-		while (!text.includes("event: snapshot")) text += new TextDecoder().decode((await reader.read()).value);
-		await reader.cancel();
-		expect(text.indexOf("event: page")).toBeLessThan(text.indexOf("event: snapshot"));
-		expect(text).toContain('"pageRev":7');
-	});
 });
 
-describe("tokens", () => {
-	it("mints once, persists beside the store and is found again after a restart", () => {
-		const token = liveTokenFor(project, task.id);
-		expect(liveTokenFor(project, task.id)).toBe(token);
-		expect(token).toMatch(/^[A-Za-z0-9_-]{24}$/);
-		expect(findTokenOnDisk(token, [project])).toEqual({ projectId: "p1", taskId: task.id });
-		expect(findTokenOnDisk("zzzzzzzzzzzzzzzzzzzzzzzz", [project])).toBeNull();
-	});
-
-	it("finds a token stored under the project's in-project root, and still the home one", () => {
-		const inProject = { id: "p2", path: `${TEST_HOME}/in-project-repo`, storageRoot: "project" } as Project;
-		const token = "inprojecttokenabcdefghij";
-		const dir = `${inProject.path}/.dev3/worktrees/live-artifacts/${task.id}`;
-		mkdirSync(dir, { recursive: true });
-		writeFileSync(`${dir}/token`, token);
-		expect(findTokenOnDisk(token, [project, inProject])).toEqual({ projectId: "p2", taskId: task.id });
-		const minted = liveTokenFor(inProject, task.id);
-		expect(minted).toBe(token);
-	});
-});

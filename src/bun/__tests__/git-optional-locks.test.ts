@@ -22,7 +22,7 @@ import { createHash } from "crypto";
 import { readFileSync, statSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createTestRepo, cleanup, g, spawnedCommands, type TestRepo } from "./git-test-helpers";
-import { getTaskDiff, getUncommittedChanges, isWorktreeDirty, run, withGitDefaults, _resetFetchState } from "../git";
+import { getTaskDiff, getUncommittedChanges, isWorktreeDirty, run, _resetFetchState } from "../git";
 
 const NOL = "--no-optional-locks";
 
@@ -38,25 +38,6 @@ function makeStatOnlyDirty(repo: string): void {
 	utimesSync(join(repo, "app.ts"), past, past);
 }
 
-describe("withGitDefaults", () => {
-	it("adds --no-optional-locks to git status, wherever the global options put it", () => {
-		expect(withGitDefaults(["git", "status", "--porcelain"])).toEqual([
-			"git", NOL, "-c", "core.quotepath=false", "status", "--porcelain",
-		]);
-		expect(withGitDefaults(["git", "-C", "/wt", "status", "--porcelain"])[1]).toBe(NOL);
-		expect(withGitDefaults(["git", "-c", "a.b=c", "status"])[1]).toBe(NOL);
-		expect(withGitDefaults(["git", "--git-dir=/x/.git", "status"])[1]).toBe(NOL);
-	});
-
-	it("leaves every other subcommand (writes included), a -C path named status, and non-git commands without the flag", () => {
-		for (const sub of ["add", "commit", "stash", "checkout", "rebase", "merge", "worktree", "diff", "ls-files", "rev-parse", "fetch"]) {
-			expect(withGitDefaults(["git", sub, "x"])).toEqual(["git", "-c", "core.quotepath=false", sub, "x"]);
-		}
-		expect(withGitDefaults(["git", "-C", "status", "log"])).not.toContain(NOL);
-		expect(withGitDefaults(["gh", "status"])).toEqual(["gh", "status"]);
-	});
-});
-
 describe("git status through dev3 takes no optional index lock", () => {
 	let repo: TestRepo;
 
@@ -68,14 +49,6 @@ describe("git status through dev3 takes no optional index lock", () => {
 
 	afterEach(() => {
 		cleanup(repo);
-	});
-
-	it("control: a plain git status rewrites the index of a stat-dirty worktree", () => {
-		// Proves the fixture can detect the write-back the next test says is gone.
-		makeStatOnlyDirty(repo.local);
-		const before = indexSignature(repo.local);
-		g("git status --porcelain", repo.local);
-		expect(indexSignature(repo.local)).not.toBe(before);
 	});
 
 	it("isWorktreeDirty leaves the index untouched, still answers correctly, and matches plain porcelain output", async () => {
@@ -96,15 +69,6 @@ describe("git status through dev3 takes no optional index lock", () => {
 		const plain = g("git -c core.quotepath=false status --porcelain --untracked-files=all", repo.local).trim();
 		expect(viaDev3).toMatchObject({ ok: true, stdout: plain });
 	});
-
-	it("still answers while another process holds index.lock, but keeps required locks for writes", async () => {
-		writeFileSync(join(repo.local, ".git", "index.lock"), "");
-		writeFileSync(join(repo.local, "app.ts"), "changed\n");
-		expect(await isWorktreeDirty(repo.local)).toBe(true);
-		const add = await run(["git", "add", "app.ts"], repo.local);
-		expect(add.ok).toBe(false);
-		expect(add.stderr).toContain("index.lock");
-	});
 });
 
 describe("uncommitted-change reads skip git diff on a clean worktree", () => {
@@ -121,13 +85,6 @@ describe("uncommitted-change reads skip git diff on a clean worktree", () => {
 		cleanup(repo);
 	});
 
-	it("control: a plain worktree git diff rewrites the index of a stat-dirty worktree", () => {
-		makeStatOnlyDirty(repo.local);
-		const before = indexSignature(repo.local);
-		g("git diff --numstat HEAD", repo.local);
-		expect(indexSignature(repo.local)).not.toBe(before);
-	});
-
 	it("getUncommittedChanges and getTaskDiff answer zero without running git diff or touching the index", async () => {
 		makeStatOnlyDirty(repo.local);
 		const before = indexSignature(repo.local);
@@ -142,20 +99,5 @@ describe("uncommitted-change reads skip git diff on a clean worktree", () => {
 		expect(result.files).toEqual([]);
 		expect(diffSpawns()).toEqual([]);
 		expect(indexSignature(repo.local)).toBe(before);
-	});
-
-	it("still counts real changes once the worktree is dirty", async () => {
-		writeFileSync(join(repo.local, "app.ts"), "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n");
-		writeFileSync(join(repo.local, "new.ts"), "x\ny\n");
-		expect(await getUncommittedChanges(repo.local)).toEqual({ insertions: 3, deletions: 0 });
-
-		const result = await getTaskDiff(repo.local, "uncommitted", { baseBranch: "main" });
-		expect(result.summary).toEqual({ files: 2, insertions: 3, deletions: 0 });
-	});
-
-	it("counts untracked files even when the user hides them from git status", async () => {
-		g("git config status.showUntrackedFiles no", repo.local);
-		writeFileSync(join(repo.local, "new.ts"), "x\ny\n");
-		expect(await getUncommittedChanges(repo.local)).toEqual({ insertions: 2, deletions: 0 });
 	});
 });

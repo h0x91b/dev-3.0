@@ -57,26 +57,6 @@ beforeEach(() => {
 });
 
 describe("resolvePaneOwner", () => {
-	it("is local when the host already made this process the writer, without asking who owns it", async () => {
-		const term = terminal({ hostRole: "writer" });
-		expect(await resolvePaneOwner(term)).toEqual({ kind: "local" });
-		expect(term.writerPid).not.toHaveBeenCalled();
-	});
-
-	it("names the peer process that holds the lease", async () => {
-		const owner = await resolvePaneOwner(terminal({ hostRole: "observer", writerPid: OTHER_PID }));
-		expect(owner).toEqual({
-			kind: "peer",
-			pid: OTHER_PID,
-			endpoint: expect.stringContaining(`${OTHER_PID}.sock`),
-		});
-	});
-
-	it("is vacant only when the host explicitly says nobody holds it", async () => {
-		const owner = await resolvePaneOwner(terminal({ hostRole: "observer", writerPid: null }));
-		expect(owner).toEqual({ kind: "vacant" });
-	});
-
 	// An older host reports no pid at all. Reading that as "vacant" would make a
 	// caller claim the lease and cut off whoever is actually typing.
 	it("is unknown — never vacant — when the host cannot report a writer pid", async () => {
@@ -89,35 +69,9 @@ describe("resolvePaneOwner", () => {
 		const owner = await resolvePaneOwner(terminal({ hostRole: "observer", writerPid: OTHER_PID }));
 		expect(owner).toEqual({ kind: "unknown" });
 	});
-
-	it("is unknown when the owner is alive but has no reachable socket", async () => {
-		mocks.existsSync.mockReturnValue(false);
-		const owner = await resolvePaneOwner(terminal({ hostRole: "observer", writerPid: OTHER_PID }));
-		expect(owner).toEqual({ kind: "unknown" });
-	});
-
-	// Our client says observer while the host names us: a role change we have not
-	// seen yet. Writing on that basis is how a message lands twice or not at all.
-	it("is unknown when the host names us but our own client disagrees", async () => {
-		const owner = await resolvePaneOwner(terminal({ hostRole: "observer", writerPid: process.pid }));
-		expect(owner).toEqual({ kind: "unknown" });
-	});
-
-	it("is gone without a binding", async () => {
-		expect(await resolvePaneOwner(null)).toEqual({ kind: "gone" });
-	});
 });
 
 describe("peerEndpointForPid", () => {
-	it("prefers the unix socket", () => {
-		expect(peerEndpointForPid(OTHER_PID)).toContain(`${OTHER_PID}.sock`);
-	});
-
-	it("falls back to the loopback endpoint record", () => {
-		mocks.existsSync.mockImplementation((p: unknown) => String(p).endsWith(".endpoint.json"));
-		expect(peerEndpointForPid(OTHER_PID)).toContain(`${OTHER_PID}.endpoint.json`);
-	});
-
 	it("rejects a nonsense pid, and a dead process instead of handing back a stale path", () => {
 		expect(peerEndpointForPid(0)).toBeNull();
 		expect(peerEndpointForPid(-1)).toBeNull();

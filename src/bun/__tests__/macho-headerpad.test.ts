@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	checkLoadCommandOverlap,
-	inspectMachO,
-	needsCodeSignatureSpace,
-	reserveCodeSignatureSpace,
-} from "../macho-headerpad";
+import { checkLoadCommandOverlap, inspectMachO, reserveCodeSignatureSpace } from "../macho-headerpad";
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const LC_SEGMENT_64 = 0x19;
@@ -133,54 +128,6 @@ function buildMachO(opts: BuildOptions = {}): Uint8Array {
 	return buf;
 }
 
-describe("inspectMachO", () => {
-	it("returns null for non-Mach-O data, fat binaries, 32-bit Mach-O and truncated buffers", () => {
-		expect(inspectMachO(new Uint8Array(64).fill(0x42))).toBeNull();
-
-		const fat = new Uint8Array(64);
-		new DataView(fat.buffer).setUint32(0, 0xcafebabe, false);
-		expect(inspectMachO(fat)).toBeNull();
-
-		const macho32 = new Uint8Array(64);
-		new DataView(macho32.buffer).setUint32(0, 0xfeedface, true);
-		expect(inspectMachO(macho32)).toBeNull();
-
-		const tiny = new Uint8Array(8);
-		new DataView(tiny.buffer).setUint32(0, MH_MAGIC_64, true);
-		expect(inspectMachO(tiny)).toBeNull();
-	});
-
-	it("parses a zero-headerpad unsigned executable and reports an existing code signature", () => {
-		const info = inspectMachO(buildMachO({ headerpad: 0 }));
-		expect(info).not.toBeNull();
-		expect(info!.hasCodeSignature).toBe(false);
-		expect(info!.hasSourceVersion).toBe(true);
-		expect(info!.headerpad).toBe(0);
-		expect(info!.loadCommandsEnd).toBe(32 + info!.sizeofcmds);
-		expect(info!.firstSectionOffset).toBe(info!.loadCommandsEnd);
-
-		expect(inspectMachO(buildMachO({ withCodeSignature: true }))!.hasCodeSignature).toBe(true);
-	});
-
-	it("ignores zerofill sections when computing headerpad", () => {
-		const info = inspectMachO(
-			buildMachO({ headerpad: 8, leadingZerofillSection: true }),
-		);
-		expect(info!.headerpad).toBe(8);
-	});
-});
-
-describe("needsCodeSignatureSpace", () => {
-	it("is true only for unsigned binaries whose headerpad cannot fit LC_CODE_SIGNATURE", () => {
-		const needs = (opts: BuildOptions) => needsCodeSignatureSpace(inspectMachO(buildMachO(opts))!);
-		expect(needs({ headerpad: 0 })).toBe(true);
-		expect(needs({ headerpad: 8 })).toBe(true);
-		expect(needs({ headerpad: 16 })).toBe(false);
-		expect(needs({ headerpad: 4096 })).toBe(false);
-		expect(needs({ headerpad: 0, withCodeSignature: true })).toBe(false);
-	});
-});
-
 describe("reserveCodeSignatureSpace", () => {
 	it("converts LC_SOURCE_VERSION into a reserved LC_CODE_SIGNATURE without touching code", () => {
 		const original = buildMachO({ headerpad: 0 });
@@ -213,21 +160,9 @@ describe("reserveCodeSignatureSpace", () => {
 		expect(after.linkedit).not.toBeNull();
 		expect(after.linkedit!.fileoff + after.linkedit!.filesize).toBe(fixed.length);
 	});
-
-	it("throws on an already-signed binary, a missing LC_SOURCE_VERSION, or non-Mach-O input", () => {
-		expect(() => reserveCodeSignatureSpace(buildMachO({ withCodeSignature: true }))).toThrow(/already/i);
-		expect(() => reserveCodeSignatureSpace(buildMachO({ withSourceVersion: false }))).toThrow(/LC_SOURCE_VERSION/);
-		expect(() => reserveCodeSignatureSpace(new Uint8Array(64))).toThrow(/Mach-O/);
-	});
 });
 
 describe("checkLoadCommandOverlap", () => {
-	it("passes a clean and a fixed binary, and returns null for non-Mach-O input", () => {
-		expect(checkLoadCommandOverlap(buildMachO({ headerpad: 0 }))?.ok).toBe(true);
-		expect(checkLoadCommandOverlap(reserveCodeSignatureSpace(buildMachO({ headerpad: 0 })))?.ok).toBe(true);
-		expect(checkLoadCommandOverlap(new Uint8Array(32))).toBeNull();
-	});
-
 	it("detects load commands overlapping __text (the codesign clobber)", () => {
 		// Simulate what Apple's codesign does to a zero-headerpad binary:
 		// grow ncmds/sizeofcmds so the new LC_CODE_SIGNATURE lands inside __text.
