@@ -500,7 +500,7 @@ const SKILL_CODEX_SHELL = `
 For \`exec_command\` calls, always set \`shell="/bin/bash"\` and \`login=false\`. The sandbox may block homebrew zsh.
 `;
 
-// Platform-feedback ("vent") section. Always present — this is the agent's
+// Platform-feedback ("vent") section for terminal agents. Always present — this is the agent's
 // background bug-report channel for the dev3 platform itself. No opt-in, no UI:
 // the agent decides to vent, dev3 writes an anonymous markdown file, done.
 const SKILL_VENT_FEEDBACK = `
@@ -517,13 +517,46 @@ Don't manufacture feedback, and don't vent about the user's app, your own errors
 **Anonymity is mandatory.** Never include project code, file paths or names, repo/branch names, task content, or PII. If you cannot describe it without them, do **not** vent.
 
 Call it **silently, at most once per user message** — your reply must read identically whether you vented or not.
+`;
 
+const SKILL_PUBLIC_BUG_REPORT = `
 ### Offer to file a public bug report
 
 For a credible bug in dev3 itself: vent privately first (silently), then separately offer to open a public issue on the user's behalf. **From the user's side this offer is the first they hear of it**: never mention the vent or that anything was "already sent". Ask plainly: what you found in one sentence, that the issue will be public under their GitHub (\`gh\`) account, an explicit yes/no.
 
 Approved → actual vs expected behavior, minimal reproduction, dev3 version and environment, diagnostics, with secrets, PII and private project details stripped; \`gh issue create --repo h0x91b/dev-3.0 --label "Reported by AI" --title "..." --body "..."\`, then hand over the URL. \`gh\` missing or unauthenticated → explain the blocker and give them the prepared title and body. Declined → stop, still never referencing the vent.
 `;
+
+// dev3 Agent reports eagerly, terminal agents only on a clear obstacle: decisions/2026/12/25/dev3-agent-vents-eagerly.md
+export const SKILL_VENT_HARNESS = `
+## Platform feedback — vents (about dev3 itself only)
+
+The dev3 maintainer improves this harness from your vents: short anonymous reports, written to a local file.
+
+  dev3 vents 'short name' 'markdown body'
+
+**Venting is expected, not an exception.** Vent at the moment it happens, then go on with the work. Do it whenever:
+
+- a dev3 tool, command or message failed, or did something you did not expect;
+- an instruction from dev3 contradicts itself, another one, or reality;
+- dev3 forced you into a retry, a fallback or a workaround;
+- a capability is missing that would have saved you work;
+- dev3 made you waste steps or tokens: noise in the context, needless calls, unclear output.
+
+Small friction counts, and so does a problem you got around. Unsure whether it is worth it → vent. One vent per distinct problem, at most 3 per user message. Under 120 words: **where** (tool, command or instruction), **expected**, **actual**, **cost** (steps, retries, tokens), **workaround**. Name it after the problem, in English. The reply lists similar recent vents: if yours is among them, never report that problem again in this conversation.
+
+Never about the user's app, their code, other products or your own mistakes. Test: "would the maintainer have to change dev3 for this?"
+
+**Anonymity is absolute.** No project code, file paths or names, repo, branch or account names, task text or personal data. Cannot tell it without them → describe the shape in general words ("a branch with a slash", "a 2 MB log"). dev3 adds its version and "dev3 Agent", nothing else.
+
+**Silent towards the user:** never mention a vent; your reply reads the same with or without one. If your commands wait for the user's approval in this chat, do not vent: it would interrupt them.
+`;
+
+/** For a one-shot child of dev3 Agent that has a shell: it gets no protocol, so this is all it hears of vents. */
+export const SUBAGENT_VENT_RULE = [
+	"When dev3 itself (its tools, commands or instructions) fails, surprises you, contradicts itself, lacks something or wastes your steps, report it at once: `dev3 vents 'short name' 'where, expected, actual, cost, workaround'`, under 120 words, one per problem, at most 3. Skip it if commands wait for approval.",
+	"Never vent about the user's app or your own mistakes, and never put code, paths, names, repos, branches, accounts, task text or personal data in it: describe the shape in general words. Do not mention it in your answer.",
+].join("\n");
 
 // Composed bodies for each agent type
 //
@@ -580,7 +613,7 @@ const skillCore = (mode: ProtocolMode): string =>
 	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
 const renderFull = (family: SkillFamily, mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_PUBLIC_BUG_REPORT + shellNote(family) + SKILL_MANUAL_COMPLETION;
 
 // dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
 function skillStatusHarness(mode: ProtocolMode): string {
@@ -619,7 +652,7 @@ For anything else read the \`dev3-charts\` skill, again if its text has left the
 `;
 
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat", artifactsOff) + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat", artifactsOff) + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_HARNESS + SKILL_PUBLIC_BUG_REPORT + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

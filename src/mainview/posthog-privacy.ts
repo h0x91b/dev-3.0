@@ -1,5 +1,5 @@
 import type { CaptureResult } from "posthog-js";
-import { redactPaths } from "./redact-paths";
+import { redactPaths } from "../shared/redact-paths";
 
 /**
  * posthog-js reads a clicked link's `href` outside its own masking options, and adds the

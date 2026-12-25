@@ -109,7 +109,7 @@ Commands:
   dev3 review resolve <id> [--reply "..."] [--task <id>]  Close a comment you handled (8-char prefix works)
   dev3 review reply <id> "..." [--task <id>]  Answer a comment without closing it
   dev3 review reopen <id> [--task <id>]  Reopen a resolved comment
-  dev3 vents "name" "markdown"          File anonymous dev3-platform feedback (opt-in)
+  dev3 vents "name" "markdown"          File anonymous dev3-platform feedback
   dev3 events [--from <id|cursor|duration>] [--project <ref>|all] [--json]  Cross-task feed of notes and column moves
   dev3 stats productivity|usage|limits|memory|prices [--project <id>] [--since <dur|date>] [--json]  Read-only Stats page numbers
   dev3 approvals list [--project <id>] [--json]  Requests waiting for the user's answer (read only)

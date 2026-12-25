@@ -248,8 +248,10 @@ vi.mock("../agent-message-target", () => ({
 }));
 
 vi.mock("../vents", () => ({
-	addVent: vi.fn(() => ({ fileName: "2026-06-15_14-30_x.md", path: "/tmp/v/2026-06-15_14-30_x.md", name: "x" })),
+	addVent: vi.fn(() => ({ fileName: "2026-06-15_14-30_x.md", path: "/tmp/v/2026-06-15_14-30_x.md", name: "x", similar: { titles: ["y"], count: 2 } })),
 }));
+
+vi.mock("../updater", () => ({ getLocalVersion: vi.fn(async () => ({ version: "1.70.0", hash: "h", channel: "stable", buildOrder: 1 })) }));
 
 vi.mock("../remote-access-server", () => ({
 	getAccessUrl: vi.fn(async () => "http://10.0.0.5:41234/?token=fresh"),
@@ -4473,12 +4475,17 @@ describe("socket meta sidecar", () => {
 });
 
 describe("vent.add", () => {
-	it("records a vent and returns its filename (always on, no opt-in)", async () => {
-		const resp = await handleRequest(makeRequest("vent.add", { name: "tmux split broken", content: "details here" }));
+	it("records a vent with the app version and returns its filename and similar vents", async () => {
+		const resp = await handleRequest(makeRequest("vent.add", { name: "tmux split broken", content: "details here", agent: "dev3 Agent" }));
 
 		expect(resp.ok).toBe(true);
-		expect(resp.data).toEqual({ fileName: "2026-06-15_14-30_x.md" });
-		expect(addVent).toHaveBeenCalledWith("tmux split broken", "details here");
+		expect(resp.data).toEqual({ fileName: "2026-06-15_14-30_x.md", similar: { titles: ["y"], count: 2 } });
+		expect(addVent).toHaveBeenCalledWith("tmux split broken", "details here", { version: "1.70.0", agent: "dev3 Agent" });
+	});
+
+	it("takes nothing but the two agent families from the request", async () => {
+		await handleRequest(makeRequest("vent.add", { name: "n", content: "c", agent: "acme-project", taskId: "t" }));
+		expect(addVent).toHaveBeenCalledWith("n", "c", { version: "1.70.0", agent: undefined });
 	});
 
 	it("rejects an empty name or content", async () => {
