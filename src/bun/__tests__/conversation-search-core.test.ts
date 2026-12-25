@@ -72,6 +72,15 @@ describe("tokenizing and counting", () => {
 		expect(countWords("hello world, foo_bar 123")).toBe(4);
 		expect(countWords("")).toBe(0);
 	});
+
+	it("does the same in any script, also with accents stored apart", () => {
+		expect(tokenizeQuery("Поиск, ПОИСК и café")).toEqual(["поиск", "café"]);
+		expect(countTermFrequencies("ПОИСК поиск, поисковик", ["поиск"])).toEqual([2]);
+		expect(countTermFrequencies("Мой файл".normalize("NFD"), ["файл", "мой"])).toEqual([1, 1]);
+		// Chinese puts no spaces between words.
+		expect(countTermFrequencies("修复对话搜索速度", tokenizeQuery("搜索"))).toEqual([1]);
+		expect(countWords("привет мир, hello")).toBe(3);
+	});
 });
 
 describe("idf / bm25Score", () => {

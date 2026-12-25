@@ -1,0 +1,1 @@
+`dev3 conversations search` finds words in Russian and any other script, not only Latin letters and digits. A longer Russian word is also found in its other forms, and ё counts as е. The search uses about half as much memory.

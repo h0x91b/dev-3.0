@@ -17,6 +17,10 @@
 - A file whose raw text has no query token is never parsed. Its length is therefore unknown, so the BM25 average length is taken over matching documents.
 - Titles, overviews, notes and history are always searched for every task. Transcripts are read newest first for 5 s; the output says how many were left out, and `--full` reads them all. The budget is checked between tasks, so one huge transcript can overrun it.
 
+- Words of any script are searched (Unicode letters, marks and digits, case folded, composed or decomposed). The raw match also looks for the `\uXXXX` form, which an ASCII-only JSON writer uses; none of 1,632 local transcripts had Cyrillic in it. Chinese, Japanese, Thai and similar have no spaces between words, so there a token matches anywhere.
+- Line-based transcripts are read in 8 MB pieces of whole lines, which cut peak memory from about 2.7 to 1.5 GB. Gemini chats and dumps are one JSON document each and are read whole.
+- Matching is by whole word. A Cyrillic word of five or more letters also matches its other forms: its ending is cut, and what follows the stem must be a known ending, so «поиск» finds «поиска» but not «поисковик». Another form counts half, so at equal frequency the form in the query ranks first. `ё` and `е` are one letter. A short list of endings was preferred over a stemmer dependency; it misses forms whose stem changes («день», «дня»).
+
 ## Alternatives considered
 
 - A derived index: not needed at these sizes, and it brings invalidation, a size bound and a second copy of private text on disk.

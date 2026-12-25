@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { searchConversations as runSearch, type EngineTask, type SearchConversationsParams } from "../conversation-search";
@@ -380,6 +380,32 @@ describe("searchConversations", () => {
 		expect(search()).toHaveLength(1);
 		appendLedger(folder, { type: "discussion-removed", at, id: "d-1" });
 		expect(search()).toEqual([]);
+	});
+
+	it("finds a Russian query in transcripts stored as text or as \\u escapes, and in notes", () => {
+		seedTranscript("text0000-a", ["Починил Поиск по разговорам"]);
+		seedTranscript("escd0000-b", ["Ускорил Поиск по заметкам"]);
+		const escaped = join(home, ".claude", "projects", claudeEncodePath(wtPath("escd0000-b")), "session.jsonl");
+		const ascii = readFileSync(escaped, "utf-8").replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+		writeFileSync(escaped, ascii);
+		expect(ascii).toContain("\\u041F");
+		const tasks = [task("text0000-a"), task("escd0000-b"), task("note0000-c", { notes: ["ПОИСК ускорен"] }), task("none0000-d", { notes: ["поисковик"] })];
+
+		const results = searchConversations({ query: "поиск", tasks, project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+
+		expect(results.map((r) => r.taskId).sort()).toEqual(["escd0000-b", "note0000-c", "text0000-a"]);
+		expect(results.find((r) => r.taskId === "escd0000-b")?.snippets[0]).toContain("Поиск");
+	});
+
+	it("finds other forms of a Russian word and ё as е, the form in the query first", () => {
+		seedTranscript("form0000-a", ["Починил поиска индекс"]);
+		seedTranscript("same0000-b", ["Починил поиском индекс"]);
+		seedTranscript("else0000-c", ["Удалил поисковик, отчёт готов"]);
+		const tasks = [task("form0000-a"), task("same0000-b"), task("else0000-c")];
+		const search = (query: string) => searchConversations({ query, tasks, project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+
+		expect(search("поиском").map((r) => r.taskId)).toEqual(["same0000-b", "form0000-a"]);
+		expect(search("отчеты").map((r) => r.taskId)).toEqual(["else0000-c"]);
 	});
 
 	describe("on a large store", () => {

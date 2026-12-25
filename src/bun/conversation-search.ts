@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { readTranscriptWindow } from "./transcript-window";
+import { readTranscriptWindow, transcriptPieces } from "./transcript-window";
 import { homedir } from "node:os";
 import { basename, dirname } from "node:path";
 import type { TaskStatus } from "../shared/types";
@@ -19,9 +19,11 @@ import {
 	countWords,
 	DEFAULT_SEARCH_STATUSES,
 	findClaudeStoreName,
+	firstTokenIndex,
 	idf,
 	META_FIELD_BOOST,
 	rankMatches,
+	rawTextPattern,
 	reconstructWorktreePath,
 	recencyMultiplier,
 	tokenizeQuery,
@@ -47,7 +49,7 @@ const SNIPPET_WINDOW = 140;
 /** Max bytes read to recover a session-header line (codex SessionMeta is the first line). */
 const HEADER_READ_BYTES = 64 * 1024;
 const DUMP_HEADER_BYTES = 8 * 1024;
-const RELEASE_EVERY_BYTES = 256 * 1024 * 1024;
+const RELEASE_EVERY_BYTES = 128 * 1024 * 1024;
 
 /** worktree cwd → transcript file paths, built once per search for non-path-keyed stores. */
 type WorktreeIndex = Map<string, string[]>;
@@ -65,7 +67,9 @@ interface TranscriptLocator {
 	 * keyed by task instead of path (dev3's own conversation folder).
 	 */
 	filesForWorktree(worktreePath: string, home: string, index: WorktreeIndex | null, task?: TaskStoreContext): string[];
-	/** Parse a transcript's text into searchable message texts (one unit per message). */
+	/** The store writes one JSON document per file, so its text cannot be cut at line ends. */
+	wholeFile?: true;
+	/** Parse a transcript's text, or whole lines of it, into searchable message texts (one unit per message). */
 	extractUnits(content: string, filePath: string): string[];
 }
 
@@ -275,6 +279,7 @@ const codexLocator: TranscriptLocator = {
 
 const geminiLocator: TranscriptLocator = {
 	kind: "gemini",
+	wholeFile: true,
 	buildIndex(home) {
 		const root = `${home}/.gemini/tmp`;
 		if (!existsSync(root)) return null;
@@ -404,6 +409,7 @@ const cursorLocator: TranscriptLocator = {
 
 const dumpLocator: TranscriptLocator = {
 	kind: "dev3-dump",
+	wholeFile: true,
 	filesForWorktree(worktreePath) {
 		const container = worktreePath.slice(0, worktreePath.lastIndexOf("/"));
 		if (!container) return [];
@@ -552,12 +558,7 @@ export interface ConversationSearchResult {
 }
 
 function buildSnippet(text: string, tokens: string[]): string | null {
-	const lower = text.toLowerCase();
-	let idx = -1;
-	for (const token of tokens) {
-		const found = lower.indexOf(token);
-		if (found !== -1 && (idx === -1 || found < idx)) idx = found;
-	}
+	const idx = firstTokenIndex(text, tokens);
 	if (idx === -1) return null;
 	const start = Math.max(0, idx - Math.floor(SNIPPET_WINDOW / 3));
 	const end = Math.min(text.length, start + SNIPPET_WINDOW);
@@ -584,7 +585,7 @@ interface TaskAggregate {
 	/** Document length in word tokens (body + meta), for BM25 normalization. */
 	docLength: number;
 	files: SearchableFile[];
-	/** Raw (unboosted) occurrence counts, for informational output. */
+	/** Unboosted occurrence counts, for informational output. */
 	bodyMatches: number;
 	metaMatches: number;
 	metaSnippet: string | null;
@@ -661,24 +662,39 @@ function memoryRelease(): (bytes: number) => void {
 	};
 }
 
+/** A transcript's text a few megabytes at a time; nothing once it cannot be read. */
+function* piecesOf(file: SearchableFile): Generator<string> {
+	try {
+		if (file.locator.wholeFile) yield readTranscriptWindow(file.path).text;
+		else yield* transcriptPieces(file.path);
+	} catch {
+		// Gone or unreadable: what was read before still counts.
+	}
+}
+
 /** Read one transcript into its task's document. `mentioned` is tested on the raw text, before any JSON is parsed. */
 function addTranscript(agg: TaskAggregate, file: SearchableFile, tokens: string[], mentioned: RegExp): void {
-	const content = readFileSafe(file.path);
-	if (!content || !mentioned.test(content)) return;
+	let mentions = false;
+	for (const piece of piecesOf(file)) {
+		mentions = mentioned.test(piece);
+		if (mentions) break;
+	}
+	if (!mentions) return;
 	let words = 0;
 	let hits = 0;
-	for (const text of file.locator.extractUnits(content, file.path)) {
-		words += countWords(text);
-		if (!mentioned.test(text)) continue;
-		const lineTfs = countTermFrequencies(text, tokens);
-		const lineHits = lineTfs.reduce((a, b) => a + b, 0);
-		if (lineHits === 0) continue;
-		hits += lineHits;
-		lineTfs.forEach((count, i) => (agg.termFreqs[i] += count));
-		const key = lineKey(text);
-		const existing = agg.lines.get(key);
-		if (existing) existing.hits += lineHits;
-		else agg.lines.set(key, { hits: lineHits, snippet: buildSnippet(text, tokens) ?? text.slice(0, SNIPPET_WINDOW) });
+	for (const piece of piecesOf(file)) {
+		for (const text of file.locator.extractUnits(piece, file.path)) {
+			words += countWords(text);
+			const lineTfs = countTermFrequencies(text, tokens);
+			const lineHits = lineTfs.reduce((a, b) => a + b, 0);
+			if (lineHits === 0) continue;
+			hits += lineHits;
+			lineTfs.forEach((count, i) => (agg.termFreqs[i] += count));
+			const key = lineKey(text);
+			const existing = agg.lines.get(key);
+			if (existing) existing.hits += lineHits;
+			else agg.lines.set(key, { hits: lineHits, snippet: buildSnippet(text, tokens) ?? text.slice(0, SNIPPET_WINDOW) });
+		}
 	}
 	if (hits === 0) return;
 	agg.docLength += words;
@@ -732,9 +748,8 @@ export function searchConversations(params: SearchConversationsParams): Conversa
 		});
 	}
 
-	// Pass 2 — the transcripts, newest conversation first, until the budget runs out. JSON never escapes the
-	// [a-z0-9_] a token is made of, so a file whose raw text has no token has no match either.
-	const mentioned = new RegExp(tokens.join("|"), "i");
+	// Pass 2 — the transcripts, newest conversation first, until the budget runs out.
+	const mentioned = rawTextPattern(tokens);
 	const newest = (agg: TaskAggregate) => Math.max(...agg.files.map((file) => file.mtimeMs));
 	const withFiles = aggregates.filter((agg) => agg.files.length > 0).sort((a, b) => newest(b) - newest(a));
 	const release = memoryRelease();
