@@ -252,6 +252,9 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest, usageS
 	};
 }
 
+/** In memory the server runs on Node, whose own warnings would fill the short error text a crash shows. */
+const MCP_SERVER = [...(process.versions.bun ? [] : ["--no-warnings"]), resolve(import.meta.dirname, "mcp-stdio-server.ts")];
+
 async function observe(
 	worker: HarnessAccountWorker,
 	req: HarnessTurnRequest,
@@ -468,7 +471,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			name,
 			transport: "stdio",
 			command: process.execPath,
-			args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), ...extra],
+			args: [...MCP_SERVER, ...extra],
 			env: [
 				{ name: "MCP_FIXTURE_REPORT", value: report },
 				{ name: "MCP_FIXTURE_TOKEN", value: "${FIXTURE_SECRET}" },
@@ -704,7 +707,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// The first search is right even when a server is slow, and the first request does not wait for it.
 		const slow = await turn("slow", "translate", [[search("translate a text")]], { mcpServers: launches("slow", "tracker") });
 		const foreign = await turn("foreign", "theirs", [], { foreignCode: true });
-		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
+		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [...MCP_SERVER, "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
 		const evolved = await turn("evolved", "it changes", [[search("echo", "fixture")], [load("mcp__evolving__whoami")], [call("mcp__evolving__whoami")], [{ name: "bash", args: { command: "sleep 0.5" } }], [load("mcp__evolving__echo")], [call("mcp__evolving__echo", { text: "a", loud: true })]], { mcpServers: [evolving] });
 		await worker.terminate();
 		catalog.stop();
