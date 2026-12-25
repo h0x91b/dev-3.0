@@ -41,7 +41,7 @@ const CALLERS: Record<string, Classification> = {
 	"src/bun/rpc-handlers/agent-usage.ts": { filtered: "Claude API-profile billing lookup; a hidden harness task runs no Claude pane" },
 	"src/bun/rpc-handlers/artifact-messages.ts": { filtered: "RPC surface" },
 	"src/bun/rpc-handlers/conversation-import-handlers.ts": { filtered: "RPC surface; harness tasks import no terminal sessions" },
-	"src/bun/rpc-handlers/conversation-search-handlers.ts": { filtered: "search must not surface hidden tasks" },
+	"src/bun/rpc-handlers/task-conversation-handlers.ts": { filtered: "a hidden task's conversation is not shown" },
 	"src/bun/rpc-handlers/epics.ts": { filtered: "RPC surface" },
 	"src/bun/rpc-handlers/library.ts": { filtered: "RPC surface" },
 	"src/bun/rpc-handlers/notes-labels.ts": {
