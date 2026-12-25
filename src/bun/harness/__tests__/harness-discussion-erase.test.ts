@@ -7,6 +7,7 @@ import { planTopicFold, readFolded } from "../context-edit";
 import { discussionCleanup, removedDiscussionsOf } from "../discussion-cleanup";
 import { eraseDiscussions, eraseLeftOver, hideRemovedWords, type OpenSession, REMOVED_NOTE } from "../discussion-erase";
 import { discussionsView, discussionText, discussionThreads } from "../discussions";
+import * as inbox from "../inbox";
 import { enqueueInbox, fileNotice, INBOX_DIR, INBOX_LOG_FILE, readInboxLog } from "../inbox";
 import { appendLedger, harnessSessionId, LEDGER_FILE, type LedgerRecord, readLedger } from "../ledger";
 import { readHarnessUsage } from "../session-usage";
@@ -271,6 +272,18 @@ describe("what the agent's context tools repeated", () => {
 });
 
 describe("when it leaves", () => {
+	it("does not read the message log, megabytes in an old chat, while no removed thread waits", () => {
+		turn([ask("d-1", "a question")], () => answer("d-1", "an answer"));
+		const read = vi.spyOn(inbox, "readInboxLog");
+		eraseLeftOver(dir, open(), TASK);
+		expect(hideRemovedWords(dir)("a question")).toBe("a question");
+		expect(read).not.toHaveBeenCalled();
+		remove("d-1");
+		eraseLeftOver(dir, open(), TASK);
+		expect(read).toHaveBeenCalled();
+		read.mockRestore();
+	});
+
 	const removed = () => {
 		turn([ask("d-1", "SECRET question")], () => answer("d-1", "SECRET answer"));
 		said("Go on");

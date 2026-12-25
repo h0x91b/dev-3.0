@@ -14,7 +14,7 @@ import { STAMP_ENTRY_TYPE } from "../../meter";
 import { SUBAGENT_ROLES_FILE } from "../../subagent-role-store";
 import { BUNDLED_PI_SESSION_VERSION } from "../../versions";
 import type { BenchLayout } from "./layout";
-import { type ChatKind, type ChatPlan, HISTORY_MB, TOOL_SCRIPT, type Workload } from "./workload";
+import { type ChatPlan, type HistoryShape, historyMb, TOOL_SCRIPT, type Workload } from "./workload";
 
 export const BENCH_MODEL = { provider: "bench", id: "bench" };
 export const accountId = (index: number) => `bench-account-${index}`;
@@ -95,8 +95,10 @@ function writeBoard(layout: BenchLayout, load: Workload, plan: readonly ChatPlan
 }
 
 /** One history without its header line, whose id and folder differ per chat. */
-export function buildHistory(kind: ChatKind, now = Date.now()): string {
-	const target = HISTORY_MB[kind] * 1_000_000;
+export function buildHistory(mb: number, shape?: HistoryShape, now = Date.now()): string {
+	const target = mb * 1_000_000;
+	// Four fifths of a real chat's bytes are in lines with more than ASCII and with escapes, which parse slower and take twice the memory.
+	const words = shape ? (line: string, size: number) => text(`${line}\n«строка» →`, size) : text;
 	const lines: string[] = [];
 	let bytes = 0;
 	let serial = 0;
@@ -107,7 +109,7 @@ export function buildHistory(kind: ChatKind, now = Date.now()): string {
 		clock += 1_000;
 		const line = JSON.stringify({ ...entry, id, parentId: parent, timestamp: new Date(clock).toISOString() });
 		lines.push(line);
-		bytes += line.length + 1;
+		bytes += (shape ? Buffer.byteLength(line) : line.length) + 1;
 		parent = id;
 		return id;
 	};
@@ -116,26 +118,27 @@ export function buildHistory(kind: ChatKind, now = Date.now()): string {
 	const liveFrom = Math.max(0, target - LIVE_BYTES);
 	let compactions = 0;
 	let stale: string[] = [];
-	const compact = (kept: string) => add({ type: "compaction", summary: text("Earlier work, summarized for the agent.", 8_000), firstKeptEntryId: kept, tokensBefore: 90_000, fromHook: false });
+	const compact = (kept: string) => add({ type: "compaction", summary: words("Earlier work, summarized for the agent.", 8_000), firstKeptEntryId: kept, tokensBefore: 90_000, fromHook: false });
 	add({ type: "model_change", provider: BENCH_MODEL.provider, modelId: BENCH_MODEL.id });
-	let finalCompaction = liveFrom === 0;
+	let finalCompaction = liveFrom === 0 || shape !== undefined;
+	const compactUntil = shape ? Math.min(liveFrom, target * shape.compactedShare) : liveFrom;
 	for (let step = 0; bytes < target; step++) {
 		let first = "";
-		if (step % 5 === 0) first = add({ type: "message", message: { role: "user", content: [{ type: "text", text: text(`Request ${step}: go on with the next part of the work.`, 3_500) }], timestamp: clock } });
+		if (step % 5 === 0) first = add({ type: "message", message: { role: "user", content: [{ type: "text", text: words(`Request ${step}: go on with the next part of the work.`, 3_500) }], timestamp: clock } });
 		const callId = `h${step}`;
 		// One read in twenty opens a Markdown file: the skill list matches every such path against every skill.
 		const call = step % 20 === 0 ? { name: "read", arguments: { path: `docs/guide-${step}.md` } } : { name: "bash", arguments: { command: `bun run check --part ${step}` } };
-		const asked = reply([{ type: "text", text: text(`Step ${step}: what I found and what I do next.`, 4_200) }, { type: "toolCall", id: callId, ...call }], "toolUse");
+		const asked = reply([{ type: "text", text: words(`Step ${step}: what I found and what I do next.`, 4_200) }, { type: "toolCall", id: callId, ...call }], "toolUse");
 		if (step % 2 === 0) add({ type: "custom", customType: STAMP_ENTRY_TYPE, data: { text: "24 Dec 2026 at 10:00 · turn 2 min · call 30 s", day: "2026-12-24", turnAt: clock } });
-		const result = add({ type: "message", message: { role: "toolResult", toolCallId: callId, toolName: call.name, content: [{ type: "text", text: text(`${step}: a line of synthetic tool output`, 2_600) }], isError: false, timestamp: clock } });
-		if (step % 5 === 4) reply([{ type: "text", text: `Part ${step} is done.` }], "stop");
-		stale.push(...(first ? [first] : []), asked, result);
+		const result = add({ type: "message", message: { role: "toolResult", toolCallId: callId, toolName: call.name, content: [{ type: "text", text: words(`${step}: a line of synthetic tool output`, 2_600) }], isError: false, timestamp: clock } });
+		const done = step % 5 === 4 ? reply([{ type: "text", text: `Part ${step} is done.` }], "stop") : null;
+		stale.push(...(first ? [first] : []), asked, result, ...(done && shape ? [done] : []));
 		// Old results are cut from the context in groups, as dev3's cleanup does, so nearly every edit is a null.
 		if (bytes < liveFrom && stale.length > 60) {
 			for (const targetId of stale.slice(0, -20)) add({ type: "context_edit", targetId, replacement: null });
 			stale = stale.slice(-20);
 		}
-		if (step % 5 === 0 && ((!finalCompaction && bytes >= liveFrom) || (bytes < liveFrom && bytes > (compactions + 1) * 5_000_000))) {
+		if (step % 5 === 0 && ((!finalCompaction && bytes >= liveFrom) || (bytes < compactUntil && bytes > (compactions + 1) * 5_000_000))) {
 			finalCompaction ||= bytes >= liveFrom;
 			compactions++;
 			compact(result);
@@ -146,11 +149,11 @@ export function buildHistory(kind: ChatKind, now = Date.now()): string {
 	return `${lines.join("\n")}\n`;
 }
 
-function buildLedger(kind: ChatKind, piVersion: string, file: string, worktree: string): string {
+function buildLedger(mb: number, piVersion: string, file: string, worktree: string): string {
 	const lines: string[] = [];
 	const add = (record: LedgerRecord) => lines.push(JSON.stringify(record));
 	const at = new Date(Date.now() - 3_600_000).toISOString();
-	for (let run = 0; run < Math.max(1, Math.round(HISTORY_MB[kind] * RUNS_PER_MB)); run++) {
+	for (let run = 0; run < Math.max(1, Math.round(mb * RUNS_PER_MB)); run++) {
 		const runId = `00000000-0000-4000-8000-${String(run).padStart(12, "0")}`;
 		add({ type: "run-start", runId, at, pid: 1, instance: "bench-seed", piVersion, route: { accountId: accountId(0), model: BENCH_MODEL, thinkingLevel: null } });
 		for (let point = 0; point < POINTS_PER_RUN; point++) add({ type: "continuation-point", runId, at, point: { entryId: "00000001", leaf: "00000002", file, worktree } });
@@ -161,17 +164,19 @@ function buildLedger(kind: ChatKind, piVersion: string, file: string, worktree: 
 }
 
 function writeSessions(layout: BenchLayout, plan: readonly ChatPlan[], piVersion: string, requireTime: () => void): void {
-	const histories = new Map<ChatKind, string>();
+	const histories = new Map<string, string>();
 	for (const chat of plan) {
 		requireTime();
 		const dir = harnessTaskDataDir(layout.dev3Home, benchProject(layout), chat.taskId);
 		const cwd = layout.worktree(chat.taskId);
-		if (!histories.has(chat.kind)) histories.set(chat.kind, buildHistory(chat.kind));
+		const mb = historyMb(chat);
+		const key = JSON.stringify([mb, chat.history ?? null]);
+		if (!histories.has(key)) histories.set(key, buildHistory(mb, chat.history));
 		mkdirSync(dir, { recursive: true });
 		const file = join(dir, `2026-12-23T10-00-00-000Z_dev3-${chat.taskId}.jsonl`);
 		const header = JSON.stringify({ type: "session", version: BUNDLED_PI_SESSION_VERSION, id: `dev3-${chat.taskId}`, timestamp: "2026-12-23T10:00:00.000Z", cwd });
-		writeFileSync(file, `${header}\n${histories.get(chat.kind)}`);
-		writeFileSync(join(dir, "runs.jsonl"), buildLedger(chat.kind, piVersion, "0".repeat(64), cwd));
+		writeFileSync(file, `${header}\n${histories.get(key)}`);
+		writeFileSync(join(dir, "runs.jsonl"), buildLedger(mb, piVersion, "0".repeat(64), cwd));
 	}
 }
 

@@ -369,10 +369,11 @@ function finish(dir: string, source: DiscussionSource, ids: ReadonlySet<string>)
  * conversation the user restarted: nothing reads it again, so no compaction of its own will come.
  */
 export function eraseLeftOver(dir: string, session: OpenSession, taskId: string): void {
-	const source = discussionSource(dir);
-	const { records } = source;
+	const records = readLedger(dir);
 	const waiting = new Set([...removedDiscussions(records)].flatMap(([id, { erased }]) => (erased ? [] : [id])));
+	// Nearly every turn ends here: the message log, megabytes in an old chat, is read only for a thread that waits.
 	if (waiting.size === 0) return;
+	const source = { records, log: readInboxLog(dir) };
 	const restarted = records.map((record) => record.type).lastIndexOf("new-conversation");
 	const old = new Set(records.slice(0, restarted + 1).flatMap((record) => (record.type === "discussion-removed" && waiting.has(record.id) ? [record.id] : [])));
 	const compacted = session.fileEntries.flatMap((entry) => (entry.type === "compaction" ? [Date.parse(entry.timestamp ?? "")] : []));
@@ -393,10 +394,10 @@ export function eraseLeftOver(dir: string, session: OpenSession, taskId: string)
 
 /** Text of a stored user message without the words of threads the user removed, for a reader outside the chat. */
 export function hideRemovedWords(dir: string): (text: string) => string {
-	const source = discussionSource(dir);
-	const waiting = new Set([...removedDiscussions(source.records)].flatMap(([id, { erased }]) => (erased ? [] : [id])));
+	const records = readLedger(dir);
+	const waiting = new Set([...removedDiscussions(records)].flatMap(([id, { erased }]) => (erased ? [] : [id])));
 	if (waiting.size === 0) return (text) => text;
-	const find = wordsFinder(waiting, source);
+	const find = wordsFinder(waiting, { records, log: readInboxLog(dir) });
 	return (text) => cutWords(text, find(text));
 }
 

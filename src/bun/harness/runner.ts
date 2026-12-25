@@ -10,7 +10,8 @@ import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker
 import { onExtensionsStateChanged } from "../extensions";
 import { markDev3HostThread } from "./lock";
 import { createLogger } from "../logger";
-import { workerHealthLog } from "./worker-health-log";
+import { noteOutputFile } from "../leftover-sweep";
+import { logSessionOpened, workerHealthLog } from "./worker-health-log";
 import { HarnessWorkerPool, MAX_HARNESS_WORKERS, MAX_STARTING_WORKERS } from "./worker-pool";
 
 const log = createLogger("harness");
@@ -107,6 +108,8 @@ function spawnWorker(account: HarnessAccount): HarnessAccountWorker {
 		pool,
 		onCatalogError: logCatalogError,
 		onHealth: workerHealthLog(),
+		onSessionOpened: logSessionOpened,
+		onOutputFile: (path) => void noteOutputFile(path),
 	});
 }
 
@@ -147,6 +150,10 @@ export async function stopHarnessAccountWorker(accountId: string, reason: string
 
 export function liveHarnessWorkerCount(): number {
 	return pool.size;
+}
+
+export function harnessWorkerHeapsMb(): number[] {
+	return pool.heapsMb;
 }
 
 /** Ends every account worker; their live turns resolve `interrupted` with `reason`. */

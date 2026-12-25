@@ -6,7 +6,7 @@ vi.mock("../../logger", () => ({
 }));
 
 import type { HarnessWorkerNote } from "../account-worker";
-import { machineLoad, workerHealthLog } from "../worker-health-log";
+import { logSessionOpened, machineLoad, workerHealthLog } from "../worker-health-log";
 
 const note = (kind: HarnessWorkerNote["kind"]): HarnessWorkerNote => ({
 	kind, accountId: "someone@example.com", silentMs: 60_012, loadingCode: false,
@@ -43,5 +43,10 @@ describe("workerHealthLog", () => {
 	it("measures how busy the processors were since the silence began, for a system with no load average", () => {
 		expect(machineLoad({ busy: 100, all: 1_000 }, { busy: 850, all: 2_000 }).cpuBusyPercent).toBe(75);
 		expect(machineLoad(undefined)).not.toHaveProperty("cpuBusyPercent");
+	});
+
+	it("tells the size of an opened session and what it cost, with shortened ids and nothing else", () => {
+		logSessionOpened({ taskId: "11111111-aaaa", runId: "22222222-bbbb" }, { bytes: 77_140_000, entries: 37_725, openMs: 812, heapMb: 430 });
+		expect(logged).toEqual([{ level: "info", message: "Opened a dev3 Agent session", facts: { taskId: "11111111", runId: "22222222", sessionMb: 77.1, entries: 37_725, openMs: 812, heapMb: 430 } }]);
 	});
 });

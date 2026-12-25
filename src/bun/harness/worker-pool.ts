@@ -59,6 +59,12 @@ export class HarnessWorkerPool {
 		return this.slots.length;
 	}
 
+	/** The JS heap of each living worker, garbage included. */
+	get heapsMb(): number[] {
+		this.prune();
+		return [...this.slots.map(({ worker }) => worker), ...this.leaving].map(({ heapMb }) => heapMb);
+	}
+
 	setMax(max: number, maxStarting: number = MAX_STARTING_WORKERS): void {
 		this.max = max;
 		this.maxStarting = maxStarting;

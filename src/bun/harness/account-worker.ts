@@ -26,6 +26,7 @@ import type {
 	HarnessSteerCancelOutcome,
 	HarnessConfirmMessage,
 	HarnessModelInfo,
+	HarnessSessionCost,
 	HarnessStopCause,
 	HarnessTurnRequest,
 	HarnessTurnResult,
@@ -133,6 +134,9 @@ export interface HarnessAccountWorkerOptions {
 	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
 	onCatalogError?: (reason: string) => void;
 	onHealth?: (note: HarnessWorkerNote) => void;
+	onSessionOpened?: (chat: { taskId: string; runId: string }, cost: HarnessSessionCost) => void;
+	/** pi kept a command's full output in this file. */
+	onOutputFile?: (path: string) => void;
 	/** Asked when it falls idle: `surplus` ends it at once, `keep` lets it outlive its idle time. */
 	pool?: { surplus: () => boolean; keep: () => boolean };
 }
@@ -252,6 +256,8 @@ export class HarnessAccountWorker {
 	private readonly worker: Worker;
 	private readonly policy: HarnessWorkerPolicy;
 	private readonly live = new Map<string, LiveTurn>();
+	/** Its JS heap at the last heartbeat, garbage included. */
+	heapMb = 0;
 	private exited = false;
 	private stopping = false;
 	private stopped: Promise<void> | null = null;
@@ -272,6 +278,7 @@ export class HarnessAccountWorker {
 	private silent = false;
 	private readonly commands = new WorkerCommands();
 	private readonly onHealth: HarnessAccountWorkerOptions["onHealth"];
+	private readonly onOutputFile: HarnessAccountWorkerOptions["onOutputFile"];
 	private graceTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly gone = Promise.withResolvers<void>();
 	private codeLoads = 0;
@@ -291,6 +298,7 @@ export class HarnessAccountWorker {
 		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
 		this.onHealth = options.onHealth;
+		this.onOutputFile = options.onOutputFile;
 		this.pool = options.pool;
 		const workerData: HarnessWorkerData = {
 			chunkPath: options.chunkPath,
@@ -307,7 +315,13 @@ export class HarnessAccountWorker {
 		});
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.heard();
-			if (message.type === "command") this.commands.note(message);
+			if (message.type === "heartbeat") this.heapMb = message.heapMb;
+			else if (message.type === "command") this.commands.note(message);
+			else if (message.type === "session-opened") {
+				const { type: _type, runId, ...cost } = message;
+				const taskId = this.live.get(runId)?.taskId;
+				if (taskId) options.onSessionOpened?.({ taskId, runId }, cost);
+			}
 			else if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
 			else if (message.type === "batch-complete") {
 				const { runId, leaf } = message;
@@ -877,6 +891,10 @@ export class HarnessAccountWorker {
 	}
 
 	private onWorkerEvent(runId: string, event: HarnessEvent): void {
+		if (event.type === "tool_execution_end") {
+			const path = (event.result as { details?: { fullOutputPath?: unknown } } | undefined)?.details?.fullOutputPath;
+			if (typeof path === "string") this.onOutputFile?.(path);
+		}
 		const turn = this.live.get(runId);
 		if (!turn) return;
 		turn.lastStep = typeof event.toolName === "string" ? `${event.type}:${event.toolName}` : event.type;

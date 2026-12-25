@@ -12,7 +12,7 @@ import type { ModelCall, ProviderMessage } from "./provider";
 import { type BenchResult, type OutsideSample, type RawRun, summarize } from "./report";
 import { benchProject, seed } from "./seed";
 import { OutOfTime, requireTime, type TimeLimit } from "./time-limit";
-import { answerText, HISTORY_MB, planChats, turnFails, type Workload } from "./workload";
+import { answerText, historyMb, planChats, turnFails, type Workload } from "./workload";
 
 export interface RunOptions {
 	repo: string;
@@ -61,7 +61,7 @@ export async function prepareApp(repo: string, layout: BenchLayout, limit: TimeL
 }
 
 /** A module that profiles the thread that loads it until `stop` exists. No await: a worker must not miss its first messages. */
-const profiler = (out: string, stop: string) => `import { Session } from "node:inspector";
+export const profiler = (out: string, stop: string) => `import { Session } from "node:inspector";
 import { existsSync, writeFileSync } from "node:fs";
 const session = new Session();
 session.connect();
@@ -168,7 +168,7 @@ export async function runOnce(options: RunOptions): Promise<BenchResult> {
 	let dev3: ReturnType<typeof start> | null = null;
 	try {
 		const port = await Promise.race([portReady, tooLate, model.exited.then(() => { throw failed("provider.ts"); })]);
-		console.error(`${load.chats} chats: writing ${Math.round(plan.reduce((sum, chat) => sum + HISTORY_MB[chat.kind], 0))} MB of histories`);
+		console.error(`${load.chats} chats: writing ${Math.round(plan.reduce((sum, chat) => sum + historyMb(chat), 0))} MB of histories`);
 		const boardBytes = seed(layout, load, plan, port, options.piVersion, () => requireTime(limit));
 		const { load1: load1Before, swapUsedMb: swapBefore } = machineState();
 
@@ -255,7 +255,7 @@ export async function runOnce(options: RunOptions): Promise<BenchResult> {
 			missingOnDisk: missingOnDisk(layout, load, finished, stillOpen), cores: cpus().length, boardBytes, baselineMb,
 		};
 		if (unknownRequests) console.error(`The fake model refused ${unknownRequests} requests without a bench mark.`);
-		return summarize(raw, options.label, options.source, Math.round(plan.reduce((sum, chat) => sum + HISTORY_MB[chat.kind], 0)), load1Before, options.maxWorkers, options.maxHttp);
+		return summarize(raw, options.label, options.source, Math.round(plan.reduce((sum, chat) => sum + historyMb(chat), 0)), load1Before, options.maxWorkers, options.maxHttp);
 	} finally {
 		dev3?.kill(9);
 		model.kill(9);
