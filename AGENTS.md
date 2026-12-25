@@ -29,7 +29,7 @@ Shape: main process `src/bun/index.ts`; renderer `src/mainview/main.tsx` → `Ap
 - **No deprecation.** Replace obsolete code and rewrite every caller in the same change: no `@deprecated`, shims or dead branches. Too big? Narrow the change. Only on-disk state is exempt (below).
 - Self-documenting code. Comments ≤ 3 lines, except for a genuinely weird constraint.
 - Pin every new dependency to an exact version (no `^` or `~`); leave existing ranges alone.
-- Spawn through `spawn`/`spawnSync` from `src/bun/spawn.ts`, **never `Bun.spawn` directly** (it misses the patched PATH). Call tmux **only** through the `tmux` client from `src/bun/tmux/`, never a raw spawn; a missing subcommand becomes a typed method plus its test.
+- Spawn through `spawn`/`spawnSync` from `src/bun/spawn.ts`, **never `Bun.spawn` directly** (it misses the patched PATH). Call tmux **only** through the `tmux` client from `src/bun/tmux/`, never a raw spawn; a missing subcommand becomes a typed method.
 - **No native dialogs**: no `Utils.showMessageBox`, `Utils.openFileDialog`, `window.alert/confirm/prompt`. They break in the browser. Use `confirm()` (`src/mainview/confirm.tsx`), `toast` (`src/mainview/toast.tsx`), `FolderPickerModal` or a React modal, also from native menu actions.
 - Never hardcode hex/rgb in components (semantic tokens; `STATUS_COLORS` is the exception) or user-facing strings: `t()` / `t.plural()` from `useT()`, with the key in all four locales (`en`, `ru`, `es`, `pt-BR`), edited in the domain files under `src/mainview/i18n/translations/`, never in the barrels.
 - Non-zero CLI exit codes live only in `src/shared/cli-exit-codes.ts`. The agent protocol text is capped: when its budget test fails, **cut prose, never raise the cap**. `ctx.board` is a public API: a breaking change bumps `EXTENSION_API_VERSION`.
@@ -68,6 +68,19 @@ The in-app updater, DMG and tarball swap only the app, so **a brew dependency ma
 2. **One opt-out stops every channel, in a released binary**: crash reports, feature flags and the updater included. Ask `telemetryEnabled()` (`src/mainview/telemetry.ts`) at send time; never cache it. `DEV3_TELEMETRY=off` and `DO_NOT_TRACK=1` each suffice, and so does the in-app switch. An opted-out install exposes no identity.
 
 Pass free-form strings through `redactPaths()`, keep SDK auto-capture masked, bucket counts on the host, never look up location by IP. Destinations the user configured are theirs, but never ship a default endpoint, and a relay must not be able to read the payload. For a new channel, event or property, say which rule is at risk and add a test that fails when the protection is removed.
+
+## Tests: few, and only where a failure hurts
+
+The suite was cut to about a third on purpose (`decisions/2026/12/25/a-third-of-the-tests.md`). Keep it small:
+
+- **A fix gets one test, a feature a handful**, at the cheapest level that can fail for that bug. A refactor gets none.
+- Before you write one, name the harm if it fails: lost or wrong data, a wrong target, a leaked secret, an unapproved action, a leaked process, a bill, a main flow that stops. No answer, no test.
+- **Never test** wording, class names, markup, order on screen, constants, getters, types, source or doc text, or dev scripts. Never only check mock calls, unless the call is the effect (delete, kill, spawn, send, publish).
+- A table gets one normal case, one edge and one failure. Do not repeat a behaviour at another level.
+- **Touching a test file? Remove what checks nothing** in it, in the same change.
+- Always covered, never thinned blindly: data under `~/.dev3.0`, telemetry, approvals, message authority, double sends, foreign code, secrets, spawn and kill, exit codes, updates and publishing, the harness contract.
+
+CI reports tests added against removed on every PR; it never blocks.
 
 ## UI work
 

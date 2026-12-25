@@ -27,7 +27,7 @@ You may create or update only UX documentation unless the user explicitly reques
 
 The manifest records **placement, architecture, and the project's own deltas** — its real token classes, documented exceptions, and any override of a `better-*` rule. It does NOT restate general craft rules; those belong to `better-accessibility`, `better-colors`, `better-typography`, `better-writing`, `better-layout`, and `better-ui`. A quality-floor section that could have been written about any project is a section to delete.
 
-If the project has a test budget on doc size (dev3: `src/bun/__tests__/ux-docs-budget.test.ts`), respect it — compact rather than raise it.
+If the project has a budget on doc size (dev3: `UX_DOCS_WARN_KB` in `scripts/pr-test-report.ts`), respect it — compact rather than raise it.
 
 **Never stamp a generated-looking header on a hand-authored file.** No `updated_at`, no
 `confidence`, no `source: derived_from_repository` on content a human will keep editing:
