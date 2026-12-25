@@ -206,7 +206,7 @@ const harness = {
 	"harness.meterEstimated": ", estimado",
 	"harness.sessionContext": "Contexto",
 	"harness.sessionContextOf": "{used} de {window} · {percent}% livre",
-	"harness.sessionContextToCompaction": "{used} de {window} · {percent}% até compactar",
+	"harness.sessionContextToCompaction": "{used} de {window} · {percent}% até compactar em {window}",
 	"harness.sessionContextUnknown": "Conhecido após a próxima resposta",
 	"harness.sessionContextEstimated": "Estimado até a próxima resposta do agente",
 	"harness.sessionTokens": "Tokens da sessão",

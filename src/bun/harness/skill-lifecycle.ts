@@ -34,7 +34,7 @@ export const SKILL_CHOICE_TYPE = "dev3.skill-choice";
 
 /** The longest skill file one load may add, about 25k tokens; a longer one is read in parts. */
 export const MAX_SKILL_CHARS = 100_000;
-/** All pinned bodies together: at most this many tokens, and at most this share of the model's window. */
+/** All pinned bodies together: at most this many tokens, and at most this share of what counts as full. */
 export const MAX_PINNED_TOKENS = 16_000;
 export const MAX_PINNED_SHARE = 0.1;
 /** Below this a body could occur in unrelated text by chance, so only a marked copy counts. */
@@ -554,7 +554,7 @@ export function describeSkill(name: string, file: SkillFile, history: SkillHisto
 
 interface ToolContext {
 	cwd?: string;
-	model?: { contextWindow?: number };
+	model?: { provider?: string; id?: string; contextWindow?: number };
 	sessionManager: { getBranch(): readonly unknown[]; buildSessionProjection(): { entries: readonly unknown[] } };
 }
 
@@ -565,6 +565,8 @@ export interface SkillLifecycleOptions {
 	always?: readonly string[];
 	parse: ParseFrontmatter;
 	cwd: string;
+	/** What counts as full on a model, below its window where the user's limits compact earlier. */
+	full?: (model: NonNullable<ToolContext["model"]>) => number | undefined;
 }
 
 /** The session operations a click needs, as pi's session manager has them. */
@@ -603,6 +605,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 	const options = {
 		catalog: () => given.catalog().map((skill) => (always.has(skill.name) && skill.source === "dev3" && !skill.disableModelInvocation ? { ...skill, always: true as const } : skill)),
 	};
+	const fullOf = (ctx: ToolContext) => (ctx.model && given.full?.(ctx.model)) ?? ctx.model?.contextWindow;
 	/** Results of this step pi has not stored yet: a second call in the same message must see the first. */
 	let step: { toolCallId: string; name: string; text: string; record: SkillRecord }[] = [];
 	/** A restore on its way into a running turn: not appended twice before pi delivers it. */
@@ -626,7 +629,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 		step.push({ toolCallId, name, text, record });
 		return { content: [{ type: "text" as const, text }], details: { skill: record } };
 	};
-	const restore = (ctx: ToolContext, projection?: readonly unknown[]) => planSkillRestore(viewOf(ctx, projection), options.catalog(), parse, ctx.model?.contextWindow);
+	const restore = (ctx: ToolContext, projection?: readonly unknown[]) => planSkillRestore(viewOf(ctx, projection), options.catalog(), parse, fullOf(ctx));
 
 	/** The tokens the other pinned skills hold: what is left of the budget is this one's. */
 	const pinnedBeside = (view: SkillView, name: string): number =>
@@ -642,7 +645,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 		if ("refused" in file) throw new Error(`${skill.name} was not loaded: ${file.refused}.`);
 		const history = skillHistory(view, skill, file);
 		if (skill.hiddenHere && history.status !== "loaded") throw new Error(`${skill.name} was not loaded: the user hid it from you in this chat. Go on without it.`);
-		const budget = pinnedBudget(ctx.model?.contextWindow);
+		const budget = pinnedBudget(fullOf(ctx));
 		let pinned = params.pin ?? history.pinned;
 		let pinNote = "";
 		if (pinned) {
@@ -697,7 +700,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 		return [
 			...known.map(line),
 			`${known.length ? "The other " : "None of the "}${all.length - known.length} skills in your catalog are ${known.length ? "not " : ""}loaded.`,
-			...(pins ? [`Pinned: ~${pins} of ~${pinnedBudget(ctx.model?.contextWindow)} tokens.`] : []),
+			...(pins ? [`Pinned: ~${pins} of ~${pinnedBudget(fullOf(ctx))} tokens.`] : []),
 			"Token counts are estimates, about 4 characters each.",
 		].join("\n");
 	};
@@ -821,7 +824,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 				record({ refused: "its text is not loaded" });
 				continue;
 			}
-			const budget = pinnedBudget(ctx.model?.contextWindow);
+			const budget = pinnedBudget(fullOf(ctx));
 			const wantsPin = choice.pinned ?? history.pinned;
 			const pinned = wantsPin && pinnedBeside(view, name) + file.tokens <= budget;
 			if (op === "pin" && wantsPin && !pinned) {

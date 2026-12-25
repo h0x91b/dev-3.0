@@ -597,7 +597,7 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
 	chatgptAstra?: true;
-	/** Where the next turn on it cleans up and compacts; only for a model with token limits of its own (`familyPoints`). */
+	/** Where the next turn on it cleans up and compacts (`contextPoints`); absent while its window is unknown. */
 	limits?: HarnessUsageLimits;
 	/** The account's own list was read and lacks it: another chat is never moved to this account for it. */
 	unlisted?: true;

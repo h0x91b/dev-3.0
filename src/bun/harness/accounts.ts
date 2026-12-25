@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { modelContext } from "../../shared/harness-context-budget";
-import { familyPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
+import { contextPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
 import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
@@ -136,7 +136,7 @@ export function piCompactionOff(id: string, root: string = defaultHarnessAccount
 
 /**
  * The account's models with their token limits, so a view knows them before a first turn: what the user's own may reach
- * for each, and the points a model with token limits of its own (GPT-6.3 Astra on ChatGPT, Claude on 1M) runs on without any.
+ * for each, and the points it runs on without any.
  */
 export function withContextLimits<M extends ListedModel>(models: readonly M[], id: string, root: string = defaultHarnessAccountsRoot()): (Omit<M, "most"> & Pick<HarnessModelOption, "limits" | "context">)[] {
 	const setting = readHarnessContextLimits(id, root);
@@ -147,8 +147,8 @@ export function withContextLimits<M extends ListedModel>(models: readonly M[], i
 		const key = `${model.provider}/${model.id}`;
 		const pi = { off, reserve: reserve.models[key] ?? reserve.global };
 		const context = modelContext(setting, key, { window: model.contextWindow, chatgptAstra: model.chatgptAstra === true, ...(most ? { most: most.tokens, mostFrom: most.from } : {}), pi });
-		const limits = familyPoints(setting, key, model.contextWindow, pi, model.chatgptAstra === true);
-		return { ...model, context, ...(limits ? { limits } : {}) };
+		const limits = contextPoints(setting, key, model.contextWindow, pi, model.chatgptAstra === true);
+		return { ...model, context, limits };
 	});
 }
 

@@ -48,7 +48,7 @@ describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
 			expect([tokens, run.alone]).toEqual([tokens, Number(tokens) >= 400_000 ? [Number(tokens)] : []]);
 			// The next message and its answer take 399,999 past the point.
 			expect([tokens, run.compactions.length]).toEqual([tokens, Number(tokens) >= 399_999 ? 1 : 0]);
-			if (Number(tokens) < 399_999) expect([tokens, run.meter?.includes("cleanup on until the context reads 27% (160k)")]).toEqual([tokens, Number(tokens) >= 350_000]);
+			if (Number(tokens) < 399_999) expect([tokens, run.meter?.includes("cleanup on until the context reads 160k")]).toEqual([tokens, Number(tokens) >= 350_000]);
 		}
 		expect(out().pinned[0]).toMatchObject({ soft: 350 / 600, compactsAt: 400 / 600, target: 160 / 600, window: 600_000 });
 		expect(out().usageLimits).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });

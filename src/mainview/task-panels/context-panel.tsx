@@ -135,7 +135,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 							</Section>
 						)}
 						<InheritCard choices={choices} />
-						<SkillsCard id={anchors.skills} items={skills} choices={choices} contextWindow={model?.contextWindow} foreign={foreign} cacheNote={cacheNote} taskId={taskId} />
+						<SkillsCard id={anchors.skills} items={skills} choices={choices} contextWindow={fullAt(model)?.tokens} foreign={foreign} cacheNote={cacheNote} taskId={taskId} />
 					</div>
 					<div className="flex min-w-0 flex-col gap-3">
 						<McpCard id={anchors.mcp} items={(manifest?.items ?? []).filter((item) => item.section === "mcp")} choices={choices} foreign={foreign} cacheNote={cacheNote} readKey={manifest?.runId ?? ""} />

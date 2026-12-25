@@ -588,12 +588,12 @@ describe("context limits (H10c)", () => {
 		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
 	});
 
-	it("adds GPT-6.3 Astra's token points to the ChatGPT listing alone, from the account's limits and its own pi settings", () => {
+	it("gives each listing the points it really runs on, from the account's limits and its own pi settings", () => {
 		const id = signedInAccount();
 		const astra = { provider: "openai", id: "gpt-6.3-astra", name: "Astra", contextWindow: 600_000, chatgptAstra: true as const };
 		const others = [{ provider: "openai", id: "sol", name: "Sol", contextWindow: 600_000 }, { ...astra, provider: "vercel", chatgptAstra: undefined }];
 		const points = () => withContextLimits([...others, astra], id, root)[2].limits;
-		expect(withContextLimits([...others, astra], id, root).map((model) => model.limits)).toEqual([undefined, undefined, { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 }]);
+		expect(withContextLimits([...others, astra], id, root).map((model) => model.limits)).toEqual([{ window: 600_000, cleanupAt: 480_000, compactAt: 570_000 }, { window: 600_000, cleanupAt: 220_000, compactAt: 300_000 }, { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 }]);
 		writeHarnessContextLimits(id, { models: { "openai/gpt-6.3-astra": { soft: 0.3, hard: 0.5 } } }, root);
 		expect(points()).toEqual({ window: 600_000, cleanupAt: 180_000, compactAt: 300_000 });
 		const pi = (compaction: object) => writeFileSync(join(harnessAccountDir(root, id), "settings.json"), JSON.stringify({ compaction }));
@@ -608,10 +608,10 @@ describe("context limits (H10c)", () => {
 		const models = [["anthropic", "claude-opus-5-6", 1_000_000], ["amazon-bedrock", "us.anthropic.claude-opus-5-5", 1_000_000], ["anthropic", "claude-haiku-4-5", 200_000]].map(([provider, model, contextWindow]) => ({ provider: String(provider), id: String(model), contextWindow: Number(contextWindow) }));
 		const listed = () => withContextLimits(models, id, root);
 		const points = { window: 1_000_000, cleanupAt: 550_000, compactAt: 600_000 };
-		expect(listed().map((model) => model.limits)).toEqual([points, points, undefined]);
+		expect(listed().map((model) => model.limits)).toEqual([points, points, { window: 200_000, cleanupAt: 160_000, compactAt: 183_616 }]);
 		expect(listed()[1].context?.standard).toEqual({ target: 100_000, cleanup: 550_000, compact: 600_000, ceiling: 1_000_000 });
 		writeHarnessContextLimits(id, { soft: 0.7, hard: 0.9 }, root);
-		expect(listed().map((model) => model.limits)).toEqual([undefined, undefined, undefined]);
+		expect(listed().map((model) => model.limits)).toEqual([{ window: 1_000_000, cleanupAt: 700_000, compactAt: 900_000 }, { window: 1_000_000, cleanupAt: 700_000, compactAt: 900_000 }, { window: 200_000, cleanupAt: 140_000, compactAt: 180_000 }]);
 		expect(listed()[0].context?.standard).toEqual({ target: 350_000, cleanup: 700_000, compact: 900_000, ceiling: 1_000_000 });
 	});
 

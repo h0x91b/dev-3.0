@@ -94,7 +94,7 @@ describe("the composer, the thinking level and an edited message", () => {
 		// The replaced reply's spend is carried onto the new branch: /usage and the meter still count it.
 		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
 		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
-		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%)");
+		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 112k tokens");
 		const kept = [{ text: "one", edited: false }, { text: "two, edited", edited: true }];
 		// A command an extension handled did run, like a plain send of it, and the conversation it edited stays (review 2683 W1, N2).
 		expect(out.handled).toEqual({ outcome: "settled", promptSent: true, requests: 0 });

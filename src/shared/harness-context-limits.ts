@@ -118,12 +118,10 @@ export interface PiOwnCompaction {
 }
 
 /**
- * The token points the next turn runs with on a model whose family names all of them, cleanup target included; null for
- * any other. The same limits as `recordMeterLimits`, plus the compaction point the account's own pi settings set, which a
- * record leaves null.
+ * The token points the next turn runs with on any model while the user set none of their own: where its cleanup starts and
+ * where it really compacts, by the account's own pi settings where those decide. Null: it never compacts by itself.
  */
-export function familyPoints(setting: HarnessContextLimitsSetting, modelKey: string, window: number, pi: PiOwnCompaction, chatgptAstra = false): HarnessUsageLimits | null {
-	if (!chatgptAstra && !modelFamily(modelKey, window, false, setting)?.targetTokens) return null;
+export function contextPoints(setting: HarnessContextLimitsSetting, modelKey: string | null, window: number, pi: PiOwnCompaction, chatgptAstra = false): HarnessUsageLimits {
 	const set = limitsForModel(setting, modelKey, { contextWindow: window, chatgptAstra });
 	if (pi.off || pi.reserve !== null) {
 		return { window, cleanupAt: Math.round(set.soft * window), compactAt: pi.off || pi.reserve === null ? null : Math.max(1, window - pi.reserve) };

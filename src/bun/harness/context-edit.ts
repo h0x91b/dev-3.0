@@ -343,7 +343,8 @@ export interface ContextRow {
 export interface ContextUse {
 	/** The provider's count of that request and this answer; null when it gave none, or another model's. */
 	confirmed: number | null;
-	window: number | null;
+	/** What counts as full, as the meter line has it. */
+	full: number | null;
 	target: number | null;
 	rows: ContextRow[];
 	/** The rows' sum: dev3's own count. */
@@ -393,7 +394,7 @@ function contextUse(entries: readonly ContextProjectedEntry[], view: ContextView
 		.map(([kind, tokens]) => ({ kind, tokens, clearable: Math.min(tokens, clearable[kind] ?? 0) }))
 		.sort((a, b) => b.tokens - a.tokens);
 	const estimated = rows.reduce((sum, row) => sum + row.tokens, 0);
-	return { confirmed: measured, window: last?.window ?? null, target: last?.target ?? null, rows, estimated, unassigned: measured === null ? null : measured - estimated, whole: last !== null, sections: last?.sections ?? [] };
+	return { confirmed: measured, full: last?.full ?? null, target: last?.target ?? null, rows, estimated, unassigned: measured === null ? null : measured - estimated, whole: last !== null, sections: last?.sections ?? [] };
 }
 
 /** What the rows leave to the listing: each entry's own size, and the calls its previews name. */
@@ -501,11 +502,10 @@ const KIND_NAMES: Record<ContextKind, string> = {
 
 /** The totals, then a line per kind. Only sizes: no text of the context is ever in them. */
 function useLines(use: ContextUse): string[] {
-	const share = (value: number) => (use.window === null ? "" : ` (${Math.round((value / use.window) * 100)}%)`);
 	const held = use.confirmed ?? use.estimated;
 	const about = use.confirmed === null ? "~" : "";
-	const free = use.window === null ? "" : ` of ${short(use.window)}${share(held)}, ${about}${short(Math.max(0, use.window - held))} free`;
-	const target = use.target === null ? "" : ` Cleanup target ${short(use.target)}${share(use.target)}: ${held > use.target ? `${about}${short(held - use.target)} to go` : "reached"}.`;
+	const free = use.full === null ? "" : ` of ${short(use.full)}, ${about}${short(Math.max(0, use.full - held))} free`;
+	const target = use.target === null ? "" : ` Cleanup target ${short(use.target)}: ${held > use.target ? `${about}${short(held - use.target)} to go` : "reached"}.`;
 	const head = use.confirmed === null ? `Your context, estimated, with no provider reading for it: ~${short(held)} tokens` : `Your context as the provider counted your last request and this answer: ${short(held)} tokens`;
 	const clearable = use.rows.reduce((sum, row) => sum + row.clearable, 0);
 	const off = use.unassigned ?? 0;

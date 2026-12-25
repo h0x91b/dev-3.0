@@ -100,7 +100,7 @@ describe("Session panel", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { payment } as HarnessConversation["composer"] }));
 		renderPanel();
 		expect((await screen.findByTestId("session-payment")).textContent).toBe("Use an API key for this chat?");
-		expect(decisionCount("t1")).toBe(1);
+		await waitFor(() => expect(decisionCount("t1")).toBe(1));
 	});
 
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
@@ -458,10 +458,10 @@ describe("Session panel", () => {
 			renderPanel();
 
 			const card = await screen.findByTestId("session-usage");
-			await waitFor(() => expect(card.textContent).toContain("189k of 400k · 53% until compaction"));
+			await waitFor(() => expect(card.textContent).toContain("189k of 400k · 53% until compaction at 400k"));
 			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("47");
 			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 410_000 } } as never));
-			expect(card.textContent).toContain("410k of 400k · 0% until compaction");
+			expect(card.textContent).toContain("410k of 400k · 0% until compaction at 400k");
 			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("100");
 		});
 
@@ -477,7 +477,7 @@ describe("Session panel", () => {
 			await waitFor(() => expect(card.textContent).toContain("150k of 400k"));
 			const shared = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
 			act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId: "another", budgets: { shared, chat: null } } })));
-			expect(card.textContent).toContain("150k of 300k · 50% until compaction");
+			expect(card.textContent).toContain("150k of 300k · 50% until compaction at 300k");
 		});
 
 		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {

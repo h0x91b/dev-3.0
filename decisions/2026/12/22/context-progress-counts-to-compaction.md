@@ -1,5 +1,7 @@
 # GPT-6.3 Astra's context progress counts to compaction, not to the window
 
+> Extended on 2026-12-25 by `decisions/2026/12/25/agent-context-size-in-tokens-to-compaction.md`: the agent's meter and `context_list` measure against the same point, now on every model, as the gauges do.
+
 > Superseded in part on 2026-12-22 by `decisions/2026/12/22/context-limits-in-tokens-for-every-chat.md`: the gauge measures against what the next turn runs with, never the last turn's record, and any model has a compaction point once the user sets token limits.
 
 ## Context

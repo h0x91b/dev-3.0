@@ -93,9 +93,9 @@ describe("a model switch (review 2671 W1)", () => {
 		const last = withMeters(calls[2], NO_BASE, 128_000, pricing).filter(isLine).map(text);
 		expect(last).toEqual([
 			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 2 · call 1 · context 100 of 128k tokens (0%)",
-			"[dev3 meter] message 3 · call 1 · context 100 of 128k tokens (0%) · cost so far $0.375",
-			"[dev3 meter] message 3 · call 2 · context 100 of 128k tokens (0%) · cost so far $0.375",
+			"[dev3 meter] message 2 · call 1 · context 100 of 128k tokens",
+			"[dev3 meter] message 3 · call 1 · context 100 of 128k tokens · cost so far $0.375",
+			"[dev3 meter] message 3 · call 2 · context 100 of 128k tokens · cost so far $0.375",
 		]);
 	});
 
@@ -143,8 +143,8 @@ describe("withMeters", () => {
 		const lines = withMeters(calls[2].context, meterHidden(calls[2].branch, calls[2].context, PRICED), 128_000, PRICED).filter(isLine).map(text);
 		expect(lines).toEqual([
 			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 1 · call 2 · context 500 of 128k tokens (0%) · cost so far $0.410",
-			"[dev3 meter] message 1 · call 3 · context 800 of 128k tokens (1%) · cost so far $0.430",
+			"[dev3 meter] message 1 · call 2 · context 500 of 128k tokens · cost so far $0.410",
+			"[dev3 meter] message 1 · call 3 · context 800 of 128k tokens · cost so far $0.430",
 		]);
 	});
 
@@ -159,8 +159,8 @@ describe("withMeters", () => {
 		const last = withMeters(calls[2], NO_BASE, 128_000, PRICED);
 		expect(last.filter(isLine).map(text)).toEqual([
 			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 1 · call 2 · context 500 of 128k tokens (0%) · cost so far $0.010",
-			"[dev3 meter] message 2 · call 1 · context 900 of 128k tokens (1%) · cost so far $0.030",
+			"[dev3 meter] message 1 · call 2 · context 500 of 128k tokens · cost so far $0.010",
+			"[dev3 meter] message 2 · call 1 · context 900 of 128k tokens · cost so far $0.030",
 		]);
 		expect(isLine(last[last.length - 1])).toBe(true);
 		// A line takes the timestamp of what precedes it, never the clock.
@@ -171,10 +171,10 @@ describe("withMeters", () => {
 describe("formatMeter", () => {
 	it("writes one line in fixed words", () => {
 		expect(formatMeter({ message: 4, call: 12, contextTokens: 42_100, contextWindow: 400_000, costUsd: 0.1234 })).toBe(
-			"[dev3 meter] message 4 · call 12 · context 42.1k of 400k tokens (11%) · cost so far $0.123",
+			"[dev3 meter] message 4 · call 12 · context 42.1k of 400k tokens · cost so far $0.123",
 		);
 		expect(formatMeter({ message: 9, call: 1, contextTokens: 1_250_000, contextWindow: 2_000_000, costUsd: 12.5 })).toBe(
-			"[dev3 meter] message 9 · call 1 · context 1.3M of 2.0M tokens (63%) · cost so far $12.50",
+			"[dev3 meter] message 9 · call 1 · context 1.3M of 2.0M tokens · cost so far $12.50",
 		);
 		expect(formatMeter({ message: 1, call: 1, contextTokens: null, contextWindow: 128_000, costUsd: null })).toBe("[dev3 meter] message 1 · call 1 · context unknown of 128k tokens");
 		expect(formatMeter({ message: 1, call: 1, contextTokens: 10, contextWindow: null, costUsd: null })).toBe("[dev3 meter] message 1 · call 1");
@@ -199,7 +199,7 @@ describe("meterExtension", () => {
 		};
 		const codex = await run("openai-codex");
 		expect(codex).toHaveLength(6);
-		expect(codex[codex.length - 1]).toEqual({ role: "custom", customType: METER_CUSTOM_TYPE, content: "[dev3 meter] message 1 · call 2 · context 100 of 1.0k tokens (10%)", display: false, timestamp: 3 });
+		expect(codex[codex.length - 1]).toEqual({ role: "custom", customType: METER_CUSTOM_TYPE, content: "[dev3 meter] message 1 · call 2 · context 100 of 1.0k tokens", display: false, timestamp: 3 });
 		const anthropic = await run("anthropic");
 		expect(text(anthropic[anthropic.length - 1])).toContain("cost so far $0.500");
 	});

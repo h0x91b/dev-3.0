@@ -102,7 +102,7 @@ function pause(state: CleanupState, reason: PauseReason, limits: CleanupLimits):
 		reason,
 		rounds,
 		resumeOnMessage: waits && rounds < MAX_ROUNDS,
-		resumeAt: Math.max(Math.ceil(limits.soft * limits.window), Math.round(reading + REARM_GROWTH * limits.window)),
+		resumeAt: Math.max(Math.ceil(limits.soft * limits.window - 1e-6), Math.round(reading + REARM_GROWTH * limits.window)),
 	};
 }
 
