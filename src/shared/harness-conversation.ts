@@ -376,6 +376,9 @@ export const MAX_PROMPT_IMAGES = 8;
 export const MAX_PROMPT_IMAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_PROMPT_IMAGES_BYTES = 16 * 1024 * 1024;
 
+/** A stored picture as a data URL; null when it is gone, `removed` when dev3 took its file after the task closed. */
+export type HarnessPictureRead = string | null | { removed: true };
+
 /** An image on a stored user message: only what to ask for, its bytes are read one at a time on demand. */
 export interface HarnessMessageImage {
 	/** Its place among the message's images, for `readHarnessMessageImage`. */

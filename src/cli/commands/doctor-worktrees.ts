@@ -88,7 +88,8 @@ export interface WorktreeEntry {
 /**
  * A dev3 task's conversation folder (`<project data>/harness/<task id>/`): the only copy of its conversation, so it
  * is kept until its task is deleted. Only an orphan, whose task record is gone, is ever pruned, and only by
- * `--prune-orphans`; the daily cleanup never touches one. See decisions/2026/12/12/dev3-conversation-retention.md.
+ * `--prune-orphans`; the daily cleanup only takes a closed
+ * task's images out of it. See decisions/2026/12/12/dev3-conversation-retention.md.
  */
 export interface ConversationFolderEntry {
 	projectName: string | null;
@@ -293,6 +294,7 @@ export interface RawTask {
 	status?: string;
 	createdAt?: string;
 	movedAt?: string | null;
+	updatedAt?: string;
 	statusEnteredAt?: string;
 	description?: string;
 	sharedImages?: Array<{ storedPath?: string; pinnedAt?: number }>;
@@ -774,7 +776,7 @@ function renderConversations(conversations: ConversationFolderEntry[], unreadabl
 	const finished = conversations.filter((c) => c.taskStatus !== null && TERMINAL_STATUSES.has(c.taskStatus));
 	const finishedBytes = finished.reduce((sum, c) => sum + c.bytes, 0);
 	const folders = conversations.length === 1 ? "1 folder" : `${conversations.length} folders`;
-	const lines = [`dev3 conversations: ${folders}, ${formatBytes(total)} (${formatBytes(finishedBytes)} of finished tasks), kept until each task is deleted.`];
+	const lines = [`dev3 conversations: ${folders}, ${formatBytes(total)} (${formatBytes(finishedBytes)} of finished tasks), text kept until each task is deleted.`];
 	if (unreadable.length > 0) {
 		const more = unreadable.length > 1 ? ` and ${unreadable.length - 1} more` : "";
 		lines.push(`  Not checked for orphans: ${unreadable[0]}${more} could not be read, so --prune-orphans removes none of them.`);

@@ -786,7 +786,7 @@ describe("dev3 conversation folders", () => {
 
 	it("reports their size, finished tasks' share, and the orphans with the flag that removes them", () => {
 		const out = renderWorktreeReport(scan(depsOf(world())));
-		expect(out).toContain("dev3 conversations: 3 folders, 7 MB (2 MB of finished tasks), kept until each task is deleted.");
+		expect(out).toContain("dev3 conversations: 3 folders, 7 MB (2 MB of finished tasks), text kept until each task is deleted.");
 		expect(out).toContain("1 with no task record found (3 MB): dev3 doctor --worktrees --prune-orphans");
 	});
 

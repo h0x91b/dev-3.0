@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Worker } from "node:worker_threads";
 import { formatBytes } from "../cli/commands/doctor-worktrees";
+import { harnessTaskDataDir } from "../shared/project-storage";
 import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { loadSettings } from "./settings";
 import type { WorktreeCleanupResult } from "./worktree-cleanup-job";
+import { type ChatImageRetentionDeps, runChatImageRetention } from "./chat-image-retention";
 import { runSharedMediaRetention, tombstonePrunedClips, type SharedMediaRetentionDeps } from "./shared-media-retention";
 
 const log = createLogger("worktree-cleanup");
@@ -30,6 +32,10 @@ export interface WorktreeCleanupState {
 	lastError?: string;
 	/** First shared-media retention run on this machine; starts the rollout grace (additive field). */
 	retentionStartedAt?: string;
+	/** The same for chat images, which came later. */
+	chatImagesStartedAt?: string;
+	/** Everything the chat image pass removed so far, for `dev3 doctor`. */
+	chatImagesRemoved?: { files: number; bytes: number };
 }
 
 export interface WorktreeCleanupDeps {
@@ -162,6 +168,10 @@ const realDeps: WorktreeCleanupDeps = {
 				return null;
 			})
 			: null;
+		const chatImages = await cleanChatImages(realDeps, realChatImageDeps).catch((err) => {
+			log.error("Chat image retention failed", { error: String(err) });
+			return null;
+		});
 		const { removedMediaPaths = [], ...result } = await runInWorker(workerPath!);
 		const tombstoned = retentionDeps
 			? await tombstonePrunedClips(retentionDeps, removedMediaPaths).catch((err) => {
@@ -172,21 +182,40 @@ const realDeps: WorktreeCleanupDeps = {
 		log.info("Shared media retention finished", { removed: retention?.removed ?? 0, freed: formatBytes(retention?.freedBytes ?? 0), skipped: retention?.skipped ?? 0, failed: retention?.failed ?? 0, tombstoned });
 		return {
 			...result,
-			freedBytes: result.freedBytes + (retention?.freedBytes ?? 0),
+			freedBytes: result.freedBytes + (retention?.freedBytes ?? 0) + (chatImages?.freedBytes ?? 0),
 			removedMediaFiles: result.removedMediaFiles + (retention?.removed ?? 0),
-			failed: result.failed + (retention?.failed ?? 0),
+			failed: result.failed + (retention?.failed ?? 0) + (chatImages?.failed ?? 0),
 		};
 	},
 };
 
 /** The first retention run's time, recorded once and shared by every installed version. */
-export async function claimRetentionStart(deps: Pick<WorktreeCleanupDeps, "now" | "withState">): Promise<number> {
+export async function claimRetentionStart(deps: Pick<WorktreeCleanupDeps, "now" | "withState">, field: "retentionStartedAt" | "chatImagesStartedAt" = "retentionStartedAt"): Promise<number> {
 	return deps.withState((state) => {
-		const recorded = state.retentionStartedAt ? Date.parse(state.retentionStartedAt) : Number.NaN;
+		const recorded = state[field] ? Date.parse(state[field]) : Number.NaN;
 		if (Number.isFinite(recorded)) return { result: recorded };
 		const now = deps.now();
-		return { next: { ...state, retentionStartedAt: new Date(now).toISOString() }, result: now };
+		return { next: { ...state, [field]: new Date(now).toISOString() }, result: now };
 	});
+}
+
+/** The chat image pass, and what it removed added to the total `dev3 doctor` shows. */
+export async function cleanChatImages(state: Pick<WorktreeCleanupDeps, "now" | "withState">, depsFor: (startedAt: number) => Promise<ChatImageRetentionDeps>) {
+	const result = await runChatImageRetention(await depsFor(await claimRetentionStart(state, "chatImagesStartedAt")));
+	if (result.removed > 0 || result.freedBytes > 0) {
+		await state.withState((current) => ({
+			next: { ...current, chatImagesRemoved: { files: (current.chatImagesRemoved?.files ?? 0) + result.removed, bytes: (current.chatImagesRemoved?.bytes ?? 0) + result.freedBytes } },
+			result: undefined,
+		}));
+	}
+	log.info("Chat image retention finished", { ...result, freed: formatBytes(result.freedBytes) });
+	return result;
+}
+
+async function realChatImageDeps(startedAt: number): Promise<ChatImageRetentionDeps> {
+	const { loadProjects, loadTasks, now, updateTaskWith } = await realRetentionDeps(startedAt);
+	const { liveStorage } = await import("./project-storage-live");
+	return { loadProjects, loadTasks, now, updateTaskWith, startedAt, taskDir: (project, taskId) => harnessTaskDataDir(DEV3_HOME, liveStorage(project), taskId) };
 }
 
 /** The host's own data layer: retention writes tombstones under the tasks lock, which the worker cannot. */

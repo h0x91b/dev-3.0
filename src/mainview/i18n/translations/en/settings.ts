@@ -430,7 +430,7 @@ const settings = {
 	"settings.confirmBeforeQuit": "Confirm before quitting",
 	"settings.confirmBeforeQuitDesc": "Show the quit confirmation dialog before closing dev-3.0.",
 	"settings.autoCleanupTaskHistory": "Clean up old task files",
-	"settings.autoCleanupTaskHistoryDesc": "Once a day, delete diffs, logs and leftover worktrees of tasks finished more than 14 days ago — 60 days on an unmerged branch, which itself is kept. Images and videos of 5 MB or more go after 60 days, stored artifact ZIPs after 30. Open tasks are never touched.",
+	"settings.autoCleanupTaskHistoryDesc": "Once a day, delete diffs, logs and leftover worktrees of tasks finished more than 14 days ago — 60 days on an unmerged branch, which itself is kept. Images and videos of 15 MB or more go after 60 days, stored artifact ZIPs after 30. Pictures in dev3 Agent chats go 30 days after their task is closed; the text stays. Open tasks are never touched.",
 	"settings.logRetention": "Message and notification history",
 	"settings.logRetentionDesc": "How long dev3 keeps the agent message log and the notification log. Older days are deleted.",
 	"settings.logRetentionOption_one": "{count} day",

@@ -29,6 +29,7 @@ import {
 	renderWorktreeReport,
 	type WorktreeScanDeps,
 } from "./doctor-worktrees";
+import { collectChatImageReport, renderChatImages } from "./doctor-chat-images";
 
 // `dev3 doctor` — install health check. Deliberately works WITHOUT the app
 // running (and without the socket): its whole purpose is diagnosing installs
@@ -582,6 +583,7 @@ function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
 	const outcomes = pruning ? prune(report, options, scanDeps) : [];
 	// After the worktree prune, so media of a just-deleted orphan is not walked twice.
 	const media = collectMediaReport(scanDeps);
+	const chatImages = collectChatImageReport(scanDeps);
 	const mediaPruned =
 		mediaPolicy.mediaDays === null && mediaPolicy.bundleDays === null ? null : pruneMedia(media, mediaPolicy, scanDeps);
 	// After the prune, so nothing is compressed just to be deleted.
@@ -592,12 +594,13 @@ function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
 		: { uncompressed: measurePlainDiffSnapshots(taskDirs) };
 
 	if (args.flags?.json) {
-		process.stdout.write(`${JSON.stringify({ worktrees: report, pruned: outcomes, diffs, media, mediaPruned }, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify({ worktrees: report, pruned: outcomes, diffs, media, mediaPruned, chatImages }, null, 2)}\n`);
 	} else {
 		process.stdout.write(renderWorktreeReport(report));
 		if (pruning) process.stdout.write(`\n${renderPruneOutcomes(outcomes)}`);
 		process.stdout.write(`\n${renderDiffSnapshots(diffs)}`);
 		process.stdout.write(`\n${renderMedia(media, mediaPruned)}`);
+		process.stdout.write(`\n${renderChatImages(chatImages)}`);
 	}
 	// Conversation folders nobody could classify were not even considered: the prune asked for did not finish.
 	const unclassified = options.orphans && report.conversationRecordsUnreadable.length > 0;

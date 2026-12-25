@@ -1315,7 +1315,7 @@ export type AppRPCSchema = {
 			/** Picture `index` of question `questionId`, as the user was shown it: dev3 keeps its own copy. Null when gone. */
 			readHarnessQuestionPicture: {
 				params: { taskId: string; projectId: string; questionId: string; index: number };
-				response: { dataUrl: string | null };
+				response: { dataUrl: string | null; /** dev3 took its file to free disk space, after the task closed. */ removed?: true };
 			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {
@@ -1336,7 +1336,7 @@ export type AppRPCSchema = {
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
-				response: { dataUrl: string | null };
+				response: { dataUrl: string | null; /** dev3 took its file to free disk space, after the task closed. */ removed?: true };
 			};
 			/** The text the user pasted as chip `index` on message `entryId` (A2); null when gone. */
 			readHarnessPastedText: {

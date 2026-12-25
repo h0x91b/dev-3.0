@@ -1,6 +1,6 @@
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPendingSource, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import { api } from "../rpc";
-import { type AttachmentRead, boundedReadCache, pendingSourceKey, READ_FAILED, readPending } from "./read-cache";
+import { type AttachmentRead, boundedReadCache, pendingSourceKey, READ_FAILED, READ_REMOVED, readPending } from "./read-cache";
 
 /** An image in the composer's tray: what goes to the host, plus what the tray shows. */
 export interface TrayImage extends HarnessPromptImage {
@@ -104,15 +104,17 @@ export function hasFiles(transfer: DataTransfer | null): boolean {
 
 /** Why reads came back empty: the host said gone, or the read itself failed. */
 export function missedReads(reads: readonly AttachmentRead[]): TrayRefusal[] {
-	return [...(reads.includes(null) ? ["gone" as const] : []), ...(reads.includes(READ_FAILED) ? ["unreadable" as const] : [])];
+	return [...(reads.includes(null) || reads.includes(READ_REMOVED) ? ["gone" as const] : []), ...(reads.includes(READ_FAILED) ? ["unreadable" as const] : [])];
 }
 
 /** Stored images' data URLs (review 2693 W3). */
 export const MAX_CACHED_IMAGE_CHARS = 32 * MB;
 const imageReads = boundedReadCache(MAX_CACHED_IMAGE_CHARS);
 
+const pictureOf = (answer: { dataUrl: string | null; removed?: true }) => (answer.removed ? READ_REMOVED : answer.dataUrl);
+
 export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
-	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
+	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then(pictureOf));
 }
 
 /** A generated original, from dev3's media library. */
@@ -122,7 +124,7 @@ export function generatedImageUrl(imageId: string): Promise<AttachmentRead> {
 
 /** What a question showed as its option `index`. */
 export function questionPictureUrl(projectId: string, taskId: string, questionId: string, index: number): Promise<AttachmentRead> {
-	return imageReads.read(`${taskId}/question/${questionId}/${index}`, () => api.request.readHarnessQuestionPicture({ projectId, taskId, questionId, index }).then((answer) => answer.dataUrl));
+	return imageReads.read(`${taskId}/question/${questionId}/${index}`, () => api.request.readHarnessQuestionPicture({ projectId, taskId, questionId, index }).then(pictureOf));
 }
 
 /** An image on a message the session has not stored yet (a steer, a queued message, the running prompt). */

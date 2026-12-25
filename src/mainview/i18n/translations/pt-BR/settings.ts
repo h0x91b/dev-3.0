@@ -430,7 +430,7 @@ const settings = {
 	"settings.confirmBeforeQuit": "Confirmar antes de sair",
 	"settings.confirmBeforeQuitDesc": "Mostra a janela de confirmação de saída antes de fechar o dev-3.0.",
 	"settings.autoCleanupTaskHistory": "Limpar arquivos antigos de tarefas",
-	"settings.autoCleanupTaskHistoryDesc": "Uma vez por dia, exclui diffs, logs e worktrees restantes de tarefas finalizadas há mais de 14 dias — 60 dias em uma branch sem merge, que em si é mantida. Imagens e vídeos de 5 MB ou mais saem após 60 dias, e os ZIPs de artefatos armazenados após 30. Tarefas abertas nunca são tocadas.",
+	"settings.autoCleanupTaskHistoryDesc": "Uma vez por dia, exclui diffs, logs e worktrees restantes de tarefas finalizadas há mais de 14 dias — 60 dias em uma branch sem merge, que em si é mantida. Imagens e vídeos de 15 MB ou mais saem após 60 dias, e os ZIPs de artefatos armazenados após 30. As imagens dos chats do dev3 Agent saem 30 dias após o fechamento da tarefa; o texto fica. Tarefas abertas nunca são tocadas.",
 	"settings.logRetention": "Histórico de mensagens e notificações",
 	"settings.logRetentionDesc": "Por quanto tempo o dev3 guarda o log de mensagens dos agentes e o log de notificações. Os dias mais antigos são excluídos.",
 	"settings.logRetentionOption_one": "{count} dia",

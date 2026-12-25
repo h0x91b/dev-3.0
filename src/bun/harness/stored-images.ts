@@ -5,9 +5,11 @@
  * (decisions/2026/12/23/harness-images-beside-session.md).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { base64ImageFacts } from "./image-size";
+import { goneImageText, readRemovedImages, type RemovedImage } from "./removed-images";
 
 export const STORED_IMAGES_DIR = "images";
 /** The key that makes a text block a stored image. */
@@ -23,6 +25,8 @@ export interface StoredImage {
 	height?: number;
 	/** The block had its bytes before its type: it comes back with its keys in the same order. */
 	dataFirst?: true;
+	/** Only in the worker: its file is not there any more. `data` is the hash of its base64, when dev3 removed it. */
+	gone?: { data?: string };
 }
 
 type Block = { type?: string; data?: unknown; mimeType?: unknown; [STORED_IMAGE_KEY]?: unknown };
@@ -38,6 +42,12 @@ export function storedImageOf(block: unknown): StoredImage | null {
 }
 
 const pathOf = (dir: string, image: StoredImage) => join(dir, STORED_IMAGES_DIR, image.file);
+
+/** The stored image a block stands for when its file is gone: in the worker the block is a text then. */
+export function goneImageOf(block: unknown): StoredImage | null {
+	const image = storedImageOf(block);
+	return image?.gone ? image : null;
+}
 
 /** A stored image's base64; null once its file is gone. */
 export function readStoredImage(dir: string, image: StoredImage): string | null {
@@ -119,9 +129,13 @@ function withoutDrafts<T extends Entry>(entry: T): T {
 /** What goes into the session file: the entry without its images' bytes, once those are safely in files, and without copies. */
 const storedForm = <T extends Entry>(dir: string, entry: T): T => withoutDrafts(mapBlocks(entry, (block) => storeBlock(dir, block)));
 
-function lazyImage(dir: string, block: Block): unknown {
+function lazyImage(dir: string, block: Block, removed: () => ReadonlyMap<string, RemovedImage>): unknown {
 	const image = storedImageOf(block);
-	if (!image || !existsSync(pathOf(dir, image))) return block;
+	if (!image) return block;
+	if (!existsSync(pathOf(dir, image))) {
+		const removal = removed().get(image.file);
+		return { ...block, text: goneImageText(image, removal), [STORED_IMAGE_KEY]: { ...image, gone: removal?.data ? { data: removal.data } : {} } };
+	}
 	const { type: _type, text: _text, [STORED_IMAGE_KEY]: _image, ...rest } = block as Block & { text?: unknown };
 	let data: string | undefined;
 	const bytes = { enumerable: true, get: () => (data ??= readStoredImage(dir, image) ?? "") };
@@ -140,8 +154,10 @@ interface Session {
 export function keepImagesBeside(manager: unknown, dir: string, ended: () => boolean = () => false): void {
 	const session = manager as Session;
 	if (!Array.isArray(session.fileEntries) || !(session.byId instanceof Map) || typeof session._persist !== "function") throw new Error("This pi build cannot keep a chat's images in files");
+	let removals: ReadonlyMap<string, RemovedImage> | undefined;
+	const removed = () => (removals ??= readRemovedImages(join(dir, STORED_IMAGES_DIR)));
 	session.fileEntries.forEach((entry, index) => {
-		const whole = mapBlocks(entry, (block) => lazyImage(dir, block)) as Entry & { id?: string };
+		const whole = mapBlocks(entry, (block) => lazyImage(dir, block, removed)) as Entry & { id?: string };
 		if (whole === entry) return;
 		session.fileEntries[index] = whole;
 		if (whole.id) session.byId.set(whole.id, whole);
@@ -229,4 +245,54 @@ export async function slimStoredSession(manager: unknown, dir: string, ended: ()
 		rmSync(temp, { force: true });
 		return false;
 	}
+}
+
+/** The entries of a stored session that hold images inside their line, and the base64 they hold. pi is not needed for it. */
+function* inlineImageEntries(session: Buffer): Generator<{ entry: Entry; count: number; chars: number }> {
+	for (let start = 0; start < session.length; ) {
+		const newline = session.indexOf(NEWLINE, start);
+		const end = newline < 0 ? session.length : newline;
+		const line = session.subarray(start, end);
+		start = end + 1;
+		if (line.length < MIN_STORED_CHARS || !line.includes(TAKEN_OUT[0])) continue;
+		let entry: Entry;
+		try {
+			entry = JSON.parse(line.toString("utf8")) as Entry;
+		} catch {
+			continue;
+		}
+		let count = 0;
+		let chars = 0;
+		mapBlocks(entry, (block) => {
+			if (block?.type === "image" && typeof block.data === "string" && block.data.length >= MIN_STORED_CHARS) {
+				count++;
+				chars += block.data.length;
+			}
+			return block;
+		});
+		if (count > 0) yield { entry, count, chars };
+	}
+}
+
+/** How many images a stored session still holds inside itself, and how much of the file they are. */
+export function inlineImagesIn(session: Buffer): { count: number; chars: number } {
+	let count = 0;
+	let chars = 0;
+	for (const each of inlineImageEntries(session)) {
+		count += each.count;
+		chars += each.chars;
+	}
+	return { count, chars };
+}
+
+/** {@link slimStoredSession} on the host, for a chat no turn may ever open: by the entries that hold images alone. */
+export async function slimClosedSession(file: string, dir: string, ended: () => boolean): Promise<boolean> {
+	// A rewrite a crash cut short left a whole copy.
+	for (const name of readdirSync(dir)) if (name.startsWith(`${basename(file)}.tmp-`)) rmSync(join(dir, name), { force: true });
+	const fileEntries: Entry[] = [];
+	for (const { entry } of inlineImageEntries(await readFile(file))) {
+		fileEntries.push(entry);
+		await breathe();
+	}
+	return fileEntries.length > 0 && slimStoredSession({ fileEntries, getSessionFile: () => file }, dir, ended);
 }

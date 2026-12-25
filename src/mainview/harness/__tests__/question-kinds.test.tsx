@@ -150,6 +150,15 @@ describe("picture question", () => {
 		expect(await screen.findAllByText("This picture is gone.")).toHaveLength(2);
 		expect(screen.getByRole("radio", { name: /Calm/ })).toBeEnabled();
 	});
+
+	it("says when dev3 removed a picture, in the question and in its record", async () => {
+		readHarnessQuestionPicture.mockResolvedValue({ dataUrl: null, removed: true });
+		const question = pictures();
+		show(question);
+		expect(await screen.findAllByText("This image was removed to free disk space a month after the task was closed.")).toHaveLength(2);
+		render(<I18nProvider><QuestionRecord question={question} settled={{ outcome: "answered", at: null, options: question.options, pictures: 2, picks: [{ options: [0] }] }} projectId="p1" taskId="t1" /></I18nProvider>);
+		expect(await screen.findAllByText("Removed to free space")).toHaveLength(2);
+	});
 });
 
 describe("their record in the conversation", () => {

@@ -240,6 +240,19 @@ describe("the attachment preview", () => {
 		escape();
 	});
 
+	it("says dev3 removed a picture, on its card and in the viewer, and shows no broken image", async () => {
+		request.readHarnessMessageImage.mockResolvedValue({ dataUrl: null, removed: true });
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u-removed", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png", bytes: 2048 }] }] }));
+		await renderView();
+		expect(await screen.findByTestId("harness-message-image-removed")).toHaveTextContent("Removed to free space");
+		const card = screen.getByRole("button", { name: "Image 1: This image was removed to free disk space a month after the task was closed." });
+		expect(card.querySelector("img")).toBeNull();
+		fireEvent.click(card);
+		expect(await screen.findByTestId("harness-attachment-preview-state")).toHaveTextContent("This image was removed to free disk space a month after the task was closed.");
+		expect(screen.queryByTestId("harness-attachment-preview-image")).toBeNull();
+		escape();
+	});
+
 	it("says a pending attachment is gone without keeping that answer, so the next look reads again", async () => {
 		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1" }));

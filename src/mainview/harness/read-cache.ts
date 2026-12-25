@@ -9,7 +9,9 @@ import type { HarnessPendingSource } from "../../shared/harness-conversation";
 
 /** The read failed (a timeout, a remote blip): unlike `null`, the host never said the attachment is gone. */
 export const READ_FAILED: unique symbol = Symbol("read-failed");
-export type AttachmentRead = string | null | typeof READ_FAILED;
+/** dev3 took its file to free disk space, after the task closed: gone for good, and by design. */
+export const READ_REMOVED: unique symbol = Symbol("read-removed");
+export type AttachmentRead = string | null | typeof READ_FAILED | typeof READ_REMOVED;
 
 export function boundedReadCache(maxChars: number) {
 	const cache = new Map<string, { value: Promise<AttachmentRead>; chars: number }>();
@@ -22,7 +24,7 @@ export function boundedReadCache(maxChars: number) {
 		}
 	};
 	return {
-		read(key: string, load: () => Promise<string | null>): Promise<AttachmentRead> {
+		read(key: string, load: () => Promise<string | null | typeof READ_REMOVED>): Promise<AttachmentRead> {
 			const hit = cache.get(key);
 			if (hit) {
 				// Most recently used last: the trim drops the oldest first.
@@ -33,7 +35,7 @@ export function boundedReadCache(maxChars: number) {
 			const entry = { value: Promise.resolve<AttachmentRead>(null), chars: 0 };
 			entry.value = load().then(
 				(value) => {
-					if (cache.get(key) === entry && value) {
+					if (cache.get(key) === entry && typeof value === "string") {
 						entry.chars = value.length;
 						cached += entry.chars;
 						trim();

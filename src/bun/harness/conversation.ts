@@ -38,6 +38,7 @@ import type {
 	HarnessApprovalBinding,
 	HarnessApprovalCall,
 	HarnessPendingSource,
+	HarnessPictureRead,
 	HarnessPromptImage,
 	HarnessQueue,
 	HarnessQueueItem,
@@ -1902,7 +1903,7 @@ export class HarnessConversations {
 	}
 
 	/** One image the user attached to message `entryId`, as a data URL; null when gone. */
-	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
+	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<HarnessPictureRead> {
 		this.assertEnabled();
 		if (typeof entryId !== "string" || typeof index !== "number") return null;
 		const dir = this.dir(project, task.id);
@@ -2399,7 +2400,7 @@ export class HarnessConversations {
 	}
 
 	/** Picture `index` of question `id`, from dev3's own copy; null when there is none. */
-	questionPicture(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): Promise<string | null> {
+	questionPicture(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): Promise<HarnessPictureRead> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		return readQuestionPicture(dir, readLedger(dir), id, index);

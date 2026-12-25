@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { READ_FAILED, useAttachmentRead } from "./read-cache";
+import { READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import type { HarnessMessageImage } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import type { PreviewItem } from "./AttachmentPreview";
@@ -50,6 +50,8 @@ export function ImageCard({ item, measure = false, onOpen }: { item: PreviewItem
 	const [url] = useAttachmentRead(item.read, item.key, near);
 	const [measured, setMeasured] = useState<string | null>(null);
 	const failed = url === READ_FAILED;
+	const removed = url === READ_REMOVED;
+	const missing = removed ? t("harness.imageRemoved") : url === null ? t("harness.imageGone") : null;
 	const facts = item.facts || measured || "";
 	const measureLoaded = (img: HTMLImageElement) => {
 		if (!measure || item.facts || typeof url !== "string" || !img.naturalWidth) return;
@@ -62,7 +64,7 @@ export function ImageCard({ item, measure = false, onOpen }: { item: PreviewItem
 			type="button"
 			onClick={(event) => onOpen(event.currentTarget)}
 			aria-haspopup="dialog"
-			aria-label={url === null ? `${item.label}: ${t("harness.imageGone")}` : failed ? `${item.label}: ${t("harness.readFailedPanel")}` : facts ? `${item.label}: ${facts}` : item.label}
+			aria-label={missing ? `${item.label}: ${missing}` : failed ? `${item.label}: ${t("harness.readFailedPanel")}` : facts ? `${item.label}: ${facts}` : item.label}
 			className={OPENABLE_CARD}
 			data-testid="harness-message-image"
 		>
@@ -72,9 +74,9 @@ export function ImageCard({ item, measure = false, onOpen }: { item: PreviewItem
 				<span title={t("harness.readFailedPanel")} className={`flex items-center justify-center bg-raised text-fg-2 ${CARD_THUMB}`} data-testid="harness-message-image-failed">
 					<HarnessIcon name="refresh-cw" className="size-4" />
 				</span>
-			) : url === null ? (
-				// Gone from the session: unlike the loading box, it says so (review 2693 N2).
-				<span title={t("harness.imageGone")} className={`flex items-center justify-center border border-dashed border-edge-active text-fg-muted ${CARD_THUMB}`} data-testid="harness-message-image-gone">
+			) : missing ? (
+				// Unlike the loading box, it says so (review 2693 N2).
+				<span title={missing} className={`flex items-center justify-center border border-dashed border-edge-active text-fg-muted ${CARD_THUMB}`} data-testid="harness-message-image-gone">
 					<HarnessIcon name="file-x" className="size-4" />
 				</span>
 			) : (
@@ -82,7 +84,8 @@ export function ImageCard({ item, measure = false, onOpen }: { item: PreviewItem
 			)}
 			<span className="flex min-w-0 flex-col text-xs leading-tight">
 				<span className="truncate font-semibold text-fg">{item.label}</span>
-				{facts && <span className="truncate tabular-nums text-fg-2" data-testid="harness-message-image-facts">{facts}</span>}
+				{removed && <span className="truncate text-fg-2" title={missing ?? undefined} data-testid="harness-message-image-removed">{t("harness.imageRemovedShort")}</span>}
+				{!removed && facts && <span className="truncate tabular-nums text-fg-2" data-testid="harness-message-image-facts">{facts}</span>}
 			</span>
 		</button>
 	);

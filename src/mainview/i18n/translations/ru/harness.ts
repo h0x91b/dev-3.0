@@ -461,6 +461,8 @@ const harness = {
 	"harness.imagesBlind": "{model} не видит изображения. Они не попадут в то, что модель прочитает.",
 	"harness.imageLabel": "Изображение {n}",
 	"harness.imageGone": "Этого изображения больше нет в разговоре.",
+	"harness.imageRemoved": "Это изображение удалено через месяц после закрытия задачи, чтобы освободить место на диске.",
+	"harness.imageRemovedShort": "Удалено ради места",
 	"harness.imagesSent_one": "{count} изображение",
 	"harness.imagesSent_few": "{count} изображения",
 	"harness.imagesSent_many": "{count} изображений",
