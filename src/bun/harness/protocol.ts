@@ -379,6 +379,15 @@ export interface HarnessWorkerStats {
 	liveObjects: number;
 }
 
+/** What opening a chat's stored session cost the worker's thread. Sizes only: never a name or a word of it. */
+export interface HarnessSessionCost {
+	bytes: number;
+	entries: number;
+	openMs: number;
+	/** The worker's JS heap right after, its other chats and garbage included. */
+	heapMb: number;
+}
+
 /** A process one of the worker's turns started; `exited` once it is gone itself, `closed` once nothing holds its output. */
 export interface HarnessCommandNote {
 	pid: number;
@@ -398,8 +407,9 @@ export type WorkerToHost =
 	| { type: "catalog-error"; reason: string }
 	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
 	| { type: "loading-code"; depth: number }
-	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
-	| { type: "heartbeat"; at: number }
+	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4) and its JS heap, garbage included. */
+	| { type: "heartbeat"; at: number; heapMb: number }
+	| ({ type: "session-opened"; runId: string } & HarnessSessionCost)
 	| { type: "stats"; stats: HarnessWorkerStats }
 	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string }
 	| { type: "sign-in-providers"; requestId: string; providers?: HarnessSignInProvider[]; error?: string }

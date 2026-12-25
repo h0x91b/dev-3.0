@@ -26,6 +26,11 @@ vi.mock("node:worker_threads", () => ({
 		postMessage(message: { op: string; request?: { runId: string; prompt: string } }) {
 			if (message.op !== "turn" || !message.request || message.request.prompt === "hang") return;
 			const { runId } = message.request;
+			if (message.request.prompt === "long output") {
+				this.emit("message", { type: "heartbeat", at: 1, heapMb: 420 });
+				this.emit("message", { type: "session-opened", runId, bytes: 77_000_000, entries: 9, openMs: 800, heapMb: 400 });
+				this.emit("message", { type: "event", runId, event: { type: "tool_execution_end", result: { details: { fullOutputPath: "/tmp/pi-bash-0123456789abcdef.log" } } } });
+			}
 			setTimeout(() =>
 				this.emit("message", {
 					type: "result",
@@ -43,6 +48,9 @@ vi.mock("node:worker_threads", () => ({
 	},
 }));
 
+const noted = vi.hoisted(() => ({ files: [] as string[], sessions: [] as unknown[][] }));
+vi.mock("../../leftover-sweep", () => ({ noteOutputFile: (path: string) => noted.files.push(path) }));
+vi.mock("../worker-health-log", () => ({ logSessionOpened: (...facts: unknown[]) => noted.sessions.push(facts), logWorkerStarted: () => {}, workerHealthLog: () => () => {} }));
 const extensionListeners = vi.hoisted(() => new Set<() => void>());
 vi.mock("../../extensions", () => ({
 	onExtensionsStateChanged: (listener: () => void) => {
@@ -58,6 +66,7 @@ import {
 	configureHarnessRuntime,
 	HarnessUnavailableError,
 	harnessAccountWorker,
+	harnessWorkerHeapsMb,
 	liveHarnessWorkerCount,
 	retireHarnessAccountWorker,
 	stopAllHarnessWorkers,
@@ -133,6 +142,18 @@ describe("harnessAccountWorker", () => {
 			// jiti would run its transform cache instead of the source (review 2594 W1).
 			JITI_FS_CACHE: "false",
 		});
+	});
+
+	it("logs what an opened session cost, remembers a command's output file, and knows the worker's heap", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const worker = harnessAccountWorker(account);
+		expect(harnessWorkerHeapsMb()).toEqual([0]);
+		await worker.runTurn({ runId: "r1", taskId: "t1", prompt: "long output" } as never);
+		expect(harnessWorkerHeapsMb()).toEqual([420]);
+		expect(noted.files).toEqual(["/tmp/pi-bash-0123456789abcdef.log"]);
+		expect(noted.sessions).toEqual([[{ taskId: "t1", runId: "r1" }, { bytes: 77_000_000, entries: 9, openMs: 800, heapMb: 400 }]]);
 	});
 
 	it("gives each agent extension set a worker of its own, and retires or stops all of an account's", async () => {

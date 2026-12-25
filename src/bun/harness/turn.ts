@@ -43,7 +43,7 @@ import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
@@ -56,6 +56,7 @@ import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
 import { eraseLeftOver, type OpenSession } from "./discussion-erase";
+import { openStoredSession } from "./open-session";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
@@ -374,6 +375,8 @@ export interface HarnessTurnHooks {
 	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
 	/** Shows a gated batch to the user while the turn waits (H4b-2b); without it a gated batch parks at once. */
 	onConfirm?: (message: HarnessConfirmMessage) => void;
+	/** A stored session is open: what that cost, for the local log. */
+	onSessionOpened?: (cost: HarnessSessionCost) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
 	/** Renews a rejected sign-in during this turn's requests, and says why the last one failed (`provider-auth.ts`). */
@@ -783,7 +786,7 @@ export function startHarnessTurn(
 		let sessionManager: ReturnType<PiModule["SessionManager"]["open"]>;
 		try {
 			sessionManager = existing
-				? pi.SessionManager.open(existing, request.sessionDir)
+				? await openStoredSession(pi.SessionManager, existing, request.sessionDir, whileLoadingCode, hooks.onSessionOpened)
 				: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
 		} catch (error) {
 			const { code, syscall } = error as NodeJS.ErrnoException;
@@ -792,6 +795,7 @@ export function startHarnessTurn(
 			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
 			return;
 		}
+		if (finished) return;
 		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");

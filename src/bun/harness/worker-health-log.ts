@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 import { createLogger } from "../logger";
 import type { HarnessWorkerNote } from "./account-worker";
+import type { HarnessSessionCost } from "./protocol";
 
 const log = createLogger("harness-worker");
 
@@ -44,6 +45,9 @@ const SAYS: Record<HarnessWorkerNote["kind"], string> = {
 /** `workers`: how many live now, this one included. More than one shows that chats run in a pool. */
 export const logWorkerStarted = (accountId: string, workers: number, maximum: number): void =>
 	log.info("Started a dev3 Agent worker", { account: anonymousAccount(accountId), workers, maximum });
+
+export const logSessionOpened = ({ taskId, runId }: { taskId: string; runId: string }, { bytes, ...cost }: HarnessSessionCost): void =>
+	log.info("Opened a dev3 Agent session", { taskId: taskId.slice(0, 8), runId: runId.slice(0, 8), sessionMb: Math.round(bytes / 100_000) / 10, ...cost });
 
 /** One worker's log; made with the worker, so each silence is measured from its own start. */
 export function workerHealthLog(): (note: HarnessWorkerNote) => void {

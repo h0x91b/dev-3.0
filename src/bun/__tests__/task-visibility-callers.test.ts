@@ -79,6 +79,7 @@ const NOT_CODE = new Set(["src/bun/changelog-bundled.ts"]);
 
 /** The only files allowed to name `tasks.json`, each with its reason. */
 const TASK_FILE_READERS: Record<string, string> = {
+	"src/bun/leftover-sweep.ts": "looks at the ends of the file, to see that a half-written copy beside it is not the only good one; reads no task",
 	"src/bun/data.ts": "the data layer: owns the file and filters dev3 tasks while the setting is off",
 	"src/shared/project-storage.ts": "defines the path",
 	"src/shared/project-task-files.ts": "the sync reader for the CLI and doctor; its \"visible\" mode filters dev3 tasks",

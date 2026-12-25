@@ -41,7 +41,17 @@ export interface ChatPlan {
 	startMs: number;
 	subagents: number;
 	account: number;
+	/** A history of its own instead of its kind's (`soak.ts`). */
+	history?: HistoryShape;
 }
+
+export interface HistoryShape {
+	mb: number;
+	/** The part of it before the last compaction. After that only edits take text out, as in a chat dev3 cleans by itself. */
+	compactedShare: number;
+}
+
+export const historyMb = (chat: Pick<ChatPlan, "kind" | "history">): number => chat.history?.mb ?? HISTORY_MB[chat.kind];
 
 /** A number in [0, 1) that depends only on its arguments. */
 export function seeded(...parts: number[]): number {

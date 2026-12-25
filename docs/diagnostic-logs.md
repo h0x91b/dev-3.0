@@ -84,3 +84,14 @@ grep -h '\[page-memory\]' ~/.dev3.0/logs/*/*/*.log > page-memory.txt
 ```
 
 Look the file over before you attach it. Nothing in it is sent anywhere by dev3.
+
+## App memory log
+
+Every five minutes, starting a minute after launch, dev3 (the desktop app and `dev3 remote`) writes an `[app-memory] sample` line to the daily log. It exists to read a night afterwards: what grew, and in which part of the process.
+
+- `footprintMb`: the process's physical footprint, the number Activity Monitor shows. macOS only; elsewhere `rssMb` stands in, which also counts pages already given back.
+- `heapMb`, `externalMb`: the JavaScript heap of the thread that serves the UI, and the buffers it owns. Growing night after night means dev3 itself keeps something.
+- `workers`, `workerHeapMb`, `largestWorkerHeapMb`: the live dev3 Agent workers and their heaps, uncollected garbage included.
+- `otherMb`: the footprint without those heaps: native memory, compiled code, freed pages not given back.
+
+Each turn of a stored chat also writes `[harness-worker] Opened a dev3 Agent session` with the file's size, its number of entries, the milliseconds it took to read and the worker's heap after it. Both lines hold sizes, counts and shortened task and run ids, never a title, a path or text.

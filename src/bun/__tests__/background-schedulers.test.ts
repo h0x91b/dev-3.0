@@ -35,6 +35,10 @@ vi.mock("../log-archive-scheduler", () => ({
 	startLogArchiveScheduler: record("startLogArchiveScheduler"),
 	stopLogArchiveScheduler: record("stopLogArchiveScheduler"),
 }));
+vi.mock("../leftover-sweep-scheduler", () => ({
+	startLeftoverSweepScheduler: record("startLeftoverSweepScheduler"),
+	stopLeftoverSweepScheduler: record("stopLeftoverSweepScheduler"),
+}));
 vi.mock("../worktree-cleanup-scheduler", () => ({
 	startWorktreeCleanupScheduler: record("startWorktreeCleanupScheduler"),
 	stopWorktreeCleanupScheduler: record("stopWorktreeCleanupScheduler"),

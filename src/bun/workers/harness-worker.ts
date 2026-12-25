@@ -271,7 +271,7 @@ process.on("unhandledRejection", (reason) =>
 );
 
 // The host judges liveness by these stamps (design n4): a frozen worker stops sending them.
-setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
+setInterval(() => post({ type: "heartbeat", at: Date.now(), heapMb: Math.round(process.memoryUsage().heapUsed / 1_048_576) }), HEARTBEAT_INTERVAL_MS);
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 
@@ -445,6 +445,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			onSessionOpened: (cost) => post({ type: "session-opened", runId, ...cost }),
 			listedMaxWindow: (provider, id) => listedMaxWindow(chatgptCatalog, provider, id),
 			onConfirm: (message) => post({ ...message, runId }),
 			confirmQueue: shared.queue,
