@@ -8,6 +8,8 @@ import { readCodeFromFragment, stripCodeFromFragment } from "../shared/remote-si
 import { debugLog } from "./debug-log";
 import { createBridgeSendGate } from "./bridge-send-gate";
 import { reloadPage } from "./tab-close-guard";
+import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
+import { createPacketReader } from "./rpc-packet-reader";
 
 // ── Transport connection state ──────────────────────────────────────
 // Surfaced to the bootstrap screen so a stuck "Loading…" can tell the user
@@ -527,9 +529,9 @@ function initBrowserApi(): ApiShape {
 		}
 	}
 
-	function handlePacket(data: unknown): void {
+	function handlePacket(text: string): void {
 		try {
-			const packet = JSON.parse(String(data));
+			const packet = JSON.parse(text);
 
 			if (packet.type === "response") {
 				const entry = pending.get(packet.id);
@@ -551,6 +553,11 @@ function initBrowserApi(): ApiShape {
 		}
 	}
 
+	const readPacket = createPacketReader(handlePacket, (err) => {
+		console.error("[browser-rpc] Could not unpack a packet:", err);
+		rejectSentRequests(new Error(`Could not read the server's answer: ${String(err)}`));
+	});
+
 	function mapSessionState(state: RemoteSessionState): RpcConnectionState {
 		switch (state) {
 			case "authenticating": return "authenticating";
@@ -568,7 +575,11 @@ function initBrowserApi(): ApiShape {
 		// The HttpOnly session cookie rides same-origin requests; be explicit so
 		// a future fetch-default change can't silently drop auth.
 		fetchFn: (url, init) => fetch(url, { ...init, credentials: "same-origin" }),
-		createSocket: () => new WebSocket(buildWsUrl("/rpc")) as unknown as SocketLike,
+		createSocket: () => {
+			const socket = new WebSocket(buildWsUrl("/rpc", typeof DecompressionStream === "undefined" ? undefined : `${RPC_GZIP_PARAM}=1`));
+			socket.binaryType = "arraybuffer";
+			return socket as unknown as SocketLike;
+		},
 		callbacks: {
 			onStateChange: (state) => setRpcState(mapSessionState(state)),
 			onSocketOpen: (socket) => {
@@ -576,7 +587,7 @@ function initBrowserApi(): ApiShape {
 				activeSocket = socket;
 				flushQueuedRequests(socket);
 			},
-			onMessage: handlePacket,
+			onMessage: readPacket,
 			onSocketClosed: ({ code, reason, hadConnected }) => {
 				activeSocket = null;
 				console.warn("[browser-rpc] WS CLOSED", { code, reason });
@@ -683,6 +694,9 @@ function initBrowserApi(): ApiShape {
 
 	// ── Browser-side overrides for native-only methods ──────────────
 	const browserOverrides: Record<string, (params: any) => Promise<any>> = {
+		// A board is mostly history: over a network link finished tasks come as cards, and `useWholeTask` loads one on demand.
+		getTasks: (params: BunRequests["getTasks"]["params"]) => rpcRequest("getTasks", { finishedTasks: "card", ...params }),
+
 		async pasteClipboardImage(params: { projectId: string }): Promise<{ path: string } | null> {
 			try {
 				const items = await navigator.clipboard.read();

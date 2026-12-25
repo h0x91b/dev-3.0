@@ -20,6 +20,7 @@ import TaskSharedImages from "./task-info-panel/TaskSharedImages";
 import TaskTerminalBackendRow from "./TaskTerminalBackendRow";
 import type { AppAction, Route } from "../state";
 import { api } from "../rpc";
+import { useWholeTask } from "../finished-task-details";
 import { confirm } from "../confirm";
 import { useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
@@ -53,6 +54,7 @@ interface TaskDetailModalProps {
 
 function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunchVariants, autoRename, navigate }: TaskDetailModalProps) {
 	const t = useT();
+	const detailsLoading = useWholeTask(task);
 	const statusColors = useStatusColors();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const navigateAway = navigate ? (route: Route) => { onClose(); navigate(route); } : undefined;
@@ -424,6 +426,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	if (isArchived) {
 		return <ArchivedView
 			task={task}
+			detailsLoading={detailsLoading}
 			project={project}
 			color={color}
 			onSetPriority={handleSetPriority}
@@ -721,6 +724,8 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 
 interface ArchivedViewProps {
 	task: Task;
+	/** The browser board holds only the task's card; the sections wait for the rest. */
+	detailsLoading: boolean;
 	project: Project;
 	color: string;
 	statusMenuOpen: boolean;
@@ -738,7 +743,7 @@ interface ArchivedViewProps {
 }
 
 function ArchivedView({
-	task, project, color, onSetPriority,
+	task, detailsLoading, project, color, onSetPriority,
 	statusMenuOpen, setStatusMenuOpen,
 	movingStatus, onStatusMove, onMoveToCustomColumn,
 	onAddNote, onUpdateNote, onDeleteNote, focusNoteId,
@@ -898,7 +903,9 @@ function ArchivedView({
 							<div id="archived-task-title" className="text-fg text-lg font-semibold leading-relaxed mb-4">
 								{getTaskTitle(task)}
 							</div>
-							<TaskDetailMain scope={scope} entries={entries} />
+							{detailsLoading
+								? <p role="status" className="text-sm text-fg-3">{t("task.detailsLoading")}</p>
+								: <TaskDetailMain scope={scope} entries={entries} />}
 						</div>
 						{/* Right: metadata sidebar */}
 						<div className="w-full lg:w-72 flex-shrink-0 border-t lg:border-t-0 lg:border-l border-edge px-6 py-5">

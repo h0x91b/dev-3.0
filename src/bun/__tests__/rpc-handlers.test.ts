@@ -11,6 +11,7 @@ import { LOCAL_MERGE_SHARED_FOLDER_ERROR, MAX_TASK_NOTES_KEPT, OWN_WORKTREE_NOT_
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { ptyWsUrl } from "../pty-server-access";
 import * as agentAccounts from "../agent-accounts";
+import { runAsRemoteRpc } from "../rpc-origin";
 import { chooseTaskCodexConversations, claimCodexChoices } from "../codex-task-selection";
 import {
 	activatePane,
@@ -3138,6 +3139,20 @@ describe("handlers.getTasks", () => {
 		expect(result).toEqual(tasks);
 		expect(data.getProject).toHaveBeenCalledWith("proj-1");
 		expect(data.loadTasks).toHaveBeenCalledWith(project);
+	});
+
+	it("sends finished tasks as cards only to a browser page that asks; the desktop app and an older page get them whole", async () => {
+		const finished = makeTask({ id: "old", status: "completed", description: "long text" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([finished]);
+		const ask = { projectId: "proj-1", finishedTasks: "card" as const };
+
+		expect(await handlers.getTasks(ask)).toEqual([finished]);
+		expect(await runAsRemoteRpc(() => handlers.getTasks({ projectId: "proj-1" }))).toEqual([finished]);
+		expect((await runAsRemoteRpc(() => handlers.getTasks(ask)))[0]).toMatchObject({ id: "old", description: "", cardOnly: "bare" });
+		expect(await handlers.getTaskDetails({ projectId: "proj-1", taskId: "old" })).toEqual(finished);
+		expect(await handlers.getTaskDetails({ projectId: "proj-1", taskId: "gone" })).toBeNull();
+		expect(await handlers.getFinishedTaskDescriptions({ projectId: "proj-1" })).toEqual({ old: "long text" });
 	});
 });
 

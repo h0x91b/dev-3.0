@@ -182,6 +182,7 @@ describe("Browser RPC transport", () => {
 		}
 
 		vi.stubGlobal("WebSocket", MockWebSocket);
+		vi.stubGlobal("DecompressionStream", class {});
 
 		const { api } = await import("../rpc");
 		await Promise.resolve();
@@ -189,6 +190,7 @@ describe("Browser RPC transport", () => {
 		const socket = sockets[0];
 		expect(socket).toBeDefined();
 		expect(document.documentElement.classList.contains("browser-mode")).toBe(true);
+		expect(socket.url).toMatch(/\/rpc\?gzip=1$/);
 
 		socket.dispatch("open");
 		socket.readyState = MockWebSocket.OPEN;
@@ -252,7 +254,7 @@ describe("Browser RPC transport", () => {
 		first.readyState = MockWebSocket.CLOSED;
 		first.dispatch("close", { code: 1006, reason: "network gone" });
 
-		void (api.request as any).getAvailableApps();
+		void api.request.getTasks({ projectId: "p1" });
 		await vi.advanceTimersByTimeAsync(2_000);
 		const replacement = sockets[1];
 		expect(replacement).toBeDefined();
@@ -261,6 +263,8 @@ describe("Browser RPC transport", () => {
 		await Promise.resolve();
 
 		expect(replacement.send).toHaveBeenCalledTimes(1);
+		// Over a network link a board never asks for its whole history by default.
+		expect(JSON.parse(replacement.send.mock.calls[0]![0]).params).toEqual({ projectId: "p1", finishedTasks: "card" });
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(sockets).toHaveLength(2);
 	});

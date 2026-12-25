@@ -57,6 +57,7 @@ import type { AgentLiveModels } from "../agent-live-models";
 import type { ExternalApp, FilePreviewResult, GlobalSettings, NativeTerminalAvailability, ResolvedTerminalPath, TaskTerminalBackendInfo, TipState } from "./global-settings";
 import type { ModelCatalogView, ModelSidecarStatus, PxpipeProxyStatus } from "./model-routing";
 import type { ClaudeModStatus } from "./claude-mods";
+import type { FinishedTaskDetail } from "../finished-task-cards";
 import type { AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
 import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
@@ -674,8 +675,19 @@ export type AppRPCSchema = {
 				response: AgentLiveModels;
 			};
 			getTasks: {
-				params: { projectId: string };
+				/** `finishedTasks` is obeyed only for a browser page; the desktop app always gets whole tasks. */
+				params: { projectId: string; finishedTasks?: FinishedTaskDetail };
 				response: Task[];
+			};
+			/** One whole task, or null once it is gone: what a `cardOnly` task lacks. */
+			getTaskDetails: {
+				params: { projectId: string; taskId: string };
+				response: Task | null;
+			};
+			/** Description of every finished task by id, for a text search over a board of `cardOnly` tasks. */
+			getFinishedTaskDescriptions: {
+				params: { projectId: string };
+				response: Record<string, string>;
 			};
 			getAllProjectTasks: {
 				params: void;

@@ -10,7 +10,8 @@ import { epicFilterToken, epicOf, withEpicToken } from "../utils/taskEpic";
 import { useTaskPrBadges } from "../hooks/useTaskPrBadges";
 import { boardFilterKey, useRememberedFilter } from "../hooks/useRememberedFilter";
 import { childrenFilterToken, childrenTokenRefs, withChildrenToken, type TaskLineage } from "../utils/taskLineage";
-import { matchesTaskQuery, pruneStaleFacetTokens, statusFilterValues } from "../utils/taskSearch";
+import { matchesTaskQuery, parseTaskQuery, pruneStaleFacetTokens, statusFilterValues } from "../utils/taskSearch";
+import { useFinishedDescriptions } from "../finished-task-details";
 import { useTaskVisibility } from "./useTaskVisibility";
 import {
 	buildFilterGroups,
@@ -151,6 +152,7 @@ export function useBoardFilter({ project, space, memberProjects, tasks, agents, 
 		(task: Task, q: string) => !q.trim() || matchesTaskQuery(task, q, taskQueryContext(task, resolver)),
 		[resolver],
 	);
+	useFinishedDescriptions(tasks, parseTaskQuery(query).freeText.trim() !== "");
 	// An explicit `status:` token wins over the switch, so "Completed" in the funnel still shows them.
 	const hidesFinished = visibility === "active" && statusFilterValues(query).length === 0;
 	const visibleTasks = useMemo(

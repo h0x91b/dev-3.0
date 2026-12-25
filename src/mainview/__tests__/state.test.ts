@@ -339,6 +339,18 @@ describe("reducer", () => {
 		expect(next.currentProjectTasks).toEqual([mockTask]);
 	});
 
+	it("a reload of the board keeps finished tasks already loaded whole, and descriptions fill the remaining cards", () => {
+		const whole: Task = { ...mockTask, id: "opened", projectId: "p1", status: "completed", description: "whole" };
+		const card = (id: string): Task => ({ ...whole, id, description: "", cardOnly: "bare" });
+		let state = reducer({ ...initialState, route: { screen: "project", projectId: "p1" } }, { type: "setTasks", projectId: "p1", tasks: [card("opened"), card("other")] });
+		state = reducer(state, { type: "updateTask", task: whole });
+		state = reducer(state, { type: "setTasks", projectId: "p1", tasks: [card("opened"), card("other")] });
+		state = reducer(state, { type: "setFinishedDescriptions", projectId: "p1", descriptions: { opened: "ignored", other: "text" } });
+		for (const list of [state.currentProjectTasks, state.taskSnapshots.p1]) {
+			expect(list).toEqual([whole, { ...card("other"), description: "text", cardOnly: "described" }]);
+		}
+	});
+
 	it("setTasks: ignores a late response from a different project", () => {
 		const taskForCurrentProject = { ...mockTask, id: "t2", projectId: "p2" };
 		const state: AppState = {

@@ -5,6 +5,8 @@ import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
+import { cardsForFinishedTasks, isFinishedTask, type FinishedTaskDetail } from "../../shared/finished-task-cards";
+import { isRemoteRpcCall } from "../rpc-origin";
 import { terminalIsSecondary } from "../harness-sender";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
@@ -178,12 +180,22 @@ export async function handleBellAutoStatus(taskId: string): Promise<void> {
 	}
 }
 
-async function getTasks(params: { projectId: string }): Promise<Task[]> {
+async function getTasks(params: { projectId: string; finishedTasks?: FinishedTaskDetail }): Promise<Task[]> {
 	log.info("→ getTasks", params);
 	const project = await data.getProject(params.projectId);
 	const tasks = await data.loadTasks(project);
 	log.info(`← getTasks: ${tasks.length} task(s)`);
-	return tasks;
+	return isRemoteRpcCall() ? cardsForFinishedTasks(tasks, params.finishedTasks ?? "whole") : tasks;
+}
+
+async function getTaskDetails(params: { projectId: string; taskId: string }): Promise<Task | null> {
+	const tasks = await data.loadTasks(await data.getProject(params.projectId));
+	return tasks.find((task) => task.id === params.taskId) ?? null;
+}
+
+async function getFinishedTaskDescriptions(params: { projectId: string }): Promise<Record<string, string>> {
+	const tasks = await data.loadTasks(await data.getProject(params.projectId));
+	return Object.fromEntries(tasks.filter(isFinishedTask).map((task) => [task.id, task.description]));
 }
 
 async function getAllProjectTasks(): Promise<{ projectId: string; tasks: Task[]; todoCount: number }[]> {
@@ -1639,6 +1651,8 @@ async function setNewTaskTerminalBackend(params: {
 
 export const taskLifecycleHandlers = {
 	getTasks,
+	getTaskDetails,
+	getFinishedTaskDescriptions,
 	getAllProjectTasks,
 	getTaskLineage: () => loadTaskLineage(),
 	openQuickShell,

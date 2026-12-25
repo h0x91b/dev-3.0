@@ -4,6 +4,8 @@ import { getBoardColumns, laneKey } from "../../shared/types";
 import { ATTENTION_VIEW_ID, KANBAN_VIEW_ID, type BoardFormFactor, type BoardRef } from "../../shared/board-view-state";
 import { getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type AppAction, type OpenSettingsSectionDetail, type Route } from "../state";
 import { api } from "../rpc";
+import { useWholeBoard } from "../finished-task-details";
+import { isBuiltinItem } from "../plugins/slot-registry";
 import { trackEvent } from "../analytics";
 import { boardViewTelemetryId } from "../../shared/extensions";
 import { ignoreStartupReadFailure, startupRead } from "../startup-read";
@@ -408,6 +410,8 @@ function BoardHost(props: BoardHostProps) {
 	);
 	const active = offered.find((view) => view.def.id === viewState.viewType)
 		?? offered.find((view) => view.def.id === KANBAN_VIEW_ID);
+	const setWholeTasks = useCallback((projectId: string, whole: Task[]) => dispatch({ type: "setTasks", projectId, tasks: whole }), [dispatch]);
+	useWholeBoard(tasks, !!active && !isBuiltinItem(active.def.id), setWholeTasks);
 	const kanbanFallback = <SlotComponent ctx={root} component={KanbanView} />;
 
 	const { setViewType, clearApplied } = viewState;

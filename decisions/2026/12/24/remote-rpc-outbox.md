@@ -1,5 +1,7 @@
 # Every packet for a browser page waits in an outbox
 
+> Superseded in part on 2026-12-25 by `decisions/2026/12/25/finished-tasks-as-cards-in-browser.md`: a page now gets finished tasks as cards and may ask for gzip frames, so the board no longer travels whole. The queue is unchanged.
+
 ## Context
 
 In the browser UI a board over 16 MB never settled: the socket closed with 4008, the page reconnected and asked for the

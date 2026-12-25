@@ -4,6 +4,7 @@ import type { Project, Task } from "../../shared/types";
 import { routeSpaceId, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
+import { useWholeTask } from "../finished-task-details";
 import TaskHeader from "./TaskHeader";
 import TaskWorkspacePane from "./TaskWorkspacePane";
 import { createUnresolvedCommentsDiffRequest, useTaskInlineDiffState } from "./task-inline-diff";
@@ -42,6 +43,7 @@ function TaskWorkspaceView({
 	openUnresolvedComments,
 }: TaskWorkspaceViewProps) {
 	const task = tasks.find((item) => item.id === taskId);
+	useWholeTask(task);
 	const project = projects.find((item) => item.id === projectId);
 	const inlineDiff = useTaskInlineDiffState(route, dispatch);
 	const unresolvedRouteKeyRef = useRef<string | null>(null);
