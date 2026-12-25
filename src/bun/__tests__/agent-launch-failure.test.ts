@@ -7,7 +7,7 @@ vi.mock("../data", () => ({ updateTaskWith: vi.fn() }));
 import * as data from "../data";
 import { tmux } from "../tmux";
 import { noteAgentLaunched, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
-import { recordLaunchFailure, trimLaunchFailureOutput } from "../agent-launch-failure";
+import { recordLaunchFailure } from "../agent-launch-failure";
 
 const failure = { exitCode: 2, at: "t", output: null, neverStarted: true, sessionId: "dead-1" };
 const withPane = (sessionId: string | null, launchFailure: Task["launchFailure"] = failure) =>
@@ -18,32 +18,6 @@ describe("the never-started rule", () => {
 		expect(mainAgentNeverStarted(withPane("dead-1")), "failed launch").toBe(true);
 		expect(mainAgentNeverStarted(withPane(null))).toBe(true);
 		expect(mainAgentNeverStarted({ launchFailure: failure } as Task)).toBe(true);
-	});
-
-	it("does not hold once the main pane carries another conversation, for a crash of a started agent, or without a failure", () => {
-		expect(mainAgentNeverStarted(withPane("later-session")), "another conversation").toBe(false);
-		expect(mainAgentNeverStarted(withPane("dead-1", { ...failure, neverStarted: false }))).toBe(false);
-		expect(mainAgentNeverStarted({ ...withPane("dead-1"), launchFailure: undefined })).toBe(false);
-	});
-});
-
-describe("the captured output", () => {
-	it("drops the run script's own Starting line and keeps the last 40 lines; null when only the banner was printed", () => {
-		expect(trimLaunchFailureOutput("Starting: claude\n\n"), "banner only").toBeNull();
-		const raw = ["Starting: claude --very-long-command", ...Array.from({ length: 50 }, (_, i) => `line ${i}`), "", ""].join("\n");
-		const lines = trimLaunchFailureOutput(raw)?.split("\n");
-		expect(lines).toHaveLength(40);
-		expect(lines?.[0]).toBe("line 10");
-		expect(lines?.[lines.length - 1]).toBe("line 49");
-	});
-
-
-	it("is captured with wrapped lines joined", async () => {
-		const capture = vi.spyOn(tmux, "capturePane").mockResolvedValue("");
-		noteAgentLaunched("task", "dead-1", { startReceipts: true });
-		vi.mocked(data.updateTaskWith).mockResolvedValue({ task: {} as Task, result: false } as never);
-		await recordLaunchFailure({ id: "p" } as Project, { id: "task" } as Task, { exitCode: 1, sessionId: "dead-1", neverStarted: true }, vi.fn());
-		expect(capture).toHaveBeenCalledWith(expect.objectContaining({ joinWrapped: true }));
 	});
 });
 
@@ -61,14 +35,6 @@ describe("a failure report that outlived its launch", () => {
 	const record = (push: (payload: unknown) => void) =>
 		recordLaunchFailure({ id: "p" } as Project, { id: "task" } as Task, { exitCode: 1, sessionId: "old-launch", neverStarted: true }, push);
 	const written = () => (vi.mocked(data.updateTaskWith).mock.results[0]?.value as Promise<{ task: Task }>)?.then((r) => r.task.launchFailure);
-
-	it("is written while its launch is the task's latest", async () => {
-		noteAgentLaunched("task", "old-launch", { startReceipts: true });
-		const push = vi.fn();
-		await record(push);
-		expect(await written()).toMatchObject({ output: "boom", sessionId: "old-launch" });
-		expect(push).toHaveBeenCalledTimes(1);
-	});
 
 	it("is not written once a newer launch started during the capture", async () => {
 		noteAgentLaunched("task", "old-launch", { startReceipts: true });

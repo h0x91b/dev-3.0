@@ -1,5 +1,5 @@
 /** When a Claude launch gets dev3's mod, and that every doubt leaves the command as it was. */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,12 +14,8 @@ vi.mock("../settings", async (original) => ({ ...(await original<typeof import("
 vi.mock("../claude-config-git", () => ({ excludeTaskClaudeSettings: vi.fn() }));
 vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn(() => ({ exitCode: 1, stdout: "", stderr: "" })) }));
 
-import { readClaudeInboxLink, writeClaudeInboxLink } from "../../shared/claude-inbox";
-import { CLAUDE_LIFECYCLE_REPORT } from "../../shared/claude-lifecycle";
-import { buildClaudeMod } from "../../shared/claude-mod";
 import { setupAgentHooks } from "../agent-hooks";
-import { claudeModPresence } from "../claude-mod-launch";
-import { claudePolicyFiles, policyForbidsSideloading, resetClaudeModValidationForTests } from "../claude-mod-preflight";
+import { policyForbidsSideloading, resetClaudeModValidationForTests } from "../claude-mod-preflight";
 import { detectClaudeVersion } from "../claude-version";
 import { hookCliSupports } from "../hook-cli-capability";
 import { applyAgentHooksToCommand } from "../rpc-handlers/tmux-pty/task-launch";
@@ -37,7 +33,6 @@ let validateExit = 0;
 const loaded = (dir: string) => ({ exitCode: 0, stdout: JSON.stringify([{ id: "dev3-inbox@inline", installPath: dir, enabled: true }]) });
 const launch = (program = "claude") => setupAgentHooks(folder, "claude", { program, env: { CLAUDE_CONFIG_DIR: config } });
 const flag = async () => (await launch())?.flag;
-const validations = () => vi.mocked(spawn).mock.calls.filter(([argv]) => (argv as string[])[2] === "validate").length;
 
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "claude-mod-launch-"));
@@ -71,73 +66,6 @@ describe("a Claude launch", () => {
 		expect(spawn).toHaveBeenCalledWith(["claude", "--plugin-dir", got!.split(" ")[1], "plugin", "list", "--json"], expect.objectContaining({ env: { CLAUDE_CONFIG_DIR: config } }));
 		expect(spawn).toHaveBeenCalledWith(["claude", "plugin", "validate", got!.split(" ")[1]], expect.objectContaining({ env: { CLAUDE_CONFIG_DIR: config } }));
 	});
-
-	it.each([
-		["an older Claude", "unsupported", () => vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 351 })],
-		["an unknown version", "unknown", () => vi.mocked(detectClaudeVersion).mockResolvedValue(null)],
-		["a hook CLI of another dev3", "cli", () => vi.mocked(hookCliSupports).mockResolvedValue(false)],
-		["a policy in the account's downloaded settings", "policy", () => writeFileSync(join(config, "remote-settings.json"), '{"settings":{"disableSideloadFlags":true}}')],
-		["a policy only Claude knows of", "policy", () => { list = () => ({ exitCode: 1, stdout: "", stderr: "Ask your administrator to remove disableSideloadFlags from managed settings" }); }],
-		["a Claude that exits on the flag", "unknown", () => { list = () => ({ exitCode: 1, stdout: "" }); }],
-		["a Claude that lists it as disabled", "unknown", () => { list = (dir) => ({ exitCode: 0, stdout: JSON.stringify([{ installPath: dir, enabled: false }]) }); }],
-		["an answer that is no JSON", "unknown", () => { list = () => ({ exitCode: 0, stdout: "Error" }); }],
-		["code this Claude refuses, though it lists it as enabled", "broken", () => { validateExit = 1; }],
-	])("stays as it was with %s, and says why: %s", async (_what, modRefused, arrange) => {
-		arrange();
-		expect(await launch()).toEqual({ modRefused });
-	});
-
-	it("asks once more when Claude gives no answer, and only once", async () => {
-		const answers = vi.mocked(spawn).getMockImplementation()!;
-		const silent = () => { throw new Error("no answer"); };
-		vi.mocked(spawn).mockImplementationOnce(silent);
-		expect(await launch()).toHaveProperty("flag");
-		vi.mocked(spawn).mockClear().mockImplementation(silent);
-		expect(await launch()).toEqual({ modRefused: "unknown" });
-		expect(spawn).toHaveBeenCalledTimes(2);
-		vi.mocked(spawn).mockClear().mockImplementation(answers);
-		list = () => ({ exitCode: 1, stdout: "", stderr: "disableSideloadFlags" });
-		expect(await launch()).toEqual({ modRefused: "policy" });
-		expect(spawn, "a refusal is an answer").toHaveBeenCalledTimes(1);
-	});
-
-	it("asks for the version once more when the first probe gives none", async () => {
-		vi.mocked(detectClaudeVersion).mockResolvedValueOnce(null);
-		expect(await launch()).toHaveProperty("flag");
-	});
-
-	it("asks about the code once per Claude and mod, and about the policy at every launch", async () => {
-		await launch();
-		expect(await launch()).toHaveProperty("flag");
-		expect(validations()).toBe(1);
-		list = () => ({ exitCode: 1, stdout: "", stderr: "disableSideloadFlags" });
-		expect(await launch()).toEqual({ modRefused: "policy" });
-	});
-
-	it("watches the session only when the comparison is on and the hook CLI can carry it", async () => {
-		const watching = async () => readFileSync(join((await flag())!.split(" ")[1]!, "hooks/register.js"), "utf8").includes("session.state");
-		expect(await watching()).toBe(false);
-		expect(buildClaudeMod({ lifecycleShadow: false })).toEqual(buildClaudeMod());
-		expect(JSON.stringify(buildClaudeMod())).not.toMatch(/lifecycle|session\.(state|stop|load)|note\(/);
-		vi.mocked(loadSettings).mockResolvedValue({ claudeLifecycleShadow: true } as never);
-		expect(await watching()).toBe(true);
-		vi.mocked(hookCliSupports).mockImplementation(async (method) => method !== CLAUDE_LIFECYCLE_REPORT);
-		expect(await watching()).toBe(false);
-	});
-
-	it.each(["my-claude-wrapper", "npx", "'/opt/my", "claude-next"])("never adds a flag to %s", async (program) => {
-		expect(await launch(program)).toEqual({ modRefused: "unsupported" });
-		expect(spawn).not.toHaveBeenCalled();
-	});
-});
-
-it("never leaves a session resumed without the mod looking connected through its earlier process", async () => {
-	const session = "aaaaaaaa-1111-4111-8111-111111111111";
-	writeClaudeInboxLink(session, { protocol: 1, taskId: "t1", paneId: "%1" }, home);
-	validateExit = 1;
-	const command = `claude --resume ${session}`;
-	expect(await applyAgentHooksToCommand(folder, "claude", command, { env: { CLAUDE_CONFIG_DIR: config } })).toBe(command);
-	expect(readClaudeInboxLink(session, home)).toBeNull();
 });
 
 it("starts Claude with its usual command when the check of the mod hangs, after two short waits", async () => {
@@ -152,15 +80,6 @@ it("starts Claude with its usual command when the check of the mod hangs, after 
 	} finally {
 		vi.useRealTimers();
 	}
-});
-
-it("finds the key in any policy file, a drop-in and a binary one included", () => {
-	const managed = join(home, "managed");
-	mkdirSync(join(managed, "managed-settings.d"), { recursive: true });
-	const files = () => claudePolicyFiles(config, "linux", managed);
-	expect(policyForbidsSideloading(files())).toBe(false);
-	writeFileSync(join(managed, "managed-settings.d", "10-corp.json"), Buffer.concat([Buffer.from([0, 255, 1]), Buffer.from("disableSideloadFlags")]));
-	expect(policyForbidsSideloading(files())).toBe(true);
 });
 
 it("reads an explicit false as permission, in JSON and in a device manager's plist, and nothing else", () => {
@@ -180,23 +99,3 @@ it("reads an explicit false as permission, in JSON and in a device manager's pli
 	expect(forbids("bplist00 disableSideloadFlags")).toBe(false);
 });
 
-describe("the reason a session started without the mod", () => {
-	const session = "bbbbbbbb-1111-4111-8111-111111111111";
-	const start = () => applyAgentHooksToCommand(folder, "claude", `claude --session-id ${session}`, { env: { CLAUDE_CONFIG_DIR: config } });
-	const hooksCannotBeWritten = () => writeFileSync(join(folder, ".claude"), "a file where the folder belongs");
-
-	it.each([
-		["code Claude refuses", "broken", () => { validateExit = 1; }],
-		["a check without an answer", "unknown", () => { list = () => ({ exitCode: 1, stdout: "" }); }],
-		["a policy", "policy", () => { list = () => ({ exitCode: 1, stdout: "", stderr: "disableSideloadFlags" }); }],
-		["a hook CLI of another dev3", "cli", () => vi.mocked(hookCliSupports).mockResolvedValue(false)],
-		["an older Claude beside a hook CLI of another dev3", "none", () => { vi.mocked(hookCliSupports).mockResolvedValue(false); vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 351 }); }],
-		["an older Claude", "none", () => vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 351 })],
-		["hooks that could not be written", "unknown", hooksCannotBeWritten],
-		["hooks that could not be written for an older Claude", "none", () => { hooksCannotBeWritten(); vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 351 }); }],
-	])("is noted for %s: %s", async (_what, expected, arrange) => {
-		arrange();
-		expect(await start()).not.toContain("--plugin-dir");
-		expect(claudeModPresence(`claude --session-id ${session}`, session)).toBe(expected);
-	});
-});

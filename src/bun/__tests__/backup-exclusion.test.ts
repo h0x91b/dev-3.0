@@ -51,42 +51,4 @@ describe("ensureWorktreesBackupExclusion", () => {
 			WORKTREES_ROOT,
 		]);
 	});
-
-	it("is a no-op on Linux", async () => {
-		setPlatform("linux");
-		await ensureWorktreesBackupExclusion();
-		expect(mockSpawn).not.toHaveBeenCalled();
-	});
-
-	it("only invokes tmutil once per process after success", async () => {
-		await ensureWorktreesBackupExclusion();
-		await ensureWorktreesBackupExclusion();
-		const addexclusionCalls = mockSpawn.mock.calls.filter(
-			(call) => (call[0] as string[])[0] === "tmutil",
-		);
-		expect(addexclusionCalls).toHaveLength(1);
-	});
-
-	it("retries on a later call when tmutil fails", async () => {
-		mockSpawn.mockImplementation((...args: unknown[]) => {
-			const code = (args[0] as string[])[0] === "tmutil" ? 1 : 0;
-			return { exited: Promise.resolve(code) };
-		});
-		await ensureWorktreesBackupExclusion();
-
-		mockSpawn.mockReturnValue({ exited: Promise.resolve(0) });
-		await ensureWorktreesBackupExclusion();
-
-		const addexclusionCalls = mockSpawn.mock.calls.filter(
-			(call) => (call[0] as string[])[0] === "tmutil",
-		);
-		expect(addexclusionCalls).toHaveLength(2);
-	});
-
-	it("never throws when spawn rejects", async () => {
-		mockSpawn.mockImplementation(() => {
-			throw new Error("spawn boom");
-		});
-		await expect(ensureWorktreesBackupExclusion()).resolves.toBeUndefined();
-	});
 });

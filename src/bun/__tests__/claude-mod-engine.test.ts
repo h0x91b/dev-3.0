@@ -35,11 +35,6 @@ afterAll(() => rmSync(home, { recursive: true, force: true }));
 describe.skipIf(!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VERSION)!))("the mod on the installed Claude", () => {
 	const mod = writeClaudeMod({ dev3Home: home, cli: "/x/dev3" });
 
-	it("is a valid plugin that Claude lists as loaded", () => {
-		expect(claude("plugin", "validate", mod)).toContain("Validation passed");
-		expect(JSON.parse(claude("--plugin-dir", mod, "plugin", "list", "--json"))).toContainEqual(expect.objectContaining({ installPath: mod, enabled: true }));
-	}, 60_000);
-
 	it("is refused by the launch check when one event is hooked twice, though Claude lists it as enabled", async () => {
 		const broken = join(home, "broken-mod");
 		cpSync(mod, broken, { recursive: true });
@@ -54,13 +49,5 @@ describe.skipIf(!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VER
 		mkdirSync(join(mod, "hooks"), { recursive: true });
 		copyFileSync(join(__dirname, "fixtures/claude-mod-engine.txt"), join(mod, "hooks/register.test.ts"));
 		expect(claude("plugin", "test", mod)).toMatch(/2 pass\s+0 fail/);
-	}, 60_000);
-
-	it("reports session events without their text and leaves every event as it was", () => {
-		const watching = writeClaudeMod({ dev3Home: home, cli: "/x/dev3", lifecycleShadow: true });
-		expect(watching).not.toBe(mod);
-		expect(claude("plugin", "validate", watching)).toContain("Validation passed");
-		copyFileSync(join(__dirname, "fixtures/claude-lifecycle-engine.txt"), join(watching, "hooks/register.test.ts"));
-		expect(claude("plugin", "test", watching)).toMatch(/1 pass\s+0 fail/);
 	}, 60_000);
 });

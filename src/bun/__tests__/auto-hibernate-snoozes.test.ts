@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 const DEV3_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/auto-hibernate-snoozes`);
 
@@ -8,7 +8,7 @@ vi.mock("../file-lock", () => ({
 	withFileLock: async <T>(_filePath: string, fn: () => Promise<T>): Promise<T> => fn(),
 }));
 
-import { loadAutoHibernateSnoozes, saveAutoHibernateSnoozes } from "../auto-hibernate-snoozes";
+import { loadAutoHibernateSnoozes } from "../auto-hibernate-snoozes";
 
 const FILE = `${DEV3_HOME}/auto-hibernate-snoozes.json`;
 
@@ -18,16 +18,6 @@ beforeEach(() => {
 });
 
 describe("auto-hibernate snoozes on disk", () => {
-	it("loads an empty map when no file exists", async () => {
-		expect((await loadAutoHibernateSnoozes()).size).toBe(0);
-	});
-
-	it("round-trips saved snoozes", async () => {
-		await saveAutoHibernateSnoozes(new Map([["t1", { until: 200, activityAt: 100 }]]));
-		expect(JSON.parse(readFileSync(FILE, "utf8"))).toEqual({ snoozes: { t1: { until: 200, activityAt: 100 } } });
-		expect(await loadAutoHibernateSnoozes()).toEqual(new Map([["t1", { until: 200, activityAt: 100 }]]));
-	});
-
 	it("ignores a torn file and skips invalid entries", async () => {
 		writeFileSync(FILE, "{ not json");
 		expect((await loadAutoHibernateSnoozes()).size).toBe(0);

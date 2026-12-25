@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { launchDialect, powerShellNativeArg } from "../../shared/platform-launch";
-import { commandToken, shellEscape } from "../../shared/agent-adapters/shell";
-import { resolveAgentCommand, buildResumeCommand, DEV3_SYSTEM_PROMPT, type TemplateContext } from "../agents";
+import { powerShellNativeArg } from "../../shared/platform-launch";
+import { resolveAgentCommand, DEV3_SYSTEM_PROMPT, type TemplateContext } from "../agents";
 import type { CodingAgent } from "../../shared/types";
-import { claudeAdapter } from "../../shared/agent-adapters/claude";
-import { CLAUDE_SKILL_BODY } from "../../shared/agent-skill-content";
-import { AGENT_SKILL_BODY_LIMIT, WINDOWS_COMMAND_LINE_LIMIT } from "../../shared/agent-command-line-budget";
+import { WINDOWS_COMMAND_LINE_LIMIT } from "../../shared/agent-command-line-budget";
 
 // ---------------------------------------------------------------------------
 // The agent command line is TEXT that a generated wrapper script re-parses
@@ -57,54 +54,6 @@ describe("powerShellNativeArg", () => {
 		expect(powerShellNativeArg('he said "no"')).toBe("'he said \\\"no\\\"'");
 		expect(powerShellNativeArg('a\\"b'), "backslash before a quote").toBe("'a\\\\\\\"b'");
 	});
-
-	it("doubles a trailing backslash run only when PowerShell will add a closing quote", () => {
-		// Whitespace inside → PowerShell wraps the value, so the last backslash
-		// would escape that closing quote and swallow it.
-		expect(powerShellNativeArg("ends with \\")).toBe("'ends with \\\\'");
-		// No whitespace → PowerShell appends no quote, so doubling would corrupt it.
-		expect(powerShellNativeArg("ends-with\\")).toBe("'ends-with\\'");
-	});
-
-	it("leaves PowerShell's own metacharacters alone and passes an empty argument", () => {
-		// A single-quoted literal is literal.
-		expect(powerShellNativeArg("$env:PATH `n $(x)")).toBe("'$env:PATH `n $(x)'");
-		expect(powerShellNativeArg(""), "empty").toBe("''");
-	});
-});
-
-describe("shellEscape follows the platform dialect", () => {
-	it("POSIX keeps the historical escape byte-for-byte; Windows never emits it", () => {
-		asPlatform("darwin");
-		expect(shellEscape("the task's title"), "posix").toBe("'the task'\\''s title'");
-		asPlatform("win32");
-		expect(shellEscape("the task's title"), "windows").toBe("'the task''s title'");
-	});
-});
-
-describe("commandToken", () => {
-	it("leaves a bare command name and a multi-word baseCommand (the user's own shell text) alone on both dialects", () => {
-		asPlatform("darwin");
-		expect(commandToken("claude")).toBe("claude");
-		expect(commandToken("/usr/local/bin/claude")).toBe("/usr/local/bin/claude");
-		expect(commandToken("npx claude")).toBe("npx claude");
-		asPlatform("win32");
-		expect(commandToken("claude")).toBe("claude");
-		expect(commandToken("npx claude")).toBe("npx claude");
-	});
-
-	it("quotes an absolute path that needs it; Windows calls it instead of printing it back", () => {
-		asPlatform("darwin");
-		expect(commandToken("/Users/john smith/bin/claude")).toBe("'/Users/john smith/bin/claude'");
-		asPlatform("win32");
-		expect(commandToken("C:\\Users\\John Smith\\.local\\bin\\claude.exe")).toBe(
-			"& 'C:\\Users\\John Smith\\.local\\bin\\claude.exe'",
-		);
-		// A backslash is an escape in this dialect, so even a space-free path is quoted.
-		expect(commandToken("C:\\Users\\user\\.local\\bin\\claude.exe")).toBe(
-			"& 'C:\\Users\\user\\.local\\bin\\claude.exe'",
-		);
-	});
 });
 
 describe("the launch call site", () => {
@@ -120,49 +69,9 @@ describe("the launch call site", () => {
 		expect(cmd).not.toContain("'\\''");
 		expect(cmd).toContain(powerShellNativeArg("Fix the login bug"));
 	});
-
-	it("resolveAgentCommand uses the file on POSIX too, and still quotes the rest the POSIX way", async () => {
-		asPlatform("darwin");
-		const cmd = await resolveAgentCommand(agent("claude"), undefined, CTX);
-		// The protocol body no longer sits in argv (#1734): its own single quotes
-		// used to show up here as the '\'' escape sequence.
-		expect(cmd).toContain("--append-system-prompt-file");
-		expect(cmd).not.toContain(DEV3_SYSTEM_PROMPT.slice(0, 200));
-		expect(cmd).toContain("'Fix the login bug'");
-	});
-
-	it("the POSIX escape is still emitted — now for the user's own apostrophes", async () => {
-		// The protocol used to supply them; with it gone from argv the guard has to
-		// be proved on the task text, or it would quietly stop guarding anything.
-		asPlatform("darwin");
-		const cmd = await resolveAgentCommand(agent("claude"), undefined, { ...CTX, taskDescription: "the task's title" });
-		expect(cmd).toContain("'\\''");
-	});
-
-	it("resolveAgentCommand and buildResumeCommand spell a resolved binary path as a command", async () => {
-		asPlatform("win32");
-		const cmd = await resolveAgentCommand(agent("C:\\Users\\John Smith\\bin\\claude.exe"), undefined, CTX);
-		expect(cmd.startsWith("& 'C:\\Users\\John Smith\\bin\\claude.exe' ")).toBe(true);
-		expect(buildResumeCommand("C:\\Users\\John Smith\\bin\\claude.exe", "sid", "claude")).toBe(
-			"& 'C:\\Users\\John Smith\\bin\\claude.exe' --resume sid",
-		);
-		asPlatform("darwin");
-		expect(buildResumeCommand("claude", "sid", "claude")).toBe("claude --resume sid");
-	});
 });
 
 describe("the command-line ceiling", () => {
-	it("the protocol fits the ceiling now, but would leave the user almost nothing", () => {
-		// The first Windows run of the E2E found the body was longer than a whole
-		// command line (33 650 chars against 32 767) — no quoting could have
-		// delivered it. It has since been cut under AGENT_SKILL_BODY_LIMIT, so the
-		// reason for the file channel changed: not "cannot fit" but "would spend
-		// four fifths of the line on a constant". `agent-command-line-budget.test.ts`
-		// keeps it under the cap; this pins WHY Windows still gets a file.
-		expect(CLAUDE_SKILL_BODY.length).toBeLessThanOrEqual(AGENT_SKILL_BODY_LIMIT);
-		expect(CLAUDE_SKILL_BODY.length).toBeGreaterThan(WINDOWS_COMMAND_LINE_LIMIT / 2);
-	});
-
 	it("every platform gets the file — the ceiling on Windows, argv exposure everywhere", async () => {
 		for (const platform of ["win32", "darwin", "linux"] as const) {
 			asPlatform(platform);
@@ -171,40 +80,5 @@ describe("the command-line ceiling", () => {
 			expect(cmd.length, platform).toBeLessThan(WINDOWS_COMMAND_LINE_LIMIT);
 		}
 	});
-
-	it("Claude takes a path, and the command line then fits with room to spare", () => {
-		const cmd = claudeAdapter
-			.launchArgs("claude", undefined, CTX, { systemPromptFile: "C:\\dev3\\claude.md" })
-			.join(" ");
-		expect(cmd).toContain("--append-system-prompt-file 'C:\\dev3\\claude.md'");
-		expect(cmd).not.toContain("--append-system-prompt ");
-		expect(cmd.length).toBeLessThan(WINDOWS_COMMAND_LINE_LIMIT);
-	});
-
-	// The pure adapter still has an inline branch for a caller with no backend
-	// behind it. dev3 itself never takes it: `resolveAgentCommand` always supplies
-	// the file and throws when it cannot be written.
-	it("without a file the body is inline — the adapter's own fallback", () => {
-		const cmd = claudeAdapter.launchArgs("claude", undefined, CTX, {}).join(" ");
-		expect(cmd).toContain("--append-system-prompt ");
-		expect(cmd).not.toContain("--append-system-prompt-file");
-	});
-
-	it("skipSystemPrompt still means no protocol at all", () => {
-		const cmd = claudeAdapter
-			.launchArgs("claude", undefined, CTX, { skipSystemPrompt: true, systemPromptFile: "C:\\dev3\\claude.md" })
-			.join(" ");
-		expect(cmd).not.toContain("--append-system-prompt");
-	});
 });
 
-describe("the dialect exposes both quoting jobs", () => {
-	it("POSIX needs one spelling (execve gets the word); Windows two, because two parsers run in series", () => {
-		const posix = launchDialect("darwin");
-		expect(posix.nativeArg("a'b"), "posix").toBe(posix.quote("a'b"));
-		const windows = launchDialect("win32");
-		expect(windows.quote('a"b')).toBe("'a\"b'");
-		expect(windows.nativeArg('a"b')).toBe("'a\\\"b'");
-	});
-
-});

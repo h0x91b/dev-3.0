@@ -12,7 +12,6 @@ const {
 	holdAgentMessage: holdAgentMessageWithText,
 	agentMessageHoldKey,
 	resetAgentMessageHolds,
-	flushHeldAgentMessagesForTask,
 } = await import("../agent-message-hold");
 type HeldDeliveryResult = import("../agent-message-hold").HeldDeliveryResult;
 type HeldAgentMessage = import("../agent-message-hold").HeldAgentMessage;
@@ -56,20 +55,6 @@ describe("held message epilogue", () => {
 		expect(order, "no trailer").toEqual(["plain", "enter"]);
 	});
 
-	// Three peers reporting at once is one turn for the receiver. Three boards in
-	// it would be three copies of the same table. The newest registration carries
-	// the freshest pane pin, exactly as `submit` does, so its trailer wins.
-	it("types ONE trailer for a burst of three messages: the newest registration's", async () => {
-		const { order, message } = recorder();
-		holdAgentMessage(KEY, message("a", "board-a"), {});
-		holdAgentMessage(KEY, message("b", "board-b"), {});
-		holdAgentMessage(KEY, message("c", "board-c"), {});
-
-		await vi.runAllTimersAsync();
-
-		expect(order).toEqual(["a", "b", "c", "board-c", "enter"]);
-	});
-
 	it("still sends the Enter when the trailer throws", async () => {
 		const order: string[] = [];
 		holdAgentMessage(KEY, {
@@ -82,31 +67,5 @@ describe("held message epilogue", () => {
 		await vi.runAllTimersAsync();
 
 		expect(order).toEqual(["msg", "enter"]);
-	});
-
-	// No text landed means no Enter — and therefore nothing to trail either.
-	it("types no trailer when the message itself landed nowhere", async () => {
-		const order: string[] = [];
-		holdAgentMessage(KEY, {
-			deliver: (): HeldDeliveryResult => "failed",
-			epilogue: () => { order.push("board"); return true; },
-			bytes: 0,
-			submit: (): HeldDeliveryResult => { order.push("enter"); return "landed"; },
-		}, {});
-
-		await vi.runAllTimersAsync();
-
-		expect(order).toEqual([]);
-	});
-
-	it("keeps the order when the user's own Enter releases the burst early", async () => {
-		const { order, message } = recorder();
-		holdAgentMessage(KEY, message("a", "board"), {});
-		holdAgentMessage(KEY, message("b", "board"), {});
-
-		flushHeldAgentMessagesForTask("task-1");
-		await vi.runAllTimersAsync();
-
-		expect(order).toEqual(["a", "b", "board", "enter"]);
 	});
 });

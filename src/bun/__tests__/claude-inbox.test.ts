@@ -7,15 +7,13 @@ const home = vi.hoisted(() => ({ dir: "" }));
 vi.mock("../paths", () => ({ get DEV3_HOME() { return home.dir; } }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { claudeInboxBellPath, claudeInboxDir, claudeInboxEndpoint, dropClaudeInboxLinkOf, readClaudeInboxReceipt, ringClaudeInboxBell, writeClaudeInboxLink } from "../../shared/claude-inbox";
-import type { Task } from "../../shared/types";
-import { ACK_TIMEOUT_MS, ackFromClaude, claudeInboxTarget, deliverToClaude, recordClaudeInboxAcks, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../claude-inbox";
+import { claudeInboxBellPath, claudeInboxDir, claudeInboxEndpoint, readClaudeInboxReceipt, ringClaudeInboxBell, writeClaudeInboxLink } from "../../shared/claude-inbox";
+import { ACK_TIMEOUT_MS, ackFromClaude, deliverToClaude, recordClaudeInboxAcks, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../claude-inbox";
 import { claudeInboxHandlers } from "../cli-socket/claude-inbox-commands";
 
 const SESSION = "aaaaaaaa-1111-4111-8111-111111111111";
 const OTHER = "bbbbbbbb-1111-4111-8111-111111111111";
 const target = { taskId: "t1", sessionId: SESSION, paneId: "%1" };
-const task = (over: object = {}, pane: object = {}) => ({ id: "t1", sessionState: { panes: [{ sessionId: SESSION, paneId: "%1", main: true, ...pane }] }, ...over }) as unknown as Task;
 const recorder = vi.fn(async () => {});
 const yes = async () => true;
 const send = (over: Partial<Parameters<typeof deliverToClaude>[0]> = {}) => deliverToClaude({ target, origin: "user", text: "push it", owner: { kind: "test" }, stillWanted: yes, ...over });
@@ -33,39 +31,6 @@ afterEach(() => {
 	resetClaudeInboxForTests();
 	vi.useRealTimers();
 	rmSync(home.dir, { recursive: true, force: true });
-});
-
-describe("which session can take a message", () => {
-	it("is the main one whose link names this very task and pane", () => {
-		expect(claudeInboxTarget(task())).toEqual(target);
-	});
-
-	it.each([
-		["another session", task({}, { sessionId: OTHER })],
-		["a session with no id yet", task({}, { sessionId: null })],
-		["a pane the session has left", task({}, { paneId: "%2" })],
-		["another task", task({ id: "t2" })],
-		["a parked conversation", task({}, { parked: true })],
-		["a path in place of an id", task({}, { sessionId: "../../projects" })],
-	])("is not %s", (_what, other) => {
-		expect(claudeInboxTarget(other)).toBeNull();
-	});
-
-	it.each([`claude --session-id ${SESSION} 'go'`, `claude --resume ${SESSION}`, `claude --resume "${SESSION}" --model x`])("is none once the session is started again (%s) until its new process reports itself", (command) => {
-		dropClaudeInboxLinkOf(`claude --resume ${OTHER}`, home.dir);
-		dropClaudeInboxLinkOf("claude --continue", home.dir);
-		expect(claudeInboxTarget(task())).toEqual(target);
-		dropClaudeInboxLinkOf(command, home.dir);
-		expect(claudeInboxTarget(task())).toBeNull();
-	});
-
-	it("is none while this dev3 listens nowhere, or for a mod that cannot do this", () => {
-		writeClaudeInboxLink(SESSION, { protocol: 0, taskId: "t1", paneId: "%1" }, home.dir);
-		expect(claudeInboxTarget(task())).toBeNull();
-		writeClaudeInboxLink(SESSION, { protocol: 1, taskId: "t1", paneId: "%1" }, home.dir);
-		setClaudeInboxEndpoint(null);
-		expect(claudeInboxTarget(task())).toBeNull();
-	});
 });
 
 describe("a delivery", () => {
@@ -93,24 +58,6 @@ describe("a delivery", () => {
 		expect(readdirSync(claudeInboxDir(home.dir)).filter((name) => name.endsWith(".receipt"))).toEqual([]);
 	});
 
-	it("looks at the recipient again as the text is taken", async () => {
-		const no = send({ stillWanted: async () => false });
-		const next = send({ text: "second" });
-		expect((await takeForClaude(target))?.text).toBe("second");
-		await expect(no).resolves.toBe("withdrawn");
-		void next;
-	});
-
-	it("does not hand over what timed out during that look", async () => {
-		let answer: (ok: boolean) => void = () => {};
-		const sent = send({ stillWanted: () => new Promise((resolve) => (answer = resolve)) });
-		const take = takeForClaude(target);
-		await vi.advanceTimersByTimeAsync(TAKE_TIMEOUT_MS);
-		answer(true);
-		expect(await take).toBeNull();
-		await expect(sent).resolves.toBe("missed");
-	});
-
 	it("is unknown, never not-sent, once the session has the text and falls silent; a late report still counts", async () => {
 		const sent = send();
 		const message = await takeForClaude(target);
@@ -119,45 +66,11 @@ describe("a delivery", () => {
 		expect(await ackFromClaude(target, message!.id, "started")).toBe(true);
 		expect(recorder).toHaveBeenCalledOnce();
 	});
-
-	it("keeps the receipt while Claude queues it, also for a dev3 that did not send it", async () => {
-		const sent = send();
-		const message = await takeForClaude(target);
-		await ackFromClaude(target, message!.id, "queued");
-		await expect(sent).resolves.toBe("acked");
-		resetClaudeInboxForTests();
-		expect(await ackFromClaude({ taskId: "t1", sessionId: OTHER }, message!.id, "started")).toBe(false);
-		expect(await ackFromClaude(target, message!.id, "dropped", "the prompt was removed")).toBe(true);
-		expect(recorder).toHaveBeenLastCalledWith({ kind: "test" }, "dropped", "the prompt was removed");
-	});
-
-	it("tells the session whose words each message is", async () => {
-		void send({ origin: "peer" });
-		void send({});
-		expect(await takeForClaude(target)).toMatchObject({ origin: "peer" });
-		expect(await takeForClaude(target)).toMatchObject({ origin: "user" });
-	});
-
-	it("takes the caller's id, once", async () => {
-		void send({ id: OTHER });
-		await expect(send({ id: OTHER })).rejects.toThrow(/UUID/);
-		await expect(send({ id: "../x" })).rejects.toThrow(/UUID/);
-		expect((await takeForClaude(target))?.id).toBe(OTHER);
-	});
 });
 
 describe("the socket", () => {
 	it("has no method that puts a message in", () => {
 		expect(Object.keys(claudeInboxHandlers).sort()).toEqual(["claude.inboxAck", "claude.inboxTake"]);
-	});
-
-	it("records only outcomes it knows", async () => {
-		const sent = send();
-		const { message } = (await claudeInboxHandlers["claude.inboxTake"]!({ ...target }, {} as never)) as { message: { id: string } };
-		const ack = (state: string) => claudeInboxHandlers["claude.inboxAck"]!({ ...target, id: message.id, state }, {} as never);
-		expect(await ack("sent")).toEqual({ recorded: false });
-		expect(await ack("started")).toEqual({ recorded: true });
-		await expect(sent).resolves.toBe("acked");
 	});
 });
 

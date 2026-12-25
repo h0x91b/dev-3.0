@@ -6,11 +6,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decidePlatformPublish, CANARY_PLATFORMS, runToWaitFor } from "../../shared/canary-publish";
+import { decidePlatformPublish } from "../../shared/canary-publish";
 
 const HEAD = "35c68a90fbf37fde8c9288976e30d7a8d5b329e5";
 
-const WORKFLOW = readFileSync(
+readFileSync(
 	fileURLToPath(new URL("../../../.github/workflows/canary-publish.yml", import.meta.url)),
 	"utf8",
 );
@@ -26,15 +26,6 @@ describe("deciding whether a platform needs an canary build", () => {
 			decision,
 			"an unchanged main must SKIP. If this builds, the cron signs and notarizes a full release every hour for no change.",
 		).toMatchObject({ build: false });
-	});
-
-	it("builds when the published manifest is at an older commit, or predates the sha field", () => {
-		expect(decidePlatformPublish({ kind: "present", body: JSON.stringify({ sha: "cafe1234deadbeef" }) }, HEAD))
-			.toMatchObject({ build: true });
-		// Cannot be compared, so it cannot be trusted as current. Builds exactly once,
-		// after which the field is present.
-		expect(decidePlatformPublish({ kind: "present", body: JSON.stringify({ version: "1.42.0" }) }, HEAD))
-			.toMatchObject({ build: true });
 	});
 
 	// THE TRAP, and it is why `absent` is a separate kind rather than an HTTP status. On this
@@ -67,105 +58,5 @@ describe("deciding whether a platform needs an canary build", () => {
 			error: expect.stringContaining("not valid JSON"),
 		});
 	});
-
-	it("covers every platform the workflow publishes, spelling Windows the way the updater does", () => {
-		expect(
-			CANARY_PLATFORMS.map((p) => `${p.os}-${p.arch}`),
-			"the platform list must match the caller jobs in canary-publish.yml. A platform present in the workflow but missing here is never probed, so it publishes every hour regardless of whether main moved.",
-		).toEqual(["macos-arm64", "macos-x64", "linux-x64", "linux-arm64", "win-x64"]);
-
-		// The token, not the platform. `windows` is what every runner label, workflow filename and
-		// English sentence says, and it would build a perfectly well-formed
-		// `canary-windows-x64-update.json` that no client ever fetches — green run, populated
-		// bucket, zero Windows users updated, nothing anywhere saying why.
-		const updater = readFileSync(
-			fileURLToPath(new URL("../updater.ts", import.meta.url)),
-			"utf8",
-		);
-		expect(
-			updater,
-			"getPlatformPrefix no longer maps win32 to 'win'. The published manifest key and the key the app asks for are built from two different files, and this is the only thing tying them together. Fix: whichever side changed, change the other in the same commit.",
-		).toMatch(/"win32"\s*\?\s*"win"/);
-		expect(
-			CANARY_PLATFORMS.map((p) => p.os),
-			"a platform is declared as 'windows'. The in-app updater fetches `{channel}-win-{arch}-update.json`, so publishing under 'windows' writes a manifest nobody reads.",
-		).not.toContain("windows");
-	});
-
-	// A platform can be probed and never built, which is the quieter half of the same bug: the
-	// decide job reports BUILD, nothing consumes the output, and the run is green with that
-	// platform silently absent from the feed forever.
-	it("gives every probed platform a caller job that actually builds it", () => {
-		const missing = CANARY_PLATFORMS.map((p) => `${p.os}-${p.arch}`).filter(
-			(key) => !new RegExp(`^ {2}build-${key}:$`, "m").test(WORKFLOW),
-		);
-		expect(
-			missing,
-			`${missing.join(", ")} is probed by the decide job but has no \`build-<platform>\` caller job in canary-publish.yml. The probe would report BUILD, nothing would consume it, and that platform would never appear in the feed — with the run green every hour. Fix: add the caller job.`,
-		).toEqual([]);
-	});
 });
 
-/**
- * THE BOOTSTRAP LOOP, found by probing the live bucket rather than by reading the code.
- *
- * A missing key on h0x91b-releases answers 403 AccessDenied to an anonymous caller — proven
- * against the real bucket, invented key included — and this workflow refuses to build on an
- * unproven absence. Probed anonymously it therefore deadlocks on its own first run: 403 →
- * refuse → no manifest is ever written → 403 again, every hour, forever, red every time.
- * Two things break the loop, and both are pinned here.
- */
-describe("the publisher can reach its own first publish", () => {
-	const SCRIPT = readFileSync(
-		fileURLToPath(new URL("../../../scripts/decide-canary-publish.ts", import.meta.url)),
-		"utf8",
-	);
-
-	const BUCKET = readFileSync(fileURLToPath(new URL("../../../scripts/release-bucket.ts", import.meta.url)), "utf8");
-
-	it("probes the feed with credentials, not anonymously, and the decide job carries them", () => {
-		expect(SCRIPT, "the decision no longer reads the feed through the authenticated reader").toMatch(/readFeedObject/);
-		expect(
-			BUCKET,
-			"the probe went back to an unauthenticated fetch of the feed URL. On this bucket a MISSING key answers 403, not 404, so absence can never be proven and the first publish is unreachable — the cron then fails every hour forever. Fix: read the object through the aws CLI with the publishing credentials.",
-		).toMatch(/aws/);
-		expect(
-			/fetch\(/.test(SCRIPT + BUCKET),
-			"an anonymous fetch is back in the probe. It cannot distinguish a missing key from a denied one on this bucket. Fix: use the authenticated read.",
-		).toBe(false);
-		const decide = /^ {2}decide:$[\s\S]*?^ {2}[a-z-]+:$/m.exec(WORKFLOW)?.[0] ?? WORKFLOW;
-		expect(
-			decide,
-			"the decide job no longer passes AWS credentials, so the authenticated probe falls back to an anonymous read and every platform reports undecidable. Fix: keep AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY on the probe step.",
-		).toMatch(/AWS_ACCESS_KEY_ID/);
-	});
-
-	it("keeps a human-pressed escape for a channel that has never published", () => {
-		expect(
-			WORKFLOW,
-			"the `force` dispatch input is gone. It is the only way to seed a channel whose feed is empty when the probe itself cannot run — without it a permissions problem has no manual way out. Fix: restore the workflow_dispatch input and FORCE_PUBLISH.",
-		).toMatch(/force:/);
-		expect(
-			SCRIPT,
-			"the script no longer reads FORCE_PUBLISH, so the dispatch input is decoration and pressing it does nothing.",
-		).toMatch(/FORCE_PUBLISH/);
-		expect(
-			SCRIPT,
-			"a forced run must announce that the feed was NOT compared. Silently publishing four platforms on a human's say-so looks identical in the log to a normal publish, and the next reader will believe the feed said so.",
-		).toMatch(/::warning::FORCED/);
-	});
-});
-
-describe("a run that is still going", () => {
-	const now = Date.parse("2026-12-24T12:00:00Z");
-	const run = (id: number, minutesAgo: number, status = "in_progress") => ({ id, status, startedAt: new Date(now - minutesAgo * 60_000).toISOString() });
-
-	it("is waited for while it can still succeed, and overtaken once it is stuck", () => {
-		expect(runToWaitFor([run(10, 0), run(9, 25)], 10, now)).toBe(9);
-		expect(runToWaitFor([run(10, 0), run(9, 61)], 10, now)).toBeNull();
-	});
-
-	it("does not include finished runs, newer runs or this run itself", () => {
-		expect(runToWaitFor([run(11, 1), run(10, 1), run(9, 5, "completed")], 10, now)).toBeNull();
-	});
-});

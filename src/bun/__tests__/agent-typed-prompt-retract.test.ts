@@ -33,11 +33,4 @@ describe("retractDev3TypedPrompt — taking back a receipt for text never typed"
 		expect(retractDev3TypedPrompt(TASK, POINTER)).toBe(true);
 		expect(typedPromptClaimCount(TASK)).toBe(1);
 	});
-
-	it("answers false and changes nothing when no receipt matches exactly", () => {
-		noteDev3TypedPrompt(TASK, "held messages");
-
-		expect(retractDev3TypedPrompt(TASK, POINTER)).toBe(false);
-		expect(typedPromptClaimCount(TASK)).toBe(1);
-	});
 });

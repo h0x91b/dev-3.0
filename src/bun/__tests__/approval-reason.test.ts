@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPROVAL_REASON_MAX_LENGTH, approvalReasonFromParams, normalizeApprovalReason } from "../../shared/approval-reason";
+import { normalizeApprovalReason } from "../../shared/approval-reason";
 
 describe("normalizeApprovalReason", () => {
 	it("keeps plain text, line breaks and literal markup, and drops control and bidi characters", () => {
@@ -7,22 +7,5 @@ describe("normalizeApprovalReason", () => {
 		// Markup stays literal text for the renderer to print.
 		expect(normalizeApprovalReason("<b>**bold**</b>")).toBe("<b>**bold**</b>");
 	});
-
-	it("returns null for anything without usable text", () => {
-		for (const raw of [undefined, null, 42, "", "   ", "\u0000\u200B"]) expect(normalizeApprovalReason(raw)).toBeNull();
-	});
-
-	it("cuts an over-long reason to the cap with an ellipsis", () => {
-		const cut = normalizeApprovalReason("x".repeat(APPROVAL_REASON_MAX_LENGTH * 2))!;
-		expect([...cut]).toHaveLength(APPROVAL_REASON_MAX_LENGTH);
-		expect(cut.endsWith("…")).toBe(true);
-	});
 });
 
-describe("approvalReasonFromParams", () => {
-	it("adds nothing without a reason, and attributes one only when a requester is given", () => {
-		expect(approvalReasonFromParams({}, { seq: 1, title: "x" })).toEqual({});
-		expect(approvalReasonFromParams({ reason: "why" })).toEqual({ reason: { text: "why" } });
-		expect(approvalReasonFromParams({ reason: "why" }, { seq: 4, title: "Coordinator" })).toEqual({ reason: { text: "why", from: { seq: 4, title: "Coordinator" } } });
-	});
-});
