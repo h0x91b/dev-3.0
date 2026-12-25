@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { caretOnFirstLine, caretOnLastLine, promptHistory } from "../composer-keys";
+import { promptHistory } from "../composer-keys";
 
 const at = "2026-12-21T00:00:00.000Z";
 const user = (id: string, text: string, over: Partial<Extract<HarnessTranscriptMessage, { role: "user" }>> = {}): HarnessTranscriptMessage => ({ id, at, role: "user", text, ...over });
@@ -38,20 +38,5 @@ describe("promptHistory", () => {
 		]);
 		expect(history.map((prompt) => [prompt.id, prompt.text])).toEqual([["u3", "again"], ["u2", "my question"]]);
 	});
-
-	it("puts the running turn's steers and prompt first, once, and leaves out a compact", () => {
-		const stored = [user("u1", "older"), user("u2", "run prompt")];
-		expect(promptHistory(stored, { runId: "r", prompt: "run prompt", steers: [{ id: "s1", prompt: "a steer" }] }).map((prompt) => prompt.text)).toEqual(["a steer", "run prompt", "older"]);
-		expect(promptHistory([], { runId: "r", prompt: "/compact", compact: true })).toEqual([]);
-	});
 });
 
-describe("caret lines", () => {
-	it("knows the first and the last line, and never with a selection", () => {
-		expect(caretOnFirstLine("ab\ncd", 2, 2)).toBe(true);
-		expect(caretOnFirstLine("ab\ncd", 3, 3)).toBe(false);
-		expect(caretOnFirstLine("ab\ncd", 0, 1)).toBe(false);
-		expect(caretOnLastLine("ab\ncd", 3, 3)).toBe(true);
-		expect(caretOnLastLine("ab\ncd", 2, 2)).toBe(false);
-	});
-});

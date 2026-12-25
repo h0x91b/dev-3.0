@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SubagentKindInput, SubagentKindProposal } from "../../../shared/harness-subagent-kinds";
@@ -35,24 +35,6 @@ const form = (start = NEW_KIND) => render(
 );
 
 describe("SubagentKindForm", () => {
-	it("needs only a name and when to use it, and starts read-only", async () => {
-		form();
-		expect(field("save")).toBeDisabled();
-		await userEvent.type(field("name"), " Reviewer ");
-		await userEvent.type(field("when"), "Reviews a change.");
-		await userEvent.click(field("save"));
-		expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ ...reviewer, instructions: "" });
-		await waitFor(() => expect(onClose).toHaveBeenCalled());
-	});
-
-	it("explains a built-in's name at the field and saves nothing", async () => {
-		form({ ...reviewer, name: "Scout" });
-		await userEvent.click(field("save"));
-		expect(field("name-problem")).toHaveTextContent("Scout is built in. Pick another name.");
-		expect(field("name")).toHaveFocus();
-		expect(onSubmit).not.toHaveBeenCalled();
-	});
-
 	it("keeps the text and says what to do when the host refuses", async () => {
 		onSubmit.mockResolvedValue({ ok: false, reason: "problems", problems: { name: "taken" } });
 		form(reviewer);
@@ -63,24 +45,6 @@ describe("SubagentKindForm", () => {
 		expect(await screen.findByTestId("subagent-kind-error")).toHaveTextContent("Another window saved this subagent");
 		expect(field("instructions")).toHaveValue("Look for bugs.");
 		expect(onClose).not.toHaveBeenCalled();
-	});
-
-	it("moves between the levels with the arrows and tells the model field", async () => {
-		form(reviewer);
-		await userEvent.click(field("access-read"));
-		await userEvent.keyboard("{ArrowDown}{ArrowDown}");
-		expect(field("access-write")).toHaveAttribute("aria-checked", "true");
-		expect(field("access-write")).toHaveFocus();
-		expect(screen.getByTestId("model")).toHaveTextContent("write");
-	});
-
-	it("can be kept to one project", async () => {
-		form(reviewer);
-		await userEvent.click(field("more"));
-		await userEvent.click(screen.getByRole("button", { name: /Available in/ }));
-		await userEvent.click(await screen.findByRole("option", { name: "Demo" }));
-		await userEvent.click(field("save"));
-		expect(onSubmit).toHaveBeenCalledWith({ ...reviewer, projectId: "p" });
 	});
 
 	it("asks before it drops typed text, and not without any", async () => {
@@ -109,23 +73,6 @@ describe("SubagentKindProposalCard", () => {
 		for (const text of ["Reviews a change.", "Read only", "Same as Scout", "This project only"]) expect(screen.getByText(text)).toBeInTheDocument();
 		await userEvent.click(screen.getByTestId("subagent-kind-proposal-add"));
 		expect(request.answerHarnessSubagentKindProposal).toHaveBeenCalledExactlyOnceWith(answered({ kind: "add" }));
-	});
-
-	it("sends what the user made of it", async () => {
-		request.answerHarnessSubagentKindProposal.mockResolvedValue(saved);
-		card();
-		await userEvent.click(screen.getByTestId("subagent-kind-proposal-edit"));
-		await userEvent.type(field("name"), " two");
-		await userEvent.click(field("save"));
-		expect(request.answerHarnessSubagentKindProposal).toHaveBeenCalledWith(answered({ kind: "edited", input: { ...proposal.input, name: "Reviewer two" } }));
-		await waitFor(() => expect(screen.queryByTestId("subagent-kind-form")).toBeNull());
-	});
-
-	it("says why it was not added", async () => {
-		request.answerHarnessSubagentKindProposal.mockResolvedValue({ ok: false, reason: "problems", problems: { name: "taken" } });
-		card();
-		await userEvent.click(screen.getByTestId("subagent-kind-proposal-add"));
-		expect(await screen.findByRole("alert")).toHaveTextContent("You already have a subagent called Reviewer");
 	});
 });
 

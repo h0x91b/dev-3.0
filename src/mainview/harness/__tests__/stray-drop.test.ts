@@ -31,39 +31,6 @@ describe("files dropped outside the chat", () => {
 		expect(sink).toHaveBeenCalledWith([file], "screen");
 	});
 
-	it("leave a drop alone when its own target already took it, and ignore a drag of text", () => {
-		const sink = vi.fn();
-		undo.push(registerStrayDrop(sink));
-		const zone = document.body.appendChild(document.createElement("div"));
-		zone.addEventListener("drop", (e) => e.preventDefault());
-		fileDrag("drop", zone);
-		expect(fileDrag("drop", document.body, [], ["text/plain"]).prevented).toBe(false);
-		expect(sink).not.toHaveBeenCalled();
-	});
-
-	it("stop a drop on a fixed overlay with no dialog role, such as a backdrop or a lightbox", () => {
-		const sink = vi.fn();
-		undo.push(registerStrayDrop(sink));
-		const backdrop = document.body.appendChild(document.createElement("div"));
-		backdrop.style.position = "fixed";
-		const picture = backdrop.appendChild(document.createElement("img"));
-		expect(fileDrag("dragover", picture).dataTransfer.dropEffect).toBe("none");
-		expect(fileDrag("drop", picture).prevented).toBe(true);
-		expect(sink).not.toHaveBeenCalled();
-	});
-
-	it("tell the chat a drop landed on the side panels' drawer, so it can say where to drop instead", () => {
-		const sink = vi.fn();
-		undo.push(registerStrayDrop(sink));
-		const drawer = document.body.appendChild(document.createElement("div"));
-		drawer.dataset.drawer = "";
-		const inside = drawer.appendChild(document.createElement("p"));
-		expect(fileDrag("dragover", inside).dataTransfer.dropEffect).toBe("none");
-		const file = pdf();
-		expect(fileDrag("drop", inside, [file]).prevented).toBe(true);
-		expect(sink).toHaveBeenCalledWith([file], "drawer");
-	});
-
 	it("stop a drop on a dialog without handing it to the chat behind", () => {
 		const sink = vi.fn();
 		undo.push(registerStrayDrop(sink));

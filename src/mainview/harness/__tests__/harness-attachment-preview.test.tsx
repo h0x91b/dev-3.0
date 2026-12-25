@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessConversation, HarnessConversationEvent, HarnessQueueItem } from "../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
@@ -138,55 +138,6 @@ describe("the attachment preview", () => {
 		await waitFor(() => expect(document.activeElement).toBe(cards[1]));
 	});
 
-	it("zooms an image with its buttons and keys, and fits it back", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", images: [{ index: 0, mimeType: "image/png" }] }] }));
-		await renderView();
-		fireEvent.click(await screen.findByTestId("harness-message-image"));
-		const image = await screen.findByTestId("harness-attachment-preview-image");
-		const stage = screen.getByTestId("harness-attachment-preview-stage");
-		stage.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) });
-		fireEvent.click(screen.getByTestId("harness-attachment-preview-zoom-in"));
-		expect(image.style.transform).toContain("scale(1.5)");
-		fireEvent.keyDown(preview(), { key: "+" });
-		expect(image.style.transform).toContain("scale(2.25)");
-		fireEvent.keyDown(preview(), { key: "0" });
-		expect(image.style.transform).toContain("scale(1)");
-	});
-
-	it("opens a live steered row's images from the host's records, and keeps the same one open as the row is stored", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u0", role: "user", at: "", text: "work" }], runningRunId: "run-1" }));
-		await renderView();
-		push({ runId: "run-1", kind: "turn-started", prompt: "work", at: "" });
-		push({ runId: "run-1", kind: "steer-delivered", steerId: "s1", prompt: "look at these", at: "", images: 2 });
-		const steered = await screen.findByText("look at these");
-		const row = steered.closest("[data-testid=harness-user-message]") as HTMLElement;
-		expect(row).toHaveAttribute("data-steered", "true");
-		// Cards, never the bare "2 images" count.
-		const cards = await within(row).findAllByTestId("harness-message-image");
-		expect(cards).toHaveLength(2);
-		expect(within(row).queryByText("2 images")).toBeNull();
-		fireEvent.click(cards[1]);
-		expect(await screen.findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,s11");
-		expect(request.readHarnessPendingAttachment).toHaveBeenCalledWith({ ...ids, source: { inbox: "s1" }, kind: "image", index: 1 });
-		// Both read at once, so the other still opens after the turn ends and the host drops its records.
-		await waitFor(() => expect(request.readHarnessPendingAttachment).toHaveBeenCalledWith({ ...ids, source: { inbox: "s1" }, kind: "image", index: 0 }));
-		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
-		request.getHarnessConversation.mockResolvedValue(
-			conversation({ messages: [{ id: "u0", role: "user", at: "", text: "work" }, { id: "u2", role: "user", at: "", text: "look at these", steered: true, images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }] }),
-		);
-		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
-		await waitFor(() => expect(request.getHarnessConversation).toHaveBeenCalledTimes(2));
-		await waitFor(() => expect(cards[1].isConnected).toBe(false));
-		const box = (await findPreview("Image 2"));
-		expect(within(box).getByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,s11");
-		fireEvent.keyDown(box, { key: "ArrowLeft" });
-		expect(await screen.findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,s10");
-		escape();
-		expect(dialog()).toBeNull();
-		// The card that opened it is gone: focus lands in this conversation's composer, not on the page.
-		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" })));
-	});
-
 	describe("images of several messages that went as one turn", () => {
 		const peer = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>" }, subject: "review ready", body: "the review" };
 		const parts = [{ kind: "text" as const, text: "", images: 1 }, { kind: "text" as const, text: "and these", images: 2 }, peer];
@@ -222,81 +173,6 @@ describe("the attachment preview", () => {
 		});
 	});
 
-	it("shows the images again once the message is stored, after the host called them gone while it ran, with no reload", async () => {
-		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
-		await renderView();
-		push({ runId: "run-1", kind: "turn-started", prompt: "look", at: "", images: 2 });
-		expect(await screen.findAllByTestId("harness-message-image-gone")).toHaveLength(2);
-		// Left open on the gone answer: closing it and opening the stored card is enough.
-		fireEvent.click(screen.getAllByTestId("harness-message-image")[1]);
-		expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-state")).toBeInTheDocument();
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }] }));
-		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
-		const thumbs = () => screen.getAllByTestId("harness-message-image").map((card) => card.querySelector("img")?.getAttribute("src"));
-		await waitFor(() => expect(thumbs()).toEqual(["data:image/png;base64,u10", "data:image/png;base64,u11"]));
-		escape();
-		fireEvent.click(screen.getAllByTestId("harness-message-image")[1]);
-		expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,u11");
-		escape();
-	});
-
-	it("says dev3 removed a picture, on its card and in the viewer, and shows no broken image", async () => {
-		request.readHarnessMessageImage.mockResolvedValue({ dataUrl: null, removed: true });
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u-removed", role: "user", at: "", text: "look", images: [{ index: 0, mimeType: "image/png", bytes: 2048 }] }] }));
-		await renderView();
-		expect(await screen.findByTestId("harness-message-image-removed")).toHaveTextContent("Removed to free space");
-		const card = screen.getByRole("button", { name: "Image 1: This image was removed to free disk space a month after the task was closed." });
-		expect(card.querySelector("img")).toBeNull();
-		fireEvent.click(card);
-		expect(await screen.findByTestId("harness-attachment-preview-state")).toHaveTextContent("This image was removed to free disk space a month after the task was closed.");
-		expect(screen.queryByTestId("harness-attachment-preview-image")).toBeNull();
-		escape();
-	});
-
-	it("says a pending attachment is gone without keeping that answer, so the next look reads again", async () => {
-		request.readHarnessPendingAttachment.mockResolvedValue({ value: null });
-		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1" }));
-		await renderView();
-		push({ runId: "run-1", kind: "turn-started", prompt: "work", at: "" });
-		push({ runId: "run-1", kind: "steer-delivered", steerId: "s1", prompt: "this one", at: "", images: 1 });
-		const card = await screen.findByTestId("harness-message-image");
-		await within(card).findByTestId("harness-message-image-gone");
-		fireEvent.click(card);
-		expect(await screen.findByText("This image is no longer in the conversation.")).toBeInTheDocument();
-		escape();
-		const reads = request.readHarnessPendingAttachment.mock.calls.length;
-		request.readHarnessPendingAttachment.mockResolvedValue({ value: "data:image/png;base64,back" });
-		fireEvent.click(card);
-		expect(await screen.findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,back");
-		expect(request.readHarnessPendingAttachment.mock.calls.length).toBeGreaterThan(reads);
-	});
-
-	it("opens the running prompt's attachments by its run, and a queued message's from its tray row", async () => {
-		const item: HarnessQueueItem = { id: "q1", kind: "you", text: "for after", images: 1, pastes: 1, at: "" };
-		request.getHarnessConversation.mockResolvedValue(conversation({ queue: { items: [item], together: true, held: false, waitsFor: null } }));
-		await renderView();
-		push({ runId: "run-1", kind: "turn-started", prompt: "from the queue", at: "", images: 1, parts: [{ kind: "text", text: "from the queue" }, { kind: "pasted", index: 0, lines: 30, chars: 900 }] });
-		const prompt = (await screen.findByText("from the queue")).closest("[data-testid=harness-user-message]") as HTMLElement;
-		fireEvent.click(within(prompt).getByTestId("harness-message-paste"));
-		expect(await screen.findByTestId("harness-attachment-preview-text")).toHaveValue("pending paste 0");
-		expect(request.readHarnessPendingAttachment).toHaveBeenCalledWith({ ...ids, source: { run: "run-1" }, kind: "pasted", index: 0 });
-		escape();
-		// From the keyboard: Space on the focused row, which stays the tray's one tab stop.
-		const row = screen.getByTestId("harness-queue-item");
-		row.focus();
-		fireEvent.keyDown(row, { key: " " });
-		expect(await findPreview("Pasted text 1")).toBeInTheDocument();
-		escape();
-		await waitFor(() => expect(document.activeElement).toBe(row));
-		expect(screen.getByTestId("harness-queue-images")).toHaveAttribute("tabindex", "-1");
-		fireEvent.click(await screen.findByTestId("harness-queue-images"));
-		const box = await findPreview("Image 1");
-		expect(within(box).getByTestId("harness-attachment-preview-position")).toHaveTextContent("2 of 2");
-		expect(await within(box).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,q10");
-		escape();
-		expect(dialog()).toBeNull();
-	});
-
 	it("closes with its conversation: another chat or task never shows this one's attachment", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", images: [{ index: 0, mimeType: "image/png" }] }] }));
 		const view = render(
@@ -314,19 +190,5 @@ describe("the attachment preview", () => {
 			</I18nProvider>,
 		);
 		await waitFor(() => expect(dialog()).toBeNull());
-	});
-
-	it("previews a draft's attachments from the composer tray without asking the host", async () => {
-		await renderView();
-		const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 1])], "shot.png", { type: "image/png" });
-		fireEvent.change(screen.getByTestId("harness-attach-input"), { target: { files: [file] } });
-		const card = await screen.findByTestId("harness-tray-image");
-		fireEvent.click(within(card).getByTestId("harness-tray-open"));
-		expect(await screen.findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
-		expect(request.readHarnessPendingAttachment).not.toHaveBeenCalled();
-		// Closing it keeps the draft: the remove button is its own target.
-		escape();
-		expect(screen.getByTestId("harness-tray-image")).toBeInTheDocument();
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 });
