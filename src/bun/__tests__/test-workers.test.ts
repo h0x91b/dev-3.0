@@ -7,11 +7,13 @@ import {
 	DEFAULT_VM_MEMORY_LIMIT,
 	concurrentBudget,
 	concurrentShare,
+	idleCoresBetween,
 	resolveContractScenarios,
 	resolveMaxWorkers,
 	resolveVmMemoryLimit,
 } from "../../../test-workers";
 
+const GIB = 1024 ** 3;
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 
 describe("concurrent test worker budget", () => {
@@ -20,35 +22,38 @@ describe("concurrent test worker budget", () => {
 		expect([1, 2, 4, 16, 64].map((cores) => resolveMaxWorkers("bun", {}, cores))).toEqual([1, 2, 4, 4, 4]);
 	});
 
-	it("splits the chosen budget of 9 across the three concurrent suites", () => {
+	it("splits the busy machine's budget of 9 across the three concurrent suites", () => {
 		expect(concurrentBudget(16)).toBe(9);
-		expect(concurrentShare("mainview", 16)).toBe(4);
-		expect(concurrentShare("bun", 16)).toBe(4);
-		expect(concurrentShare("cli", 16)).toBe(1);
+		expect((["mainview", "bun", "cli"] as const).map((suite) => concurrentShare(suite, 9))).toEqual([4, 4, 1]);
 	});
 
-	it("always splits exactly the budget, on any box size", () => {
-		for (const cores of [1, 2, 4, 8, 12, 16, 24, 32, 64, 128]) {
-			const total = (["mainview", "bun", "cli"] as const)
-				.map((suite) => concurrentShare(suite, cores))
-				.reduce((sum, share) => sum + share, 0);
+	it("takes the cores that stand idle but two, and never less than the busy budget", () => {
+		expect([0, 6, 9.4, 12, 15.7, 40].map((idle) => concurrentBudget(16, idle, 128 * GIB))).toEqual([9, 9, 9, 10, 14, 14]);
+		expect((["mainview", "bun", "cli"] as const).map((suite) => concurrentShare(suite, 14))).toEqual([6, 6, 2]);
+	});
 
-			expect(total).toBe(concurrentBudget(cores));
+	it("keeps the busy budget where the idle cores have too little memory for more workers", () => {
+		expect(concurrentBudget(12, 12, 16 * GIB)).toBe(8);
+		expect(concurrentBudget(16, 16, 16 * GIB)).toBe(9);
+	});
+
+	it("counts idle cores from two readings of the processor's clocks", () => {
+		const times = (idle: number, user: number) => ({ idle, user, nice: 0, sys: 0, irq: 0 });
+		expect(idleCoresBetween([times(100, 100), times(100, 100), times(5, 5)], [times(200, 100), times(125, 175), times(5, 5)])).toBe(1.25);
+	});
+
+	it("always splits exactly the budget", () => {
+		for (let budget = 3; budget <= 128; budget++) {
+			const shares = (["mainview", "bun", "cli"] as const).map((suite) => concurrentShare(suite, budget));
+			expect(shares.reduce((sum, share) => sum + share, 0)).toBe(budget);
+			expect(Math.min(...shares)).toBeGreaterThanOrEqual(1);
 		}
 	});
 
-	it("never starves a suite down to zero workers on a tiny box", () => {
-		for (const cores of [1, 2, 4]) {
-			for (const suite of ["mainview", "bun", "cli"] as const) {
-				expect(concurrentShare(suite, cores)).toBeGreaterThanOrEqual(1);
-			}
-		}
-	});
-
-	it("caps each suite once the concurrent scripts announce themselves", () => {
-		const env = { DEV3_TEST_CONCURRENT: "1" };
-		expect(resolveMaxWorkers("mainview", env)).toBe(concurrentShare("mainview"));
-		expect(resolveMaxWorkers("cli", env)).toBe(concurrentShare("cli"));
+	it("caps each suite once the concurrent scripts announce their budget", () => {
+		expect(resolveMaxWorkers("mainview", { DEV3_TEST_CONCURRENT: "9" })).toBe(4);
+		expect(resolveMaxWorkers("cli", { DEV3_TEST_CONCURRENT: "16" })).toBe(2);
+		expect(resolveMaxWorkers("bun", { DEV3_TEST_CONCURRENT: "1" })).toBe(1);
 	});
 
 	it("lets an explicit override win, and ignores junk", () => {
@@ -62,8 +67,8 @@ describe("concurrent test worker budget", () => {
 	it("has both concurrent scripts announcing themselves, and no solo script doing it", () => {
 		const scripts = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).scripts;
 
-		expect(scripts.test).toContain("DEV3_TEST_CONCURRENT=1");
-		expect(scripts["test:full"]).toContain("DEV3_TEST_CONCURRENT=1");
+		expect(scripts.test).toContain("DEV3_TEST_CONCURRENT=$(bun scripts/test-budget.ts)");
+		expect(scripts["test:full"]).toContain("DEV3_TEST_CONCURRENT=$(bun scripts/test-budget.ts)");
 		expect(scripts["test:bun"]).not.toContain("DEV3_TEST_CONCURRENT");
 		expect(scripts["test:cli"]).not.toContain("DEV3_TEST_CONCURRENT");
 	});
