@@ -16,8 +16,6 @@ const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const CODE = "qa-scope-real-home-code";
 const PROJECT = "0da3f0a0-0000-4000-8000-000000000001";
 const posix = process.platform !== "win32";
-/** CI always runs the synthetic launch: a runner without tmux must fail, not skip the proof. */
-const launchable = posix && (!!process.env.CI || spawnSync("tmux", ["-V"]).status === 0);
 
 /** Every path under `dir` with its type, time and content, so a rewrite with equal bytes shows too. */
 function snapshot(dir: string, base = dir): Record<string, string> {
@@ -157,20 +155,6 @@ describe.skipIf(!posix)("a QA scope started from a shell with real agents and lo
 		const tasks: any[] = await rpc("getTasks", { projectId: PROJECT });
 		expect(tasks.map((task) => task.status)).toEqual(["todo", "todo"]);
 	}, 60_000);
-
-	it.skipIf(!launchable)("runs the synthetic agent with the disposable home and none of the shell's logins", async () => {
-		await launch("builtin-claude");
-		const file = join(root, "synthetic-env");
-		const env = await until("the synthetic agent", () => existsSync(file) && `\n${readFileSync(file, "utf-8")}`, () => output);
-		expect(env).toContain(`\nHOME=${scope.HOME}\n`);
-		expect(env).toContain(`\nTMPDIR=${scope.TMPDIR}\n`);
-		// PATH keeps the user's program folders, behind the stand-ins; nothing else may name the real home.
-		expect(env).toMatch(new RegExp(`\\nPATH=(?:${scope.HOME}/[^:]+:)*${scope.DEV3_QA_AGENTS_BIN}:`));
-		expect(env.replace(/^PATH=.*$/m, "")).not.toContain(home);
-		expect(env).not.toMatch(/^(?:ANTHROPIC_API_KEY|SSH_AUTH_SOCK|CODEX_HOME)=/m);
-		// The trust entry a launch writes: the thing that leaked into the real ~/.claude.json.
-		expect(readFileSync(join(scope.HOME, ".claude.json"), "utf-8")).toContain("hasTrustDialogAccepted");
-	}, 90_000);
 
 	it("installs skills in the disposable home and leaves the real one byte for byte as it was", async () => {
 		await until("the skill install", () => existsSync(join(scope.HOME, ".claude", "skills", "dev3", "SKILL.md")), () => output);

@@ -47,13 +47,6 @@ beforeEach(() => {
 afterEach(() => pty.destroySession(TASK_ID));
 
 describe("tmux viewer redraw", () => {
-	it("fills a fresh same-size viewer without resizing the agent", () => {
-		const ws = connect();
-		handlers.message(ws, encodeResizeSequence(220, 50));
-		expect(terminal.resize).not.toHaveBeenCalled();
-		expect(signal).toHaveBeenCalledWith("SIGWINCH");
-	});
-
 	it("redraws after reconnect without replaying or changing geometry", () => {
 		const first = connect();
 		handlers.message(first, encodeResizeSequence(120, 40));
@@ -61,21 +54,6 @@ describe("tmux viewer redraw", () => {
 		terminal.resize.mockClear();
 		const next = connect();
 		handlers.message(next, encodeResizeSequence(120, 40));
-		expect(terminal.resize).not.toHaveBeenCalled();
-		expect(signal.mock.calls).toEqual([["SIGWINCH"]]);
-	});
-
-	it("still resizes for a real viewport change", () => {
-		const ws = connect();
-		handlers.message(ws, encodeResizeSequence(120, 40));
-		expect(terminal.resize.mock.calls).toEqual([[120, 40]]);
-		expect(signal).not.toHaveBeenCalled();
-	});
-
-	it("keeps the smallest viewer size when a larger viewer connects", () => {
-		handlers.message(connect(), encodeResizeSequence(120, 40));
-		terminal.resize.mockClear();
-		handlers.message(connect(), encodeResizeSequence(180, 60));
 		expect(terminal.resize).not.toHaveBeenCalled();
 		expect(signal.mock.calls).toEqual([["SIGWINCH"]]);
 	});

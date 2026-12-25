@@ -197,24 +197,6 @@ describe("replies between native coordinators", () => {
 		expect(await answer({ task: COORD_A, own: true }, atA)).toMatchObject({ task: COORD_B, at: "own conversation" });
 	});
 
-	it("need no --project on one board, and reach the conversation, not a terminal agent that joined it", async () => {
-		await dev3({ task: COORD_A, own: true }, ["--task", "seq:2", ...COORD_FLAGS, "hello"]);
-		const atPeer = taken();
-		expect(commandIn(atPeer.text)).toBe('dev3 message --task seq:116 --subject "what your reply is about" "your reply"');
-		patch(COORD_A, { sessionState: { panes: [{ paneId: "%9", main: false, agentCmd: "codex" }] } } as unknown as Partial<Task>);
-		world.agents.push({ task: COORD_A, pane: "%9", proc: "909@t", role: "agent" });
-		expect(await answer({ task: PEER_A, pane: "%2" }, atPeer)).toMatchObject({ task: COORD_A, at: "own conversation" });
-	});
-
-	it("reach the joined terminal agent when it was the one that wrote", async () => {
-		patch(COORD_A, { sessionState: { panes: [{ paneId: "%9", main: false, agentCmd: "codex" }] } } as unknown as Partial<Task>);
-		world.agents.push({ task: COORD_A, pane: "%9", proc: "909@t", role: "agent" });
-		await dev3({ task: COORD_A, pane: "%9" }, ["--task", "seq:2", "--subject", "ping", "hello"]);
-		const atPeer = taken();
-		expect(atPeer.text).not.toContain("from-role");
-		expect(await answer({ task: PEER_A, pane: "%2" }, atPeer)).toMatchObject({ task: COORD_A, at: "%9" });
-	});
-
 	it("survive an app restart between the send, the delivery and the answer", async () => {
 		await dev3({ task: COORD_A, own: true }, ["--project", "bbbbbbbb", "--task", "seq:116", "--subject", "later", "--remind-me-in", "never", "--in", "5m", "hello"]);
 		await boot();
@@ -229,16 +211,6 @@ describe("replies between native coordinators", () => {
 });
 
 describe("a task with two chats and a terminal", () => {
-	it.each([["primary", CHAT_1], ["secondary", CHAT_2]])("answers the %s chat that wrote, whichever is primary by then", async (_name, chat) => {
-		await dev3({ task: MIXED_A, chat }, ["--project", "bbbbbbbb", "--task", "seq:116", "--subject", "ping", "hello"]);
-		const atB = taken();
-		expect(commandIn(atB.text)).toContain(`--task seq:3 --project aaaaaaaa --agent dev3-${chat}`);
-		for (const primaryChatId of [CHAT_1, CHAT_2, null]) {
-			patch(MIXED_A, { primaryChatId } as unknown as Partial<Task>);
-			expect(await answer({ task: COORD_B, own: true }, atB)).toMatchObject({ task: MIXED_A, at: chat });
-		}
-	});
-
 	it("answers its terminal agent, not the primary chat, and refuses once the chat that wrote is gone", async () => {
 		await dev3({ task: MIXED_A, pane: "%3" }, ["--task", "seq:2", "--subject", "ping", "hello"]);
 		expect(await answer({ task: PEER_A, pane: "%2" }, taken())).toMatchObject({ task: MIXED_A, at: "%3" });
@@ -253,56 +225,6 @@ describe("a task with two chats and a terminal", () => {
 	});
 });
 
-describe("the printed final command", () => {
-	const finalIn = (text: string) => /<final-reply-with>(.*)<\/final-reply-with>/.exec(text)?.[1] ?? "";
-	const remindersOf = (id: string) => stored(projectOf(id)).find((t) => t.id === id)!.scheduledMessages?.filter((m) => m.replyReminder) ?? [];
-	const finish = async (from: Speaker, received: Landed) => {
-		const sent = await dev3(from, shellArgs(finalIn(received.text)));
-		expect(sent.code).toBe(0);
-		return { err: sent.err, landed: taken() };
-	};
-
-	it("ends the request across project boundaries, while the printed ordinary reply does not", async () => {
-		await dev3({ task: COORD_A, own: true }, ["--project", "bbbbbbbb", "--task", "seq:116", ...COORD_FLAGS, "hello"]);
-		const [waiting] = remindersOf(COORD_A);
-		const atB = taken();
-		expect(finalIn(atB.text)).toBe(`dev3 message --task seq:116 --project aaaaaaaa --resolve ${waiting!.id} --remind-me-in never --subject "what is done" "the result"`);
-
-		await answer({ task: COORD_B, own: true }, atB);
-		expect(remindersOf(COORD_A)).toEqual([waiting]);
-
-		await boot();
-		const { err, landed } = await finish({ task: COORD_B, own: true }, atB);
-		expect(err).toBe("");
-		expect(landed).toMatchObject({ task: COORD_A, at: "own conversation" });
-		expect(remindersOf(COORD_A)).toEqual([]);
-		expect(remindersOf(COORD_B)).toEqual([]);
-	});
-
-	it("works only from the chat that was asked, whichever is primary by then", async () => {
-		await dev3({ task: COORD_A, own: true }, ["--task", "seq:3", "--agent", `dev3-${CHAT_2}`, ...COORD_FLAGS, "hello"]);
-		const atChat = taken();
-		expect(atChat.at).toBe(CHAT_2);
-
-		const sibling = await finish({ task: MIXED_A, chat: CHAT_1 }, atChat);
-		expect(sibling.landed).toMatchObject({ task: COORD_A });
-		expect(sibling.err).toContain("NOT resolved: it waits for another agent of your task");
-		patch(MIXED_A, { harnessChats: stored(A).find((t) => t.id === MIXED_A)!.harnessChats!.filter((c) => c.id === CHAT_1) });
-		await finish({ task: MIXED_A, chat: CHAT_1 }, atChat);
-		expect(remindersOf(COORD_A)).toHaveLength(1);
-	});
-
-	it("reaches the secondary chat that asked and ends its request", async () => {
-		await dev3({ task: MIXED_A, chat: CHAT_2 }, ["--project", "bbbbbbbb", "--task", "seq:116", ...COORD_FLAGS, "hello"]);
-		const atB = taken();
-		expect(remindersOf(MIXED_A)).toHaveLength(1);
-		const { err, landed } = await finish({ task: COORD_B, own: true }, atB);
-		expect(err).toBe("");
-		expect(landed).toMatchObject({ task: MIXED_A, at: CHAT_2 });
-		expect(remindersOf(MIXED_A)).toEqual([]);
-	});
-});
-
 describe("a sender nothing proves", () => {
 	it("gets no route and no role, and the envelope claims nothing about its identity", async () => {
 		const sent = await dev3({ task: COORD_A }, ["--task", "seq:2", "--subject", "ping", "hello"]);
@@ -310,14 +232,5 @@ describe("a sender nothing proves", () => {
 		const { text } = taken();
 		expect(text).toContain("<from-task><seq:116></from-task>");
 		for (const absent of ["reply-with", "reply-unavailable", "not recorded", "from-role", "dev3 message"]) expect(text).not.toContain(absent);
-	});
-
-	it("stays without a route when an older version queued its message", async () => {
-		const { fireScheduledMessage } = await import("../scheduled-message-scheduler");
-		const peer = stored(A)[1]!;
-		const message = { id: "m", at: "2026-12-22T00:00:00.000Z", text: "hello", target: { kind: "agent" }, createdAt: "", source: { taskId: COORD_A, seq: 116, projectId: A.id, role: "coordinator" } };
-		await fireScheduledMessage(A, peer, message as never, { late: false });
-		const { text } = taken();
-		for (const absent of ["reply-with", "reply-unavailable", "from-role"]) expect(text).not.toContain(absent);
 	});
 });

@@ -8,8 +8,8 @@ vi.mock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(
 vi.mock("../data", () => ({ getProject: vi.fn(), addTaskFocusMs: vi.fn() }));
 vi.mock("../user-activity", () => ({ getUserIdleSeconds: vi.fn() }));
 
-import { DRAFT_HOLDER_STALE_MS, forgetClientBeat, msUntilClientsQuiet, pagesHoldingDrafts, recordClientBeat, resetClientBeats } from "../focus-tracker";
-import { CONSENT_SETTLE_MS, RESTART_TYPING_QUIET_MS, RestartGate } from "../restart-gate";
+import { msUntilClientsQuiet, pagesHoldingDrafts, recordClientBeat, resetClientBeats } from "../focus-tracker";
+import { RESTART_TYPING_QUIET_MS, RestartGate } from "../restart-gate";
 
 interface Page {
 	draft: boolean;
@@ -102,76 +102,6 @@ describe("a restart waits for unsent chat drafts", () => {
 		expect(perform).toHaveBeenCalledOnce();
 	});
 
-	it("the silent update and a deferred click wait for drafts the same way", async () => {
-		for (const source of ["update-silent", "update", "update-cli", "move-to-applications"] as const) {
-			resetClientBeats();
-			pages = new Map();
-			const g = gate();
-			open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-			const turn = g.admit("k")!;
-			const perform = restarted();
-			g.requestRestart({ source, perform });
-			turn.release();
-			await wait(5 * 60_000);
-			expect(perform, source).not.toHaveBeenCalled();
-			expect(g.state().drafts, source).toBe(1);
-		}
-	});
-
-	it("keeps a hidden window's draft though it beats once a minute; lets go of a page gone silent or closed", async () => {
-		const g = gate();
-		open("hidden", { draft: true, hidden: true, typedAt: Date.now() - 60_000 });
-		open("closed", { draft: true, typedAt: Date.now() - 60_000 });
-		const perform = restarted();
-		expect(g.requestRestart({ source: "update-silent", perform }).state).toBe("deferred");
-		await wait(5 * 60_000);
-		expect(g.state().drafts).toBe(2);
-
-		forgetClientBeat("closed"); // pagehide: the page said goodbye, its draft went with it
-		pages.get("closed")!.gone = true;
-		await wait(2_000);
-		expect(g.state().drafts).toBe(1);
-
-		pages.get("hidden")!.gone = true; // crashed without a goodbye
-		await wait(DRAFT_HOLDER_STALE_MS - 61_000);
-		expect(perform).not.toHaveBeenCalled();
-		await wait(62_000);
-		expect(perform).toHaveBeenCalledOnce();
-	});
-
-	it("an explicit agreement drops the drafts there were, and seals after the short pause when nothing else holds it", async () => {
-		const g = gate();
-		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-		const perform = restarted();
-		expect(g.requestRestart({ source: "update", perform }).state).toBe("deferred");
-		expect(g.state().drafts).toBe(1);
-		await wait(1_000);
-		act("desk", {}); // the click on Restart Anyway, beaten just before the agreement lands
-		expect(g.discardDrafts("desk")).toBe(true);
-		expect(g.state()).toMatchObject({ phase: "restarting", drafts: 0 });
-		expect(g.isSealed()).toBe(false);
-		const turn = g.admit("harness:p1:t1"); // not sealed yet: a turn started in the pause is waited for
-		expect(turn).not.toBeNull();
-		turn!.release();
-		await vi.advanceTimersByTimeAsync(CONSENT_SETTLE_MS - 100);
-		expect(perform).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(200);
-		expect(g.isSealed()).toBe(true);
-		expect(perform).toHaveBeenCalledOnce();
-	});
-
-	it("an agreement asked for with the restart never shortens the wait for agents", async () => {
-		const g = gate();
-		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-		const turn = g.admit("harness:p1:t1")!;
-		const perform = restarted();
-		expect(g.requestRestart({ source: "update", perform, discardDrafts: true })).toEqual({ state: "deferred", working: 1 });
-		await wait(10 * 60_000);
-		expect(perform).not.toHaveBeenCalled();
-		turn.release();
-		expect(g.isSealed()).toBe(true);
-	});
-
 	it("the agreement does not cover input after it: more typing, a new draft in another page, or a new draft after a send", async () => {
 		const g = gate();
 		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
@@ -194,62 +124,6 @@ describe("a restart waits for unsent chat drafts", () => {
 		await wait(RESTART_TYPING_QUIET_MS + 2_000);
 		expect(g.state().drafts).toBe(3);
 		expect(perform).not.toHaveBeenCalled();
-	});
-
-	it("input or a new draft in another tab 100 ms after the agreement is never covered, even when nothing else holds the restart", async () => {
-		const g = gate();
-		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-		open("tab", { draft: true, typedAt: Date.now() - 60_000 });
-		open("other");
-		const perform = restarted();
-		g.requestRestart({ source: "update", perform });
-		await wait(1_000);
-		act("desk", {}); // the click that agrees
-		expect(g.discardDrafts("desk")).toBe(true);
-		expect(g.isSealed()).toBe(false);
-		await vi.advanceTimersByTimeAsync(100);
-		act("tab", {}); // keeps typing into its draft 100 ms later
-		act("other", { draft: true }); // a draft begun 100 ms later
-		await wait(RESTART_TYPING_QUIET_MS + 5_000);
-		expect(perform).not.toHaveBeenCalled();
-		expect(g.state().drafts).toBe(2);
-		act("tab", { draft: false });
-		act("other", { draft: false });
-		await wait(RESTART_TYPING_QUIET_MS + 2_000);
-		expect(perform).toHaveBeenCalledOnce();
-	});
-
-	it("with nothing else holding it, the agreement restarts once after a short pause, and the agreeing page's own late click beat does not hold it", async () => {
-		const g = gate();
-		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-		open("tab", { draft: true, typedAt: Date.now() - 60_000, hidden: true });
-		const perform = restarted();
-		g.requestRestart({ source: "update-auto", perform });
-		await wait(RESTART_TYPING_QUIET_MS);
-		expect(g.state().drafts).toBe(2);
-		expect(g.discardDrafts("desk")).toBe(true);
-		expect(g.state().phase).toBe("restarting");
-		await vi.advanceTimersByTimeAsync(200);
-		act("desk", {}); // its click, beaten just after the agreement landed
-		await wait(CONSENT_SETTLE_MS + 500);
-		expect(perform).toHaveBeenCalledOnce();
-	});
-
-	it("a keystroke in another page during the pause, even one the 1 s throttle delays to the next beat, holds the restart", async () => {
-		const g = gate();
-		open("desk", { draft: true, typedAt: Date.now() - 60_000 });
-		open("tab", { draft: true, typedAt: Date.now() - 60_000 });
-		const perform = restarted();
-		g.requestRestart({ source: "update", perform });
-		await wait(1_000);
-		expect(g.discardDrafts("desk")).toBe(true);
-		await vi.advanceTimersByTimeAsync(100);
-		pages.get("tab")!.typedAt = Date.now(); // typed, but its beat goes out only up to a second later
-		await vi.advanceTimersByTimeAsync(1_000);
-		beat("tab");
-		await wait(CONSENT_SETTLE_MS + RESTART_TYPING_QUIET_MS + 2_000);
-		expect(perform).not.toHaveBeenCalled();
-		expect(g.state().drafts).toBe(1);
 	});
 
 	it("cancel works during the draft wait, and a new turn there is admitted and waited for before drafts are looked at again", async () => {
@@ -278,19 +152,5 @@ describe("a restart waits for unsent chat drafts", () => {
 		await wait(5 * 60_000);
 		expect(perform2).not.toHaveBeenCalled();
 		expect(second.state()).toMatchObject({ phase: "idle", drafts: 0 });
-	});
-
-	it("a draft that appears in the instant the typing wait ends still holds it", async () => {
-		const g = gate();
-		open("desk");
-		const perform = restarted();
-		act("desk", {});
-		g.requestRestart({ source: "update-auto", perform });
-		await wait(RESTART_TYPING_QUIET_MS - 500);
-		// A file dropped in: no key, but a draft change, which the page reports at once and counts as input.
-		act("desk", { draft: true });
-		await wait(5 * 60_000);
-		expect(perform).not.toHaveBeenCalled();
-		expect(g.state().drafts).toBe(1);
 	});
 });

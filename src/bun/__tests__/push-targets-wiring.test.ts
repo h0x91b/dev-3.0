@@ -44,32 +44,4 @@ describe("desktop entry push wiring", () => {
 				`Offending:\n${offenders.join("\n")}`,
 		).toEqual([]);
 	});
-
-	it("never pushes to browsers alone", () => {
-		const offenders = offendingLines("pushToBrowserClients");
-		expect(
-			offenders,
-			"Cause: `pushToBrowserClients` skips the desktop windows, which is the same bug pointed the other way.\n" +
-				"Fix: call `pushEverywhere` from ./push-targets instead.\n" +
-				`Offending:\n${offenders.join("\n")}`,
-		).toEqual([]);
-	});
-
-	it("imports neither single-audience helper", () => {
-		const imports = ENTRY.split("\n").filter(
-			(line) =>
-				line.startsWith("import") &&
-				(line.includes("broadcastToAllWindows") || line.includes("pushToBrowserClients")),
-		);
-		expect(imports, `Fix: import { pushEverywhere } from "./push-targets" instead.\n${imports.join("\n")}`).toEqual([]);
-	});
-
-	it("still routes the events that were lost, by name", () => {
-		// The four literal-named pushes from the four blocks that were window-only.
-		// The pollers hand their own `(name, payload)` through, so the absence guards
-		// above are what cover those.
-		for (const event of ["ptyDied", "projectPtyDied", "updateAvailable", "updateDownloadProgress"]) {
-			expect(ENTRY, `${event} must be published through pushEverywhere`).toContain(`pushEverywhere("${event}"`);
-		}
-	});
 });

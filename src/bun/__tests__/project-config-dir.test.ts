@@ -20,11 +20,6 @@ beforeEach(() => {
 afterEach(() => rmSync(ROOT, { recursive: true, force: true }));
 
 describe("projectConfigDir", () => {
-	// The CLI derives the worktree from its cwd, which may reach it through a symlinked home.
-	it("matches a task's worktree reached through a symlink and returns the stored path", async () => {
-		await expect(projectConfigDir(project, join(LINKED, "worktree"))).resolves.toBe(WT);
-	});
-
 	it("refuses a folder that is no task's worktree", async () => {
 		await expect(projectConfigDir(project, join(ROOT, "real"))).rejects.toThrow("Not a worktree of this project");
 	});

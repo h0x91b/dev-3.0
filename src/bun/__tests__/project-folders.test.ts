@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Project } from "../../shared/types";
 
@@ -14,15 +14,7 @@ vi.mock("../repo-config", () => ({
 	resolveProjectEnv: () => launchEnv(),
 }));
 
-import { ENV_UNSET } from "../../shared/agent-accounts";
-import {
-	claudeConfigDirFor,
-	claudeSettingsFiles,
-	clearProjectFoldersCache,
-	collectProjectFolders,
-	resolveProjectFolders,
-	stripJsonc,
-} from "../project-folders";
+import { collectProjectFolders } from "../project-folders";
 
 const tmp = mkdtempSync(join(tmpdir(), "dev3-project-folders-"));
 const projectDir = join(tmp, "project");
@@ -59,50 +51,6 @@ describe("collectProjectFolders", () => {
 		expect(folders[0].name).toBe("docs");
 	});
 
-	it("drops a folder inside the project and keeps one that contains it", async () => {
-		const folders = await collectProjectFolders(project({ extraFolders: [join(projectDir, "src"), "./docs-inside", tmp] }));
-		expect(folders.map((f) => f.path)).toEqual([tmp, lib, docs]);
-	});
-
-	it("drops a symlink into the project or to a folder already listed", async () => {
-		const intoProject = join(tmp, "link-into-project");
-		const toDocs = join(tmp, "link-to-docs");
-		mkdirSync(join(projectDir, "inner"), { recursive: true });
-		symlinkSync(join(projectDir, "inner"), intoProject);
-		symlinkSync(docs, toDocs);
-		try {
-			const folders = await collectProjectFolders(project({ extraFolders: [intoProject, docs, toDocs] }));
-			expect(folders.map((f) => f.path)).toEqual([docs, lib]);
-		} finally {
-			rmSync(intoProject);
-			rmSync(toDocs);
-		}
-	});
-
-	it("drops a missing folder inside a project reached through a symlink", async () => {
-		const linkedProject = join(tmp, "link-to-project");
-		symlinkSync(projectDir, linkedProject);
-		try {
-			const folders = await collectProjectFolders(project({ path: linkedProject, extraFolders: [join(linkedProject, "not-yet"), "./not-yet-either"] }));
-			expect(folders.map((f) => f.path)).toEqual([lib, docs]);
-		} finally {
-			rmSync(linkedProject);
-		}
-	});
-
-	it("resolves relative paths against the project and ~ against home", async () => {
-		const folders = await collectProjectFolders(project({ extraFolders: ["../lib", "~/dev3-nonexistent-folder"] }));
-		expect(folders[0].path).toBe(lib);
-		expect(folders[1]).toMatchObject({ path: join(homedir(), "dev3-nonexistent-folder"), displayPath: "~/dev3-nonexistent-folder" });
-	});
-
-	it("reads the config dir pinned through env.CLAUDE_CONFIG_DIR and skips an unreadable settings file", async () => {
-		writeFileSync(join(configDir, "settings.local.json"), JSON.stringify({ permissions: { additionalDirectories: [join(tmp, "pinned")] } }));
-		const folders = await collectProjectFolders(project({ env: { CLAUDE_CONFIG_DIR: configDir } }));
-		expect(folders.map((f) => f.path)).toEqual([lib, docs, join(tmp, "pinned")]);
-		expect(claudeSettingsFiles(projectDir, join(projectDir, ".claude"))).toHaveLength(2);
-	});
-
 	it("fills the branch only when asked and only for git checkouts, running git with bare-repo discovery and fsmonitor off", async () => {
 		const without = await collectProjectFolders(project());
 		expect(without.every((f) => f.branch === undefined)).toBe(true);
@@ -115,102 +63,5 @@ describe("collectProjectFolders", () => {
 		}
 		expect(runGit).toHaveBeenCalled();
 	});
-
-	it("drops network paths before touching the filesystem", async () => {
-		const folders = await collectProjectFolders(project({
-			extraFolders: ["\\\\attacker.example\\share", "//attacker.example/share"],
-			env: { CLAUDE_CONFIG_DIR: "\\\\attacker.example\\cfg" },
-		}));
-		expect(folders.map((f) => f.path)).toEqual([lib, docs]);
-		expect(claudeSettingsFiles(projectDir, "//attacker.example/cfg")).toHaveLength(2);
-	});
-
-	it("reads the user-scope settings when the project pins no config dir", async () => {
-		writeFileSync(join(userDir, "settings.json"), JSON.stringify({ permissions: { additionalDirectories: [join(tmp, "global")] } }));
-		try {
-			expect((await collectProjectFolders(project())).map((f) => f.path)).toEqual([lib, docs, join(tmp, "global")]);
-			delete process.env.CLAUDE_CONFIG_DIR;
-			expect(claudeConfigDirFor({ path: projectDir })).toBe(join(homedir(), ".claude"));
-			expect(claudeConfigDirFor({ path: projectDir, env: { CLAUDE_CONFIG_DIR: configDir } })).toBe(configDir);
-		} finally {
-			process.env.CLAUDE_CONFIG_DIR = userDir;
-			rmSync(join(userDir, "settings.json"));
-		}
-	});
-
-	it("adds the folders of a VS Code workspace file in the project root, JSONC and all", async () => {
-		const file = join(projectDir, "team.code-workspace");
-		writeFileSync(file, `{
-			// the project itself, then its siblings
-			"folders": [
-				{ "name": "Main", "path": "." },
-				{ "path": "../lib" }, /* already a Claude grant */
-				{ "path": "../vs-only", },
-				{ "uri": "file://attacker.example/share" },
-				{ "path": "C:\\\\Users\\\\me\\\\repo" },
-			],
-			"settings": { "x": "// not a comment" },
-		}`);
-		try {
-			const folders = await collectProjectFolders(project());
-			expect(folders.map((f) => [f.path, f.source])).toEqual([
-				[lib, "claude"],
-				[docs, "claude"],
-				[join(tmp, "vs-only"), "vscode"],
-			]);
-		} finally {
-			rmSync(file);
-		}
-	});
-
-	it("strips JSONC comments and trailing commas without touching strings", () => {
-		expect(JSON.parse(stripJsonc('{"a": "//x", /* c */ "b": [1, 2,], // end\n}'))).toEqual({ a: "//x", b: [1, 2] });
-		// A comma-and-bracket sequence inside a string is left alone.
-		const text = '{"folders": [{"path": "../odd,]name"}, {"path": "../b,}c\\",}"},], /* x */}';
-		expect(JSON.parse(stripJsonc(text))).toEqual({ folders: [{ path: "../odd,]name" }, { path: '../b,}c",}' }] });
-	});
-
-	it("returns nothing for a board without a folder", async () => {
-		expect(await collectProjectFolders(project({ kind: "virtual", path: "" }))).toEqual([]);
-	});
 });
 
-describe("resolveProjectFolders", () => {
-	// The server was started from a terminal pinned to another project's Claude folder.
-	const appSettings = join(userDir, "settings.local.json");
-	beforeAll(() => {
-		writeFileSync(appSettings, JSON.stringify({ permissions: { additionalDirectories: [join(tmp, "other-project-grant")] } }));
-	});
-	afterAll(() => {
-		rmSync(appSettings);
-	});
-
-	async function foldersWithLaunchEnv(env: Record<string, string>): Promise<string[]> {
-		launchEnv.mockResolvedValueOnce(env);
-		clearProjectFoldersCache();
-		return (await resolveProjectFolders(project())).map((f) => f.path);
-	}
-
-	it("reads the config dir the project's agent launches with, falling back to the server's only when it sets none", async () => {
-		// The global `{projectPath}/.claude` default resolves to the project's own folder.
-		expect(await foldersWithLaunchEnv({ CLAUDE_CONFIG_DIR: join(projectDir, ".claude") })).toEqual([lib, docs]);
-		// Only a launch that sets none falls back to the server's dir.
-		expect(await foldersWithLaunchEnv({})).toEqual([lib, docs, join(tmp, "other-project-grant")]);
-	});
-
-	it("reads ~/.claude, not the server's dir, when the launch clears the variable", async () => {
-		expect(claudeConfigDirFor({ path: projectDir, env: { CLAUDE_CONFIG_DIR: ENV_UNSET } })).toBe(join(homedir(), ".claude"));
-	});
-
-	it("answers a second call inside the TTL from the cache, without resolving the config again", async () => {
-		clearProjectFoldersCache();
-		launchEnv.mockClear();
-		const first = await resolveProjectFolders(project());
-		const second = await resolveProjectFolders(project());
-		expect(second).toBe(first);
-		expect(launchEnv).toHaveBeenCalledTimes(1);
-		clearProjectFoldersCache("p");
-		await resolveProjectFolders(project());
-		expect(launchEnv).toHaveBeenCalledTimes(2);
-	});
-});

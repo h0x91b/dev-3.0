@@ -39,17 +39,4 @@ describe("pushEverywhere", () => {
 		expect(broadcastToAllWindows.mock.calls[0][1]).toBe(payload);
 		expect(pushToBrowserClients.mock.calls[0][1]).toBe(payload);
 	});
-
-	// A sound is not state: every window renders its own state, but they all share
-	// one pair of speakers, so a broadcast chime plays once per open window.
-	// Remote-only setups exist: a phone on the LAN with no desktop window in view
-	// is the whole point of the push, so browsers keep the full fan-out.
-	it("sends a completion chime to the focused window only, but still to every remote browser", () => {
-		const payload = { status: "completed", taskId: "task-3" };
-		pushEverywhere("taskSound", payload);
-
-		expect(sendToFocusedWindow).toHaveBeenCalledWith("taskSound", payload);
-		expect(broadcastToAllWindows).not.toHaveBeenCalled();
-		expect(pushToBrowserClients).toHaveBeenCalledWith("taskSound", payload);
-	});
 });

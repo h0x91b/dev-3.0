@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { existsSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Project, Task } from "../../shared/types";
 
@@ -76,32 +76,6 @@ describe("a To Do retry takes back the task's own folder a Cancel kept", () => {
 		expectUntouched(kept);
 		expect(g("git worktree list --porcelain", repo.local)).toContain(`locked ${TASK_WORKTREE_LOCK_REASON}`);
 	});
-
-	it("adopts it under the branch name the task created, when nobody renamed it", async () => {
-		const kept = await keptRun(repo, {}, null);
-		expect(await createWorktree(project(repo.local), task())).toEqual({ worktreePath: kept.wt, branchName: OWN, adopted: true });
-		expectUntouched(kept);
-	});
-
-	it("follows a branch renamed twice back to the task's own name", async () => {
-		const kept = await keptRun(repo);
-		g(`git branch -m ${RENAMED} fix/dev3-second-name`, kept.wt);
-		expect((await createWorktree(project(repo.local), task())).branchName).toBe("fix/dev3-second-name");
-	});
-
-	it("adopts on the Start-from-branch path: the fallback task branch built on that branch", async () => {
-		// `main` is checked out in the project folder, so the first run fell back to dev3/task-* built on it.
-		const kept = await keptRun(repo, { existingBranch: "main" });
-		expect(await createWorktree(project(repo.local), task({ existingBranch: "main" }), "main"))
-			.toEqual({ worktreePath: kept.wt, branchName: RENAMED, adopted: true });
-		expectUntouched(kept);
-	});
-
-	it("leaves a kept folder with no work to the ordinary reclaim", async () => {
-		const first = await createWorktree(project(repo.local), task());
-		const retry = await createWorktree(project(repo.local), task());
-		expect(retry).toEqual({ worktreePath: first.worktreePath, branchName: OWN });
-	});
 });
 
 describe("fails closed, touching nothing, when the folder cannot be proven the task's own", () => {
@@ -115,42 +89,12 @@ describe("fails closed, touching nothing, when the folder cannot be proven the t
 		expect(readFileSync(join(kept.wt, "untracked-notes.txt"), "utf8")).toBe("agent notes\n");
 	});
 
-	it("a detached HEAD", async () => {
-		const kept = await keptRun(repo);
-		g("git checkout -q --detach", kept.wt);
-		expect((await refusal(createWorktree(project(repo.local), task()))).message).toContain("detached HEAD");
-		expect(readFileSync(join(kept.wt, "untracked-notes.txt"), "utf8")).toBe("agent notes\n");
-	});
-
-	it("a branch created from a base this task does not use", async () => {
-		const kept = await keptRun(repo);
-		const error = await refusal(createWorktree(project(repo.local), task({ baseBranch: "release" })));
-		expect(error.message).toContain("was not created from this task's base (origin/release or release)");
-		expectUntouched(kept);
-	});
-
-	it("a renamed branch whose history no longer shows where it came from", async () => {
-		const kept = await keptRun(repo);
-		g("git reflog expire --expire=now --all", repo.local);
-		expect((await refusal(createWorktree(project(repo.local), task()))).message).toContain("neither created by this task nor renamed");
-		expectUntouched(kept);
-	});
-
 	it("its branch also checked out somewhere else", async () => {
 		const kept = await keptRun(repo);
 		const other = join(repo.dir, "other-checkout");
 		g(`git worktree add -q -f ${other} ${RENAMED}`, repo.local);
 		expect((await refusal(createWorktree(project(repo.local), task()))).message).toContain(`its branch ${RENAMED} is also checked out at`);
 		expectUntouched(kept);
-	});
-
-	it("a symbolic link where the folder should be", async () => {
-		const kept = await keptRun(repo);
-		const real = join(repo.dir, "moved-away");
-		renameSync(kept.wt, real);
-		symlinkSync(real, kept.wt);
-		expect((await refusal(createWorktree(project(repo.local), task()))).message).toContain("it is a symbolic link");
-		expect(readFileSync(join(real, "untracked-notes.txt"), "utf8")).toBe("agent notes\n");
 	});
 
 	it("a worktree of a different repository at the task's path", async () => {

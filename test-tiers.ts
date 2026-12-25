@@ -103,7 +103,6 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/__tests__/project-autoconfig.test.ts": { basis: "macos-spawn", why: "2.4 s, 19 tests at 124 ms (macOS)" },
 		"src/bun/__tests__/qa-scope-real-home.test.ts": { basis: "structural", why: "boots the headless app and a tmux server" },
 		"src/bun/__tests__/publish-release-cli.test.ts": { basis: "macos-spawn", why: "real bun, zstd, tar and git, ~100 spawns" },
-		"src/bun/__tests__/release-build-powershell.test.ts": { basis: "ci", why: "4.3 s, 6 tests at 723 ms (CI)" },
 		"src/bun/__tests__/reply-reminders-restart.test.ts": { basis: "macos-spawn", why: "40 s, 35 tests at 1143 ms (macOS)" },
 		"src/bun/__tests__/reply-route.test.ts": { basis: "ci", why: "1.7 s, 12 tests at 139 ms (CI)" },
 		"src/bun/__tests__/retained-workspace-adoption.test.ts": { basis: "macos-spawn", why: "5.5 s, 14 tests at 392 ms (macOS)" },

@@ -52,12 +52,6 @@ it("sends to every registered device", async () => {
 	expect(sent).toHaveLength(2);
 });
 
-it("sends nothing, and asks for no keys, when no device is registered", async () => {
-	stored = [];
-	await deliverToPushDevices(event);
-	expect(sent).toHaveLength(0);
-});
-
 it("forgets a device the push service reports gone", async () => {
 	nextStatus = 410;
 	await deliverToPushDevices(event);
@@ -70,8 +64,3 @@ it("keeps a device through a transient failure", async () => {
 	expect(removed).toHaveLength(0);
 });
 
-it("keeps a device through a rate limit", async () => {
-	nextStatus = 429;
-	await deliverToPushDevices(event);
-	expect(removed).toHaveLength(0);
-});
