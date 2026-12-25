@@ -37,6 +37,7 @@ import { isLoopbackListen, resolveListenHost } from "./remote-listen-host";
 import { ptyWsUrl } from "./pty-server-access";
 import { SHARED_MEDIA_ROUTE, serveSharedMedia } from "./shared-media-stream";
 import { FILE_LINK_ROUTE, serveFileLink } from "./file-links";
+import { isHashedAsset, serveHashedAsset } from "./hashed-assets";
 import { runAsRemoteRpc } from "./rpc-origin";
 
 const log = createLogger("remote-access");
@@ -299,7 +300,7 @@ export function escapesRoot(
  * Exported for testing. `staticRootOverride` lets tests point at a temp dir
  * without going through the lazily-resolved bundle path.
  */
-export async function serveStatic(pathname: string, staticRootOverride?: string): Promise<Response | null> {
+export async function serveStatic(pathname: string, staticRootOverride?: string, acceptEncoding: string | null = null): Promise<Response | null> {
 	const staticRoot = staticRootOverride ?? getStaticRoot();
 	let filePath = resolve(staticRoot, "." + pathname);
 
@@ -341,6 +342,8 @@ export async function serveStatic(pathname: string, staticRootOverride?: string)
 			},
 		});
 	}
+
+	if (isHashedAsset(pathname)) return serveHashedAsset(filePath, ext, contentType, acceptEncoding);
 
 	// Materialize the file into memory instead of handing Bun.serve a raw
 	// `Bun.file` blob. When the body is a Bun.file, Bun serves large files via
@@ -884,7 +887,7 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 			}
 
 			// ── Static files (no auth — UI code is not sensitive) ──
-			const resp = await serveStatic(url.pathname);
+			const resp = await serveStatic(url.pathname, undefined, req.headers.get("accept-encoding"));
 			if (resp) return resp;
 			return (await serveStatic("/")) || new Response("Not Found", { status: 404 });
 		},
