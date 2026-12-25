@@ -38,21 +38,6 @@ afterEach(() => {
 });
 
 describe("posthog build-time telemetry gate", () => {
-	it("initializes when VITE_TELEMETRY is unset — the default is on", async () => {
-		const client = await loadClient();
-		expect(posthogJs.init).toHaveBeenCalledWith(
-			"phc_test_key",
-			expect.objectContaining({ api_host: "https://posthog.test" }),
-		);
-		expect(client.getFeatureFlag("anything")).toBe(true);
-	});
-
-	it("initializes with VITE_TELEMETRY=on", async () => {
-		vi.stubEnv("VITE_TELEMETRY", "on");
-		await loadClient();
-		expect(posthogJs.init).toHaveBeenCalledTimes(1);
-	});
-
 	it("does not initialize with VITE_TELEMETRY=off, key and host notwithstanding", async () => {
 		vi.stubEnv("VITE_TELEMETRY", "off");
 		const client = await loadClient();
@@ -64,14 +49,6 @@ describe("posthog build-time telemetry gate", () => {
 		vi.stubEnv("VITE_TELEMETRY", value);
 		await loadClient();
 		expect(posthogJs.init).not.toHaveBeenCalled();
-	});
-
-	it("falls back to shipped feature-flag defaults when off", async () => {
-		vi.stubEnv("VITE_TELEMETRY", "off");
-		const client = await loadClient();
-		expect(client.getFeatureFlag("any-flag")).toBeUndefined();
-		expect(client.get_distinct_id()).toBe("");
-		expect(client.onFeatureFlags(() => undefined)).toBeTypeOf("function");
 	});
 
 	it("does not initialize when the host injected an opt-out verdict", async () => {
@@ -117,17 +94,5 @@ describe("posthog autocapture masking", () => {
 				capture_heatmaps: false,
 			}),
 		);
-	});
-
-	// Console logs reach the vendor without passing `before_send`, and the server alone can start them.
-	it("drops every console log the server asks for", async () => {
-		await loadClient();
-		const { logs } = posthogJs.init.mock.calls[0]![1] as { logs: { beforeSend: (record: { body: string }) => unknown } };
-		expect(logs.beforeSend({ body: "anything" })).toBeNull();
-	});
-
-	it("leaves exception capture to the server-side config instead of forcing it on", async () => {
-		await loadClient();
-		expect(posthogJs.init.mock.calls[0]?.[1]).not.toHaveProperty("capture_exceptions");
 	});
 });

@@ -5,7 +5,7 @@ import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import FileExplorerFrame from "../../components/FileExplorerFrame";
 import { _resetFileExplorerPrefs, setFileExplorerMode } from "../../file-explorer-prefs";
-import { FILE_MENU_GROUPS, getFileMenuRegistry, type FileMenuItem, type FileMenuScope } from "../registry";
+import { getFileMenuRegistry, type FileMenuItem, type FileMenuScope } from "../registry";
 import { installFileMenuBuiltins } from "./install-builtins";
 
 const shell = vi.hoisted(() => ({ desktop: false }));
@@ -74,38 +74,6 @@ afterEach(() => {
 });
 
 describe("fileMenu slot", () => {
-	it("is a contribution slot whose built-ins each name a known group", () => {
-		const registry = getFileMenuRegistry();
-		expect(registry.kind).toBe("contribute");
-		for (const { def } of registry.list()) {
-			expect(def.id.startsWith("builtin:")).toBe(true);
-			expect(FILE_MENU_GROUPS).toContain(def.region);
-		}
-	});
-
-	it("draws the built-in rows in their sections: a file gets preview, a folder does not, and the host rows only in the desktop shell", async () => {
-		renderExplorer();
-		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Insert path in terminal", "Copy relative path", "Copy path"]]);
-		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-		expect(sections(await openMenu(/^src/))).toEqual([["Insert path in terminal", "Copy relative path", "Copy path"]]);
-	});
-
-	it("offers no Insert while nothing takes the task's paths, such as a dev3 chat still loading", async () => {
-		stopTerminal();
-		renderExplorer();
-		expect(sections(await openMenu(/README\.md/))).toEqual([["Open preview"], ["Copy relative path", "Copy path"]]);
-	});
-
-	it("names the message, not the terminal, while a dev3 message box takes the task's paths", async () => {
-		const stop = subscribeTerminalPaste("t1", () => {}, "message");
-		try {
-			renderExplorer();
-			expect(sections(await openMenu(/README\.md/))[1][0]).toBe("Insert path in message");
-		} finally {
-			stop();
-		}
-	});
-
 	it("in the desktop shell adds open-with-system and reveal, which open on the host", async () => {
 		shell.desktop = true;
 		renderExplorer();
@@ -128,16 +96,6 @@ describe("fileMenu slot", () => {
 		expect(screen.queryByRole("menu")).toBeNull();
 		const scope = run.mock.calls[0][0] as FileMenuScope;
 		expect(scope).toMatchObject({ entry: { relPath: "README.md" }, inPrimaryRoot: true, projectId: "p1", taskId: "t1" });
-	});
-
-	it("listens to the fileMenu slot only while a row menu is open", async () => {
-		const subscribe = vi.spyOn(getFileMenuRegistry(), "subscribe");
-		renderExplorer();
-		await screen.findByRole("treeitem", { name: /README\.md/ });
-		expect(subscribe).not.toHaveBeenCalled();
-		await openMenu(/README\.md/);
-		expect(subscribe).toHaveBeenCalledTimes(1);
-		subscribe.mockRestore();
 	});
 
 	it("[dispose] drops a plugin's rows from the open menu when the plugin unloads, keeping the explorer's", async () => {

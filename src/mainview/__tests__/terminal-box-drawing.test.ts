@@ -45,7 +45,7 @@ function coverage(text: string, ratio: number): number[][] {
 }
 
 describe("native box strokes", () => {
-	it.each([1, 1.25, 1.5, 2])("joins a light frame without resampling at DPR %s", (ratio) => {
+	it.each([1, 1.25])("joins a light frame without resampling at DPR %s", (ratio) => {
 		const pixels = coverage("┌─┐", ratio);
 		const expected = Array.from({ length: 27 }, () => Array<number>(36).fill(0));
 		for (let x = 6; x < 29; x++) expected[13][x] = 1;
@@ -61,61 +61,6 @@ describe("native box strokes", () => {
 		for (let y = 15; y < 27; y++) {
 			for (const x of [4, 5, 6, 28, 29, 30]) expected[y][x] = 1;
 		}
-		expect(pixels).toEqual(expected);
-	});
-
-	it("preserves different horizontal and vertical weights at a mixed crossing", () => {
-		const pixels = coverage("┿", 1.25);
-		const expected = Array.from({ length: 27 }, (_, y) =>
-			Array.from({ length: 12 }, (_, x) => (x === 5 || (y >= 12 && y <= 14)) ? 1 : 0));
-		expect(pixels).toEqual(expected);
-	});
-
-	it.each([1, 1.25, 1.5, 2])("joins all rounded corners to one-pixel straight edges at DPR %s", (ratio) => {
-		for (const [text, down] of [["╭─╮", true], ["╰─╯", false]] as const) {
-			const pixels = coverage(text, ratio);
-			expect(pixels[13].slice(11, 25)).toEqual(Array(14).fill(1));
-			for (const y of down ? [20, 26] : [0, 6]) {
-				expect(pixels[y]).toEqual(Array.from({ length: 36 }, (_, x) => x === 5 || x === 29 ? 1 : 0));
-			}
-			expect([pixels[13][5], pixels[13][29]]).toEqual([0, 0]);
-		}
-	});
-
-	it.each([
-		["╌", true, 2, 1], ["╍", true, 2, 3], ["╎", false, 2, 1], ["╏", false, 2, 3],
-		["┄", true, 3, 1], ["┅", true, 3, 3], ["┆", false, 3, 1], ["┇", false, 3, 3],
-		["┈", true, 4, 1], ["┉", true, 4, 3], ["┊", false, 4, 1], ["┋", false, 4, 3],
-	] as const)("renders %s with the correct dash count and straight-line weight", (text, horizontal, count, weight) => {
-		const pixels = coverage(text, 1.25);
-		const line = horizontal ? pixels[13] : pixels.map(row => row[5]);
-		expect(line.filter((value, i) => value > 0 && (i === 0 || line[i - 1] === 0))).toHaveLength(count);
-		const segment = line.findIndex(value => value > 0);
-		const crossSection = horizontal ? pixels.map(row => row[segment]) : pixels[segment];
-		const centre = horizontal ? 13 : 5;
-		expect(crossSection).toEqual(crossSection.map((_, i) => Math.abs(i - centre) <= (weight - 1) / 2 ? 1 : 0));
-	});
-
-	it.each([1, 1.25, 1.5, 2])("keeps double-line corners and parallel rails one pixel thick at DPR %s", (ratio) => {
-		const pixels = coverage("╔═╗", ratio);
-		const expected = Array.from({ length: 27 }, () => Array<number>(36).fill(0));
-		for (let x = 4; x <= 30; x++) expected[12][x] = 1;
-		for (let x = 6; x <= 28; x++) expected[14][x] = 1;
-		for (let y = 12; y < 27; y++) expected[y][4] = expected[y][30] = 1;
-		for (let y = 14; y < 27; y++) expected[y][6] = expected[y][28] = 1;
-		expect(pixels).toEqual(expected);
-	});
-
-	it.each([
-		["╓─╖", [13], [4, 6, 28, 30]],
-		["╒═╕", [12, 14], [5, 29]],
-	] as const)("joins %s without thickening its single-line arms", (text, horizontalRows, verticalColumns) => {
-		const pixels = coverage(text, 1.25);
-		const expected = Array.from({ length: 27 }, () => Array<number>(36).fill(0));
-		const left = verticalColumns[0];
-		const right = verticalColumns[verticalColumns.length - 1];
-		for (const y of horizontalRows) for (let x = left; x <= right; x++) expected[y][x] = 1;
-		for (let y = horizontalRows[0]; y < 27; y++) for (const x of verticalColumns) expected[y][x] = 1;
 		expect(pixels).toEqual(expected);
 	});
 

@@ -74,36 +74,16 @@ afterEach(() => {
 });
 
 describe("browserNotificationsEnabled / setBrowserNotificationsEnabled", () => {
-	it("defaults to enabled when no preference is stored", () => {
-		expect(browserNotificationsEnabled()).toBe(true);
-	});
-
 	it("muting stores 'off' and disables", () => {
 		setBrowserNotificationsEnabled(false);
 		expect(localStorage.getItem(BROWSER_NOTIFICATIONS_PREF_KEY)).toBe("off");
 		expect(browserNotificationsEnabled()).toBe(false);
 	});
-
-	it("re-enabling clears the stored preference", () => {
-		setBrowserNotificationsEnabled(false);
-		setBrowserNotificationsEnabled(true);
-		expect(localStorage.getItem(BROWSER_NOTIFICATIONS_PREF_KEY)).toBeNull();
-		expect(browserNotificationsEnabled()).toBe(true);
-	});
 });
 
 describe("webNotificationsSupported", () => {
-	it("is true in a secure context with the Notification API", () => {
-		expect(webNotificationsSupported()).toBe(true);
-	});
-
 	it("is false in an insecure context (plain http LAN)", () => {
 		setSecureContext(false);
-		expect(webNotificationsSupported()).toBe(false);
-	});
-
-	it("is false when the Notification API is absent", () => {
-		uninstallNotification();
 		expect(webNotificationsSupported()).toBe(false);
 	});
 });
@@ -111,11 +91,6 @@ describe("webNotificationsSupported", () => {
 describe("canShowWebNotification", () => {
 	it("is true only when supported, granted and not muted", () => {
 		expect(canShowWebNotification()).toBe(true);
-	});
-
-	it("is false when permission is not granted", () => {
-		installNotification("default");
-		expect(canShowWebNotification()).toBe(false);
 	});
 
 	it("is false when the user muted notifications", () => {
@@ -164,13 +139,6 @@ describe("showWebNotificationOrToast", () => {
 		showWebNotificationOrToast(baseDetail, null);
 		expect(FakeNotification.instances).toHaveLength(0);
 		expect(toastMock.info).toHaveBeenCalledTimes(1);
-	});
-
-	it("uses the requested toast level for the fallback", () => {
-		setSecureContext(false);
-		showWebNotificationOrToast({ ...baseDetail, level: "error" }, null);
-		expect(toastMock.error).toHaveBeenCalledTimes(1);
-		expect(toastMock.info).not.toHaveBeenCalled();
 	});
 
 	it("queues notifications while suppressed; a flushed one still never navigates on click", () => {

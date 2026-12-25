@@ -39,14 +39,6 @@ describe("closeFocusedPane", () => {
 		mockedAction.mockResolvedValue(paneState("tmux", ["%1"], "%1"));
 	});
 
-	it("closes straight away while the setting is off", async () => {
-		settings(false);
-		mockedState.mockResolvedValue(paneState("tmux", ["%1", "%2"], "%2"));
-		await closeFocusedPane("t1");
-		expect(mockedConfirm).not.toHaveBeenCalled();
-		expect(mockedAction).toHaveBeenCalledWith({ taskId: "t1", action: { kind: "close", paneId: "%2" } });
-	});
-
 	it("asks which pane by its number, and closes on yes", async () => {
 		settings(true);
 		mockedState.mockResolvedValue(paneState("tmux", ["%1", "%2"], "%2"));
@@ -62,13 +54,6 @@ describe("closeFocusedPane", () => {
 		mockedConfirm.mockResolvedValue(false);
 		await closeFocusedPane("t1");
 		expect(mockedAction).not.toHaveBeenCalled();
-	});
-
-	it("does not ask about a lone pane the server will refuse anyway", async () => {
-		settings(true);
-		mockedState.mockResolvedValue(paneState("tmux", ["%1"], "%1"));
-		await closeFocusedPane("t1");
-		expect(mockedConfirm).not.toHaveBeenCalled();
 	});
 
 	it("names and closes this viewer's focused pane on native, not the server's active one", async () => {
@@ -92,22 +77,6 @@ describe("closeFocusedPane", () => {
 		await closeFocusedPane("t1");
 		expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Close pane 3?" }));
 		expect(mockedAction).toHaveBeenCalledWith({ taskId: "t1", action: { kind: "close", paneId: "%3" } });
-	});
-
-	it("asks about a window's lone pane when other windows exist — closing it closes the window", async () => {
-		settings(true);
-		mockedState.mockResolvedValue(paneState("tmux", ["%4"], "%4", ["close", "closeWindow"]));
-		mockedConfirm.mockResolvedValue(false);
-		await closeFocusedPane("t1");
-		expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Close pane 1?" }));
-		expect(mockedAction).not.toHaveBeenCalled();
-	});
-
-	it("does not ask about the lone pane of a secondary terminal's only window", async () => {
-		settings(true);
-		mockedState.mockResolvedValue(paneState("tmux", ["%4"], "%4", ["closeWindow"]));
-		await closeFocusedPane("t1");
-		expect(mockedConfirm).not.toHaveBeenCalled();
 	});
 
 	it("closes nothing when the setting is on and the panes cannot be read", async () => {

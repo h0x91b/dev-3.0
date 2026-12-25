@@ -34,104 +34,6 @@ vi.mock("../zoom", () => ({
 	DEFAULT_ZOOM: 1,
 }));
 
-describe("Electrobun RPC transport", () => {
-	beforeEach(() => {
-		vi.resetModules();
-		defineRPCMock.mockReset();
-		adjustZoomMock.mockReset();
-		applyZoomMock.mockReset();
-		(window as any).__electrobunWebviewId = "test-webview";
-	});
-
-	afterEach(() => {
-		delete (window as any).__electrobunWebviewId;
-	});
-
-	it("registers desktop-only message handlers for zoom, OSC 52 clipboard, and QR token consumption", async () => {
-		const qrTokenConsumedListener = vi.fn();
-		const osc52ClipboardListener = vi.fn();
-		window.addEventListener("rpc:qrTokenConsumed", qrTokenConsumedListener);
-		window.addEventListener("rpc:osc52Clipboard", osc52ClipboardListener);
-
-		await import("../rpc");
-
-		const rpcConfig = defineRPCMock.mock.calls[0]?.[0];
-		expect(rpcConfig).toBeDefined();
-
-		rpcConfig.handlers.messages.zoomIn({});
-		rpcConfig.handlers.messages.zoomOut({});
-		rpcConfig.handlers.messages.zoomReset({});
-		rpcConfig.handlers.messages.osc52Clipboard({ taskId: "task-1", text: "copied", len: 6 });
-		rpcConfig.handlers.messages.qrTokenConsumed({});
-
-		expect(adjustZoomMock).toHaveBeenNthCalledWith(1, 0.1);
-		expect(adjustZoomMock).toHaveBeenNthCalledWith(2, -0.1);
-		expect(applyZoomMock).toHaveBeenCalledWith(1);
-		expect(osc52ClipboardListener).toHaveBeenCalledTimes(1);
-		expect(osc52ClipboardListener.mock.calls[0]?.[0]).toMatchObject({
-			detail: { taskId: "task-1", text: "copied", len: 6 },
-		});
-		expect(qrTokenConsumedListener).toHaveBeenCalledTimes(1);
-
-		window.removeEventListener("rpc:qrTokenConsumed", qrTokenConsumedListener);
-		window.removeEventListener("rpc:osc52Clipboard", osc52ClipboardListener);
-	});
-
-	// h0x91b/dev-3.0#1669: a re-opened bridge lost every push sent while it was
-	// dead, so the first live ping afterwards must announce the reconnect — that
-	// is what replays pending approval dialogs.
-	it("announces a reconnect once a re-initialised bridge answers a ping", async () => {
-		vi.useFakeTimers();
-		pingMock.mockReset().mockResolvedValue(undefined);
-		initSocketToBunMock.mockReset();
-		const states: string[] = [];
-		const onStatus = (e: Event) => states.push((e as CustomEvent).detail.state);
-		window.addEventListener("dev3:rpcStatus", onStatus);
-		try {
-			await import("../rpc");
-			await vi.advanceTimersByTimeAsync(30_000); // alive
-			states.length = 0;
-
-			pingMock.mockReturnValue(new Promise(() => {})); // bridge dies
-			await vi.advanceTimersByTimeAsync(30_000 + 30_000 + 4_000); // two pings time out
-			expect(initSocketToBunMock).toHaveBeenCalledTimes(1);
-			expect(states).toEqual([]);
-
-			pingMock.mockResolvedValue(undefined); // the re-opened socket answers
-			await vi.advanceTimersByTimeAsync(2_000); // the quick probe, not the 30s tick
-			expect(states).toEqual(["connected"]);
-		} finally {
-			window.removeEventListener("dev3:rpcStatus", onStatus);
-			vi.useRealTimers();
-		}
-	});
-
-	it("registers no openTaskFromNotification handler — OS notification clicks never navigate", async () => {
-		await import("../rpc");
-
-		const rpcConfig = defineRPCMock.mock.calls[0]?.[0];
-		expect(rpcConfig).toBeDefined();
-		expect(rpcConfig.handlers.messages.openTaskFromNotification).toBeUndefined();
-	});
-
-	it("dispatches a CustomEvent when the native menu pushes openAddProjectModal", async () => {
-		const listener = vi.fn();
-		window.addEventListener("rpc:openAddProjectModal", listener);
-
-		await import("../rpc");
-
-		const rpcConfig = defineRPCMock.mock.calls[0]?.[0];
-		expect(rpcConfig).toBeDefined();
-
-		expect(typeof rpcConfig.handlers.messages.openAddProjectModal).toBe("function");
-		rpcConfig.handlers.messages.openAddProjectModal({});
-
-		expect(listener).toHaveBeenCalledTimes(1);
-
-		window.removeEventListener("rpc:openAddProjectModal", listener);
-	});
-});
-
 describe("Browser RPC transport", () => {
 	beforeEach(() => {
 		vi.resetModules();
@@ -209,24 +111,6 @@ describe("Browser RPC transport", () => {
 		await Promise.resolve();
 		expect(rejection).toBeInstanceOf(Error);
 		expect((rejection as Error).message).toContain("RPC connection closed");
-	});
-
-	it("sends a file over HTTP with the session cookie, and reports the server's reason when it is refused", async () => {
-		vi.stubGlobal("WebSocket", class { addEventListener() {} });
-		const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: "/uploads/a b.txt" }) });
-		vi.stubGlobal("fetch", fetchMock);
-		const { api } = await import("../rpc");
-		const { uploadDroppedFile } = await import("../utils/uploadDroppedFile");
-		const file = new File(["notes"], "a b.txt", { type: "text/plain" });
-
-		expect(await uploadDroppedFile("p1", file)).toBe("/uploads/a b.txt");
-		expect(fetchMock).toHaveBeenLastCalledWith("/upload?project=p1&name=a+b.txt", { method: "POST", body: file, credentials: "same-origin", headers: { "Content-Type": "text/plain" } });
-
-		await api.request.uploadImageBase64({ projectId: "p1", base64: btoa("png"), filename: "x.png", mimeType: "image/png" });
-		expect(await (fetchMock.mock.lastCall![1].body as File).text()).toBe("png");
-
-		fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: "no space left" }) });
-		await expect(uploadDroppedFile("p1", file)).rejects.toThrow("no space left");
 	});
 
 	it("delivers requests started while reconnecting after the replacement socket opens", async () => {

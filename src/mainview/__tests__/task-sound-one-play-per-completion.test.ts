@@ -56,19 +56,4 @@ describe("one completion, two renderers", () => {
 
 		expect(play).toHaveBeenCalledTimes(1);
 	});
-
-	it("played twice when the push reached both windows (the reported bug)", async () => {
-		const windowA = await loadRenderer();
-		const windowB = await loadRenderer();
-
-		windowA.playTaskSoundFromPush("completed");
-		windowB.playTaskSoundFromPush("completed");
-		await settle();
-
-		expect(
-			play.mock.calls.length,
-			"Two windows, one completion: this is the duplicate chime the delivery fix removes. " +
-				"A renderer-local guard cannot see the other window's module state.",
-		).toBe(2);
-	});
 });

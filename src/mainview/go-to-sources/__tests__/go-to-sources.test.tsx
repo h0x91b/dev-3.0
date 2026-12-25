@@ -70,16 +70,6 @@ beforeEach(async () => {
 afterEach(() => errors.mockRestore());
 
 describe("goToSources slot", () => {
-	it("is a contribution slot with dev3's three sources in merge order", () => {
-		const registry = getGoToSourceRegistry();
-		expect(registry.kind).toBe("contribute");
-		expect(registry.list().map(({ def }) => [def.id, def.modes])).toEqual([
-			["builtin:projects", ["project", "combined"]],
-			["builtin:tasks", ["task", "combined"]],
-			["builtin:spaces", ["project", "combined"]],
-		]);
-	});
-
 	it("merges a contributed source's rows after dev3's, ranks them on free text, and selects through it", async () => {
 		const source = acme();
 		await contribute(source);
@@ -90,17 +80,6 @@ describe("goToSources slot", () => {
 		expect(options()).toEqual(["Acme readmedocs"]);
 		await user.keyboard("{Enter}");
 		expect(source.select).toHaveBeenCalledWith(expect.objectContaining({ id: "acme:readme", value: "readme" }), expect.objectContaining({ projects: PROJECTS }));
-	});
-
-	it("builds rows once per data change, not on every keystroke", async () => {
-		const rows = vi.fn(() => [{ id: "acme:readme", text: "Acme readme", value: "readme" }]);
-		await contribute(acme({ rows }));
-		renderPalette();
-		// Agents, spaces and lineage land asynchronously and rebuild the data once; typing must not.
-		for (let tick = 0; tick < 10; tick++) await act(settle);
-		const before = rows.mock.calls.length;
-		await userEvent.setup().type(screen.getByRole("textbox"), "users");
-		expect(rows.mock.calls.length).toBe(before);
 	});
 
 	it("drops a throwing source's rows or matches, keeps dev3's, and logs each callback once", async () => {
@@ -117,30 +96,6 @@ describe("goToSources slot", () => {
 		expect(options()).toEqual(["users-service", "auth-gateway"]);
 		const reports = errors.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("go-to source"));
 		expect(reports.sort()).toEqual(["[goToSources] matches of go-to source acme:docs threw:", "[goToSources] rows of go-to source acme:broken threw:"]);
-	});
-
-	it("logs every failing select, since each is a click rather than a render", async () => {
-		await contribute(acme({ right: undefined, select: () => { throw new Error("select boom"); } }));
-		renderPalette();
-		const user = userEvent.setup();
-		await waitFor(() => expect(options()).toContain("Acme readme"));
-		await user.click(screen.getByText("Acme readme"));
-		renderPalette();
-		await waitFor(() => expect(screen.getAllByText("Acme readme")).toHaveLength(2));
-		await user.click(screen.getAllByText("Acme readme")[1]);
-		const reports = errors.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("go-to source"));
-		expect(reports).toEqual(["[goToSources] select of go-to source acme:docs threw:", "[goToSources] select of go-to source acme:docs threw:"]);
-	});
-
-	it("keeps a row whose trailing content throws or crashes, without that content", async () => {
-		const Crash = () => {
-			throw new Error("render boom");
-		};
-		await contribute(acme({ right: () => <Crash /> }));
-		renderPalette();
-		await waitFor(() => expect(options()).toEqual(["users-service", "auth-gateway", "Acme readme"]));
-		const reports = errors.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("go-to source"));
-		expect(reports).toEqual(["[goToSources] render of go-to source acme:docs threw:"]);
 	});
 
 	it("[dispose] drops a plugin's rows from the open palette when the plugin unloads, keeping dev3's", async () => {

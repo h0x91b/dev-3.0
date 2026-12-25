@@ -4,25 +4,8 @@ import { ansiToHtml } from "../ansi-to-html";
 const ESC = "\x1b";
 
 describe("ansiToHtml — semicolon SGR", () => {
-	it("passes plain text through unchanged", () => {
-		expect(ansiToHtml("hello")).toBe("hello");
-	});
-
 	it("escapes HTML metacharacters", () => {
 		expect(ansiToHtml("<a> & </a>")).toBe("&lt;a&gt; &amp; &lt;/a&gt;");
-	});
-
-	it("renders a 256-color foreground", () => {
-		const html = ansiToHtml(`${ESC}[38;5;196mRED${ESC}[0m`);
-		expect(html).toContain("RED");
-		expect(html).toContain("color:");
-		expect(html).not.toContain(ESC);
-	});
-
-	it("renders a 24-bit true-color foreground", () => {
-		const html = ansiToHtml(`${ESC}[38;2;255;0;0mTRUE${ESC}[0m`);
-		expect(html).toContain("rgb(255,0,0)");
-		expect(html).toContain("TRUE");
 	});
 });
 

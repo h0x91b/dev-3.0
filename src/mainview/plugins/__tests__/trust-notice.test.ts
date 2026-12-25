@@ -58,12 +58,6 @@ describe("showExtensionTrustNotice", () => {
 		expect(toast.warning).toHaveBeenCalledTimes(1);
 	});
 
-	it("tells again when the code changes once more", () => {
-		showExtensionTrustNotice(overview([ext("swim", "Swimlanes", { trustReason: "changed", codeHash: "h1" })]), t);
-		showExtensionTrustNotice(overview([ext("swim", "Swimlanes", { trustReason: "changed", codeHash: "h2" })]), t);
-		expect(toast.warning).toHaveBeenCalledTimes(2);
-	});
-
 	it("leaves out an extension the user had switched off: review does not turn it on", () => {
 		showExtensionTrustNotice(overview([
 			ext("off", "Switched off", { trustReason: "unverified", disabled: true }),

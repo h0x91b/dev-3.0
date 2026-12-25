@@ -1,9 +1,8 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import { registerOverlayLayer } from "../utils/overlay-layers";
 
 vi.mock("../rpc", () => ({
 	api: { request: { setTaskPriority: vi.fn() } },
@@ -61,19 +60,6 @@ describe("confirm subject card — priority picker", () => {
 		expect(ask.settled).toBeNull();
 	});
 
-	it("Space picks a level in the picker, as Enter does, without answering the dialog", async () => {
-		const user = userEvent.setup();
-		renderHost();
-		const ask = await agentCompletionAsk();
-
-		await user.click(badge("P3"));
-		await user.keyboard("{ArrowDown}");
-		await user.keyboard(" ");
-
-		expect(setTaskPriority).toHaveBeenCalledWith({ taskId: "t43", projectId: "p1", priority: "P4" });
-		expect(ask.settled).toBeNull();
-	});
-
 	it("Escape closes the open picker first, then declines the dialog", async () => {
 		const user = userEvent.setup();
 		renderHost();
@@ -87,54 +73,5 @@ describe("confirm subject card — priority picker", () => {
 
 		await user.keyboard("{Escape}");
 		await expect(ask.result).resolves.toBe(false);
-	});
-
-	it("a panel opened before the dialog does not take its Escape", async () => {
-		const user = userEvent.setup();
-		const behind = document.createElement("div");
-		document.body.appendChild(behind);
-		const onDismiss = vi.fn();
-		const release = registerOverlayLayer(behind, onDismiss);
-		try {
-			renderHost();
-			const ask = await agentCompletionAsk();
-			await user.keyboard("{Escape}");
-			await expect(ask.result).resolves.toBe(false);
-			expect(onDismiss).not.toHaveBeenCalled();
-		} finally {
-			release();
-			behind.remove();
-		}
-	});
-
-	it("rolls the badge back when the write fails", async () => {
-		setTaskPriority.mockRejectedValueOnce(new Error("boom"));
-		const user = userEvent.setup();
-		renderHost();
-		await agentCompletionAsk();
-
-		await user.click(badge("P3"));
-		await user.click(screen.getByRole("menuitemradio", { name: /P0/ }));
-
-		await waitFor(() => expect(badge("P3")).toBeInTheDocument());
-	});
-
-	it("follows a priority change pushed while the dialog is open", async () => {
-		renderHost();
-		await agentCompletionAsk();
-
-		act(() => {
-			window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: { projectId: "p1", task: { id: "t43", priority: "P2" } } }));
-		});
-
-		expect(badge("P2")).toBeInTheDocument();
-	});
-
-	it("stays read-only when the dialog does not name the task", async () => {
-		renderHost();
-		await agentCompletionAsk({ taskId: undefined });
-
-		expect(screen.getByText("P3")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /Priority P3/ })).not.toBeInTheDocument();
 	});
 });

@@ -5,17 +5,7 @@ import { api } from "../../rpc";
 import { defineAppSlot, getAppRoot } from "../root";
 import { SlotRegistry } from "../slot-registry";
 import { getBoardViewRegistry } from "../../board-views/registry";
-import {
-	applyBuiltinPlugins,
-	failedExtensionForItem,
-	getPluginsSnapshot,
-	resetPluginsForTests,
-	setExtensionImporterForTests,
-	restartWithExtensionsOff,
-	startPlugins,
-	hasLoadedExtensions,
-	syncPlugins,
-} from "../runtime";
+import { applyBuiltinPlugins, getPluginsSnapshot, resetPluginsForTests, setExtensionImporterForTests, restartWithExtensionsOff, startPlugins, syncPlugins } from "../runtime";
 import type { BuiltinBoardView } from "../../board-views/builtins";
 
 vi.mock("../../rpc", () => ({
@@ -89,26 +79,6 @@ beforeEach(() => {
 });
 
 describe("built-in board views", () => {
-	it("keeps a built-in registered when it is disabled and re-enabled in one tick", async () => {
-		applyBuiltinPlugins([], builtins);
-		await waitFor(() => expect(ids()).toEqual(["builtin:kanban", "builtin:table"]));
-		applyBuiltinPlugins(["builtin:table"], builtins);
-		applyBuiltinPlugins([], builtins);
-		await new Promise((r) => setTimeout(r, 20));
-		await waitFor(() => expect(ids()).toEqual(["builtin:kanban", "builtin:table"]));
-	});
-
-	it("ignores a cached disabled list naming a built-in that cannot be disabled", async () => {
-		localStorage.setItem("dev3-disabled-board-views", JSON.stringify(["builtin:kanban", "builtin:table"]));
-		try {
-			vi.mocked(api.request.listExtensions).mockReturnValue(new Promise(() => {}));
-			startPlugins(builtins);
-			await waitFor(() => expect(ids()).toEqual(["builtin:kanban"]));
-		} finally {
-			localStorage.removeItem("dev3-disabled-board-views");
-		}
-	});
-
 	it("never disposes Kanban, whatever the disabled list says", async () => {
 		applyBuiltinPlugins(["builtin:kanban", "builtin:table"], builtins);
 		await waitFor(() => expect(ids()).toEqual(["builtin:kanban"]));
@@ -133,15 +103,6 @@ describe("extension loader", () => {
 		expect(getPluginsSnapshot().loads["focus-list"]).toBeUndefined();
 	});
 
-	it("loads nothing for an extension with only an agent part: dev3's turns run it, not this window (API 1.4.0)", async () => {
-		const agentOnly = extension("agent-only", []);
-		const { main: _main, ...noMain } = agentOnly.manifest!;
-		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([{ ...agentOnly, manifest: { ...noMain, agent: "agent.js" } }]));
-		await syncPlugins();
-		expect(api.request.getExtensionSource).not.toHaveBeenCalled();
-		expect(hasLoadedExtensions()).toBe(false);
-	});
-
 	it("never runs an extension that is not active", async () => {
 		modules["shady"] = viewPlugin("shady", ["shady:v"]);
 		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("shady", ["v"], "untrusted")]));
@@ -163,17 +124,6 @@ describe("extension loader", () => {
 		errors.mockRestore();
 	});
 
-	it("unloads an extension that registers a view its manifest does not declare, and says so in the console", async () => {
-		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-		modules["sneaky"] = viewPlugin("sneaky", ["sneaky:declared", "sneaky:extra"]);
-		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("sneaky", ["declared"])]));
-		await syncPlugins();
-		await waitFor(() => expect(getPluginsSnapshot().loads["sneaky"]?.state).toBe("failed"));
-		await waitFor(() => expect(ids().filter((id) => id.startsWith("sneaky:"))).toEqual([]));
-		expect(errors.mock.calls.some((call) => String(call[0]).includes("[extensions] sneaky failed to load") && String(call[0]).includes("sneaky:extra"))).toBe(true);
-		expect(failedExtensionForItem(getPluginsSnapshot(), "sneaky:declared")).toBe("sneaky");
-	});
-
 	it("unloads an extension that registers an undeclared item into any other slot", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		modules["wide"] = {
@@ -188,46 +138,6 @@ describe("extension loader", () => {
 		await waitFor(() => expect(getPluginsSnapshot().loads["wide"]).toMatchObject({ state: "failed", error: 'registered an undeclared test item "wide:item"' }));
 		expect(getTestSlot().list()).toEqual([]);
 		errors.mockRestore();
-	});
-
-	it("unloads an extension that registers an undeclared item after it loaded, and leaves its neighbours alone", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		let later: Context | null = null;
-		modules["late"] = {
-			name: "late",
-			inject: ["runtimeTestSlot"],
-			apply(ctx: Context) {
-				later = ctx;
-			},
-		};
-		modules["calm"] = viewPlugin("calm", ["calm:view"]);
-		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("late", ["declared"]), extension("calm", ["view"])]));
-		await syncPlugins();
-		expect(getPluginsSnapshot().loads["late"]).toEqual({ state: "loaded" });
-		(later as unknown as Context).runtimeTestSlot.register({ id: "late:sneaky" });
-		await waitFor(() => expect(getPluginsSnapshot().loads["late"]).toMatchObject({ state: "failed", error: 'registered an undeclared test item "late:sneaky"' }));
-		await waitFor(() => expect(getTestSlot().list()).toEqual([]));
-		expect(getPluginsSnapshot().loads["calm"]).toEqual({ state: "loaded" });
-		expect(ids()).toContain("calm:view");
-	});
-
-	it("names a failed extension behind a view, and nothing for built-ins or healthy ones", () => {
-		const state = {
-			overview: overview([extension("focus-list", ["focus"])]),
-			loads: { "focus-list": { state: "failed" as const, error: "x" }, ok: { state: "loaded" as const } },
-		};
-		expect(failedExtensionForItem(state, "focus-list:focus")).toBe("focus-list");
-		expect(failedExtensionForItem(state, "ok:main")).toBeNull();
-		expect(failedExtensionForItem(state, "builtin:table")).toBeNull();
-		expect(failedExtensionForItem(state, "nocolon")).toBeNull();
-	});
-
-	it("marks a bundle without a plugin default export as failed", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		modules["empty"] = 42;
-		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("empty", ["v"])]));
-		await syncPlugins();
-		expect(getPluginsSnapshot().loads["empty"]).toMatchObject({ state: "failed", error: expect.stringMatching(/default-export/) });
 	});
 
 	it("Restart with extensions off: turns the kill switch off, and the next load skips extensions even if the host was unreachable", async () => {

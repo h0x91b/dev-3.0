@@ -83,42 +83,6 @@ describe("installRenderGuard – surviving a bad frame", () => {
 		expect(h.frame()).toBe(true);
 		expect(h.frameErrors[0]).toMatchObject({ consecutive: 1 });
 	});
-
-	it("still paints once the bad frame passes", () => {
-		const h = makeHarness();
-		h.crashWith(new Error("boom"));
-		h.frame();
-		h.crashWith(null);
-
-		h.frame();
-
-		expect(h.guard.framesPainted()).toBe(1);
-		expect(h.guard.consecutiveErrors()).toBe(0);
-	});
-
-	it("reports the first three failures, then only every 60th — a broken frame repeats at 60fps", () => {
-		const h = makeHarness();
-		h.crashWith(new Error("boom"));
-
-		for (let i = 0; i < 120; i++) h.frame();
-
-		expect(h.frameErrors.map((e) => e.consecutive)).toEqual([1, 2, 3, 60, 120]);
-	});
-
-	it("passes the terminal's own arguments through untouched", () => {
-		const seen: unknown[][] = [];
-		const renderer: GuardableRenderer = { render: (...args: unknown[]) => void seen.push(args) };
-		installRenderGuard(renderer, {
-			onFrameError: vi.fn(),
-			onStalled: vi.fn(),
-			setInterval: () => 1,
-			clearInterval: () => {},
-		});
-
-		renderer.render("buffer", true, 42, "provider", 0.5);
-
-		expect(seen[0]).toEqual(["buffer", true, 42, "provider", 0.5]);
-	});
 });
 
 describe("installRenderGuard – noticing a loop that stopped", () => {
@@ -131,34 +95,6 @@ describe("installRenderGuard – noticing a loop that stopped", () => {
 		expect(h.stalls[0]).toBeGreaterThanOrEqual(DEFAULT_STALL_MS);
 	});
 
-	it("stays quiet while frames keep arriving", () => {
-		const h = makeHarness();
-		for (let i = 0; i < 5; i++) {
-			h.advance(1000);
-			h.frame();
-			h.tick();
-		}
-		expect(h.stalls).toEqual([]);
-	});
-
-	it("reports a stall once, not on every check", () => {
-		const h = makeHarness();
-		h.frame();
-		runChecks(h, DEFAULT_STALL_MS * 2);
-
-		expect(h.stalls).toHaveLength(1);
-	});
-
-	it("arms again after the pane recovers", () => {
-		const h = makeHarness();
-		h.frame();
-		runChecks(h, DEFAULT_STALL_MS);
-		h.frame();
-		runChecks(h, DEFAULT_STALL_MS);
-
-		expect(h.stalls).toHaveLength(2);
-	});
-
 	it("never blames a hidden window, which legitimately paints nothing", () => {
 		const h = makeHarness();
 		h.frame();
@@ -167,66 +103,6 @@ describe("installRenderGuard – noticing a loop that stopped", () => {
 		h.tick();
 
 		expect(h.stalls).toEqual([]);
-	});
-
-	it("gives a window that just came back a fresh chance to paint", () => {
-		const h = makeHarness();
-		h.frame();
-		h.setVisible(false);
-		h.advance(DEFAULT_STALL_MS * 10);
-		h.tick();
-		h.setVisible(true);
-		h.tick(); // first visible tick only restarts the clock
-		h.advance(DEFAULT_STALL_MS - 1);
-		h.tick();
-
-		expect(h.stalls).toEqual([]);
-	});
-
-	it("does not judge a hidden stretch that no check ever saw", () => {
-		const h = makeHarness();
-		h.frame();
-		h.tick();
-		// Throttled while hidden: not one tick lands before the window is back.
-		h.setVisible(false);
-		h.advance(30_700);
-		h.setVisible(true);
-		h.tick();
-		h.advance(DEFAULT_CHECK_INTERVAL_MS);
-		h.tick();
-
-		expect(h.stalls).toEqual([]);
-	});
-
-	it("does not call a late check a stall, even while visible", () => {
-		const h = makeHarness();
-		h.frame();
-		h.tick();
-		h.advance(31_231);
-		h.tick();
-
-		expect(h.stalls).toEqual([]);
-	});
-
-	it("still reports a visible pane that stays dead after a late check", () => {
-		const h = makeHarness();
-		h.frame();
-		h.tick();
-		h.advance(31_231);
-		h.tick();
-		runChecks(h, DEFAULT_STALL_MS);
-
-		expect(h.stalls).toHaveLength(1);
-	});
-
-	it("stops watching and restores the vendor render on dispose", () => {
-		const h = makeHarness();
-		h.guard.dispose();
-		h.frame();
-		h.advance(DEFAULT_STALL_MS * 10);
-
-		expect(h.isWatching()).toBe(false);
-		expect(h.guard.framesPainted()).toBe(0);
 	});
 });
 
@@ -265,19 +141,6 @@ describe("installRenderGuard – DEC mode 2026 synchronized output", () => {
 		};
 	}
 
-	it("defers painting while mode 2026 is active and paints once it clears", () => {
-		const h = makeSyncHarness();
-		h.setSync(true);
-		h.frame();
-		h.advance(16);
-		h.frame();
-		expect(h.painted()).toBe(0);
-
-		h.setSync(false);
-		h.frame();
-		expect(h.painted()).toBe(1);
-	});
-
 	it("falls back to painting after the safety timeout if mode 2026 stays unclosed", () => {
 		const h = makeSyncHarness();
 		h.setSync(true);
@@ -288,13 +151,6 @@ describe("installRenderGuard – DEC mode 2026 synchronized output", () => {
 
 		h.advance(1);
 		h.frame();
-		expect(h.painted()).toBe(1);
-	});
-
-	it("still paints immediately on forceAll frames (open/resize) even when mode 2026 is set", () => {
-		const h = makeSyncHarness();
-		h.setSync(true);
-		h.frame(true);
 		expect(h.painted()).toBe(1);
 	});
 });

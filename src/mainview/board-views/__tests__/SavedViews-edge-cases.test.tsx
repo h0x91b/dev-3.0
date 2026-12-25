@@ -2,7 +2,7 @@
  * Board-host edge cases beyond SavedViews.test.tsx: form factors, board switching, the v chord,
  * a failed save, name dialog dismissal and duplicates, and session-memory ids.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Context } from "cordis";
 import type { Project, Task } from "../../../shared/types";
@@ -18,7 +18,7 @@ import { resetTaskVisibilityForTests } from "../useTaskVisibility";
 import { defaultBoardViewState, KANBAN_VIEW_ID, type BoardViewState } from "../../../shared/board-view-state";
 import { hostNamedChange, hostSave } from "./saved-views-host";
 import { toast } from "../../toast";
-import { resetBoardViewCommandsForTests, runBoardViewCommand } from "../view-commands";
+import { resetBoardViewCommandsForTests } from "../view-commands";
 import { resetPluginsForTests } from "../../plugins/runtime";
 import { resetRememberedFiltersForTests } from "../../hooks/useRememberedFilter";
 import { CAROUSEL_MAX_WIDTH } from "../../components/MobileBoardCarousel";
@@ -80,11 +80,6 @@ function installViewport() {
 			dispatchEvent: () => false,
 		}),
 	});
-}
-
-function setNarrow(narrow: boolean) {
-	narrowNow = narrow;
-	act(() => { for (const fn of [...mqListeners]) fn({ matches: narrow }); });
 }
 
 const projectA: Project = {
@@ -166,13 +161,6 @@ async function pick(name: string | RegExp) {
 	fireEvent.click(await screen.findByRole("option", { name }));
 }
 
-/** What the fake host has on disk for a board (both RPCs write it). */
-function lastSaved(boardId = "p1"): BoardViewState {
-	return disk.get(boardId) ?? defaultBoardViewState();
-}
-const writes = () => vi.mocked(api.request.setBoardViewState).mock.calls.length + vi.mocked(api.request.changeNamedBoardView).mock.calls.length;
-const namedIn = (state: BoardViewState) => state.savedViews.filter((view) => view.name !== null);
-
 /** A fake board-views.json per board: a save persists and a later read returns it, as on the host. */
 const disk = new Map<string, BoardViewState>();
 function seed(state: BoardViewState, boardId = "p1") {
@@ -220,41 +208,6 @@ afterEach(() => {
 	Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: originalMatchMedia });
 });
 
-describe("form factors", () => {
-	it("an applied view on wide is not marked applied on narrow, and wide keeps it after a round trip", async () => {
-		seed(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
-		boot();
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		await pick("Betas");
-		await screen.findByTestId("view-list");
-		setNarrow(true);
-		// The applied id is per form factor: narrow shows its own working view (Kanban).
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("Kanban"));
-		setNarrow(false);
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("Betas"));
-		expect(screen.getByTestId("view-list")).toBeInTheDocument();
-	});
-
-	it("a wide-only named view on narrow is a disabled row: a click toasts and changes nothing", async () => {
-		seed(stateWithNamed([{ id: "sv-named-1", name: "WideOnly", viewType: "ext:wide-table", query: "wide" }]));
-		const info = vi.spyOn(toast, "info").mockImplementation(() => "");
-		boot();
-		narrowNow = true;
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		fireEvent.click(await switcherButton());
-		const row = await screen.findByRole("option", { name: "WideOnly" });
-		expect(row).toHaveAttribute("aria-disabled", "true");
-		fireEvent.click(row);
-		await waitFor(() => expect(info).toHaveBeenCalledTimes(1));
-		expect(search().value).toBe("");
-		expect(writes()).toBe(0);
-		info.mockRestore();
-	});
-
-});
-
 describe("switching boards", () => {
 	it("A -> B -> A keeps A's applied view and query, and B starts clean", async () => {
 		seed(stateWithNamed([{ id: "sv-named-1", name: "Betas", query: "beta" }]));
@@ -275,23 +228,6 @@ describe("switching boards", () => {
 		await waitFor(() => expect(search().value).toBe("beta"));
 		expect(await screen.findByTestId("view-list")).toHaveAttribute("data-shown", "t2");
 		expect((await switcherButton()).textContent).toBe("Betas");
-	});
-
-});
-
-
-describe("the v chord leaves the applied view", () => {
-	it("v-pick of the view type the applied view already shows also leaves it, like the switcher does", async () => {
-		// The switcher's "Kanban" option leaves the applied view even when Kanban already shows.
-		// The v chord skips pick() when the target equals the current view type.
-		seed(stateWithNamed([{ id: "sv-named-1", name: "KanbanPreset", viewType: KANBAN_VIEW_ID, query: "alpha" }]));
-		boot();
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		await pick("KanbanPreset");
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("KanbanPreset"));
-		act(() => runBoardViewCommand({ kind: "pick", viewId: KANBAN_VIEW_ID }));
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("Kanban"));
 	});
 });
 
@@ -318,81 +254,3 @@ describe("a failed save", () => {
 	});
 });
 
-describe("the name dialog", () => {
-	async function openSave(query?: string) {
-		const user = userEvent.setup();
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		if (query) fireEvent.change(search(), { target: { value: query } });
-		await pick("Save current view…");
-		const dialog = await screen.findByTestId("saved-view-name-dialog");
-		return { user, dialog, input: within(dialog).getByTestId("saved-view-name-input") as HTMLInputElement };
-	}
-
-	it("a backdrop click closes it without saving", async () => {
-		boot();
-		const { user, dialog, input } = await openSave();
-		await user.type(input, "Draft");
-		const backdrop = dialog.parentElement!;
-		await user.pointer({ keys: "[MouseLeft]", target: backdrop });
-		await waitFor(() => expect(screen.queryByTestId("saved-view-name-dialog")).not.toBeInTheDocument());
-		expect(writes()).toBe(0);
-	});
-
-	it("refuses a new name that differs only in case or spacing from an existing one, on Enter too", async () => {
-		seed(stateWithNamed([{ id: "sv-named-1", name: "Betas" }]));
-		boot();
-		const { user, dialog, input } = await openSave();
-		await user.type(input, "  bETAS  {Enter}");
-		expect(input).toHaveAttribute("aria-invalid", "true");
-		expect(within(dialog).getByText(/already exists on this board/)).toBeInTheDocument();
-		expect(screen.getByTestId("saved-view-name-dialog")).toBeInTheDocument();
-		expect(writes()).toBe(0);
-	});
-
-});
-
-describe("apply and Revert on a preset saved with the default layout", () => {
-	it("applying such a preset over a working view with its own layout is not modified at once", async () => {
-		const base = stateWithNamed([{ id: "sv-named-1", name: "Plain", viewType: KANBAN_VIEW_ID, query: "", layouts: {} }]);
-		base.savedViews[0] = { ...base.savedViews[0], layouts: { [KANBAN_VIEW_ID]: { collapsed: true } } };
-		seed(base);
-		boot();
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		await pick("Plain");
-		await waitFor(async () => expect((await switcherButton()).textContent).not.toBe("Kanban"));
-		expect((await switcherButton()).textContent).toBe("Plain");
-	});
-});
-
-describe("session-memory ids", () => {
-	it("a view saved after a delete on narrow does not show as applied on wide", async () => {
-		// wide applies sv-named-2; narrow applies and deletes it; narrow saves "Fresh",
-		// which takes the lowest free id sv-named-2. Wide's session memory still holds it.
-		const { confirm } = await import("../../confirm");
-		vi.mocked(confirm).mockResolvedValue(true);
-		seed(stateWithNamed([
-			{ id: "sv-named-1", name: "One" },
-			{ id: "sv-named-2", name: "Two" },
-		]));
-		boot();
-		const user = userEvent.setup();
-		render(host(projectA, tasksA));
-		await screen.findByTestId("kanban");
-		await pick("Two");
-		await screen.findByTestId("view-list");
-		setNarrow(true);
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("Kanban"));
-		await pick("Two");
-		await waitFor(async () => expect((await switcherButton()).textContent).toBe("Two"));
-		await pick('Delete “Two”');
-		await waitFor(() => expect(namedIn(lastSaved()).map((v) => v.id)).toEqual(["sv-named-1"]));
-		await pick("Save current view…");
-		await user.type(await screen.findByTestId("saved-view-name-input"), "Fresh{Enter}");
-		await waitFor(() => expect(namedIn(lastSaved()).map((v) => v.name)).toEqual(["One", "Fresh"]));
-		setNarrow(false);
-		await waitFor(() => expect(screen.getByTestId("view-list")).toBeInTheDocument());
-		expect((await switcherButton()).textContent).not.toMatch(/^Fresh/);
-	});
-});

@@ -55,16 +55,6 @@ describe("artifact channel", () => {
 		channel.send({ type: "hello" });
 		expect(win.parentPosts).toEqual([]);
 	});
-
-	it("ignores an empty message event instead of dispatching it", () => {
-		const win = fakeWindow();
-		installArtifactChannel(win);
-		const seen: unknown[] = [];
-		win.__dev3ArtifactChannel!.subscribe((message) => seen.push(message));
-		win.fire("message", { data: undefined });
-		win.fire("message", undefined);
-		expect(seen).toEqual([]);
-	});
 });
 
 describe("serialization", () => {

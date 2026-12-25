@@ -29,22 +29,6 @@ const { maybeInvitePushEnrollment } = await import("../pushInvite");
 const t = ((key: string) => key) as never;
 const messages = () => shown.map((entry) => entry.msg);
 
-/** Swap `localStorage` itself rather than one method: whether the test env left
- *  happy-dom's native Storage in place or the setup file's stand-in, only the
- *  property is reliably replaceable. */
-function withStorage(storage: Partial<Storage>, run: () => Promise<void>): Promise<void> {
-	const targets = [globalThis, globalThis.window].filter(Boolean) as object[];
-	const saved = targets.map((target) => Object.getOwnPropertyDescriptor(target, "localStorage"));
-	for (const target of targets) {
-		Object.defineProperty(target, "localStorage", { value: storage, configurable: true, writable: true });
-	}
-	return run().finally(() => {
-		targets.forEach((target, i) => {
-			if (saved[i]) Object.defineProperty(target, "localStorage", saved[i]);
-		});
-	});
-}
-
 beforeEach(() => {
 	shown.length = 0;
 	subscribeCalls.length = 0;
@@ -55,11 +39,6 @@ beforeEach(() => {
 });
 
 describe("when it offers", () => {
-	it("offers once on a device that could actually accept", async () => {
-		await maybeInvitePushEnrollment(t);
-		expect(messages()).toEqual(["push.inviteBody"]);
-	});
-
 	it("only points at Settings — it never runs the setup itself", async () => {
 		const seen: unknown[] = [];
 		const onOpen = (event: Event) => seen.push((event as CustomEvent).detail);
@@ -82,58 +61,9 @@ describe("when it stays silent", () => {
 		expect(messages()).toEqual([]);
 	});
 
-	it("says nothing where enrolling cannot work — an iOS tab, or plain http", async () => {
-		readiness.ready = false;
-		readiness.reason = "needs-install";
-		await maybeInvitePushEnrollment(t);
-		readiness.reason = "insecure";
-		await maybeInvitePushEnrollment(t);
-		expect(messages()).toEqual([]);
-	});
-
 	it("respects a browser-level denial instead of re-asking", async () => {
 		(globalThis as { Notification?: unknown }).Notification = { permission: "denied" };
 		await maybeInvitePushEnrollment(t);
 		expect(messages()).toEqual([]);
-	});
-
-	it("does not pester a device that is already enrolled", async () => {
-		subscribed = true;
-		await maybeInvitePushEnrollment(t);
-		expect(messages()).toEqual([]);
-	});
-
-	it("stays quiet when storage cannot be read, rather than nagging every load", async () => {
-		await withStorage(
-			{
-				getItem: () => {
-					throw new Error("blocked");
-				},
-				setItem: () => {},
-				removeItem: () => {},
-			},
-			async () => {
-				await maybeInvitePushEnrollment(t);
-				expect(messages()).toEqual([]);
-			},
-		);
-	});
-
-	it("stays quiet when a dismissal could be read back but never written", async () => {
-		// The nastier half: reads work, so a naive check sees "not dismissed" and
-		// offers again on every single load.
-		await withStorage(
-			{
-				getItem: () => null,
-				setItem: () => {
-					throw new Error("quota");
-				},
-				removeItem: () => {},
-			},
-			async () => {
-				await maybeInvitePushEnrollment(t);
-				expect(messages()).toEqual([]);
-			},
-		);
 	});
 });

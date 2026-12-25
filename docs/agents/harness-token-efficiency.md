@@ -163,5 +163,4 @@ Focused checks can be repeated with:
 ```bash
 bun run lint
 bunx vitest run --config vitest.config.bun.ts src/bun/__tests__/harness-audit.test.ts src/bun/__tests__/agent-skills.test.ts src/bun/__tests__/agent-skills-install.test.ts src/bun/__tests__/agent-pricing.test.ts src/bun/rpc-handlers/__tests__/agent-usage.test.ts src/bun/rpc-handlers/__tests__/agent-usage-handler.test.ts
-bunx vitest run --config vitest.config.cli.ts src/cli/__tests__/install-skills.test.ts
 ```

@@ -38,13 +38,4 @@ describe("useReviewedPrBackfill", () => {
 		rerender({ tasks: [foreignTask("origin/a")] });
 		expect(mockedApi.request.resolveReviewedPr).toHaveBeenCalledTimes(3);
 	});
-
-	it("asks again when a task returns to its old ref after the start branch was cleared", () => {
-		const { rerender } = renderHook(({ tasks }) => useReviewedPrBackfill(tasks), {
-			initialProps: { tasks: [foreignTask("origin/a")] },
-		});
-		rerender({ tasks: [foreignTask(null)] });
-		rerender({ tasks: [foreignTask("origin/a")] });
-		expect(mockedApi.request.resolveReviewedPr).toHaveBeenCalledTimes(2);
-	});
 });

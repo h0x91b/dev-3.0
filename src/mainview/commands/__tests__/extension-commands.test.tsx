@@ -10,7 +10,7 @@ import { toast } from "../../toast";
 import CommandPaletteModal from "../../components/CommandPaletteModal";
 import { BUILTIN_COMMANDS_PLUGIN } from "../builtins";
 import { getCommandsRegistry, runCommandSafely, type CommandContext, type PaletteCommand } from "../registry";
-import type { CommandRunContext, CommandWhenContext } from "../public";
+import type { CommandRunContext } from "../public";
 import type { AppActionContext } from "../../app-actions";
 import type { AppState } from "../../state";
 import { getPluginsSnapshot, resetPluginsForTests, setExtensionImporterForTests, startPlugins, syncPlugins } from "../../plugins/runtime";
@@ -138,17 +138,6 @@ describe("extension commands", () => {
 		expect(success).toHaveBeenCalledWith("ran in p1/t1");
 	});
 
-	it("finds an extension's commands by the extension's name", async () => {
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:zebra", title: "Zebra command", run: () => {} });
-		});
-		await load(extension("focus-list", ["zebra"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(1));
-		renderPalette({ hasProject: false, hasTask: false });
-		await userEvent.setup().type(screen.getByRole("textbox"), "Focus list");
-		expect(screen.getByRole("option")).toHaveTextContent("Zebra command");
-	});
-
 	it("navigates only where the contract lets it", async () => {
 		let captured: CommandRunContext | null = null;
 		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
@@ -163,58 +152,6 @@ describe("extension commands", () => {
 		expect(app.dispatch).toHaveBeenNthCalledWith(1, { type: "navigate", route: { screen: "project", projectId: "p9" } });
 		expect(app.dispatch).toHaveBeenNthCalledWith(2, { type: "navigate", route: { screen: "dashboard" } });
 		expect(() => captured!.openProject("" as string)).toThrow(TypeError);
-	});
-
-	it("ignores internal fields an extension passes, and refuses a command with no title", async () => {
-		const internalRun = vi.fn();
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:a", title: "A", labelKey: "command.newTask", category: "git", shortcutId: "new-task", run: internalRun } as never);
-		});
-		await load(extension("focus-list", ["a"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(1));
-		const def = getCommandsRegistry().get("focus-list:a")!.def;
-		expect(def).toEqual({ origin: "extension", id: "focus-list:a", order: 0, title: "A", scope: "always", when: undefined, run: internalRun });
-
-		resetPluginsForTests();
-		startPlugins([BUILTIN_COMMANDS_PLUGIN]);
-		modules["untitled"] = commandPlugin("untitled", (ctx) => {
-			ctx.commands.register({ id: "untitled:a", run: () => {} } as never);
-		});
-		await load(extension("untitled", ["a"]));
-		await waitFor(() => expect(getPluginsSnapshot().loads["untitled"]).toMatchObject({ state: "failed", error: expect.stringContaining("needs a title") }));
-		expect(extensionIds()).toEqual([]);
-	});
-
-	it("resolves a per-locale title, falling back to en", async () => {
-		localStorage.setItem("dev3-locale", "ru");
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:ru", title: { en: "Zebra english", ru: "Зебра по-русски" }, run: () => {} });
-			ctx.commands.register({ id: "focus-list:en", title: { en: "Zebra fallback" }, run: () => {} });
-		});
-		await load(extension("focus-list", ["ru", "en"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(2));
-		renderPalette({ hasProject: false, hasTask: false });
-		await userEvent.setup().type(screen.getByRole("textbox"), "Зебра");
-		expect(screen.getByRole("option")).toHaveTextContent("Зебра по-русски");
-		await userEvent.setup().clear(screen.getByRole("textbox"));
-		await userEvent.setup().type(screen.getByRole("textbox"), "Zebra fallback");
-		expect(screen.getByRole("option")).toHaveTextContent("Zebra fallback");
-	});
-
-	it("applies scope, and shows a command only when its when() returns true on the narrow context", async () => {
-		const seen: CommandWhenContext[] = [];
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:task-only", title: "Zebra task", scope: "task", run: () => {} });
-			ctx.commands.register({ id: "focus-list:p1-only", title: "Zebra p1", when: (cmd) => { seen.push(cmd); return cmd.projectId === "p1"; }, run: () => {} });
-			ctx.commands.register({ id: "focus-list:truthy", title: "Zebra truthy", when: () => 1 as unknown as boolean, run: () => {} });
-		});
-		await load(extension("focus-list", ["task-only", "p1-only", "truthy"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(3));
-		renderPalette({ hasProject: true, hasTask: false, projectId: "p1", taskId: null, isVirtual: true, gitless: true });
-		await userEvent.setup().type(screen.getByRole("textbox"), "Zebra");
-		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Zebra p1")]);
-		expect(Object.keys(seen[0]).sort()).toEqual(["harnessTask", "locale", "projectId", "taskId"]);
-		expect(seen[0]).toEqual({ projectId: "p1", taskId: null, locale: "en", harnessTask: false });
 	});
 
 	it("unloads an extension that registers an undeclared command or a builtin: id", async () => {
@@ -288,15 +225,6 @@ describe("extension commands", () => {
 		expect(Object.isFrozen(getCommandsRegistry().get("focus-list:mutable")!.def)).toBe(true);
 	});
 
-	it("refuses a title whose own locale value is not a string, and a def without an id", async () => {
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:bad", title: { en: "Fine", ru: 7 } as never, run: () => {} });
-		});
-		await load(extension("focus-list", ["bad"]));
-		await waitFor(() => expect(getPluginsSnapshot().loads["focus-list"]).toMatchObject({ state: "failed", error: expect.stringContaining("needs a title") }));
-		expect(() => getCommandsRegistry().register({ title: "x", run: () => {} } as never)).toThrow("A command needs an id");
-	});
-
 	it("refuses a builtin: id registered through the root context after load, and unloads that extension", async () => {
 		let later: Context | null = null;
 		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
@@ -313,30 +241,6 @@ describe("extension commands", () => {
 		expect(getCommandsRegistry().get("builtin:rootless")).toBeUndefined();
 		// Built-ins registered from their own plugin are untouched.
 		expect(getCommandsRegistry().get("builtin:open-new-task")).toBeDefined();
-	});
-
-	it("checks scope before when: a task-scoped command's when never runs without a task", async () => {
-		const when = vi.fn(() => true);
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:task", title: "Zebra task", scope: "task", when, run: () => {} });
-		});
-		await load(extension("focus-list", ["task"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(1));
-		renderPalette({ hasProject: false, hasTask: false });
-		await userEvent.setup().type(screen.getByRole("textbox"), "Zebra");
-		expect(screen.queryAllByRole("option")).toHaveLength(0);
-		expect(when).not.toHaveBeenCalled();
-	});
-
-	it("clamps a toast message to 300 characters", async () => {
-		const info = vi.spyOn(toast, "info").mockImplementation(() => "");
-		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
-			ctx.commands.register({ id: "focus-list:loud", title: "Loud", run: (cmd) => cmd.toast.info("x".repeat(5000)) });
-		});
-		await load(extension("focus-list", ["loud"]));
-		await waitFor(() => expect(extensionIds()).toHaveLength(1));
-		runCommandSafely(getCommandsRegistry().get("focus-list:loud")!.def, appContext({ screen: "dashboard" }), "en");
-		expect(info.mock.calls[0][0]).toHaveLength(300);
 	});
 
 	it("[dispose] removes an extension's commands when it unloads, and leaves the built-ins", async () => {

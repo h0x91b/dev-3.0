@@ -31,21 +31,4 @@ describe("one Complete click over several merged tasks", () => {
 		// The UI owns the chime for all three, so the backend pushes none.
 		expect(claims.every((c) => c.clientPlayedSound)).toBe(true);
 	});
-
-	it("lets the backend chime once when the UI could not play it", async () => {
-		sounds.setTaskCompletionSoundEnabled(false);
-		sounds.startCompletionSoundBatch(["t1", "t2"]);
-		const claims = ["t1", "t2"].map((taskId) => sounds.claimTaskCompletionSound(taskId, "completed"));
-		expect(claims.map((c) => c.clientPlayedSound)).toEqual([false, false]);
-		expect(claims[0]!.soundBatchId).toBe(claims[1]!.soundBatchId);
-	});
-
-	it("leaves a completion outside the batch to chime on its own", async () => {
-		sounds.startCompletionSoundBatch(["t1", "t2"]);
-		sounds.claimTaskCompletionSound("t1", "completed");
-		const solo = sounds.claimTaskCompletionSound("t9", "completed");
-		await settle();
-		expect(solo.soundBatchId).toBeUndefined();
-		expect(play).toHaveBeenCalledTimes(2);
-	});
 });

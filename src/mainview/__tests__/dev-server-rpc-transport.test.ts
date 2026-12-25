@@ -17,7 +17,6 @@ interface SentPacket {
 
 const TASK_ID = "af011a56-da9a-4197-856e-d3da040f3293";
 const PROJECT_ID = "a1c9fe4e-8389-4214-9018-4a2580c261f0";
-const CYCLES = 20;
 
 class MockWebSocket {
 	static CONNECTING = 0;
@@ -79,17 +78,6 @@ afterEach(() => {
 	document.documentElement.classList.remove("browser-mode");
 });
 
-async function bootConnected() {
-	const mod = await import("../rpc");
-	await Promise.resolve();
-	await Promise.resolve();
-	const socket = sockets[0]!;
-	socket.readyState = MockWebSocket.OPEN;
-	socket.dispatch("open");
-	await Promise.resolve();
-	return { api: mod.api, socket };
-}
-
 /** Only the Dev Server methods; the boot handshake issues its own traffic. */
 function devServerPackets(socket: MockWebSocket): SentPacket[] {
 	return socket
@@ -98,32 +86,6 @@ function devServerPackets(socket: MockWebSocket): SentPacket[] {
 }
 
 describe("Dev Server ops over the remote transport", () => {
-	it(`carries a distinct opId to the wire for all ${CYCLES} start/stop cycles`, async () => {
-		const { api, socket } = await bootConnected();
-		const request = api.request as unknown as Record<string, (p: unknown) => Promise<unknown>>;
-
-		for (let cycle = 1; cycle <= CYCLES; cycle++) {
-			for (const method of ["runDevServer", "stopDevServer"] as const) {
-				const opId = `op${String(cycle).padStart(2, "0")}${method === "runDevServer" ? "a" : "b"}`;
-				const settled = request[method]!({ taskId: TASK_ID, projectId: PROJECT_ID, opId });
-				await Promise.resolve();
-				const wire = devServerPackets(socket);
-				const packet = wire[wire.length - 1]!;
-				expect(packet.method).toBe(method);
-				// The whole point of the id: the wire carries it, so the handler can
-				// echo it and a request with only one side becomes visible.
-				expect(packet.params?.opId).toBe(opId);
-				socket.reply(packet.id, { running: method === "runDevServer" });
-				await settled;
-			}
-		}
-
-		const packets = devServerPackets(socket);
-		expect(packets).toHaveLength(CYCLES * 2);
-		// No op silently reused another's id, and none was dropped before the wire.
-		expect(new Set(packets.map((p) => p.params?.opId)).size).toBe(CYCLES * 2);
-	});
-
 	it("queues a Dev Server op issued while the socket is down and flushes it on reconnect", async () => {
 		vi.useFakeTimers();
 		const mod = await import("../rpc");

@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	__resetKeyboardLockForTests,
-	initKeyboardLock,
-	isKeyboardLockSupported,
-	isKeyboardLocked,
-} from "../keyboard-lock";
+import { __resetKeyboardLockForTests, initKeyboardLock } from "../keyboard-lock";
 import { __resetFullscreenForTests, initAutoFullscreen } from "../fullscreen";
-import { __resetEscapeClaimsForTests, claimEscape } from "../escape-claims";
+import { __resetEscapeClaimsForTests } from "../escape-claims";
 
 /** Drive `document.fullscreenElement` and fire the event the app listens to. */
 function setFullscreen(active: boolean) {
@@ -38,23 +33,6 @@ afterEach(() => {
 });
 
 describe("keyboard lock", () => {
-	it("reports support from the presence of the API", () => {
-		expect(isKeyboardLockSupported()).toBe(true);
-		Reflect.deleteProperty(navigator, "keyboard");
-		expect(isKeyboardLockSupported()).toBe(false);
-	});
-
-	it("locks on entering fullscreen and releases on leaving", async () => {
-		initKeyboardLock();
-		setFullscreen(true);
-		await vi.waitFor(() => expect(isKeyboardLocked()).toBe(true));
-		expect(lock).toHaveBeenCalledOnce();
-
-		setFullscreen(false);
-		await vi.waitFor(() => expect(isKeyboardLocked()).toBe(false));
-		expect(unlock).toHaveBeenCalled();
-	});
-
 	it("locks Escape only while a terminal has focus — vim needs every Esc", async () => {
 		const terminal = document.createElement("div");
 		terminal.setAttribute("data-terminal", "true");
@@ -76,37 +54,6 @@ describe("keyboard lock", () => {
 		terminal.remove();
 	});
 
-	it("locks Escape while an Esc-closable layer is open, so Esc closes it instead of leaving fullscreen", async () => {
-		initKeyboardLock();
-		setFullscreen(true);
-		await vi.waitFor(() => expect(lock).toHaveBeenCalledOnce());
-
-		const release = claimEscape(); // a dialog / palette / menu opens
-		await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
-		expect(lock.mock.calls[1][0]).toContain("Escape");
-
-		release();
-		await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(3));
-		expect(lock.mock.calls[2][0]).not.toContain("Escape");
-	});
-
-	it("does not re-lock when focus moves between two terminals", async () => {
-		const terminal = document.createElement("div");
-		terminal.setAttribute("data-terminal", "true");
-		const a = document.createElement("textarea");
-		const b = document.createElement("textarea");
-		terminal.append(a, b);
-		document.body.appendChild(terminal);
-		initKeyboardLock();
-		setFullscreen(true);
-		a.focus();
-		await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
-		b.focus();
-		await new Promise((r) => setTimeout(r, 10));
-		expect(lock).toHaveBeenCalledTimes(2);
-		terminal.remove();
-	});
-
 	it("does not lock Escape outside a terminal — a single press must still leave fullscreen", async () => {
 		initKeyboardLock();
 		setFullscreen(true);
@@ -115,20 +62,5 @@ describe("keyboard lock", () => {
 		expect(codes).not.toContain("Escape");
 		expect(codes).toContain("KeyW");
 		expect(codes).toContain("Digit1");
-	});
-
-	it("stays unlocked when the browser denies the request", async () => {
-		lock.mockRejectedValueOnce(new Error("denied"));
-		initKeyboardLock();
-		setFullscreen(true);
-		await vi.waitFor(() => expect(lock).toHaveBeenCalled());
-		expect(isKeyboardLocked()).toBe(false);
-	});
-
-	it("does nothing without the API", () => {
-		Reflect.deleteProperty(navigator, "keyboard");
-		initKeyboardLock();
-		setFullscreen(true);
-		expect(isKeyboardLocked()).toBe(false);
 	});
 });

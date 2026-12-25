@@ -4,8 +4,7 @@
  * decision allows.
  *
  * WHY A CONNECT PROBE AND NOT THE PROCESS TABLE. The obvious check is to look for
- * `tmux: server (/tmp/tmux-501/<name>)` in `ps`, and the fixtures in
- * `terminal-e2e-guard.test.ts` assume that string exists. MEASURED on macOS 15:
+ * `tmux: server (/tmp/tmux-501/<name>)` in `ps`. MEASURED on macOS 15:
  * it does not. A live tmux server appears in `ps -Ao pid=,command=` as the single
  * word `tmux`, with no socket path anywhere, so a ps-based sweep sees ZERO live
  * servers and would have deleted the socket of the app's own running server. A

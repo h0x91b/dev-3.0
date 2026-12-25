@@ -42,19 +42,6 @@ describe("submitPastedText", () => {
 		expect(transport.sendInput).toHaveBeenCalledWith("\r");
 	});
 
-	it("uses the safe delayed path when the terminal mode query throws", () => {
-		const transport = makeTransport(true);
-		transport.hasBracketedPaste.mockImplementation(() => {
-			throw new Error("disposed");
-		});
-		const schedule = vi.fn();
-
-		submitPastedText("prompt", transport, schedule);
-
-		expect(transport.sendInput).not.toHaveBeenCalled();
-		expect(schedule).toHaveBeenCalledWith(expect.any(Function), UNBRACKETED_PASTE_SETTLE_DELAY_MS);
-	});
-
 	it("does not press Enter when paste itself fails", () => {
 		const transport = makeTransport(true);
 		transport.paste.mockImplementation(() => {

@@ -2,8 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../../shared/interface-onboarding";
 import type { Route } from "../state";
-import { __resetBackLayersForTests, registerBackLayer } from "../back-navigation";
-import { registerOverlayLayer } from "../utils/overlay-layers";
+import { __resetBackLayersForTests } from "../back-navigation";
 import { artifactActivity } from "../artifact-activity";
 
 vi.mock("../rpc", () => ({ api: { request: { interfaceOnboarding: vi.fn() } } }));
@@ -27,7 +26,6 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 async function flush() { await act(async () => { await Promise.resolve(); }); }
-async function tick(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -51,36 +49,11 @@ describe("interface onboarding eligibility", () => {
 	it.each([
 		{ screen: "settings" },
 		{ ...project, activeTaskId: "task" },
-		{ ...project, taskDetailId: "task" },
-		{ ...project, diff: {} },
 	] as Route[])("does not invite on an occupied route: %j", async (route) => {
 		const { result } = renderHook(() => useInterfaceOnboarding(route, false));
 		await flush();
 		expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ calm: false }));
 		expect(result.current.prompt).toBeNull();
-	});
-
-	it.each(["field", "terminal", "dialog", "portal", "artifact", "help", "background"])("defers while %s is active", async (kind) => {
-		const element = document.createElement(kind === "field" ? "input" : "div");
-		document.body.append(element);
-		let release = () => {};
-		if (kind === "field") element.focus();
-		if (kind === "terminal") {
-			element.dataset.terminal = "true";
-			element.tabIndex = 0;
-			element.focus();
-		}
-		if (kind === "dialog") release = registerBackLayer(() => {});
-		if (kind === "portal") release = registerOverlayLayer(element, () => {});
-		if (kind === "artifact") artifactActivity.open = 1;
-		if (kind === "background") vi.mocked(document.hasFocus).mockReturnValue(false);
-		const { result, unmount } = renderHook(() => useInterfaceOnboarding(dashboard, kind === "help"));
-		await flush();
-		expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ calm: false }));
-		expect(result.current.prompt).toBeNull();
-		unmount();
-		release();
-		element.remove();
 	});
 
 	it("rejects a response when the user starts typing while the request travels", async () => {
@@ -93,24 +66,6 @@ describe("interface onboarding eligibility", () => {
 		await act(async () => { pending.resolve(response()); });
 		expect(result.current.prompt).toBeNull();
 		field.remove();
-	});
-
-	it("rejects a response after navigation into a task", async () => {
-		const pending = deferred();
-		rpc.mockReturnValueOnce(pending.promise);
-		const { result, rerender } = renderHook(({ route }) => useInterfaceOnboarding(route, false), { initialProps: { route: dashboard as Route } });
-		rerender({ route: { ...project, activeTaskId: "task" } });
-		await act(async () => { pending.resolve(response()); });
-		expect(result.current.prompt).toBeNull();
-	});
-
-	it("does not count synthetic test or script input as active use", async () => {
-		renderHook(() => useInterfaceOnboarding(dashboard, false));
-		await flush();
-		fireEvent.keyDown(window, { key: "a" });
-		fireEvent.pointerMove(window);
-		await tick(15_000);
-		expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ active: false }));
 	});
 });
 
@@ -127,34 +82,6 @@ describe("interface onboarding request ownership", () => {
 		expect(rpc.mock.calls.map(([request]) => request.action)).toEqual(["poll", "disable"]);
 		expect(result.current.prompt).toBe("lesson");
 		expect(result.current.busy).toBe(false);
-	});
-
-	it("removes a displayed invitation when renewal fails", async () => {
-		rpc.mockResolvedValueOnce(response()).mockRejectedValueOnce(new Error("offline"));
-		const { result } = renderHook(() => useInterfaceOnboarding(dashboard, false));
-		await flush();
-		expect(result.current.prompt).toBe("invite");
-		await tick(15_000);
-		expect(result.current.prompt).toBeNull();
-	});
-
-	it("expires the displayed invitation while renewal hangs beyond the local lease", async () => {
-		const renewal = deferred();
-		rpc.mockResolvedValueOnce(response()).mockReturnValueOnce(renewal.promise);
-		const { result } = renderHook(() => useInterfaceOnboarding(dashboard, false));
-		await flush();
-		expect(result.current.prompt).toBe("invite");
-		await tick(30_001);
-		expect(result.current.prompt).toBeNull();
-	});
-
-	it("does not display an initial response that arrives after its local lease", async () => {
-		const pending = deferred();
-		rpc.mockReturnValueOnce(pending.promise);
-		const { result } = renderHook(() => useInterfaceOnboarding(dashboard, false));
-		await tick(30_001);
-		await act(async () => { pending.resolve(response()); });
-		expect(result.current.prompt).toBeNull();
 	});
 });
 

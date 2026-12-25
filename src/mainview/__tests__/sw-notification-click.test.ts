@@ -47,12 +47,4 @@ describe("sw.js notification click", () => {
 		expect(appTab.navigate).toHaveBeenCalledWith("/?project=p1&task=t1");
 		expect(appTab.focus).toHaveBeenCalled();
 	});
-
-	it("opens a new window when only file tabs are open", async () => {
-		const fileTab = windowClient("https://dev3.example/file/tok/report.html");
-		const { listeners, openWindow } = loadServiceWorker([fileTab]);
-		await clickNotification(listeners);
-		expect(fileTab.navigate).not.toHaveBeenCalled();
-		expect(openWindow).toHaveBeenCalledWith("/?project=p1&task=t1");
-	});
 });

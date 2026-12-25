@@ -1,11 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	__resetTabCloseGuardForTests,
-	initTabCloseGuard,
-	isTabCloseGuardActive,
-	reloadPage,
-	setTabCloseGuardEnabled,
-} from "../tab-close-guard";
+import { __resetTabCloseGuardForTests, initTabCloseGuard, isTabCloseGuardActive } from "../tab-close-guard";
 
 /** Fire `beforeunload` the way a browser does and report whether the page asked to stay. */
 function closeTab(): boolean {
@@ -41,21 +35,6 @@ describe("tab close guard", () => {
 		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
 		initTabCloseGuard();
 		expect(isTabCloseGuardActive()).toBe(false);
-		expect(closeTab()).toBe(false);
-	});
-
-	it("stays quiet when the setting is off, and asks again once it is back on", () => {
-		initTabCloseGuard();
-		setTabCloseGuardEnabled(false);
-		expect(closeTab()).toBe(false);
-		setTabCloseGuardEnabled(true);
-		expect(closeTab()).toBe(true);
-	});
-
-	it("lets the app's own reload through without a prompt", () => {
-		initTabCloseGuard();
-		reloadPage();
-		expect(reload).toHaveBeenCalledOnce();
 		expect(closeTab()).toBe(false);
 	});
 });

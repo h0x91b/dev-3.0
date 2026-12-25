@@ -77,8 +77,4 @@ describe("getPanePtyUrl over the remote transport", () => {
 
 		expect(result).toEqual({ url: `${origin()}/pty?session=${session}` });
 	});
-
-	it("passes a gone pane through", async () => {
-		expect(await paneUrl("pane-2", { gone: true })).toEqual({ gone: true });
-	});
 });

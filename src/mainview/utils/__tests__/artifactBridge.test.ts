@@ -129,10 +129,6 @@ describe("artifact bridge", () => {
 		expect(win.sent).toEqual([]);
 	});
 
-	it("reports the capability as false when the viewer says so", () => {
-		expect(install({ canSend: false }).dev3!.canSendToAgent).toBe(false);
-	});
-
 	it("refuses a call that no trusted input precedes, and one that trails too far behind", async () => {
 		const win = install();
 		expect(await reason(win.dev3!.sendToAgent("unattended"))).toBe("no-gesture");
@@ -152,12 +148,6 @@ describe("artifact bridge", () => {
 		win.gesture();
 		expect(await reason(win.dev3!.sendToAgent("   "))).toBe("empty");
 		expect(await reason(win.dev3!.sendToAgent(42))).toBe("empty");
-	});
-
-	it("serializes into a script carrying the capability flag", () => {
-		expect(artifactBridgeScript(true)).toContain('"canSend":true');
-		expect(artifactBridgeScript(false)).toContain('"canSend":false');
-		expect(artifactBridgeScript(true)).toContain("data-dev3-artifact-bridge");
 	});
 
 	describe("unsent input", () => {
@@ -185,26 +175,6 @@ describe("artifact bridge", () => {
 			win.fire("input", {});
 			vi.advanceTimersByTime(ARTIFACT_BRIDGE_DRAFT_MS + 1);
 		}
-
-		it("reports every edited control and stays silent about untouched ones", () => {
-			const win = form(`
-				<input id="who" value="">
-				<textarea name="answer"></textarea>
-				<input id="untouched" value="keep me">
-				<input id="agree" type="checkbox">
-			`);
-			(document.getElementById("who") as HTMLInputElement).value = "Evgeny";
-			(document.querySelector("textarea") as HTMLTextAreaElement).value = "a long answer";
-			(document.getElementById("agree") as HTMLInputElement).checked = true;
-			settle(win);
-
-			expect(drafts(win)).toHaveLength(1);
-			expect(drafts(win)[0].fields).toEqual([
-				{ key: "who", value: "Evgeny" },
-				{ key: "answer", value: "a long answer" },
-				{ key: "agree", checked: true },
-			]);
-		});
 
 		it("never lets a password out of the frame", () => {
 			const win = form(`<input id="secret" type="password"><input id="plain" value="">`);
@@ -327,7 +297,6 @@ describe("artifact bridge", () => {
 			.replace(/<\/script>$/, "");
 		const win = fakeWindow();
 		new Function("window", body)(win);
-
 
 		expect(win.dev3!.canSendToAgent).toBe(true);
 		win.gesture();

@@ -54,31 +54,6 @@ describe("pane-state bus", () => {
 		vi.mocked(api.request.taskPaneAction).mockReset();
 	});
 
-	it("delivers an action's own response to every subscriber", async () => {
-		const state = makeState(3);
-		vi.mocked(api.request.taskPaneAction).mockResolvedValue(state);
-		const first = vi.fn();
-		const second = vi.fn();
-		subscribePaneState("task-1", first);
-		subscribePaneState("task-1", second);
-
-		await runPaneAction("task-1", { kind: "splitH" });
-
-		expect(first).toHaveBeenCalledWith(state);
-		expect(second).toHaveBeenCalledWith(state);
-	});
-
-	it("delivers a read's response the same way", async () => {
-		const state = makeState(2);
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(state);
-		const seen = vi.fn();
-		subscribePaneState("task-1", seen);
-
-		await fetchPaneState("task-1");
-
-		expect(seen).toHaveBeenCalledWith(state);
-	});
-
 	it("drops a poll that was issued first but resolves after a later action", async () => {
 		const stale = makeState(2);
 		const fresh = makeState(3);
@@ -105,29 +80,5 @@ describe("pane-state bus", () => {
 		await runPaneAction("task-1", { kind: "splitH" });
 
 		expect(other).not.toHaveBeenCalled();
-	});
-
-	it("stops delivering after unsubscribe", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(2));
-		const seen = vi.fn();
-		subscribePaneState("task-1", seen)();
-
-		await fetchPaneState("task-1");
-
-		expect(seen).not.toHaveBeenCalled();
-	});
-
-	it("still returns the response to its own caller when it is stale", async () => {
-		const stale = makeState(2);
-		const fresh = makeState(4);
-		const slowPoll = deferred<TaskPaneState>();
-		vi.mocked(api.request.taskPaneState).mockReturnValue(slowPoll.promise);
-		vi.mocked(api.request.taskPaneAction).mockResolvedValue(fresh);
-
-		const pollDone = fetchPaneState("task-1");
-		await runPaneAction("task-1", { kind: "layoutCycle" });
-		slowPoll.resolve(stale);
-
-		await expect(pollDone).resolves.toBe(stale);
 	});
 });

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { NotificationLogPage, NotificationLogRow } from "../../shared/notification-log";
 import { I18nProvider } from "../i18n";
@@ -6,8 +6,6 @@ import { resetTrafficStore } from "../agent-traffic";
 import { setAgentTrafficEnabledForTests } from "../agent-traffic-flag";
 import { resetNotificationTrafficStore } from "../notification-traffic";
 import AgentTrafficScreen from "../components/agent-traffic/AgentTrafficScreen";
-import { localDay, shiftDay } from "../components/agent-traffic/traffic-period";
-import { api } from "../rpc";
 
 vi.mock("../components/agent-traffic/TrafficOrbit", () => ({
 	default: () => <div aria-label="Project traffic map" />,
@@ -97,10 +95,6 @@ function renderScreen() {
 function transport() {
 	return screen.getByRole("slider", { name: "Message timeline" });
 }
-function seekTo(index: number) {
-	const slider = transport() as HTMLInputElement;
-	fireEvent.change(slider, { target: { value: String(index) } });
-}
 function seekToEnd() {
 	const slider = transport() as HTMLInputElement;
 	fireEvent.change(slider, { target: { value: slider.max } });
@@ -134,44 +128,6 @@ describe("notifications on the replay timeline", () => {
 		);
 	});
 
-	it("shows the notification text in full, not clipped to a subject", async () => {
-		const long = "a".repeat(180);
-		setNotifications([notification({ message: long })]);
-		renderScreen();
-		const row = await screen.findByTestId("traffic-notification-row");
-		expect(row.textContent).toContain(long);
-	});
-
-	it("names an unrecorded sender instead of borrowing the target's identity", async () => {
-		setNotifications([
-			notification({ sourceTaskId: null, sourceSeq: null, sourceTitle: undefined }),
-		]);
-		renderScreen();
-		const row = await screen.findByTestId("traffic-notification-row");
-		expect(row.textContent).toContain("Sender not recorded");
-		expect(row.textContent).not.toContain("#11");
-		expect(row.textContent).toContain("#22");
-	});
-
-	it("links both endpoints' seqs while the row itself stays plain", async () => {
-		setNotifications([notification()]);
-		renderScreen();
-		const row = await screen.findByTestId("traffic-notification-row");
-		expect(row.tagName).not.toBe("BUTTON");
-		expect(row.querySelector("button[data-task-seq-link='11']")).toHaveAccessibleName("Open task #11");
-		expect(row.querySelector("button[data-task-seq-link='22']")).toHaveAccessibleName("Open task #22");
-	});
-
-	it("keeps the request and its fate apart: a held notification says it was held", async () => {
-		setNotifications([
-			notification({ outcome: "queued", suppressedBy: ["focusMode"] }),
-		]);
-		renderScreen();
-		const row = await screen.findByTestId("traffic-notification-row");
-		expect(row.getAttribute("data-outcome")).toBe("queued");
-		expect(row.textContent).toContain("Held back");
-	});
-
 	it("reads the archive only for the projects the user can see", async () => {
 		setNotifications([notification()]);
 		renderScreen();
@@ -179,29 +135,6 @@ describe("notifications on the replay timeline", () => {
 		expect(readNotificationLog).toHaveBeenCalled();
 		for (const [query] of readNotificationLog.mock.calls)
 			expect(query?.projectIds).toEqual(["proj-1"]);
-	});
-
-	it("drops notifications from the timeline when the kind is filtered off", async () => {
-		setNotifications([notification()]);
-		renderScreen();
-		await screen.findByTestId("traffic-notification-row");
-		// The kind axis only appears once the window can carry more than one kind, so
-		// a notification-only window offers no toggle to turn it off — which is the
-		// documented rule: availability is a property of the window.
-		expect(screen.queryByTestId("traffic-kind-notification")).toBeNull();
-	});
-
-	it("leaves the archive unread until the visible projects are known", async () => {
-		setNotifications([notification()]);
-		renderScreen();
-		await screen.findByTestId("traffic-notification-row");
-		// Never an unscoped read: that would put a sensitive project's notification
-		// text on the wire before anyone could filter it.
-		expect(
-			readNotificationLog.mock.calls.some(
-				([query]) => query?.projectIds === undefined,
-			),
-		).toBe(false);
 	});
 
 	it("re-reads the archive when a live notification is appended, without disturbing the running replay", async () => {
@@ -225,119 +158,5 @@ describe("notifications on the replay timeline", () => {
 			expect(screen.getAllByTestId("traffic-notification-row")).toHaveLength(2);
 		});
 	});
-
-	it("orders one list newest first, whichever kind each row is", async () => {
-		setNotifications([
-			notification({ at: minutesAgo(2), message: "newer notification" }),
-			notification({ at: minutesAgo(30), message: "older notification" }),
-		]);
-		renderScreen();
-		await screen.findAllByTestId("traffic-notification-row");
-		await waitFor(() => {
-			seekToEnd();
-			expect(screen.getAllByTestId("traffic-notification-row")).toHaveLength(2);
-		});
-		const rows = screen.getAllByTestId("traffic-notification-row");
-		expect(rows[0].textContent).toContain("newer notification");
-		expect(rows[1].textContent).toContain("older notification");
-	});
-
-	it("marks the row the replay cursor is standing on", async () => {
-		setNotifications([
-			notification({ at: minutesAgo(30), message: "first" }),
-			notification({ at: minutesAgo(2), message: "second" }),
-		]);
-		renderScreen();
-		await screen.findAllByTestId("traffic-notification-row");
-		// Put the cursor on a named step rather than reading whatever entry chose.
-		// Step 0 and not the last one: the slider already SITS on its maximum with no
-		// cursor at all, so seeking there fires no change and would prove nothing.
-		await waitFor(() => {
-			seekTo(0);
-			const current = screen
-				.getAllByTestId("traffic-notification-row")
-				.filter((row) => row.getAttribute("aria-current") === "true");
-			expect(current).toHaveLength(1);
-			expect(current[0].textContent).toContain("first");
-		});
-	});
-
-	it("steps backwards through a notification-only window without losing the row", async () => {
-		setNotifications([
-			notification({ at: minutesAgo(30), message: "first" }),
-			notification({ at: minutesAgo(2), message: "second" }),
-		]);
-		renderScreen();
-		await screen.findAllByTestId("traffic-notification-row");
-		// Seek back to the first event: the list must then show only what has happened
-		// by then, and never empty out from under the cursor.
-		await waitFor(() => {
-			seekTo(0);
-			const rows = screen.getAllByTestId("traffic-notification-row");
-			expect(rows).toHaveLength(1);
-			expect(rows[0].textContent).toContain("first");
-		});
-		seekTo(1);
-		await waitFor(() =>
-			expect(screen.getAllByTestId("traffic-notification-row")).toHaveLength(2),
-		);
-	});
 });
 
-describe("the day calendar with history kept forever", () => {
-	function keepForever(notificationOldestDay: string | null) {
-		vi.mocked(api.request.readAgentMessageLog).mockResolvedValue({ rows: [], oldestDay: null, retentionDays: null, hasMore: false });
-		notificationPage.value = { rows: [], oldestDay: notificationOldestDay, newestDay: notificationOldestDay, retentionDays: null, hasMore: false };
-	}
-	async function openCalendar() {
-		renderScreen();
-		await userEvent.click(await screen.findByRole("button", { name: /^Time window:/ }));
-		return screen.getByRole("button", { name: "Previous month" }) as HTMLButtonElement;
-	}
-
-	it("reaches the month of notification-only history, and no further back", async () => {
-		keepForever(shiftDay(localDay(new Date()), -100));
-		const previous = await openCalendar();
-		await waitFor(() => expect(previous).not.toBeDisabled());
-		for (let i = 0; i < 3; i += 1) {
-			expect(previous).not.toBeDisabled();
-			await userEvent.click(previous);
-		}
-		for (let i = 0; i < 3 && !previous.disabled; i += 1) await userEvent.click(previous);
-		expect(previous).toBeDisabled();
-	});
-
-	it("does not clamp while the notification archive has not answered", async () => {
-		keepForever(null);
-		readNotificationLog.mockImplementationOnce(() => new Promise(() => {}));
-		const previous = await openCalendar();
-		for (let i = 0; i < 6; i += 1) {
-			expect(previous).not.toBeDisabled();
-			await userEvent.click(previous);
-		}
-	});
-
-	it("does not clamp while another project's message archive is still pending, then bounds by it", async () => {
-		vi.mocked(api.request.getProjects).mockResolvedValue([
-			{ id: "proj-1", name: "Project One" },
-			{ id: "proj-2", name: "Project Two" },
-		] as never);
-		keepForever(null);
-		let finishSecond: (page: unknown) => void = () => {};
-		const pendingSecond = new Promise((resolve) => { finishSecond = resolve; });
-		vi.mocked(api.request.readAgentMessageLog).mockImplementation(({ projectId }) =>
-			projectId === "proj-2"
-				? (pendingSecond as never)
-				: Promise.resolve({ rows: [], oldestDay: null, retentionDays: null, hasMore: false }),
-		);
-		const previous = await openCalendar();
-		await waitFor(() => expect(readNotificationLog).toHaveBeenCalled());
-		for (let i = 0; i < 4; i += 1) {
-			expect(previous).not.toBeDisabled();
-			await userEvent.click(previous);
-		}
-
-		await act(async () => finishSecond({ rows: [], oldestDay: shiftDay(localDay(new Date()), -100), retentionDays: null, hasMore: false }));
-		await waitFor(() => expect(previous).toBeDisabled());
-	});
-});

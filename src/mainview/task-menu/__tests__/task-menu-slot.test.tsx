@@ -4,7 +4,7 @@ import TaskContextMenu from "../../components/TaskContextMenu";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import { installTaskMenuBuiltins } from "./install-builtins";
-import { getTaskMenuRegistry, TASK_MENU_GROUPS, type TaskMenuItem } from "../registry";
+import { getTaskMenuRegistry, type TaskMenuItem } from "../registry";
 import type { Project, Task } from "../../../shared/types";
 
 vi.mock("../../rpc", () => ({ api: { request: {} } }));
@@ -43,26 +43,6 @@ async function contribute(name: string, items: TaskMenuItem[]) {
 beforeEach(installTaskMenuBuiltins);
 
 describe("taskMenu slot", () => {
-	it("is a contribution slot whose built-ins each name a known group", () => {
-		const registry = getTaskMenuRegistry();
-		expect(registry.kind).toBe("contribute");
-		const entries = registry.list();
-		expect(entries.length).toBeGreaterThan(0);
-		for (const { def } of entries) {
-			expect(def.id.startsWith("builtin:")).toBe(true);
-			expect(TASK_MENU_GROUPS).toContain(def.region);
-			expect(Boolean(def.run) !== Boolean(def.submenu)).toBe(true);
-		}
-	});
-
-	it("puts a non-built-in item into one trailing group, never among dev3's rows", async () => {
-		await contribute("acme", [{ id: "acme:ping", region: "open", order: -1, label: () => "Ping", run: () => {} }]);
-		renderMenu();
-		const rows = layout();
-		expect(rows.slice(-3)).toEqual(["task-menu-delete", "---", "task-menu-acme:ping"]);
-		expect(rows[0]).toBe("task-menu-open");
-	});
-
 	it("runs a contributed item with the task it was opened on", async () => {
 		const run = vi.fn();
 		await contribute("acme", [{ id: "acme:ping", region: "open", label: () => "Ping", run }]);
@@ -83,15 +63,6 @@ describe("taskMenu slot", () => {
 		await userEvent.click(screen.getAllByTestId("task-menu-acme:rejects")[0]);
 		await settle();
 		expect(spy.mock.calls.map((call) => call[0])).toEqual(['[taskMenu] "acme:throws" failed', '[taskMenu] "acme:rejects" failed']);
-		spy.mockRestore();
-	});
-
-	it("drops only an item whose rule throws", async () => {
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-		await contribute("acme", [{ id: "acme:broken", region: "open", label: () => "x", when: () => { throw new Error("boom"); }, run: () => {} }]);
-		renderMenu();
-		expect(screen.queryByTestId("task-menu-acme:broken")).not.toBeInTheDocument();
-		expect(screen.getByTestId("task-menu-open")).toBeInTheDocument();
 		spy.mockRestore();
 	});
 

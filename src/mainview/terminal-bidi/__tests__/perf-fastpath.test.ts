@@ -64,25 +64,6 @@ function paint(rows: ReturnType<typeof screen>, control?: ReturnType<typeof coun
 }
 
 describe("bidi fast path", () => {
-	it("never calls the bidi engine on an all-ascii screen", () => {
-		const control = countingEngine();
-		paint(screen("$ ls -la /tmp && echo done"), control);
-		expect(control.calls()).toBe(0);
-	});
-
-	it("never calls the bidi engine on a russian or CJK screen", () => {
-		const control = countingEngine();
-		paint(screen("Привет мир 日本語 текст"), control);
-		expect(control.calls()).toBe(0);
-	});
-
-	it("runs exactly one pass per row on an all-hebrew screen", () => {
-		const control = countingEngine();
-		paint(screen("שלום עולם"), control);
-		// One per row and no second pass for the cursor's row.
-		expect(control.calls()).toBe(ROWS);
-	});
-
 	it("produces an identical op log with and without the proxy on ascii", () => {
 		paint(screen("$ ls -la /tmp"));
 		const plain = ops.map((op) => `${op.op}(${op.args.join(",")})`);

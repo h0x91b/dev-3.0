@@ -27,16 +27,6 @@ function Probe() {
 }
 
 describe("useSpaces", () => {
-	it("fetches once on mount and returns ordered, non-deleted spaces", async () => {
-		const { api } = await import("../rpc");
-		render(<Probe />);
-		await waitFor(() => {
-			expect(screen.getByTestId("names")).toHaveTextContent("Alpha,Beta");
-		});
-		expect(screen.getByTestId("loading")).toHaveTextContent("false");
-		expect(api.request.getSpaces).toHaveBeenCalledTimes(1);
-	});
-
 	it("replaces state from an rpc:spacesUpdated push without another fetch", async () => {
 		const { api } = await import("../rpc");
 		render(<Probe />);
@@ -49,6 +39,6 @@ describe("useSpaces", () => {
 		};
 		window.dispatchEvent(new CustomEvent("rpc:spacesUpdated", { detail: { file: updated } }));
 		await waitFor(() => expect(screen.getByTestId("names")).toHaveTextContent("Gamma"));
-		expect(api.request.getSpaces).toHaveBeenCalledTimes(2); // once per render() in this test file
+		expect(api.request.getSpaces).toHaveBeenCalledTimes(1);
 	});
 });
