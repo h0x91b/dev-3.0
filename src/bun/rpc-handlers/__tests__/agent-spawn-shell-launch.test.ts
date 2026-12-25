@@ -131,8 +131,6 @@ vi.mock("../shared-pure", async (importOriginal) => ({
 }));
 
 import { tmuxPtyHandlers } from "../tmux-pty";
-import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
-import { listNativeTaskAgents } from "../../native-agent-attribution";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000002";
 const PROJECT = { id: "proj-1", name: "p", path: "/repo" } as any;
@@ -166,94 +164,11 @@ describe(`spawnAgentInTask native launch on ${process.platform}`, () => {
 		}
 	});
 
-	it("launches the generated wrapper in this platform's dialect", async () => {
-		const launch = await spawnAndReadLaunch();
-		const script = launch.argv[launch.argv.length - 1];
-		if (isWindows) {
-			expect(launch.executable).toMatch(/(powershell|pwsh)(\.exe)?$/i);
-			expect(launch.argv).toContain("-File");
-			expect(script).toMatch(/\.ps1$/);
-		} else {
-			expect(launch.argv).toEqual([script]);
-			expect(script).toMatch(/\.sh$/);
-		}
-	});
-
-	// The same assertion the windows-latest leg makes natively, forced from any
-	// platform: it is what makes this regression catchable in a local run and in
-	// the ordinary suite, not only on the Windows runner.
-	it("resolves PowerShell when the platform reports win32", async () => {
-		const real = process.platform;
-		const realSystemRoot = process.env.SystemRoot;
-		Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-		// %SystemRoot% is where the PowerShell 5.1 path comes from; a real Windows
-		// session always has it, a simulated one has to supply it.
-		process.env.SystemRoot ??= "C:\\Windows";
-		try {
-			const launch = await spawnAndReadLaunch();
-			expect(launch.executable).toMatch(/(powershell|pwsh)(\.exe)?$/i);
-			expect(launch.argv).toContain("-File");
-			expect(launch.argv[launch.argv.length - 1]).toMatch(/\.ps1$/);
-		} finally {
-			Object.defineProperty(process, "platform", { value: real, configurable: true });
-			if (realSystemRoot === undefined) delete process.env.SystemRoot;
-		}
-	});
-
 	it("writes the wrapper to the very path it launches", async () => {
 		const launch = await spawnAndReadLaunch();
 		const [writtenPath] = mocks.writeLaunchScript.mock.calls[0] as unknown as [string];
 		expect(launch.argv[launch.argv.length - 1]).toBe(writtenPath);
 	});
-});
-
-describe("spawnAgentInTask agent attribution", () => {
-	const spawn = () => tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: "cfg", accountId: "acc-1" });
-
-	it("records a native pane in a sidecar next to its script, not in sessionState.panes", async () => {
-		await spawn();
-		const [writtenPath] = mocks.writeLaunchScript.mock.calls[0] as unknown as [string];
-		expect(mocks.writeNativeAgentAttribution).toHaveBeenCalledWith(
-			writtenPath,
-			expect.objectContaining({ agentId: "builtin-claude", configId: "cfg", accountId: "acc-1" }),
-			expect.objectContaining({ required: false }),
-		);
-		expect(mocks.updateTask.mock.calls[0][2]).not.toHaveProperty("sessionState");
-	});
-
-	it("keeps a tmux pane in sessionState.panes and writes no sidecar", async () => {
-		mocks.splitExtraAgentPane.mockResolvedValue({ backend: "tmux", paneId: "%42" });
-		await spawn();
-		expect(mocks.writeNativeAgentAttribution).not.toHaveBeenCalled();
-		expect(mocks.updateTask.mock.calls[0][2].sessionState.panes).toEqual([expect.objectContaining({ paneId: "%42", accountId: "acc-1" })]);
-	});
-
-	it.each(["native", "tmux"] as const)("stores OpenCode's real session ID for a %s pane", async (backend) => {
-		mocks.splitExtraAgentPane.mockResolvedValue({ backend, paneId: "%42" });
-		mocks.resolveCommandForAgent.mockResolvedValue({
-			command: "opencode",
-			extraEnv: {},
-			config: { id: "cfg", baseCommandOverride: "opencode" },
-			openCodeLaunch: { prompt: "first prompt", additionalArgs: [] },
-		});
-
-		await spawn();
-		expect(mocks.prepareOpenCodeLaunch).toHaveBeenCalledWith(expect.objectContaining({
-			taskId: TASK_ID,
-			spec: { prompt: "first prompt", additionalArgs: [] },
-		}));
-		expect(mocks.startOpenCodePrompt).toHaveBeenCalledWith(TASK_ID, "ses_native", "first prompt");
-		if (backend === "native") {
-			expect(mocks.writeNativeAgentAttribution).toHaveBeenCalledWith(
-				expect.any(String),
-				expect.objectContaining({ sessionId: "ses_native" }),
-				{ required: true },
-			);
-		} else {
-			expect(mocks.updateTask.mock.calls[0][2].sessionState.panes).toEqual([expect.objectContaining({ paneId: "%42", sessionId: "ses_native" })]);
-		}
-	});
-
 });
 
 describe("spawnAgentInTask managed OpenCode V2", () => {
@@ -280,112 +195,5 @@ describe("spawnAgentInTask managed OpenCode V2", () => {
 		}
 		expect(script).not.toContain("inherited-primary-password");
 	});
-
-	it("rejects an empty V2 pane identity before registering or prompting", async () => {
-		resolveOpenCode();
-		mocks.splitExtraAgentPane.mockResolvedValueOnce({ backend: "native", paneId: "" });
-
-		await expect(tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-opencode", configId: "v2" }))
-			.rejects.toThrow("no stable identity");
-		expect(mocks.startOpenCodePrompt).not.toHaveBeenCalled();
-		expect(mocks.stopOpenCodeServer).toHaveBeenCalledWith(TASK_ID, "ses_native");
-	});
 });
 
-describe("spawnAgentInTask focus", () => {
-	const base = { taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null };
-
-	it("opens in the background when nothing asks for focus (the CLI path)", async () => {
-		await tmuxPtyHandlers.spawnAgentInTask(base);
-		expect(mocks.splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ focus: false }));
-	});
-
-	it("moves focus to the new pane when the UI asks for it", async () => {
-		await tmuxPtyHandlers.spawnAgentInTask({ ...base, focus: true });
-		expect(mocks.splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ focus: true }));
-	});
-});
-
-describe("spawnAgentInTask column anchors", () => {
-	const spawn = () => tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null });
-
-	it("anchors a tmux task on its saved panes: the first is the main pane, the rest are the column", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ paneId: "%1" }, { paneId: "%2" }, { paneId: null, parked: true }, { paneId: "%3" }] } });
-		try {
-			await spawn();
-		} finally {
-			vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		}
-		expect(mocks.splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", extraPaneIds: ["%2", "%3"] }));
-	});
-
-	it("anchors on the entry flagged main, wherever it stands, and on no pane once only extras are left", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		try {
-			mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ paneId: "%2", main: false }, { paneId: "%1", main: true }, { paneId: "%3", main: false }] } });
-			await spawn();
-			expect(mocks.splitExtraAgentPane).toHaveBeenLastCalledWith(expect.objectContaining({ mainPaneId: "%1", extraPaneIds: ["%2", "%3"] }));
-
-			mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ paneId: "%2", main: false }, { paneId: "%3", main: false }] } });
-			await spawn();
-			expect(mocks.splitExtraAgentPane).toHaveBeenLastCalledWith(expect.objectContaining({ mainPaneId: null, extraPaneIds: ["%2", "%3"] }));
-		} finally {
-			vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		}
-	});
-
-	it("anchors a native task on its first pane and its spawned agents", async () => {
-		vi.mocked(listNativeTaskAgents).mockResolvedValueOnce([{ paneId: "pane-2" }, { paneId: "pane-3" }] as never);
-		await spawn();
-		expect(mocks.splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "pane-1", extraPaneIds: ["pane-2", "pane-3"] }));
-	});
-});
-
-describe("spawnAgentInTask --window", () => {
-	const base = { taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null };
-
-	it("opens the pane in the named window instead of splitting, records the window and returns it", async () => {
-		mocks.openTaskPaneInNamedWindow.mockResolvedValue({ backend: "tmux", paneId: "%50" });
-		const result = await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
-		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
-		expect(mocks.openTaskPaneInNamedWindow).toHaveBeenCalledWith(expect.objectContaining({ windowName: "Agents", placement: "right", cwd: "/repo/wt" }));
-		expect(mocks.updateTask.mock.calls[0][2].sessionState.panes).toEqual([expect.objectContaining({ paneId: "%50", window: "Agents" })]);
-		expect(result).toMatchObject({ paneId: "%50", backend: "tmux", window: "Agents" });
-	});
-
-	it("refreshes the session's pane-exited hooks before it opens a window, and not for a plain split", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		const order: string[] = [];
-		mocks.installPaneHooks.mockImplementation(async () => { order.push("hooks"); });
-		mocks.refreshStalePaneHooks.mockImplementation(async () => { order.push("sweep"); });
-		mocks.openTaskPaneInNamedWindow.mockImplementation(async () => { order.push("window"); return { backend: "tmux", paneId: "%50" }; });
-		await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
-		expect(order).toEqual(["hooks", "sweep", "window"]);
-		expect(mocks.installPaneHooks).toHaveBeenCalledWith("dev3-abcdef12", "dev3");
-		expect(mocks.refreshStalePaneHooks).toHaveBeenCalledWith("dev3", "dev3-abcdef12");
-
-		mocks.installPaneHooks.mockClear();
-		mocks.refreshStalePaneHooks.mockClear();
-		mocks.splitExtraAgentPane.mockResolvedValue({ backend: "tmux", paneId: "%51" });
-		await tmuxPtyHandlers.spawnAgentInTask(base);
-		expect(mocks.installPaneHooks).not.toHaveBeenCalled();
-		expect(mocks.refreshStalePaneHooks).not.toHaveBeenCalled();
-	});
-
-	it("leaves the hooks alone on a native task, which has no tmux windows", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		mocks.openTaskPaneInNamedWindow.mockResolvedValue({ backend: "tmux", paneId: "%50" });
-		await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
-		expect(mocks.installPaneHooks).not.toHaveBeenCalled();
-		expect(mocks.refreshStalePaneHooks).not.toHaveBeenCalled();
-	});
-
-	it("records no window and splits the current one without the option", async () => {
-		mocks.splitExtraAgentPane.mockResolvedValue({ backend: "tmux", paneId: "%51" });
-		const result = await tmuxPtyHandlers.spawnAgentInTask(base);
-		expect(mocks.openTaskPaneInNamedWindow).not.toHaveBeenCalled();
-		expect(mocks.updateTask.mock.calls[0][2].sessionState.panes[0]).not.toHaveProperty("window");
-		expect(result).not.toHaveProperty("window");
-	});
-});

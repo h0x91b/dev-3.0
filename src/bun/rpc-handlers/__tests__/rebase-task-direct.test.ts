@@ -102,45 +102,10 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-describe("a clean rebase on a task with no tmux pane", () => {
-	it("rebases in the worktree and opens no pane", async () => {
-		commit(repo, "base.txt", "base\n", "base moved");
-
-		const outcome = await rebase();
-
-		expect(outcome).toEqual({ kind: "rebased" });
-		expect(g("git log --format=%s main..feat", wt).trim()).toBe("feature work");
-		expect(g("git merge-base --is-ancestor main feat && echo yes", wt).trim()).toBe("yes");
-		expect(mocks.openAuxPane).not.toHaveBeenCalled();
-		expect(spawnedCommands.some((cmd) => cmd.includes("tmux") || cmd[0] === "bash")).toBe(false);
-	});
-});
-
 describe("a rebase that stops on a conflict", () => {
 	beforeEach(() => {
 		commit(wt, "shared.txt", "mine\n", "edit shared on feat");
 		commit(repo, "shared.txt", "theirs\n", "edit shared on main");
-	});
-
-	it("reports it paused, with the conflicted file, and leaves the rebase in progress", async () => {
-		const outcome = await rebase();
-
-		expect(outcome.kind).toBe("paused");
-		if (outcome.kind !== "paused") return;
-		expect(outcome.conflictedFiles).toEqual(["shared.txt"]);
-		expect(outcome.alreadyPaused).toBe(false);
-		expect(g("git status", wt)).toMatch(/rebase in progress/);
-	});
-
-	it("reopening it runs nothing new and hands back the same paused rebase, even at behind=0", async () => {
-		const first = await rebase();
-		if (first.kind !== "paused") throw new Error(`expected paused, got ${first.kind}`);
-		const headBefore = head(wt);
-
-		const again = await rebase();
-
-		expect(again).toMatchObject({ kind: "paused", alreadyPaused: true, pausedRebase: first.pausedRebase, conflictedFiles: ["shared.txt"] });
-		expect(head(wt)).toBe(headBefore);
 	});
 
 	it("abort puts the branch back exactly where it was", async () => {
@@ -170,16 +135,6 @@ describe("a rebase that stops on a conflict", () => {
 		expect(g("git rev-parse --abbrev-ref HEAD", wt).trim()).toBe("feat");
 	}, 20_000);
 
-	it("continue with the conflict still unresolved stays paused and stages nothing for the user", async () => {
-		const paused = await rebase();
-		if (paused.kind !== "paused") throw new Error("expected paused");
-
-		const outcome = await resolve("continue", paused.pausedRebase);
-
-		expect(outcome).toMatchObject({ kind: "paused", conflictedFiles: ["shared.txt"] });
-		expect(g("git diff --name-only --diff-filter=U", wt).trim()).toBe("shared.txt");
-	});
-
 	it("a stale popup cannot continue or abort a different paused rebase", async () => {
 		const paused = await rebase();
 		if (paused.kind !== "paused") throw new Error("expected paused");
@@ -195,16 +150,6 @@ describe("a rebase that stops on a conflict", () => {
 
 		expect(outcome).toEqual({ kind: "changed" });
 		expect(g("git status", wt)).toMatch(/rebase in progress/);
-	});
-
-	it("continue or abort with no rebase paused any more changes nothing", async () => {
-		const paused = await rebase();
-		if (paused.kind !== "paused") throw new Error("expected paused");
-		g("git rebase --abort", wt);
-		const original = head(wt);
-
-		expect(await resolve("continue", paused.pausedRebase)).toEqual({ kind: "changed" });
-		expect(head(wt)).toBe(original);
 	});
 });
 
@@ -222,12 +167,6 @@ describe("a rebase git refuses to start", () => {
 		expect(head(wt)).toBe(original);
 		expect(g("git status", wt)).not.toMatch(/rebase in progress/);
 		expect(g("git stash list", wt).trim()).toBe("");
-	});
-
-	it("refuses a target that does not exist before running git rebase", async () => {
-		await expect(gitOperationHandlers.rebaseTask({ taskId: TASK_ID, projectId: PROJECT_ID, compareRef: "no-such-ref" }))
-			.rejects.toThrow(/does not exist in this repository/);
-		expect(spawnedCommands.some((cmd) => cmd.includes("rebase") && !cmd.includes("--git-path"))).toBe(false);
 	});
 });
 

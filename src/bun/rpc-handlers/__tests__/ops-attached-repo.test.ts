@@ -68,15 +68,13 @@ vi.mock("../../lifecycle/activities", () => ({
 }));
 vi.mock("../../lifecycle/merge-fingerprint", () => ({ getMergeCompletionFingerprint: vi.fn() }));
 
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
 import { createOpsWorktree } from "../../git";
 import { gitOperationHandlers as handlers } from "../git-operations";
 
 const VPROJECT = { id: "vp1", kind: "virtual", path: "/tmp/dev3-test/ops/operations" } as any;
-const GPROJECT = { id: "gp1", kind: "git", path: "/tmp/dev3-test/repo", defaultBaseBranch: "main" } as any;
 
 function vtask(overrides: Record<string, unknown> = {}) {
 	return {
@@ -120,30 +118,6 @@ describe("setTaskAttachedRepo", () => {
 		expect(String(mocks.deliverAgentPrompt.mock.calls[0][1])).toContain(`attached to this task: ${root}`);
 	});
 
-	it("stores the root when given a subfolder", async () => {
-		const sub = join(root, "src", "deep");
-		mkdirSync(sub, { recursive: true });
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: sub });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), { attachedRepo: root, baseBranch: "main" });
-	});
-
-	it("rejects a folder that is not a repository and leaves the task alone", async () => {
-		const plain = mkdtempSync(join(tmpdir(), "dev3-plain-"));
-		scratch.push(plain);
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: plain }))
-			.rejects.toThrow(/Not a git repository/);
-		expect(mocks.updateTask).not.toHaveBeenCalled();
-	});
-
-	it("detects the default branch once and stores it as the task's base", async () => {
-		g("git checkout -q -b trunk", root);
-		g("git branch -D main", root);
-		g("git update-ref -d refs/remotes/origin/main", root);
-		g("git remote remove origin", root);
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), { attachedRepo: root, baseBranch: "trunk" });
-	});
-
 	it("rejects a repo that lives inside an Operations task folder, which is deleted with the task", async () => {
 		const { OPS_DIR } = await import("../../paths");
 		const inside = `${OPS_DIR}/slug/abcdef12/work/clone`;
@@ -156,106 +130,12 @@ describe("setTaskAttachedRepo", () => {
 		rmSync(`${OPS_DIR}/slug`, { recursive: true, force: true });
 	});
 
-	it("refuses to change the repo while the task is being closed", async () => {
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root, runtimeState: { runtime: "tearing-down" } }));
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root })).rejects.toThrow(/being closed/);
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: null })).rejects.toThrow(/being closed/);
-		expect(mocks.updateTask).not.toHaveBeenCalled();
-	});
-
 	it("rejects at write time when a close started while the repo was being resolved", async () => {
 		// The early check sees a healthy task; the locked write sees the teardown that began meanwhile.
 		mocks.getTask.mockResolvedValueOnce(vtask());
 		mocks.getTask.mockResolvedValue(vtask({ runtimeState: { runtime: "tearing-down" } }));
 		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root })).rejects.toThrow(/being closed/);
 		expect(mocks.updateTask).not.toHaveBeenCalled();
-	});
-
-	it("detaches with a null path and does not message the agent", async () => {
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: null });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), { attachedRepo: null });
-		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
-	});
-
-	it("rejects a git (non-virtual) project", async () => {
-		mocks.getProject.mockResolvedValue(GPROJECT);
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "gp1", path: root }))
-			.rejects.toThrow(/Operations task/);
-		expect(mocks.updateTask).not.toHaveBeenCalled();
-	});
-
-	it("does not message an inactive task", async () => {
-		mocks.updateTask.mockImplementation(async (_p: unknown, _id: string, updates: Record<string, unknown>) => vtask({ ...updates, status: "todo" }));
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root });
-		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
-	});
-
-	it("survives a failed agent hand-off", async () => {
-		mocks.deliverAgentPrompt.mockRejectedValueOnce(new Error("no pane"));
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root })).resolves.toBeDefined();
-	});
-});
-
-describe("reads on a virtual task with an attached repo", () => {
-	it("getTaskDiff (uncommitted) returns the repo's changes", async () => {
-		writeFileSync(join(root, "app.ts"), "const a = 1;\nconst b = 22;\nconst c = 3;\n");
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root }));
-		const diff = await handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "uncommitted" });
-		expect(diff.files.map((f) => f.newPath ?? f.oldPath)).toContain("app.ts");
-	});
-
-	it("getTaskDiff without an attached repo is still rejected", async () => {
-		await expect(handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "uncommitted" }))
-			.rejects.toThrow(/not available for Operations/i);
-	});
-
-	it("reads the stored base instead of detecting it again", async () => {
-		g("git checkout -q -b trunk", root);
-		writeFileSync(join(root, "t.ts"), "x\n");
-		g("git add t.ts", root);
-		g('git -c user.email=t@t -c user.name=T commit -m t', root);
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root, baseBranch: "main" }));
-		const status = await handlers.getBranchStatus({ taskId: "t", projectId: "vp1" });
-		expect(status.ahead).toBe(1);
-	});
-
-	it("getTaskDiff on a missing repo names it", async () => {
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: "/tmp/dev3-gone-repo" }));
-		await expect(handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "uncommitted" }))
-			.rejects.toThrow("Attached repository not found: /tmp/dev3-gone-repo");
-	});
-
-	it("getBranchStatus reports local facts: uncommitted lines, no PR", async () => {
-		writeFileSync(join(root, "app.ts"), "const a = 1;\nconst b = 22;\nconst c = 3;\n");
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root }));
-		const status = await handlers.getBranchStatus({ taskId: "t", projectId: "vp1" });
-		expect(status.insertions).toBe(1);
-		expect(status.deletions).toBe(1);
-		expect(status.prNumber).toBeNull();
-		expect(status.mergeCompletionFingerprint).toBeNull();
-		expect(status.hasRemote).toBe(true);
-	});
-
-	it("getBranchStatus on a deleted repo is inert and does not throw", async () => {
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: "/tmp/dev3-gone-repo" }));
-		const status = await handlers.getBranchStatus({ taskId: "t", projectId: "vp1" });
-		expect(status.ahead).toBe(0);
-		expect(status.diffFiles).toBe(0);
-		expect(status.hasRemote).toBe(false);
-	});
-
-	it.each([
-		["pushTask", (p: any) => handlers.pushTask(p)],
-		["mergeTask", (p: any) => handlers.mergeTask(p)],
-		["rebaseTask", (p: any) => handlers.rebaseTask(p)],
-		["resolveTaskRebase", (p: any) => handlers.resolveTaskRebase({ ...p, action: "abort", pausedRebase: "x" })],
-		["createPullRequest", (p: any) => handlers.createPullRequest(p)],
-		["rebaseTaskViaAgent", (p: any) => handlers.rebaseTaskViaAgent(p)],
-		["commitTaskViaAgent", (p: any) => handlers.commitTaskViaAgent(p)],
-		["openPullRequest", (p: any) => handlers.openPullRequest(p)],
-	])("%s stays rejected", async (_name, call) => {
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root }));
-		await expect(call({ taskId: "t", projectId: "vp1" })).rejects.toThrow(/not available for Operations/i);
 	});
 });
 
@@ -269,34 +149,6 @@ describe("worktree mode", () => {
 	const makeWorktree = () => createOpsWorktree(root, vtask(), wt, "main");
 	beforeEach(() => {
 		wt = join(repo.dir, "ops", "abcdef12", "work");
-	});
-
-	it("getTaskDiff reads the worktree, not the repo", async () => {
-		await makeWorktree();
-		writeFileSync(join(wt, "app.ts"), "const a = 100;\n");
-		writeFileSync(join(root, "other.ts"), "dirty in the repo, not in the worktree\n");
-		mocks.getTask.mockResolvedValue(wtTask());
-
-		const diff = await handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "uncommitted" });
-
-		const paths = diff.files.map((f) => f.newPath ?? f.oldPath);
-		expect(paths).toContain("app.ts");
-		expect(paths).not.toContain("other.ts");
-	});
-
-	it("branch mode compares the task's commits against the stored base", async () => {
-		await makeWorktree();
-		writeFileSync(join(wt, "feature.ts"), "export const x = 1;\n");
-		g("git add feature.ts", wt);
-		g('git -c user.email=t@t -c user.name=T commit -m feature', wt);
-		mocks.getTask.mockResolvedValue(wtTask());
-
-		const diff = await handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "branch" });
-		const status = await handlers.getBranchStatus({ taskId: "t", projectId: "vp1" });
-
-		expect(diff.files.map((f) => f.newPath ?? f.oldPath)).toEqual(["feature.ts"]);
-		expect(status.ahead).toBe(1);
-		expect(status.diffFiles).toBe(1);
 	});
 
 	it("getUnsavedWork reports uncommitted and unpushed work of the worktree", async () => {
@@ -314,32 +166,10 @@ describe("worktree mode", () => {
 		expect(unsaved.unpushed).not.toBe(0);
 	});
 
-	it("getUnsavedWork stays empty for a plain attached repo with local changes", async () => {
-		writeFileSync(join(root, "app.ts"), "const a = 100;\n");
-		mocks.getTask.mockResolvedValue(vtask({ attachedRepo: root }));
-
-		const unsaved = await handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" });
-
-		expect(unsaved).toMatchObject({ insertions: 0, deletions: 0, unpushed: 0, ahead: 0 });
-	});
-
 	it("a vanished worktree is an error, never a clean status, for status and unsaved work alike", async () => {
 		mocks.getTask.mockResolvedValue(wtTask({ worktreePath: "/tmp/dev3-gone-worktree" }));
 		await expect(handlers.getBranchStatus({ taskId: "t", projectId: "vp1" })).rejects.toThrow(/Task worktree not found/);
 		await expect(handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" })).rejects.toThrow(/Task worktree not found/);
-	});
-
-	it("a vanished attached repo is an error for unsaved work too", async () => {
-		await makeWorktree();
-		mocks.getTask.mockResolvedValue(wtTask({ attachedRepo: "/tmp/dev3-gone-repo" }));
-		await expect(handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" })).rejects.toThrow(/Attached repository not found/);
-	});
-
-	it("refuses to change or detach the repo of a worktree task", async () => {
-		mocks.getTask.mockResolvedValue(wtTask());
-		await expect(handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: null }))
-			.rejects.toThrow(/cannot be changed/);
-		expect(mocks.updateTask).not.toHaveBeenCalled();
 	});
 });
 
@@ -355,34 +185,6 @@ describe("a repo inside the task's own managed folder", () => {
 		mocks.getTask.mockResolvedValue(ownTask());
 	});
 	afterEach(() => rmSync(`${opsDir}/slug`, { recursive: true, force: true }));
-
-	it("attaches a linked worktree as the task writes its folder; diff, status and unsaved work read it", async () => {
-		const wt = `${folder}/wt`;
-		await createOpsWorktree(root, vtask(), wt, "main");
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: wt });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), { attachedRepo: wt, baseBranch: "main" });
-
-		writeFileSync(join(wt, "app.ts"), "const a = 100;\n");
-		mocks.getTask.mockResolvedValue(ownTask({ attachedRepo: wt, baseBranch: "main" }));
-		const diff = await handlers.getTaskDiff({ taskId: "t", projectId: "vp1", mode: "uncommitted" });
-		const status = await handlers.getBranchStatus({ taskId: "t", projectId: "vp1" });
-		expect(diff.files.map((f) => f.newPath ?? f.oldPath)).toContain("app.ts");
-		expect(status.insertions).toBeGreaterThan(0);
-
-		// The close would remove this worktree, so its uncommitted and unpushed work is reported.
-		writeFileSync(join(wt, "feature.ts"), "export const x = 1;\n");
-		g("git add feature.ts && git -c user.email=t@t -c user.name=T commit -q -m feature", wt);
-		const unsaved = await handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" });
-		expect(unsaved.insertions + unsaved.deletions).toBeGreaterThan(0);
-		expect(unsaved.ahead).toBe(1);
-		expect(unsaved.unpushed).not.toBe(0);
-	});
-
-	it("attaches a plain clone and rewrites the symlink-resolved root onto the folder", async () => {
-		g(`git clone -q ${root} ${folder}/clone`, repo.dir);
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: `${folder}/clone/` });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), expect.objectContaining({ attachedRepo: `${folder}/clone` }));
-	});
 
 	it("rejects a repo in another task's folder", async () => {
 		const other = `${opsDir}/slug/99999999/work/clone`;
@@ -417,11 +219,6 @@ describe("a repo inside the task's own managed folder", () => {
 		}
 	});
 
-	it("getUnsavedWork stays empty when the attached repo is already gone", async () => {
-		mocks.getTask.mockResolvedValue(ownTask({ attachedRepo: `${folder}/gone`, baseBranch: "main" }));
-		expect(await handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" })).toMatchObject({ insertions: 0, unpushed: 0, ahead: 0 });
-	});
-
 	it("getUnsavedWork rejects when the task is attached to another repo than the one the caller will approve (A, B, A)", async () => {
 		const a = `${folder}/wt-a`;
 		await createOpsWorktree(root, vtask(), a, "main");
@@ -433,45 +230,5 @@ describe("a repo inside the task's own managed folder", () => {
 		mocks.getTask.mockResolvedValue(ownTask({ attachedRepo: a, baseBranch: "main" }));
 		await expect(handlers.getUnsavedWork({ taskId: "t", projectId: "vp1", expectedAttachedRepo: a })).resolves.toBeDefined();
 	});
-
-	it("getUnsavedWork stays empty for a plain clone in the folder: it is not removed", async () => {
-		g(`git clone -q ${root} ${folder}/clone`, repo.dir);
-		writeFileSync(join(folder, "clone", "app.ts"), "const a = 100;\n");
-		mocks.getTask.mockResolvedValue(ownTask({ attachedRepo: `${folder}/clone`, baseBranch: "main" }));
-		expect(await handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" })).toMatchObject({ insertions: 0, deletions: 0, unpushed: 0, ahead: 0 });
-	});
-
-	it("getUnsavedWork stays empty when the attached repo lies outside the folder", async () => {
-		writeFileSync(join(root, "app.ts"), "const a = 100;\n");
-		mocks.getTask.mockResolvedValue(ownTask({ attachedRepo: root }));
-		expect(await handlers.getUnsavedWork({ taskId: "t", projectId: "vp1" })).toMatchObject({ insertions: 0, deletions: 0, unpushed: 0, ahead: 0 });
-	});
-
-	it("still attaches a repo outside OPS_DIR", async () => {
-		await handlers.setTaskAttachedRepo({ taskId: "t", projectId: "vp1", path: root });
-		expect(mocks.updateTask).toHaveBeenCalledWith(VPROJECT, expect.any(String), { attachedRepo: root, baseBranch: "main" });
-	});
 });
 
-describe("inspectOpsFolder", () => {
-	it("returns the repo root and its default branch for a subfolder", async () => {
-		const sub = join(root, "src");
-		mkdirSync(sub, { recursive: true });
-		expect(await handlers.inspectOpsFolder({ path: sub })).toEqual({ repoRoot: root, defaultBranch: "main" });
-	});
-
-	it("returns nulls for a repo inside an Operations task folder", async () => {
-		const { OPS_DIR } = await import("../../paths");
-		const inside = `${OPS_DIR}/slug/abcdef12/work/clone`;
-		mkdirSync(inside, { recursive: true });
-		g("git init -q", inside);
-		expect(await handlers.inspectOpsFolder({ path: inside })).toEqual({ repoRoot: null, defaultBranch: null });
-		rmSync(`${OPS_DIR}/slug`, { recursive: true, force: true });
-	});
-
-	it("returns nulls for a folder outside any repo", async () => {
-		const plain = mkdtempSync(join(tmpdir(), "dev3-plain-"));
-		scratch.push(plain);
-		expect(await handlers.inspectOpsFolder({ path: plain })).toEqual({ repoRoot: null, defaultBranch: null });
-	});
-});

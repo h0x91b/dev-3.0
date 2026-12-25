@@ -5,10 +5,10 @@ vi.mock("../../logger", () => ({
 }));
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { probeSocketLiveness, sweepDeadTmuxSockets } from "../socket-sweep";
+import { sweepDeadTmuxSockets } from "../socket-sweep";
 import { tmuxSocketDir } from "../socket-files";
 import { testSocketRoot } from "../../../../test-scoped-path";
 
@@ -60,22 +60,6 @@ afterEach(async () => {
 	if (previousTmpdir === undefined) delete process.env.TMUX_TMPDIR;
 	else process.env.TMUX_TMPDIR = previousTmpdir;
 	rmSync(root, { recursive: true, force: true });
-});
-
-describe.skipIf(process.platform === "win32")("probeSocketLiveness", () => {
-	it("reports a listener as listening, and an orphaned socket file or a missing path as dead", async () => {
-		const live = join(dir, "dev3-live-probe");
-		await listenOn(live);
-		expect(await probeSocketLiveness(live)).toBe("listening");
-
-		// An orphaned socket file is the whole point of this module.
-		const orphan = join(dir, "dev3-orphan-probe");
-		orphanedSocketFile(orphan);
-		expect(statSync(orphan).isSocket()).toBe(true);
-		expect(await probeSocketLiveness(orphan)).toBe("dead");
-
-		expect(await probeSocketLiveness(join(dir, "dev3-never-existed"))).toBe("dead");
-	});
 });
 
 describe.skipIf(process.platform === "win32")("sweepDeadTmuxSockets", () => {

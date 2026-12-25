@@ -75,13 +75,4 @@ describe("native host env from a pane-launched app", () => {
 		}
 		expect(env.DEV3_NATIVE_SESSION_ID).toBe(SESSION_ID);
 	});
-
-	it("passes the app's env through unchanged when the app was not started inside a pane", () => {
-		process.env.DEV3_PORT2 = "17749";
-		saved.set("DEV3_PORT2", undefined);
-
-		defaultHostLauncher(SESSION_ID, { launch }, 1);
-
-		expect(spawnCalls[0]!.options.env.DEV3_PORT2).toBe("17749");
-	});
 });

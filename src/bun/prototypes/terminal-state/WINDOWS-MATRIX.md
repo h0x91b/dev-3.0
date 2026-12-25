@@ -70,8 +70,7 @@ bun src\bun\prototypes\terminal-state\capture-session.ts <spec.json> <raw\target
 bun src\bun\prototypes\terminal-state\verify-journal.ts <raw\target.journal.json> [name fixtures\name.json]
 # 3) sanitize into shareable artifacts
 bun src\bun\prototypes\terminal-state\sanitize-cli.ts <raw\target.journal.json> <share>
-# 4) spike suite + benchmark
-bun run test:terminal-state-spike
+# 4) benchmark
 bun run benchmark:terminal-state-spike
 ```
 

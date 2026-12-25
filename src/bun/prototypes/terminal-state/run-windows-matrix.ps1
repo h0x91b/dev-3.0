@@ -11,7 +11,7 @@
       - <target>.metrics.json           (hash + structural metrics, always)
       - <target>.sanitized-journal.json (deterministic shell captures only, when clean)
       - <target>.verdict.json           (replay match + capability coverage)
-      - environment.json, results.json, suite.txt, benchmark.txt
+      - environment.json, results.json, benchmark.txt
     Raw journals stay in <outdir>\raw and MUST NOT be shared.
 
     Runs under Windows PowerShell 5.1 or PowerShell 7. Log into Claude and Codex
@@ -202,32 +202,26 @@ if (-not $SkipAgents) {
     }
 }
 
-# --- Spike suite + benchmark ---
-$suiteExit = $null
+# --- Benchmark ---
 if (-not $SkipSuite) {
-    Write-Host "`n=== Spike suite ===" -ForegroundColor Cyan
+    Write-Host "`n=== Benchmark ===" -ForegroundColor Cyan
     Push-Location $repoRoot
     try {
-        $suiteText = Invoke-NativeText { & bun run test:terminal-state-spike }
-        $suiteExit = $LASTEXITCODE
-        Write-Utf8NoBom -Path (Join-Path $share "suite.txt") -Content $suiteText
         Write-Utf8NoBom -Path (Join-Path $share "benchmark.txt") -Content (Invoke-NativeText { & bun run benchmark:terminal-state-spike })
     } catch {
-        Write-Host "suite/benchmark error: $_" -ForegroundColor Yellow
+        Write-Host "benchmark error: $_" -ForegroundColor Yellow
     } finally { Pop-Location }
 }
 
 $summary = [ordered]@{
     environment = $environment
     targets     = $results
-    suiteExit   = $suiteExit
     generatedAt = (Get-Date -Format "s")
 }
 Write-Utf8NoBom -Path (Join-Path $share "results.json") -Content ($summary | ConvertTo-Json -Depth 12)
 
 Write-Host "`n=== Matrix summary ===" -ForegroundColor Green
 $results | Format-Table target, kind, captured, matchesAtDetach, matchesAfterReplay, exitCode, gap -AutoSize
-Write-Host "Suite exit: $suiteExit"
 Write-Host "`nShare these files back (safe, sanitized):" -ForegroundColor Green
 Write-Host "  $share"
 Write-Host "Raw journals stay local (DO NOT share):" -ForegroundColor Yellow

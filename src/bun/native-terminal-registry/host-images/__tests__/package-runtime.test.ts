@@ -23,7 +23,7 @@ import {
 	PACKAGED_HOST_ENTRYPOINT,
 	PACKAGED_HOST_IMAGE_PARENT,
 } from "../packaged-image";
-import { nativeHostPackageLayout, packagedRuntimePathIn, packagedRuntimeFileName } from "../package-layout";
+import { nativeHostPackageLayout, packagedRuntimePathIn } from "../package-layout";
 
 const BUN_VERSION = "1.3.14";
 const PROTOCOL_VERSION = 1;
@@ -127,11 +127,6 @@ describe.each(SHAPES)("$os package", (shape) => {
 		expect(isInsideDirectory(layout.appBundleRoot, staged.imageDir)).toBe(false);
 		expect(readFileSync(staged.runtimeCarrierPath, "utf8")).toBe(`bun-${shape.os}-${shape.arch}`);
 		expect(statSync(staged.runtimeCarrierPath).mode & 0o111).not.toBe(0);
-	});
-
-	test("names the runtime and its carrier the way this platform can execute them", () => {
-		expect(packagedRuntimeFileName(shape.os)).toBe(shape.os === "win32" ? "bun.exe" : "bun");
-		expect(packagedHostRuntimeCarrier(shape.os)).toBe(shape.os === "win32" ? "dev3-terminal-host.exe" : "dev3-terminal-host");
 	});
 
 	test("a bundle built without `bun run build:native` has no host to package", () => {

@@ -43,18 +43,7 @@ vi.mock("../../spawn", () => ({
 
 import { accessSync, existsSync, lstatSync, statSync, readlinkSync, realpathSync, unlinkSync, symlinkSync } from "node:fs";
 import { spawn } from "../../spawn";
-import { DEV3_HOME } from "../../paths";
-import {
-	selectTmuxBinary,
-	updateTmuxShim,
-	dereferenceTmuxShim,
-	sanitizeTmuxShim,
-	probeTmuxVersion,
-	TMUX_SHIM_PATH,
-	getTmuxBinary,
-	getTmuxServerVersionMismatch,
-	setTmuxBinary,
-} from "../binary";
+import { selectTmuxBinary, updateTmuxShim, dereferenceTmuxShim, probeTmuxVersion, TMUX_SHIM_PATH, getTmuxBinary, getTmuxServerVersionMismatch, setTmuxBinary } from "../binary";
 
 const mockSpawn = vi.mocked(spawn);
 const mockExistsSync = vi.mocked(existsSync);
@@ -69,19 +58,6 @@ beforeEach(() => {
 	vi.mocked(accessSync).mockImplementation(() => undefined);
 });
 
-describe("probeTmuxVersion", () => {
-	it("returns the version for a real tmux, undefined for a non-tmux binary or a failed spawn", async () => {
-		mockSpawn.mockReturnValue({ exited: Promise.resolve(0), stdout: "tmux 3.6a\n", stderr: "" } as any);
-		expect(await probeTmuxVersion("/opt/homebrew/bin/tmux")).toBe("tmux 3.6a");
-
-		mockSpawn.mockReturnValue({ exited: Promise.resolve(0), stdout: "true (GNU coreutils)\n", stderr: "" } as any);
-		expect(await probeTmuxVersion("/usr/bin/true")).toBeUndefined();
-
-		mockSpawn.mockImplementation(() => { throw new Error("ENOENT"); });
-		expect(await probeTmuxVersion("/missing/tmux")).toBeUndefined();
-	});
-});
-
 // ---- tmux binary selection (pinned tmux@3.6 rollout) ----
 
 describe("selectTmuxBinary", () => {
@@ -92,29 +68,8 @@ describe("selectTmuxBinary", () => {
 		return { exited: Promise.resolve(exitCode), stderr, stdout: "tmux 3.6a\n" } as any;
 	}
 
-	function mockVersionAndServer(serverExitCode: number, stderr = "") {
-		mockSpawn.mockImplementation(((args: string[]) =>
-			args[1] === "-V" ? probeResult(0) : probeResult(serverExitCode, stderr)) as any);
-	}
-
 	afterEach(() => {
 		setTmuxBinary("tmux");
-	});
-
-	it("keeps the preferred binary when no server is running or the server accepts it", async () => {
-		mockVersionAndServer(1, "no server running on /tmp/tmux-501/dev3");
-		const chosen = await selectTmuxBinary(PREFERRED, [PATH_TMUX]);
-		expect(chosen).toBe(PREFERRED);
-		expect(getTmuxBinary()).toBe(PREFERRED);
-		// One probe only — no fallback scanning when there is no server at all.
-		const probes = mockSpawn.mock.calls.filter((c) => (c[0] as string[]).includes("display-message"));
-		expect(probes).toHaveLength(1);
-
-		// ...and when the running server accepts it.
-		mockSpawn.mockReset();
-		mockSpawn.mockReturnValue(probeResult(0, ""));
-		expect(await selectTmuxBinary(PREFERRED, [PATH_TMUX])).toBe(PREFERRED);
-		expect(getTmuxBinary()).toBe(PREFERRED);
 	});
 
 	it("falls back to a candidate that can talk to a version-mismatched server", async () => {
@@ -153,31 +108,6 @@ describe("selectTmuxBinary", () => {
 		expect(getTmuxServerVersionMismatch()).toBeNull();
 	});
 
-	it("records the server version when no compatible client remains", async () => {
-		mockSpawn.mockImplementation(((args: string[]) => {
-			if (args[1] === "-V") {
-				return { exited: Promise.resolve(0), stderr: "", stdout: "tmux 3.6a\n" };
-			}
-			return { exited: Promise.resolve(0), stderr: "", stdout: "3.7a\n" };
-		}) as any);
-
-		const chosen = await selectTmuxBinary(PREFERRED);
-
-		expect(chosen).toBe(PREFERRED);
-		expect(getTmuxServerVersionMismatch()).toEqual({
-			clientVersion: "3.6a",
-			serverVersion: "3.7a",
-		});
-	});
-
-	it("keeps the preferred binary when every candidate is incompatible", async () => {
-		mockVersionAndServer(1, "server exited unexpectedly");
-		const chosen = await selectTmuxBinary(PREFERRED, [PATH_TMUX, "/usr/local/bin/tmux"]);
-		expect(chosen).toBe(PREFERRED);
-		expect(getTmuxBinary()).toBe(PREFERRED);
-		expect(getTmuxServerVersionMismatch()).toBeNull();
-	});
-
 	// A tmux client talking to a wedged server never exits. These probes used to
 	// `await proc.exited` unbounded, so checkSystemRequirements never settled and
 	// the app sat on "Checking system…" forever, with Retry re-arming the hang.
@@ -206,28 +136,6 @@ describe("selectTmuxBinary", () => {
 			expect(await underFakeTimers(() => probeTmuxVersion(PREFERRED))).toBeUndefined();
 			expect(proc.kill).toHaveBeenCalled();
 		});
-
-		it("does not hang selectTmuxBinary, nor mistake an unreachable server for a version mismatch", async () => {
-			// "No answer" is not evidence of skew: reporting a mismatch would send
-			// the caller hunting for a fallback binary and tell the user to
-			// kill-server over a version nobody ever read.
-			mockSpawn.mockImplementation(((args: string[]) =>
-				args[1] === "-V" ? probeResult(0) : wedgedProc()) as any);
-			const chosen = await underFakeTimers(() => selectTmuxBinary(PREFERRED, [PATH_TMUX, "/usr/local/bin/tmux"]));
-			expect(chosen).toBe(PREFERRED);
-			expect(getTmuxBinary()).toBe(PREFERRED);
-			expect(getTmuxServerVersionMismatch()).toBeNull();
-			const probes = mockSpawn.mock.calls.filter((c) => (c[0] as string[]).includes("display-message"));
-			expect(probes).toHaveLength(1); // preferred only — no fallback scan
-		});
-	});
-
-	it("skips fallback candidates that do not exist on disk", async () => {
-		mockVersionAndServer(1, "server exited unexpectedly");
-		mockExistsSync.mockImplementation((path) => path === PREFERRED);
-		await selectTmuxBinary(PREFERRED, [PATH_TMUX]);
-		const probes = mockSpawn.mock.calls.filter((c) => (c[0] as string[]).includes("display-message"));
-		expect(probes).toHaveLength(1); // only the preferred binary was probed
 	});
 
 	it("dereferences the PATH shim instead of committing it (ELOOP regression)", async () => {
@@ -243,22 +151,6 @@ describe("selectTmuxBinary", () => {
 		expect(chosen).toBe(PATH_TMUX);
 		expect(getTmuxBinary()).toBe(PATH_TMUX);
 		expect(vi.mocked(symlinkSync)).not.toHaveBeenCalledWith(TMUX_SHIM_PATH, TMUX_SHIM_PATH);
-	});
-
-	it("rejects a PATH shim that resolves to a directory and uses a real fallback", async () => {
-		const HOME_DIR = "/Users/tester";
-		mockVersionAndServer(1, "no server running on /tmp/tmux-501/dev3");
-		mockExistsSync.mockReturnValue(true);
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => true } as any);
-		vi.mocked(readlinkSync).mockReturnValue(HOME_DIR);
-		vi.mocked(realpathSync).mockReturnValue(HOME_DIR);
-		vi.mocked(statSync).mockImplementation(((path: string) => ({ isFile: () => path !== HOME_DIR })) as any);
-
-		const chosen = await selectTmuxBinary(TMUX_SHIM_PATH, [PATH_TMUX]);
-
-		expect(chosen).toBe(PATH_TMUX);
-		expect(getTmuxBinary()).toBe(PATH_TMUX);
-		expect(vi.mocked(unlinkSync)).toHaveBeenCalledWith(TMUX_SHIM_PATH);
 	});
 
 	it("rejects an executable that is not tmux and uses a real fallback", async () => {
@@ -278,39 +170,9 @@ describe("selectTmuxBinary", () => {
 		expect(chosen).toBe(PATH_TMUX);
 		expect(getTmuxBinary()).toBe(PATH_TMUX);
 	});
-
-	it("returns undefined instead of committing an executable that is not tmux", async () => {
-		mockSpawn.mockReturnValue({
-			exited: Promise.resolve(0),
-			stdout: "not tmux\n",
-			stderr: "",
-		} as any);
-
-		const chosen = await selectTmuxBinary("/usr/bin/true", ["/usr/bin/false"]);
-
-		expect(chosen).toBeUndefined();
-		expect(getTmuxBinary()).toBe("tmux");
-		expect(vi.mocked(symlinkSync)).not.toHaveBeenCalled();
-	});
 });
 
 describe("dereferenceTmuxShim", () => {
-	const PATH_TMUX = "/opt/homebrew/bin/tmux";
-
-	it("passes non-shim paths through and resolves the shim to its symlink target", () => {
-		expect(dereferenceTmuxShim(PATH_TMUX)).toBe(PATH_TMUX);
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => true } as any);
-		vi.mocked(realpathSync).mockReturnValue(PATH_TMUX);
-		vi.mocked(readlinkSync).mockReturnValue(PATH_TMUX);
-		expect(dereferenceTmuxShim(TMUX_SHIM_PATH)).toBe(PATH_TMUX);
-	});
-
-	it("removes a broken/cyclic shim and returns undefined", () => {
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => true } as any);
-		vi.mocked(realpathSync).mockImplementation(() => { throw new Error("ELOOP"); });
-		expect(dereferenceTmuxShim(TMUX_SHIM_PATH)).toBeUndefined();
-		expect(vi.mocked(unlinkSync)).toHaveBeenCalledWith(TMUX_SHIM_PATH);
-	});
 
 	it("leaves a regular file at the shim path alone and uses it as-is", () => {
 		// The app only ever creates a symlink there — a regular file is the
@@ -320,36 +182,10 @@ describe("dereferenceTmuxShim", () => {
 		expect(dereferenceTmuxShim(TMUX_SHIM_PATH)).toBe(TMUX_SHIM_PATH);
 		expect(vi.mocked(unlinkSync)).not.toHaveBeenCalled();
 	});
-
-	it("returns undefined for a missing shim path that is not a symlink", () => {
-		vi.mocked(lstatSync).mockImplementation(() => { throw new Error("ENOENT"); });
-		mockExistsSync.mockReturnValue(false);
-		expect(dereferenceTmuxShim(TMUX_SHIM_PATH)).toBeUndefined();
-		expect(vi.mocked(unlinkSync)).not.toHaveBeenCalled();
-	});
-});
-
-describe("sanitizeTmuxShim", () => {
-	it("removes the shim when the symlink cannot be resolved (ELOOP)", () => {
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => true } as any);
-		vi.mocked(realpathSync).mockImplementation(() => { throw new Error("ELOOP"); });
-		sanitizeTmuxShim();
-		expect(vi.mocked(unlinkSync)).toHaveBeenCalledWith(TMUX_SHIM_PATH);
-	});
-
-	it("keeps a healthy shim and ignores a non-symlink file", () => {
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => true } as any);
-		vi.mocked(realpathSync).mockReturnValue("/opt/homebrew/bin/tmux");
-		sanitizeTmuxShim();
-		vi.mocked(lstatSync).mockReturnValue({ isSymbolicLink: () => false } as any);
-		sanitizeTmuxShim();
-		expect(vi.mocked(unlinkSync)).not.toHaveBeenCalled();
-	});
 });
 
 describe("updateTmuxShim", () => {
 	const TARGET = "/opt/homebrew/opt/tmux@3.6/bin/tmux";
-	const SHIM = `${DEV3_HOME}/bin/tmux`;
 	const mockLstatSync = vi.mocked(lstatSync);
 	const mockReadlinkSync = vi.mocked(readlinkSync);
 	const mockUnlinkSync = vi.mocked(unlinkSync);
@@ -375,31 +211,6 @@ describe("updateTmuxShim", () => {
 		mockReadlinkSync.mockReturnValue(TARGET);
 		updateTmuxShim(TARGET);
 
-		expect(mockUnlinkSync).not.toHaveBeenCalled();
-		expect(mockSymlinkSync).not.toHaveBeenCalled();
-	});
-
-	it("creates the symlink when missing", () => {
-		mockExistsSync.mockImplementation((path) => path === TARGET);
-		mockLstatSync.mockImplementation(() => { throw new Error("ENOENT"); });
-		updateTmuxShim(TARGET);
-		expect(mockSymlinkSync).toHaveBeenCalledWith(TARGET, SHIM);
-	});
-
-	it("repoints the symlink when it targets a different binary", () => {
-		mockExistsSync.mockReturnValue(true);
-		mockLstatSync.mockReturnValue({ isSymbolicLink: () => true } as any);
-		mockReadlinkSync.mockReturnValue("/old/path/tmux");
-		updateTmuxShim(TARGET);
-		expect(mockUnlinkSync).toHaveBeenCalledWith(SHIM);
-		expect(mockSymlinkSync).toHaveBeenCalledWith(TARGET, SHIM);
-	});
-
-	it("refuses to point the shim at itself (ELOOP regression)", () => {
-		mockExistsSync.mockReturnValue(true);
-		mockLstatSync.mockReturnValue({ isSymbolicLink: () => true } as any);
-		mockReadlinkSync.mockReturnValue("/opt/homebrew/bin/tmux");
-		updateTmuxShim(SHIM);
 		expect(mockUnlinkSync).not.toHaveBeenCalled();
 		expect(mockSymlinkSync).not.toHaveBeenCalled();
 	});

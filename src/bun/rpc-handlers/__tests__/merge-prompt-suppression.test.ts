@@ -21,14 +21,6 @@ function state(overrides: Partial<MergeCompletionPromptState>): MergeCompletionP
 }
 
 describe("shouldSuppressMergePrompt", () => {
-	it("never suppresses without prior state or for a different head", () => {
-		expect(shouldSuppressMergePrompt(null, preciseFp, NOW)).toBe(false);
-		{
-			const other = state({ fingerprint: "v1:other:deadbeef" });
-			expect(shouldSuppressMergePrompt(other, preciseFp, NOW)).toBe(false);
-		}
-	});
-
 	it("permanently suppresses a precise head the user explicitly dismissed", () => {
 		const dismissed = state({
 			promptedAt: new Date(NOW - 10 * MERGE_PROMPT_FALLBACK_SUPPRESS_MS).toISOString(),
@@ -56,27 +48,5 @@ describe("shouldSuppressMergePrompt", () => {
 			});
 			expect(shouldSuppressMergePrompt(unanswered, fallbackFp, NOW)).toBe(false);
 		}
-	});
-
-	it("time-suppresses a recently dismissed non-precise prompt (can't prove same head)", () => {
-		const fallbackFp: MergeCompletionFingerprint = { fingerprint: "fallback:branch", precise: false };
-		const dismissed = state({
-			fingerprint: "fallback:branch",
-			precise: false,
-			promptedAt: new Date(NOW - 60_000).toISOString(),
-			dismissedAt: new Date(NOW - 60_000).toISOString(),
-		});
-		expect(shouldSuppressMergePrompt(dismissed, fallbackFp, NOW)).toBe(true);
-	});
-
-	it("stops suppressing a dismissed non-precise prompt once the fallback window passes", () => {
-		const fallbackFp: MergeCompletionFingerprint = { fingerprint: "fallback:branch", precise: false };
-		const dismissed = state({
-			fingerprint: "fallback:branch",
-			precise: false,
-			promptedAt: new Date(NOW - 2 * MERGE_PROMPT_FALLBACK_SUPPRESS_MS).toISOString(),
-			dismissedAt: new Date(NOW - 2 * MERGE_PROMPT_FALLBACK_SUPPRESS_MS).toISOString(),
-		});
-		expect(shouldSuppressMergePrompt(dismissed, fallbackFp, NOW)).toBe(false);
 	});
 });

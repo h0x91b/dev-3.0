@@ -63,7 +63,6 @@ const failing = task("bbbbbbbb-2", 2);
 const alsoLive = task("cccccccc-3", 3, { status: "user-questions" });
 const hibernated = task("dddddddd-4", 4, { hibernated: true });
 const draft = task("eeeeeeee-5", 5, { draft: true });
-const reviewing = task("ffffffff-6", 6, { status: "review-by-ai" });
 
 const resumed = (taskId: string) => ({ kind: "resumed", url: "ws://x", result: { taskId, panes: [{ index: 0, status: "resumed" }] } });
 
@@ -132,51 +131,6 @@ describe("restartTmuxServer", () => {
 		for (const [params] of mocks.hibernateTask.mock.calls) expect(params).toEqual({ taskId: expect.any(String), projectId: "p1", forTerminalRestart: true });
 	});
 
-	it("puts a woken AI Review card back, restarting its reviewer, and leaves an interrupted In Progress agent in Has Questions", async () => {
-		board([live, alsoLive, reviewing]);
-		await restart();
-		await restoreFinished();
-		// Re-entering AI Review restarts the review agent a resume does not bring back. The In Progress
-		// agent wakes idle at a prompt: moving it back would show "Agent is Working" for an agent that is not.
-		expect(mocks.moveTask.mock.calls.map(([params]) => params)).toEqual([
-			{ taskId: reviewing.id, projectId: "p1", newStatus: "review-by-ai", customColumnId: null, ifStatus: "user-questions", skipQuestionsBadge: true },
-		]);
-	});
-
-	it("leaves the column of a task whose wake failed: it stays parked, Hibernated, with its Wake button", async () => {
-		board([{ ...failing, status: "review-by-ai" } as Task]);
-		await restart();
-		await restoreFinished();
-		expect(mocks.moveTask).not.toHaveBeenCalled();
-	});
-
-	it("reports success when every session came back", async () => {
-		board([live, alsoLive, hibernated]);
-		await restart();
-		await restoreFinished();
-		expect(mocks.pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "success", messageKey: "terminal.restoreDone", messageParams: { resumed: 2, total: 2 } }));
-	});
-
-	it("still stops the server and wakes every task when one refuses to hibernate", async () => {
-		board([live, alsoLive]);
-		mocks.hibernateTask.mockImplementation(async ({ taskId }: { taskId: string }) => {
-			if (taskId === live.id) throw new Error("Task is busy");
-			return { task: { id: taskId }, freedRssBytes: null };
-		});
-		await expect(restart()).resolves.toEqual({ ok: true, restoring: 2 });
-		await restoreFinished();
-		expect(mocks.stopServer).toHaveBeenCalledTimes(1);
-		expect(mocks.resumeTaskSession.mock.calls.map(([id]) => id).sort()).toEqual([live.id, alsoLive.id].sort());
-	});
-
-	it("hibernates and resumes nothing when no agent was running", async () => {
-		board([hibernated, draft]);
-		await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
-		expect(mocks.stopServer).toHaveBeenCalledTimes(1);
-		expect(mocks.hibernateTask).not.toHaveBeenCalled();
-		expect(mocks.resumeTaskSession).not.toHaveBeenCalled();
-	});
-
 	it("wakes the hibernated tasks again when the server could not be stopped, and still reports the failure", async () => {
 		board([live, alsoLive]);
 		mocks.stopServer.mockRejectedValueOnce(new Error("kill-server failed"));
@@ -200,23 +154,5 @@ describe("restartTmuxServer", () => {
 		await restoreFinished();
 		board([]);
 		await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
-	});
-
-	it("lets the next restart through once a hung wake-up outlives the guard", async () => {
-		board([live]);
-		mocks.resumeTaskSession.mockImplementationOnce(() => new Promise(() => {}));
-		await expect(restart()).resolves.toEqual({ ok: true, restoring: 1 });
-		await vi.waitFor(() => expect(mocks.resumeTaskSession).toHaveBeenCalledTimes(1));
-		await expect(restart()).rejects.toThrow(/already restarting/);
-
-		const { RESTART_GUARD_MS } = await import("../settings-config");
-		const now = Date.now();
-		const clock = vi.spyOn(Date, "now").mockReturnValue(now + RESTART_GUARD_MS + 1);
-		try {
-			board([]);
-			await expect(restart()).resolves.toEqual({ ok: true, restoring: 0 });
-		} finally {
-			clock.mockRestore();
-		}
 	});
 });

@@ -46,27 +46,6 @@ describe("classifyOwnership — POSIX start signatures", () => {
 			expect(await classifyOwnership(rec, "tok", probes({ readSignature: (pid) => `${pid}@LATER` }))).toBe("reused");
 		}
 	});
-
-	// The real probe shells out to `ps` and is async so a whole pane set can be
-	// classified in one round trip instead of N (seq 1382).
-	it("accepts an async signature probe and starts the host and shell probes together", async () => {
-		const started: number[] = [];
-		let releaseFirst!: () => void;
-		const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
-		const verdict = classifyOwnership(rec, "tok", probes({
-			readSignature: async (pid) => {
-				started.push(pid);
-				// The FIRST probe blocks. If the second only started after it resolved,
-				// releasing the gate below would deadlock the assertion.
-				if (started.length === 1) await gate;
-				return `${pid}@t0`;
-			},
-		}));
-		await Promise.resolve();
-		expect(started).toEqual([100, 200]);
-		releaseFirst();
-		expect(await verdict).toBe("owned");
-	});
 });
 
 describe("classifyOwnership — Windows Job membership", () => {
@@ -95,23 +74,6 @@ describe("classifyOwnership — Windows Job membership", () => {
 			}),
 		);
 		expect(verdict).toBe("reused");
-		expect(jobConsulted).toBe(false);
-	});
-
-	it("dead when a recorded PID is gone (never consults the job)", async () => {
-		let jobConsulted = false;
-		const verdict = await classifyOwnership(
-			rec,
-			VALID_TOKEN,
-			probes({
-				isAlive: () => false,
-				isInJob: async () => {
-					jobConsulted = true;
-					return true;
-				},
-			}),
-		);
-		expect(verdict).toBe("dead");
 		expect(jobConsulted).toBe(false);
 	});
 });

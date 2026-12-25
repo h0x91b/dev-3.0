@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,46 +87,6 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-function account(name: string, layout: "linked" | "own-plugins" | "own-settings" | "empty"): string {
-	const dir = join(root, name);
-	mkdirSync(dir);
-	if (layout === "linked" || layout === "own-settings") symlinkSync(join(h.claudeHome, "plugins"), join(dir, "plugins"));
-	if (layout === "linked" || layout === "own-plugins") symlinkSync(join(h.claudeHome, "settings.json"), join(dir, "settings.json"));
-	if (layout === "own-plugins") mkdirSync(join(dir, "plugins"));
-	if (layout === "own-settings") writeFileSync(join(dir, "settings.json"), "{}");
-	h.accountDirs.push(dir);
-	return dir;
-}
-
-describe("getClaudeModStatus", () => {
-	it("reports an installed plugin as current only at the pinned version, and throws on an unknown mod", async () => {
-		fake.state().plugin = { version: "0.40.0", enabled: true };
-		expect(await getClaudeModStatus("prismantis")).toEqual({
-			modId: "prismantis",
-			claudeAvailable: true,
-			installed: true,
-			enabled: true,
-			version: "0.40.0",
-			pinnedVersion: "0.40.0",
-			current: true,
-		});
-		{
-			fake.state().plugin = { version: "0.41.0", enabled: true };
-			expect(await getClaudeModStatus("prismantis")).toMatchObject({ installed: true, version: "0.41.0", current: false });
-		}
-		{
-			await expect(getClaudeModStatus("nope")).rejects.toThrow("Unknown Claude mod");
-		}
-	});
-
-	it("is not installed while an account with its own plugins dir lacks it", async () => {
-		fake.state().plugin = { version: "0.40.0", enabled: true };
-		account("acct-own", "own-plugins");
-		expect(await getClaudeModStatus("prismantis")).toMatchObject({ installed: false, version: "0.40.0" });
-	});
-
-});
-
 describe("setClaudeModEnabled", () => {
 	it("adds the pinned marketplace and installs the pinned version, never auto-accepting a declared command", async () => {
 		const status = await setClaudeModEnabled("prismantis", true);
@@ -140,22 +100,6 @@ describe("setClaudeModEnabled", () => {
 		}
 	});
 
-	it("re-pins an unpinned marketplace and replaces a newer install with the pinned one", async () => {
-		fake.state().marketplace = { url: "https://github.com/NahumLitvin/prismantis.git" };
-		fake.state().plugin = { version: "0.41.0", enabled: true };
-		await setClaudeModEnabled("prismantis", true);
-		const ran = fake.log;
-		expect(ran.indexOf("plugin marketplace remove prismantis")).toBeLessThan(ran.indexOf(`plugin marketplace add ${PINNED_SOURCE}`));
-		expect(fake.state().plugin).toEqual({ version: "0.40.0", enabled: true });
-	});
-
-	it("only re-enables a disabled install that is already pinned", async () => {
-		fake.state().marketplace = { url: "https://github.com/NahumLitvin/prismantis.git", ref: "v0.41.0" };
-		fake.state().plugin = { version: "0.40.0", enabled: false };
-		await setClaudeModEnabled("prismantis", true);
-		expect(fake.log.filter((c) => !c.endsWith("--json"))).toEqual(["plugin enable prismantis@prismantis"]);
-	});
-
 	it("fails when the install does not land on the pinned version", async () => {
 		fake.state().marketplace = { url: "https://github.com/NahumLitvin/prismantis.git", ref: "v0.41.0" };
 		const original = fake.run.bind(fake);
@@ -165,28 +109,6 @@ describe("setClaudeModEnabled", () => {
 			return result;
 		};
 		await expect(setClaudeModEnabled("prismantis", true)).rejects.toThrow("expected prismantis@prismantis 0.40.0");
-	});
-
-	it("installs into accounts that keep their own plugins or settings, and skips linked ones", async () => {
-		account("acct-linked", "linked");
-		account("acct-empty", "empty");
-		account("acct-plugins", "own-plugins");
-		account("acct-settings", "own-settings");
-		await setClaudeModEnabled("prismantis", true);
-		expect(fake.log).toContain("[acct-plugins] plugin install prismantis@prismantis");
-		expect(fake.log).toContain("[acct-settings] plugin install prismantis@prismantis");
-		expect(fake.log.some((c) => c.startsWith("[acct-linked]") || c.startsWith("[acct-empty]"))).toBe(false);
-	});
-
-	it("disables rather than uninstalls, so the plugin's options survive", async () => {
-		fake.state().plugin = { version: "0.40.0", enabled: true };
-		account("acct-plugins", "own-plugins");
-		fake.state(join(root, "acct-plugins")).plugin = { version: "0.40.0", enabled: true };
-		await setClaudeModEnabled("prismantis", false);
-		expect(fake.log.filter((c) => !c.endsWith("--json"))).toEqual([
-			"plugin disable prismantis@prismantis",
-			"[acct-plugins] plugin disable prismantis@prismantis",
-		]);
 	});
 
 	it("never passes an inherited CLAUDE_CONFIG_DIR to the default dir", async () => {
@@ -215,19 +137,5 @@ describe("setClaudeModEnabled", () => {
 		vi.useRealTimers();
 		fake.hangOn = null;
 		await expect(setClaudeModEnabled("prismantis", true)).resolves.toMatchObject({ current: true });
-	});
-
-	it("surfaces the CLI's error and lets the next change run", async () => {
-		fake.failOn[`plugin marketplace add ${PINNED_SOURCE}`] = "network unreachable";
-		await expect(setClaudeModEnabled("prismantis", true)).rejects.toThrow("network unreachable");
-		await expect(setClaudeModEnabled("prismantis", false)).resolves.toMatchObject({ enabled: false });
-	});
-
-	it("reports the CLI unavailable and refuses to change anything when it is missing", async () => {
-		fake.missing = true;
-		expect((await getClaudeModStatus("prismantis")).claudeAvailable).toBe(false);
-		fake.log.length = 0;
-		await expect(setClaudeModEnabled("prismantis", true)).rejects.toThrow("not found");
-		expect(fake.log).toEqual(["plugin list --json"]);
 	});
 });

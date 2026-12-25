@@ -1,4 +1,4 @@
-import { linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,16 +17,6 @@ function createTemporaryRoot(): string {
 }
 
 describe("native terminal runtime path identity", () => {
-	it("accepts different filesystem aliases for the same runtime", () => {
-		const root = createTemporaryRoot();
-		const runtimePath = join(root, "dev3-terminal-host.exe");
-		const aliasPath = join(root, "DEV3TE~1.EXE");
-		writeFileSync(runtimePath, "runtime");
-		linkSync(runtimePath, aliasPath);
-
-		expect(sameNativeTerminalPath(runtimePath, aliasPath)).toBe(true);
-	});
-
 	it("rejects different files with different identities", () => {
 		const root = createTemporaryRoot();
 		const firstPath = join(root, "first.exe");

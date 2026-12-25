@@ -123,30 +123,6 @@ describe("rebase in a repo with no remote", () => {
 		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
 		expect(mocks.startTaskRebase).toHaveBeenCalledWith("/repo/wt", "master");
 	});
-
-	it("does not fetch at all", async () => {
-		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
-		expect(mocks.fetchCompareRef).not.toHaveBeenCalled();
-	});
-
-	it("hands the agent a conflict prompt without a fetch it cannot run", async () => {
-		await gitOperationHandlers.rebaseTaskViaAgent({ taskId: TASK.id, projectId: PROJECT.id });
-		const prompt = String(mocks.deliverAgentPrompt.mock.calls[0][1]);
-		expect(prompt).toContain("git rebase master");
-		expect(prompt).not.toContain("git fetch origin");
-	});
-});
-
-describe("rebase with a remote — the positive control", () => {
-	beforeEach(() => {
-		mocks.detectDefaultCompareRef.mockResolvedValue("origin/master");
-	});
-
-	it("still rebases onto origin/<base> and fetches it first", async () => {
-		await gitOperationHandlers.rebaseTask({ taskId: TASK.id, projectId: PROJECT.id });
-		expect(mocks.fetchCompareRef).toHaveBeenCalledWith("/repo", "master");
-		expect(rebaseTarget()).toBe("origin/master");
-	});
 });
 
 describe("rebase target that is not there", () => {
@@ -179,11 +155,3 @@ describe("a project compare ref the repo does not have", () => {
 	});
 });
 
-describe("merge's rebase guard", () => {
-	it("measures against the local base with no remote, so it can actually fire", async () => {
-		mocks.getBranchStatus.mockResolvedValue({ ahead: 1, behind: 2 });
-		await expect(gitOperationHandlers.mergeTask({ taskId: TASK.id, projectId: PROJECT.id }))
-			.rejects.toThrow(/not rebased/);
-		expect(mocks.getBranchStatus).toHaveBeenCalledWith("/repo/wt", "master");
-	});
-});

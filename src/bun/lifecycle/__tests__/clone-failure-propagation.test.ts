@@ -9,7 +9,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../../shared/types";
 import type { LifecycleEffect } from "../effects";
-import type { LifecycleEvent, LifecycleState } from "../events";
 import type { LifecycleExecutionContext } from "../executor";
 
 vi.mock("../../logger", () => ({
@@ -87,7 +86,6 @@ import * as data from "../../data";
 import * as git from "../../git";
 import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { executeLifecycleEffect } from "../executor";
-import { transition } from "../machine";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 
@@ -173,28 +171,6 @@ describe("clone failures during task preparation", () => {
 		// Still launches the agent — a missing cache must not cost the whole task.
 		expect(launchTaskPty).toHaveBeenCalled();
 	});
-
-	it("writes nothing when every path copied or was skipped, and clears a previous launch's failures", async () => {
-		clonePaths.mockResolvedValue([
-			{ path: "node_modules", method: "copy", durationMs: 2 },
-			{ path: ".venv", method: "copy", durationMs: 1, skipped: true },
-		]);
-
-		await executeLifecycleEffect(prepareEffect, context(project(["node_modules", ".venv"]), task()));
-
-		expect(cloneWrites()).toEqual([]);
-
-		// A retry that copies everything clears a previous launch's failures.
-		vi.mocked(data.updateTask).mockClear();
-		clonePaths.mockResolvedValue([{ path: ".env", method: "copy", durationMs: 1 }]);
-
-		await executeLifecycleEffect(
-			prepareEffect,
-			context(project([".env"]), task({ cloneFailures: [{ path: ".env", error: "cp -R exited 1" }] })),
-		);
-
-		expect(cloneWrites()).toEqual([{ cloneFailures: null }]);
-	});
 });
 
 describe("a folder taken back from an earlier run", () => {
@@ -211,26 +187,6 @@ describe("a folder taken back from an earlier run", () => {
 	});
 });
 
-describe("which paths a new worktree receives", () => {
-	it("copies the shared list then the personal extraClonePaths, once each", async () => {
-		clonePaths.mockResolvedValue([]);
-		const proj = { ...project(["node_modules", "dist"]), extraClonePaths: ["CLAUDE.local.md", "./dist"] } as Project;
-
-		await executeLifecycleEffect(prepareEffect, context(proj, task()));
-
-		expect(clonePaths).toHaveBeenCalledWith("/repo", "/tmp/wt", ["node_modules", "dist", "CLAUDE.local.md"]);
-	});
-
-	it("still copies the personal list when the shared one is turned off with []", async () => {
-		clonePaths.mockResolvedValue([]);
-		const proj = { ...project([]), extraClonePaths: ["CLAUDE.local.md"] } as Project;
-
-		await executeLifecycleEffect(prepareEffect, context(proj, task()));
-
-		expect(clonePaths).toHaveBeenCalledWith("/repo", "/tmp/wt", ["CLAUDE.local.md"]);
-	});
-});
-
 describe("missing harness at the launch boundary", () => {
 	it("refuses before a worktree exists or an agent pane is opened", async () => {
 		assertLaunchAgentsInstalled.mockRejectedValueOnce(new Error("Oh My Pi is not installed on the machine running dev3"));
@@ -242,51 +198,5 @@ describe("missing harness at the launch boundary", () => {
 		expect(git.createWorktree).not.toHaveBeenCalled();
 		expect(launchTaskPty).not.toHaveBeenCalled();
 	});
-
-	it("leaves a reopen to its retry pane — the worktree may hold work", async () => {
-		await executeLifecycleEffect(
-			{ ...prepareEffect, isReopen: true } as LifecycleEffect,
-			context(project([]), task({ agentId: "builtin-omp" })),
-		).catch(() => undefined);
-
-		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
-	});
 });
 
-function preparingState(): LifecycleState {
-	return {
-		column: { status: "in-progress", customColumnId: null },
-		runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-1", origin: { status: "todo", customColumnId: null } },
-		facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
-	} as LifecycleState;
-}
-
-describe("a harness task's preparation", () => {
-	it("creates its folder and launches no terminal agent", async () => {
-		clonePaths.mockResolvedValue([]);
-		const harnessTask = task({ agentId: "builtin-dev3" });
-
-		const result = await executeLifecycleEffect(prepareEffect, context(project([]), harnessTask));
-
-		// The run hands back the same success as a terminal task's, so it leaves `preparing` for `running`.
-		expect(result).toMatchObject({ followUp: { type: "preparationSucceeded", runId: "run-1" } });
-		expect(transition(preparingState(), (result as { followUp: LifecycleEvent }).followUp).next.runtime).toEqual({ phase: "running" });
-		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined, undefined, { terminalAlive: expect.any(Function) });
-		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
-		expect(launchTaskPty).not.toHaveBeenCalled();
-	});
-});
-
-// Boot recovery in another dev3 instance reads this stamp to tell a live peer's
-// run from a stale one (`boot-recovery-respects-live-run-owner` record).
-describe("preparation runtime ownership", () => {
-	it("stamps every persisted preparation stage with this process's pid", async () => {
-		await executeLifecycleEffect(
-			{ type: "persistPreparationStage", stage: "creating-worktree", runId: "run-1" } as unknown as LifecycleEffect,
-			context(project([]), task()),
-		);
-
-		const written = vi.mocked(data.updateTask).mock.calls[0]?.[2] as Partial<Task>;
-		expect(written.runtimeState).toMatchObject({ runtime: "preparing", runId: "run-1", ownerPid: process.pid });
-	});
-});

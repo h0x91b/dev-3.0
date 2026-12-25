@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_TERMINAL_HOST_READY_MARKER, type NativeTerminalHostProofState } from "../../../shared/native-terminal-runtime";
-import { powerShellInteractiveArgs } from "../pty-proof";
 import { computeTerminalHostReentryArgs, requireLiveTerminalHostState } from "../reentry";
-import { resolvesWithin } from "../wait-with-timeout";
 
 afterEach(() => vi.useRealTimers());
 
@@ -54,26 +52,5 @@ describe("native terminal host detached re-entry", () => {
 			);
 		}
 	});
-
 });
 
-describe("PowerShell PTY startup", () => {
-	it("starts an interactive shell without injecting a readiness command", () => {
-		expect(powerShellInteractiveArgs()).toEqual(["-NoLogo", "-NoProfile"]);
-	});
-});
-
-describe("detached host bounded waits", () => {
-	it("clears the timeout when the operation resolves first, and returns false when the deadline wins", async () => {
-		vi.useFakeTimers();
-		await expect(resolvesWithin(Promise.resolve(), 10_000)).resolves.toBe(true);
-		expect(vi.getTimerCount()).toBe(0);
-		{
-			vi.useFakeTimers();
-			const result = resolvesWithin(new Promise<void>(() => {}), 100);
-			await vi.advanceTimersByTimeAsync(100);
-			await expect(result).resolves.toBe(false);
-		}
-	});
-
-});

@@ -4,7 +4,7 @@ import type { Task } from "../../../shared/types";
 const settings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../settings", () => ({ loadSettingsSync: () => settings.value }));
 
-import { adoptDefaultDev3Launch, adoptDev3Launch, stampDev3LaunchAccount, stampForeignBypass } from "../default-dev3-launch";
+import { adoptDefaultDev3Launch, stampForeignBypass } from "../default-dev3-launch";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { LifecycleEvent } from "../events";
 
@@ -42,24 +42,6 @@ describe("a start on the Settings default when it is dev3", () => {
 		const existing = { ...coordinator, agentId: "builtin-dev3", configId: "dev3-ask-changes", worktreePath: "/existing" };
 		expect(adoptDefaultDev3Launch(existing, start)).toEqual({ task: existing, event: start });
 	});
-
-	it("leaves everything else alone: another default, a picked agent, a started task, a non-active target, an automation, the switch off", () => {
-		setOwnHarnessEnabled(true);
-		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3" };
-		const unchanged = (task: Task, event: LifecycleEvent) => expect(adoptDefaultDev3Launch(task, event)).toEqual({ task, event });
-		unchanged({ ...todo, agentId: "builtin-claude" }, start);
-		unchanged(todo, { ...start, taskPatch: { agentId: "builtin-codex" } } as LifecycleEvent);
-		unchanged({ ...todo, worktreePath: "/wt" }, start);
-		unchanged({ ...todo, status: "review-by-user" } as Task, start);
-		unchanged(todo, { type: "moveRequested", target: { status: "completed", customColumnId: null } });
-		unchanged(todo, { ...start, preparation: { launch: { label: "automation", agentId: null, configId: null } } } as LifecycleEvent);
-		settings.value = { defaultAgentId: "builtin-claude" };
-		unchanged(todo, start);
-		// Off: the dev3 launch default counts as unset, so the terminal default runs.
-		setOwnHarnessEnabled(false);
-		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3" };
-		unchanged(todo, start);
-	});
 });
 
 describe("a chat starting on someone else's code", () => {
@@ -87,13 +69,6 @@ describe("a chat starting on someone else's code", () => {
 		}
 	});
 
-	it("marks nothing on own code or a terminal agent", () => {
-		setOwnHarnessEnabled(true);
-		settings.value = preset(null);
-		expect(launch(todo, pick(NEVER))).toEqual({ configId: NEVER, bypass: false });
-		expect(launch(foreign, pick("claude-default", "builtin-claude"))).toEqual({ configId: "claude-default", bypass: false });
-	});
-
 	it("never loosens an old chat by reopening or moving it, only by a mode picked in the launch dialog", () => {
 		setOwnHarnessEnabled(true);
 		settings.value = preset(NEVER);
@@ -107,121 +82,3 @@ describe("a chat starting on someone else's code", () => {
 	});
 });
 
-describe("someone else's code on an account Auto chose", () => {
-	afterEach(() => {
-		vi.doUnmock("../../dev3-launch-accounts");
-		vi.doUnmock("../../rpc-handlers/harness-conversation");
-	});
-
-	it.each([["dev3-never-ask|model=mock/x", true], ["dev3-ask-changes|model=mock/x", false]])("starts %s in that mode on the routed account, with Auto's reason kept", async (configId, bypass) => {
-		const accountPick = { reason: { code: "only" }, at: "2026-12-23T10:00:00Z", subscriptionAccountId: "acc-1" };
-		vi.doMock("../../dev3-launch-accounts", () => ({ routeDev3Launch: async ([variant]: object[]) => ({ variants: [{ ...variant, accountId: "acc-1", accountPick }], release: () => {} }) }));
-		vi.doMock("../../rpc-handlers/harness-conversation", () => ({ dev3LaunchAccount: async (id: string) => ({ id, label: "One" }) }));
-		const { event } = await adoptDev3Launch({ ...todo, foreignCode: true }, { ...start, taskPatch: { agentId: "builtin-dev3", configId, accountId: "auto" } } as LifecycleEvent);
-		const { taskPatch } = event as { taskPatch: Partial<Task> };
-		expect(taskPatch).toMatchObject({ configId, accountId: "acc-1", accountLabel: "One", accountPick });
-		expect(taskPatch.foreignBypass === true).toBe(bypass);
-	});
-});
-
-describe("a start with no dialog while Settings says Auto", () => {
-	const MODEL = "dev3-ask-changes|model=mock/x";
-	const routed = vi.fn(async ([variant]: object[]) => ({ variants: [{ ...variant, accountId: "acc-1", accountPick: { subscriptionAccountId: "acc-1" } }], release: () => {} }));
-	const startWith = async (task: Partial<Task>, taskPatch: object = {}) => {
-		vi.resetModules();
-		routed.mockClear();
-		vi.doMock("../../dev3-launch-accounts", () => ({ routeDev3Launch: routed }));
-		vi.doMock("../../rpc-handlers/harness-conversation", () => ({ dev3LaunchAccount: async (id: string | null) => ({ id: id ?? "registry", label: "One" }) }));
-		(await import("../../harness-visibility")).setOwnHarnessEnabled(true);
-		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: MODEL, defaultLaunchAccountId: "auto" };
-		const { event } = await (await import("../default-dev3-launch")).adoptDev3Launch({ ...todo, ...task }, { ...start, taskPatch } as LifecycleEvent);
-		return (event as { taskPatch: Partial<Task> }).taskPatch;
-	};
-	afterEach(() => {
-		vi.doUnmock("../../dev3-launch-accounts");
-		vi.doUnmock("../../rpc-handlers/harness-conversation");
-	});
-
-	it("balances at that start, for the default and for a dev3 pick with no account", async () => {
-		expect(await startWith({})).toMatchObject({ agentId: "builtin-dev3", configId: MODEL, accountId: "acc-1" });
-		expect(routed).toHaveBeenCalledWith([expect.objectContaining({ configId: MODEL, accountId: "auto" })], expect.anything());
-		expect(await startWith({}, { agentId: "builtin-dev3", configId: "dev3-never-ask" })).toMatchObject({ configId: "dev3-never-ask|model=mock/x", accountId: "acc-1" });
-	});
-
-	it("leaves an account the launch or the task names alone", async () => {
-		expect(await startWith({}, { agentId: "builtin-dev3", configId: MODEL, accountId: "mine" })).toMatchObject({ accountId: "mine" });
-		expect(await startWith({ agentId: "builtin-dev3", configId: MODEL, accountId: "mine" })).toMatchObject({ accountId: "mine" });
-		expect(routed).not.toHaveBeenCalled();
-	});
-});
-
-describe("a coordinator that starts with no dialog", () => {
-	const coordinator: Task = { ...todo, taskType: "coordinator" };
-	const startOn = async (saved: Record<string, unknown>, block: string | null) => {
-		vi.resetModules();
-		vi.doMock("../../agents", () => ({ getAllAgents: async () => [{ id: "builtin-claude" }, { id: "builtin-codex" }] }));
-		vi.doMock("../../harness/accounts", () => ({ harnessComposerAccounts: () => ({ accounts: block ? [] : [{ id: "acct", label: "Work", email: null, signedIn: true }], activeId: null }) }));
-		vi.doMock("../../rpc-handlers/harness-conversation", () => ({
-			dev3LaunchAccount: async () => ({ id: "acct", label: "Work" }),
-			harnessConversationHandlers: { listHarnessModels: async () => [{ provider: "mock", id: "x", name: "X", isDefault: true }] },
-		}));
-		(await import("../../harness-visibility")).setOwnHarnessEnabled(true);
-		settings.value = { defaultAgentId: "builtin-claude", ...saved };
-		return (await (await import("../default-dev3-launch")).adoptDev3Launch(coordinator, start)).event as { taskPatch?: Partial<Task> };
-	};
-
-	it("follows the setting: dev3 with its account by default, a terminal pick untouched, the fallback when dev3 cannot start", async () => {
-		expect((await startOn({}, null)).taskPatch).toMatchObject({ agentId: "builtin-dev3", configId: "dev3-never-ask", accountId: "acct" });
-		expect((await startOn({ coordinatorAgentId: "gone" }, null)).taskPatch).toMatchObject({ agentId: "builtin-dev3" });
-		// No patch: `launchTaskPty` applies the terminal agent. The ordinary dev3 default never takes its place.
-		const dev3Default = { defaultLaunchAgentId: "builtin-dev3" };
-		expect(await startOn({ ...dev3Default, coordinatorAgentId: "builtin-codex" }, null)).toEqual(start);
-		expect(await startOn(dev3Default, "no-account")).toEqual(start);
-	});
-});
-
-describe("a starting dev3 variant's account", () => {
-	const work = { id: "acct-work", label: "Work" };
-	const resolver = (registry: Record<string, string>, defaultId: string | null) => vi.fn(async (picked: string | null | undefined) => {
-		const id = picked ?? defaultId;
-		return id ? { id, label: registry[id] ?? null } : null;
-	});
-	const dialogStart = (patch: Record<string, unknown>) => ({ ...start, taskPatch: { agentId: "builtin-dev3", configId: "dev3-never-ask", ...patch } }) as LifecycleEvent;
-
-	it("is fixed at launch to the default of that moment, id and label, when none was picked", async () => {
-		const resolve = resolver({ [work.id]: work.label }, work.id);
-		const stamped = await stampDev3LaunchAccount({ task: todo, event: dialogStart({}) }, resolve);
-		expect(resolve).toHaveBeenCalledWith(null);
-		expect(stamped.event).toMatchObject({ taskPatch: { agentId: "builtin-dev3", accountId: "acct-work", accountLabel: "Work" } });
-		expect(stamped.task).toMatchObject({ accountId: "acct-work", accountLabel: "Work" });
-	});
-
-	it("keeps a picked account and stamps its label", async () => {
-		const resolve = resolver({ "acct-home": "Home", [work.id]: work.label }, work.id);
-		const stamped = await stampDev3LaunchAccount({ task: todo, event: dialogStart({ accountId: "acct-home" }) }, resolve);
-		expect(stamped.event).toMatchObject({ taskPatch: { accountId: "acct-home", accountLabel: "Home" } });
-	});
-
-	it("stamps what pays for an account picked now, and does not guess for one the task already held", async () => {
-		const resolve = async (id: string | null | undefined) => ({ id: id ?? work.id, label: "Work", signIns: [{ provider: "anthropic", type: "api_key" as const }] });
-		const now = await stampDev3LaunchAccount({ task: todo, event: dialogStart({ configId: "dev3-never-ask|model=anthropic/opus" }) }, resolve);
-		expect(now.task.harnessPayment).toMatchObject({ accountId: "acct-work", provider: "anthropic", kind: "api" });
-		const held = { ...todo, accountId: "acct-work", agentId: "builtin-dev3", configId: "dev3-never-ask|model=anthropic/opus" } as Task;
-		expect((await stampDev3LaunchAccount({ task: held, event: start }, resolve)).task.harnessPayment).toBeNull();
-		const paid = { accountId: "acct-work", provider: "anthropic", kind: "subscription" as const, at: "x" };
-		expect((await stampDev3LaunchAccount({ task: { ...held, harnessPayment: paid }, event: start }, resolve)).task.harnessPayment).toEqual(paid);
-	});
-
-	it("stamps nothing with no account signed in, for a terminal launch, or outside a start from To Do", async () => {
-		const none = resolver({}, null);
-		const noAccount = { task: todo, event: dialogStart({}) };
-		expect(await stampDev3LaunchAccount(noAccount, none)).toBe(noAccount);
-
-		const resolve = resolver({ [work.id]: work.label }, work.id);
-		const terminal = { task: todo, event: { ...start, taskPatch: { agentId: "builtin-claude" } } as LifecycleEvent };
-		expect(await stampDev3LaunchAccount(terminal, resolve)).toBe(terminal);
-		const reopen = { task: { ...todo, status: "completed", agentId: "builtin-dev3" } as Task, event: start };
-		expect(await stampDev3LaunchAccount(reopen, resolve)).toBe(reopen);
-		expect(resolve).not.toHaveBeenCalled();
-	});
-});

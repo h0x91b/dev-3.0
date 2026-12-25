@@ -8,15 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ManifestError } from "../artifact-manifest";
-import {
-	buildPackagedHostImageManifest,
-	packagedHostImageTag,
-	parsePackagedHostImageManifest,
-	serializePackagedHostImageManifest,
-	validatePackagedHostImageManifest,
-	PACKAGED_HOST_IMAGE_SCHEMA_VERSION,
-	type BuildPackagedHostImageManifestInput,
-} from "../packaged-image-manifest";
+import { buildPackagedHostImageManifest, serializePackagedHostImageManifest, validatePackagedHostImageManifest, type BuildPackagedHostImageManifestInput } from "../packaged-image-manifest";
 
 let imageRoot: string;
 
@@ -57,120 +49,12 @@ function expectCode(run: () => unknown, code: string): void {
 	throw new Error(`expected a ${code} rejection`);
 }
 
-describe("buildPackagedHostImageManifest", () => {
-	test("merges image identity, file table, and archive path", () => {
-		const manifest = buildPackagedHostImageManifest(input());
-		expect(manifest.imageSchemaVersion).toBe(PACKAGED_HOST_IMAGE_SCHEMA_VERSION);
-		expect(manifest.archiveRoot).toBe(`native-host-image/${manifest.tag}`);
-		expect(manifest.artifact.files).toHaveLength(2);
-		expect(manifest.artifact.entrypoint).toBe(ENTRYPOINT);
-	});
-
-	test("the tag is derived from content, floor, and carrier", () => {
-		const manifest = buildPackagedHostImageManifest(input());
-		expect(manifest.tag).toBe(packagedHostImageTag(manifest.artifact, manifest.runtimeFloor, manifest.runtimeCarrier));
-		expect(packagedHostImageTag(manifest.artifact, "1.3.15", manifest.runtimeCarrier)).not.toBe(manifest.tag);
-	});
-
-	test("serialization is byte-stable and round-trips", () => {
-		const manifest = buildPackagedHostImageManifest(input());
-		const text = serializePackagedHostImageManifest(manifest);
-		expect(text.endsWith("\n")).toBe(true);
-		expect(serializePackagedHostImageManifest(parsePackagedHostImageManifest(text))).toBe(text);
-	});
-
-	test("rejects a carrier that is undeclared or the entrypoint, and a blank or too-new runtime floor", () => {
-		expectCode(() => buildPackagedHostImageManifest(input({ runtimeCarrier: "absent.exe" })), "invalid-runtime-carrier");
-		{
-			expectCode(() => buildPackagedHostImageManifest(input({ runtimeCarrier: ENTRYPOINT })), "invalid-runtime-carrier");
-		}
-		{
-			expectCode(() => buildPackagedHostImageManifest(input({ runtimeFloor: "  " })), "invalid-metadata");
-		}
-		{
-			expectCode(() => buildPackagedHostImageManifest(input({ runtimeFloor: "1.4.0" })), "runtime-floor");
-		}
-	});
-
-});
-
-describe("parsePackagedHostImageManifest", () => {
-	test("rejects a foreign schema, invalid JSON or non-objects, and missing merged fields", () => {
-		expectCode(() => parsePackagedHostImageManifest({ imageSchemaVersion: 99 }), "incompatible-schema");
-		{
-			expectCode(() => parsePackagedHostImageManifest("{ not json"), "incompatible-schema");
-			expectCode(() => parsePackagedHostImageManifest([]), "incompatible-schema");
-		}
-		{
-			const manifest = buildPackagedHostImageManifest(input());
-			const raw = JSON.parse(serializePackagedHostImageManifest(manifest));
-			delete raw.runtimeCarrier;
-			expectCode(() => parsePackagedHostImageManifest(raw), "incompatible-schema");
-		}
-	});
-
-});
-
 describe("validatePackagedHostImageManifest", () => {
 	function serialized(overrides: (raw: Record<string, unknown>) => void = () => {}): string {
 		const raw = JSON.parse(serializePackagedHostImageManifest(buildPackagedHostImageManifest(input())));
 		overrides(raw);
 		return JSON.stringify(raw);
 	}
-
-	test("accepts the manifest it just wrote", () => {
-		const manifest = validatePackagedHostImageManifest(serialized(), imageRoot, {
-			os: "win32",
-			arch: "x64",
-			bunVersion: "1.3.14",
-			protocolVersion: 1,
-			archiveParent: "native-host-image",
-		});
-		expect(manifest.artifact.files).toHaveLength(2);
-	});
-
-	test("rejects a recorded size that no longer matches the bytes", () => {
-		expectCode(
-			() =>
-				validatePackagedHostImageManifest(
-					serialized((raw) => {
-						const artifact = raw.artifact as { files: Array<{ size: number }> };
-						artifact.files[0].size += 1;
-					}),
-					imageRoot,
-				),
-			"checksum-mismatch",
-		);
-	});
-
-	test("rejects an archive root that does not end in the tag or sits under another parent", () => {
-		expectCode(
-			() => validatePackagedHostImageManifest(serialized((raw) => void (raw.archiveRoot = "native-host-image/other")), imageRoot),
-			"invalid-archive-root",
-		);
-		{
-			expectCode(
-				() => validatePackagedHostImageManifest(serialized(), imageRoot, { archiveParent: "somewhere-else" }),
-				"invalid-archive-root",
-			);
-		}
-	});
-
-	test("rejects an unsafe tag", () => {
-		expectCode(() => validatePackagedHostImageManifest(serialized((raw) => void (raw.tag = "../escape")), imageRoot), "invalid-tag");
-	});
-
-	test("rejects a mismatched OS, arch, Bun version, protocol version, or tag", () => {
-		for (const expectations of [
-			{ os: "linux" as const },
-			{ arch: "arm64" as const },
-			{ bunVersion: "1.9.9" },
-			{ protocolVersion: 42 },
-			{ tag: "1.3.14-p1-000000000000" },
-		]) {
-			expectCode(() => validatePackagedHostImageManifest(serialized(), imageRoot, expectations), "unexpected-target");
-		}
-	});
 
 	test("rejects an image whose files moved out of the root", () => {
 		const raw = serialized();

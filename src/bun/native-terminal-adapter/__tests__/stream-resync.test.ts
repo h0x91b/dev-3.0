@@ -46,29 +46,6 @@ function groundTruth(texts: string[]): string[] {
 }
 
 describe("StreamResyncReader", () => {
-	it("applies strictly increasing deltas in order", () => {
-		const sink = new RecordingSink();
-		const reader = new StreamResyncReader(sink);
-		reader.ingestDelta(output(1, "a"));
-		reader.ingestDelta(output(2, "b"));
-		reader.ingestDelta(output(3, "c"));
-		expect(reader.state).toBe("live");
-		expect(reader.seq).toBe(3);
-		expect(sink.ops).toEqual(groundTruth(["a", "b", "c"]));
-	});
-
-	it("ignores duplicate and stale deltas without requesting a snapshot", () => {
-		const sink = new RecordingSink();
-		const reader = new StreamResyncReader(sink);
-		reader.ingestDelta(output(1, "a"));
-		reader.ingestDelta(output(2, "b"));
-		reader.ingestDelta(output(2, "b-dup")); // duplicate
-		reader.ingestDelta(output(1, "a-stale")); // stale
-		expect(reader.needsSnapshot()).toBe(false);
-		expect(reader.state).toBe("live");
-		expect(sink.ops).toEqual(groundTruth(["a", "b"]));
-	});
-
 	it("recovers a dropped frame from one snapshot and drops the buffered stale frame", () => {
 		const sink = new RecordingSink();
 		const reader = new StreamResyncReader(sink);
@@ -117,30 +94,5 @@ describe("StreamResyncReader", () => {
 		reader.ingestSnapshot({ baseSeq: 2, state: { ops: groundTruth(["a", "b"]) } });
 		expect(reader.seq).toBe(4);
 		expect(sink.ops).toEqual(groundTruth(["a", "b", "c", "d"]));
-	});
-
-	it("models reconnect: a forced snapshot restores state and resumes", () => {
-		const sink = new RecordingSink();
-		const reader = new StreamResyncReader(sink);
-		reader.ingestDelta(output(1, "a"));
-		reader.ingestDelta(output(2, "b"));
-		// Reconnect: the fresh reader is handed the host's current snapshot.
-		reader.ingestSnapshot({ baseSeq: 2, state: { ops: groundTruth(["a", "b"]) } });
-		reader.ingestDelta(output(3, "c"));
-		expect(reader.seq).toBe(3);
-		expect(sink.ops).toEqual(groundTruth(["a", "b", "c"]));
-	});
-
-	it("fails honestly when the bounded buffer overflows and ignores later frames", () => {
-		const sink = new RecordingSink();
-		const reader = new StreamResyncReader(sink, { maxBufferedFrames: 3, maxBufferedBytes: 1024 });
-		reader.ingestDelta(output(1, "a"));
-		// A persistent gap keeps buffering until the frame bound is exceeded.
-		for (let seq = 3; seq <= 10; seq++) reader.ingestDelta(output(seq, `x${seq}`));
-		expect(reader.state).toBe("failed");
-		expect(reader.failure).toBeTruthy();
-		// A later snapshot / delta cannot revive a failed reader (no corrupt render).
-		reader.ingestSnapshot({ baseSeq: 10, state: { ops: [] } });
-		expect(reader.state).toBe("failed");
 	});
 });

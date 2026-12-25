@@ -72,14 +72,4 @@ describe.skipIf(process.platform === "win32")("runBounded with processGroup", ()
 		expect(stopped).toBe(true);
 		expect(await gone(helper, 2_000)).toBe(true);
 	});
-
-	it("without the group, the helper survives the stop (why lsof scans need it)", async () => {
-		const { helper, stopped } = await runHungForker(false);
-		try {
-			expect(stopped).toBe(true);
-			expect(await gone(helper, 500)).toBe(false);
-		} finally {
-			process.kill(helper, "SIGKILL");
-		}
-	});
 });

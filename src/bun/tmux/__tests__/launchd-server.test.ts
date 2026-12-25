@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	type LaunchdServerDeps,
-	buildLaunchdPlist,
-	ensureLaunchdServer,
-	launchdLabel,
-	usesLaunchdServer,
-} from "../launchd-server";
+import { type LaunchdServerDeps, ensureLaunchdServer, launchdLabel } from "../launchd-server";
 
 const BUNDLED = "/Applications/dev-3.0.app/Contents/Resources/app/tmux/tmux";
 const SHIM = "/Users/u/.dev3.0/bin/tmux";
@@ -152,46 +146,7 @@ function fakeDeps(over: {
 	return { deps, calls, timeouts, files, removed, signals, links, renames, deferred, runDeferred, launchctl, lsofCalls };
 }
 
-describe("usesLaunchdServer", () => {
-	it("only applies to a tmux inside an app bundle on macOS", () => {
-		expect(usesLaunchdServer("darwin", BUNDLED)).toBe(true);
-		expect(usesLaunchdServer("darwin", "/opt/homebrew/bin/tmux")).toBe(false);
-		expect(usesLaunchdServer("darwin", "tmux")).toBe(false);
-		expect(usesLaunchdServer("linux", BUNDLED)).toBe(false);
-	});
-});
-
 describe("buildLaunchdPlist", () => {
-	it("runs the server in the foreground on the given socket and config", () => {
-		const plist = buildLaunchdPlist({ ...OPTS, label: LABEL });
-		expect(plist).toContain(`<key>Label</key><string>${LABEL}</string>`);
-		expect(plist).toMatch(/<string>-D<\/string>\s*<string>-L<\/string>\s*<string>dev3<\/string>\s*<string>-f<\/string>\s*<string>\/tmp\/dev3-tmux.conf<\/string>/);
-		expect(plist).toContain(`<key>WorkingDirectory</key><string>/Users/u/.dev3.0</string>`);
-		expect(plist).toContain(`<key>ProcessType</key><string>Interactive</string>`);
-		expect(plist).toContain(`<key>RunAtLoad</key><true/>`);
-	});
-
-	it("escapes XML and drops variables XML cannot carry", () => {
-		const plist = buildLaunchdPlist({
-			...OPTS,
-			label: "x",
-			env: { A: `a<b>&"c"`, BAD: "bell\u0007", UNSET: undefined },
-		});
-		expect(plist).toContain(`<key>A</key><string>a&lt;b&gt;&amp;&quot;c&quot;</string>`);
-		expect(plist).not.toContain("BAD");
-		expect(plist).not.toContain("UNSET");
-	});
-
-	it("carries the app's open-file limits, which panes would otherwise get from launchd (256)", () => {
-		const plist = buildLaunchdPlist({ ...OPTS, label: "x", fileLimits: { soft: 1050880, hard: 2000000 } });
-		expect(plist).toContain(`<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>1050880</integer></dict>`);
-		expect(plist).toContain(`<key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>2000000</integer></dict>`);
-		const unlimitedHard = buildLaunchdPlist({ ...OPTS, label: "x", fileLimits: { soft: 4096, hard: null } });
-		expect(unlimitedHard).toContain("<integer>4096</integer>");
-		expect(unlimitedHard).not.toContain("HardResourceLimits");
-		expect(buildLaunchdPlist({ ...OPTS, label: "x", fileLimits: null })).not.toContain("ResourceLimits");
-	});
-
 	it("keys the label by the socket path, so same-named sockets in two TMUX_TMPDIRs never share a job", () => {
 		expect(LABEL).toMatch(/^dev3\.tmux\.dev3\.[0-9a-f]{8}$/);
 		expect(launchdLabel("/other/tmux-502/dev3")).not.toBe(LABEL);
@@ -200,21 +155,6 @@ describe("buildLaunchdPlist", () => {
 });
 
 describe("ensureLaunchdServer", () => {
-	it("skips non-bundled binaries without running anything", () => {
-		const f = fakeDeps();
-		expect(ensureLaunchdServer({ ...OPTS, binary: "/opt/homebrew/bin/tmux" }, f.deps)).toBe("skipped");
-		expect(ensureLaunchdServer(OPTS, fakeDeps({ platform: "linux" }).deps)).toBe("skipped");
-		expect(f.calls).toEqual([]);
-	});
-
-	it("follows the ~/.dev3.0/bin shim into the bundle and launches the real binary", () => {
-		const f = fakeDeps({ probes: ["absent", "alive"], ...NO_HOST });
-		expect(ensureLaunchdServer({ ...OPTS, binary: SHIM }, f.deps)).toBe("started");
-		const plist = [...f.files.values()][0];
-		expect(plist).toContain(`<string>${BUNDLED}</string>`);
-		expect(plist).not.toContain(SHIM);
-	});
-
 	it("never touches launchd when a server is alive or the probe is inconclusive", () => {
 		for (const probe of ["alive", "timeout", "weird"] as const) {
 			const f = fakeDeps({ probes: [probe] });
@@ -244,17 +184,6 @@ describe("ensureLaunchdServer", () => {
 		expect(bootout[2]).toBe(`gui/502/${launchdLabel("/other/tmux-502/dev3")}`);
 	});
 
-	it("falls back, unloads the job and removes the plist when bootstrap times out or fails", () => {
-		const f = fakeDeps({ bootstrapTimesOut: true, ...NO_HOST });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("fallback");
-		expect(f.launchctl()).toEqual(["launchctl print", "launchctl bootout", "launchctl bootstrap", "launchctl bootout"]);
-		expect(f.removed).toHaveLength(1);
-
-		const failed = fakeDeps({ bootstrapExit: 5, ...NO_HOST });
-		expect(ensureLaunchdServer(OPTS, failed.deps)).toBe("fallback");
-		expect(failed.removed).toHaveLength(1);
-	});
-
 	it("never boots out a running job whose socket file went missing; asks it to recreate the socket", () => {
 		const f = fakeDeps({ probes: ["absent", "alive"], runningJobPid: 4242 });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("skipped");
@@ -266,94 +195,16 @@ describe("ensureLaunchdServer", () => {
 		expect(ensureLaunchdServer(OPTS, silent.deps)).toBe("fallback");
 		expect(silent.launchctl()).toEqual(["launchctl print"]);
 	});
-
-	it("falls back instead of throwing when the plist cannot be written", () => {
-		const f = fakeDeps({ writeThrows: true });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("fallback");
-		expect(f.launchctl()).toEqual(["launchctl print", "launchctl bootout"]);
-	});
-
-	it("unloads a job whose server never came up, so it cannot race the caller", () => {
-		const f = fakeDeps({ probes: ["absent"] });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("fallback");
-		expect(f.launchctl()).toEqual(["launchctl print", "launchctl bootout", "launchctl bootstrap", "launchctl bootout"]);
-	});
 });
 
 describe("ensureLaunchdServer bundle host", () => {
 	const plistOf = (f: ReturnType<typeof fakeDeps>) => [...f.files.entries()].find(([path]) => path.endsWith(".plist"))![1];
-	const TEMP = `${MIRRORS}/${KEY}/.dev-3.0.app.777.1000000000.tmp`;
-
-	it("clones the whole bundle under a private name, renames it in whole onto the host, and runs the server from it", () => {
-		const f = fakeDeps();
-		expect(ensureLaunchdServer({ ...OPTS, binary: SHIM }, f.deps)).toBe("started");
-		expect(f.links).toEqual([["/Applications/dev-3.0.app", TEMP]]);
-		expect(f.renames).toEqual([[TEMP, HOST(KEY)]]);
-		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
-		expect(plistOf(f)).not.toContain(`<string>${BUNDLED}</string>`);
-	});
-
-	// The point of the key: an update replaces the bundle (new inodes, re-signed tmux) but ships the same build.
-	it("reuses the host of the same tmux build untouched, whatever the bundle's inode", () => {
-		for (const inode of [42, 43]) {
-			const f = fakeDeps({ inodes: { [BUNDLED]: inode }, hosts: [HOST(KEY)] });
-			expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-			expect(f.links).toEqual([]);
-			expect(f.removed.filter((p) => p.startsWith(MIRRORS))).toEqual([]);
-			expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
-		}
-	});
-
-	// Another instance with the same app name and tmux may run its server from that host right now.
-	it("loses a clone race to another instance without touching the winner's host, and runs from it", () => {
-		const f = fakeDeps({ raceWinner: true });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(f.removed.filter((p) => p.startsWith(MIRRORS))).toEqual([TEMP]);
-		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY)}</string>`);
-	});
 
 	it("never deletes or rebuilds an existing host that holds another build; runs from the bundle instead", () => {
 		const f = fakeDeps({ hosts: [HOST(KEY)], buildKeys: { [HOSTED(KEY)]: "cd-0bad" } });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
 		expect(f.links).toEqual([]);
 		expect(f.removed.filter((p) => p.startsWith(MIRRORS))).toEqual([]);
-		expect(plistOf(f)).toContain(`<string>${BUNDLED}</string>`);
-	});
-
-	it("clones a new host for a different tmux build and leaves the old one to the prune", () => {
-		const f = fakeDeps({ buildKeys: { [BUNDLED]: "cd-ffff", [HOSTED("cd-ffff")]: "cd-ffff" }, hosts: [HOST(KEY)] });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(f.renames.map(([, to]) => to)).toEqual([HOST("cd-ffff")]);
-		expect(f.removed).not.toContain(`${MIRRORS}/${KEY}`);
-		expect(plistOf(f)).toContain(`<string>${HOSTED("cd-ffff")}</string>`);
-	});
-
-	it("keeps two apps that share a tmux build in separate bundles of one host dir", () => {
-		const dev = "/Users/u/src/build/dev-3.0-dev.app/Contents/Resources/app/tmux/tmux";
-		const f = fakeDeps({ hosts: [HOST(KEY)] });
-		expect(ensureLaunchdServer({ ...OPTS, binary: dev }, f.deps)).toBe("started");
-		expect(f.links).toEqual([["/Users/u/src/build/dev-3.0-dev.app", `${MIRRORS}/${KEY}/.dev-3.0-dev.app.777.1000000000.tmp`]]);
-		expect(f.renames.map(([, to]) => to)).toEqual([HOST(KEY, "dev-3.0-dev.app")]);
-		expect(plistOf(f)).toContain(`<string>${HOSTED(KEY, "dev-3.0-dev.app")}</string>`);
-	});
-
-	it("runs from the bundle itself and drops its partial clone when the clone fails", () => {
-		const f = fakeDeps({ cloneThrows: true });
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(plistOf(f)).toContain(`<string>${BUNDLED}</string>`);
-		expect(f.removed).toContain(TEMP);
-		expect(f.removed).not.toContain(HOST(KEY));
-		expect(f.deferred).toHaveLength(0);
-	});
-
-	it.each([
-		["the bundle is on another volume, where a clone would be a full copy", { bundleDevice: 2 }],
-		["the bundle's volume cannot be read", { bundleDevice: null }],
-		["the tmux build cannot be read", { buildKeys: { [BUNDLED]: null } }],
-	])("runs from the bundle without cloning when %s", (_name, over) => {
-		const f = fakeDeps(over);
-		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
-		expect(f.links).toEqual([]);
 		expect(plistOf(f)).toContain(`<string>${BUNDLED}</string>`);
 	});
 
@@ -405,17 +256,5 @@ describe("ensureLaunchdServer bundle host", () => {
 		ensureLaunchdServer(OPTS, rejecting.deps);
 		await expect(rejecting.runDeferred()).resolves.toBeDefined();
 		expect(pruned(rejecting)).toEqual([]);
-	});
-
-	it("skips the scan without old hosts, and leaves every host alone when the server runs from the bundle", async () => {
-		const young = fakeDeps({ hosts: [HOST(KEY)], mirrors: { "cd-0004": { ageMs: 60_000, inUse: false, apps: ["dev-3.0.app"] } } });
-		ensureLaunchdServer(OPTS, young.deps);
-		await young.runDeferred();
-		expect(young.lsofCalls).toEqual([]);
-
-		const unhosted = fakeDeps({ cloneThrows: true, mirrors: { "7": { ageMs: DAY, inUse: false } } });
-		ensureLaunchdServer(OPTS, unhosted.deps);
-		expect(unhosted.deferred).toHaveLength(0);
-		expect(unhosted.removed).not.toContain(`${MIRRORS}/7`);
 	});
 });

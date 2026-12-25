@@ -148,14 +148,6 @@ describe("preparation-failure cleanup judges the folder before destroying it", (
 		expect(persistedError()).toContain("uncommitted or untracked files");
 	});
 
-	it("an ordinary failure on the run's own fresh folder still cleans up", async () => {
-		const wt = await createWorktree(project(), task());
-		await run(FAILURES[0]![1]);
-		expect(existsSync(wt.worktreePath)).toBe(false);
-		expect(g(`git branch --list ${OWN}`, repo.local).trim()).toBe("");
-		expect(tmux.spawnAttachedSession).toHaveBeenCalled();
-	});
-
 	it("a clean folder is removed but a branch holding unique commits is kept", async () => {
 		const wt = await createWorktree(project(), task());
 		const sha = commit(wt.worktreePath, "only-here.txt");

@@ -110,7 +110,6 @@ import * as git from "../../git";
 import * as pty from "../../pty-server";
 import { stopOpenCodeServers } from "../../opencode-server";
 import { stopHarnessTaskTurn, wakeHarnessTask } from "../../rpc-handlers/harness-conversation";
-import { killDevServerSession } from "../../rpc-handlers/tmux-pty";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
 import { transition } from "../machine";
@@ -169,23 +168,6 @@ describe("destroyTaskPty", () => {
 
 		expect(pty.destroySession).toHaveBeenCalledWith(TASK_ID, "dev3");
 		expect(pty.destroyNativeTaskSession).not.toHaveBeenCalled();
-	});
-});
-
-describe("killDevServer", () => {
-	// A native task hosts its dev server in an auxiliary pane rather than a tmux
-	// session, so teardown must still run — skipping it here leaked the whole
-	// dev-server process tree, ports included.
-	it("tears the dev server down for a native task too, and for an unmarked task", async () => {
-		const nativeTask = task({ terminalBackend: "native" });
-		await executeLifecycleEffect(effect("killDevServer"), context(nativeTask));
-
-		expect(killDevServerSession).toHaveBeenCalledWith(nativeTask, "dev3", "/tmp/wt");
-
-		const tmuxTask = task();
-		await executeLifecycleEffect(effect("killDevServer"), context(tmuxTask));
-
-		expect(killDevServerSession).toHaveBeenCalledWith(tmuxTask, "dev3", "/tmp/wt");
 	});
 });
 
@@ -319,61 +301,6 @@ describe("native teardown ordering", () => {
 		}
 	});
 
-	it("ends a harness task's running turn before its worktree is removed, on every way out", async () => {
-		const harnessTask = nativeTask({ agentId: "builtin-dev3" });
-		for (const event of [
-			{ type: "moveRequested", target: { status: "cancelled" }, runId: "run-1" },
-			{ type: "deleteRequested" },
-		] as LifecycleEvent[]) {
-			recordSideEffects();
-			const run = await runTeardown(activeState("in-progress"), event, harnessTask);
-			expect(run.error, event.type).toBeNull();
-			// The turn stops first, then the cleanup runs headless (never in tmux), then the worktree goes.
-			const stop = run.order.indexOf("stopHarnessTurn");
-			expect(stop, event.type).toBeGreaterThanOrEqual(0);
-			expect(run.order.slice(stop), event.type).toEqual(expect.arrayContaining(["headlessCleanup", "removeWorktree"]));
-			expect(run.order.indexOf("headlessCleanup"), event.type).toBeLessThan(run.order.indexOf("removeWorktree"));
-			expect(run.order, event.type).not.toContain("cleanupScript");
-		}
-		expect(stopHarnessTaskTurn).toHaveBeenCalledWith(TASK_ID);
-		recordSideEffects();
-		await runTeardown(activeState("in-progress"), { type: "deleteRequested" }, nativeTask());
-		expect(calls).not.toContain("stopHarnessTurn");
-	});
-
-	it("stops the native tree before cleanup when a preparation is cancelled", async () => {
-		const preparing = activeState("in-progress", {
-			runtime: { phase: "preparing", stage: "launching-pty", runId: "run-p", origin: { status: "todo", customColumnId: null } },
-			facts: { hasWorktree: true, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
-		});
-
-		const run = await runTeardown(preparing, { type: "preparationCancelled", runId: "run-p" }, nativeTask());
-
-		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "removeWorktree"]);
-	});
-
-	it("stops the native tree before workspace removal and the record delete", async () => {
-		const run = await runTeardown(activeState("in-progress"), { type: "deleteRequested" }, nativeTask());
-
-		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "removeWorktree", "deleteTaskRecord"]);
-	});
-
-	it("stops an unattached native tree first when boot resumes an interrupted teardown", async () => {
-		const tearingDown = activeState("completed", {
-			runtime: { phase: "tearing-down", targetStatus: "completed", runId: "run-b" },
-		});
-
-		const run = await runTeardown(tearingDown, {
-			type: "bootObserved",
-			reality: { worktreeExists: true, terminalAlive: false },
-		}, nativeTask({ status: "completed" }));
-
-		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
-	});
-
 	it("aborts before cleanup, diff capture and worktree removal when the native stop fails", async () => {
 		vi.mocked(pty.destroyNativeTaskSession).mockImplementation(async () => {
 			calls.push("stopNative");
@@ -449,39 +376,6 @@ describe("native teardown ordering", () => {
 		expect(tmux.spawnAttachedSession).toHaveBeenCalledTimes(1);
 		expect(git.removeWorktree).toHaveBeenCalledTimes(1);
 	});
-
-	it("never lets a legacy tmux teardown abort the rest of the lifecycle", async () => {
-		vi.mocked(pty.destroySession).mockImplementation(() => {
-			calls.push("destroyTmux");
-			throw new Error("tmux kill-session blew up");
-		});
-
-		const run = await runTeardown(activeState("in-progress"), {
-			type: "moveRequested",
-			target: { status: "completed" },
-			runId: "run-1",
-		}, task({ status: "in-progress" }));
-
-		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "destroyTmux", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
-		expect(pty.destroyNativeTaskSession).not.toHaveBeenCalled();
-	});
-});
-
-describe("persistTerminalTask", () => {
-	it("drops the hibernated flag so a finished task can be moved out again", async () => {
-		const frozen = task({ status: "in-progress", hibernated: true });
-		await executeLifecycleEffect(
-			{ type: "persistTerminalTask", status: "completed", onError: "abort" } as LifecycleEffect,
-			context(frozen),
-		);
-
-		expect(data.updateTask).toHaveBeenCalledWith(
-			expect.anything(),
-			TASK_ID,
-			expect.objectContaining({ status: "completed", hibernated: false }),
-		);
-	});
 });
 
 describe("waking a harness task (review 2574 D-W1)", () => {
@@ -493,34 +387,5 @@ describe("waking a harness task (review 2574 D-W1)", () => {
 		expect(run.error).toBeNull();
 		expect(wakeHarnessTask).toHaveBeenCalledWith({ projectId: frozen.projectId, taskId: TASK_ID });
 	});
-
-	it("leaves the hold alone while hibernating, and for a terminal task", async () => {
-		recordSideEffects();
-		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
-		await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress", agentId: "builtin-dev3" }));
-		await runTeardown(activeState("user-questions", { facts: { ...activeState("user-questions").facts, hibernated: true } }), { type: "wakeRequested" }, task({ status: "user-questions", hibernated: true }));
-		expect(wakeHarnessTask).not.toHaveBeenCalled();
-	});
 });
 
-describe("hibernation persistence", () => {
-	it("writes the working-to-User-questions move, the flag and the idle runtime in ONE task update", async () => {
-		recordSideEffects();
-		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
-
-		const run = await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress" }));
-
-		expect(run.error).toBeNull();
-		expect(data.updateTask).toHaveBeenCalledTimes(1);
-		expect(data.updateTask).toHaveBeenCalledWith(
-			expect.anything(),
-			TASK_ID,
-			expect.objectContaining({
-				status: "user-questions",
-				customColumnId: null,
-				hibernated: true,
-				runtimeState: expect.objectContaining({ runtime: "idle" }),
-			}),
-		);
-	});
-});

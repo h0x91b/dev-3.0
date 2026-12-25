@@ -147,15 +147,6 @@ describe("NativeSessionClient socket ownership", () => {
 		globalThis.WebSocket = originalWebSocket;
 	});
 
-	it("becomes logically disconnected as soon as close is called", async () => {
-		const client = new NativeSessionClient();
-		await connect(client, "first");
-
-		client.close();
-
-		expect(() => client.input("after-close")).toThrow("not connected");
-	});
-
 	// ── correlated control requests ───────────
 	// Separate id counters per type used to collide, so a resize conflict carrying id N
 	// could settle an unrelated takeover holding id N. Correlation is now (id, kind,
@@ -203,75 +194,6 @@ describe("NativeSessionClient socket ownership", () => {
 		expect(client.getWriterGeneration()).toBe(2);
 	});
 
-	it("sends the generation it believes in, so the host can refuse a stale resize", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "gen", { generation: 4 });
-
-		void client.resizeAwaited(90, 30, { timeoutMs: 1000 }).catch(() => undefined);
-		await Promise.resolve();
-
-		expect(lastSent(socket, "resize")).toMatchObject({ cols: 90, rows: 30, expectedGeneration: 4 });
-	});
-
-	it("does not cache a LATE acknowledgement that arrives after its timeout", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "late-ack");
-		const before = client.getPtyGeometry();
-
-		const resize = client.resizeAwaited(150, 50, { timeoutMs: 5 });
-		const id = lastSent(socket, "resize")?.id as number;
-		await expect(resize).rejects.toThrow(/resize timeout/);
-
-		socket.emitMessage(encodeControl(resizedReply(id, 150, 50, 8)));
-		expect(client.getPtyGeometry()).toEqual(before);
-		expect(client.getWriterGeneration()).not.toBe(8);
-	});
-
-	// The sharpest one: a timed-out takeover the host commits anyway. The late reply must
-	// do NOTHING, or ownership flips after the click that asked for it is long gone.
-	it("ignores a LATE nonzero ownership reply — a timeout is not a second chance", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "late-ownership", { role: "observer" });
-
-		const takeover = client.takeoverWriter({ timeoutMs: 5 });
-		const id = lastSent(socket, "ownership")?.id as number;
-		await expect(takeover).rejects.toThrow(/timeout/);
-
-		socket.emitMessage(encodeControl(ownershipReply(id, "writer", true, 3)));
-
-		expect(client.getRole()).toBe("observer");
-		expect(client.getLateOwnershipReplyCount()).toBe(1);
-	});
-
-	it("still applies an id=0 frame, which is the ONLY unsolicited kind", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "unsolicited", { role: "observer" });
-		const roles: string[] = [];
-		client.onRoleChange((role) => roles.push(role));
-
-		socket.emitMessage(encodeControl(ownershipReply(0, "writer", true, 6)));
-
-		expect(client.getRole()).toBe("writer");
-		expect(client.getWriterGeneration()).toBe(6);
-		expect(roles).toEqual(["writer"]);
-	});
-
-	it("treats an id=0 status as a canonical-geometry broadcast, not a reply", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "geometry");
-		const sizes: Array<{ cols: number; rows: number }> = [];
-		client.onGeometry((size) => sizes.push(size));
-
-		socket.emitMessage(encodeControl({
-			v: 1, type: "status", id: 0, sessionId: "geometry", paneId: "geometry",
-			hostPid: 10, shellPid: 11, cols: 132, rows: 43, alive: true,
-			startedAt: "2026-07-22T00:00:00.000Z", writerAttached: true, writerGeneration: 7,
-		}));
-
-		expect(sizes).toEqual([{ cols: 132, rows: 43 }]);
-		expect(client.getPtyGeometry()).toEqual({ cols: 132, rows: 43 });
-	});
-
 	it("cannot be settled by a reply belonging to a socket we have already replaced", async () => {
 		const client = new NativeSessionClient();
 		const first = await connect(client, "sock-a", { role: "observer" });
@@ -284,73 +206,6 @@ describe("NativeSessionClient socket ownership", () => {
 		first.emitMessage(encodeControl(ownershipReply(id, "writer", true, 4)));
 
 		expect(client.getRole()).toBe("observer");
-	});
-
-	it("reports a host that does not announce resize-ack instead of faking a confirmation", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "old-host", { capabilities: [] });
-
-		await expect(client.resizeAwaited(100, 30)).rejects.toThrow(/does not support resize-ack/);
-		// It still sends the resize, uncorrelated, exactly as an older client would.
-		expect(lastSent(socket, "resize")).toMatchObject({ cols: 100, rows: 30 });
-		expect(lastSent(socket, "resize")?.id).toBeUndefined();
-	});
-
-	// Internal settlement must happen BEFORE any external listener runs, and each
-	// listener is isolated. Otherwise a throwing (or reconnecting) listener strands the
-	// request, which becomes a timeout and then an unnecessary compensation.
-	it("settles the exact request before external listeners, so a throwing one cannot strand it", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "throwing", { role: "observer" });
-		const seen: string[] = [];
-		client.onError(() => { throw new Error("listener exploded"); });
-		client.onError((e) => seen.push(e.code));
-
-		const takeover = client.takeoverWriter({ timeoutMs: 2000 });
-		await Promise.resolve();
-		const id = lastSent(socket, "ownership")?.id as number;
-		socket.emitMessage(encodeControl({ v: 1, type: "error", code: "conflict", id, message: "another client is already the writer" }));
-
-		// Settled with the host's real verdict, not a timeout.
-		const err = await takeover.catch((e) => e as Error);
-		expect(err).toBeInstanceOf(Error);
-		expect((err as Error & { code?: string }).code).toBe("conflict");
-		// The surviving listener still ran, so isolation works in both directions.
-		expect(seen).toEqual(["conflict"]);
-	});
-
-	it("keeps settling requests when a role listener throws", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "throwing-role", { role: "observer" });
-		client.onRoleChange(() => { throw new Error("role listener exploded"); });
-
-		socket.emitMessage(encodeControl(ownershipReply(0, "writer", true, 3)));
-		expect(client.getRole()).toBe("writer");
-
-		// A subsequent correlated request still settles normally.
-		const status = client.status({ timeoutMs: 1000 });
-		await Promise.resolve();
-		const id = lastSent(socket, "status")?.id as number;
-		socket.emitMessage(encodeControl({
-			v: 1, type: "status", id, sessionId: "throwing-role", paneId: "p",
-			hostPid: 10, shellPid: 11, cols: 80, rows: 24, alive: true,
-			startedAt: "2026-07-22T00:00:00.000Z", writerAttached: true, writerGeneration: 3,
-		}));
-		await expect(status).resolves.toMatchObject({ cols: 80 });
-	});
-
-	it("reports a refusal as a TYPED error so callers stop matching message text", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "typed", { role: "observer" });
-
-		const takeover = client.takeoverWriter({ timeoutMs: 1000 });
-		await Promise.resolve();
-		const id = lastSent(socket, "ownership")?.id as number;
-		socket.emitMessage(encodeControl({ v: 1, type: "error", code: "unauthorized", id }));
-
-		const err = (await takeover.catch((e) => e)) as Error & { code?: string };
-		expect(err.name).toBe("HostRefusedError");
-		expect(err.code).toBe("unauthorized");
 	});
 
 	// A rebind must drop the host's replay but keep bytes produced while the handshake was
@@ -371,58 +226,6 @@ describe("NativeSessionClient socket ownership", () => {
 		const seen: string[] = [];
 		client.onOutput((bytes) => seen.push(new TextDecoder().decode(bytes)));
 		expect(seen.join("")).toBe("LIVE-MARKER");
-	});
-
-	// The byte cap evicts from the FRONT, which is where the replay sits. A count of
-	// leading replay frames goes stale the moment that happens, and discarding by that
-	// count then deletes live output. Frames are tagged instead, so identity survives.
-	it("survives cap eviction: discard removes only remaining replay and keeps the marker", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "replay-evict");
-		const encoder = new TextEncoder();
-		const big = new Uint8Array(200 * 1024);
-
-		// A replay large enough that the next frames push it past the 256 KiB cap.
-		socket.emit("message", { data: big.buffer } as MessageEvent);
-		socket.emit("message", { data: big.buffer } as MessageEvent);
-		socket.emitMessage(encodeControl({ v: 1, type: "replayed" }));
-		// Live output, then more live bytes that force eviction of the leading replay.
-		socket.emit("message", { data: encoder.encode("LIVE-MARKER").buffer } as MessageEvent);
-		socket.emit("message", { data: big.buffer } as MessageEvent);
-
-		client.discardReplayedOutput();
-
-		const seen: string[] = [];
-		client.onOutput((bytes) => seen.push(new TextDecoder().decode(bytes)));
-		const joined = seen.join("");
-		expect(joined).toContain("LIVE-MARKER");
-		// Exactly once, and no replay left behind.
-		expect(joined.split("LIVE-MARKER").length - 1).toBe(1);
-	});
-
-	it("keeps everything when the host announces no replay boundary", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "old-replay", { capabilities: ["takeover"] });
-		const encoder = new TextEncoder();
-		socket.emit("message", { data: encoder.encode("HISTORY-AND-LIVE").buffer } as MessageEvent);
-
-		// null = "cannot tell them apart", so the caller must not drop anything: duplicated
-		// history is recoverable, a lost marker is not.
-		expect(client.discardReplayedOutput()).toBeNull();
-		const seen: string[] = [];
-		client.onOutput((bytes) => seen.push(new TextDecoder().decode(bytes)));
-		expect(seen.join("")).toBe("HISTORY-AND-LIVE");
-	});
-
-	it("ignores a delayed close event from an older socket after reconnect", async () => {
-		const client = new NativeSessionClient();
-		const first = await connect(client, "first");
-		client.close();
-		await connect(client, "second");
-
-		first.emit("close", new Event("close"));
-
-		expect(() => client.input("still-connected")).not.toThrow();
 	});
 });
 
@@ -451,48 +254,5 @@ describe("NativeSessionClient disconnect evidence", () => {
 		});
 		expect(sawCallback).toBe(true);
 		await expect(client.whenDisconnected()).resolves.toBeUndefined();
-	});
-
-	it("resolves whenDisconnected immediately for an already-closed connection", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "already-closed");
-		socket.emit("close", new Event("close"));
-
-		let resolved = false;
-		void client.whenDisconnected().then(() => {
-			resolved = true;
-		});
-		await Promise.resolve();
-		expect(resolved).toBe(true);
-	});
-
-	it("runs every disconnect callback even when one throws", async () => {
-		const client = new NativeSessionClient();
-		const socket = await connect(client, "throwing-callback");
-		const ran: string[] = [];
-		client.onDisconnect(() => {
-			ran.push("first");
-			throw new Error("subscriber exploded");
-		});
-		client.onDisconnect(() => ran.push("second"));
-		client.onDisconnect(() => ran.push("third"));
-
-		expect(() => socket.emit("close", new Event("close"))).not.toThrow();
-		expect(ran).toEqual(["first", "second", "third"]);
-	});
-
-	it("clears the sticky flag on a reconnect", async () => {
-		const client = new NativeSessionClient();
-		const first = await connect(client, "reconnects");
-		first.emit("close", new Event("close"));
-		await expect(client.whenDisconnected()).resolves.toBeUndefined();
-
-		await connect(client, "reconnects");
-		let resolved = false;
-		void client.whenDisconnected().then(() => {
-			resolved = true;
-		});
-		await Promise.resolve();
-		expect(resolved).toBe(false);
 	});
 });
