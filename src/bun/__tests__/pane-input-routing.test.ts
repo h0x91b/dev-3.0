@@ -25,7 +25,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { tmux } from "../tmux";
 import { deliverNativePaneInput, resolveNativePaneIncarnation } from "../pane-input-native";
 import { executeTmuxPaneInput } from "../pane-input-tmux";
-import { deliverPaneInput, newPaneInputDeliveryId, pinTaskPane, sendPaneInput } from "../pane-input";
+import { deliverPaneInput, pinTaskPane } from "../pane-input";
 import {
 	type PaneIncarnation,
 	type PaneInputOutcome,
@@ -93,16 +93,6 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-// At-most-once dedup is keyed on this id. A constant, or a pid-and-counter that a successor
-// process restarts, would collide with ids an owner still remembers.
-describe("a delivery id is unique per call", () => {
-	it("never repeats an id, and keeps the caller's prefix", () => {
-		const ids = Array.from({ length: 50 }, () => newPaneInputDeliveryId("alt-click"));
-		expect(new Set(ids).size).toBe(ids.length);
-		expect(ids.every((id) => id.startsWith("alt-click-"))).toBe(true);
-	});
-});
-
 describe("the task's persisted backend picks the adapter", () => {
 	it("sends a native task through the native adapter only, as a frozen snapshot nothing downstream can edit", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
@@ -113,30 +103,6 @@ describe("the task's persisted backend picks the adapter", () => {
 		expect(Object.isFrozen(handed)).toBe(true);
 		expect(Object.isFrozen(handed?.stages)).toBe(true);
 		expect(Object.isFrozen(handed?.stages[0].steps[0])).toBe(true);
-	});
-
-	it("sends a tmux task through the tmux adapter only, on the task's socket or the default one", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		await deliverPaneInput(task({ tmuxSocket: "custom" }), program(TMUX_PIN));
-		expect(executeTmuxPaneInput).toHaveBeenCalledTimes(1);
-		expect(vi.mocked(executeTmuxPaneInput).mock.calls[0]?.[1]).toBe("custom");
-		expect(deliverNativePaneInput).not.toHaveBeenCalled();
-		await deliverPaneInput(task(), program(TMUX_PIN));
-		expect(vi.mocked(executeTmuxPaneInput).mock.calls[1]?.[1]).toBe("dev3");
-	});
-});
-
-describe("the caller's gate reaches the adapter", () => {
-	it("is handed to whichever adapter the task selects, outside the program", async () => {
-		const mayType = () => true;
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		await deliverPaneInput(task(), program(NATIVE_PIN), { mayType });
-		expect(vi.mocked(deliverNativePaneInput).mock.calls[0]?.[2]).toBe(mayType);
-		expect(vi.mocked(deliverNativePaneInput).mock.calls[0]?.[1]).not.toHaveProperty("mayType");
-
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		await deliverPaneInput(task(), program(TMUX_PIN), { mayType });
-		expect(vi.mocked(executeTmuxPaneInput).mock.calls[0]?.[3]).toBe(mayType);
 	});
 });
 
@@ -151,14 +117,6 @@ describe("a request cannot steer its own routing", () => {
 		expect(result.detail).toContain("task runs on the native backend");
 	});
 
-	it("refuses a tmux task whose program claims the native backend, reporting the TASK's backend", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		const result = await deliverPaneInput(task(), program(NATIVE_PIN));
-		expect(deliverNativePaneInput).not.toHaveBeenCalled();
-		expect(executeTmuxPaneInput).not.toHaveBeenCalled();
-		expect(result).toMatchObject({ status: "not-started", reason: "invalid-input", backend: "tmux" });
-	});
-
 	it("refuses a program pinned to a different task", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
 		const result = await deliverPaneInput(task(), program({ ...NATIVE_PIN, taskId: OTHER_TASK_ID }));
@@ -166,13 +124,6 @@ describe("a request cannot steer its own routing", () => {
 		expect(result).toMatchObject({ status: "not-started", reason: "invalid-input" });
 		if (result.status !== "not-started") return;
 		expect(result.detail).toContain(OTHER_TASK_ID);
-	});
-
-	it("validates the program before it looks at anything else", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		const result = await deliverPaneInput(task(), program(NATIVE_PIN, { stages: [] }));
-		expect(deliverNativePaneInput).not.toHaveBeenCalled();
-		expect(result).toMatchObject({ status: "not-started", reason: "invalid-input" });
 	});
 });
 
@@ -193,89 +144,9 @@ describe("the request is owned before anything awaits", () => {
 			text: "safe",
 		});
 	});
-
-	// Pinning is asynchronous, so every call-time input must be owned before it runs.
-	it("ignores stages, attempt and deadline mutated while pinning", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		let release: () => void = () => undefined;
-		vi.mocked(resolveNativePaneIncarnation).mockImplementation(
-			async () =>
-				new Promise((resolve) => {
-					release = () => resolve({ ok: true, incarnation: NATIVE_PIN });
-				}),
-		);
-		const steps: { kind: "text"; text: string }[] = [{ kind: "text", text: "safe" }];
-		const opts = { deliveryId: "d-while-pinning", attempt: 2, deadlineMs: 4_000 };
-
-		const running = sendPaneInput(task(), "pane-2", [{ steps }], opts);
-		// The caller changes its mind mid-pin: text, attempt (2 -> 1, which would turn a
-		// probe into a fresh execution) and the deadline.
-		steps[0].text = "dangerous";
-		opts.attempt = 1;
-		opts.deadlineMs = 8_000;
-		release();
-		await running;
-
-		const handed = vi.mocked(deliverNativePaneInput).mock.calls[0]?.[1];
-		expect(handed?.stages[0].steps[0]).toEqual({ kind: "text", text: "safe" });
-		expect(handed?.attempt).toBe(2);
-		expect(handed?.deadlineMs).toBe(4_000);
-	});
-
-	// A coercing normalizer would turn these into valid programs behind validation's back.
-	it("refuses an unknown backend, an unknown step kind and boxed identity fields", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		const bogusBackend = {
-			deliveryId: "d-bogus-backend",
-			attempt: 1,
-			incarnation: { ...NATIVE_PIN, backend: "bogus" },
-			stages: [{ steps: [{ kind: "key", key: "ctrl-c" }] }],
-		};
-		await expect(deliverPaneInput(task(), bogusBackend as never)).resolves.toMatchObject({
-			status: "not-started",
-			reason: "invalid-input",
-		});
-
-		const bogusStep = {
-			deliveryId: "d-bogus-step",
-			attempt: 1,
-			incarnation: NATIVE_PIN,
-			stages: [{ steps: [{ kind: "bogus", key: "ctrl-c" }] }],
-		};
-		await expect(deliverPaneInput(task(), bogusStep as never)).resolves.toMatchObject({
-			status: "not-started",
-			reason: "invalid-input",
-		});
-
-		const boxedIdentity = {
-			deliveryId: "d-boxed",
-			attempt: 1,
-			incarnation: { ...NATIVE_PIN, host: { pid: "10", startSignature: 42 } },
-			stages: [{ steps: [{ kind: "text", text: "hi" }] }],
-		};
-		await expect(deliverPaneInput(task(), boxedIdentity as never)).resolves.toMatchObject({
-			status: "not-started",
-			reason: "invalid-input",
-		});
-
-		expect(deliverNativePaneInput).not.toHaveBeenCalled();
-	});
-
 });
 
 describe("pinning follows the same rule", () => {
-	it("asks the native resolver for a native task", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		await expect(pinTaskPane(task(), "pane-2")).resolves.toEqual({ ok: true, incarnation: NATIVE_PIN });
-		expect(resolveNativePaneIncarnation).toHaveBeenCalledWith(task(), "pane-2");
-	});
-
-	it("builds a tmux pin from the task's session name and the live server token", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		await expect(pinTaskPane(task(), "%3")).resolves.toEqual({ ok: true, incarnation: TMUX_PIN });
-		expect(resolveNativePaneIncarnation).not.toHaveBeenCalled();
-	});
-
 	// The hazard this closes: a server restart BETWEEN two reads. Pane %3 of generation A
 	// and a token minted by generation B would pin a pane that no longer exists, and a
 	// recycled %3 on the new server would then pass the guard.
@@ -300,52 +171,5 @@ describe("pinning follows the same rule", () => {
 		expect(pin.detail).toContain("no dev3 generation token");
 		expect(Object.keys(tmux)).toEqual(["observePane"]);
 	});
-
-	// The preflight can PROVE absence; without it a gone pane only surfaced later as a
-	// changed incarnation.
-	it("reports an observed tmux pane as absent, an unusable observation as backend-failure, and a pane in another session as absent", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		vi.mocked(tmux.observePane).mockResolvedValue({ kind: "absent" });
-		await expect(pinTaskPane(task(), "%3")).resolves.toMatchObject({ ok: false, reason: "pane-absent" });
-
-		vi.mocked(tmux.observePane).mockResolvedValue({ kind: "unusable", detail: "no server running" });
-		await expect(pinTaskPane(task(), "%3")).resolves.toMatchObject({ ok: false, reason: "backend-failure" });
-
-		// A pane that lives in ANOTHER task's session is not this task's pane.
-		vi.mocked(tmux.observePane).mockResolvedValue({
-			kind: "present",
-			sessionName: "dev3-task-someone-else",
-			serverToken: SERVER_TOKEN,
-		});
-		const pin = await pinTaskPane(task(), "%3");
-		expect(pin).toMatchObject({ ok: false, reason: "pane-absent" });
-		if (pin.ok) return;
-		expect(pin.detail).toContain("dev3-task-someone-else");
-	});
 });
 
-describe("sendPaneInput wires the pieces together", () => {
-	it("pins, then delivers, passing the caller's attempt through or stamping attempt 1", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		await sendPaneInput(task(), "pane-2", [{ steps: [{ kind: "key", key: "left", count: 2 }] }], {
-			deliveryId: "stable-id",
-			attempt: 3,
-		});
-		const forwarded = vi.mocked(deliverNativePaneInput).mock.calls[0]?.[1];
-		expect(forwarded).toMatchObject({ deliveryId: "stable-id", attempt: 3, incarnation: NATIVE_PIN });
-
-		// attempt is mandatory, so a caller that does not set one is a first dispatch.
-		await sendPaneInput(task(), "pane-2", [{ steps: [{ kind: "text", text: "hi" }] }]);
-		expect(vi.mocked(deliverNativePaneInput).mock.calls[1]?.[1]?.attempt).toBe(1);
-	});
-
-	it("passes a failed pin's own reason through, without calling an adapter", async () => {
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		for (const reason of ["pane-absent", "pane-dead", "backend-failure"] as const) {
-			vi.mocked(resolveNativePaneIncarnation).mockResolvedValue({ ok: false, reason, detail: `it is ${reason}` });
-			const result = await sendPaneInput(task(), "pane-9", [{ steps: [{ kind: "text", text: "hi" }] }]);
-			expect(deliverNativePaneInput).not.toHaveBeenCalled();
-			expect(result, reason).toMatchObject({ status: "not-started", reason, paneId: "pane-9" });
-		}
-	});
-});

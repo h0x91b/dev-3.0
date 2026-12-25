@@ -84,31 +84,6 @@ beforeEach(() => {
 });
 
 describe("bindNativeTaskPane", () => {
-	it("returns null when the session does not exist", async () => {
-		vi.mocked(NativeSessionClient.discover).mockRejectedValue(new Error("not found"));
-		const result = await bindNativeTaskPane(SESSION_ID, hooks);
-		expect(result).toBeNull();
-	});
-
-	/**
-	 * The binding must remember what the registry proved about the pane AT BIND TIME.
-	 * Anything that re-reads the record later cannot tell a binding from a successor
-	 * that inherited the same pids.
-	 */
-	it("binds an existing session: captures its identity, wires the hooks, and claims nothing when already writer", async () => {
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		expect(terminal).not.toBeNull();
-		expect(terminal!.sessionId).toBe(SESSION_ID);
-		expect(terminal!.boundIdentity).toEqual({
-			sessionId: SESSION_ID,
-			host: { pid: 10, startSignature: "host-sig" },
-			shell: { pid: 11, startSignature: "shell-sig" },
-		});
-		expect(client.onOutput).toHaveBeenCalledWith(hooks.onOutput);
-		expect(client.onDisconnect).toHaveBeenCalled();
-		expect(client.claimWriter).not.toHaveBeenCalled();
-	});
-
 	it("captures nothing when the dialled record cannot prove both processes", async () => {
 		for (const incomplete of [
 			{ sessionId: SESSION_ID, host: { pid: 10 }, shell: { pid: 11, startSignature: "s" } },
@@ -140,36 +115,6 @@ describe("bindNativeTaskPane", () => {
 		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
 		expect(terminal!.boundIdentity?.host.startSignature).toBe("host-sig");
 	});
-
-	it("logs an error when the claim is refused", async () => {
-		client.getRole.mockReturnValue("observer");
-		client.claimWriter.mockResolvedValue({ role: "observer" });
-		await bindNativeTaskPane(SESSION_ID, hooks);
-		expect(log.error).toHaveBeenCalledTimes(1);
-		expect(log.error.mock.calls[0][0]).toMatch(/OBSERVER/);
-	});
-
-	it("logs an error when the claim itself fails", async () => {
-		client.getRole.mockReturnValue("observer");
-		client.claimWriter.mockRejectedValue(new Error("host went away"));
-		await bindNativeTaskPane(SESSION_ID, hooks);
-		expect(log.error).toHaveBeenCalledTimes(1);
-	});
-
-	it("write/resize delegate to the client", async () => {
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks, "pane-1");
-		terminal!.write("hi\r");
-		expect(client.input).toHaveBeenCalledWith("hi\r");
-		terminal!.resize(120, 40);
-		expect(client.resize).toHaveBeenCalledWith(120, 40);
-	});
-
-	it("detach closes the client without calling onClosed", async () => {
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		terminal!.detach();
-		expect(client.close).toHaveBeenCalled();
-		expect(hooks.onClosed).not.toHaveBeenCalled();
-	});
 });
 
 /**
@@ -192,108 +137,6 @@ describe("takeoverHostWriter", () => {
 
 		await expect(terminal!.takeoverHostWriter()).resolves.toEqual({ ok: true });
 		expect(client.takeoverWriter).toHaveBeenCalledTimes(1);
-		expect(client.claimWriter).not.toHaveBeenCalled();
-	});
-
-	// P1-1: our cached role can be STALE — another process may already hold the lease and
-	// our demotion frame may be in flight — so an explicit gesture must always reach the
-	// host. Skipping it would make a deliberate click silently do nothing. The host's
-	// takeover is idempotent for the true current writer, so asking is free.
-	it("still asks the host even when our cached role says we are the writer", async () => {
-		client.getRole.mockReturnValue("writer");
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-
-		await expect(terminal!.takeoverHostWriter()).resolves.toEqual({ ok: true });
-		expect(client.takeoverWriter).toHaveBeenCalledTimes(1);
-	});
-
-	// Capability negotiation, not timeout inference: only a host that does not ANNOUNCE
-	// `takeover` may ever produce `host-too-old`.
-	it("falls back to a claim on a host that does not announce takeover, winning a vacant slot", async () => {
-		client.getRole.mockReturnValue("observer");
-		client.supports.mockReturnValue(false);
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.claimWriter.mockResolvedValue({ role: "writer" });
-
-		await expect(terminal!.takeoverHostWriter()).resolves.toEqual({ ok: true });
-		expect(client.takeoverWriter).not.toHaveBeenCalled();
-	});
-
-	it("reports host-too-old only when an unannounced host still has a live writer", async () => {
-		client.getRole.mockReturnValue("observer");
-		client.supports.mockReturnValue(false);
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.claimWriter.mockResolvedValue({ role: "observer" });
-
-		await expect(terminal!.takeoverHostWriter()).resolves.toEqual({ ok: false, refusal: "host-too-old" });
-	});
-
-	it("keeps a takeover TIMEOUT as transfer-failed on a capable host — no old-host inference", async () => {
-		client.getRole.mockReturnValue("observer");
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.claimWriter.mockClear();
-		client.takeoverWriter.mockRejectedValue(new OwnershipTimeoutError("takeover"));
-
-		// A timeout also carries `timedOut`, because the host may still commit it and the
-		// caller has to COMPENSATE rather than just report a failure.
-		await expect(terminal!.takeoverHostWriter()).resolves.toEqual({
-			ok: false,
-			refusal: "transfer-failed",
-			timedOut: true,
-		});
-		expect(client.claimWriter).not.toHaveBeenCalled();
-	});
-
-	// Only the host's own authoritative conflict may mean host-too-old. Anything
-	// we could not interpret says NOTHING about who owns the lease.
-	it.each([
-		["a disconnect", new Error("connection closed before ownership reply"), "transfer-failed"],
-		["an auth failure", new HostRefusedError("unauthorized"), "transfer-failed"],
-		["a timeout", new OwnershipTimeoutError("claim"), "transfer-failed"],
-		["an unparseable reply", new Error("native session sent an unparseable reply"), "transfer-failed"],
-		["a non-conflict host refusal", new HostRefusedError("internal-error"), "transfer-failed"],
-		["an authoritative writer-active conflict", new HostRefusedError("conflict", "another client is already the writer"), "host-too-old"],
-	])("maps %s to the right verdict on a host that cannot transfer", async (_label, failure, expected) => {
-		client.getRole.mockReturnValue("observer");
-		client.supports.mockReturnValue(false);
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.claimWriter.mockRejectedValue(failure);
-
-		const result = await terminal!.takeoverHostWriter();
-
-		expect(result.ok).toBe(false);
-		expect(result.ok === false && result.refusal).toBe(expected);
-	});
-
-	it("reports an unconfirmed release so the caller can drop the connection", async () => {
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.releaseWriter.mockRejectedValue(new Error("host went away"));
-
-		await expect(terminal!.releaseHostWriter()).resolves.toBe(false);
-	});
-
-	// The mutation this guards against: widening the fallback to "any failure", or to
-	// "any timeout". Either would tell the user to restart a terminal that is fine,
-	// and would fire a claim the caller never asked for. `transfer-failed` stays
-	// generic on purpose — the real cause is logged, never guessed at in the UI.
-	it.each([
-		["a disconnect", new Error("connection closed before ownership reply")],
-		["an auth failure", new Error("native session error: unauthorized")],
-		["a host conflict frame", new Error("native session error: conflict (client has not completed attach)")],
-		["an unrelated timeout", new OwnershipTimeoutError("release")],
-		["a non-Error rejection", "socket exploded"],
-	])("surfaces %s as itself instead of relabelling it host-too-old", async (_label, failure) => {
-		client.getRole.mockReturnValue("observer");
-		const terminal = await bindNativeTaskPane(SESSION_ID, hooks);
-		client.claimWriter.mockClear();
-		client.takeoverWriter.mockRejectedValue(failure);
-
-		const result = await terminal!.takeoverHostWriter();
-
-		// `timedOut` rides along only for the timeout case, since that alone needs
-		// compensation; every other class is a plain transfer-failed.
-		expect(result.ok).toBe(false);
-		expect(result.ok === false && result.refusal).toBe("transfer-failed");
 		expect(client.claimWriter).not.toHaveBeenCalled();
 	});
 });

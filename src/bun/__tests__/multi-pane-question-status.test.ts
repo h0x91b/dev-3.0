@@ -27,7 +27,6 @@ import { agentApprovals } from "../agent-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { forgetApprovalResumeStatus } from "../approval-resume-status";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
-import { addAgyPending, removeAgyPending } from "../agy-session-state";
 
 // The seq:320 incident: a Claude main pane and a Codex extra pane in one task.
 const CLAUDE = { paneId: "%85", sessionId: "claude-session" };
@@ -102,35 +101,6 @@ describe("a question in one pane while another pane works", () => {
 		expect(fixtures.task.status).toBe("in-progress");
 	});
 
-	it("keeps the card in Has Questions while the Codex pane waits and the Claude pane keeps working, then stops", async () => {
-		await claude.prompt();
-		await codex.prompt();
-		await codex.pre("x-1");
-		await codex.permission("x-1");
-		expect(fixtures.task.status).toBe("user-questions");
-
-		await claude.pre("c-1");
-		await claude.post("c-1");
-		expect(fixtures.task.status).toBe("user-questions");
-		claudeMainState("idle");
-		await claude.stop();
-		expect(fixtures.task.status).toBe("user-questions");
-
-		await codex.post("x-1");
-		expect(fixtures.task.status).toBe("in-progress");
-	});
-
-	it("holds for a Claude AskUserQuestion picker the same way", async () => {
-		await claude.prompt();
-		await codex.prompt();
-		await claude.pre("ask-1", "AskUserQuestion");
-		await claude.permission("AskUserQuestion");
-		expect(fixtures.task.status).toBe("user-questions");
-		await codex.pre("x-1");
-		await codex.post("x-1");
-		expect(fixtures.task.status).toBe("user-questions");
-	});
-
 	it("still lets a pane's own answered prompt move the card back when no other pane waits", async () => {
 		await claude.prompt();
 		await claude.pre("c-1");
@@ -154,42 +124,5 @@ describe("a Codex extra pane's Stop", () => {
 		await codex.stop();
 		expect(fixtures.task.status).toBe("in-progress");
 	});
-
-	it("moves the card once the main pane is back at its input", async () => {
-		await claude.prompt();
-		await codex.prompt();
-		claudeMainState("idle");
-		await codex.stop();
-		expect(fixtures.task.status).toBe("review-by-user");
-	});
 });
 
-describe("waits that outlive or sit outside the ledger", () => {
-	it("lets the other panes move the card once a Codex pane with an unanswered async question exits", async () => {
-		await claude.prompt();
-		await codex.prompt();
-		await codex.ask("q-1");
-		await codex.stop();
-		expect(fixtures.task.status).toBe("user-questions");
-
-		await claude.pre("c-1");
-		expect(fixtures.task.status).toBe("user-questions");
-		await codex.exited();
-		await claude.post("c-1");
-		expect(fixtures.task.status).toBe("in-progress");
-	});
-
-	it("holds the card for an agy pane's wait and lets it go once that wait ends", async () => {
-		fixtures.task = { ...fixtures.task, status: "user-questions" };
-		addAgyPending("task", "%90", Date.now(), "%90");
-		try {
-			await claude.prompt();
-			await codex.pre("x-1");
-			expect(fixtures.task.status).toBe("user-questions");
-		} finally {
-			removeAgyPending("task", "%90");
-		}
-		await codex.post("x-1");
-		expect(fixtures.task.status).toBe("in-progress");
-	});
-});

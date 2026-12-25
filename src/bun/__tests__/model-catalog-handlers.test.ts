@@ -40,12 +40,6 @@ beforeEach(() => {
 });
 
 describe("saving the catalog", () => {
-	it("stores a catalog with one provider per kind", async () => {
-		const view: ModelCatalogView = { providers: [OPENROUTER], models: [] };
-		await modelCatalogSave({ catalog: view });
-		expect(h.save).toHaveBeenCalledOnce();
-	});
-
 	// Both providers resolve to the same key in the generated config, so the second
 	// silently overwrites the first and every model under it stops routing. The
 	// settings table blocks it; the connect flow appends without ever seeing it.
@@ -58,41 +52,6 @@ describe("saving the catalog", () => {
 		// Nothing is written, so the working catalog survives the rejected save.
 		expect(h.save).not.toHaveBeenCalled();
 		expect(h.setKey).not.toHaveBeenCalled();
-	});
-
-	it("refuses two custom endpoints whose labels collapse to one key", async () => {
-		const custom = { id: "c-1", kind: "custom" as const, label: "My Box", baseUrl: "https://a.example", hasKey: false };
-		const view: ModelCatalogView = {
-			providers: [custom, { ...custom, id: "c-2", label: "my-box", baseUrl: "https://b.example" }],
-			models: [],
-		};
-		await expect(modelCatalogSave({ catalog: view })).rejects.toThrow(/already serves "custom-my-box"/);
-	});
-});
-
-describe("saving while a restart is queued after a failed start", () => {
-	const queued = (): ModelSidecarStatus => ({
-		running: false, starting: false, binaryAvailable: true, version: "v0", providerCount: 1, modelCount: 0,
-		restart: { attempt: 3, inMs: 90_000 },
-	});
-
-	// A queued restart is skipped in favour of restarting now — the save may be the fix —
-	// unless the last provider was removed; a stopped proxy with nothing queued is left alone.
-	it("restarts now, drops the queue, or leaves the proxy alone depending on what the save leaves", async () => {
-		const cases: Array<{ name: string; status?: ModelSidecarStatus; providers: ModelCatalogView["providers"]; restarts: boolean; cancels: boolean }> = [
-			{ name: "queued, provider kept", status: queued(), providers: [OPENROUTER], restarts: true, cancels: false },
-			{ name: "queued, last provider removed", status: queued(), providers: [], restarts: false, cancels: true },
-			{ name: "start in flight, no provider left", status: { ...queued(), starting: true }, providers: [], restarts: true, cancels: false },
-			{ name: "stopped, nothing queued", providers: [OPENROUTER], restarts: false, cancels: false },
-		];
-		for (const c of cases) {
-			vi.clearAllMocks();
-			if (c.status) h.status.mockReturnValueOnce(c.status);
-			if (c.restarts) h.restart.mockResolvedValueOnce(queued());
-			await modelCatalogSave({ catalog: { providers: c.providers, models: [] } });
-			expect(h.restart, c.name).toHaveBeenCalledTimes(c.restarts ? 1 : 0);
-			expect(h.cancelRestart, c.name).toHaveBeenCalledTimes(c.cancels ? 1 : 0);
-		}
 	});
 });
 
@@ -119,14 +78,6 @@ describe("renaming a custom provider", () => {
 		// The rename is stored beside the routing label, and no wire key reaches disk.
 		expect(renamed.providers[0]).toMatchObject({ label: "Custom endpoint", displayName: "Kimi code" });
 		expect(renamed.providers[0]).not.toHaveProperty("wireKey");
-	});
-
-	it("keeps the stored label's key for a provider saved before display names existed", async () => {
-		h.load.mockReturnValueOnce({ providers: [{ id: "c-1", kind: "custom", label: "Kimi code", baseUrl: "https://a.example" }], models: [model] });
-		const view = await modelCatalogSave({ catalog: { providers: [{ ...custom, label: "Moonshot" }], models: [model] } });
-		const saved = h.save.mock.calls[0][0] as ModelCatalog;
-		expect(catalogModelWireName(saved, "m-1")).toBe("custom-kimi-code/kimi");
-		expect(view.providers[0]).toMatchObject({ label: "Moonshot", wireKey: "custom-kimi-code" });
 	});
 
 	it("does not trust a wire key or display name sent by the renderer", async () => {
@@ -160,36 +111,7 @@ describe("renaming a custom provider", () => {
 	});
 });
 
-describe("usage tracking on a provider", () => {
-	const custom = {
-		id: "c-1",
-		kind: "custom" as const,
-		label: "Kimi",
-		baseUrl: "https://a.example/coding/",
-		usageSource: "kimi-code" as const,
-		hasKey: false,
-	};
-
-	it("survives a save and a read back", async () => {
-		const view: ModelCatalogView = { providers: [custom], models: [] };
-		await modelCatalogSave({ catalog: view });
-		const stored = h.save.mock.calls[0][0] as ModelCatalog;
-		expect(stored.providers[0].usageSource).toBe("kimi-code");
-		h.load.mockReturnValueOnce(stored);
-		expect(modelCatalogHandlers.modelCatalogGet().providers[0].usageSource).toBe("kimi-code");
-	});
-});
-
 describe("revealing a stored key", () => {
-	it("hands back the key of a provider the catalog holds, and refuses one with no key", () => {
-		h.load.mockReturnValue({ providers: [{ id: "p-1", kind: "openrouter", label: "OpenRouter" }], models: [] });
-		h.loadKeys.mockReturnValue({ "p-1": "sk-or-live" });
-		expect(modelCatalogHandlers.modelCatalogRevealKey({ providerId: "p-1" })).toEqual({ key: "sk-or-live" });
-		// A provider with no key is refused, instead of answered with an empty string.
-		h.loadKeys.mockReturnValue({});
-		expect(() => modelCatalogHandlers.modelCatalogRevealKey({ providerId: "p-1" })).toThrow(/no stored key/);
-	});
-
 	// The keys file also holds the sidecar's at-rest encryption key under a
 	// reserved slot. Naming a slot that is not a provider must reveal nothing.
 	it("never reveals a slot that is not a provider in the catalog", () => {

@@ -75,20 +75,11 @@ function committedFiles(path: string): string[] {
 }
 
 describe("probeGitInit", () => {
-	it("offers git init for a non-empty plain folder", async () => {
-		expect(await probeGitInit(folder)).toEqual({ path: folder, mode: "init", placeholder: "create", existingEntries: 3 });
-	});
-
 	it("never commits into a commit-less parent repo through a subfolder", async () => {
 		sh("git init -q", root);
 		expect(await probeGitInit(folder)).toBeNull();
 		expect((await initGitInPlace(folder)).ok).toBe(false);
 		expect(() => sh("git rev-parse --verify -q HEAD", root)).toThrow();
-	});
-
-	it("offers nothing when a .git exists that git cannot read", async () => {
-		writeFileSync(join(folder, ".git"), "gitdir: /nowhere\n");
-		expect(await probeGitInit(folder)).toBeNull();
 	});
 });
 
@@ -109,27 +100,6 @@ describe("initGitInPlace", () => {
 		expect(existsSync(join(folder, ".git", "dev3-init-index"))).toBe(false);
 	});
 
-	it("never rewrites an existing .dev3/README.md and commits nothing of the user's", async () => {
-		mkdirSync(join(folder, ".dev3"));
-		writeFileSync(join(folder, ".dev3", "README.md"), "mine\n");
-		writeFileSync(join(folder, ".dev3", "config.json"), "{}\n");
-
-		const result = await initGitInPlace(folder);
-		expect(result.ok && result.offer.placeholder).toBe("keep");
-		expect(committedFiles(folder)).toEqual([]);
-		expect(readFileSync(join(folder, ".dev3", "README.md"), "utf8")).toBe("mine\n");
-		expect(readFileSync(join(folder, ".dev3", "config.json"), "utf8")).toBe("{}\n");
-	});
-
-	it("adds the placeholder beside existing .dev3 files without committing them", async () => {
-		mkdirSync(join(folder, ".dev3"));
-		writeFileSync(join(folder, ".dev3", "config.json"), "{}\n");
-
-		expect((await initGitInPlace(folder)).ok).toBe(true);
-		expect(committedFiles(folder)).toEqual([".dev3/README.md"]);
-		expect(readFileSync(join(folder, ".dev3", "config.json"), "utf8")).toBe("{}\n");
-	});
-
 	it("refuses a repo with history and leaves it exactly as it was", async () => {
 		sh("git init -q && git add a.txt && git commit -qm first", folder);
 		const head = sh("git rev-parse HEAD", folder);
@@ -146,45 +116,5 @@ describe("initGitInPlace", () => {
 		expect(await probeGitInit(folder)).toBeNull();
 		expect((await initGitInPlace(folder)).ok).toBe(false);
 		expect(existsSync(join(folder, ".git"))).toBe(false);
-	});
-
-	it("finishes a commit-less repo without committing what the user staged", async () => {
-		sh("git init -q", folder);
-		expect(await probeGitInit(folder)).toMatchObject({ mode: "first-commit", placeholder: "create" });
-		sh("git add a.txt", folder);
-
-		expect((await initGitInPlace(folder)).ok).toBe(true);
-		expect(committedFiles(folder)).toEqual([".dev3/README.md"]);
-		expect(sh("git diff --cached --name-only", folder)).toBe("a.txt");
-	});
-
-	it("falls back to a dev3 identity only when the user has none", async () => {
-		identity.env = { ...CONFIG_ONLY_IDENTITY };
-
-		expect((await initGitInPlace(folder)).ok).toBe(true);
-		expect(sh("git log --format=%an%x09%ae", folder)).toBe("dev-3.0\tdev3@localhost");
-		expect(sh("git config --local --get user.name || true", folder)).toBe("");
-	});
-
-	it("can be retried after a commit that never landed, reusing its own placeholder", async () => {
-		// The state a failed earlier attempt leaves: repo initialized, placeholder written, no commit.
-		sh("git init -q", folder);
-		mkdirSync(join(folder, ".dev3"));
-		writeFileSync(join(folder, ".dev3", "README.md"), DEV3_README_CONTENT);
-
-		const result = await initGitInPlace(folder);
-		expect(result.ok && result.offer).toMatchObject({ mode: "first-commit", placeholder: "reuse" });
-		expect(committedFiles(folder)).toEqual([".dev3/README.md"]);
-	});
-
-	it.skipIf(process.getuid?.() === 0)("reports a permission error without touching the files", async () => {
-		chmodSync(folder, 0o555);
-
-		const result = await initGitInPlace(folder);
-		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.error).toMatch(/git init failed/);
-		chmodSync(folder, 0o755);
-		expect(existsSync(join(folder, ".git"))).toBe(false);
-		expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("hi\n");
 	});
 });

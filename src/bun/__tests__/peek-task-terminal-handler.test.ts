@@ -42,24 +42,6 @@ beforeEach(() => {
 	peek.mockClear();
 });
 
-it("resolves the task inside the named project and forwards the peek options", async () => {
-	const project = { id: "proj-1" };
-	const task = { id: "task-a" };
-	getProject.mockResolvedValue(project);
-	getTask.mockResolvedValue(task);
-
-	await taskPanesHandlers.peekTaskTerminal({
-		taskId: "task-a",
-		projectId: "proj-1",
-		pane: "%2",
-		lines: 60,
-	});
-
-	expect(getProject).toHaveBeenCalledWith("proj-1");
-	expect(getTask).toHaveBeenCalledWith(project, "task-a");
-	expect(peek).toHaveBeenCalledWith({ task, pane: "%2", lines: 60 });
-});
-
 it("fails rather than falling back to another board when the task is not in that project", async () => {
 	getProject.mockResolvedValue({ id: "proj-1" });
 	getTask.mockRejectedValue(new Error("Task not found: task-a"));

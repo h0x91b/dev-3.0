@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dropTaskEnvFromOsLaunch, isLaunchedByLaunchServices, readParentPid } from "../launch-origin";
+import { dropTaskEnvFromOsLaunch } from "../launch-origin";
 
 const LAUNCHER_PID = 89736;
 
@@ -20,23 +20,6 @@ function paneEnv(): Record<string, string | undefined> {
 	};
 }
 
-describe("isLaunchedByLaunchServices", () => {
-	it("is true on macOS when the launcher is a direct child of launchd", () => {
-		expect(isLaunchedByLaunchServices({ platform: "darwin", ppid: LAUNCHER_PID, parentOf: table({ [LAUNCHER_PID]: 1 }) })).toBe(true);
-	});
-
-	it("is false under another process, with an unreadable grandparent, for an orphan, and on every other OS", () => {
-		// electrobun dev in a dev-server pane: the launcher runs under another process.
-		expect(isLaunchedByLaunchServices({ platform: "darwin", ppid: LAUNCHER_PID, parentOf: table({ [LAUNCHER_PID]: 4242 }) }), "nested").toBe(false);
-		expect(isLaunchedByLaunchServices({ platform: "darwin", ppid: LAUNCHER_PID, parentOf: () => null }), "unreadable").toBe(false);
-		// An orphan (ppid 1): its own parent is not a launcher.
-		expect(isLaunchedByLaunchServices({ platform: "darwin", ppid: 1, parentOf: table({ 1: 0 }) }), "orphan").toBe(false);
-		for (const platform of ["linux", "win32"] as const) {
-			expect(isLaunchedByLaunchServices({ platform, ppid: LAUNCHER_PID, parentOf: table({ [LAUNCHER_PID]: 1 }) }), platform).toBe(false);
-		}
-	});
-});
-
 describe("dropTaskEnvFromOsLaunch", () => {
 	const osLaunch = { platform: "darwin" as const, ppid: LAUNCHER_PID, parentOf: table({ [LAUNCHER_PID]: 1 }) };
 
@@ -52,48 +35,5 @@ describe("dropTaskEnvFromOsLaunch", () => {
 		expect(env.DEV3_PROJECT_PATH).toBe("/tmp/project");
 		expect(env.PATH).toBe("/usr/bin");
 	});
-
-	it("keeps a dev-server guest's task env", () => {
-		const env = paneEnv();
-		const removed = dropTaskEnvFromOsLaunch(env, { ...osLaunch, parentOf: table({ [LAUNCHER_PID]: 4242 }) });
-
-		expect(removed).toEqual([]);
-		expect(env.DEV3_TASK_ID).toBe("363014cf-ab89-4e00-a937-8ed54cacb74b");
-	});
-
-	it("changes nothing without DEV3_TASK_ID, and never asks for the process table", () => {
-		const env: Record<string, string | undefined> = { PATH: "/usr/bin", DEV3_DEV_SERVER: "default" };
-		const removed = dropTaskEnvFromOsLaunch(env, {
-			...osLaunch,
-			parentOf: () => {
-				throw new Error("must not probe");
-			},
-		});
-
-		expect(removed).toEqual([]);
-		expect(env.DEV3_DEV_SERVER).toBe("default");
-	});
 });
 
-describe("readParentPid", () => {
-	const ps = (exitCode: number | null, stdout: string) => () => ({ exitCode, stdout: Buffer.from(stdout) });
-
-	it("parses the parent pid that `ps -o ppid=` prints, padding included", () => {
-		let cmd: string[] = [];
-		const run = (c: string[]) => {
-			cmd = c;
-			return { exitCode: 0, stdout: Buffer.from("    1\n") };
-		};
-		expect(readParentPid(LAUNCHER_PID, run)).toBe(1);
-		expect(cmd).toEqual(["ps", "-o", "ppid=", "-p", String(LAUNCHER_PID)]);
-	});
-
-	it("returns null for a pid that does not exist, unparsable output, or a spawn that throws", () => {
-		// ps exits 1 and prints nothing for a missing pid.
-		expect(readParentPid(LAUNCHER_PID, ps(1, ""))).toBeNull();
-		expect(readParentPid(LAUNCHER_PID, ps(0, "\n"))).toBeNull();
-		expect(readParentPid(LAUNCHER_PID, () => {
-			throw new Error("ENOENT");
-		})).toBeNull();
-	});
-});

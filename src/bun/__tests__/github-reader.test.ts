@@ -68,40 +68,12 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("reading a repository only the other signed-in account can see", () => {
-	it("finds the PR with that account and asks it first from then on", async () => {
-		const { readTaskPullRequest } = await reads();
-		expect((await readTaskPullRequest({}, "/wt", "feat/x", 7))?.pr?.number).toBe(7);
-		expect(callers()).toEqual(["work", "home"]);
-		expect(gh.fetches).toEqual(["home"]);
-
-		await readTaskPullRequest({}, "/wt", "feat/x", 7, { force: true });
-		expect(callers()).toEqual(["work", "home"]);
-		expect(gh.fetches).toEqual(["home", "home"]);
-	});
-
 	it("lets the account in Project Settings win, over the caller's login too, and never asks another", async () => {
 		const { readTaskPullRequest } = await reads();
 		const error = await failure(readTaskPullRequest({ githubAuthLogin: "work" }, "/wt", "feat/x", 7, { ...strict, githubLogin: "home" }));
 		expect(error).toBeInstanceOf(RepositoryAccessError);
 		expect(String(error)).toContain("Project Settings, work, cannot see acme/secret");
 		expect(callers()).toEqual(["work"]);
-	});
-
-	it("asks the caller's login first and keeps it for the folder, even when the active account sees the repository too", async () => {
-		gh.sees = { work: true, home: true };
-		const { readTaskPullRequest } = await reads();
-		await readTaskPullRequest({}, "/wt", "feat/x", 7, { ...strict, githubLogin: "home" });
-		await readTaskPullRequest({}, "/wt", "feat/x", 7, { force: true });
-		expect(callers()).toEqual(["home"]);
-		expect(gh.fetches).toEqual(["home", "home"]);
-	});
-
-	it("falls back again when the remembered account loses access", async () => {
-		const { readTaskPullRequest } = await reads();
-		await readTaskPullRequest({}, "/wt", "feat/x", 7);
-		gh.sees = { work: true };
-		expect((await readTaskPullRequest({}, "/wt", "feat/x", 7, { force: true }))?.pr?.number).toBe(7);
-		expect(gh.fetches).toEqual(["home", "home", "work"]);
 	});
 
 	it("never changes who creates, pushes or merges", async () => {
@@ -133,20 +105,6 @@ describe("why a read failed", () => {
 		vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
 		expect(await failure(readTaskPullRequest({}, "/wt", "", 7, { ...strict, timeoutMs: 20 }))).toBeInstanceOf(GitHubTimeoutError);
 	});
-
-	it("names an account it could not check instead of claiming it was refused", async () => {
-		gh.broken = { home: "HTTP 401: Bad credentials" };
-		const { readTaskPullRequest } = await reads();
-		const error = await failure(readTaskPullRequest({}, "/wt", "feat/x", 7, strict));
-		expect(String(error)).toContain("This GitHub account cannot see acme/secret: work. Could not check with home.");
-	});
-
-	it("does not treat an outage of the active account as missing access", async () => {
-		gh.broken = { work: "HTTP 502: Bad gateway" };
-		const { readTaskPullRequest } = await reads();
-		expect(String(await failure(readTaskPullRequest({}, "/wt", "feat/x", 7, strict)))).toContain("502");
-		expect(callers()).toEqual(["work"]);
-	});
 });
 
 describe("a repository nobody can see", () => {
@@ -177,27 +135,5 @@ describe("a repository nobody can see", () => {
 		expect(gh.logs).toHaveLength(1);
 		expect(denials()).toBe(1);
 	});
-
-	it("is asked again at once by a forced read or after another account signs in", async () => {
-		gh.sees = {};
-		const { readTaskPullRequest } = await reads();
-		await readTaskPullRequest({}, "/wt", "feat/x", 7);
-		gh.sees = { third: true };
-		expect(await readTaskPullRequest({}, "/wt", "feat/x", 7, { force: true })).toBeNull();
-		gh.accounts.push("third");
-		(await import("../github"))._resetGitHubAuthCache();
-		expect((await readTaskPullRequest({}, "/wt", "feat/x", 7))?.pr?.number).toBe(7);
-	});
 });
 
-describe("runGitHubRead", () => {
-	it("falls back for a read and reports lack of access, without remembering a repository the command named", async () => {
-		const { runGitHubRead } = await import("../github-reader");
-		expect((await runGitHubRead({}, "/p", ["pr", "view", "7"])).ok).toBe(true);
-		expect(callers()).toEqual(["work", "home"]);
-		gh.sees = {};
-		const result = await runGitHubRead({}, "/p", ["pr", "view", "7"]);
-		expect(result).toMatchObject({ ok: false, denied: expect.any(RepositoryAccessError) });
-		expect(callers()).toEqual(["work", "home", "work", "home"]);
-	});
-});

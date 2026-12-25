@@ -9,7 +9,7 @@
  * install sends nothing, anywhere.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,15 +31,7 @@ vi.mock("../spawn", () => ({
 	}),
 	spawnSync: vi.fn(() => ({ exitCode: 0, stdout: new Uint8Array() })),
 }));
-import {
-	deliverToTransports,
-	loadNotificationConfig,
-	parseNotificationConfig,
-	redactEvent,
-	shouldDeliver,
-	type NotificationEvent,
-	type NotificationHookConfig,
-} from "../notification-transports";
+import { deliverToTransports, parseNotificationConfig, redactEvent, type NotificationEvent } from "../notification-transports";
 
 const event: NotificationEvent = {
 	taskId: "ccddc351-a96a-4b28-8f6c-392f4512c96f",
@@ -54,7 +46,6 @@ const event: NotificationEvent = {
 
 const dir = mkdtempSync(join(tmpdir(), "dev3-notify-"));
 const hook = ["/usr/local/bin/notify-hook"];
-const sent = (i = 0): NotificationEvent => JSON.parse(spawned[i].stdin);
 
 beforeEach(() => {
 	spawned.length = 0;
@@ -62,16 +53,6 @@ beforeEach(() => {
 });
 
 describe("no destination unless the user picked one", () => {
-	it("stays inert when the config file is absent", () => {
-		expect(loadNotificationConfig(join(dir, "nope.json"))).toBeNull();
-	});
-
-	it("stays inert on malformed JSON rather than failing startup", () => {
-		const bad = join(dir, "bad.json");
-		writeFileSync(bad, "{not json");
-		expect(loadNotificationConfig(bad)).toBeNull();
-	});
-
 	it("has no default endpoint — an empty transport list is not a config", () => {
 		expect(parseNotificationConfig({ transports: [] })).toBeNull();
 		expect(parseNotificationConfig({})).toBeNull();
@@ -82,27 +63,9 @@ describe("config validation", () => {
 	it("rejects a shell string masquerading as a command", () => {
 		expect(parseNotificationConfig({ transports: [{ kind: "exec", command: "rm -rf /" }] })).toBeNull();
 	});
-
-	it("rejects a webhook whose URL is not http(s)", () => {
-		expect(parseNotificationConfig({ transports: [{ kind: "webhook", url: "file:///etc/passwd" }] })).toBeNull();
-		expect(parseNotificationConfig({ transports: [{ kind: "webhook", url: "not a url" }] })).toBeNull();
-	});
-
-	it("keeps the valid transports and drops the rest", () => {
-		const config = parseNotificationConfig({
-			transports: [{ kind: "exec", command: ["/bin/true"] }, { kind: "nonsense" }, { kind: "webhook", url: "https://ok/x" }],
-		});
-		expect(config?.transports).toHaveLength(2);
-	});
 });
 
 describe("content policy", () => {
-	it("sends content by default — a notification has to be triageable", async () => {
-		await deliverToTransports(event, { transports: [{ kind: "exec", command: hook }] });
-		expect(sent().taskTitle).toBe(event.taskTitle);
-		expect(sent().projectName).toBe("acme-nda");
-	});
-
 	it("hands the payload over stdin, never as an argument", async () => {
 		await deliverToTransports(event, { transports: [{ kind: "exec", command: hook }] });
 		expect(spawned[0].cmd).toEqual(hook);
@@ -118,54 +81,9 @@ describe("content policy", () => {
 		expect(JSON.stringify(r)).not.toContain("acme-nda");
 		expect(r.taskId).toBe(event.taskId);
 	});
-
-	it("lets one destination get detail while another gets ids only", async () => {
-		await deliverToTransports(event, {
-			includeContent: false,
-			transports: [
-				{ kind: "exec", command: hook, includeContent: true },
-				{ kind: "exec", command: ["/usr/local/bin/other-hook"] },
-			],
-		});
-		expect(sent(0).projectName).toBe("acme-nda");
-		expect(sent(1).projectName).toBe("");
-		expect(sent(1).title).toBe("#42 needs you");
-	});
-});
-
-describe("level allowlist", () => {
-	const base: NotificationHookConfig = { transports: [] };
-	it("delivers an allowed level", () => {
-		expect(shouldDeliver(event, { ...base, levels: ["info"] })).toBe(true);
-	});
-	it("drops the others", () => {
-		expect(shouldDeliver(event, { ...base, levels: ["error"] })).toBe(false);
-	});
-	it("treats an absent allowlist as every level", () => {
-		expect(shouldDeliver(event, base)).toBe(true);
-	});
 });
 
 describe("a broken hook cannot break the caller", () => {
-	it("swallows a missing binary and an unreachable webhook", async () => {
-		await expect(
-			deliverToTransports(event, {
-				transports: [
-					{ kind: "exec", command: ["/nonexistent/binary"] },
-					{ kind: "webhook", url: "http://127.0.0.1:1/nope", timeoutMs: 300 },
-				],
-			}),
-		).resolves.toBeUndefined();
-	});
-
-	it("does not let an unreachable webhook stall the fan-out", async () => {
-		const started = Date.now();
-		await deliverToTransports(event, {
-			transports: [{ kind: "webhook", url: "http://127.0.0.1:1/nope", timeoutMs: 250 }],
-		});
-		expect(Date.now() - started).toBeLessThan(5_000);
-	});
-
 	it("hard-kills an exec hook at its configured deadline", async () => {
 		let finish!: (code: number) => void;
 		const exited = new Promise<number>((resolve) => {

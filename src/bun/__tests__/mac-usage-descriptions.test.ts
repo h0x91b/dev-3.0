@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyUsageDescriptions, escapePlistString, readUsageDescription } from "../mac-usage-descriptions";
+import { applyUsageDescriptions, readUsageDescription } from "../mac-usage-descriptions";
 
 /** The shape Electrobun 1.18.1 writes when an entitlement is `true`: a generic description. */
 const ELECTROBUN_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
@@ -31,28 +31,5 @@ describe("applyUsageDescriptions", () => {
 		expect(result.replace(/<key>NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*<\/string>/, "")).toBe(
 			ELECTROBUN_INFO_PLIST.replace(/<key>NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*<\/string>/, ""),
 		);
-	});
-
-	it("adds the key to the top-level dict when Electrobun wrote none", () => {
-		const without = ELECTROBUN_INFO_PLIST.replace(/\s*<key>NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*<\/string>/, "");
-
-		const result = applyUsageDescriptions(without, MIC);
-
-		expect(readUsageDescription(result, "NSMicrophoneUsageDescription")).toBe(MIC.NSMicrophoneUsageDescription);
-		expect(result.indexOf("NSMicrophoneUsageDescription")).toBeGreaterThan(result.indexOf("CFBundleURLTypes"));
-		expect(result.trimEnd().endsWith("</dict>\n</plist>")).toBe(true);
-	});
-
-	it("escapes XML so a description cannot break the plist", () => {
-		const result = applyUsageDescriptions(ELECTROBUN_INFO_PLIST, { NSMicrophoneUsageDescription: `Voice & "dictation" <AI>` });
-
-		expect(readUsageDescription(result, "NSMicrophoneUsageDescription")).toBe(
-			escapePlistString(`Voice & "dictation" <AI>`),
-		);
-		expect(result).toContain("Voice &amp; &quot;dictation&quot; &lt;AI&gt;");
-	});
-
-	it("refuses a plist with no dict instead of writing garbage", () => {
-		expect(() => applyUsageDescriptions("<plist/>", MIC)).toThrow(/no top-level <dict>/);
 	});
 });

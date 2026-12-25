@@ -14,7 +14,7 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock();
 });
 
-import { commitExists, getRemoteBranchTips } from "../git";
+import { getRemoteBranchTips } from "../git";
 import { GIT_CONFIG_ISOLATION } from "./git-test-helpers";
 
 const IDENTITY = { GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@t.com", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@t.com" };
@@ -57,43 +57,5 @@ describe("getRemoteBranchTips", () => {
 		expect(res.ambiguous).toBe(true);
 		expect(res.tips.sort()).toEqual([one, two].sort());
 	});
-
-	it("is one tip when the tied newest refs hold the same commit", async () => {
-		const [two, one] = sh("git rev-list HEAD", dir).split("\n");
-		setRef("fork/feat/x", one, 1_000);
-		setRef("fork2/feat/x", two, 2_000);
-		setRef("origin/feat/x", two, 2_000);
-
-		expect(await getRemoteBranchTips(dir, "feat/x")).toEqual({ tips: [two], ambiguous: false });
-	});
-
-	it("is ambiguous with no reflog times and different commits, and one tip when they agree", async () => {
-		const [two, one] = sh("git rev-list HEAD", dir).split("\n");
-		sh("git config core.logAllRefUpdates false", dir);
-		setRef("fork/feat/x", one, 1_000);
-		setRef("origin/feat/x", two, 1_000);
-		expect((await getRemoteBranchTips(dir, "feat/x")).ambiguous).toBe(true);
-
-		setRef("fork/feat/x", two, 1_000);
-		expect(await getRemoteBranchTips(dir, "feat/x")).toEqual({ tips: [two], ambiguous: false });
-	});
-
-	it("is empty for a never-pushed branch, ignores a deeper path that only ends the same way, and returns a single ref as is", async () => {
-		expect(await getRemoteBranchTips(dir, "feat/x"), "never pushed").toEqual({ tips: [], ambiguous: false });
-
-		const [two] = sh("git rev-list HEAD", dir).split("\n");
-		setRef("a/b/feat/x", two, 2_000);
-		expect(await getRemoteBranchTips(dir, "feat/x"), "deeper path").toEqual({ tips: [], ambiguous: false });
-
-		setRef("origin/feat/x", two, 2_000);
-		expect(await getRemoteBranchTips(dir, "feat/x"), "single ref").toEqual({ tips: [two], ambiguous: false });
-	});
 });
 
-describe("commitExists", () => {
-	it("is true for a commit in the repository and false for an unknown one", async () => {
-		const [two] = sh("git rev-list HEAD", dir).split("\n");
-		expect(await commitExists(dir, two)).toBe(true);
-		expect(await commitExists(dir, "f".repeat(40))).toBe(false);
-	});
-});

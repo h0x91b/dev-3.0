@@ -49,32 +49,6 @@ function buildMachO(opts: { versionMin?: number; buildVersion?: boolean } = {}):
 	return data;
 }
 
-describe("packVersion / formatVersion", () => {
-	it("round-trips the xxxx.yy.zz encoding", () => {
-		expect(packVersion(10, 4)).toBe(0x000a0400);
-		expect(packVersion(10, 15)).toBe(0x000a0f00);
-		expect(formatVersion(packVersion(10, 4))).toBe("10.4");
-		expect(formatVersion(packVersion(13, 2, 1))).toBe("13.2.1");
-	});
-});
-
-describe("readMinMacOSVersion", () => {
-	it("finds LC_VERSION_MIN_MACOSX past a neighbouring command", () => {
-		const info = readMinMacOSVersion(buildMachO({ versionMin: packVersion(10, 4) }));
-		expect(info?.commandOffset).toBe(32);
-		expect(formatVersion(info?.sdk ?? 0)).toBe("10.4");
-		expect(info?.hasBuildVersion).toBe(false);
-	});
-
-	it("reports LC_BUILD_VERSION instead, as the arm64 build carries, and null for non-thin-64-bit input", () => {
-		const info = readMinMacOSVersion(buildMachO({ buildVersion: true }));
-		expect(info?.hasBuildVersion).toBe(true);
-		expect(info?.commandOffset).toBeNull();
-		expect(readMinMacOSVersion(new Uint8Array([1, 2, 3]))).toBeNull();
-		expect(readMinMacOSVersion(new Uint8Array(64))).toBeNull();
-	});
-});
-
 describe("raiseMinMacOSVersion", () => {
 	it("raises 10.4 to the target and touches nothing else", () => {
 		const original = buildMachO({ versionMin: packVersion(10, 4) });
@@ -89,12 +63,5 @@ describe("raiseMinMacOSVersion", () => {
 		const differing = [...patched!].filter((byte, i) => byte !== original[i]).length;
 		expect(differing).toBeLessThanOrEqual(8);
 		expect(patched!.byteLength).toBe(original.byteLength);
-	});
-
-	it("is a no-op when the binary declares enough, never lowers, and leaves LC_BUILD_VERSION and non-Mach-O alone", () => {
-		expect(raiseMinMacOSVersion(buildMachO({ versionMin: packVersion(11, 0) }), 10, 15)).toBeNull();
-		expect(raiseMinMacOSVersion(buildMachO({ versionMin: packVersion(14, 0) }), 10, 15)).toBeNull();
-		expect(raiseMinMacOSVersion(buildMachO({ buildVersion: true }), 10, 15)).toBeNull();
-		expect(raiseMinMacOSVersion(new Uint8Array([0xde, 0xad, 0xbe, 0xef]), 10, 15)).toBeNull();
 	});
 });

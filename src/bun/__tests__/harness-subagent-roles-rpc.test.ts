@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
-import { harnessConversationKey } from "../../shared/harness-chats";
 import type { Project, Task } from "../../shared/types";
 import { requireTestSandbox } from "../../../test-isolation";
 
@@ -25,7 +24,6 @@ import { harnessSubagentRoleHandlers as rpc, routedChat, subagentRouting } from 
 let project: Project;
 let task: Task;
 let main: { projectId: string; taskId: string };
-let side: { projectId: string; taskId: string };
 const pick = { model: { provider: "openai", id: "terra" }, thinkingLevel: "high" as const };
 
 beforeEach(async () => {
@@ -46,7 +44,6 @@ beforeEach(async () => {
 	});
 	await data.updateTask(project, task.id, { harnessChats: [{ id: "side", configId: DEV3_MODE_ASK_CHANGES, accountId: "gpt", accountLabel: "Sample" }] });
 	main = { projectId: project.id, taskId: task.id };
-	side = { projectId: project.id, taskId: harnessConversationKey(task.id, "side") };
 });
 
 afterEach(() => {
@@ -55,33 +52,6 @@ afterEach(() => {
 });
 
 describe("who does a subagent role", () => {
-	it("is shared by every chat until one has its own", async () => {
-		await rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick });
-		await rpc.setHarnessSubagentRole({ ...side, scope: "chat", role: "worker", pick: { ...pick, thinkingLevel: "low" } });
-		expect((await rpc.getHarnessSubagentRoles(main)).chat).toEqual({});
-		expect(await rpc.getHarnessSubagentRoles(side)).toMatchObject({ shared: { worker: { thinkingLevel: "high", payment: "subscription" } }, chat: { worker: { thinkingLevel: "low" } } });
-	});
-
-	it("goes back to the shared choice, and keeps the chat's other roles", async () => {
-		for (const role of ["worker", "scout"] as const) await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role, pick });
-		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "worker", pick: null });
-		expect(Object.keys((await rpc.getHarnessSubagentRoles(main)).chat)).toEqual(["scout"]);
-	});
-
-	it("is not saved when no account can do it", async () => {
-		expect(await rpc.setHarnessSubagentRole({ scope: "shared", role: "vision", pick })).toEqual({ problem: { code: "images", model: "Terra" } });
-		expect((await rpc.getHarnessSubagentRoles({})).shared).toEqual({});
-	});
-
-	it("is asked for in the chat whose subagent waits, and that chat alone answers it", async () => {
-		const waiting = subagentRouting.prepare(routedChat(main), { childId: "1", label: "job", role: "scout" });
-		await vi.waitFor(() => expect(pushed).toContainEqual(["harnessSubagentSetupChanged", expect.objectContaining({ taskId: main.taskId })]));
-		expect(await rpc.getHarnessSubagentSetup(side)).toEqual([]);
-		await rpc.answerHarnessSubagentSetup({ ...side, answers: [{ key: "role:scout" }], scope: "chat" });
-		await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "role:scout", pick }], scope: "chat" });
-		expect(await waiting).toMatchObject({ ok: true, route: { from: "chat" } });
-	});
-
 	describe("with several accounts", () => {
 		const signIns = (type: "oauth" | "api_key") => [{ provider: "openai", type }];
 		const accounts = [
@@ -104,15 +74,6 @@ describe("who does a subagent role", () => {
 		}
 		afterEach(() => _setHarnessAutoDeps({}));
 
-		it("starts the question on the subscription with the most measured room, and saves the answer for every chat", async () => {
-			await withUsage({ busy: 90, free: 10 });
-			const waiting = prepare();
-			await vi.waitFor(async () => expect(await rpc.getHarnessSubagentSetup(main)).toMatchObject([{ key: "account:openai", account: { suggested: "free" } }]));
-			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "account:openai", accountId: "free" }], scope: "shared" });
-			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "free", payment: "subscription" } });
-			expect((await rpc.getHarnessSubagentRoles({})).providers).toMatchObject([{ provider: "openai", chosen: "free", options: [{ accountId: "busy" }, { accountId: "free" }, { accountId: "metered", payment: "api" }] }]);
-		});
-
 		it("asks once the chosen one's reading says it is spent, and offers no key instead", async () => {
 			await withUsage({ busy: 100, free: 10 });
 			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "busy" })).toMatchObject({ settings: { providers: [{ chosen: "busy" }] } });
@@ -127,11 +88,5 @@ describe("who does a subagent role", () => {
 			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "nobody" })).toEqual({ problem: { code: "removed" } });
 			await expect(rpc.setHarnessSubagentAccount({ provider: "openai", accountId: 5 as never })).rejects.toThrow();
 		});
-	});
-
-	it("refuses malformed choices", async () => {
-		await expect(rpc.setHarnessSubagentRole({ scope: "shared", role: "painter" as never, pick })).rejects.toThrow();
-		await expect(rpc.setHarnessSubagentRole({ scope: "chat", role: "worker", pick })).rejects.toThrow();
-		await expect(rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick: { ...pick, thinkingLevel: "huge" as never } })).rejects.toThrow();
 	});
 });

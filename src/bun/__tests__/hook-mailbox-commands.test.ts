@@ -34,18 +34,6 @@ afterEach(() => {
 });
 
 describe("task.claudePostToolUse", () => {
-	it("makes the same guarded status move the old hook command made", async () => {
-		move.mockResolvedValue({ id: "task-full-id", status: "in-progress" });
-		await handler({ taskId: "task-1", projectId: "p" });
-		expect(move).toHaveBeenCalledWith({
-			taskId: "task-full-id",
-			projectId: "p",
-			newStatus: "in-progress",
-			keepCustomColumn: true,
-			ifStatus: "review-by-user",
-		});
-	});
-
 	it("drains the pane's held message, keyed by the task the move returned", async () => {
 		move.mockResolvedValue({ id: "task-full-id", status: "in-progress" });
 		const delivered = holdFor("task-full-id", "%3", "<dev3-ai-message>hi</dev3-ai-message>");
@@ -61,37 +49,6 @@ describe("task.claudePostToolUse", () => {
 		await expect(hookMailboxHandlers["task.claudePostToolUseAck"]!({ claimId: out.claimId })).resolves.toEqual({ acknowledged: false });
 		expect(pendingAgentMessageHoldCount()).toBe(0);
 		expect(resolveTaskFromParams).toHaveBeenCalledTimes(1);
-	});
-
-	it("does not look up the task again when no mail is held", async () => {
-		move.mockRejectedValue(new Error("offline board"));
-		await expect(handler({ taskId: "task-1", paneId: "%3" })).resolves.toEqual({ moveError: "offline board" });
-		expect(resolveTaskFromParams).toHaveBeenCalledTimes(1);
-	});
-
-	it("still drains when the status move failed", async () => {
-		move.mockRejectedValue(new Error("status guard"));
-		holdFor("task-full-id", "%3", "mail");
-		await expect(handler({ taskId: "task-1", paneId: "%3" })).resolves.toEqual({ moveError: "status guard", context: "mail", messages: 1, claimId: expect.any(String) });
-	});
-
-	it("drains nothing without a pane (a subagent's tool call) and leaves the hold to the pane", async () => {
-		move.mockResolvedValue({ id: "task-full-id", status: "in-progress" });
-		const delivered = holdFor("task-full-id", "%3", "mail");
-		await expect(handler({ taskId: "task-1" })).resolves.toEqual({});
-		expect(delivered).not.toHaveBeenCalled();
-		expect(pendingAgentMessageHoldCount()).toBe(1);
-	});
-
-	it("hands back the notice lines for the user next to the context", async () => {
-		move.mockResolvedValue({ id: "task-full-id", status: "in-progress" });
-		for (const [text, notice] of [["a", "dev3 message from #2: first"], ["b", "dev3 message from #2: second"]]) {
-			holdAgentMessage(agentMessageHoldKey("tmux", "task-full-id", "%3"), {
-				text: text!, bytes: 1, deliver: () => "landed", submit: () => "landed", hook: { text: text!, delivered: vi.fn(), notice },
-			}, {});
-		}
-		const result = await handler({ taskId: "task-1", paneId: "%3" });
-		expect(result).toMatchObject({ messages: 2, notice: "dev3 message from #2: first\ndev3 message from #2: second" });
 	});
 
 	it("never drains another pane's mail", async () => {

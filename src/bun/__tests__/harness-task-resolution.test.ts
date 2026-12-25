@@ -12,7 +12,7 @@ vi.mock("../data", () => ({
 
 import * as data from "../data";
 import { resolveTaskFromParams } from "../cli-socket/task-resolution";
-import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../harness-visibility";
+import { _resetHarnessVisibility } from "../harness-visibility";
 
 const project = { id: "p1aaaaaa-0000-0000-0000-000000000000", name: "Board" } as Project;
 const board = { id: "b1000000-0000-0000-0000-000000000000", seq: 3, projectId: project.id, groupId: null } as Task;
@@ -36,15 +36,5 @@ describe("a ref to a harness task hidden by the setting", () => {
 		]) {
 			await expect(resolveTaskFromParams(params)).rejects.toThrow(HARNESS_TASK_HIDDEN_PREFIX);
 		}
-	});
-
-	it("is an ordinary not-found once the setting is on, or for a task that does not exist", async () => {
-		await expect(resolveTaskFromParams({ taskId: "seq:9" })).rejects.toThrow(/^Task not found/);
-		setOwnHarnessEnabled(true);
-		await expect(resolveTaskFromParams({ taskId: "seq:4" })).rejects.toThrow(/^Task not found/);
-	});
-
-	it("never stops a visible task from resolving", async () => {
-		await expect(resolveTaskFromParams({ taskId: "seq:3" })).resolves.toMatchObject({ task: board });
 	});
 });

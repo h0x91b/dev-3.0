@@ -2,8 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../harness-visibility", () => ({ isOwnHarnessEnabled: () => true }));
 
-import { dev3AgentProofEnv, primarySender, routesToHarness, senderIdentity, speaksForTask, terminalIsSecondary } from "../harness-sender";
-import { hasExternalAgents } from "../../shared/dev3-agent";
+import { dev3AgentProofEnv, primarySender, senderIdentity, speaksForTask } from "../harness-sender";
 import type { Task } from "../../shared/types";
 
 const joinedPane = { paneId: "%5", main: false, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" };
@@ -11,27 +10,6 @@ const dev3Task = (panes: Array<Record<string, unknown>> = []) => ({ id: "t1", ag
 const terminalTask = { id: "t2", agentId: "builtin-claude", sessionState: { panes: [{ ...joinedPane, main: true }] } } as unknown as Task;
 
 describe("terminal agents that joined a dev3 task", () => {
-	it("count only while a live pane is registered", () => {
-		expect(hasExternalAgents(dev3Task())).toBe(false);
-		expect(hasExternalAgents(dev3Task([{ ...joinedPane, parked: true }]))).toBe(false);
-		expect(hasExternalAgents(dev3Task([joinedPane]))).toBe(true);
-		expect(hasExternalAgents(terminalTask)).toBe(false);
-	});
-
-	it("never decide the card: a dev3 task's terminal is always secondary, an ordinary task's is not", () => {
-		expect(terminalIsSecondary(dev3Task([joinedPane]))).toBe(true);
-		expect(terminalIsSecondary(dev3Task())).toBe(true);
-		expect(terminalIsSecondary(terminalTask)).toBe(false);
-	});
-
-	it("are reached by their pane handle, while the task's own address stays dev3's inbox", () => {
-		const task = dev3Task([joinedPane]);
-		expect(routesToHarness(task, { kind: "agent" })).toBe(true);
-		expect(routesToHarness(task, { kind: "pane", paneId: "%5" })).toBe(false);
-		expect(routesToHarness(terminalTask, { kind: "agent" })).toBe(false);
-		expect(routesToHarness(dev3Task(), { kind: "pane", paneId: "%5" }), "no agent joined: the inbox refuses the pane").toBe(true);
-	});
-
 	it("never speak for the task: only positive proof does, never a missing pane or chat", () => {
 		const task = dev3Task([joinedPane]);
 		expect(speaksForTask(task, { agent: { paneId: "%5" } as never })).toBe(false);

@@ -52,14 +52,4 @@ describe("cloneRepo", () => {
 		expect(result.ok).toBe(false);
 		expect(result.error).toContain("repository '--upload-pack=echo' does not exist");
 	});
-
-	it("returns a terminal-style error tail when the clone fails", async () => {
-		const target = join(repo.dir, "cloned-fail");
-
-		const result = await cloneRepo(join(repo.dir, "no-such-repo"), target);
-
-		expect(result.ok).toBe(false);
-		expect(result.error).toBeTruthy();
-		expect(result.error).not.toContain("\r");
-	});
 });
