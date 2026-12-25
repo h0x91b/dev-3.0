@@ -8,7 +8,7 @@ import type { Project, Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { deliverStatus, readCard, readWhenPossible, waitingStatus } from "./card-delivery";
 import { waitABit } from "./pending-card-moves";
-import { closedQuestionReason, harnessBoardMove, harnessIdleState, turnNewerThanCard, type HarnessTurnChange } from "./harness/board";
+import { closedReasons, harnessBoardMove, harnessIdleState, turnNewerThanCard, type HarnessTurnChange } from "./harness/board";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { hookMoveKeepsCustomColumn } from "../shared/agent-hooks";
@@ -62,8 +62,7 @@ function noteAutomationRun(project: Project, task: Task, change: HarnessTurnChan
 async function applyChange(key: string, project: Project, task: Task, change: HarnessTurnChange): Promise<{ tried: Promise<void> }> {
 	if (change.kind !== "idle") recordTaskActivity(task.id);
 	// The badge a closed question raised goes down with it, whatever the card does next.
-	const closed = closedQuestionReason(change);
-	if (closed) withdrawTurnAttention(task, closed);
+	for (const reason of closedReasons(change)) withdrawTurnAttention(task, reason);
 	// A status still on its way counts as reached: this change comes after it.
 	const waiting = waitingStatus(task);
 	const move = harnessBoardMove(change, waiting?.status ?? task.status);

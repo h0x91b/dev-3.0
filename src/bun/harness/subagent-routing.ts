@@ -49,6 +49,7 @@ const ACCOUNT_REFUSALS: ReadonlySet<HarnessProviderFailureKind> = new Set(["sign
 const ACCOUNT_REFUSED = /\b(?:usage limit|quota exceeded|insufficient[_ ]quota|out of budget|billing|40[123]|unauthorized|forbidden|not signed in)\b/i;
 /** The account cannot do it, and another account of the same provider may. */
 const ACCOUNT_PROBLEMS: ReadonlySet<RouteProblem["code"]> = new Set(["removed", "signed-out", "refused", "limit", "model", "api-key"]);
+const RECHECK_MS = 60_000;
 /** Reasons that leave every account to choose from; after any other, a subscription's work is offered subscriptions only. */
 const OPEN_ASKS: ReadonlySet<AccountAsk["code"]> = new Set(["choose", "differs", "key", "api-key"]);
 
@@ -74,6 +75,8 @@ export interface SubagentRoutingDeps {
 	chosenAccounts: () => SubagentAccounts;
 	saveAccounts: (change: SubagentAccounts) => Promise<unknown>;
 	limits: AccountLimits;
+	/** How often the account a subagent waits for is looked at again; default a minute. */
+	recheckMs?: number;
 }
 
 /** One chat as the router needs it: its own choices, read and written as they are stored now. */
@@ -122,7 +125,11 @@ interface Waiting {
 	id: string;
 	label: string;
 	settle: (outcome: Outcome) => void;
+	/** Whether the account the user chose works again, so nothing is left to ask. */
+	works?: () => Promise<boolean>;
 }
+/** Hears that the subagent waits for the user, and why, in words for its parent. */
+type Asks = (why: string) => void;
 interface Setup extends Omit<SubagentSetupItem, "jobs"> {
 	waiting: Waiting[];
 	/** An answer is being checked and saved: a second click finds nothing to do. */
@@ -196,6 +203,7 @@ export class SubagentRouting {
 	private readonly setups = new Map<string, { chat: RoutedChat; items: Setup[] }>();
 	/** Items the user cancelled, by chat: not asked about again until the user writes or chooses. */
 	private readonly declined = new Map<string, Set<string>>();
+	private rechecks?: ReturnType<typeof setInterval>;
 
 	constructor(private readonly deps: SubagentRoutingDeps) {}
 
@@ -231,8 +239,8 @@ export class SubagentRouting {
 		return { ok: true, asked: { ...(name && option ? { model: { provider: option.provider, id: option.id }, modelLabel: option.name } : {}), ...(effort ? { thinkingLevel: effort } : {}) } };
 	}
 
-	/** Before a slot is taken. Waits while the user is asked; `signal` ends that wait. Never throws. */
-	async prepare(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal): Promise<PreparedSubagent> {
+	/** Before a slot is taken. Waits while the user is asked, which `asks` hears; `signal` ends that wait. Never throws. */
+	async prepare(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal, asks?: Asks): Promise<PreparedSubagent> {
 		try {
 			if (spawn.images?.length && spawn.role !== "vision") return { ok: false, code: "images", message: `Only role "vision" takes chat images; ${spawn.role} got ${spawn.images.length}` };
 			const loaded = await chat.images(spawn.images ?? []);
@@ -241,7 +249,7 @@ export class SubagentRouting {
 			let once: string | undefined;
 			for (;;) {
 				if (!wanted) {
-					const next = await this.wanted(chat, spawn, signal);
+					const next = await this.wanted(chat, spawn, signal, asks);
 					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 					if (next === "stopped") return STOPPED;
 					wanted = next;
@@ -252,7 +260,10 @@ export class SubagentRouting {
 				const about = "ask" in settled ? { key: `account:${settled.ask.provider}`, role: spawn.role, account: settled.ask }
 					: spawn.replaces && !wanted.picked ? await this.attempt(chat, spawn, spawn.replaces.id, settled.problem) : null;
 				if (!about) return this.unavailable(whoIs(spawn.role, spawn.own), (settled as { problem: RouteProblem }).problem);
-				const outcome = await this.ask(chat, about, spawn, signal);
+				const problem = "ask" in settled ? settled.ask.why : settled.problem;
+				const asked = wanted;
+				const works = isProblem(problem) ? async () => "route" in (await this.settle(asked)) : undefined;
+				const outcome = await this.ask(chat, about, spawn, signal, { asks, works, why: isProblem(problem) ? problemText(problem) : problem.code === "key" ? "only an API key could pay for it" : "no account is chosen for its provider" });
 				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 				if (outcome === "stopped") return STOPPED;
 				once = undefined;
@@ -485,7 +496,7 @@ export class SubagentRouting {
 	}
 
 	/** What the subagent is to run: the model its call names, the route it had, or its role's choice, which the user may have to make first. */
-	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Wanted | "cancelled" | "stopped"> {
+	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal, asks?: Asks): Promise<Wanted | "cancelled" | "stopped"> {
 		const { asked, own, role, replaces, queued } = spawn;
 		const needsImages = role === "vision";
 		const settings = { shared: this.deps.shared(), chat: await chat.choices() };
@@ -509,8 +520,8 @@ export class SubagentRouting {
 			return { model: kept.model, ...(kept.modelLabel ? { modelLabel: kept.modelLabel } : {}), thinkingLevel: effort ?? kept.thinkingLevel, needsImages, from: "own", ...(effort ? { asked: ["effort" as const] } : {}) };
 		}
 		if (found) return this.fromChoice(found.choice, found.from, spawn);
-		const outcome = await this.ask(chat, { key: `role:${role}`, role }, spawn, signal);
-		if (outcome === "again") return this.wanted(chat, spawn, signal);
+		const outcome = await this.ask(chat, { key: `role:${role}`, role }, spawn, signal, { asks, why: `nobody is chosen for the ${role} role` });
+		if (outcome === "again") return this.wanted(chat, spawn, signal, asks);
 		if (outcome === "cancelled" || outcome === "stopped" || "once" in outcome) return outcome === "stopped" ? "stopped" : "cancelled";
 		return this.fromChoice(outcome.picked, outcome.from, spawn);
 	}
@@ -577,7 +588,7 @@ export class SubagentRouting {
 		return { key: `attempt:${failedId}`, role: spawn.role, ...(own ? { own: { id: own.id, name: own.name } } : {}), replaces: { problem, current: current ? pickOf(current) : null } };
 	}
 
-	private ask(chat: RoutedChat, about: Omit<Setup, "waiting">, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Outcome> {
+	private ask(chat: RoutedChat, about: Omit<Setup, "waiting">, spawn: SubagentSpawn, signal: AbortSignal | undefined, { asks, works, why }: { asks?: Asks; works?: Waiting["works"]; why: string }): Promise<Outcome> {
 		if (!about.replaces && this.declined.get(chat.id)?.has(about.key)) return Promise.resolve("cancelled");
 		return new Promise((resolve) => {
 			if (signal?.aborted) return resolve("stopped");
@@ -596,6 +607,7 @@ export class SubagentRouting {
 			const waiting: Waiting = {
 				id: spawn.childId,
 				label: spawn.label,
+				...(works ? { works } : {}),
 				settle: (outcome) => {
 					signal?.removeEventListener("abort", stop);
 					resolve(outcome);
@@ -603,8 +615,43 @@ export class SubagentRouting {
 			};
 			signal?.addEventListener("abort", stop, { once: true });
 			joined.waiting.push(waiting);
+			log.info("A subagent waits for the user to choose who runs it", { chat: chat.id.slice(0, 8), key: joined.key.split(":")[0], why: joined.account?.why.code ?? joined.replaces?.problem.code ?? "role" });
+			asks?.(why);
 			this.changed(entry);
+			if (works) this.watch();
 		});
+	}
+
+	/** An account may work again by itself: its limit resets, or the user signs it in. Then the wait is over, on the account they chose. */
+	private watch(): void {
+		if (this.rechecks) return;
+		let busy = false;
+		this.rechecks = setInterval(() => {
+			if (busy) return;
+			busy = true;
+			void this.recheck().catch((error) => log.warn("Could not look at a waiting subagent's account", { error: String(error) })).finally(() => (busy = false));
+		}, this.deps.recheckMs ?? RECHECK_MS);
+		this.rechecks.unref?.();
+	}
+
+	private async recheck(): Promise<void> {
+		for (const entry of [...this.setups.values()]) {
+			for (const item of [...entry.items]) {
+				for (const waiting of [...item.waiting]) {
+					const works = await waiting.works?.().catch(() => false);
+					// The user may have answered, or stopped it, while its account was looked at.
+					if (!works || item.answering || !entry.items.includes(item) || !item.waiting.includes(waiting)) continue;
+					item.waiting = item.waiting.filter((each) => each !== waiting);
+					if (item.waiting.length === 0) entry.items = entry.items.filter((each) => each !== item);
+					waiting.settle("again");
+					this.changed(entry);
+				}
+			}
+		}
+		if (![...this.setups.values()].some(({ items }) => items.some((item) => item.waiting.some((each) => each.works)))) {
+			clearInterval(this.rechecks);
+			this.rechecks = undefined;
+		}
 	}
 
 	private close(entry: { items: Setup[] }, item: Setup, outcome: Outcome): void {

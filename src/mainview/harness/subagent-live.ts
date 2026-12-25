@@ -71,7 +71,7 @@ function childrenOf(key: string): Map<string, SubagentLive> {
 /** The children a read of the conversation says are at work: one whose start this window missed is followed from here on. */
 export function joinSubagents(projectId: string, taskId: string, active: readonly HarnessActiveSubagent[]): void {
 	const known = tasks.get(taskKey(projectId, taskId));
-	const missed = active.filter((child) => child.state !== "queued" && child.state !== "setup" && !known?.has(child.subagentId));
+	const missed = active.filter((child) => child.state !== "queued" && child.state !== "setup" && child.state !== "choosing" && !known?.has(child.subagentId));
 	if (missed.length === 0) return;
 	const children = childrenOf(taskKey(projectId, taskId));
 	for (const { subagentId, label, role, own, model, modelLabel, task } of missed) children.set(subagentId, { subagentId, runId: "", label, role, ...(own ? { own } : {}), model, modelLabel, task, tools: [], joined: true });

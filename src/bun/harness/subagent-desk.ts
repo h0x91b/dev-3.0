@@ -37,6 +37,10 @@ const log = createLogger("harness-subagents");
 export interface SubagentDeskLimits extends SubagentLimits {
 	running: number;
 	outstanding: number;
+	/** How long a call waits to say whether its child starts or waits for the user. */
+	firstWordMs: number;
+	/** How long the user's choice may take before the parent hears again that nothing runs. */
+	tellAgainMs: number;
 }
 
 export interface SubagentDeskDeps {
@@ -52,7 +56,8 @@ export interface SubagentDeskDeps {
 export interface SubagentRoutes {
 	/** Checks the model and effort a call names; the error is for its agent, and nothing has started. */
 	named: (call: { role: HarnessSubagentRole; own?: SubagentKind; model?: string; effort?: HarnessThinkingLevel }) => Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }>;
-	prepare: (spawn: SubagentSpawn, signal: AbortSignal) => Promise<PreparedSubagent>;
+	/** `asks` hears that the user must choose first, and why, in words for the agent. */
+	prepare: (spawn: SubagentSpawn, signal: AbortSignal, asks: (why: string) => void) => Promise<PreparedSubagent>;
 	open: (route: SubagentRoute, role: HarnessSubagentRole, own?: OwnSubagentRef) => Promise<OpenedRoute>;
 	/** Whether a finished child's route still works; the error is for its agent, and nobody is asked. */
 	check: (route: SubagentRoute, role: HarnessSubagentRole) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -86,6 +91,8 @@ export interface SubagentChat {
 	confirm: (approval: HarnessApproval | null) => void;
 	/** A child's end is recorded. Resolves once its result is on its way to the agent, or waits for a later turn. */
 	ended: () => Promise<void>;
+	/** Its parent has something to hear of a child that waits for the user's choice. `again`: it still waits, so the user is called once more. */
+	waits: (again: boolean) => void;
 	/** Image generation for the chat's workers, on the user's own setting; absent: none. */
 	imageGen?: HarnessImageGenHost;
 	/** The task's terminal, for the chat's workers; absent: none. */
@@ -143,6 +150,14 @@ interface LiveChild {
 	spawn: SubagentSpawn;
 	/** Its route is being settled, also while a restart waits: the user may be answering. */
 	routing: boolean;
+	/** The user must choose who runs it: since when, and why. Its parent was told by the call's own answer or a notice. */
+	asks?: { since: number; why: string; told: boolean; toldAgain?: true };
+	/** The call that started it has not been answered yet: that answer tells what it waits for. */
+	unanswered: boolean;
+	/** Its route is settled, the user is asked, or it ended. */
+	firstWord: () => void;
+	heard: Promise<void>;
+	tellAgain?: ReturnType<typeof setTimeout>;
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
 	noteUsage?: (event: HarnessEvent) => void;
@@ -181,7 +196,7 @@ export class SubagentDesk {
 	private readonly limits: SubagentDeskLimits;
 
 	constructor(private readonly deps: SubagentDeskDeps) {
-		this.limits = { ...DEFAULT_SUBAGENT_LIMITS, running: MAX_RUNNING_SUBAGENTS, outstanding: MAX_OUTSTANDING_SUBAGENTS, ...deps.limits };
+		this.limits = { ...DEFAULT_SUBAGENT_LIMITS, running: MAX_RUNNING_SUBAGENTS, outstanding: MAX_OUTSTANDING_SUBAGENTS, firstWordMs: 2_000, tellAgainMs: 10 * 60_000, ...deps.limits };
 	}
 
 	private of(key: string): LiveChild[] {
@@ -227,6 +242,7 @@ export class SubagentDesk {
 			const { id, runId, toolCallId, handle, role } = child;
 			if (kind) keepStartedKind(chat.dir, request.sessionId, kind);
 			appendLedger(chat.dir, { type: "subagent-started", at: child.startedAt, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(replaced ? { restartOf: replaced.id } : {}), sessionId: request.sessionId, pid: process.pid, instance: DEV3_INSTANCE });
+			child.unanswered = true;
 			this.chats.set(chat.key, [...live, child]);
 			this.schedule(chat.key);
 			chat.changed();
@@ -235,6 +251,69 @@ export class SubagentDesk {
 			lease?.release();
 			throw error;
 		}
+	}
+
+	/** The call's answer, once it can say whether the child starts or waits for the user; a route is found within milliseconds. */
+	async answered(chat: SubagentChat, reply: HarnessSubagentReply): Promise<HarnessSubagentReply> {
+		const child = reply.ok && this.of(chat.key).find((each) => each.id === reply.subagentId);
+		if (!child) return reply;
+		if (reply.state !== "held") {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([child.heard, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.limits.firstWordMs)))]);
+			clearTimeout(timer);
+		}
+		child.unanswered = false;
+		if (!child.asks || child.stop) return reply.state === "held" ? reply : { ...reply, state: child.state };
+		child.asks.told = true;
+		return { ...reply, state: "choosing", why: child.asks.why };
+	}
+
+	/** The user must choose who runs the child: its parent hears it at once, and once more if that takes long. */
+	private onAsks(child: LiveChild, why: string): void {
+		if (child.stop) return;
+		child.asks = { since: this.deps.now(), told: false, ...child.asks, why };
+		child.firstWord();
+		if (!child.unanswered && !child.asks.told) this.tellWaits([child], false);
+		child.tellAgain ??= setTimeout(() => this.tellAgain(child), this.limits.tellAgainMs);
+		child.tellAgain.unref?.();
+		child.chat.changed();
+	}
+
+	/** Children started together wait for one choice: they are told of together, and the user is called once. */
+	private tellAgain(due: LiveChild): void {
+		const { chat } = due;
+		if (chat.restarting()) return;
+		const long = this.deps.now() - this.limits.tellAgainMs / 2;
+		const waiting = this.of(chat.key).filter((each) => each.asks && !each.stop && !each.asks.toldAgain && (each === due || each.asks.since <= long));
+		for (const each of waiting) if (each.asks) each.asks.toldAgain = true;
+		this.tellWaits(waiting, true);
+	}
+
+	private tellWaits(children: LiveChild[], again: boolean): void {
+		if (!children.length) return;
+		const { chat } = children[0];
+		try {
+			for (const child of children) {
+				if (child.asks) child.asks.told = true;
+				appendLedger(chat.dir, { type: "subagent-waits", at: new Date(this.deps.now()).toISOString(), id: child.id, notice: randomUUID(), ...(again ? { again: true as const } : {}) });
+			}
+			chat.waits(again);
+		} catch (error) {
+			log.error("An agent was not told that its subagent waits for the user", { chat: chat.key.slice(0, 8), error: String(error) });
+		}
+	}
+
+	/** Settled either way: nobody is told of the wait any more. */
+	private asked(child: LiveChild): void {
+		child.asks = undefined;
+		clearTimeout(child.tellAgain);
+		child.tellAgain = undefined;
+		child.firstWord();
+	}
+
+	/** Why each child that waits for the user's choice does, and since when; by id. */
+	choosing(key: string): Map<string, { since: number; why: string }> {
+		return new Map(this.of(key).flatMap(({ id, asks, stop }) => (asks && !stop ? [[id, asks] as const] : [])));
 	}
 
 	/**
@@ -257,7 +336,7 @@ export class SubagentDesk {
 			child.worker?.steer(child.id, { id: message.id, text: message.text, from: "agent" });
 		}
 		chat.changed();
-		return { ok: true, ...startOf(child), state: child.sent ? "running" : "queued", act: "message" };
+		return { ok: true, ...startOf(child), state: child.sent ? "running" : child.asks ? "choosing" : "queued", act: "message" };
 	}
 
 	/** The agent's stop of one child. One that ended first keeps its result. */
@@ -321,11 +400,13 @@ export class SubagentDesk {
 		}
 	}
 
-	private child(facts: Omit<LiveChild, "state" | "sent" | "messages" | "routing" | "settingUp" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress">): LiveChild {
+	private child(facts: Omit<LiveChild, "state" | "sent" | "messages" | "routing" | "settingUp" | "asks" | "unanswered" | "firstWord" | "heard" | "tellAgain" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress">): LiveChild {
 		let settle: () => void = () => {};
 		const done = new Promise<void>((resolve) => (settle = resolve));
+		let firstWord: () => void = () => {};
+		const heard = new Promise<void>((resolve) => (firstWord = resolve));
 		const child: LiveChild = {
-			...facts, state: facts.route ? "queued" : "setup", sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
+			...facts, unanswered: false, firstWord, heard, state: facts.route ? "queued" : "setup", sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
 			progress: new ToolProgress((toolCallId, tail) => this.push(child, { kind: "subagent-tool-progress", subagentId: child.id, toolCallId, tail })),
 		};
 		return child;
@@ -347,7 +428,7 @@ export class SubagentDesk {
 	/** Settles who runs the child, asking the user when nobody was chosen, and only then lets it wait for a slot. */
 	private async route(child: LiveChild): Promise<void> {
 		const { chat, routes, spawn } = child;
-		const prepared = await routes.prepare(spawn, child.settingUp.signal);
+		const prepared = await routes.prepare(spawn, child.settingUp.signal, (why) => this.onAsks(child, why));
 		// Stopped meanwhile: its end is on record.
 		if (child.stop) return;
 		if (!prepared.ok) {
@@ -359,6 +440,7 @@ export class SubagentDesk {
 		child.request = routedRequest(child.request, route, images, routes.contextLimits(route.accountId));
 		child.queuedAt = performance.now();
 		child.state = "queued";
+		this.asked(child);
 		// Kept with its route before the record names one: the next dev3 finds both or neither.
 		if (chat.restarting()) this.keep(child);
 		appendLedger(chat.dir, { type: "subagent-routed", at: new Date(this.deps.now()).toISOString(), id: child.id, route });
@@ -622,6 +704,7 @@ export class SubagentDesk {
 	private async finish(child: LiveChild, result: HarnessTurnResult): Promise<void> {
 		const { chat } = child;
 		child.progress.close();
+		this.asked(child);
 		const now = performance.now();
 		const beganAt = child.beganAt ?? now;
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
@@ -706,7 +789,7 @@ export class SubagentDesk {
 		});
 		const elsewhere = children.filter((child) => !ids.has(child.id) && child.pid !== process.pid && subagentAlive(child));
 		return [
-			...own.map((child) => shown(child, child.stop ? "stopping" : child.live && !child.live.answered ? "approval" : child.state, shownTask(child.task))),
+			...own.map((child) => shown(child, child.stop ? "stopping" : child.live && !child.live.answered ? "approval" : child.asks ? "choosing" : child.state, shownTask(child.task))),
 			...elsewhere.map((child) => ({ ...shown(child, "running", ""), elsewhere: true as const })),
 		];
 	}

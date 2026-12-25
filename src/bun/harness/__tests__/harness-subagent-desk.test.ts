@@ -44,6 +44,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 	const limitsSeen: string[] = [];
 	const events: HarnessConversationEvent[] = [];
 	const approvals: (HarnessApproval | null)[] = [];
+	const told: boolean[] = [];
 	const leases = { out: 0, sealed: false };
 	const afterRestart: (() => void)[] = [];
 	const ended = vi.fn(async () => {});
@@ -69,7 +70,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		},
 		restarting: () => leases.sealed,
 		afterRestart: (run) => void afterRestart.push(run),
-		changed: () => {}, confirm: (approval) => approvals.push(approval), ended, subscription: () => false,
+		changed: () => {}, confirm: (approval) => approvals.push(approval), waits: (again) => void told.push(again), ended, subscription: () => false,
 	});
 	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; routes?: Partial<SubagentRoutes>; kind?: SubagentKind } = {}) =>
 		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, role: "worker", ...params } }, fixedRoutes(options.open ?? (async () => worker), options.routes), undefined, options.kind);
@@ -79,7 +80,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		leases.sealed = false;
 		for (const run of afterRestart.splice(0)) run();
 	};
-	return { reopen, desk, turns, steered, aborted, toolAborts, answered, shown, limitsSeen, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
+	return { told, reopen, desk, turns, steered, aborted, toolAborts, answered, shown, limitsSeen, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
 }
 
 describe("a restart holds back children that have not begun", () => {
@@ -169,6 +170,27 @@ describe("SubagentDesk routes", () => {
 		await tick();
 		expect(ends()[0].details).toMatchObject({ model: "fake/first", modelLabel: "First", route: RED });
 		expect(liveSubagents(readLedger(dir))).toEqual([]);
+	});
+
+	it("says at once that a child waits for the user's choice, tells its parent again when that takes long, and a stop ends the wait", async () => {
+		const { launch, desk, chat, states, turns, told, ends, tick } = setup({ tellAgainMs: 20 });
+		let signal: AbortSignal | undefined;
+		const prepare: SubagentRoutes["prepare"] = (_spawn, stopped, asks) => {
+			signal = stopped;
+			asks("its account is at its limit");
+			return new Promise(() => {});
+		};
+		expect(await desk.answered(chat(), launch("a", {}, { routes: { prepare } }))).toMatchObject({ ok: true, state: "choosing", why: "its account is at its limit" });
+		expect(states()).toEqual(["a:choosing"]);
+		expect(told).toEqual([]);
+		await vi.waitFor(() => expect(told).toEqual([true]));
+		expect(subagentState(readLedger(dir)).waits).toMatchObject([{ again: true, child: { label: "a" } }]);
+		expect(turns).toHaveLength(0);
+		desk.stopFor(chat(), { to: subagentHandle("run-1:sub:1"), task: "not needed", stop: true });
+		await tick();
+		expect(signal?.aborted).toBe(true);
+		expect(ends()).toHaveLength(1);
+		expect(subagentState(readLedger(dir)).waits).toEqual([]);
 	});
 
 	it("ends only the child whose route the user cancelled, and tells its parent why", async () => {

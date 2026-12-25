@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-25 — A subagent waiting for an account reads "Waiting for you to choose an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
+
 2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
 
 2026-12-25 — In a dev3 Agent task an artifact opens as the popup; its button docks it for all of them (§5). Record `artifacts-open-as-popup-in-dev3-agent`.

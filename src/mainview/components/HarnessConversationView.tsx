@@ -3,7 +3,7 @@ import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics }
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -198,12 +198,28 @@ function SubagentRestartRow({ part, projectId, taskId }: { part: HarnessSubagent
 	);
 }
 
-type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
+/** What the agent was told of a subagent that has not started, because the user has not said who runs it. */
+function SubagentWaitsRow({ part, projectId, taskId }: { part: HarnessSubagentWaitsPart; projectId: string; taskId: string }) {
+	const t = useT();
+	return (
+		<article className={`${MESSAGE_CARD} border-warning/60 bg-warning/[0.07]`} data-testid="harness-subagent-waits" data-subagent-id={part.subagentId}>
+			<h3 className="flex items-center gap-1.5 text-xs font-semibold text-warning-strong">
+				<HarnessIcon name="bot" className="size-3.5 shrink-0" />
+				{t(part.again ? "subagentRoles.stillWaits" : "subagentRoles.stateChoosing")}
+			</h3>
+			<p className="mt-1 line-clamp-2 break-words text-sm text-fg text-pretty"><TaskRefText text={part.label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
+			<p className="mt-1 text-xs text-fg-3 text-pretty">{t("subagentRoles.waitsNote")}</p>
+		</article>
+	);
+}
+
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
+	if (part.kind === "subagent-waits") return "dev3";
 	if (part.kind === "subagent" || part.kind === "command") return part.kind;
 	return part.kind === "text" ? "you" : eventGlyph(part);
 }
@@ -308,6 +324,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 						<QuestionNoticeCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent-restart" ? (
 						<SubagentRestartRow part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind === "subagent-waits" ? (
+						<SubagentWaitsRow part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent" ? (
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "command" ? (

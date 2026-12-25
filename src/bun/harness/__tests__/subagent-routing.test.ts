@@ -1,5 +1,5 @@
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { SubagentAccounts, SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import type { HarnessAccountWorker } from "../account-worker";
@@ -40,6 +40,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		},
 		chosenAccounts: () => state.chosen,
 		saveAccounts: async (change) => (state.chosen = { ...state.chosen, ...change }),
+		recheckMs: 5,
 		limits: {
 			out: (id) => state.out.get(id) ?? null,
 			noteRefused: (id, _provider, untilMs) => {
@@ -113,6 +114,24 @@ describe("one account per provider", () => {
 	});
 
 	describe("that cannot work now", () => {
+		it("asks only while it cannot: the wait ends on the user's own account once its limit resets, and a stop closes the card", async () => {
+			const made = setup({ shared: { worker: gpt } });
+			made.state.accounts.push(account("spare", "openai"));
+			made.state.models.spare = [terraOption];
+			made.state.out.set("gpt", { until: 5_000, spent: true });
+			const { waiting, item } = await asked(made);
+			expect(item.account).toMatchObject({ why: { code: "limit" }, options: [{ accountId: "spare" }] });
+			const stop = new AbortController();
+			const stopped = made.routing.prepare(made.routed, spawn("2", "worker"), stop.signal);
+			await settle();
+			stop.abort();
+			expect(await stopped).toMatchObject({ ok: false, code: "cancelled" });
+			expect(made.routing.setup("chat-a")[0].jobs.map((job) => job.id)).toEqual(["1"]);
+			made.state.out.clear();
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "subscription" } });
+			await vi.waitFor(() => expect(made.chat.seen[made.chat.seen.length - 1]).toEqual([]));
+			expect(made.state.chosen).toEqual({});
+		});
 
 		it("offers no key in place of a subscription, and fails at once with nobody else to ask about", async () => {
 			const made = setup({ shared: { worker: gpt } });

@@ -18,6 +18,7 @@ describe("subagents beside their parent (H13a)", () => {
 		lost: { waited: number; runs: number; stored: string[]; lastHeard: string[] };
 		follow: { ended: unknown[]; answers: string[]; wrote: unknown[]; same: boolean; turns: number[]; half: string };
 		"follow-asks": unknown;
+		choosing: unknown;
 		foreign: unknown;
 	}
 	const out = () => observed as Out;
@@ -80,5 +81,9 @@ describe("subagents beside their parent (H13a)", () => {
 
 	it("lets no message stand in for the user's permission, and goes on with it once nobody answered", () => {
 		expect(out()["follow-asks"]).toEqual({ ran: false, ended: [{ goesOn: true, notRun: 1, answer: expect.any(String) }, { notRun: 0, answer: "done without it" }] });
+	});
+
+	it("tells an agent whose subagent waits for the user's choice, wakes it when that lasts, and lets it stop the wait", () => {
+		expect(out().choosing).toEqual({ closed: true, atOnce: true, woken: true, childCalls: 0 });
 	});
 });

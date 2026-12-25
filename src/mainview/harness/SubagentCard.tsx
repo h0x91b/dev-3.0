@@ -178,7 +178,7 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 	const cardKey = childId ?? (id || summary?.cardId || subagentId || "");
 	const working = !summary && (live ? !live.end : phase !== undefined);
 	const verdict = verdictOf(summary?.outcome ?? live?.end?.outcome, part?.stopCause, state, working);
-	const { steps: stored, retry } = useStoredSteps(projectId, taskId, phase === "queued" || phase === "setup" ? undefined : subagentId, summary?.entryId, wantSteps(cardKey) && (!live || live.joined === true));
+	const { steps: stored, retry } = useStoredSteps(projectId, taskId, phase === "queued" || phase === "setup" || phase === "choosing" ? undefined : subagentId, summary?.entryId, wantSteps(cardKey) && (!live || live.joined === true));
 	const liveTools = live && !live.joined ? live.tools : null;
 	const messages = stored?.status === "ready" ? stored.transcript.messages : null;
 	const storedTools = messages?.flatMap((message) => (message.role === "assistant" ? message.blocks.filter((block): block is StoredTool => block.kind === "tool") : [])) ?? null;
@@ -401,7 +401,7 @@ export function SubagentLaunch({ result, args, state, projectId, taskId }: Pick<
 	const to = typeof args.to === "string" ? args.to : "";
 	const label = started?.label ?? (typeof args.label === "string" && args.label ? args.label : to);
 	const did: TranslationKey = !started ? (to ? (args.stop === true ? "harnessSubagent.stopping" : "harnessSubagent.writing") : "harnessSubagent.starting")
-		: started.act === "stop" ? "harnessSubagent.didStop" : started.act === "message" ? "harnessSubagent.didWrite" : started.run ? "harnessSubagent.didContinue" : "harnessSubagent.started";
+		: started.act === "stop" ? "harnessSubagent.didStop" : started.act === "message" ? "harnessSubagent.didWrite" : started.run ? "harnessSubagent.didContinue" : started.choosing ? "harnessSubagent.requested" : "harnessSubagent.started";
 	const words = to && typeof args.task === "string" ? args.task.trim() : "";
 	const line = (
 		<p className="flex min-h-5 min-w-0 items-center gap-2 text-xs text-fg-3" data-testid="harness-subagent-launch" data-subagent-id={started?.subagentId} data-act={started?.act ?? (started?.run ? "continue" : undefined)} data-state={state}>
