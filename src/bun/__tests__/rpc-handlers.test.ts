@@ -243,7 +243,7 @@ vi.mock("../system-clipboard", () => ({
 // The native pane runtime spawns real host processes, so it is mocked wholesale.
 // Unmarked tasks are tmux and never reach it; the native suites drive these
 // doubles directly.
-const mockNativePanes = {
+const mockNativePanes = vi.hoisted(() => ({
 	nativeTaskPanesState: vi.fn(async () => null as any),
 	nativeTaskPaneLayout: vi.fn(async (..._args: any[]) => null as any),
 	nativeTaskPanesAlive: vi.fn(async () => false),
@@ -274,7 +274,7 @@ const mockNativePanes = {
 			setNativeMainHalf: async (taskId: string, baseline: any) => void (baseline === undefined ? baselines.delete(taskId) : baselines.set(taskId, baseline)),
 		};
 	})(),
-};
+}));
 vi.mock("../native-task-panes", () => mockNativePanes);
 
 // The real column splitter drives the tmux mock in spawn tests; wake tests stub it per describe.

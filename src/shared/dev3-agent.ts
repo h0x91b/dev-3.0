@@ -1,5 +1,6 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
 import type { CodingAgent, LaunchVariant, UserTerminal } from "./types";
+import type { TerminalBackendIdentity } from "./terminal-backend-identity";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -35,8 +36,13 @@ export function hasDev3Terminal(task: (ExternalAgentsTask & UserTerminalTask) | 
 	return hasExternalAgents(task) || hasUserTerminal(task);
 }
 
-export function newUserTerminal(): UserTerminal {
-	return { backend: "tmux", openedAt: new Date().toISOString() };
+/** The task's terminal is drawn by dev3's native backend. A dev3 task says so on its open terminal, any other on itself. */
+export function terminalIsNative(task: (UserTerminalTask & { terminalBackend?: TerminalBackendIdentity }) | null | undefined): boolean {
+	return ((isDev3Variant(task) ? task?.userTerminal?.backend : undefined) ?? task?.terminalBackend) === "native";
+}
+
+export function newUserTerminal(backend: TerminalBackendIdentity = "tmux"): UserTerminal {
+	return { backend, openedAt: new Date().toISOString() };
 }
 
 /** The Launch dialog's Mode for a dev3 variant: its approval policy. */

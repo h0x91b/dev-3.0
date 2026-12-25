@@ -115,6 +115,7 @@ vi.mock("../../tmux", () => ({
 
 vi.mock("../../task-terminal-backend", () => ({
 	taskTerminalBackendIdentity: mocks.taskTerminalBackendIdentity,
+	openTerminalBackend: mocks.taskTerminalBackendIdentity,
 }));
 
 vi.mock("../../native-task-panes", () => ({

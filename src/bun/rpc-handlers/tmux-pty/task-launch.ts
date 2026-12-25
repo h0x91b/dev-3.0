@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
-import { isDev3Variant, newUserTerminal } from "../../../shared/dev3-agent";
+import { isDev3Variant, newUserTerminal, terminalIsNative } from "../../../shared/dev3-agent";
 import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
@@ -1483,7 +1483,7 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 	// After the reconcile, so a lone survivor promoted to main counts as the main pane.
 	try {
 		const { task } = await findTaskAcrossProjects(taskId);
-		if (task) await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+		if (task) await reapplyMainHalfLayout(terminalIsNative(task) ? { ...task, terminalBackend: "native" } : task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	} catch (err) {
 		log.warn("Could not re-cut the window after a pane exit (non-fatal)", { taskId: taskId.slice(0, 8), error: String(err) });
 	}

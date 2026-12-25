@@ -57,7 +57,8 @@ import {
 	withTaskPreparationRunId,
 } from "../preparation-runtime";
 import * as pty from "../pty-server";
-import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { forgetEndedDev3Terminal } from "../rpc-handlers/tmux-pty/dev3-terminal";
+import { openTerminalBackend } from "../task-terminal-backend";
 import { AuxPaneUnavailableError } from "../task-aux-panes";
 import * as repoConfig from "../repo-config";
 import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-sound-statuses";
@@ -1497,11 +1498,12 @@ export async function executeLifecycleEffect(
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.
-			if (taskTerminalBackendIdentity(ctx.sourceTask) === "native") {
+			if (openTerminalBackend(ctx.sourceTask) === "native") {
 				// Awaited on purpose, and the failure propagates: the effects that follow
 				// (cleanup script, diff capture, worktree removal) must never run while
 				// this task's host tree is still alive.
 				await pty.destroyNativeTaskSession(ctx.sourceTask.id);
+				if (ctx.sourceTask.userTerminal) await forgetEndedDev3Terminal(ctx.sourceTask.id);
 				await stopOpenCodeServers(ctx.sourceTask.id);
 				return {};
 			}

@@ -12,7 +12,7 @@ A dev3 Agent task had a terminal only while a terminal agent that joined it ran 
 - An agent that joins a session holding only the user's shell opens in a window of its own instead of splitting it.
 - When the last agent exits and panes are left, the session is the user's terminal from then on. Before, its tab disappeared while the shell ran on.
 - Closing the tab, hibernating, completing, cancelling and resetting name what still runs there (`src/bun/dev3-terminal-commands.ts`). The commands travel on `UnsavedWork`, so every dialog that lists what would be lost shows them.
-- tmux only. The button is hidden on a native task and on a Windows host.
+- The first version was tmux only. The native backend and Windows followed: `user-terminal-on-the-native-backend.md`.
 
 ## Risks
 

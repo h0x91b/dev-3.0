@@ -3,7 +3,6 @@ import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
 import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
 import { pendingMigration } from "../../shared/harness-chats";
-import { useHostTmux } from "../hooks/useHostTmux";
 import { useAgents } from "../hooks/useAgents";
 import { focusHarnessChat } from "../harness/chat-selection";
 import { useT } from "../i18n";
@@ -51,9 +50,9 @@ function canAddAgent(scope: TaskHeaderScope): boolean {
 	return canHibernate(scope) && scope.task.terminalBackend !== "native";
 }
 
-/** A terminal task has its shell already; a dev3 task gets one on request, in tmux only. */
+/** A terminal task has its shell already; a dev3 task gets one on request. */
 function canOpenTerminal(scope: TaskHeaderScope): boolean {
-	return isDev3Variant(scope.task) && canHibernate(scope) && scope.task.terminalBackend !== "native";
+	return isDev3Variant(scope.task) && canHibernate(scope);
 }
 
 /** A coordinator whose terminal agent is still primary can move to a dev3 chat in place (tmux only: chats live beside its panes). */
@@ -120,8 +119,6 @@ function NewTerminalItem() {
 	const { layout, session, closeSheet } = useTaskHeaderInternals();
 	const onBar = useOnDesktopBar();
 	const onSheet = useOnSheet();
-	const supported = useHostTmux(onBar || onSheet);
-	if (!supported) return null;
 	if (onSheet) {
 		return (
 			<button

@@ -1,3 +1,4 @@
+import { terminalIsNative } from "../../shared/dev3-agent";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Task, Project, TaskSessionState } from "../../shared/types";
@@ -165,7 +166,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	endedRef.current = onEnded;
 
 	// Detect native backend from the task record (available before state loads).
-	const isNative = task?.terminalBackend === "native";
+	const isNative = terminalIsNative(task);
 
 	// ── Tmux path state (unchanged) ────────────────────────────────────────────
 	const [ptyUrl, setPtyUrl] = useState<string | null>(null);

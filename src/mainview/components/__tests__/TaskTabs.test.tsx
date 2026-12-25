@@ -1126,4 +1126,11 @@ describe("a dev3 task's terminal tabs", () => {
 		await userEvent.setup().click(await screen.findByRole("button", { name: "Close zsh" }));
 		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: "@1" });
 	});
+
+	it("shows a native terminal as one tab it can close, with no new-tab button", async () => {
+		mount(dev3([], { userTerminal: { backend: "native", openedAt: "x" } }));
+		expect(screen.queryByRole("button", { name: /new/i })).toBeNull();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Close Terminal" }));
+		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: undefined });
+	});
 });
