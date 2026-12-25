@@ -42,7 +42,7 @@ import { holdToSubscription } from "./account-model";
 import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -70,6 +70,7 @@ import { HARNESS_UI_BLOCKS_SKILL_NAME } from "../../shared/harness-ui-blocks-ski
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSION, imageGenExtension } from "./image-gen-tool";
+import { type HarnessTerminalCall, type HarnessTerminalReply, terminalExtension } from "./terminal-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, withBackground } from "./background-bash";
@@ -394,6 +395,8 @@ export interface HarnessTurnHooks {
 	callOffer?: HarnessOfferHost["call"];
 	/** Makes an `image_gen` call's one request on the host; without it, or without `request.imageGen`, the tool does not exist. */
 	generateImage?: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => Promise<HarnessImageGenReply>;
+	/** Reads the task's terminal on the host; without it, or without `request.terminal`, the tool does not exist. */
+	readTerminal?: (call: HarnessTerminalCall) => Promise<HarnessTerminalReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
 	/** Runs background commands on the host; without it, or in a subagent's own turn, `bash` has no such flag. */
@@ -422,7 +425,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent, runCommand } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, readTerminal, replyInDiscussion, launchSubagent, runCommand } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -1011,6 +1014,9 @@ export function startHarnessTurn(
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
 					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]
+					: []),
+				...(request.terminal && readTerminal && (!request.subagent || request.subagent.role === "worker") && !request.compact
+					? [{ name: TERMINAL_EXTENSION, factory: terminalExtension(readTerminal) }]
 					: []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },

@@ -198,6 +198,7 @@ export function subagentRequest(
 		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		// A worker may draw; a scout only reads, and asks its parent.
 		...(parent.imageGen && params.role === "worker" ? { imageGen: true as const } : {}),
+		...(parent.terminal && params.role === "worker" ? { terminal: true as const } : {}),
 		subagent: {
 			role: params.role,
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),

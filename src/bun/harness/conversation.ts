@@ -124,6 +124,7 @@ import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
 import { chatContextChange, chatOfferContext, type ChatOfferContext, OfferContextChangedError, openQuestions } from "./offer-context";
 import type { HarnessImageGenHost } from "./image-gen-tool";
+import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 
@@ -590,6 +591,8 @@ export interface ConversationDeps {
 	liveConfirmMs?: number;
 	/** Image generation for one conversation; absent: the tool does not exist. */
 	imageGen?: (ids: TaskIds) => HarnessImageGenHost;
+	/** The terminal of one conversation's own task; absent: the tool does not exist. */
+	terminal?: (ids: TaskIds) => HarnessTerminalHost;
 	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
@@ -2065,6 +2068,7 @@ export class HarnessConversations {
 			},
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
+			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 		};
 	}
 
@@ -3267,6 +3271,7 @@ export class HarnessConversations {
 			...extra,
 			userWrote: !parts || parts.some((part) => part.kind === "text" || part.kind === "pasted"),
 			...(this.deps.imageGen ? { imageGen: this.deps.imageGen(ids) } : {}),
+			...(this.deps.terminal ? { terminal: this.deps.terminal(ids) } : {}),
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,
 			...(entry.edit ? { unsentEdit: { text: entry.typed ?? prompt, images: entry.images ?? [], pastes: entry.pastes ?? [] } } : {}),

@@ -75,6 +75,7 @@ import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-code
 import { type CatalogTool, startHttpMcpFixture, startMcpCatalog } from "./mcp-http-server";
 import { writePng } from "./png";
 import type { HarnessMcpServerInput } from "../../../../shared/harness-mcp";
+import type { HarnessTerminalCall } from "../../terminal-tool";
 import type { HarnessTaskWatchCall, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "../../task-watch-tool";
 import { answerTaskWatchCall, type HarnessWatchOp, type TaskWatchBackend } from "../../../harness-task-watch";
 import type { TaskWatchItem } from "../../../../shared/task-watch-attention";
@@ -5776,6 +5777,31 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		writeFileSync(join(agentDir, "settings.json"), "{}");
 		return { windows, key, small, target, saved, percents, spill, switched, children, subscription };
+	},
+
+	/** The task's terminal: `read_terminal` exists only in a turn that carries it, comes back after one without, and waits for no approval. */
+	async "read-terminal"() {
+		const worker = spawnWorker();
+		const calls: HarnessTerminalCall[] = [];
+		const turn = async (prompt: string, terminal: boolean, extra: Partial<HarnessTurnRequest> = {}) => {
+			const result = await worker.runTurn(
+				request({ sessionId: "terminal", prompt, model: { provider: "fake", id: "fake-terminal" }, ...(terminal ? { terminal: true as const } : {}), ...extra }),
+				() => {}, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+				async (call) => {
+					calls.push(call);
+					return call.tab === "9" ? { ok: false, error: "no tab 9" } : { ok: true, text: "3 tests passed" };
+				},
+			);
+			const sent = fake.requests[fake.requests.length - 1];
+			return { outcome: result.outcome, lastText: result.lastText, tools: sent.tools, named: `${sent.system}${sent.raw.join("")}`.includes("read_terminal") };
+		};
+		const none = await turn("hello", false);
+		const read = await turn('terminal {"tab":"2","lines":5}', true);
+		const closed = await turn("closed", false);
+		const reopened = await turn('terminal {"tab":"9"}', true);
+		const gated = await turn('terminal {"lines":5}', true, { approvals: true, sessionId: "terminal-gated" });
+		const child = async (role: "worker" | "scout") => (await turn("child", true, { sessionId: `terminal-${role}`, subagent: { role } as never })).tools.includes("read_terminal");
+		return { none, read, closed, reopened, gated, worker: await child("worker"), scout: await child("scout"), calls };
 	},
 
 	/**

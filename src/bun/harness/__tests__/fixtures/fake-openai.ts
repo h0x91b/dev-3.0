@@ -181,6 +181,7 @@ export const FAKE_MODELS = [
 	"fake-afold",
 	"fake-mcp",
 	"fake-watch",
+	"fake-terminal",
 	"fake-abort-batch",
 	"fake-abort-child",
 	"fake-skill",
@@ -577,6 +578,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				const args = messageText(messages[promptIndex]).match(/^watch (\{.*\})$/s)?.[1];
 				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
 				parts = !args ? text("watching") : tools.length === 0 ? toolCalls([{ name: "task_watch", args: JSON.parse(args) }]) : text(`watch got: ${messageText(tools[0])}`);
+			} else if (body.model === "fake-terminal") {
+				// The prompt `terminal <json>` calls read_terminal with those arguments once, then echoes its result.
+				const args = messageText(messages[promptIndex]).match(/^terminal (\{.*\})$/s)?.[1];
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				parts = !args ? text("no terminal asked") : tools.length === 0 ? toolCalls([{ name: "read_terminal", args: JSON.parse(args) }]) : text(`terminal got: ${messageText(tools[0])}`);
 			} else if (body.model === "fake-afold") {
 				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call;
 				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.

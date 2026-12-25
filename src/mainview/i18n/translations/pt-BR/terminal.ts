@@ -292,7 +292,7 @@ const terminal = {
 	"projectTerminal.endSession": "Encerrar sessão",
 	"projectTerminal.endSessionTooltip": "Para o shell. Voltar ao quadro o mantém rodando.",
 	"userTerminal.new": "Novo terminal",
-	"userTerminal.newHint": "Seu próprio shell no worktree desta tarefa.",
+	"userTerminal.newHint": "Seu próprio shell no worktree desta tarefa. O dev3 Agent pode ler o que ele mostra.",
 	"userTerminal.openFailed": "Não foi possível abrir um terminal: {error}",
 	"userTerminal.closeTitle": "Fechar este terminal?",
 	"userTerminal.closeBusy": "Ainda rodando: {commands}. Fechar o terminal para isso.",

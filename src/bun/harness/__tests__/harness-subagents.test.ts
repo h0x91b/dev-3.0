@@ -54,6 +54,7 @@ const PARENT: HarnessTurnRequest = {
 	messageOffers: true,
 	subscriptionOnly: true,
 	imageGen: true,
+	terminal: true,
 };
 
 describe("subagentRequest", () => {
@@ -162,6 +163,7 @@ describe("subagentRequest", () => {
 		taskWatch: "excluded",
 		messageOffers: "excluded",
 		imageGen: "own",
+		terminal: "own",
 		subagent: "own",
 	};
 
@@ -176,6 +178,11 @@ describe("subagentRequest", () => {
 		const drawing = (role: "worker" | "scout") => subagentRequest(PARENT, "1", { task: "t", role }, undefined).imageGen;
 		expect([drawing("worker"), drawing("scout")]).toEqual([true, undefined]);
 		expect(subagentRequest({ ...PARENT, imageGen: undefined }, "1", { task: "t", role: "worker" }, undefined)).not.toHaveProperty("imageGen");
+	});
+
+	it("lets a worker read the task's terminal and never a scout or a vision child", () => {
+		const reading = (role: "worker" | "scout" | "vision") => subagentRequest(PARENT, "1", { task: "t", role }, undefined).terminal;
+		expect([reading("worker"), reading("scout"), reading("vision")]).toEqual([true, undefined, undefined]);
 	});
 
 	it("hides from a child only the skills the user took off the parent's list", () => {

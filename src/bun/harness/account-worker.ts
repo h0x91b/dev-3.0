@@ -37,6 +37,7 @@ import type {
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
+import type { HarnessTerminalCall, HarnessTerminalHost, HarnessTerminalReply } from "./terminal-tool";
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandHost, HarnessCommandReply } from "./background-bash";
@@ -208,6 +209,7 @@ interface LiveTurn {
 	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
 	imageGen: Map<string, AbortController>;
 	onCommand?: HarnessCommandHost;
+	onTerminal?: HarnessTerminalHost["call"];
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -341,6 +343,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
 			else if (message.type === "image-gen") this.answerImageGen(message.runId, message.callId, message.call);
 			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
+			else if (message.type === "terminal") this.answerTerminal(message.runId, message.callId, message.call);
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "background-command") this.answerCommand(message.runId, message.callId, message.call);
@@ -469,6 +472,7 @@ export class HarnessAccountWorker {
 		onSubagent?: LiveTurn["onSubagent"],
 		onImageGen?: LiveTurn["onImageGen"],
 		onCommand?: LiveTurn["onCommand"],
+		onTerminal?: LiveTurn["onTerminal"],
 	): Promise<HarnessTurnResult> {
 		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
@@ -483,7 +487,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -535,6 +539,17 @@ export class HarnessAccountWorker {
 		void reply.then((answer) => {
 			turn?.imageGen.delete(callId);
 			if (!this.exited) this.send({ op: "image-gen-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's `read_terminal` call; a turn without a handler is refused, never hung. */
+	private answerTerminal(runId: string, callId: string, call: HarnessTerminalCall): void {
+		const handler = this.live.get(runId)?.onTerminal;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessTerminalReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+			: Promise.resolve<HarnessTerminalReply>({ ok: false, error: "not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "terminal-reply", callId, reply: answer });
 		});
 	}
 
