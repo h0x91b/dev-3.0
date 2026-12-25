@@ -65,6 +65,8 @@ function renderSection(claudePatch: Partial<CodingAgent> = {}, onAgentsChange = 
 				onAgentsChange={onAgentsChange}
 				onDefaultAgentChange={vi.fn()}
 				onDefaultConfigChange={vi.fn()}
+				onDefaultAccountChange={vi.fn()}
+				onCoordinatorAccountChange={vi.fn()}
 				onCoordinatorDefaultChange={vi.fn()}
 				onGlobalSettingsChange={vi.fn()}
 			/>
@@ -197,6 +199,8 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -290,6 +294,8 @@ describe("AgentSettingsSection — preset library", () => {
 					onAgentsChange={onAgentsChange}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -381,6 +387,8 @@ describe("AgentSettingsSection — preset library", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -410,6 +418,8 @@ describe("AgentSettingsSection — preset library", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -589,6 +599,8 @@ describe("a deep-link that names one preset", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
@@ -619,6 +631,8 @@ describe("a deep-link that names one preset", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
@@ -641,6 +655,8 @@ describe("a deep-link that names one preset", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: "deleted-long-ago" }}
@@ -725,6 +741,8 @@ describe("AgentSettingsSection — dev3", () => {
 					onAgentsChange={onAgentsChange}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -752,6 +770,8 @@ describe("AgentSettingsSection — dev3", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={onCoordinatorDefaultChange}
 					onGlobalSettingsChange={vi.fn()}
 				/>
@@ -796,6 +816,8 @@ describe("AgentSettingsSection — dev3", () => {
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 					/>
@@ -835,6 +857,8 @@ describe("AgentSettingsSection — dev3 Agent's own settings live elsewhere", ()
 					onAgentsChange={vi.fn()}
 					onDefaultAgentChange={vi.fn()}
 					onDefaultConfigChange={vi.fn()}
+					onDefaultAccountChange={vi.fn()}
+					onCoordinatorAccountChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
 				/>

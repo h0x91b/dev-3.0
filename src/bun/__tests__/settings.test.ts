@@ -319,6 +319,19 @@ describe("saveSettings", () => {
 		expect(loaded.defaultLaunchConfigId).toBeUndefined();
 	});
 
+	it("keeps Auto as the dev3 default, moves nobody onto it, and drops an account no dev3 pick owns", async () => {
+		const load = async (saved: object) => {
+			writeFileSync(settingsPath, JSON.stringify(makeSettings(saved), null, 2), "utf-8");
+			const { defaultLaunchAccountId, coordinatorLaunchAccountId } = await loadSettings();
+			return [defaultLaunchAccountId, coordinatorLaunchAccountId];
+		};
+		const dev3 = { defaultLaunchAgentId: "builtin-dev3", coordinatorLaunchAgentId: "builtin-dev3" };
+		expect(await load(dev3)).toEqual([undefined, undefined]);
+		expect(await load({ ...dev3, defaultLaunchAccountId: "auto", coordinatorLaunchAccountId: "auto" })).toEqual(["auto", "auto"]);
+		expect(await load({ ...dev3, defaultLaunchAccountId: "acc-1", coordinatorLaunchAccountId: "acc-1" })).toEqual([undefined, "acc-1"]);
+		expect(await load({ coordinatorLaunchAgentId: "builtin-codex", defaultLaunchAccountId: "auto", coordinatorLaunchAccountId: "auto" })).toEqual([undefined, undefined]);
+	});
+
 	it("keeps only string-or-null shortcut slots and drops garbage from untrusted input", async () => {
 		// The renderer (or a hand-edited file) can put anything here; a slot is a
 		// serialized combo or an explicit null, everything else is discarded.
@@ -370,11 +383,13 @@ describe("saveSettings", () => {
 		const full: Required<GlobalSettings> = {
 			defaultLaunchAgentId: "builtin-dev3",
 			defaultLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
+			defaultLaunchAccountId: "auto",
 			coordinatorPrompt: "Coordinate, do not code.",
 			coordinatorAgentId: "builtin-codex",
 			coordinatorConfigId: "codex-default",
 			coordinatorLaunchAgentId: "builtin-dev3",
 			coordinatorLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
+			coordinatorLaunchAccountId: "acc-1",
 			staticAccessCode: "correct-horse-battery-staple",
 			remoteTunnel: { provider: "custom", command: "ngrok http {port} --log stdout", urlPattern: "https://\\S+" },
 			remotePort: 41234,
@@ -627,7 +642,7 @@ describe("saveSettings", () => {
 	});
 });
 
-describe("app-wide Auto exclusions survive an older build's save", () => {
+describe("Auto settings survive an older build's save", () => {
 	const settingsPath = join(TEST_HOME, "settings.json");
 	const sidecarPath = join(TEST_HOME, "auto-account-exclusions.json");
 
@@ -668,6 +683,21 @@ describe("app-wide Auto exclusions survive an older build's save", () => {
 		expect((await loadSettings()).autoAccountExclusions).toEqual(["system:codex"]);
 		writeFileSync(sidecarPath, JSON.stringify({ version: 2, keys: [] }));
 		expect((await loadSettings()).autoAccountExclusions).toEqual(["system:codex"]);
+	});
+
+	it("brings Auto back after an older build's save dropped it, and never after the user cleared it", async () => {
+		const dev3 = makeSettings({ defaultLaunchAgentId: "builtin-dev3", coordinatorLaunchAgentId: "builtin-dev3" });
+		const accounts = ({ defaultLaunchAccountId, coordinatorLaunchAccountId }: GlobalSettings) => [defaultLaunchAccountId, coordinatorLaunchAccountId];
+		const olderBuildSaves = (settings: object) => writeFileSync(settingsPath, JSON.stringify(settings), "utf-8");
+		await saveSettings({ ...dev3, defaultLaunchAccountId: "auto", coordinatorLaunchAccountId: "acc-1" });
+		olderBuildSaves(dev3);
+		expect(accounts(await loadSettings())).toEqual(["auto", "acc-1"]);
+		expect(accounts(loadSettingsSync())).toEqual(["auto", "acc-1"]);
+		// Another agent picked there wins over the remembered account.
+		olderBuildSaves(makeSettings({}));
+		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
+		await saveSettings(dev3);
+		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
 	});
 
 	it("keeps the settings.json copy for builds that read it but predate the sidecar", async () => {

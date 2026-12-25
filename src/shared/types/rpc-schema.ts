@@ -1108,7 +1108,7 @@ export type AppRPCSchema = {
 			};
 			/** Why a coordinator could not start on dev3 Agent with this mode and model now; null when it can, or while that is not known. */
 			getCoordinatorDev3Block: {
-				params: { configId: string };
+				params: { configId: string; accountId?: string };
 				response: import("../coordinator-launch").CoordinatorDev3Block | null;
 			};
 			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */

@@ -73,7 +73,10 @@ interface AgentSettingsSectionProps {
 	onAgentsChange: (updated: CodingAgent[]) => void | Promise<void>;
 	onDefaultAgentChange: (agentId: string) => void;
 	onDefaultConfigChange: (configId: string) => void;
+	/** The dev3 account new launches start on: `"auto"` or an account id. */
+	onDefaultAccountChange: (accountId: string) => void;
 	onCoordinatorDefaultChange: (agentId: string, configId: string | null) => void;
+	onCoordinatorAccountChange: (accountId: string) => void;
 	/** Fresh settings after a favorite toggle, so the stars re-render. */
 	onGlobalSettingsChange: (settings: GlobalSettings) => void;
 	/** A preset a deep-link wants shown: selected, revealed on narrow viewports,
@@ -95,7 +98,9 @@ export default function AgentSettingsSection({
 	onAgentsChange,
 	onDefaultAgentChange,
 	onDefaultConfigChange,
+	onDefaultAccountChange,
 	onCoordinatorDefaultChange,
+	onCoordinatorAccountChange,
 	onGlobalSettingsChange,
 	focusPreset,
 	onFocusPresetHandled,
@@ -128,7 +133,7 @@ export default function AgentSettingsSection({
 	const dev3On = ownHarnessOn(globalSettings);
 	const coordinatorDefault = coordinatorStartDefault(launchAgents, globalSettings, dev3On);
 	// The picker keeps showing the choice; the note under it says why another agent starts for now.
-	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDefault?.agentId === DEV3_AGENT_ID ? coordinatorDefault.configId : null);
+	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDefault?.agentId === DEV3_AGENT_ID ? coordinatorDefault.configId : null, coordinatorDefault?.accountId ?? undefined);
 	const coordinatorFallback = coordinatorFallbackName(agents, globalSettings);
 	const dev3CoordinatorParked = !dev3On && globalSettings.coordinatorLaunchAgentId === DEV3_AGENT_ID;
 
@@ -340,6 +345,8 @@ export default function AgentSettingsSection({
 					agents={launchAgents}
 					agentId={shownDefault.agentId}
 					configId={shownDefault.configId}
+					accountId={shownDefault.accountId}
+					onDefaultAccountChange={onDefaultAccountChange}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {
@@ -395,6 +402,8 @@ export default function AgentSettingsSection({
 					agents={launchAgents}
 					agentId={coordinatorDefault?.agentId ?? null}
 					configId={coordinatorDefault?.configId ?? null}
+					accountId={coordinatorDefault?.accountId}
+					onDefaultAccountChange={onCoordinatorAccountChange}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {

@@ -1,4 +1,5 @@
-import type { CodingAgent } from "./types";
+import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
+import type { CodingAgent, LaunchVariant } from "./types";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -117,13 +118,19 @@ export function onAutoSubscription(task: { accountId?: string | null; accountPic
 	return !!task.accountId && task.accountPick?.subscriptionAccountId === task.accountId;
 }
 
-export type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
+export type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string; defaultLaunchAccountId?: string };
 
-/** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
-export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string } {
+/** What a dev3 launch starts on when it names no account: `accountId` absent means the registry's default account. */
+export interface Dev3Start {
+	configId: string;
+	accountId?: string;
+}
+
+/** The agent, preset and dev3 account a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
+export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string; accountId?: string } {
 	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) {
 		const configId = settings.defaultLaunchConfigId && parseDev3ConfigId(settings.defaultLaunchConfigId) ? settings.defaultLaunchConfigId : DEV3_MODE_NEVER_ASK;
-		return { agentId: DEV3_AGENT_ID, configId };
+		return { agentId: DEV3_AGENT_ID, configId, ...(isAutoAccountId(settings.defaultLaunchAccountId) ? { accountId: AUTO_ACCOUNT_ID } : {}) };
 	}
 	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 }
@@ -132,4 +139,18 @@ export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boo
 export function savedDev3Config(settings: LaunchDefaultSettings): string {
 	const own = launchDefault(settings, true);
 	return own.agentId === DEV3_AGENT_ID ? own.configId : DEV3_MODE_NEVER_ASK;
+}
+
+/**
+ * `variant` on the dev3 account new launches start on, when it names none. Auto balances one model, so a pick without one
+ * takes the saved model too; with none saved either, it stays on Auto and the launch says a model is missing.
+ */
+export function onDefaultDev3Account<V extends LaunchVariant>(variant: V, start: Dev3Start): V {
+	if (!isDev3Variant(variant) || variant.accountId != null || !start.accountId) return variant;
+	if (!isAutoAccountId(start.accountId)) return { ...variant, accountId: start.accountId };
+	const own = parseDev3ConfigId(variant.configId);
+	const saved = parseDev3ConfigId(start.configId);
+	const model = own?.model ?? saved?.model;
+	const mode = own?.mode ?? saved?.mode;
+	return { ...variant, ...(model && mode ? { configId: dev3ConfigId(mode, model) } : {}), accountId: start.accountId };
 }

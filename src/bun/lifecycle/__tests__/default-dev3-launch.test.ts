@@ -124,6 +124,37 @@ describe("someone else's code on an account Auto chose", () => {
 	});
 });
 
+describe("a start with no dialog while Settings says Auto", () => {
+	const MODEL = "dev3-ask-changes|model=mock/x";
+	const routed = vi.fn(async ([variant]: object[]) => ({ variants: [{ ...variant, accountId: "acc-1", accountPick: { subscriptionAccountId: "acc-1" } }], release: () => {} }));
+	const startWith = async (task: Partial<Task>, taskPatch: object = {}) => {
+		vi.resetModules();
+		routed.mockClear();
+		vi.doMock("../../dev3-launch-accounts", () => ({ routeDev3Launch: routed }));
+		vi.doMock("../../rpc-handlers/harness-conversation", () => ({ dev3LaunchAccount: async (id: string | null) => ({ id: id ?? "registry", label: "One" }) }));
+		(await import("../../harness-visibility")).setOwnHarnessEnabled(true);
+		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: MODEL, defaultLaunchAccountId: "auto" };
+		const { event } = await (await import("../default-dev3-launch")).adoptDev3Launch({ ...todo, ...task }, { ...start, taskPatch } as LifecycleEvent);
+		return (event as { taskPatch: Partial<Task> }).taskPatch;
+	};
+	afterEach(() => {
+		vi.doUnmock("../../dev3-launch-accounts");
+		vi.doUnmock("../../rpc-handlers/harness-conversation");
+	});
+
+	it("balances at that start, for the default and for a dev3 pick with no account", async () => {
+		expect(await startWith({})).toMatchObject({ agentId: "builtin-dev3", configId: MODEL, accountId: "acc-1" });
+		expect(routed).toHaveBeenCalledWith([expect.objectContaining({ configId: MODEL, accountId: "auto" })], expect.anything());
+		expect(await startWith({}, { agentId: "builtin-dev3", configId: "dev3-never-ask" })).toMatchObject({ configId: "dev3-never-ask|model=mock/x", accountId: "acc-1" });
+	});
+
+	it("leaves an account the launch or the task names alone", async () => {
+		expect(await startWith({}, { agentId: "builtin-dev3", configId: MODEL, accountId: "mine" })).toMatchObject({ accountId: "mine" });
+		expect(await startWith({ agentId: "builtin-dev3", configId: MODEL, accountId: "mine" })).toMatchObject({ accountId: "mine" });
+		expect(routed).not.toHaveBeenCalled();
+	});
+});
+
 describe("a coordinator that starts with no dialog", () => {
 	const coordinator: Task = { ...todo, taskType: "coordinator" };
 	const startOn = async (saved: Record<string, unknown>, block: string | null) => {

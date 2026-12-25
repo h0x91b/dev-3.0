@@ -786,7 +786,7 @@ const harness = {
 	"harness.queuePastes_one": "{count} texto pegado",
 	"harness.queuePastes_other": "{count} textos pegados",
 	"harnessAccounts.title": "dev3 Agent",
-	"harnessAccounts.desc": "Inicios de sesión que usa dev3 Agent. Son solo de dev3 Agent: ningún agente de terminal los ve, e iniciar sesión aquí nunca cambia los de un agente de terminal.",
+	"harnessAccounts.desc": "Inicios de sesión que usa dev3 Agent. Son solo de dev3 Agent: ningún agente de terminal los ve, e iniciar sesión aquí nunca cambia los de un agente de terminal. Las tareas nuevas empiezan en la cuenta predeterminada, salvo que en Ajustes → Agentes esté elegido Auto u otra cuenta.",
 	"harnessAccounts.add": "Añadir cuenta",
 	"harnessAccounts.none": "Aún no hay cuentas. Añade una para hablar con dev3 Agent.",
 	"harnessAccounts.notSignedIn": "Sin sesión iniciada",

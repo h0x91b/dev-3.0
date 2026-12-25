@@ -160,8 +160,10 @@ function BuiltinAgentsSection() {
 			globalSettings={s.globalSettings}
 			onAgentsChange={s.persistAgents}
 			onDefaultAgentChange={s.handleDefaultAgentChange}
+			onDefaultAccountChange={s.handleDefaultAccountChange}
 			onDefaultConfigChange={s.handleDefaultConfigChange}
 			onCoordinatorDefaultChange={s.handleCoordinatorDefaultChange}
+			onCoordinatorAccountChange={s.handleCoordinatorAccountChange}
 			onGlobalSettingsChange={s.setGlobalSettings}
 			focusPreset={s.focusPreset}
 			onFocusPresetHandled={s.clearFocusPreset}

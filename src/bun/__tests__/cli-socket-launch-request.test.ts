@@ -779,6 +779,30 @@ describe("task.move — agent-initiated launch approval", () => {
 		}
 	});
 
+	it("starts a suggested dev3 launch on the account set in Settings, watched or not, but never moves a chat that has one", async () => {
+		const AUTO = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=mock/x", accountId: "auto" };
+		vi.mocked(getPushMessage).mockReturnValue(null);
+		const base = { updateChannel: "stable", taskSortOrder: "oldest-first", agentLaunchAutoApproveMinutes: 0 };
+		vi.mocked(loadSettings).mockReturnValue({ ...base, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes|model=mock/x", defaultLaunchAccountId: "auto" } as never);
+		const launched = async (task: Partial<Task>) => {
+			const target = makeTask(task);
+			setupBoard(target);
+			vi.mocked(launchTaskWithAgentChoice).mockClear().mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+			await requestAgentLaunchApproval({
+				project: makeProject(), task: target, targetStatus: "in-progress", preApproved: true,
+				requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" },
+				suggested: { agentId: AUTO.agentId, configId: AUTO.configId },
+			});
+			return vi.mocked(launchTaskWithAgentChoice).mock.calls[0][0].choice.variants[0];
+		};
+		try {
+			expect(await launched({})).toEqual(AUTO);
+			expect(await launched({ agentId: "builtin-dev3", accountId: "acc-1" })).not.toHaveProperty("accountId");
+		} finally {
+			vi.mocked(loadSettings).mockReturnValue(base as never);
+		}
+	});
+
 	it("a pre-approved start needs no app window", async () => {
 		const target = makeTask();
 		setupBoard(target);

@@ -1,4 +1,4 @@
-import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite, type FavoriteEffort } from "../../shared/favorites";
@@ -8,7 +8,7 @@ import { toast } from "../toast";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import AgentAccountIndicator, { agentAccountKindFor } from "./AgentAccountIndicator";
 import Dev3AccountField from "./Dev3AccountField";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Start, onDefaultDev3Account, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
@@ -161,8 +161,8 @@ interface AgentConfigPickerProps {
 	agents: CodingAgent[];
 	agentId: string | null;
 	configId: string | null;
-	/** What a switch to dev3 Agent starts on, instead of its built-in default: a review keeps an Ask saved in Settings. */
-	dev3StartConfigId?: string;
+	/** What a switch to dev3 Agent starts on, instead of its built-in default: a review keeps an Ask saved in Settings, and Auto saved there is picked. */
+	dev3Start?: Dev3Start;
 	/** Fires with the full (agentId, configId) pair on any of the three fields
 	 *  changing — the parent always gets a consistent selection to persist. */
 	onChange: (next: AgentConfigSelection) => void;
@@ -209,6 +209,8 @@ interface AgentConfigPickerProps {
 	 *  here (spawn dialogs). When omitted the pill stays the global default
 	 *  switcher (Settings surfaces). */
 	onAccountChange?: (accountId: string | null | undefined) => void;
+	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model change never moves it. */
+	onDefaultAccountChange?: (accountId: string) => void;
 	/** What the "add another account" link in the account popover must do before
 	 *  Settings opens — a launch dialog closes itself. Omitted → no link. */
 	onAddAccount?: () => void;
@@ -244,7 +246,7 @@ function AgentConfigPicker({
 	agents,
 	agentId,
 	configId,
-	dev3StartConfigId,
+	dev3Start,
 	onChange,
 	agentAvailability = [],
 	idPrefix,
@@ -257,6 +259,7 @@ function AgentConfigPicker({
 	onToggleFavorite,
 	accountId,
 	onAccountChange,
+	onDefaultAccountChange,
 	onAddAccount,
 	projectId,
 	bedrockProfile,
@@ -319,9 +322,8 @@ function AgentConfigPicker({
 	const launch = useDev3Launch(
 		isDev3 || dev3FavoriteInMenu,
 		isDev3 ? { accountId, configId } : { configId: null },
-		{ ownOnly: !onAccountChange },
 	);
-	const picksAccount = isDev3 && !!onAccountChange;
+	const picksAccount = isDev3 && !!(onAccountChange ?? onDefaultAccountChange);
 	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel } : null]);
 	// Whether the launch's own account answered yet: until then nothing is decided about its models.
 	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
@@ -451,7 +453,7 @@ function AgentConfigPicker({
 	}, [liveModels, agentId, configId]);
 	// dev3 marks its account's default; without one the user must pick, so nothing is picked for them.
 	const leadingModel = isDev3 ? liveModels?.find((m) => m.isDefault) : liveModels?.[0];
-	const mustPickModel = picksAccount && ownRead && !!liveModels?.length && !leadingModel && !livePick;
+	const mustPickModel = picksAccount && !!onAccountChange && ownRead && !!liveModels?.length && !leadingModel && !livePick;
 	// On a launch surface the newest model leads unless the user has picked a
 	// model by hand or applied a favorite; Settings keeps whatever preset it stores.
 	const autoPickPreset =
@@ -567,16 +569,19 @@ function AgentConfigPicker({
 		const nextAgent = agents.find((a) => a.id === nextAgentId);
 		const prevKind = accountKindOf(selectedAgent, configId);
 		const nextKind = accountKindOf(nextAgent, nextConfigId);
-		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
-		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
+		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance; dev3's own default stays with dev3.
+		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind) && !(isDev3 && dev3Start?.accountId === AUTO_ACCOUNT_ID);
+		const startsOn = nextKind === "dev3" ? dev3Start?.accountId : undefined;
+		if (onAccountChange && accountId !== startsOn && prevKind !== nextKind && !autoTravels) onAccountChange(startsOn);
 		onChange({ agentId: nextAgentId, configId: nextConfigId });
 	}
 
-	/** Puts a dev3 model on the account that will run it: this one, the only other subscription, or none until the user picks. */
+	/** Puts a dev3 model on the account that will run it: this one, the only other subscription, or none until the user picks. A saved default keeps its account. */
 	function applyDev3Model(presetId: string, model: HarnessModelRef, nextAgentId: string | null) {
 		const entry = launch.entries.find((candidate) => candidate.key === modelKey(model));
-		const pick = entry && launchPick(entry, launch.current, launch.model);
+		const startsOn = isDev3 ? undefined : dev3Start?.accountId;
+		const current = startsOn ? { stored: startsOn, account: launch.accounts?.find((account) => account.id === startsOn) ?? null } : launch.current;
+		const pick = entry && launchPick(entry, current, launch.model);
 		// Another account takes over only when every one of them has answered.
 		const waits = !pick || (pick.accountId !== undefined && !launch.settled);
 		const target = waits ? model : pick.model;
@@ -590,8 +595,9 @@ function AgentConfigPicker({
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
-		const ownStart = nextAgentId === DEV3_AGENT_ID ? dev3StartConfigId : undefined;
-		const nextConfigId = ownStart ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
+		const ownStart = nextAgentId === DEV3_AGENT_ID ? dev3Start : undefined;
+		const presetId = ownStart?.configId ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
+		const nextConfigId = ownStart ? onDefaultDev3Account({ agentId: nextAgentId, configId: presetId }, ownStart).configId : presetId;
 		modelPickedByHand.current = false;
 		appliedFavorite.current = null;
 		emitSelection(nextAgentId, nextConfigId);
@@ -835,6 +841,7 @@ function AgentConfigPicker({
 						id={`${idPrefix}-account`}
 						launch={launch}
 						preview={autoPreview}
+						forDefault={!onAccountChange}
 						labelClass="text-xs text-fg-3 block mb-1"
 						onSignIn={harnessSignIn.open}
 						onPick={(nextAccountId, model) => {
@@ -843,7 +850,7 @@ function AgentConfigPicker({
 								const nextConfigId = liveModelConfigId(livePick.presetId, `${model.provider}/${model.id}`);
 								if (nextConfigId !== configId) onChange({ agentId, configId: nextConfigId });
 							}
-							onAccountChange?.(nextAccountId);
+							(onAccountChange ?? onDefaultAccountChange)?.(nextAccountId);
 						}}
 					/>
 				)}

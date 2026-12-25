@@ -914,6 +914,20 @@ describe("LaunchVariantsModal — dev3", () => {
 		expect(getSelectedText(getHarnessButtons()[0])).toBe("Claude");
 	});
 
+	it("opens every row on Auto when Settings says so, a harness switched to dev3 included", async () => {
+		const user = userEvent.setup();
+		const configId = "dev3-ask-changes|model=anthropic/fable-5";
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "fable-5", name: "Fable 5" }] as never);
+		mockedApi.request.spawnVariants.mockResolvedValue([]);
+		renderModal(makeProject(), { globalSettings: { ...dev3Default(true), defaultLaunchConfigId: configId, defaultLaunchAccountId: "auto" }, agents: [claudeAgent, DEV3_AGENT, codexAgent] });
+		await user.click(screen.getByRole("button", { name: /Add variant/i }));
+		await selectOption(user, getHarnessButtons()[1], "Claude");
+		await selectOption(user, getHarnessButtons()[1], "dev3 Agent");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		const auto = expect.objectContaining({ agentId: DEV3_AGENT.id, configId, accountId: "auto" });
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(expect.objectContaining({ variants: [auto, auto] }));
+	});
+
 	it("blocks Launch while a dev3 row has no signed-in account (review-2583 W5)", async () => {
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null } as never);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
