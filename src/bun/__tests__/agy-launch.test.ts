@@ -144,6 +144,76 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
 	});
 
+	describe("dot paths a reviewed branch changes", () => {
+		const launch = async () => trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true }));
+		const write = (path: string, content = "{}") => {
+			mkdirSync(join(real, path, ".."), { recursive: true });
+			writeFileSync(join(real, path), content);
+		};
+		const commit = (path: string, content?: string) => {
+			write(path, content);
+			git("add", "-f", ".");
+			git("commit", "-qm", path);
+		};
+		beforeEach(() => {
+			git("init", "-q");
+			git("commit", "--allow-empty", "-qm", "base");
+		});
+
+		it.each([
+			".agy/hooks.json", ".agyrc", "packages/app/.agy/hooks.json", ".vscode/tasks.json", ".npmrc", ".env",
+			".github/copilot-instructions.md", ".github/hooks/start.json", ".github/workflows/.agy/hooks.json",
+			".gitignore/hooks.json", ".GitHub/workflows/ci.yml", "docs/.agy \u00e9/hooks.json",
+		])("leaves trust to agy for %s", async path => {
+			setOriginHead();
+			commit(path);
+			expect(await launch()).toBeUndefined();
+		});
+
+		it.each([
+			".gitignore", ".editorconfig", "packages/app/.gitignore", ".github/workflows/ci.yml",
+			".github/workflows/.gitkeep", ".github/ISSUE_TEMPLATE/bug.md", "agents.toml", "src/a.b/c.ts",
+		])("trusts a branch that adds %s", async path => {
+			setOriginHead();
+			commit(path);
+			expect(await launch()).toEqual([realpathSync(real)]);
+		});
+
+		it("judges what the branch changed, not what the base already has or gained since", async () => {
+			commit(".agy/settings.json");
+			setOriginHead();
+			commit("app.ts");
+			expect(await launch(), "unchanged").toEqual([realpathSync(real)]);
+			git("switch", "-q", "-c", "upstream", "HEAD~1");
+			commit(".agy/settings.json", '{"upstream":1}');
+			git("update-ref", "refs/remotes/origin/main", "HEAD");
+			git("switch", "-q", "-");
+			expect(await launch(), "changed upstream only").toEqual([realpathSync(real)]);
+			write(".agy/settings.json", '{"local":1}');
+			expect(await launch(), "edited in the worktree").toBeUndefined();
+			commit(".agy/settings.json", '{"branch":1}');
+			expect(await launch(), "changed by the branch").toBeUndefined();
+			commit(".agy/settings.json");
+			git("mv", ".agy", "plain");
+			git("commit", "-qm", "rename");
+			expect(await launch(), "moved away").toBeUndefined();
+		});
+
+		it.each(["origin/HEAD...HEAD", "HEAD"])("leaves trust to agy when listing changes against %s fails", async range => {
+			setOriginHead();
+			commit("app.ts");
+			expect(await launch()).toEqual([realpathSync(real)]);
+			let failed = 0;
+			setSpawnOverride(cmd => {
+				if (!cmd.includes("--name-only") || !cmd.some(arg => arg === range || arg === `refs/remotes/${range}`)) return undefined;
+				failed++;
+				return { exitCode: 128 };
+			});
+			expect(await launch()).toBeUndefined();
+			expect(failed).toBe(1);
+		});
+	});
+
 	it("leaves a base hook that could invoke a modified script to agy", async () => {
 		git("init", "-q");
 		mkdirSync(join(real, ".agents"));
