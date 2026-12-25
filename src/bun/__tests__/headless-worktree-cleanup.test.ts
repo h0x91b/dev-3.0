@@ -47,6 +47,8 @@ describe.skipIf(process.platform === "win32")("create-cli-tarball.sh", () => {
 		return root;
 	}
 
+	/** Real `bash` and `tar`: half a second on a quiet machine, over the default 5 s on one other agents swamp. */
+	const PACK_LIMIT_MS = 30_000;
 	const pack = (cwd: string) => spawnSync("bash", [TARBALL_SCRIPT, "linux", "x64"], { cwd, encoding: "utf-8" });
 
 	it("ships the worker bundles the headless server loads from dist/workers", () => {
@@ -56,11 +58,11 @@ describe.skipIf(process.platform === "win32")("create-cli-tarball.sh", () => {
 		const listing = spawnSync("tar", ["-tzf", join(cwd, "artifacts-linux-x64", "dev3-cli-linux-x64.tar.gz")], { encoding: "utf-8" }).stdout;
 		expect(listing).toContain("./dist/workers/worktree-cleanup-worker.js");
 		expect(listing).toContain("./dist/workers/conversation-handoff-worker.js");
-	});
+	}, PACK_LIMIT_MS);
 
 	it("refuses to package a tarball without them", () => {
 		const result = pack(stage(false));
 		expect(result.status).not.toBe(0);
 		expect(result.stdout + result.stderr).toContain("dist/workers missing");
-	});
+	}, PACK_LIMIT_MS);
 });
