@@ -42,10 +42,11 @@ vi.mock("../rpc-handlers", async () => {
 
 import { requireTestSandbox } from "../../../test-isolation";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { CLAUDE_BACKGROUND_STALE_MS, claudeApprovals } from "../claude-approval-state";
+import { CLAUDE_BACKGROUND_STALE_MS, agentApprovals } from "../agent-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { agentHandlers } from "../cli-socket/agent-commands";
-import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "../cli-socket/claude-hook-status";
+import { scheduleBackgroundExpiry } from "../cli-socket/background-agent-expiry";
+import { applyClaudeHookStatus } from "../cli-socket/claude-hook-status";
 import { claudePromptHookHandlers } from "../cli-socket/claude-prompt-hook-commands";
 import { hookMailboxHandlers } from "../cli-socket/hook-mailbox-commands";
 import * as data from "../data";
@@ -113,7 +114,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	_resetExtraAgentExitForTests();
 	agentPromptLedger.reset();
-	claudeApprovals.forgetTask("t1");
+	agentApprovals.forgetTask("t1");
 	__resetQuitConfirmedForTests();
 	setPushMessage(push);
 	setOwnHarnessEnabled(true);
@@ -292,10 +293,10 @@ describe("a terminal agent's hook while the board is locked", () => {
 		await claude.prompt();
 		await applyClaudeHookStatus({ ...base, sessionId: CLAUDE.sessionId, event: "PreToolUse", agentId: "reader" }, ctx);
 		await claude.stop();
-		const expire = claudeApprovals.expireStale.bind(claudeApprovals);
-		const expired = vi.spyOn(claudeApprovals, "expireStale").mockImplementation((taskId, status) => expire(taskId, status, Date.now() + CLAUDE_BACKGROUND_STALE_MS));
-		vi.spyOn(claudeApprovals, "nextExpiry").mockReturnValueOnce(Date.now());
-		scheduleClaudeBackgroundExpiry("t1", "p1");
+		const expire = agentApprovals.expireStale.bind(agentApprovals);
+		const expired = vi.spyOn(agentApprovals, "expireStale").mockImplementation((taskId, status) => expire(taskId, status, Date.now() + CLAUDE_BACKGROUND_STALE_MS));
+		vi.spyOn(agentApprovals, "nextExpiry").mockReturnValueOnce(Date.now());
+		scheduleBackgroundExpiry("t1", "p1");
 		await vi.waitFor(() => expect(expired).toHaveReturnedWith("review-by-user"));
 		unlock();
 		await allSettled();

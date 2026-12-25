@@ -19,7 +19,7 @@ vi.mock("../agent-terminal-prompt-log", () => ({ recordTerminalPromptSubmission:
 
 import { agentHandlers } from "../cli-socket/agent-commands";
 import { claudeSessionWatches } from "../claude-session-watch";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
 
 const MAIN = { paneId: "%1", sessionId: "main-session" };
@@ -51,7 +51,7 @@ async function stop(agent: Agent, stopTarget: TaskStatus = "review-by-ai") {
 beforeEach(() => {
 	vi.clearAllMocks();
 	_resetExtraAgentExitForTests();
-	claudeApprovals.forgetTask("task");
+	agentApprovals.forgetTask("task");
 	directory = mkdtempSync(join(tmpdir(), "claude-extra-pane-stop-"));
 	timestamp = 10;
 	fixtures.task = {
@@ -92,8 +92,8 @@ describe("a Stop beside the task's own agent", () => {
 	it("returns the extra agent's own approval wait to the working lane", async () => {
 		await prompt(MAIN);
 		await prompt(EXTRA);
-		await claudeApprovals.run("task", async () => {
-			claudeApprovals.apply("task", "in-progress", "PermissionRequest", { sessionId: EXTRA.sessionId });
+		await agentApprovals.run("task", async () => {
+			agentApprovals.apply("task", "in-progress", "PermissionRequest", { sessionId: EXTRA.sessionId });
 		});
 		fixtures.task.status = "user-questions";
 		await stop(EXTRA);

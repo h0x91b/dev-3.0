@@ -1,5 +1,7 @@
 # Track Claude approval owners
 
+Extended on 2026-12-25 by `decisions/2026/12/25/codex-subagents-hold-the-card.md`: Codex follows the same rules, so `ClaudeApprovalState` is now `AgentApprovalState` (`src/bun/agent-approval-state.ts`) and `scheduleClaudeBackgroundExpiry` is `scheduleBackgroundExpiry` (`src/bun/cli-socket/background-agent-expiry.ts`).
+
 ## Context
 The initial background-tool filter prevented unrelated work from clearing a parent's approval, but also ignored the waiting background agent's own completion. Maintainer review of PR #2317 identified that stuck status and the missing offline tolerance around the new PreToolUse command.
 

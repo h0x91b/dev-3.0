@@ -13,7 +13,7 @@ vi.mock("../logger", () => ({
 import { claudePromptHookHandlers } from "../cli-socket/claude-prompt-hook-commands";
 import { hookMailboxHandlers } from "../cli-socket/hook-mailbox-commands";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { agentMessageHoldKey, agentMessageHeldBehindPrompt, holdAgentMessage, resetAgentMessageHolds } from "../agent-message-hold";
 
 const preTool = claudePromptHookHandlers["task.claudePreToolUse"]!;
@@ -28,7 +28,7 @@ function holdOne() {
 afterEach(() => {
 	resetAgentMessageHolds();
 	agentPromptLedger.reset();
-	claudeApprovals.endSession("task-full-id", "s1");
+	agentApprovals.endSession("task-full-id", "s1");
 	vi.clearAllMocks();
 });
 

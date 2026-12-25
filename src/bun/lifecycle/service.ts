@@ -17,7 +17,7 @@ import { activitiesFor, transition, type LifecycleActivity } from "./machine";
 import { lifecycleStateFromTask } from "./state";
 import { adoptDev3Launch } from "./default-dev3-launch";
 import { claudeSessionWatches } from "../claude-session-watch";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { claudeLifecycleShadow } from "../claude-lifecycle-shadow";
 import { codexTurnWatches } from "../codex-turn-watch";
 import { forgetTaskActivity } from "../task-activity";
@@ -279,7 +279,7 @@ class LifecycleService {
 					forgetAgyTask(id);
 					agentPromptLedger.forgetTask(id);
 					claudeSessionWatches.forgetTask(id);
-					claudeApprovals.forgetTask(id);
+					agentApprovals.forgetTask(id);
 					claudeLifecycleShadow()?.forgetTask(id);
 					codexTurnWatches.forgetTask(id);
 					const runtime = this.actors.runtime(id);

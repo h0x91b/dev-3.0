@@ -13,7 +13,10 @@ const log = createLogger("codex-turn-watch");
 export interface CodexTurnObservation {
 	projectId: string;
 	taskId: string;
+	/** The conversation the rollout belongs to: a subagent has one of its own. */
 	sessionId: string;
+	/** Set for a subagent: the session it works for. */
+	parentSessionId?: string;
 	transcriptPath: string;
 }
 
@@ -36,6 +39,35 @@ export function codexTurnEndError(line: string): string | null | undefined {
 	}
 }
 
+/** What a subagent's rollout tells besides an error. */
+export interface CodexTurnFollower {
+	onGrowth(): void;
+	/** However the turn ended: cleanly, aborted or on an error. */
+	onEnd(): Promise<void>;
+}
+
+const TAIL_BYTES = 256 * 1024;
+
+/** Whether the last turn in a rollout is over. False when the file cannot say. */
+export function codexTurnIsOver(transcriptPath: string): boolean {
+	let fd: number | null = null;
+	try {
+		fd = openSync(transcriptPath, "r");
+		const { size } = statSync(transcriptPath);
+		const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
+		const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+		for (const line of buffer.toString("utf8", 0, read).split("\n").reverse()) {
+			if (codexTurnEndError(line) !== undefined) return true;
+			if (/"type":\s*"task_started"/.test(line)) return false;
+		}
+		return false;
+	} catch {
+		return false;
+	} finally {
+		if (fd !== null) closeSync(fd);
+	}
+}
+
 interface Observation {
 	input: CodexTurnObservation;
 	offset: number;
@@ -43,19 +75,26 @@ interface Observation {
 	decoder: StringDecoder;
 	changed: () => void;
 	onFailure: (failure: CodexTurnFailure) => Promise<void>;
+	follower?: CodexTurnFollower;
 }
 
 export class CodexTurnWatches {
 	private observations = new Map<string, Observation>();
 
-	observe(input: CodexTurnObservation, onFailure: Observation["onFailure"]): void {
+	/** A subagent's turn, followed to its end. A turn already followed keeps its place in the file. */
+	follow(input: CodexTurnObservation, follower: CodexTurnFollower): void {
+		if (this.observations.has(this.key(input.taskId, input.sessionId))) return;
+		this.observe(input, async () => {}, follower);
+	}
+
+	observe(input: CodexTurnObservation, onFailure: Observation["onFailure"], follower?: CodexTurnFollower): void {
 		const key = this.key(input.taskId, input.sessionId);
 		this.remove(key);
 		// Codex creates a fresh session's rollout lazily, so a missing file is watched from its start.
 		let offset = 0;
 		try { offset = statSync(input.transcriptPath).size; } catch { /* not written yet */ }
 		const changed = () => { void this.check(input.taskId, input.sessionId).catch(error => log.warn("Rollout check failed", { error: String(error) })); };
-		this.observations.set(key, { input, offset, partial: "", decoder: new StringDecoder("utf8"), changed, onFailure });
+		this.observations.set(key, { input, offset, partial: "", decoder: new StringDecoder("utf8"), changed, onFailure, follower });
 		// ponytail: lost on app restart mid-turn; the next prompt re-arms it.
 		try { watchFile(input.transcriptPath, { persistent: false, interval: 1000 }, changed); }
 		catch { this.remove(key); }
@@ -67,18 +106,25 @@ export class CodexTurnWatches {
 		if (!observation) return;
 		const chunk = this.readAppended(observation);
 		if (chunk === null) { this.remove(key); return; }
+		if (chunk) observation.follower?.onGrowth();
 		const lines = (observation.partial + chunk).split("\n");
 		observation.partial = lines.pop() ?? "";
 		for (const line of lines) {
 			const error = codexTurnEndError(line);
 			if (error === undefined) continue;
 			this.remove(key);
+			await observation.follower?.onEnd();
 			if (error !== null) await observation.onFailure({ ...observation.input, message: error });
 			return;
 		}
 	}
 
 	endTurn(taskId: string, sessionId: string): void { this.remove(this.key(taskId, sessionId)); }
+
+	/** A session that is gone took its subagents along. */
+	endSubagents(taskId: string, parentSessionId: string): void {
+		for (const [key, { input }] of this.observations) if (input.taskId === taskId && input.parentSessionId === parentSessionId) this.remove(key);
+	}
 
 	forgetTask(taskId: string): void {
 		for (const [key, observation] of this.observations) if (observation.input.taskId === taskId) this.remove(key);

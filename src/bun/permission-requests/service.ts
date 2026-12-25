@@ -225,7 +225,7 @@ function requireItem(card: StoredCard, itemId: string): StoredItem {
  * neither its call's end nor its own. A denied Codex agent works on.
  */
 async function noteAnswered({ taskId, projectId, sessionId, agentId, paneId, harness }: PermissionRequest, decision: PermissionDecision): Promise<void> {
-	if (decision === "deny") agentPromptLedger.callDenied(harness, taskId, sessionId, agentId);
+	if (decision === "deny") agentPromptLedger.agentCallsOver(harness, taskId, sessionId, agentId);
 	// The denied main agent of Claude waits for the user's next words: Has Questions is right.
 	if (harness === "claude" && decision === "deny" && !agentId) return;
 	const moved = harness === "codex"

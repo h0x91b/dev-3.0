@@ -8,9 +8,15 @@ import type { TaskStatus } from "../shared/types";
  */
 export const CLAUDE_BACKGROUND_STALE_MS = 5 * 60_000;
 
-interface ClaudeActivity {
+/**
+ * The same for a Codex subagent, whose growing rollout counts as a sign of life too. Longer, because one poll of a
+ * background command may last 5 minutes and writes nothing meanwhile.
+ */
+export const CODEX_BACKGROUND_STALE_MS = 10 * 60_000;
+
+interface AgentActivity {
 	waiting: Set<string>;
-	/** Background owner → when it was last heard from. */
+	/** Background owner → when it counts as gone unless it is heard from again. */
 	background: Map<string, number>;
 	resumeStatus: "in-progress" | "review-by-ai";
 	stoppedStatus?: TaskStatus;
@@ -26,8 +32,8 @@ function inactive(status: TaskStatus): boolean {
 }
 
 /** Only the conversation or background agent that raised a wait may clear it. */
-export class ClaudeApprovalState {
-	private tasks = new Map<string, ClaudeActivity>();
+export class AgentApprovalState {
+	private tasks = new Map<string, AgentActivity>();
 	private queues = new Map<string, Promise<unknown>>();
 	private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -54,6 +60,7 @@ export class ClaudeApprovalState {
 		event: ClaudeToolStatusEvent | "UserPromptSubmit",
 		owner: ClaudeHookOwner,
 		now = Date.now(),
+		staleMs = CLAUDE_BACKGROUND_STALE_MS,
 	): TaskStatus | null {
 		if (inactive(status)) {
 			this.tasks.delete(taskId);
@@ -72,7 +79,7 @@ export class ClaudeApprovalState {
 		if (activity) {
 			if (owner.agentId) {
 				if (stopped) activity.background.delete(key);
-				else activity.background.set(key, now);
+				else activity.background.set(key, now + staleMs);
 				if (status === "review-by-user" && !stopped) activity.stoppedStatus = status;
 			} else if (!failedParent) {
 				activity.stoppedStatus = undefined;
@@ -88,6 +95,8 @@ export class ClaudeApprovalState {
 			this.forgetEmpty(taskId, activity);
 			if (failedParent) return null;
 			if (stopped) {
+				// Someone else's question put the card there: the end of this agent does not answer it.
+				if (status === "user-questions" && !resumed) return null;
 				if (stoppedStatus) return activity.background.size ? "in-progress" : stoppedStatus;
 				return resumed && status === "user-questions" ? activity.resumeStatus : null;
 			}
@@ -130,6 +139,31 @@ export class ClaudeApprovalState {
 		return resumed && status === "user-questions" ? activity.resumeStatus : null;
 	}
 
+	/** The parent's own prompt left the screen without a Stop (Esc in Codex): only its wait ends. */
+	clearParentWait(taskId: string, sessionId: string): void {
+		const activity = this.tasks.get(taskId);
+		if (!activity) return;
+		activity.waiting.delete(parentKey(sessionId));
+		this.forgetEmpty(taskId, activity);
+	}
+
+	/** A sign of life other than a hook, from a background agent already known to run. */
+	backgroundHeard(taskId: string, owner: Required<ClaudeHookOwner>, staleMs: number, now = Date.now()): void {
+		const background = this.tasks.get(taskId)?.background;
+		const key = JSON.stringify([owner.sessionId, owner.agentId]);
+		if (background?.has(key)) background.set(key, now + staleMs);
+	}
+
+	/** Whether anything of the task still waits or works in the background. */
+	isQuiet(taskId: string): boolean {
+		return !this.tasks.has(taskId);
+	}
+
+	/** The lane a stopped parent's card goes to once its background agents are done; undefined while the parent works. */
+	stoppedLane(taskId: string): TaskStatus | undefined {
+		return this.tasks.get(taskId)?.stoppedStatus;
+	}
+
 	endSession(taskId: string, sessionId: string): TaskStatus | null {
 		const activity = this.tasks.get(taskId);
 		if (!activity) return null;
@@ -149,15 +183,15 @@ export class ClaudeApprovalState {
 	nextExpiry(taskId: string): number | null {
 		const activity = this.tasks.get(taskId);
 		if (!activity?.stoppedStatus || activity.waiting.size || !activity.background.size) return null;
-		return Math.min(...activity.background.values()) + CLAUDE_BACKGROUND_STALE_MS;
+		return Math.min(...activity.background.values());
 	}
 
 	/** Forget background agents silent past the stale window; the stopped lane once none is left. */
 	expireStale(taskId: string, status: TaskStatus, now = Date.now()): TaskStatus | null {
 		const activity = this.tasks.get(taskId);
 		if (!activity?.stoppedStatus || activity.waiting.size) return null;
-		for (const [key, seen] of [...activity.background]) {
-			if (now - seen >= CLAUDE_BACKGROUND_STALE_MS) activity.background.delete(key);
+		for (const [key, goneAt] of [...activity.background]) {
+			if (now >= goneAt) activity.background.delete(key);
 		}
 		if (activity.background.size) return null;
 		const stoppedStatus = activity.stoppedStatus;
@@ -188,9 +222,9 @@ export class ClaudeApprovalState {
 		this.cancelExpiry(taskId);
 	}
 
-	private forgetEmpty(taskId: string, activity: ClaudeActivity): void {
+	private forgetEmpty(taskId: string, activity: AgentActivity): void {
 		if (!activity.waiting.size && !activity.background.size) this.tasks.delete(taskId);
 	}
 }
 
-export const claudeApprovals = new ClaudeApprovalState();
+export const agentApprovals = new AgentApprovalState();

@@ -650,18 +650,18 @@ describe.each([
 	it("declares each status hook exactly once however often it runs, collapsing a block whose opening marker was lost", () => {
 		let config = ensure(null);
 		for (let i = 0; i < 3; i++) config = ensure(config);
-		expect(dev3Handlers(config)).toBe(9);
-		expect(groups(config)).toBe(8);
+		expect(dev3Handlers(config)).toBe(11);
+		expect(groups(config)).toBe(10);
 		{
 		// Exactly the shape found in the wild (h0x91b/dev-3.0#1527): one block that
 		// no longer starts with its marker, so the marker-based replace misses it and
 		// every launch appends one more copy.
 		const orphaned = ensure(null).replace("# >>> dev3 status hooks (generated — do not edit) >>>\n", "");
-		expect(dev3Handlers(orphaned)).toBe(9);
+		expect(dev3Handlers(orphaned)).toBe(11);
 
 		const healed = ensure(orphaned);
-		expect(dev3Handlers(healed)).toBe(9);
-		expect(groups(healed)).toBe(8);
+		expect(dev3Handlers(healed)).toBe(11);
+		expect(groups(healed)).toBe(10);
 		expect(ensure(healed)).toBe(healed);
 		}
 	});
@@ -697,9 +697,9 @@ describe.each([
 		expect(config).toContain("# my own notification hook — do not touch");
 		expect(config).toContain('trusted_hash = "sha256:abc"');
 		expect(config).toContain('model = "gpt-5"');
-		expect(dev3Handlers(config)).toBe(9);
+		expect(dev3Handlers(config)).toBe(11);
 		// Ours plus the user's two groups.
-		expect(groups(config)).toBe(10);
+		expect(groups(config)).toBe(12);
 		{
 		const mixed = [
 			'model = "gpt-5"',
@@ -719,13 +719,13 @@ describe.each([
 		const config = ensure(mixed);
 		expect(config).toContain('command = "~/bin/notify-me.sh"');
 		// The user's group survives untouched, so its dev3 handler is still counted.
-		expect(dev3Handlers(config)).toBe(10);
+		expect(dev3Handlers(config)).toBe(12);
 		}
 	});
 
 	it("writes the command this platform's hook runner can actually execute", () => {
 		const config = ensure(null);
-		expect(count(config, ourCommandLine)).toBe(8);
+		expect(count(config, ourCommandLine)).toBe(10);
 
 		if (dialect.posixShell) {
 			// The env guard is what keeps a foreign Codex session free (#1527).
@@ -751,11 +751,11 @@ describe.each([
 			// would have written it — then heal it with THIS dialect.
 			const foreign = orphaned.replaceAll(ourCommandLine, commandLine(spelling));
 			const healed = ensure(foreign);
-			expect(dev3Handlers(healed)).toBe(9);
-			expect(groups(healed)).toBe(8);
+			expect(dev3Handlers(healed)).toBe(11);
+			expect(groups(healed)).toBe(10);
 			// Nothing but the freshly written block is left.
-			expect((healed.match(/^command = /gm) ?? []).length).toBe(9);
-			expect(count(healed, ourCommandLine)).toBe(8);
+			expect((healed.match(/^command = /gm) ?? []).length).toBe(11);
+			expect(count(healed, ourCommandLine)).toBe(10);
 		}
 	});
 });
