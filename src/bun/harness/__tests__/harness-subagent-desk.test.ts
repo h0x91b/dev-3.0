@@ -307,7 +307,7 @@ const end = (id: string, notice: string, over: Partial<Extract<LedgerRecord, { t
 const runStart = (runId: string, over: Partial<Extract<LedgerRecord, { type: "run-start" }>> = {}): LedgerRecord => ({ type: "run-start", runId, at: AT, pid: 1, instance: "x", ...over });
 const runEnd = (runId: string, outcome: HarnessTurnResult["outcome"], over: Partial<Extract<LedgerRecord, { type: "run-end" }>> = {}): LedgerRecord => ({ type: "run-end", runId, at: AT, outcome, piVersion: "1.7.0", ...over });
 const steer = (runId: string, inbox: string): LedgerRecord => ({ type: "steer", runId, at: AT, inbox });
-const waiting = (records: LedgerRecord[]) => subagentState(records).notices.map((notice) => notice.notice);
+const waiting = (records: readonly LedgerRecord[]) => subagentState(records).notices.map((notice) => notice.notice);
 
 describe("subagentState", () => {
 	it("counts a result as heard once a run took it, by steer, prompt or note, and not when that run never reached the model", () => {

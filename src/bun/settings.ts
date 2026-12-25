@@ -376,6 +376,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
 		// Default-on: only an explicit false stops copying a finished chat selection.
 		harnessAutoCopySelection: d.harnessAutoCopySelection === false ? false : undefined,
+		// Default-on: the renderer reads an absent value as true.
+		coordinatorQuestionCards: typeof d.coordinatorQuestionCards === "boolean" ? d.coordinatorQuestionCards : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment

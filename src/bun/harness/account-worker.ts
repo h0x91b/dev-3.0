@@ -41,6 +41,7 @@ import type { HarnessTerminalCall, HarnessTerminalHost, HarnessTerminalReply } f
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandHost, HarnessCommandReply } from "./background-bash";
+import type { HarnessTopicCall, HarnessTopicHost, HarnessTopicReply } from "./topic-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
 
 export interface HarnessWorkerPolicy {
@@ -204,6 +205,7 @@ interface LiveTurn {
 	onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	onOffer?: (call: HarnessCardCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
+	onTopic?: HarnessTopicHost;
 	onSubagent?: HarnessSubagentHost;
 	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
 	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
@@ -345,6 +347,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
 			else if (message.type === "terminal") this.answerTerminal(message.runId, message.callId, message.call);
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
+			else if (message.type === "topic") this.answerTopic(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "background-command") this.answerCommand(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
@@ -473,6 +476,7 @@ export class HarnessAccountWorker {
 		onImageGen?: LiveTurn["onImageGen"],
 		onCommand?: LiveTurn["onCommand"],
 		onTerminal?: LiveTurn["onTerminal"],
+		onTopic?: LiveTurn["onTopic"],
 	): Promise<HarnessTurnResult> {
 		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
@@ -487,7 +491,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, onTopic, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -561,6 +565,17 @@ export class HarnessAccountWorker {
 			: Promise.resolve<HarnessDiscussionReply>({ ok: false, error: "not available in this conversation" });
 		void reply.then((answer) => {
 			if (!this.exited) this.send({ op: "discussion-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's `manage_topic` or `settle_question` call; a turn without a handler is refused, never hung. */
+	private answerTopic(runId: string, callId: string, call: HarnessTopicCall): void {
+		const handler = this.live.get(runId)?.onTopic;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessTopicReply => ({ ok: false, error: `Nothing was stored: ${String((error as Error)?.message ?? error)}` }))
+			: Promise.resolve<HarnessTopicReply>({ ok: false, error: "not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "topic-reply", callId, reply: answer });
 		});
 	}
 

@@ -1,8 +1,10 @@
-import { appendFileSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendLedger, harnessSessionId, LEDGER_FILE, lastRunHeld, legacyQuestion, pendingApproval, readLedger, unfinishedRuns } from "../ledger";
+import { appendLedger, harnessSessionId, LEDGER_FILE, lastRunHeld, legacyQuestion, pendingApproval, readLedger, unfinishedRuns, latestRun, type LedgerRecord } from "../ledger";
+import { discussionThreads } from "../discussions";
+import { questionState } from "../questions";
 import { stripForeignReplay } from "../account-replay";
 import { versionRefusal } from "../versions";
 
@@ -57,6 +59,94 @@ describe("runs.jsonl ledger", () => {
 		expect(lastRunHeld([...stopped, restart(1)], dir)).toBe(false);
 		// What the new conversation itself waits on still counts.
 		expect(legacyQuestion([...stopped, restart(1), ...asked])).toMatchObject(question);
+	});
+});
+
+describe("what a read of the ledger keeps in memory", () => {
+	const chat = () => mkdtempSync(join(tmpdir(), "harness-ledger-"));
+	const record = (type: string, more: object = {}) => ({ type, at, ...more }) as unknown as LedgerRecord;
+	const run = (runId: string, more: object = {}) => ({ ...start(runId), ...more }) as LedgerRecord;
+	const over = (runId: string, more: object = {}) => ({ ...end(runId, "1.7.0"), ...more }) as LedgerRecord;
+	const opened = (id: string, more: object = {}) => record("topic-opened", { id, runId: "r1", toolCallId: `c-${id}`, ...more });
+	const asked = (id: string, topicId: string) => record("question-asked", { id, toolCallId: `c-${id}`, question: `${id}?`, options: [], topicId });
+	const answered = (id: string) => record("question-answered", { id, text: "Yes", notice: `n-${id}` });
+	const words = (id: string, more: object = {}) => ({ id, text: `About ${id}`, ...more });
+	const mark = (type: string, runId: string) => record(type, { runId, state: "partial", point: { entryId: "e", leaf: "l", file: "f", worktree: "w", steers: [] } });
+
+	it("drops the marks of runs that are over, keeps the newest run's", () => {
+		const dir = chat();
+		const marks = (runId: string) => ["continuation-point", "recovery", "run-pulse", "planned-restart", "restart-resumed"].map((type) => mark(type, runId));
+		for (const each of [run("a"), ...marks("a")]) appendLedger(dir, each);
+		const first = readLedger(dir);
+		expect(first).toEqual([run("a"), ...marks("a")]);
+		for (const each of [over("a"), run("b"), ...marks("b"), ...marks("a")]) appendLedger(dir, each);
+		const second = readLedger(dir);
+		expect(second).toEqual([run("a"), over("a"), run("b"), ...marks("b")]);
+		expect(second[0]).toBe(first[0]);
+		expect(first).toHaveLength(6);
+		appendLedger(dir, run("c"));
+		const third = readLedger(dir);
+		expect(third).toEqual([run("a"), over("a"), run("b"), run("c")]);
+		third.slice(0, 3).forEach((each, index) => expect(each).toBe(second[index]));
+		expect(readFileSync(join(dir, LEDGER_FILE), "utf8").match(/"run-pulse"/g)).toHaveLength(3);
+	});
+
+	it("notices a file rewritten in place before it grew", () => {
+		const dir = chat();
+		appendLedger(dir, record("discussion-opened", { id: "d-1", anchor: {}, anchorAt: at, text: "secret words", notice: "n-1" }));
+		// Far enough from the end that the bytes a grown file is checked by stay the same.
+		for (const runId of ["a", "b", "c", "d"]) appendLedger(dir, run(runId, { instance: "i".repeat(200) }));
+		const before = readLedger(dir);
+		const path = join(dir, LEDGER_FILE);
+		writeFileSync(path, readFileSync(path, "utf8").replace("secret words", "************"));
+		appendLedger(dir, record("discussions-erased", { ids: ["d-1"] }));
+		const after = readLedger(dir);
+		expect(JSON.stringify(after)).not.toContain("secret words");
+		expect(after).toHaveLength(6);
+		before.forEach((each, index) => expect(after[index]).not.toBe(each));
+	});
+
+	const scripts: [string, LedgerRecord[]][] = [
+		["an edit", [
+			run("r1", { topics: [words("d-1")] }), mark("run-pulse", "r1"), mark("continuation-point", "r1"), opened("d-2", { text: "News" }), asked("q-1", "d-2"), over("r1"),
+			run("r2", { droppedQuestions: ["q-1"], droppedDiscussions: ["d-2"] }), mark("run-pulse", "r2"), over("r2"),
+		]],
+		["a refused run and a requeued prompt", [
+			run("r1", { inbox: ["i-1"], topics: [words("d-1", { inbox: "i-1" })] }), mark("recovery", "r1"), over("r1", { outcome: "refused" }),
+			record("input-requeued", { runId: "r1" }), mark("recovery", "r1"),
+			run("r2", { inbox: ["i-1"], topics: [words("d-1", { inbox: "i-1" })] }), over("r2", { promptSent: false }),
+			run("r3", { inbox: ["i-1"], topics: [words("d-1", { inbox: "i-1" })] }), mark("run-pulse", "r3"), mark("run-pulse", "r1"), over("r3"),
+		]],
+		["a merge and an undelivered steer", [
+			run("r1", { topics: [words("d-1")] }), opened("d-2", { text: "News" }), asked("q-1", "d-1"),
+			record("steer", { runId: "r1", inbox: "s-1", topic: words("d-3") }), record("topic-merged", { id: "d-1", into: "d-2" }), answered("q-1"),
+			over("r1", { steersUndelivered: ["s-1"] }),
+		]],
+		["a restart", [
+			run("r1", { topics: [words("d-1")] }), mark("planned-restart", "r1"), mark("restart-resumed", "r1"), asked("q-1", "d-1"),
+			record("new-conversation", { generation: 1 }), mark("run-pulse", "r1"),
+			run("r2", { topics: [words("d-5")] }), mark("planned-restart", "r2"), mark("run-pulse", "r1"), answered("q-1"),
+		]],
+	];
+
+	// `marked` is a function, new in every result: its answers are compared.
+	const plainRun = (records: readonly LedgerRecord[]) => {
+		const run = latestRun(records);
+		if (!run) return run;
+		const { marked, ...rest } = run;
+		return { ...rest, states: (["partial", "completed", "cancelled", "shutdown", "blocked", "failed", "waiting", "attempt"] as const).map((state) => marked(state)) };
+	};
+
+	it.each(scripts)("gives the same state through the cache as from the raw file, at every record: %s", (_name, script) => {
+		const dir = chat();
+		for (const each of script) {
+			appendLedger(dir, each);
+			const cached = readLedger(dir);
+			const raw = readFileSync(join(dir, LEDGER_FILE), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as LedgerRecord);
+			expect(questionState(cached)).toEqual(questionState(raw));
+			expect(discussionThreads(cached)).toEqual(discussionThreads(raw));
+			expect(plainRun(cached)).toEqual(plainRun(raw));
+		}
 	});
 });
 

@@ -33,6 +33,8 @@ export interface TaskPanelProps {
 	task: Task | undefined;
 	/** The task's project, when it is loaded. */
 	project: Project | undefined;
+	/** The loaded project's tasks, for panels that name other tasks. */
+	tasks?: readonly Task[];
 	presentation: TaskPanelPresentation;
 	/** Closes this panel's tab for this task. */
 	close: () => void;
@@ -55,7 +57,7 @@ export interface TaskPanelDef extends SlotItem {
 	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). */
 	closable?: boolean;
 	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
-	openable?: (task: Task | undefined) => boolean;
+	openable?: (task: Task | undefined, conversationKey: string) => boolean;
 	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
 	pinned?: boolean;
 	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
@@ -76,10 +78,10 @@ export const getTaskPanelsRegistry = defineAppSlot((root) => new TaskPanelsRegis
 const reportedTitleFailures = new WeakSet<TaskPanelDef>();
 
 /** Whether "+" offers the panel for this task; a throwing `openable` counts as no. */
-export function panelOpenable(def: TaskPanelDef, task: Task | undefined): boolean {
+export function panelOpenable(def: TaskPanelDef, task: Task | undefined, conversationKey: string): boolean {
 	if (!def.openable) return false;
 	try {
-		return def.openable(task);
+		return def.openable(task, conversationKey);
 	} catch (err) {
 		reportSlotItemFailure("taskPanels", def.id, "callback", "openable() threw", err);
 		return false;

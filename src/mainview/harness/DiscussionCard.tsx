@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
-import { type HarnessDiscussion, type HarnessDiscussionMessage, discussionNeedsRetry, discussionWaits, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
+import { type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionMessage, discussionNeedsRetry, discussionWaits, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
 import { confirm } from "../confirm";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -46,12 +46,32 @@ export function DiscussionFrame({ cardRef, quote, name, resolved = false, active
 	);
 }
 
+/** Where the user's message is, and "Ask again" once its turn ended without an answer. */
+export function DiscussionMessageState({ message, busy, onRetry, className = "mt-1.5" }: { message: HarnessDiscussionMessage; busy: boolean; onRetry: () => void; /** The box, where the caller's flow already spaces it. */ className?: string }) {
+	const t = useT();
+	if (!message.state) return null;
+	const waits = discussionWaits(message);
+	return (
+		<div className={`flex flex-wrap items-center gap-x-2 text-xs ${className}`} data-testid="harness-discussion-state" data-state={message.state}>
+			<p className={`flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere] ${waits ? "text-fg-3" : "text-warning-strong"}`}>
+				{waits ? <span aria-hidden className="harness-discussion-pulse size-1.5 shrink-0 rounded-full bg-accent" /> : <HarnessIcon name="triangle-alert" className="size-3.5 shrink-0" />}
+				<span>{message.error ? t("harness.discussionFailedWhy", { error: failureText(t, message) ?? message.error }) : t(STATE_KEY[message.state])}</span>
+			</p>
+			{discussionNeedsRetry(message) && (
+				<button type="button" disabled={busy} onClick={onRetry} className={`${TEXT_BUTTON} -ms-2.5 text-accent hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted`} data-testid="harness-discussion-retry">
+					<HarnessIcon name="refresh-cw" className="size-3.5" />
+					{t("harness.discussionAskAgain")}
+				</button>
+			)}
+		</div>
+	);
+}
+
 function Message({ message, projectId, taskId, last, onRetry, busy }: { message: HarnessDiscussionMessage; projectId: string; taskId: string; last: boolean; onRetry: () => void; busy: boolean }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const time = clockMinute(message.at, locale);
 	const mine = message.from === "user";
-	const waits = discussionWaits(message);
 	return (
 		<li className="harness-discussion-message relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2.5" data-last={last || undefined} data-from={message.from} data-testid="harness-discussion-message">
 			<SpeakerBadge kind={mine ? "you" : "agent"} />
@@ -65,20 +85,7 @@ function Message({ message, projectId, taskId, last, onRetry, busy }: { message:
 				) : (
 					<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} compact="answer" />
 				)}
-				{message.state && (
-					<div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs" data-testid="harness-discussion-state" data-state={message.state}>
-						<p className={`flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere] ${waits ? "text-fg-3" : "text-warning-strong"}`}>
-							{waits ? <span aria-hidden className="harness-discussion-pulse size-1.5 shrink-0 rounded-full bg-accent" /> : <HarnessIcon name="triangle-alert" className="size-3.5 shrink-0" />}
-							<span>{message.error ? t("harness.discussionFailedWhy", { error: failureText(t, message) ?? message.error }) : t(STATE_KEY[message.state])}</span>
-						</p>
-						{discussionNeedsRetry(message) && (
-							<button type="button" disabled={busy} onClick={onRetry} className={`${TEXT_BUTTON} -ms-2.5 text-accent hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted`} data-testid="harness-discussion-retry">
-								<HarnessIcon name="refresh-cw" className="size-3.5" />
-								{t("harness.discussionAskAgain")}
-							</button>
-						)}
-					</div>
-				)}
+				<DiscussionMessageState message={message} busy={busy} onRetry={onRetry} />
 			</div>
 		</li>
 	);
@@ -163,7 +170,7 @@ export function DiscussionForm({ initial, onChange, onSend, onCancel, fieldRef, 
 
 interface DiscussionCardProps {
 	cardRef: (node: HTMLElement | null) => void;
-	discussion: HarnessDiscussion;
+	discussion: HarnessDiscussion & { anchor: HarnessDiscussionAnchor };
 	projectId: string;
 	taskId: string;
 	active: boolean;
@@ -231,9 +238,10 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 		setWriting(false);
 		requestAnimationFrame(() => replyButton.current?.focus({ preventScroll: true }));
 	};
-	const quote = discussion.anchor.quote.replace(/\s+/g, " ");
+	const anchored = discussion.anchor.quote;
+	const quote = anchored.replace(/\s+/g, " ");
 	return (
-		<DiscussionFrame cardRef={cardRef} quote={discussion.anchor.quote} name={t("harness.discussionLabel", { quote })} resolved={resolved} active={active} onFold={onFold} onActive={onActive} testId="harness-discussion" id={discussion.id}>
+		<DiscussionFrame cardRef={cardRef} quote={anchored} name={t("harness.discussionLabel", { quote })} resolved={resolved} active={active} onFold={onFold} onActive={onActive} testId="harness-discussion" id={discussion.id}>
 			<ol ref={list} {...(scrolls && { tabIndex: 0, "aria-label": t("harness.discussionMessages") })} className="harness-discussion-messages flex flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3">
 				{messages.map((message, index) => (
 					<Message key={message.id} message={message} projectId={projectId} taskId={taskId} last={index === messages.length - 1} busy={busy || !writable} onRetry={() => void run(() => onRetry(message.id))} />

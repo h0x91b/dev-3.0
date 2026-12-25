@@ -183,6 +183,8 @@ export interface GlobalSettings {
 	harnessResponseStyle?: HarnessResponseStyle;
 	/** A finished selection of dev3 conversation text goes on the clipboard as plain text; absent = on. */
 	harnessAutoCopySelection?: boolean;
+	/** A coordinator's questions also show above the message field, not only in its Topics tab; absent = on. */
+	coordinatorQuestionCards?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

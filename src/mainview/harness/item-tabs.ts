@@ -175,7 +175,7 @@ export function openHarnessItem(item: HarnessItem, { from, keyboard = false }: {
 	const panelId = itemPanelId(item.taskId, item.id);
 	const drawer = isTaskDockDrawer(item.taskId);
 	// Open first, register after: opening a drawer notifies before the tab is in the dock, and `prune` would drop it.
-	openTaskPanel(item.taskId, panelId, { activate: true, reveal: true });
+	openTaskPanel(item.taskId, panelId, { activate: true, reveal: true, remember: false });
 	items.set(panelId, item);
 	if (!registered.has(panelId)) registered.set(panelId, registrar(panelId));
 	const others = getTaskDock(item.taskId).open.filter((id) => isItemPanelId(id) && id !== panelId);

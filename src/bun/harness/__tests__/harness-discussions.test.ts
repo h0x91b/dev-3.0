@@ -10,8 +10,8 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import { HarnessConversations } from "../conversation";
 import { type HarnessDiscussionCall, type HarnessDiscussionReply } from "../discussion-tool";
-import { discussionNotices, discussionsView, discussionText, discussionThreads, leftToAnswer, newDiscussionId } from "../discussions";
-import { harnessSessionId, type LedgerRecord, readLedger } from "../ledger";
+import { discussionNotices, shownDiscussions, discussionText, discussionThreads, leftToAnswer, newDiscussionId } from "../discussions";
+import { appendLedger, harnessSessionId, type LedgerRecord, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
 import { type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
@@ -55,7 +55,7 @@ describe("a thread the user removed", () => {
 
 	it("shows nowhere, sends nothing, is owed nothing, and its id is not used again", () => {
 		const records = [opened(), opened("d-2"), start("r1", { inbox: ["n-d-2"] }), removed(), resolved(false)];
-		expect(discussionsView(records, idle).map((each) => each.id)).toEqual(["d-2"]);
+		expect(shownDiscussions(records, idle, false).discussions.map((each) => each.id)).toEqual(["d-2"]);
 		expect(discussionNotices(records)).toEqual([]);
 		expect(leftToAnswer(records, "r1", new Set())).toEqual(["d-2"]);
 		const blank = { type: "discussion-blank", at, id: "d-1" } as LedgerRecord;
@@ -175,5 +175,11 @@ describe("discussions in a conversation", () => {
 		expect((await view())[0].messages.map((each) => each.from)).toEqual(["user", "agent"]);
 		await conversations.retryDiscussion(project, task, discussionId, message.id);
 		expect(readLedger(dir()).filter((record) => record.type === "discussion-notice")).toHaveLength(1);
+	});
+
+	it("refuses to remove a topic, which the eraser does not know", async () => {
+		appendLedger(dir(), { type: "topic-opened", at: new Date().toISOString(), id: "d-1", runId: "old", toolCallId: "c1", text: "News" });
+		await expect(conversations.removeDiscussion(project, task, "d-1")).rejects.toThrow("A topic cannot be removed");
+		expect(readLedger(dir()).some((record) => record.type === "discussion-removed")).toBe(false);
 	});
 });

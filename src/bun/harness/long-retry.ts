@@ -41,7 +41,7 @@ export interface LongRetryPlan {
 }
 
 /** How the newest run goes on later, or null when it did not fail that way or holds nothing to go on from. */
-export function longRetryPlan(records: LedgerRecord[], messages: readonly HarnessTranscriptMessage[]): LongRetryPlan | null {
+export function longRetryPlan(records: readonly LedgerRecord[], messages: readonly HarnessTranscriptMessage[]): LongRetryPlan | null {
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end } = run;

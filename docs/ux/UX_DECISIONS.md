@@ -12,10 +12,11 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.
+
 2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
 
 2026-12-25 — In a dev3 Agent task an artifact opens as the popup; its button docks it for all of them (§5). Record `artifacts-open-as-popup-in-dev3-agent`.
-
 2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
@@ -724,3 +725,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-24 — Agents rate the user first; the last answer shows the guess open. Rejected: a first-run card, an empty question. `agents-rate-the-user-first`.
 2026-12-24 — dev3 chat: previous/next own message beside `Jump to latest`, in a thin row under the transcript that is always there. Rejected: floating over text, a gutter (discussions live there). `jump-between-own-messages`.
 2026-12-25 — Permission cards and unsent task messages stay inline; while one is out of view, the question dock names it on one line (request above the question, message under it). A click goes there, never answers; only a message can be put away. The Session panel lists the same. Rejected: a second bar, the cards themselves in the dock. `waiting-cards-in-the-question-bar`.
+2026-12-24 — Coordinator chat: a Topics tab holds its questions and the user's own threads; a card is headed by its task, one Reply. Rejected: a full-width messenger. `coordinator-topics`.

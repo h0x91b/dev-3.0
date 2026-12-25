@@ -45,17 +45,17 @@ export interface SubagentState {
 }
 
 /** Runs whose prompt never reached the model. */
-export const unreachedRuns = (current: LedgerRecord[]) => new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
+export const unreachedRuns = (current: readonly LedgerRecord[]) => new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 
 /** The notices some run of the conversation took to the agent. */
-export function toldNotices(current: LedgerRecord[]): Set<string> {
+export function toldNotices(current: readonly LedgerRecord[]): Set<string> {
 	const unreached = unreachedRuns(current);
 	const told = new Set(inboxLedgerState(current).taken);
 	for (const record of current) if (record.type === "run-start" && !unreached.has(record.runId)) for (const notice of record.told ?? []) told.add(notice);
 	return told;
 }
 
-export function subagentState(records: LedgerRecord[]): SubagentState {
+export function subagentState(records: readonly LedgerRecord[]): SubagentState {
 	const current = currentConversation(records);
 	const unreached = unreachedRuns(current);
 	const told = toldNotices(current);
@@ -125,7 +125,7 @@ export function subagentAlive(child: SubagentRecord, now = Date.now(), alive: (p
 }
 
 /** The children at work now, in any dev3. */
-export function liveSubagents(records: LedgerRecord[]): SubagentRecord[] {
+export function liveSubagents(records: readonly LedgerRecord[]): SubagentRecord[] {
 	return subagentState(records).children.filter((child) => subagentAlive(child));
 }
 
@@ -136,19 +136,19 @@ export function subagentsStartedAfter(records: readonly LedgerRecord[], at: stri
 }
 
 /** What run `runId` took to the agent as it started. */
-export function carriedNotices(records: LedgerRecord[], runId: string): Set<string> {
+export function carriedNotices(records: readonly LedgerRecord[], runId: string): Set<string> {
 	const start = records.find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === runId);
 	return new Set([...(start?.inbox ?? []), ...(start?.told ?? [])]);
 }
 
 /** The notices run `runId` carried in its own prompt: a retry sends that prompt again, with the results in it. */
-export function subagentNoticesOf(records: LedgerRecord[], runId: string): string[] {
+export function subagentNoticesOf(records: readonly LedgerRecord[], runId: string): string[] {
 	const carried = carriedNotices(records, runId);
 	return subagentState(records).children.flatMap((child) => [child.end?.notice, child.restart].filter((notice): notice is string => !!notice && carried.has(notice)));
 }
 
 /** Whether only failed runs took a notice, so the session may lack it. */
-export function lostNotice(current: LedgerRecord[]): (notice: string) => boolean {
+export function lostNotice(current: readonly LedgerRecord[]): (notice: string) => boolean {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of current) if (record.type === "run-end") ends.set(record.runId, record);
 	const takers = new Map<string, string[]>();
@@ -169,7 +169,7 @@ export function lostNotice(current: LedgerRecord[]): (notice: string) => boolean
  * Results that only failed runs took. pi stores a message before it asks the model, so one the session lacks was never
  * read and goes `again`; one it holds was, and is `told` for good. Only with no turn running anywhere.
  */
-export function lostSubagentResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[]; restarts: string[] } {
+export function lostSubagentResults(records: readonly LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[]; restarts: string[] } {
 	const current = currentConversation(records);
 	const { children, notices } = subagentState(records);
 	const untold = new Set(notices.flatMap((notice) => (notice.restart ? [] : [notice.child.id])));

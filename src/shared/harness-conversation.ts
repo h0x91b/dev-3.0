@@ -574,6 +574,11 @@ export interface HarnessSettledQuestion {
 	pictures?: number;
 	/** What was picked: one entry per item, or one for a picture question. */
 	picks?: HarnessQuestionPick[];
+	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
+	topicId?: string;
+	question?: string;
+	/** The agent recorded it from the user's own words in the chat. */
+	fromChat?: true;
 }
 
 /** An open question the agent asked with `ask_user`: only its own card, or a call naming its id, answers it. */
@@ -588,6 +593,11 @@ export interface HarnessQuestion {
 	items?: HarnessQuestionItem[];
 	/** How many pictures it shows, one per option, read by index (`readHarnessQuestionPicture`). */
 	pictures?: number;
+	/** A coordinator's question: the topic it belongs to, what the reader must know first, what each option leads to and the advised one. */
+	topicId?: string;
+	context?: string;
+	consequences?: string[];
+	recommended?: number;
 	at?: string;
 	/** The agent's turn is held for the answer until then. */
 	waitUntil?: string;
@@ -976,6 +986,8 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
+	/** How many of a coordinator's topics are finished, all of them; `discussions` carries only the newest. */
+	finishedTopics?: number;
 	/** Absent from an older host. */
 	subagents?: HarnessSubagents;
 	/** Absent from an older host. */
@@ -1069,7 +1081,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The questions changed: this replaces what the view has. */
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
-		| { kind: "discussions"; discussions: HarnessDiscussion[] }
+		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/** The subagents changed: this replaces what the view has. `runId` is the running turn's, or empty. */

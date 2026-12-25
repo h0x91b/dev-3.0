@@ -5,7 +5,7 @@
  * one a turn could not deliver (refused, failed before the prompt) waits for the next turn.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
@@ -36,6 +36,8 @@ export const QUEUE_FILE = "queue.json";
 export interface InboxMessage {
 	id: string;
 	at: string;
+	/** When the user last reworded it while it waited; `at` stays the time it was queued. */
+	edited?: string;
 	/** What goes to the model: for the user's own message, the typed text and its pastes as `composePrompt` built them. */
 	text: string;
 	/** The user typed it (a queued message or a steer); absent for traffic dev3 delivers. */
@@ -92,11 +94,49 @@ export function inboxTextHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
-/** The recorded messages by id; a torn or unknown line is skipped. */
-export function readInboxLog(dir: string): Map<string, InboxLogRecord> {
+interface ParsedLog {
+	/** The file's inode, size and write time: the parse holds while they are these. */
+	stamp: string;
+	bytes: number;
+	records: Map<string, InboxLogRecord>;
+}
+
+/** Log file bytes whose records stay in memory, over all chats; the least recently read go first, never the one just read. */
+const KEPT_LOG_BYTES = 8 * 1024 * 1024;
+const parsedLogs = new Map<string, ParsedLog>();
+let keptLogBytes = 0;
+
+function forgetLog(path: string): void {
+	keptLogBytes -= parsedLogs.get(path)?.bytes ?? 0;
+	parsedLogs.delete(path);
+}
+
+function keepLog(path: string, log: ParsedLog, limit: number): void {
+	forgetLog(path);
+	parsedLogs.set(path, log);
+	keptLogBytes += log.bytes;
+	for (const oldest of parsedLogs.keys()) {
+		if (keptLogBytes <= limit || oldest === path) return;
+		forgetLog(oldest);
+	}
+}
+
+/** The recorded messages by id; a torn or unknown line is skipped. Shared between callers: read only. */
+export function readInboxLog(dir: string, limit = KEPT_LOG_BYTES): Map<string, InboxLogRecord> {
 	const path = join(dir, INBOX_LOG_FILE);
 	const records = new Map<string, InboxLogRecord>();
-	if (!existsSync(path)) return records;
+	// Before the read: what is written meanwhile changes the stamp and is read next time.
+	const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+	if (!stat) {
+		forgetLog(path);
+		return records;
+	}
+	const stamp = `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+	const known = parsedLogs.get(path);
+	if (known?.stamp === stamp) {
+		keepLog(path, known, limit);
+		return known.records;
+	}
 	for (const line of readFileSync(path, "utf8").split("\n")) {
 		if (!line.trim()) continue;
 		try {
@@ -106,6 +146,7 @@ export function readInboxLog(dir: string): Map<string, InboxLogRecord> {
 			// Torn by a crash mid-append.
 		}
 	}
+	keepLog(path, { stamp, bytes: Number(stat.size), records }, limit);
 	return records;
 }
 
@@ -279,7 +320,7 @@ export function inQueueOrder<T extends { id: string }>(messages: readonly T[], o
  * to a turn that has ended, so their files can go. A run with no `run-end` may still be running, or
  * died with dev3 not knowing whether pi had them: taken, at most once, until `returnLostSteers` finds pi never did.
  */
-export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
+export function inboxLedgerState(records: readonly LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
 	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((id) => `${record.runId} ${id}`) : [])));
@@ -315,7 +356,7 @@ export type InboxDrop = { id: string | null; reason: "unreadable" | "oversized" 
  */
 export function readInbox(
 	dir: string,
-	records: LedgerRecord[],
+	records: readonly LedgerRecord[],
 	options: { maxChars?: number; now?: number; onDrop?: (drop: InboxDrop) => void } = {},
 ): InboxMessage[] {
 	const { taken, settled } = inboxLedgerState(records);

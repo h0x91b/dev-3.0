@@ -154,6 +154,7 @@ export const HELP_TOPICS: HelpTopic[] = [
 	// ── Viewers & workspace ──
 	{ id: "viewer.images", titleKey: "help.viewer.images.title", bodyKey: "help.viewer.images.body" },
 	{ id: "viewer.artifact", titleKey: "help.viewer.artifact.title", bodyKey: "help.viewer.artifact.body" },
+	{ id: "workspace.topics", titleKey: "help.workspace.topics.title", bodyKey: "help.workspace.topics.body" },
 
 	// ── Terminal ──
 	{ id: "terminal.quick-shell", titleKey: "help.terminal.quickShell.title", bodyKey: "help.terminal.quickShell.body" },
@@ -260,6 +261,7 @@ export const REQUIRED_HELP_SURFACES: string[] = [
 	// Viewers & workspace
 	"viewer.images",
 	"viewer.artifact",
+	"workspace.topics",
 	// Terminal
 	"terminal.quick-shell",
 	"terminal.task",

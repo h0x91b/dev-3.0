@@ -7,7 +7,7 @@ import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { chatHandoff } from "./harness-chat-store";
 import { dev3AgentProofEnv, harnessSenderEnv, speaksForTask } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
-import { harnessTaskWatchHost } from "./harness-task-watch";
+import { harnessTaskWatchHost, taskWatchAllowed } from "./harness-task-watch";
 import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
@@ -74,6 +74,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
+		...(taskWatchAllowed(task, speaksForTask(task, ownAgent)) ? { topics: true as const } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		...(profileTopics.length ? { profileTopics } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),

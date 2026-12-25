@@ -64,6 +64,7 @@ import type { AutomationBlock } from "../shared/types/automations";
 import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
 import { setChatAutoCopy } from "./harness/selection-autocopy";
+import { setCoordinatorQuestionCards } from "./harness/topic-store";
 import { completionOfferTitle, endAgentAsk, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, hasMergeOfferOnScreen, holdMergeOffersForAgentAsk, isCompletionStripMounted, offerCompletion, retainAgentAsks, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
@@ -2044,6 +2045,11 @@ function App() {
 	useEffect(() => {
 		setChatAutoCopy(chatAutoCopy);
 	}, [chatAutoCopy]);
+
+	const coordinatorQuestionCards = globalSettings.coordinatorQuestionCards !== false;
+	useEffect(() => {
+		setCoordinatorQuestionCards(coordinatorQuestionCards);
+	}, [coordinatorQuestionCards]);
 
 	const completionOfferStyle = globalSettings.completionOfferStyle ?? DEFAULT_COMPLETION_OFFER_STYLE;
 	useEffect(() => {

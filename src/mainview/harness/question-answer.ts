@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 
@@ -7,22 +7,37 @@ export type HarnessAnswerChoice = { option: number; text?: string } | { text: st
 
 /** What the user picked and typed so far, per question: it waits through task switches and turns. */
 const drafts = new Map<string, readonly HarnessQuestionPick[]>();
+const listeners = new Set<() => void>();
+const changed = () => {
+	for (const listener of listeners) listener();
+};
+const subscribe = (listener: () => void) => {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+};
 /** Test-only: forget every draft between tests. */
-export const _resetPickDrafts = () => drafts.clear();
+export const _resetPickDrafts = () => {
+	drafts.clear();
+	changed();
+};
 
 export const NO_PICK: HarnessQuestionPick = { options: [] };
 export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
 
+/** One draft per question: a card drawn twice (above the composer and in Topics) shows and sends the same. */
 export function usePickDraft(taskId: string, questionId: string, count: number): [readonly HarnessQuestionPick[], (index: number, change: Partial<HarnessQuestionPick>) => void, () => void] {
 	const key = `${taskId}\u0000${questionId}`;
-	const [picks, setPicks] = useState<readonly HarnessQuestionPick[]>(() => drafts.get(key) ?? Array.from({ length: count }, () => NO_PICK));
-	const change = (index: number, patch: Partial<HarnessQuestionPick>) =>
-		setPicks((current) => {
-			const next = current.map((pick, at) => (at === index ? { ...pick, ...patch } : pick));
-			drafts.set(key, next);
-			return next;
-		});
-	return [picks, change, () => drafts.delete(key)];
+	const empty = useMemo(() => Array.from({ length: count }, () => NO_PICK), [count]);
+	const picks = useSyncExternalStore(subscribe, () => drafts.get(key)) ?? empty;
+	const change = (index: number, patch: Partial<HarnessQuestionPick>) => {
+		drafts.set(key, (drafts.get(key) ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)));
+		changed();
+	};
+	const forget = () => {
+		drafts.delete(key);
+		changed();
+	};
+	return [picks, change, forget];
 }
 
 /** Sends or closes a question once: two clicks in one render count as one (review 2576 W1). `onDone` runs when it went. */

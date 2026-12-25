@@ -47,7 +47,7 @@ export interface CommandState {
 	notices: EndedCommand[];
 }
 
-export function commandState(records: LedgerRecord[]): CommandState {
+export function commandState(records: readonly LedgerRecord[]): CommandState {
 	const current = currentConversation(records);
 	// Most chats never start one.
 	if (!current.some((record) => record.type === "command-started")) return { commands: [], notices: [] };
@@ -99,7 +99,7 @@ export function commandsStartedAfter(records: readonly LedgerRecord[], at: strin
 }
 
 /** Results only failed runs took: `again` when the session never got one, `told` when it did. See `lostSubagentResults`. */
-export function lostCommandResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
+export function lostCommandResults(records: readonly LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
 	const { commands, notices } = commandState(records);
 	const untold = new Set(notices.map((command) => command.id));
 	const current = currentConversation(records);

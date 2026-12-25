@@ -1,5 +1,7 @@
 # ask_user is async by default; a blocking wait ends once, at five minutes
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/coordinator-topics.md`: in a coordinator's chat the agent may also settle a question with a literal quote of the user, checked by the host.
+
 ## Context
 `ask_user` ended the agent's turn: one question at a time, nothing beside it in the same message, and the user's silence stopped all work, related or not. The user approved a hybrid: `async` omitted or true returns at once and the agent goes on; `async: false` holds the turn, with a mandatory five-minute limit.
 

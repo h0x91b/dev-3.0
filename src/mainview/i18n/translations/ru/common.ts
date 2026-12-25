@@ -1106,6 +1106,8 @@ const common = {
 	"taskDock.openPanel": "Открыть панель",
 	"taskDock.hide": "Скрыть боковые панели",
 	"taskDock.show": "Показать боковые панели",
+	"taskDock.moveLeft": "Перенести панели влево",
+	"taskDock.moveRight": "Перенести панели вправо",
 	"taskDock.showUnseen": "Показать боковые панели: есть новое",
 	"taskDock.showWaiting_one": "{count} ждёт",
 	"taskDock.showWaiting_few": "{count} ждут",

@@ -23,7 +23,7 @@ const HOW: Record<KnowledgeLevel, string> = {
  * The changes the agent has not heard of, one per topic. An undone change it never heard of leaves nothing to say.
  * `resent`: a run whose message goes again, so what stood beside it has to as well.
  */
-export function untoldLevels(records: LedgerRecord[], resent?: string): LevelSet[] {
+export function untoldLevels(records: readonly LedgerRecord[], resent?: string): LevelSet[] {
 	const current = currentConversation(records);
 	const unreached = new Set<string>(resent ? [resent] : []);
 	const undelivered = new Set<string>();
@@ -60,7 +60,7 @@ export interface HarnessLevelNote {
 }
 
 /** `topics`: the profile's, by which the changed ones are named. `fresh`: read just now, so a level changed again since is not told. */
-export function levelNote(records: LedgerRecord[], topics: readonly ProfileTopic[] = [], { fresh = false, resent }: { fresh?: boolean; resent?: string } = {}): HarnessLevelNote | undefined {
+export function levelNote(records: readonly LedgerRecord[], topics: readonly ProfileTopic[] = [], { fresh = false, resent }: { fresh?: boolean; resent?: string } = {}): HarnessLevelNote | undefined {
 	const lines: string[] = [];
 	const told: string[] = [];
 	for (const set of untoldLevels(records, resent)) {
