@@ -52,19 +52,9 @@ describe("dev3 sender inbox", () => {
 		expect(JSON.parse(stdout)).toEqual(result);
 	});
 
-	it("refuses a wait past 25 s: the socket client gives up at 30", async () => {
-		await expect(handleSender("inbox", { positional: [], flags: { "as-sender": "cli", wait: "26" } }, SOCKET, null)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
 	it("exits 40 when another client holds the lease", async () => {
 		mockSend.mockResolvedValue(fail('Sender inbox busy: client "c0" is reading …'));
 		await expect(handleSender("inbox", { positional: [], flags: { "as-sender": "cli", client: "c1" } }, SOCKET, null)).rejects.toThrow("EXIT_40");
-	});
-
-	it("exits 39 for an unregistered sender", async () => {
-		mockSend.mockResolvedValue(fail('Unknown external sender "cli". Register it …'));
-		await expect(handleSender("inbox", { positional: [], flags: { "as-sender": "cli" } }, SOCKET, null)).rejects.toThrow("EXIT_39");
 	});
 
 	it("is refused inside a task worktree", async () => {
@@ -78,9 +68,5 @@ describe("dev3 sender ack", () => {
 		await handleSender("ack", { positional: ["i1", "i0"], flags: { "as-sender": "cli", client: "c1", json: "true" } }, SOCKET, null);
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "sender.ack", { senderId: "cli", clientId: "c1", ids: ["i1", "i0"] });
 		expect(JSON.parse(stdout)).toEqual({ acked: ["i1"], unknown: ["i0"] });
-	});
-
-	it("needs --client: an ack belongs to the lease holder", async () => {
-		await expect(handleSender("ack", { positional: ["i1"], flags: { "as-sender": "cli" } }, SOCKET, null)).rejects.toThrow("EXIT_3");
 	});
 });

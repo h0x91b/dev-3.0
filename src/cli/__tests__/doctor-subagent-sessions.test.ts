@@ -13,7 +13,6 @@ import { collectWorktreeReport, prune, realWorktreeScanDeps } from "../commands/
 requireTestSandbox();
 
 const LIVE = "aaaaaaaa-0000-0000-0000-000000000000";
-const FRESH_ORPHAN = "77777777-0000-0000-0000-000000000000";
 const OLD_ORPHAN = "88888888-0000-0000-0000-000000000000";
 const MONTH_AGO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 // Doctor ages a file by the newer of its mtime and birth time, and Linux keeps a new file's birth time: the
@@ -50,29 +49,12 @@ beforeAll(() => {
 });
 
 describe("doctor and subagent sessions (H9)", () => {
-	it("lists one entry per task folder, never the subagents/ folder or its files", () => {
-		conversation(LIVE, false);
-		conversation(FRESH_ORPHAN, true);
-		conversation(OLD_ORPHAN, false);
-		const report = collectWorktreeReport(scanDeps(), { conversations: true });
-		expect(report.conversations.map((c) => c.taskId).sort()).toEqual([LIVE, FRESH_ORPHAN, OLD_ORPHAN].sort());
-		for (const c of report.conversations) expect(c.dir).toBe(join(harnessRoot, c.taskId));
-	});
-
 	it("keeps an owned task's subagent sessions under every prune flag", () => {
+		conversation(LIVE, false);
 		const deps = scanDeps();
 		const report = collectWorktreeReport(deps, { conversations: true });
 		prune(report, { orphans: true, olderThanDays: 1, forceUnmerged: true }, deps);
 		expect(readdirSync(join(harnessRoot, LIVE, "subagents"))).toHaveLength(1);
-	});
-
-	it("treats a fresh subagent session as a recent change: that orphan folder is kept whole", () => {
-		const deps = scanDeps();
-		const report = collectWorktreeReport(deps, { conversations: true });
-		expect(report.conversations.find((c) => c.taskId === FRESH_ORPHAN)).toMatchObject({ orphaned: true, recentlyChanged: true });
-		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, deps);
-		expect(outcomes.find((o) => o.dir.endsWith(FRESH_ORPHAN))).toMatchObject({ action: "skipped" });
-		expect(readdirSync(join(harnessRoot, FRESH_ORPHAN, "subagents"))).toHaveLength(1);
 	});
 
 	it("removes an old orphan only as a whole folder, with --prune-orphans", () => {

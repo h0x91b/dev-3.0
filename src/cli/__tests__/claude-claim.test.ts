@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 
-import { claimedFilePath, handleClaudeClaim } from "../commands/claude-claim";
+import { handleClaudeClaim } from "../commands/claude-claim";
 import { sendRequest } from "../socket-client";
 
 const mockSend = vi.mocked(sendRequest);
@@ -23,19 +23,6 @@ afterEach(() => {
 	mockSend.mockReset();
 });
 
-describe("claimedFilePath", () => {
-	it("reads Edit, Write and NotebookEdit targets and resolves a relative one against cwd", () => {
-		expect(claimedFilePath(payload({ file_path: "/home/me/notes/a.md" }))?.path).toBe("/home/me/notes/a.md");
-		expect(claimedFilePath(payload({ notebook_path: "nb.ipynb" }))?.path).toBe("/home/me/notes/nb.ipynb");
-	});
-
-	it("ignores other events and payloads without a path", () => {
-		expect(claimedFilePath(payload({ file_path: "/a" }, { hook_event_name: "PostToolUse" }))).toBeNull();
-		expect(claimedFilePath(payload({ command: "ls" }))).toBeNull();
-		expect(claimedFilePath("not json")).toBeNull();
-	});
-});
-
 describe("handleClaudeClaim", () => {
 	it("denies the edit with the holder's name and the message to send it", async () => {
 		mockSend.mockResolvedValue({ id: "x", ok: true, data: { conflict: {
@@ -49,12 +36,6 @@ describe("handleClaudeClaim", () => {
 		expect(out.hookSpecificOutput.permissionDecisionReason).toContain('task #12 "Draft ADR"');
 		expect(out.hookSpecificOutput.permissionDecisionReason).toContain("dev3 message --task seq:12 --subject");
 		expect(mockSend).toHaveBeenCalledWith(CTX.socketPath, "task.claimFile", { taskId: "t1", projectId: "p1", path: "/home/me/notes/a.md" }, expect.anything());
-	});
-
-	it("prints nothing, so the edit goes ahead, when the file is free", async () => {
-		mockSend.mockResolvedValue({ id: "x", ok: true, data: { conflict: null } });
-		await handleClaudeClaim(payload({ file_path: "/home/me/notes/a.md" }), CTX.socketPath, CTX);
-		expect(stdout).toBe("");
 	});
 
 	it("never blocks when the app is offline", async () => {

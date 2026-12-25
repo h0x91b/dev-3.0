@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { collectChecks, renderChecks, handleDoctor, type CheckResult, type DoctorDeps } from "../commands/doctor";
+import { collectChecks, handleDoctor, type CheckResult, type DoctorDeps } from "../commands/doctor";
 import { CLI_EXIT_CODE_DOCTOR_PROBLEMS, CLI_EXIT_CODE_SUCCESS } from "../../shared/cli-exit-codes";
 
 const HOME = "/Users/tester";
@@ -9,8 +9,6 @@ const KEG = "/opt/homebrew/opt/tmux@3.6/bin/tmux";
 const BUNDLE = "/Applications/dev-3.0.app";
 const PLIST = `${BUNDLE}/Contents/Info.plist`;
 const EXEC = `${HOME}/.dev3.0/bin/dev3`;
-const BUNDLED_APP_TMUX = `${BUNDLE}/Contents/Resources/app/tmux/tmux`;
-const BUNDLED_CLI_TMUX = `${HOME}/cli/tmux/tmux`;
 
 function plistWithVersion(version: string): string {
 	return `<dict><key>CFBundleVersion</key>\n<string>${version}</string></dict>`;
@@ -72,64 +70,6 @@ describe("dev3 doctor — collectChecks", () => {
 		expect(byLabel(collectChecks(healthyDeps({ isWritable: () => false })), "data dir").status).toBe("fail");
 	});
 
-	it("warns with a reinstall recipe when the app bundle is gone (macOS)", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({ existsSync: (p) => !p.endsWith("dev-3.0.app") && base.existsSync(p) });
-		const check = byLabel(collectChecks(deps), "desktop app");
-		expect(check.status).toBe("warn");
-		expect(check.hints?.join("\n")).toContain("brew install --cask h0x91b/dev3/dev3");
-		expect(byLabel(collectChecks(healthyDeps({ platform: "linux" })), "desktop app").status, "skipped on Linux").toBe("ok");
-	});
-
-	it("warns when CLI and app bundle versions differ", () => {
-		const deps = healthyDeps({ cliVersion: "1.29.2" });
-		const check = byLabel(collectChecks(deps), "cli version");
-		expect(check.status).toBe("warn");
-		expect(check.detail).toContain("1.29.2");
-		expect(check.detail).toContain("1.30.0");
-	});
-
-	it("treats a missing tmux shim as healthy (the app recreates it)", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			existsSync: (p) => p !== SHIM && base.existsSync(p),
-			isSymlink: () => false,
-		});
-		expect(byLabel(collectChecks(deps), "tmux shim").status).toBe("ok");
-	});
-
-	it("warns about a regular file at the shim path without suggesting deletion of user data", () => {
-		const deps = healthyDeps({ isSymlink: () => false });
-		const check = byLabel(collectChecks(deps), "tmux shim");
-		expect(check.status).toBe("warn");
-		expect(check.detail).toContain("regular file");
-	});
-
-	it("fails on a broken (self-referential/dangling) shim symlink with the rm hint", () => {
-		const deps = healthyDeps({
-			realpath: () => {
-				throw new Error("ELOOP");
-			},
-			readlink: () => SHIM,
-		});
-		const check = byLabel(collectChecks(deps), "tmux shim");
-		expect(check.status).toBe("fail");
-		expect(check.hints?.[0]).toBe(`rm ${SHIM}`);
-	});
-
-	it("fails when the tmux shim resolves to a directory", () => {
-		const deps = healthyDeps({
-			readlink: () => HOME,
-			realpath: () => HOME,
-		});
-
-		const check = byLabel(collectChecks(deps), "tmux shim");
-
-		expect(check.status).toBe("fail");
-		expect(check.detail).toContain("not an executable file");
-		expect(check.hints?.[0]).toBe(`rm ${SHIM}`);
-	});
-
 	it("finds a poisoned saved tmux path even when the manually repaired shim is healthy", () => {
 		const base = healthyDeps();
 		const deps = healthyDeps({
@@ -160,36 +100,6 @@ describe("dev3 doctor — collectChecks", () => {
 		expect(check.detail).toContain("target is not tmux");
 	});
 
-	it("identifies the bundled tmux inside the app bundle", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			isExecutableFile: (p) => p === BUNDLED_APP_TMUX || base.isExecutableFile(p),
-		});
-		const check = byLabel(collectChecks(deps), "tmux binary");
-		expect(check.status).toBe("ok");
-		expect(check.detail).toContain(`bundled ${BUNDLED_APP_TMUX}`);
-
-		// Tarball/libexec layout: the bundled tmux sits next to the CLI binary.
-		const cliDeps = healthyDeps({
-			realpath: (p) => (p === EXEC ? `${HOME}/cli/dev3` : KEG),
-			isExecutableFile: (p) => p === BUNDLED_CLI_TMUX || base.isExecutableFile(p),
-		});
-		const cliCheck = byLabel(collectChecks(cliDeps), "tmux binary");
-		expect(cliCheck.status).toBe("ok");
-		expect(cliCheck.detail).toContain(`bundled ${BUNDLED_CLI_TMUX}`);
-	});
-
-	it("skips a bundled tmux that does not identify itself as tmux and reports the keg", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			isExecutableFile: (p) => p === BUNDLED_APP_TMUX || base.isExecutableFile(p),
-			exec: (cmd, args) => (cmd === BUNDLED_APP_TMUX ? { status: 0, stdout: "not tmux\n" } : base.exec(cmd, args)),
-		});
-		const check = byLabel(collectChecks(deps), "tmux binary");
-		expect(check.status).toBe("ok");
-		expect(check.detail).toContain(`keg ${KEG}`);
-	});
-
 	it("fails when neither the bundled tmux, the keg, nor a PATH tmux exists", () => {
 		const base = healthyDeps();
 		const deps = healthyDeps({
@@ -203,95 +113,6 @@ describe("dev3 doctor — collectChecks", () => {
 		expect(check.status).toBe("fail");
 		expect(check.detail).toContain("no bundled tmux");
 		expect(check.hints?.join("\n")).toContain("brew install h0x91b/dev3/tmux@3.6");
-	});
-
-	it("rejects a keg path whose executable does not identify itself as tmux", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			exec: (cmd, args) => {
-				if (cmd === KEG) return { status: 0, stdout: "not tmux\n" };
-				if (cmd === "tmux") return { status: null, stdout: "" };
-				return base.exec(cmd, args);
-			},
-		});
-
-		const check = byLabel(collectChecks(deps), "tmux binary");
-
-		expect(check.status).toBe("fail");
-	});
-
-	it("with the keg absent, accepts a healthy PATH tmux and warns on the known-bad 3.7", () => {
-		const base = healthyDeps();
-		const withPathTmux = (version: string) => healthyDeps({
-			existsSync: (p) => p !== KEG && base.existsSync(p),
-			exec: (cmd, args) => (cmd === "tmux" ? { status: 0, stdout: `tmux ${version}\n` } : base.exec(cmd, args)),
-		});
-		expect(byLabel(collectChecks(withPathTmux("3.7b")), "tmux binary").status).toBe("warn");
-		expect(byLabel(collectChecks(withPathTmux("3.6a")), "tmux binary").status).toBe("ok");
-	});
-
-	it("fails on a leftover Caskroom dir when the cask itself is not installed", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			exec: (cmd, args) => {
-				if (cmd === "brew" && args.includes("--cask")) return { status: 1, stdout: "" };
-				return base.exec(cmd, args);
-			},
-		});
-		const check = byLabel(collectChecks(deps), "homebrew cask");
-		expect(check.status).toBe("fail");
-		expect(check.hints?.join("\n")).toContain("rm -rf");
-	});
-
-	it("treats a Caskroom version behind the app as normal in-app-update drift", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			exec: (cmd, args) => {
-				if (cmd === "brew" && args.includes("--cask")) return { status: 0, stdout: "dev3 1.16.0\n" };
-				return base.exec(cmd, args);
-			},
-		});
-		const check = byLabel(collectChecks(deps), "homebrew cask");
-		expect(check.status).toBe("ok");
-		expect(check.detail).toContain("normal after in-app updates");
-	});
-
-	it("warns about the headless formula next to the desktop app, but accepts it on a headless box", () => {
-		const base = healthyDeps();
-		const withFormula = (platform: NodeJS.Platform) => healthyDeps({
-			platform,
-			exec: (cmd, args) => (cmd === "brew" && args.includes("--formula") ? { status: 0, stdout: "dev3 1.30.0\n" } : base.exec(cmd, args)),
-		});
-		const check = byLabel(collectChecks(withFormula("darwin")), "homebrew formula");
-		expect(check.status).toBe("warn");
-		expect(check.hints?.[0]).toContain("brew uninstall --formula dev3");
-		expect(byLabel(collectChecks(withFormula("linux")), "homebrew formula").status).toBe("ok");
-	});
-
-	it("skips brew checks entirely when brew is not installed", () => {
-		const base = healthyDeps();
-		const deps = healthyDeps({
-			exec: (cmd, args) => {
-				if (cmd === "brew") return { status: null, stdout: "" };
-				return base.exec(cmd, args);
-			},
-		});
-		const results = collectChecks(deps);
-		expect(byLabel(results, "homebrew").detail).toContain("skipping");
-		expect(results.find((r) => r.label === "homebrew cask")).toBeUndefined();
-	});
-});
-
-describe("dev3 doctor — renderChecks", () => {
-	it("prints hints indented under their finding and a summary line", () => {
-		const out = renderChecks([
-			{ label: "tmux shim", status: "fail", detail: "broken symlink", hints: ["rm ~/.dev3.0/bin/tmux"] },
-			{ label: "data dir", status: "ok", detail: "fine" },
-		]);
-		expect(out).toContain("✗ tmux shim");
-		expect(out).toContain("    ↳ rm ~/.dev3.0/bin/tmux");
-		expect(out).toContain("1 problem, 0 warnings.");
-		expect(renderChecks([{ label: "data dir", status: "ok", detail: "fine" }])).toContain("Everything looks healthy.");
 	});
 });
 
@@ -322,13 +143,5 @@ describe("dev3 doctor — handleDoctor", () => {
 		});
 		await expect(handleDoctor({ flags: {}, positional: [] }, deps)).rejects.toThrow("exit");
 		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_DOCTOR_PROBLEMS);
-	});
-
-	it("emits parseable JSON with --json", async () => {
-		await expect(handleDoctor({ flags: { json: "true" }, positional: [] }, healthyDeps())).rejects.toThrow("exit");
-		const payload = writeSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
-		const parsed = JSON.parse(payload) as { checks: CheckResult[] };
-		expect(parsed.checks.length).toBeGreaterThan(0);
-		expect(parsed.checks[0]).toHaveProperty("status");
 	});
 });

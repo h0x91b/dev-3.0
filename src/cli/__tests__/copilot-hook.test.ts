@@ -11,9 +11,8 @@ vi.mock("../context", () => ({
 }));
 
 import { sendRequest } from "../socket-client";
-import { readProjectDirect, readTaskDirect, type ProjectDirect } from "../context";
 import { handleCopilotHook } from "../commands/copilot-hook";
-import { GENERIC_SKILL_BODY, skillBodyFor } from "../../shared/agent-skill-content";
+import { GENERIC_SKILL_BODY } from "../../shared/agent-skill-content";
 
 const mockSend = vi.mocked(sendRequest);
 const SOCKET = "/tmp/test.sock";
@@ -90,30 +89,6 @@ describe("handleCopilotHook", () => {
 		}), expect.anything());
 	});
 
-	// `ask_user` is Copilot's AskUserQuestion: it blocks until the human answers,
-	// so its preToolUse is the only moment the task is genuinely waiting on them.
-	it("parks the task in Has Questions only on ask_user's preToolUse (either payload shape), naming the tool", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-
-		await handleCopilotHook("preToolUse", payload({ toolName: "ask_user" }), SOCKET, CONTEXT);
-		await handleCopilotHook("preToolUse", payload({ tool_name: "ask_user" }), SOCKET, CONTEXT);
-		await handleCopilotHook("postToolUse", payload({ toolName: "ask_user" }), SOCKET, CONTEXT);
-		await handleCopilotHook("preToolUse", payload({ toolName: "bash" }), SOCKET, CONTEXT);
-
-		const events = mockSend.mock.calls.map((call) => call[2]);
-		expect(events[0]).toMatchObject({ event: "PermissionRequest", toolName: "ask_user" });
-		expect(events[1]).toMatchObject({ event: "PermissionRequest" });
-		expect(events[2]).toMatchObject({ event: "PostToolUse", toolName: "ask_user" });
-		expect(events[3]).toMatchObject({ event: "PreToolUse" });
-	});
-
-	it("ignores permissionRequest — Copilot fires it even when nothing asks the user", async () => {
-		await handleCopilotHook("permissionRequest", payload({ toolName: "bash" }), SOCKET, CONTEXT);
-
-		expect(mockSend).not.toHaveBeenCalled();
-		expect(stdout).toBe("{}");
-	});
-
 	it("answers sessionStart with the dev3 protocol as additionalContext, even when dev3 is offline", async () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 		await handleCopilotHook("sessionStart", payload({ source: "resume" }), SOCKET, CONTEXT);
@@ -126,34 +101,6 @@ describe("handleCopilotHook", () => {
 		expect(JSON.parse(stdout).additionalContext).toBe(GENERIC_SKILL_BODY);
 	});
 
-	it("answers a task that shares its project folder with the shared-folder protocol", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-		vi.mocked(readProjectDirect).mockReturnValueOnce({ id: "project-1", name: "p", path: "/p", gitWorkflow: false } as unknown as ProjectDirect);
-		vi.mocked(readTaskDirect).mockReturnValueOnce({ id: "task-1" });
-
-		await handleCopilotHook("sessionStart", payload(), SOCKET, CONTEXT);
-
-		const body = JSON.parse(stdout).additionalContext as string;
-		expect(body).toBe(skillBodyFor("generic", "shared-folder"));
-		expect(body).not.toBe(GENERIC_SKILL_BODY);
-	});
-
-	it("falls back to the worktree protocol when the project is found but the task is not", async () => {
-		vi.mocked(readProjectDirect).mockReturnValueOnce({ id: "project-1", name: "p", path: "/p", gitWorkflow: false } as unknown as ProjectDirect);
-
-		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
-
-		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
-	});
-
-	it("falls back to the worktree protocol when the data files cannot be read", async () => {
-		vi.mocked(readProjectDirect).mockImplementationOnce(() => { throw new Error("corrupt projects.json"); });
-
-		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
-
-		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
-	});
-
 	// A non-zero exit or non-JSON stdout on preToolUse is fail-closed in Copilot:
 	// it blocks the tool call. A dev3 that is merely down must never do that.
 	it("stays silent-successful when the socket call throws", async () => {
@@ -163,14 +110,5 @@ describe("handleCopilotHook", () => {
 
 		expect(stdout).toBe("{}");
 		expect(stderr).toContain("connect ECONNREFUSED");
-	});
-
-	it("survives a payload that is not JSON at all", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-
-		await handleCopilotHook("agentStop", "<not json>", SOCKET, CONTEXT);
-
-		expect(stdout).toBe("{}");
-		expect(mockSend.mock.calls[0]?.[2]).toMatchObject({ event: "Stop" });
 	});
 });

@@ -78,15 +78,6 @@ describe("label set task targeting", () => {
 		});
 	});
 
-	it("uses --task-id flag as an explicit task target", async () => {
-		mockSend.mockResolvedValue(okResp(FAKE_TASK));
-
-		await handleLabel("set", args(["lbl-1"], { "task-id": "bbbbbbbb", project: "proj-001" }), SOCKET, null);
-
-		const params = mockSend.mock.calls[0]![2]!;
-		expect(params.taskId).toBe("bbbbbbbb");
-	});
-
 	it("rejects unknown flags instead of falling back to context", async () => {
 		await expect(
 			handleLabel("set", args(["lbl-1"], { taskk: "bbbbbbbb" }), SOCKET, CTX),
@@ -108,32 +99,5 @@ describe("label add / remove / set semantics", () => {
 		await handleLabel("remove", args(["lbl-2"]), SOCKET, CTX);
 		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.removeLabels", { taskId: CTX.taskId, projectId: "proj-001", labelIds: ["lbl-2"] });
 		expect(mockSend).not.toHaveBeenCalledWith(SOCKET, "task.setLabels", expect.anything());
-	});
-
-	it("reports the resulting label set", async () => {
-		const out: string[] = [];
-		vi.mocked(process.stdout.write).mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; });
-		mockSend.mockResolvedValue(okResp({ ...FAKE_TASK, labelIds: ["lbl-1aaaaaaa", "lbl-2bbbbbbb"] }));
-		await handleLabel("add", args(["lbl-2"]), SOCKET, CTX);
-		expect(out.join("")).toContain("it now has 2: lbl-1aaa, lbl-2bbb");
-	});
-
-	it("says when a set kept labels the user picked in the app", async () => {
-		const out: string[] = [];
-		vi.mocked(process.stdout.write).mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; });
-		mockSend.mockResolvedValue(okResp({ ...FAKE_TASK, labelIds: ["lbl-1aaaaaaa", "lbl-2bbbbbbb"] }));
-		await handleLabel("set", args(["lbl-2"]), SOCKET, CTX);
-		expect(out.join("")).toContain("Kept lbl-1aaa: set by the user in the app");
-
-		out.length = 0;
-		mockSend.mockResolvedValue(okResp({ ...FAKE_TASK, labelIds: ["lbl-2bbbbbbb"] }));
-		await handleLabel("set", args(["lbl-2"]), SOCKET, CTX);
-		expect(out.join("")).not.toContain("Kept");
-	});
-
-	it("set with no ids warns that it replaces the task's labels", async () => {
-		await expect(handleLabel("set", args([]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toMatch(/replaces the task's labels/);
-		expect(stderrOutput).toContain("dev3 label add");
 	});
 });

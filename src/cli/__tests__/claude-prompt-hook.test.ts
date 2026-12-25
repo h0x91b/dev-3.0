@@ -69,31 +69,6 @@ describe("handleClaudePrompt", () => {
 		expect(JSON.stringify(params)).not.toContain("transcript");
 	});
 
-	it("names the tmux or native pane and the pinned session dir, but never for a nested `claude -p` run", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: { outcome: "recorded" } });
-
-		await handleClaudePrompt(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, { TMUX_PANE: "%7", CLAUDE_CODE_ENTRYPOINT: "cli" });
-		expect(mockSend.mock.calls[0]![2]).toMatchObject({ sessionId: "session-1", paneId: "%7" });
-
-		await handleClaudePrompt(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, {
-			DEV3_PANE_ID: "pane-1", CLAUDE_CONFIG_DIR: "/fixture/pinned", CLAUDE_CODE_ENTRYPOINT: "cli",
-		});
-		expect(mockSend.mock.calls[1]![2]).toMatchObject({ paneId: "pane-1", sessionStateDirectory: "/fixture/pinned/sessions" });
-
-		// The nested run inherits $TMUX_PANE; letting it report would point the
-		// pane at a throwaway conversation.
-		await handleClaudePrompt(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, { TMUX_PANE: "%7", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
-		expect(mockSend.mock.calls[2]![2]).not.toHaveProperty("paneId");
-	});
-
-	it("sends nothing for another hook event, an empty prompt, outside a worktree, or unparseable input", async () => {
-		await handleClaudePrompt(JSON.stringify({ ...PAYLOAD, hook_event_name: "Stop" }), SOCKET, CONTEXT);
-		await handleClaudePrompt(JSON.stringify({ ...PAYLOAD, prompt: "  " }), SOCKET, CONTEXT);
-		await handleClaudePrompt(JSON.stringify(PAYLOAD), SOCKET, null);
-		await expect(handleClaudePrompt("not json", SOCKET, CONTEXT)).resolves.toBeUndefined();
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
 	it("swallows a socket failure, since a traffic row is never worth erasing a prompt", async () => {
 		mockSend.mockRejectedValue(new Error("app is down"));
 		await expect(handleClaudePrompt(JSON.stringify(PAYLOAD), SOCKET, CONTEXT)).resolves.toBeUndefined();

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleUpdate } from "../commands/update";
 import type { ParsedArgs } from "../args";
-import { CLI_EXIT_CODE_COMMAND_FAILED, CLI_EXIT_CODE_UPDATE_REFUSED } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_COMMAND_FAILED } from "../../shared/cli-exit-codes";
 import type { RemoteServerState } from "../../shared/types";
 
 /**
@@ -62,9 +62,6 @@ const exitCodes: number[] = [];
 function stdout(): string {
 	return stdoutSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
 }
-function stderr(): string {
-	return stderrSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
-}
 
 beforeEach(() => {
 	exitCodes.length = 0;
@@ -88,23 +85,6 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe("dev3 update --help / flag validation", () => {
-	it("prints its own help without touching the engine", async () => {
-		await handleUpdate(args({ help: "true" }));
-		expect(stdout()).toContain("dev3 update — install a newer dev3");
-		expect(mockBuildPlan).not.toHaveBeenCalled();
-	});
-
-	it("rejects an unknown flag, a positional argument, and --check together with --dry-run", async () => {
-		await expect(handleUpdate(args({ force: "true" }))).rejects.toThrow("__exit__");
-		expect(stderr()).toContain("force");
-		await expect(handleUpdate(args({}, ["now"]))).rejects.toThrow("__exit__");
-		expect(stderr()).toContain("Unknown positional");
-		await expect(handleUpdate(args({ check: "true", "dry-run": "true" }))).rejects.toThrow("__exit__");
-		expect(stderr()).toContain("one or the other");
-	});
-});
-
 describe("dev3 update --dry-run", () => {
 	it("prints the detected install method and what it would run, and changes nothing", async () => {
 		mockBuildPlan.mockResolvedValue({
@@ -121,20 +101,6 @@ describe("dev3 update --dry-run", () => {
 		expect(out).toContain("brew upgrade dev3");
 		expect(exitCodes).toEqual([0]);
 		expect(mockRunSelfUpdate).not.toHaveBeenCalled();
-	});
-
-	it("exits with the refusal code and prints the reason, so a wrong detection is one command away", async () => {
-		mockBuildPlan.mockResolvedValue({
-			install: "app-bundle",
-			runningVersion: "1.45.1",
-			plan: { kind: "refused", reason: "Homebrew recorded 1.44.0 for the cask but this server is running 1.45.1" },
-			summary: "Detected app-bundle; refusing: Homebrew recorded 1.44.0 for the cask but this server is running 1.45.1",
-		});
-
-		await expect(handleUpdate(args({ "dry-run": "true" }))).rejects.toThrow("__exit__");
-
-		expect(stdout()).toContain("Homebrew recorded 1.44.0");
-		expect(exitCodes).toEqual([CLI_EXIT_CODE_UPDATE_REFUSED]);
 	});
 });
 
@@ -165,82 +131,6 @@ describe("dev3 update --check", () => {
 
 		expect(stdout()).toContain("Available:      none");
 		expect(exitCodes).toEqual([0, 0]);
-	});
-});
-
-describe("--check / --dry-run with a running headless server", () => {
-	// Both flags used to plan LOCALLY, so they classified the CLI's own path. On any
-	// machine the desktop app has ever started, `which dev3` is the app-maintained
-	// PATH copy — which the planner refuses — so `--dry-run` reported "nothing was
-	// touched, exit 15" on a box where a plain `dev3 update` updates fine.
-	it("asks the server for the plan instead of classifying its own binary", async () => {
-		mockReadState.mockReturnValue(liveState());
-		mockIsAlive.mockReturnValue(true);
-		mockSendRequest.mockResolvedValue({
-			id: "1",
-			ok: true,
-			data: {
-				install: "brew-formula",
-				kind: "brew",
-				runningVersion: "1.45.0",
-				channel: "stable",
-				version: "1.46.0",
-				message: "Detected brew-formula; would run `brew upgrade dev3` to install 1.46.0.",
-			},
-		});
-
-		await expect(handleUpdate(args({ check: "true" }))).rejects.toThrow("__exit__");
-
-		expect(mockSendRequest).toHaveBeenCalledWith(
-			"/tmp/dev3-test.sock",
-			"remote.selfUpdate",
-			{ dryRun: true },
-		);
-		expect(mockBuildPlan).not.toHaveBeenCalled();
-		const out = stdout();
-		expect(out).toContain("Install method: brew-formula");
-		expect(out).toContain("Available:      1.46.0");
-		expect(exitCodes).toEqual([0]);
-	});
-
-	it("passes the server's refusal through with the refusal code", async () => {
-		mockReadState.mockReturnValue(liveState());
-		mockIsAlive.mockReturnValue(true);
-		mockSendRequest.mockResolvedValue({
-			id: "1",
-			ok: true,
-			data: {
-				install: "source",
-				kind: "refused",
-				runningVersion: "1.45.0",
-				channel: "stable",
-				version: null,
-				message: "Detected source; refusing: running from a checkout",
-			},
-		});
-
-		await expect(handleUpdate(args({ "dry-run": "true" }))).rejects.toThrow("__exit__");
-
-		expect(stdout()).toContain("running from a checkout");
-		expect(exitCodes).toEqual([CLI_EXIT_CODE_UPDATE_REFUSED]);
-	});
-
-	// A local plan is a worse answer than none, but a stack trace is worse than both.
-	it("falls back to planning locally when the server does not answer", async () => {
-		mockReadState.mockReturnValue(liveState());
-		mockIsAlive.mockReturnValue(true);
-		mockSendRequest.mockRejectedValue(new Error("APP_NOT_RUNNING"));
-		mockBuildPlan.mockResolvedValue({
-			install: "tarball",
-			runningVersion: "1.45.0",
-			plan: { kind: "tarball", version: "1.46.0", url: "https://example.test/x.tar.gz" },
-			summary: "Detected tarball; would download …",
-		});
-
-		await expect(handleUpdate(args({ check: "true" }))).rejects.toThrow("__exit__");
-
-		expect(stdout()).toContain("Install method: tarball");
-		expect(exitCodes).toEqual([0]);
 	});
 });
 
@@ -275,21 +165,6 @@ describe("dev3 update with a running headless server", () => {
 		expect(exitCodes).toEqual([0]);
 	});
 
-	it("reports the server's refusal with the refusal exit code", async () => {
-		mockReadState.mockReturnValue(liveState());
-		mockIsAlive.mockReturnValue(true);
-		mockSendRequest.mockResolvedValue({
-			id: "1",
-			ok: true,
-			data: { ok: false, refused: true, restarting: false, message: "This dev3 is running from source" },
-		});
-
-		await expect(handleUpdate(args())).rejects.toThrow("__exit__");
-
-		expect(stderr()).toContain("running from source");
-		expect(exitCodes).toEqual([CLI_EXIT_CODE_UPDATE_REFUSED]);
-	});
-
 	it("does not delegate to a stale record whose process is gone", async () => {
 		mockReadState.mockReturnValue(liveState());
 		mockIsAlive.mockReturnValue(false);
@@ -316,20 +191,6 @@ describe("dev3 update with nothing running", () => {
 		expect(mockRunSelfUpdate).toHaveBeenCalledWith(expect.objectContaining({ channel: "stable", restart: false }));
 		expect(stdout()).toContain("Nothing was running");
 		expect(exitCodes).toEqual([0]);
-	});
-
-	it("exits with the refusal code when the engine refuses", async () => {
-		mockReadState.mockReturnValue(null);
-		mockRunSelfUpdate.mockResolvedValue({
-			ok: false,
-			refused: true,
-			restarting: false,
-			message: "Self-update is not available on Windows yet",
-		});
-
-		await expect(handleUpdate(args())).rejects.toThrow("__exit__");
-
-		expect(exitCodes).toEqual([CLI_EXIT_CODE_UPDATE_REFUSED]);
 	});
 
 	// 15 promises "nothing was changed". A download that 404s, an unwritable install

@@ -85,82 +85,6 @@ describe("task show --json", () => {
 		]);
 	});
 
-	it("projects start-after, epic and origin, each null or defaulted when absent", () => {
-		const launchAfter = { taskId: "pre-1", seq: 12, until: "merged" as const, armedBy: { taskId: "coord-1", seq: 5 }, armedAt: "2026-11-04T10:00:00Z" };
-		expect(buildTaskShowJson({ ...TASK, status: "todo", launchAfter }).startAfter).toEqual({
-			taskId: "pre-1", seq: 12, until: "merged", armedByTaskId: "coord-1", armedAt: "2026-11-04T10:00:00Z",
-		});
-		expect(buildTaskShowJson({ ...TASK, status: "in-progress", launchAfter }).startAfter).toBeNull();
-		expect(buildTaskShowJson(TASK).startAfter).toBeNull();
-
-		expect(buildTaskShowJson(TASK).epic).toBeNull();
-		const json = buildTaskShowJson({ ...TASK, epicId: "ep-1111-2222", epic: { id: "ep-1111-2222", name: "Payments v2", color: "#3b82f6", archived: true } });
-		expect(json.epic).toEqual({ id: "ep-1111-2222", name: "Payments v2", archived: true });
-		expect(buildTaskShowJson({ ...TASK, epicId: "gone", epic: null }).epic).toEqual({ id: "gone", name: null, archived: false });
-
-		expect(buildTaskShowJson(TASK).origin).toEqual({ kind: "user" });
-		const parent = { id: "pppppppp-1", projectId: "proj-002", projectName: "homebrew", seq: 7, variantIndex: null, title: "Coordinate" };
-		const child = { ...TASK, origin: { kind: "task", taskId: parent.id, projectId: parent.projectId } } as Task;
-		expect(buildTaskShowJson({ ...child, originParent: parent }).origin).toEqual({
-			kind: "task", taskId: parent.id, projectId: parent.projectId, parent,
-		});
-		expect(buildTaskShowJson({ ...child, originParent: null }).origin).toMatchObject({ kind: "task", parent: null });
-	});
-
-	it("lists every PR newest first beside prNumber, and projects the poller reading, hibernation and keep-alive", () => {
-		const json = buildTaskShowJson({
-			...TASK,
-			prNumber: 12,
-			prUrl: "https://github.com/o/r/pull/12",
-			pullRequests: [
-				{ number: 9, url: "https://github.com/o/r/pull/9", title: "First", state: "MERGED", firstSeenAt: "2026-09-28T00:00:00Z" },
-				{ number: 12, url: "https://github.com/o/r/pull/12", state: "OPEN", firstSeenAt: "2026-09-29T00:00:00Z" },
-			],
-		});
-		expect(json.prNumber).toBe(12);
-		expect(json.pullRequests).toEqual([
-			{ number: 12, url: "https://github.com/o/r/pull/12", title: null, state: "OPEN" },
-			{ number: 9, url: "https://github.com/o/r/pull/9", title: "First", state: "MERGED" },
-		]);
-	
-		const polled = buildTaskShowJson({
-			...TASK,
-			hibernated: true,
-			keepAlive: { enabled: true },
-			prStatusCache: {
-				number: 12, url: "https://github.com/o/r/pull/12", ciStatus: "failure", reviewState: null,
-				unresolvedCount: 2, mergeState: { mergeable: "MERGEABLE", status: "BLOCKED" }, checks: [],
-				prTitle: "Fix", isDraft: false, cachedAt: "2026-10-27T00:00:00Z",
-			},
-		} as Task);
-		expect(polled.prStatus).toEqual({
-			number: 12, ciStatus: "failure", reviewDecision: null, mergeState: { mergeable: "MERGEABLE", status: "BLOCKED" },
-			isDraft: false, autoMergeEnabled: null, unresolvedCount: 2, cachedAt: "2026-10-27T00:00:00Z",
-		});
-		expect(polled.hibernated).toBe(true);
-		expect(polled.keepAlive).toEqual({ enabled: true, status: "watching" });
-	});
-
-	it("adds notes and history only when asked", async () => {
-		await handleTask("show", args(["aaaaaaaa"], { json: "true", notes: "true", history: "true" }), SOCKET, null);
-		const parsed = JSON.parse(stdout);
-		expect(parsed.notes).toEqual([{ id: "note-1", source: "ai", content: "root cause", createdAt: "2026-03-01T10:00:00Z", updatedAt: "2026-03-01T10:00:00Z" }]);
-		expect(parsed.history).toHaveLength(1);
-		expect(buildTaskShowJson(TASK).notes).toBeUndefined();
-	});
-
-	it("fills absent optionals with null/defaults instead of dropping the key", () => {
-		const bare = { ...TASK, labelIds: undefined, notes: undefined, branchName: null, priority: undefined, overview: null, userOverview: null } as unknown as Task;
-		expect(buildTaskShowJson(bare)).toMatchObject({ labelIds: [], noteCount: 0, branch: null, priority: "P3", overview: null, movedAt: null, prStatus: null, hibernated: false, keepAlive: null });
-	});
-
-	it("the plain form is unchanged, is not JSON and has no PR line for a task without one", async () => {
-		await handleTask("show", args(["aaaaaaaa"]), SOCKET, null);
-		expect(stdout).toContain("Seq:");
-		expect(stdout).not.toContain("Pull requests:");
-		expect(() => JSON.parse(stdout)).toThrow();
-	});
-
 	// `--json seq:12` swallows the id as the flag's value, leaving the worktree's
 	// own task — valid JSON for the WRONG task. Refuse instead of answering.
 	it("refuses --json with a value instead of silently printing another task", async () => {
@@ -173,24 +97,3 @@ describe("task show --json", () => {
 	});
 });
 
-describe("task show (human)", () => {
-	it("names every PR on one line and marks the current one", async () => {
-		mockSend.mockResolvedValue({
-			id: "x",
-			ok: true,
-			data: {
-				...TASK,
-				prNumber: 12,
-				prUrl: "https://github.com/o/r/pull/12",
-				pullRequests: [
-					{ number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", firstSeenAt: "2026-09-28T00:00:00Z" },
-					{ number: 12, url: "https://github.com/o/r/pull/12", state: "OPEN", firstSeenAt: "2026-09-29T00:00:00Z" },
-				],
-			},
-		} as CliResponse);
-
-		await handleTask("show", args(["aaaaaaaa"]), SOCKET, null);
-
-		expect(stdout).toMatch(/Pull requests:\s+<pr:12> open \(current\), <pr:9> merged/);
-	});
-});

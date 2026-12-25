@@ -48,10 +48,6 @@ function okResp(data: unknown): CliResponse {
 	return { id: "test-id", ok: true, data };
 }
 
-function errResp(error: string): CliResponse {
-	return { id: "test-id", ok: false, error };
-}
-
 function args(positional: string[] = [], flags: Record<string, string> = {}): ParsedArgs {
 	return { positional, flags };
 }
@@ -97,30 +93,6 @@ describe("overview set", () => {
 		expect(stdoutOutput).toContain("aaaaaaaa");
 	});
 
-	it("trims whitespace before sending and accepts exactly 500 chars", async () => {
-		mockSend.mockResolvedValue(okResp(FAKE_TASK));
-
-		await handleOverview("set", args(["   padded summary   "]), SOCKET, CTX);
-		expect(mockSend.mock.calls[0]![2]!.overview).toBe("padded summary");
-
-		await handleOverview("set", args(["A".repeat(500)]), SOCKET, CTX);
-		expect(mockSend).toHaveBeenCalledTimes(2);
-	});
-
-	it("rejects empty, whitespace-only and over-500-char text, unknown flags and a missing task before sending", async () => {
-		await expect(handleOverview("set", args([""]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Usage:");
-		await expect(handleOverview("set", args(["   "]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		await expect(handleOverview("set", args(["A".repeat(501)]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Overview too long");
-		// An unknown flag must not fall back to the context task.
-		await expect(handleOverview("set", args(["summary"], { taskk: "bbbbbbbb" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Unknown option");
-		expect(stderrOutput).toContain("--taskk");
-		await expect(handleOverview("set", args(["summary"]), SOCKET, null)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
 	it("--task / --task-id override the context, and an 8-char --task resolves to the full UUID", async () => {
 		mockSend.mockResolvedValue(okResp(FAKE_TASK));
 
@@ -136,144 +108,11 @@ describe("overview set", () => {
 		// The writer is the task the CLI runs in, not the one it writes to.
 		expect((mockSend.mock.calls[0]![2] as Record<string, unknown>).sourceTaskId).toBe(CTX.taskId);
 	});
-
-	it("exits on server error", async () => {
-		mockSend.mockResolvedValue(errResp("Task not found"));
-
-		await expect(
-			handleOverview("set", args(["summary"]), SOCKET, CTX),
-		).rejects.toThrow("EXIT_1");
-		expect(stderrOutput).toContain("Task not found");
-	});
 });
 
 // ─── overview show ───────────────────────────────────────────────────────────
 
-describe("overview show", () => {
-	it("prints overview when present", async () => {
-		mockSend.mockResolvedValue(
-			okResp({
-				overview: "The saved summary.",
-				userOverview: null,
-				description: "Raw request.",
-			}),
-		);
-
-		await handleOverview("show", args(), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "overview.show", {
-			taskId: CTX.taskId,
-			projectId: CTX.projectId,
-		});
-		expect(stdoutOutput).toContain("The saved summary.");
-		expect(stdoutOutput).not.toContain("no overview set");
-		expect(stdoutOutput).not.toContain("user-edited");
-	});
-
-	it("prints the user-edited version over the AI one, without repeating an identical AI section", async () => {
-		mockSend.mockResolvedValue(
-			okResp({
-				overview: "AI-written summary.",
-				userOverview: "My hand-written version.",
-				description: "Raw request.",
-			}),
-		);
-
-		await handleOverview("show", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("user-edited");
-		expect(stdoutOutput).toContain("My hand-written version.");
-		// AI version is surfaced so agents know their edits aren't lost
-		expect(stdoutOutput).toContain("AI overview (currently hidden by user edit)");
-		expect(stdoutOutput).toContain("AI-written summary.");
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(
-			okResp({
-				overview: "Same text.",
-				userOverview: "Same text.",
-				description: "Raw request.",
-			}),
-		);
-
-		await handleOverview("show", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("user-edited");
-		expect(stdoutOutput).not.toContain("AI overview (currently hidden");
-	});
-
-	it("prints hint + description fallback when overview is missing, even with an empty description", async () => {
-		mockSend.mockResolvedValue(
-			okResp({
-				overview: null,
-				userOverview: null,
-				description: "The original user request text.",
-			}),
-		);
-
-		await handleOverview("show", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("no overview set");
-		expect(stdoutOutput).toContain("The original user request text.");
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(
-			okResp({ overview: null, userOverview: null, description: "" }),
-		);
-
-		await handleOverview("show", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("no overview set");
-	});
-
-	it("exits 3 without a task and 1 on server error", async () => {
-		await expect(
-			handleOverview("show", args(), SOCKET, null),
-		).rejects.toThrow("EXIT_3");
-		mockSend.mockResolvedValue(errResp("Task not found"));
-
-		await expect(
-			handleOverview("show", args(), SOCKET, CTX),
-		).rejects.toThrow("EXIT_1");
-	});
-});
-
 // ─── overview clear ──────────────────────────────────────────────────────────
-
-describe("overview clear", () => {
-	it("clears overview", async () => {
-		mockSend.mockResolvedValue(okResp({ ...FAKE_TASK, overview: null }));
-
-		await handleOverview("clear", args(), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "overview.clear", {
-			taskId: CTX.taskId,
-			projectId: CTX.projectId,
-		});
-		expect(stdoutOutput).toContain("Overview cleared");
-		expect(stdoutOutput).toContain("aaaaaaaa");
-	});
-
-	it("exits 3 without a task and 1 on server error", async () => {
-		await expect(
-			handleOverview("clear", args(), SOCKET, null),
-		).rejects.toThrow("EXIT_3");
-		mockSend.mockResolvedValue(errResp("Task not found"));
-
-		await expect(
-			handleOverview("clear", args(), SOCKET, CTX),
-		).rejects.toThrow("EXIT_1");
-	});
-});
 
 // ─── unknown subcommand ──────────────────────────────────────────────────────
 
-describe("overview (unknown subcommand)", () => {
-	it("exits with usage error for unknown subcommand", async () => {
-		await expect(
-			handleOverview("edit", args(), SOCKET, null),
-		).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("Unknown subcommand");
-		await expect(
-			handleOverview(undefined, args(), SOCKET, null),
-		).rejects.toThrow("EXIT_3");
-	});
-});

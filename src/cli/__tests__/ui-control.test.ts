@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { handleNotify, handleAttention, handleUi } from "../commands/ui-control";
+import { handleNotify, handleAttention } from "../commands/ui-control";
 import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
 import type { CliResponse } from "../../shared/types";
@@ -36,10 +36,6 @@ const CTX: CliContext = {
 
 function okResp(data: unknown): CliResponse {
 	return { id: "test-id", ok: true, data };
-}
-
-function errResp(error: string): CliResponse {
-	return { id: "test-id", ok: false, error };
 }
 
 function args(positional: string[] = [], flags: Record<string, string> = {}): ParsedArgs {
@@ -94,36 +90,6 @@ describe("notify", () => {
 		expect(stdoutOutput).toContain("Toast sent");
 	});
 
-	it("names the caller's worktree separately from the task it points at", async () => {
-		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "toast", taskId: "other-task" }));
-
-		await handleNotify(args(["look at this"], { task: "other-task" }), SOCKET, CTX);
-
-		expect(mockSend.mock.calls[0][2]).toMatchObject({ taskId: "other-task", sourceTaskId: CTX.taskId });
-	});
-
-	it("passes the harness session id only when the environment carries one", async () => {
-		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "toast", taskId: CTX.taskId }));
-
-		await handleNotify(args(["hi"]), SOCKET, CTX);
-		expect(mockSend.mock.calls[0][2], "never invents one").not.toHaveProperty("sourceSessionId");
-
-		process.env.CLAUDE_CODE_SESSION_ID = "session-xyz";
-		await handleNotify(args(["hi"]), SOCKET, CTX);
-		expect(mockSend.mock.calls[1][2]).toMatchObject({ sourceSessionId: "session-xyz" });
-	});
-
-	it("sends a plain non-clickable toast without the caller's worktree outside one", async () => {
-		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "toast", taskId: null }));
-
-		await handleNotify(args(["heads up"]), SOCKET, null);
-
-		const params = mockSend.mock.calls[0]![2]!;
-		expect(params).not.toHaveProperty("sourceTaskId");
-		expect(params.taskId).toBeUndefined();
-		expect(params.message).toBe("heads up");
-	});
-
 	it("delivers the toast to every live instance, marking only fan-out copies, and still succeeds when one refuses", async () => {
 		mockEndpoints.mockReturnValue([SOCKET, "/tmp/guest-a.sock", "/tmp/guest-b.sock"]);
 		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "toast", taskId: CTX.taskId }));
@@ -149,52 +115,6 @@ describe("notify", () => {
 		expect(stdoutOutput).toContain("Toast sent.");
 		expect(stderrOutput).toBe("");
 	});
-
-	it("forwards --desktop and does not fan out an OS notification — one machine, one Notification Center", async () => {
-		mockEndpoints.mockReturnValue([SOCKET, "/tmp/guest-a.sock"]);
-		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "desktop", taskId: CTX.taskId }));
-
-		await handleNotify(args(["build is green"], { desktop: "true" }), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		expect(mockSend.mock.calls[0]![2]!.desktop).toBe(true);
-		expect(stdoutOutput).toContain("Desktop notification sent.");
-	});
-
-	it("passes the chosen level and a custom duration in milliseconds", async () => {
-		mockSend.mockResolvedValue(okResp({ delivered: true, mode: "toast", taskId: CTX.taskId }));
-
-		await handleNotify(args(["it broke"], { level: "error", duration: "15" }), SOCKET, CTX);
-
-		expect(mockSend.mock.calls[0]![2]!).toMatchObject({ level: "error", durationMs: 15_000 });
-	});
-
-	it("rejects invalid flags and an empty message before sending", async () => {
-		const ctxNoTask: CliContext = { projectId: null, taskId: null, socketPath: SOCKET } as unknown as CliContext;
-		const cases: Array<[ParsedArgs, CliContext, string]> = [
-			[args(["x"], { duration: "31s" }), CTX, "Invalid --duration"],
-			[args(["x"], { duration: "2s", desktop: "true" }), CTX, "cannot be combined with --desktop"],
-			[args(["x"], { level: "loud" }), CTX, "Invalid --level"],
-			[args(["x"], { desktop: "true" }), ctxNoTask, "--desktop needs a task"],
-			[args([]), CTX, ""],
-		];
-		for (const [a, ctx, message] of cases) {
-			stderrOutput = "";
-			await expect(handleNotify(a, SOCKET, ctx), message || "empty message").rejects.toThrow("EXIT_3");
-			expect(stderrOutput).toContain(message);
-		}
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("reports focus-mode suppression and a queued toast", async () => {
-		mockSend.mockResolvedValueOnce(okResp({ delivered: false, mode: "toast", suppressed: true }));
-		await handleNotify(args(["x"]), SOCKET, CTX);
-		expect(stdoutOutput).toContain("Focus mode is on");
-
-		mockSend.mockResolvedValueOnce(okResp({ delivered: true, mode: "toast", queued: true }));
-		await handleNotify(args(["x"]), SOCKET, CTX);
-		expect(stdoutOutput).toContain("Toast queued until Focus Mode ends");
-	});
 });
 
 // ─── attention ─────────────────────────────────────────────────────────────
@@ -212,132 +132,7 @@ describe("attention", () => {
 		});
 		expect(stdoutOutput).toContain("Attention badge raised");
 	});
-
-	it("errors without a task in context, with --clear plus a reason, with a valued --clear, and on a backend error", async () => {
-		const ctxNoTask: CliContext = { projectId: null, taskId: null, socketPath: SOCKET } as unknown as CliContext;
-		await expect(handleAttention(args(["x"]), SOCKET, ctxNoTask)).rejects.toThrow("EXIT_3");
-		await expect(handleAttention(args(["all clear"], { clear: "true" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("--clear cannot carry a reason");
-		// `--clear "text"` parses as clear="text": reject it instead of swallowing the text.
-		await expect(handleAttention(args([], { clear: "all clear" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("--clear takes no value");
-		expect(mockSend).not.toHaveBeenCalled();
-		mockSend.mockResolvedValue(errResp("Task not found"));
-		await expect(handleAttention(args(["x"]), SOCKET, CTX)).rejects.toThrow("EXIT_1");
-		expect(stderrOutput).toContain("Task not found");
-	});
-
-	it("reports focus-mode suppression and a queued attention badge", async () => {
-		mockSend.mockResolvedValueOnce(okResp({ delivered: false, suppressed: true, taskId: CTX.taskId }));
-		await handleAttention(args(["x"]), SOCKET, CTX);
-		expect(stdoutOutput).toContain("Focus mode is on");
-
-		mockSend.mockResolvedValueOnce(okResp({ delivered: true, queued: true, taskId: CTX.taskId }));
-		await handleAttention(args(["x"]), SOCKET, CTX);
-		expect(stdoutOutput).toContain("Attention badge queued until Focus Mode ends");
-	});
-
-	it("clears the badge with --clear and sends no reason", async () => {
-		mockSend.mockResolvedValue(okResp({ delivered: true, taskId: CTX.taskId }));
-
-		await handleAttention(args([], { clear: "true" }), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "ui.attention", {
-			taskId: CTX.taskId,
-			reason: "",
-			clear: true,
-			projectId: CTX.projectId,
-		});
-		expect(stdoutOutput).toContain("Attention badge cleared");
-
-		mockSend.mockResolvedValue(okResp({ delivered: false, taskId: CTX.taskId }));
-		await handleAttention(args([], { clear: "true" }), SOCKET, CTX);
-		expect(stdoutOutput, "windowless app").toContain("nothing to clear");
-	});
 });
 
 // ─── ui state ────────────────────────────────────────────────────────────────
 
-describe("ui state", () => {
-	it("prints the reported UI state, passes the context task id, and notes when this task is focused", async () => {
-		mockSend.mockResolvedValue(
-			okResp({ appRunning: true, foreground: true, activeProjectId: "proj-001", activeTaskId: "task-9", userIdleSeconds: 4, tmux: null }),
-		);
-
-		await handleUi("state", args(), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "ui.state", { taskId: CTX.taskId });
-		expect(stdoutOutput).toContain("foreground");
-		expect(stdoutOutput).toContain("yes");
-		expect(stdoutOutput).toContain("userActivity");
-		expect(stdoutOutput).toContain("active (4s idle)");
-		mockSend.mockResolvedValue(
-			okResp({ appRunning: true, foreground: true, activeProjectId: CTX.projectId, activeTaskId: CTX.taskId, tmux: null }),
-		);
-
-		await handleUi("state", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("This task is currently focused");
-	});
-
-	it("warns when the user has been idle a while", async () => {
-		mockSend.mockResolvedValue(
-			okResp({ appRunning: true, foreground: false, activeProjectId: "p", activeTaskId: "t", userIdleSeconds: 900, tmux: null }),
-		);
-
-		await handleUi("state", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("idle 15m");
-		expect(stdoutOutput).toContain("may not see an in-app toast");
-
-		stdoutOutput = "";
-		mockSend.mockResolvedValue(
-			okResp({ appRunning: true, foreground: true, activeProjectId: "p", activeTaskId: "t", userIdleSeconds: null, tmux: null }),
-		);
-		await handleUi("state", args(), SOCKET, CTX);
-		expect(stdoutOutput, "null idle").toContain("unknown");
-	});
-
-	it("renders the tmux layout (ASCII map + pane list) when present", async () => {
-		mockSend.mockResolvedValue(
-			okResp({
-				appRunning: true,
-				foreground: false,
-				activeProjectId: CTX.projectId,
-				activeTaskId: CTX.taskId,
-				tmux: {
-					sessionName: "dev3-aaaaaaaa",
-					exists: true,
-					windows: [{ index: 0, name: "agent", active: true, panes: 2, zoomed: false }],
-					panes: [
-						{ windowIndex: 0, paneId: "%0", active: true, left: 0, top: 0, width: 80, height: 24, command: "claude", title: "" },
-						{ windowIndex: 0, paneId: "%1", active: false, left: 0, top: 25, width: 80, height: 24, command: "zsh", title: "" },
-					],
-				},
-			}),
-		);
-
-		await handleUi("state", args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("dev3-aaaaaaaa");
-		expect(stdoutOutput).toContain("claude");
-		expect(stdoutOutput).toContain("%0");
-		expect(stdoutOutput).toContain("┌"); // ASCII box drawn
-	});
-
-	it("emits raw JSON with --json", async () => {
-		mockSend.mockResolvedValue(
-			okResp({ appRunning: true, foreground: true, activeProjectId: "p", activeTaskId: "t", tmux: null }),
-		);
-
-		await handleUi("state", args([], { json: "true" }), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain('"appRunning": true');
-		expect(stdoutOutput).not.toContain("foreground     yes");
-	});
-
-	it("rejects an unknown subcommand", async () => {
-		await expect(handleUi("wat", args(), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-});

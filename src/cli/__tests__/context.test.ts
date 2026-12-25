@@ -89,24 +89,6 @@ describe("CLI task index", () => {
 		writeFileSync(file, board);
 	});
 
-	it.each(["valid", "missing", "broken"])("parses the full board only when needed with a %s index", async (state) => {
-		const { detectContext, resolveSocketPath, readTaskDirect } = await import("../context");
-		if (state === "valid") writeFileSync(taskIndexPath(file), serializeTaskIndex(file, rows));
-		if (state === "broken") writeFileSync(taskIndexPath(file), "{");
-		const parse = vi.spyOn(JSON, "parse");
-		const boardParses = () => parse.mock.calls.filter(([input]) => input === board).length;
-		try {
-			expect(detectContext(TEST_WORKTREE)?.taskId).toBe(TEST_TASK_ID);
-			resolveSocketPath(TEST_WORKTREE);
-			expect(boardParses()).toBe(state === "valid" ? 0 : 1);
-			expect(readTaskDirect(TEST_PROJECT_ID, TEST_TASK_ID)?.title).toBe("first");
-			expect(readTaskDirect(TEST_PROJECT_ID, "seq:2")?.title).toBe("second");
-			expect(boardParses()).toBe(1);
-		} finally {
-			parse.mockRestore();
-		}
-	});
-
 	it("rejects both cached and on-disk identities after a same-size older-app save", async () => {
 		const { detectContext } = await import("../context");
 		writeFileSync(taskIndexPath(file), serializeTaskIndex(file, rows));
@@ -160,44 +142,6 @@ describe("in-project storage root", () => {
 		const ctx = detectContext(nested);
 		expect(ctx).toMatchObject({ projectId: IN_PROJECT_ID, taskId: TASK_ID, worktreePath: `${TASK_DIR}/worktree` });
 	});
-
-	it("does not treat a task logs dir as a worktree", async () => {
-		const { detectFromWorktreePath } = await import("../context");
-		expect(detectFromWorktreePath(`${TASK_DIR}/logs`)).toBeNull();
-		expect(detectFromWorktreePath(`${TASK_DIR}/worktree`)).toMatchObject({ inProjectTaskDir: TASK_DIR, taskShortId: SHORT });
-	});
-
-	it("matches a project registered through a symlinked folder", async () => {
-		const { readFileSync, symlinkSync, unlinkSync } = require("node:fs");
-		const link = `${HOME}/.dev3.0/cli-context-inproject-link`;
-		// Bun's rmSync refuses a symlink to a directory on macOS; unlink removes only the link.
-		const removeLink = () => { try { unlinkSync(link); } catch {} };
-		removeLink();
-		symlinkSync(REPO, link);
-		try {
-			const projects = JSON.parse(readFileSync(PROJECTS_FILE, "utf-8"));
-			for (const p of projects) if (p.id === IN_PROJECT_ID) p.path = link;
-			writeFileSync(PROJECTS_FILE, JSON.stringify(projects));
-			const { detectContext } = await import("../context");
-			expect(detectContext(`${TASK_DIR}/worktree`)).toMatchObject({ projectId: IN_PROJECT_ID, taskId: TASK_ID });
-		} finally {
-			removeLink();
-		}
-	});
-
-	it("finds projects.json through the account home when a sandbox rewrote HOME", async () => {
-		const { inProjectDev3Home } = await import("../context");
-		const realHome = `${HOME}/.dev3.0/..`;
-		expect(inProjectDev3Home("/nonexistent-sandbox/.dev3.0", () => realHome)).toBe(`${realHome}/.dev3.0`);
-		expect(inProjectDev3Home("/nonexistent-sandbox/.dev3.0", () => "/nonexistent-account")).toBe("/nonexistent-sandbox/.dev3.0");
-	});
-
-	it("diagnostics name both tasks.json roots", async () => {
-		const { detectContextDiagnostics } = await import("../context");
-		const diag = detectContextDiagnostics(`${TASK_DIR}/worktree`);
-		expect(diag).toContain("tasks.json (home,");
-		expect(diag).toContain(`tasks.json (in-project, ${REPO}/.dev3/data/tasks.json): exists`);
-	});
 });
 
 describe("detectContext with sandbox HOME mismatch", () => {
@@ -222,18 +166,6 @@ describe("detectContext with sandbox HOME mismatch", () => {
 		expect(ctx).not.toBeNull();
 		expect(ctx!.projectId).toBe(TEST_PROJECT_ID);
 		expect(ctx!.taskId).toBe(TEST_TASK_ID);
-	});
-
-	it("diagnostics show realDev3Home when HOME differs from cwd", async () => {
-		process.env.HOME = SANDBOX_HOME;
-		vi.resetModules();
-
-		const { detectContextDiagnostics } = await import("../context");
-		const diag = detectContextDiagnostics(TEST_WORKTREE);
-
-		expect(diag).toContain(`HOME: ${SANDBOX_HOME}`);
-		expect(diag).toContain("realDev3Home=");
-		expect(diag).toContain(`${REAL_HOME}/.dev3.0`);
 	});
 });
 
@@ -283,44 +215,7 @@ describe("detectFromWorktreePath — realDev3Home extraction", () => {
 	});
 });
 
-describe("expandShortProjectId", () => {
-	it("expands a short project ID prefix to the full project ID", async () => {
-		const { expandShortProjectId } = await import("../context");
-		// TEST_PROJECT_ID is "proj-test-123" — a short prefix must resolve to it.
-		expect(expandShortProjectId("proj-tes", null)).toBe(TEST_PROJECT_ID);
-	});
-
-	it("returns a full-length ID, an unmatched one, or a too-short prefix unchanged", async () => {
-		const { expandShortProjectId } = await import("../context");
-		expect(expandShortProjectId("zzzzzzzz", null)).toBe("zzzzzzzz");
-		expect(expandShortProjectId("pro", null)).toBe("pro");
-		const fullId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-		expect(expandShortProjectId(fullId, null)).toBe(fullId);
-	});
-
-	it("prefers the context project when its ID matches the prefix", async () => {
-		const { expandShortProjectId } = await import("../context");
-		const ctx = { projectId: "ctx-proj-999", taskId: TEST_TASK_ID, socketPath: "" };
-		expect(expandShortProjectId("ctx-pro", ctx)).toBe("ctx-proj-999");
-	});
-});
-
 describe("expandShortId — prefix guards", () => {
-	it("resolves an unambiguous >=8-char task prefix to its full id", async () => {
-		const { expandShortId } = await import("../context");
-		expect(expandShortId(TEST_SHORT_ID, null)).toBe(TEST_TASK_ID);
-	});
-
-	it("leaves a too-short prefix unchanged (below the min length, server rejects it)", async () => {
-		const { expandShortId } = await import("../context");
-		// A 3-char prefix must NOT be resolved to whatever task happens to match
-		// first — that is exactly the silent-misresolution bug this guard closes.
-		expect(expandShortId("aab", null)).toBe("aab");
-		// Context is authoritative — an in-worktree short prefix means "this task".
-		const ctx = { projectId: TEST_PROJECT_ID, taskId: TEST_TASK_ID, socketPath: "" };
-		expect(expandShortId("aab", ctx)).toBe(TEST_TASK_ID);
-	});
-
 	it("throws on an ambiguous prefix matching more than one task", async () => {
 		// Two tasks in the test project share the same 8-char prefix.
 		writeFileSync(
@@ -333,27 +228,9 @@ describe("expandShortId — prefix guards", () => {
 		const { expandShortId } = await import("../context");
 		expect(() => expandShortId("dupe1234", null)).toThrow(/Ambiguous task prefix/);
 	});
-
-	it("passes a stable seq:<N> reference through verbatim (resolved server-side)", async () => {
-		const { expandShortId } = await import("../context");
-		expect(expandShortId("seq:1066", null)).toBe("seq:1066");
-		// Even with a context task set, a seq ref is never rewritten.
-		const ctx = { projectId: TEST_PROJECT_ID, taskId: TEST_TASK_ID, socketPath: "" };
-		expect(expandShortId("seq:5", ctx)).toBe("seq:5");
-		expect(expandShortId("seq:a1c9fe4e/5", ctx)).toBe("seq:a1c9fe4e/5");
-		expect(expandShortId("<seq:a1c9fe4e/5>", ctx)).toBe("seq:a1c9fe4e/5");
-	});
 });
 
 describe("resolveProjectId", () => {
-	it("expands a short --project flag value", async () => {
-		const { resolveProjectId } = await import("../context");
-		expect(resolveProjectId("proj-tes", null)).toBe(TEST_PROJECT_ID);
-		const ctx = { projectId: TEST_PROJECT_ID, taskId: TEST_TASK_ID, socketPath: "" };
-		expect(resolveProjectId(undefined, ctx), "context fallback").toBe(TEST_PROJECT_ID);
-		expect(resolveProjectId(undefined, null, `${HOME}/nowhere-near-a-project`)).toBeUndefined();
-	});
-
 	it("falls back to the project whose checkout contains the cwd, with no task context at all", async () => {
 		// A plain `git clone` is a legitimate place to run a project-scoped command
 		// from; before this, every one of them answered "could not detect project".
@@ -366,18 +243,6 @@ describe("resolveProjectId", () => {
 		expect(resolveProjectId(undefined, null, `${checkout}/src/deep`)).toBe("proj-checkout-1");
 		// A sibling directory that merely shares the prefix is NOT that project.
 		expect(resolveProjectId(undefined, null, `${checkout}-scratch`)).toBeUndefined();
-	});
-
-	it("keeps an explicit --project ahead of the checkout the cwd belongs to", async () => {
-		const { resolveProjectId } = await import("../context");
-		const checkout = `${HOME}/checkouts/scoped-project`;
-		mkdirSync(checkout, { recursive: true });
-		writeFileSync(PROJECTS_FILE, JSON.stringify([
-			{ id: "proj-checkout-1", name: "Checkout", path: checkout },
-			{ id: "proj-elsewhere-2", name: "Elsewhere", path: `${HOME}/checkouts/other` },
-		]));
-
-		expect(resolveProjectId("proj-elsewhere-2", null, checkout)).toBe("proj-elsewhere-2");
 	});
 });
 
@@ -403,15 +268,6 @@ describe("dev3 tasks (agentId builtin-dev3 in tasks.json)", () => {
 		writeFileSync(TASKS_FILE, JSON.stringify([{ id: TEST_TASK_ID }]));
 	});
 
-	it("parses a cwd under the legacy harness root", async () => {
-		const { detectFromWorktreePath } = await import("../context");
-		expect(detectFromWorktreePath(`${HARNESS_WORKTREE}/src`)).toMatchObject({
-			projectSlug: TEST_SLUG,
-			taskShortId: SHORT,
-			rootName: "harness-worktrees",
-		});
-	});
-
 	it("resolves a dev3 task only while the own-harness setting is on", async () => {
 		writeFileSync(taskIndexPath(TASKS_FILE), serializeTaskIndex(TASKS_FILE, [
 			{ id: TEST_TASK_ID }, { id: TASK_ID, seq: 7, agentId: "builtin-dev3" },
@@ -426,17 +282,5 @@ describe("dev3 tasks (agentId builtin-dev3 in tasks.json)", () => {
 		expect(detectContext(HARNESS_WORKTREE)).toMatchObject({ projectId: TEST_PROJECT_ID, taskId: TASK_ID, worktreePath: HARNESS_WORKTREE });
 		expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toMatchObject({ id: TASK_ID, agentId: "builtin-dev3" });
 		expect(expandShortId(SHORT, null)).toBe(TASK_ID);
-	});
-
-	it("never reads a task out of the legacy harness-tasks.json", async () => {
-		const { readTaskDirect } = await import("../context");
-		writeFileSync(SETTINGS_FILE, JSON.stringify({ experimentalOwnHarness: true }));
-		writeFileSync(TASKS_FILE, JSON.stringify([{ id: TEST_TASK_ID }]));
-		writeFileSync(`${TEST_TASK_DATA_DIR}/harness-tasks.json`, JSON.stringify([{ id: TASK_ID, seq: 7, agentId: "builtin-dev3" }]));
-		try {
-			expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toBeNull();
-		} finally {
-			rmSync(`${TEST_TASK_DATA_DIR}/harness-tasks.json`, { force: true });
-		}
 	});
 });

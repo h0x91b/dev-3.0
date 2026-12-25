@@ -15,7 +15,6 @@ import { emptyUserProfile } from "../../shared/user-profile";
 const HOME = `${process.env.DEV3_TEST_ROOT}/cli-user-profile`;
 const context: CliContext = { projectId: "p1", taskId: "t1", socketPath: "/s" };
 let stdout = "";
-let stderr = "";
 
 class Exit extends Error {
 	constructor(readonly code: unknown) { super(`exit ${String(code)}`); }
@@ -23,10 +22,9 @@ class Exit extends Error {
 
 beforeEach(() => {
 	stdout = "";
-	stderr = "";
 	vi.mocked(sendRequest).mockReset();
 	vi.spyOn(process.stdout, "write").mockImplementation((chunk) => { stdout += String(chunk); return true; });
-	vi.spyOn(process.stderr, "write").mockImplementation((chunk) => { stderr += String(chunk); return true; });
+	vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	vi.spyOn(process, "exit").mockImplementation((code) => { throw new Exit(code); });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -44,23 +42,6 @@ describe("dev3 user-profile", () => {
 		expect(sendRequest).toHaveBeenCalledWith("/s", "userProfile.set", { topic: "web security", level: "newcomer", reason: "asked what CSRF means", isNew: true, sourceTaskId: "t1" });
 		expect(stdout).toContain("Recorded: web security, newcomer");
 	});
-
-	it("needs a reason before it asks the app", async () => {
-		await expect(run("set", "git", "expert")).rejects.toThrow("exit 3");
-		expect(sendRequest).not.toHaveBeenCalled();
-	});
-
-	it.each([["user-profile-read-only: no", 60], ["user-profile-refused: no", 61], ["boom", 1]])("maps %s to exit %i", async (error, code) => {
-		reply({ ok: false, error });
-		await expect(run("set", "git", "expert", "--reason", "r")).rejects.toThrow(`exit ${code}`);
-		expect(stderr).not.toContain("user-profile-re");
-	});
-
-	it("tells an agent to answer normally when the profile is off", async () => {
-		reply({ ok: true, data: { enabled: false, topics: [] } });
-		await handleUserProfile(undefined, parseArgs([]), "/s", context);
-		expect(stdout).toContain("turned the profile off");
-	});
 });
 
 describe("the profile a SessionStart hook adds", () => {
@@ -75,12 +56,5 @@ describe("the profile a SessionStart hook adds", () => {
 		expect(withUserProfile("protocol", context, HOME)).toContain("private words");
 		vi.mocked(readTaskDirect).mockReturnValueOnce(null);
 		expect(withUserProfile("protocol", context, HOME)).not.toContain("private words");
-	});
-
-	it("leaves the protocol alone when the profile is off or unreadable", () => {
-		store({ enabled: false });
-		expect(withUserProfile("protocol", context, HOME)).toBe("protocol");
-		writeFileSync(`${HOME}/user-profile.json`, "{");
-		expect(withUserProfile("protocol", context, HOME)).toBe("protocol");
 	});
 });

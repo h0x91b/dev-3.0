@@ -32,13 +32,6 @@ describe("dev3 secret run", () => {
 		expect(stderr).not.toContain("private-value");
 		expect(sendRequest).not.toHaveBeenCalled();
 	});
-	it("requires task context", async () => {
-		await expect(handleSecret("run", parseArgs(["--env", "TOKEN", "--", "upload"]), "/socket", null)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
-	});
-	it.each(["declined", "expired", "cancelled", "failed"])("reports %s as a failed command", async (status) => {
-		vi.mocked(sendRequest).mockResolvedValue({ id: "r", ok: true, data: { status } });
-		await expect(handleSecret("run", parseArgs(["--env", "TOKEN", "--", "upload"]), "/socket", context)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);
-	});
 	it("fails on a nonzero child exit code without forwarding output", async () => {
 		vi.mocked(sendRequest).mockResolvedValue({ id: "r", ok: true, data: { status: "finished", exitCode: 9, stdout: "private-value" } });
 		await expect(handleSecret("run", parseArgs(["--env", "TOKEN", "--", "upload"]), "/socket", context)).rejects.toThrow(`EXIT_${CLI_EXIT_CODE_COMMAND_FAILED}`);

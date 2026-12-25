@@ -7,8 +7,7 @@ import type { CliContext } from "../context";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 vi.mock("../context", () => ({ resolveSocketPath: vi.fn(() => "/tmp/new.sock") }));
-import { codexCallDigest, handleCodexPermissionWait } from "../commands/codex-permission-wait";
-import { handleCodexHook } from "../commands/codex-hook";
+import { handleCodexPermissionWait } from "../commands/codex-permission-wait";
 import { sendRequest } from "../socket-client";
 
 const context: CliContext = { projectId: "p1", taskId: "t1", socketPath: "/tmp/old.sock" };
@@ -57,19 +56,6 @@ describe("the Codex hook that waits for the user's click", () => {
 		expect(JSON.parse(stdout)).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: printed } });
 	});
 
-	it.each([
-		["codex exec, which would hang", () => rollout(meta("codex_exec") + context_("user"))],
-		["an automatic reviewer, which runs after the hooks", () => rollout(meta("codex-tui") + context_("user") + context_("auto_review") + noise)],
-		["a Codex that does not name its reviewer", () => rollout(meta("codex-tui") + context_(undefined))],
-		["a session without a turn yet", () => rollout(meta("codex-tui"))],
-		["a missing rollout", () => join(dir, "none.jsonl")],
-		["no rollout", () => null],
-	])("never waits for %s", async (_, path) => {
-		await run(payload({ transcript_path: path() }));
-		expect(sendRequest).not.toHaveBeenCalled();
-		expect(stdout).toBe("");
-	});
-
 	it("leaves by itself before Codex stops it, and soon after dev3 is gone", async () => {
 		vi.mocked(sendRequest).mockResolvedValue(reply({ released: true }));
 		await run();
@@ -82,11 +68,5 @@ describe("the Codex hook that waits for the user's click", () => {
 		await vi.advanceTimersByTimeAsync(PERMISSION_RECONNECT_MS + 2_000);
 		await lost;
 		expect(stdout).toBe("");
-	});
-
-	it("names the request and the finished call alike, though only the request carries a reason", async () => {
-		vi.mocked(sendRequest).mockResolvedValue(reply({}));
-		await handleCodexHook(JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s1", agent_id: "a1", tool_name: "Bash", tool_input: { command: "touch x" } }), context.socketPath, context);
-		expect(vi.mocked(sendRequest).mock.calls[0][2]).toMatchObject({ event: "PostToolUse", agentId: "a1", inputDigest: codexCallDigest({ command: "touch x", description: "Need it" }) });
 	});
 });

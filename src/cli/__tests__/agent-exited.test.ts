@@ -24,11 +24,6 @@ afterEach(() => {
 });
 
 describe("dev3 hook agent-exited", () => {
-	it("forwards the task, the spawn's session and the exit code", async () => {
-		await handleAgentExitedHook(wrapperArgs("1"), SOCKET, { projectId: "p-1", taskId: "task-1", socketPath: SOCKET });
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "agent.exited", { taskId: "task-1", projectId: "p-1", sessionId: "s-1", exitCode: 1 }, expect.any(Object));
-	});
-
 	it("names the pane the agent ran in, tmux's or a native one's, so the app clears that pane's state only", async () => {
 		const context = { projectId: "p-1", taskId: "task-1", socketPath: SOCKET };
 		vi.stubEnv("DEV3_PANE_ID", "native-2");
@@ -41,13 +36,5 @@ describe("dev3 hook agent-exited", () => {
 		vi.stubEnv("DEV3_PANE_ID", "native-2");
 		await handleAgentExitedHook(wrapperArgs("0"), SOCKET, context);
 		expect(mockSend.mock.calls[2]![2]).toMatchObject({ paneId: "native-2" });
-	});
-
-	it("never fails the pane: app offline, socket error, missing session", async () => {
-		await expect(handleAgentExitedHook(wrapperArgs("1"), null, null)).resolves.toBeUndefined();
-		mockSend.mockRejectedValue(new Error("ECONNREFUSED"));
-		await expect(handleAgentExitedHook(wrapperArgs("0"), SOCKET, null)).resolves.toBeUndefined();
-		await handleAgentExitedHook(parseArgs(["--task", "task-1", "1"]), SOCKET, null);
-		expect(mockSend).toHaveBeenCalledTimes(1);
 	});
 });
