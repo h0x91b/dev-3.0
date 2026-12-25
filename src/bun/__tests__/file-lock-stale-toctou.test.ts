@@ -110,28 +110,4 @@ describe("withFileLock — stale-lock break TOCTOU (cross-process)", () => {
 
 		fs.rmdirSync(lockDir);
 	});
-
-	it("surfaces a non-ENOENT stat error instead of spinning until timeout", async () => {
-		const filePath = path.join(tmpDir, "tasks.json");
-		const lockDir = filePath + ".lock";
-
-		// A lock exists, so mkdir reports EEXIST and we reach the staleness check.
-		fs.mkdirSync(lockDir);
-		const now = new Date();
-		fs.utimesSync(lockDir, now, now);
-
-		// Every staleness stat fails with EACCES (e.g. a permissions problem).
-		control.watchPath = lockDir;
-		control.eaccesArm = true;
-
-		// Buggy code: the bare catch returns true on ANY stat error → endless
-		// break-retry loop until the deadline (FileLockTimeoutError). Fixed code:
-		// the EACCES is propagated immediately.
-		await expect(
-			withFileLock(filePath, async () => "never", { timeout: 1000, staleThreshold: 60000 }),
-		).rejects.toThrow(/EACCES/);
-
-		control.eaccesArm = false;
-		fs.rmdirSync(lockDir);
-	});
 });

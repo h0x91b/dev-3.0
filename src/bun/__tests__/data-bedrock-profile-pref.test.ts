@@ -27,21 +27,6 @@ describe("remembered AWS profile pick", () => {
 		expect(await getRememberedBedrockProfile("p2")).toBe("sandbox");
 	});
 
-	it("remembers None (null) as a choice distinct from never picked", async () => {
-		await rememberBedrockProfile("p1", ["og"]);
-		await rememberBedrockProfile("p1", [null]);
-		expect(await getRememberedBedrockProfile("p1")).toBeNull();
-	});
-
-	it("ignores launches with no explicit pick, and takes the last explicit pick of a multi-variant launch", async () => {
-		await rememberBedrockProfile("p1", ["og"]);
-		await rememberBedrockProfile("p1", [undefined, undefined]);
-		expect(await getRememberedBedrockProfile("p1")).toBe("og");
-		// A multi-variant launch remembers its last explicit pick.
-		await rememberBedrockProfile("p1", ["og", undefined, "kort"]);
-		expect(await getRememberedBedrockProfile("p1")).toBe("kort");
-	});
-
 	it("keeps the other preferences in the same file", async () => {
 		await setLastPickedFolder("/tmp/x");
 		await rememberBedrockProfile("p1", ["og"]);

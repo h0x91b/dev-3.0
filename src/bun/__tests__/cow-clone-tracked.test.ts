@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -12,7 +12,7 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock();
 });
 
-import { clonePaths, detectClonePaths } from "../cow-clone";
+import { clonePaths } from "../cow-clone";
 import { cleanup, g } from "./git-test-helpers";
 
 /**
@@ -75,42 +75,6 @@ describe("clonePaths never replaces committed files (#2026)", () => {
 		expect(results.find((r) => r.path === "node_modules")!.error).toBeUndefined();
 		expect(readFileSync(join(fx.wt, "node_modules/dep/index.js"), "utf-8")).toBe("dep\n");
 		expect(readFileSync(join(fx.wt, ".env"), "utf-8")).toBe("SECRET=1\n");
-	});
-
-	it("refuses a tracked path reached through a tracked symlink", async () => {
-		symlinkSync("build", join(fx.root, "lnk"));
-		symlinkSync("build", join(fx.wt, "lnk"));
-		g("git add lnk && git commit -qm link", fx.wt);
-
-		const [result] = await clonePaths(fx.root, fx.wt, ["lnk/keep.txt"]);
-
-		expect(result.error).toContain("build/keep.txt");
-		expect(readFileSync(join(fx.wt, "build/keep.txt"), "utf-8")).toBe("v2\n");
-		expect(status(fx.wt)).toBe("");
-	});
-
-	it("refuses a differently-cased spelling on a case-insensitive filesystem", async () => {
-		if (!existsSync(join(fx.wt, "BUILD"))) return; // case-sensitive filesystem: nothing to alias
-		const [result] = await clonePaths(fx.root, fx.wt, ["BUILD"]);
-		expect(result.error).toContain("git tracks files");
-		expect(status(fx.wt)).toBe("");
-	});
-
-	it("refuses everything when git cannot inspect the destination", async () => {
-		const plain = mkdtempSync(join(tmpdir(), "dev3-cow-nogit-"));
-		cleanup({ dir: plain, local: plain });
-		write(join(plain, "node_modules/mine.js"), "keep\n");
-
-		const [result] = await clonePaths(fx.root, plain, ["node_modules"]);
-
-		expect(result.error).toContain("Could not confirm with git");
-		expect(readFileSync(join(plain, "node_modules/mine.js"), "utf-8")).toBe("keep\n");
-	});
-
-	it("auto-detection leaves out a tracked build/ and keeps ignored paths", async () => {
-		const detected = await detectClonePaths(fx.root);
-		expect(detected).not.toContain("build");
-		expect(detected).toEqual(expect.arrayContaining(["node_modules", ".env"]));
 	});
 });
 

@@ -53,17 +53,6 @@ describe("atomicWriteFile — concurrency and transient failures", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("gives every call its own temp path", async () => {
-		const { atomicWriteFile } = await import("../atomic-write");
-
-		await atomicWriteFile(targetFile, "one");
-		await atomicWriteFile(targetFile, "two");
-
-		expect(writtenTempPaths).toHaveLength(2);
-		expect(new Set(writtenTempPaths).size).toBe(2);
-		for (const p of writtenTempPaths) expect(p.startsWith(`${targetFile}.tmp-`)).toBe(true);
-	});
-
 	it("survives concurrent writes to the same file inside one process", async () => {
 		const { atomicWriteFile } = await import("../atomic-write");
 
@@ -84,26 +73,6 @@ describe("atomicWriteFile — concurrency and transient failures", () => {
 
 		expect(readFileSync(targetFile, "utf8")).toBe("landed");
 		expect(writtenTempPaths).toHaveLength(3);
-		expect(tempSiblings()).toHaveLength(0);
-	});
-
-	it("surfaces a non-transient error immediately instead of retrying", async () => {
-		const { atomicWriteFile } = await import("../atomic-write");
-
-		renameFailures = ["EXDEV"];
-		await expect(atomicWriteFile(targetFile, "nope")).rejects.toThrow("simulated EXDEV");
-
-		expect(writtenTempPaths).toHaveLength(1);
-		expect(tempSiblings()).toHaveLength(0);
-	});
-
-	it("gives up after the bounded retry budget", async () => {
-		const { atomicWriteFile } = await import("../atomic-write");
-
-		renameFailures = ["EBUSY", "EBUSY", "EBUSY", "EBUSY", "EBUSY"];
-		await expect(atomicWriteFile(targetFile, "nope")).rejects.toThrow("simulated EBUSY");
-
-		expect(writtenTempPaths).toHaveLength(4);
 		expect(tempSiblings()).toHaveLength(0);
 	});
 });

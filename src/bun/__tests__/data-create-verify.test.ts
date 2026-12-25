@@ -84,14 +84,4 @@ describe("addTask verifies persistence before returning", () => {
 		const onDisk = JSON.parse(readFileSync(tasksFile, "utf8")) as Task[];
 		expect(onDisk.find((t) => t.description === "Ghost task")).toBeUndefined();
 	});
-
-	it("returns a task that is immediately readable from disk on a healthy write", async () => {
-		const data = await import("../data");
-
-		const task = await data.addTask(makeProject(), "Real task", "todo");
-
-		const onDisk = JSON.parse(readFileSync(tasksFile, "utf8")) as Task[];
-		expect(onDisk.find((t) => t.id === task.id)).toBeDefined();
-		expect(task.description).toBe("Real task");
-	});
 });

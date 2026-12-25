@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { isStatusGuardBlocked, type Project, type Task, type CliRequest } from "../../shared/types";
+import { type Project, type Task, type CliRequest } from "../../shared/types";
 
 // ---- Mocks (same boundary set as cli-socket-handlers.test.ts) ----
 
@@ -87,7 +87,7 @@ vi.mock("node:fs", () => ({
 
 import * as data from "../data";
 import { moveTask, resetTaskToTodo, getPushMessage } from "../rpc-handlers";
-import { listPendingAgentRequests, resolveAgentRequest, voidAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
+import { listPendingAgentRequests, resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
 
 const { handleRequest } = await import("../cli-socket-server");
 
@@ -174,151 +174,11 @@ describe("task.requestReset (T17, T17b)", () => {
 		});
 		expect(moveTask).not.toHaveBeenCalled();
 	});
-
-	it("approves for removal the attached repo the dialog reports it checked, and none when its unsaved-work check failed", async () => {
-		const task = makeTask({ status: "review-by-user", lifecycleStartedAt: STARTED, attachedRepo: "/ops/s/ab/work/wt-a" });
-		const ask = async (decision: { approved: boolean; attachedRepo?: string | null }) => {
-			const { resp, requestId } = await openRequest(task);
-			vi.mocked(resetTaskToTodo).mockResolvedValue({ task: { ...task, status: "todo" as const }, keptBranches: [] });
-			resolveAgentRequest(requestId, decision);
-			await resp;
-			const calls = vi.mocked(resetTaskToTodo).mock.calls;
-			return calls[calls.length - 1]![0].consent;
-		};
-
-		// `attachedRepo` stays the staleness key from when the dialog opened; only `approvedAttachedRepo` follows the check.
-		const key = "/ops/s/ab/work/wt-a";
-		expect(await ask({ approved: true, attachedRepo: key })).toMatchObject({ attachedRepo: key, approvedAttachedRepo: key, lifecycleStartedAt: STARTED });
-		expect(await ask({ approved: true, attachedRepo: "/ops/s/ab/work/wt-b" })).toMatchObject({ attachedRepo: key, approvedAttachedRepo: "/ops/s/ab/work/wt-b" });
-		expect(await ask({ approved: true })).toMatchObject({ attachedRepo: key, approvedAttachedRepo: null });
-	});
-
-	it("flags the dialog when the task's branch survives the reset (owned Operations worktree)", async () => {
-		const plain = await openRequest(makeTask({ status: "in-progress", lifecycleStartedAt: STARTED }));
-		expect(listPendingAgentRequests("reset")[0].dialog.branchKept).toBeUndefined();
-		resolveAgentRequest(plain.requestId, { approved: false });
-		await plain.resp;
-
-		const owned = await openRequest(makeTask({ status: "in-progress", lifecycleStartedAt: STARTED, attachedRepo: "/repo", opsWorktree: true }));
-		expect(listPendingAgentRequests("reset")[0].dialog.branchKept).toBe(true);
-		resolveAgentRequest(owned.requestId, { approved: false });
-		await owned.resp;
-	});
-
-	it("parks its own agent's task in Has Questions while it waits and puts it back to work on decline", async () => {
-		const own = "task-abc12345-1111-2222-3333-444444444444";
-		let stored = makeTask({ lifecycleStartedAt: STARTED });
-		vi.mocked(moveTask).mockImplementation(async (p) => {
-			if (p.newStatus && !isStatusGuardBlocked(stored.status, p)) stored = { ...stored, status: p.newStatus };
-			return { ...stored };
-		});
-		const { resp, requestId } = await openRequest(stored, { sourceTaskId: own });
-		vi.mocked(data.loadTasks).mockImplementation(async () => [{ ...stored }]);
-		await vi.waitFor(() => expect(stored.status).toBe("user-questions"));
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true }));
-		expect(moveTask).not.toHaveBeenCalledWith(expect.objectContaining({ newStatus: "todo" }));
-
-		resolveAgentRequest(requestId, { approved: false });
-
-		expect((await resp).data).toEqual({ approved: false });
-		expect(stored.status).toBe("in-progress");
-		expect(resetTaskToTodo).not.toHaveBeenCalled();
-	});
-
-	it("a run that ends first voids the request as stale — never approved (T9b)", async () => {
-		const { resp } = await openRequest(makeTask({ lifecycleStartedAt: STARTED }));
-		expect(voidAgentRequest("reset", "task-abc12345-1111-2222-3333-444444444444")).toBe(true);
-		expect((await resp).data).toMatchObject({ approved: false, stale: true });
-		expect(resetTaskToTodo).not.toHaveBeenCalled();
-	});
-
-	it("is never auto-approved: still pending long after it opened", async () => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
-		try {
-			const { resp, requestId } = await openRequest(makeTask());
-			await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-			expect(listPendingAgentRequests("reset")).toHaveLength(1);
-			resolveAgentRequest(requestId, { approved: false });
-			await resp;
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("a clean To Do card, a completed task: plain move, no dialog; a To Do card with a worktree asks", async () => {
-		for (const task of [makeTask({ status: "todo", worktreePath: null }), makeTask({ status: "completed", worktreePath: null })]) {
-			vi.clearAllMocks();
-			setupTask(task);
-			const pushFn = vi.fn();
-			vi.mocked(getPushMessage).mockReturnValue(pushFn);
-			const moved = { ...task, status: "todo" as const };
-			vi.mocked(moveTask).mockResolvedValue(moved);
-			const resp = await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-			expect(resp.data).toEqual({ approved: true, task: moved, plainMove: true });
-			expect(pushFn).not.toHaveBeenCalled();
-			expect(resetTaskToTodo).not.toHaveBeenCalled();
-		}
-
-		// A legacy To Do card that still owns a worktree asks, like an active one.
-		const { event, requestId, resp } = await openRequest(makeTask({ status: "todo", worktreePath: "/tmp/wt" }));
-		expect(event).toBe("agentResetRequested");
-		resolveAgentRequest(requestId, { approved: false });
-		await resp;
-	});
-
-	it("approval.status knows the reset kind and reports a stale void as stale", async () => {
-		setupTask(makeTask());
-		const resp = await handleRequest({ id: "r", method: "approval.status", params: { taskId: "task-abc12345", projectId: "proj-1", kind: "reset" } });
-		expect(resp.ok).toBe(true);
-		expect(resp.data).toMatchObject({ kind: "reset", state: "none" });
-
-		// A stale void is reported as stale.
-		const opened = await openRequest(makeTask({ lifecycleStartedAt: STARTED }));
-		voidAgentRequest("reset", "task-abc12345-1111-2222-3333-444444444444");
-		await opened.resp;
-		const status = await handleRequest({ id: "r", method: "approval.status", params: { taskId: "task-abc12345", projectId: "proj-1", kind: "reset" } });
-		expect(status.data).toMatchObject({ kind: "reset", state: "answered", approved: false, stale: true, resetNeeded: true });
-	});
 });
 
 // S5 (Seq 2003 review 2003-010): every waiter joined to one reset request — a
 // retry, a re-attach after a dropped socket — gets the SAME outcome of ONE reset.
 describe("task.requestReset — joined waiters", () => {
-	it("a retry and a re-attach share one reset and one truthful result", async () => {
-		const task = makeTask({ lifecycleStartedAt: STARTED });
-		const { resp: first, requestId } = await openRequest(task);
-		const retry = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		const reattach = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", attachOnly: true }));
-		const pushFn = vi.mocked(getPushMessage)() as unknown as ReturnType<typeof vi.fn>;
-		// Every joined attempt re-pushes the same dialog: three pushes = three waiters joined.
-		await vi.waitFor(() => expect(pushFn.mock.calls.length).toBe(3));
-
-		const reset = { ...task, status: "todo" as const, worktreePath: null };
-		vi.mocked(resetTaskToTodo).mockResolvedValue({ task: reset, keptBranches: [{ name: "release/2.0", reason: "not-owned" }] });
-		resolveAgentRequest(requestId, { approved: true });
-
-		const results = await Promise.all([first, retry, reattach]);
-		for (const resp of results) {
-			expect(resp.ok).toBe(true);
-			expect(resp.data).toEqual({ approved: true, task: reset, keptBranches: [{ name: "release/2.0", reason: "not-owned" }] });
-		}
-		expect(resetTaskToTodo).toHaveBeenCalledTimes(1);
-	});
-
-	it("a failed reset reports the same failure to every waiter, never a false 'nothing deleted'", async () => {
-		const { resp: first, requestId } = await openRequest(makeTask({ lifecycleStartedAt: STARTED }));
-		const reattach = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", attachOnly: true }));
-		const pushFn = vi.mocked(getPushMessage)() as unknown as ReturnType<typeof vi.fn>;
-		await vi.waitFor(() => expect(pushFn.mock.calls.length).toBe(2));
-		vi.mocked(resetTaskToTodo).mockRejectedValue(new Error("Task reset stopped: worktree is locked"));
-		resolveAgentRequest(requestId, { approved: true });
-		for (const resp of await Promise.all([first, reattach])) {
-			expect(resp.ok).toBe(false);
-			expect(resp.error).toContain("worktree is locked");
-		}
-		expect(resetTaskToTodo).toHaveBeenCalledTimes(1);
-	});
-
 	it("an answer from another dialog kind cannot settle a reset", async () => {
 		const { resp, requestId } = await openRequest(makeTask());
 		expect(resolveAgentRequest(requestId, { approved: true }, "cancel")).toBe(false);

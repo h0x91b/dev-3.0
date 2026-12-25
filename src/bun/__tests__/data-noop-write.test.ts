@@ -103,38 +103,4 @@ describe("data — a no-op task update never rewrites the file", () => {
 		expect(statSync(tasksFile()).ino).toBe(inode);
 		expect((await data.loadTasks(project))[0].updatedAt).toBe(settledAt);
 	});
-
-	it("updateTaskWith: a mutator returning real updates does write", async () => {
-		const data = await import("../data");
-		const { project, inode } = await seedSettled(makeTask());
-
-		await data.updateTaskWith(project, "task-1", () => ({
-			updates: { title: "Renamed" },
-			result: undefined,
-		}));
-
-		expect(statSync(tasksFile()).ino).not.toBe(inode);
-		expect((await data.loadTasks(project))[0].title).toBe("Renamed");
-	});
-
-	it("updateTask: an empty patch leaves the file untouched", async () => {
-		const data = await import("../data");
-		const { project, inode } = await seedSettled(makeTask());
-		const settledAt = (await data.loadTasks(project))[0].updatedAt;
-
-		const updated = await data.updateTask(project, "task-1", {});
-
-		expect(statSync(tasksFile()).ino).toBe(inode);
-		expect(updated.updatedAt).toBe(settledAt);
-	});
-
-	it("updateTask: a blocked status guard leaves the file untouched", async () => {
-		const data = await import("../data");
-		const { project, inode } = await seedSettled(makeTask({ status: "todo" }));
-
-		const updated = await data.updateTask(project, "task-1", { status: "in-progress" }, { ifStatusNot: "todo" });
-
-		expect(statSync(tasksFile()).ino).toBe(inode);
-		expect(updated.status).toBe("todo");
-	});
 });

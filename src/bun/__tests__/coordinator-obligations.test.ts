@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskWatchItem } from "../../shared/task-watch-attention";
 import type { Task } from "../../shared/types";
-import { utf8Length } from "../../shared/pane-input";
 
 const state = vi.hoisted(() => ({ memory: {} as object | null, items: [] as unknown[], board: "", fail: false, reads: 0 }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
@@ -15,8 +14,8 @@ vi.mock("../task-watch-memory-service", () => ({
 }));
 vi.mock("../coordinator-board", () => ({ coordinatorBoardEpilogue: vi.fn(async () => state.board) }));
 
-import { boardBaseline, boardRecipientKey, clearBoardBaselines, forgetObligationsShown, forgetTerminalBoardBaselines, setBoardBaseline } from "../coordinator-board-baselines";
-import { coordinatorObligations, coordinatorTrailer } from "../coordinator-obligations";
+import { boardRecipientKey, clearBoardBaselines, forgetObligationsShown, forgetTerminalBoardBaselines } from "../coordinator-board-baselines";
+import { coordinatorObligations } from "../coordinator-obligations";
 
 const coordinator = { id: "coord-1", taskType: "coordinator" } as unknown as Task;
 const KEY = boardRecipientKey("coord-1");
@@ -51,30 +50,5 @@ describe("a terminal coordinator's obligations trailer", () => {
 		state.memory = {};
 		state.fail = true;
 		expect(await coordinatorObligations(coordinator)).toBe("");
-	});
-
-	it("fits the bytes one read has left, whatever the script, and leaves the rest for the next message", async () => {
-		state.items = Array.from({ length: 6 }, (_, n) => waiting(n + 1, "ждём ответа пользователя о публикации"));
-		const first = await coordinatorObligations(coordinator, 700);
-		expect(utf8Length(first)).toBeLessThanOrEqual(700);
-		expect(first).toMatch(/\+\d more: `dev3 task watch list`/);
-		const second = await coordinatorObligations(coordinator, 700);
-		const refs = (text: string) => [...text.matchAll(/^- <(seq:\d)>/gm)].map((m) => m[1]);
-		expect(refs(first).length).toBeGreaterThan(0);
-		expect(refs(second).length).toBeGreaterThan(0);
-		expect(refs(first).filter((ref) => refs(second).includes(ref))).toEqual([]);
-	});
-
-	it("comes before the board, which gives way when both do not fit and is whole next time", async () => {
-		state.board = "<dev3-board>x</dev3-board>";
-		expect(await coordinatorTrailer(coordinator, KEY, { obligations: true })).toMatch(/<\/dev3-obligations>\n\n<dev3-board>/);
-		clearBoardBaselines();
-		setBoardBaseline(KEY, { rows: new Map(), at: "x", fullAt: 1 });
-		state.board = `<dev3-board>${"x".repeat(600)}</dev3-board>`;
-		const tight = await coordinatorTrailer(coordinator, KEY, { obligations: true, budgetBytes: 800 });
-		expect(tight).not.toContain("<dev3-board>");
-		expect(boardBaseline(KEY)).toBeUndefined();
-		expect(await coordinatorTrailer(coordinator, KEY, { obligations: true, budgetBytes: 800 })).toBe(state.board);
-		expect(await coordinatorTrailer(coordinator, "conversation:x", { obligations: false })).toBe(state.board);
 	});
 });

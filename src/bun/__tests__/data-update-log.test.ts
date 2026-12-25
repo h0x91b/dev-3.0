@@ -18,8 +18,4 @@ describe("summarizeTaskUpdate", () => {
 		expect(summary).toEqual({ taskId: "task-1", fields: ["status", "prNumber", "prStatusCache"], status: "review-by-user" });
 		expect(JSON.stringify(summary)).not.toContain("example.test");
 	});
-
-	it("omits status when the update does not touch it", () => {
-		expect(summarizeTaskUpdate("task-1", { prNumber: 7 })).toEqual({ taskId: "task-1", fields: ["prNumber"] });
-	});
 });

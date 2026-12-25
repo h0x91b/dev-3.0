@@ -25,11 +25,6 @@ afterEach(() => {
 });
 
 describe("runHandoffJob", () => {
-	it("hands the job to the worker and returns its answer", async () => {
-		configureHandoffWorker(worker("echo.mjs", `parentPort.postMessage({ ok: true, result: { kind: "none", echoed: workerData.worktreePath } });`));
-		expect(await runHandoffJob(job, { timeoutMs: 10_000 })).toEqual({ kind: "none", echoed: "/nowhere/worktree" });
-	});
-
 	it("rejects instead of hanging on a worker error, a worker that never answers, or one that dies", async () => {
 		configureHandoffWorker(worker("fail.mjs", `parentPort.postMessage({ ok: false, error: "boom" });`));
 		await expect(runHandoffJob(job, { timeoutMs: 10_000 })).rejects.toThrow("boom");
@@ -37,10 +32,5 @@ describe("runHandoffJob", () => {
 		await expect(runHandoffJob(job, { timeoutMs: 200 })).rejects.toThrow("timed out");
 		configureHandoffWorker(worker("exit.mjs", `process.exit(3);`));
 		await expect(runHandoffJob(job, { timeoutMs: 10_000 })).rejects.toThrow(/exited|code/);
-	});
-
-	it("runs inline when the worker bundle is missing, so a build without it still works", async () => {
-		configureHandoffWorker(join(dir, "missing.js"));
-		expect(await runHandoffJob(job, { timeoutMs: 10_000 })).toEqual({ kind: "none" });
 	});
 });

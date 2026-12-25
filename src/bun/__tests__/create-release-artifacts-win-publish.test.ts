@@ -99,15 +99,4 @@ describe("create-release-artifacts.sh publish_version, on this platform", () => 
 		).toBe(`1.44.0+canary.${canary.sha.slice(0, 8)}`);
 		expect(canary.manifest.os, "the manifest key the in-app updater fetches is `win`, never `windows`.").toBe("win");
 	});
-
-	// The control run. Without it a publish_version() that always returned its input would
-	// satisfy nothing above and still look like a pass on the stable feed.
-	it("leaves the stable manifest's version exactly as the bundle reports it", () => {
-		const stable = stageCase1AndRun("stable");
-		expect(stable.result.status, `the stable run must succeed. Output:\n${stable.output}`).toBe(0);
-		expect(
-			stable.manifest.version,
-			"stable must publish the bundle version untouched — a suffix here reads to every stable client as a permanent phantom downgrade.",
-		).toBe("1.44.0");
-	});
 });

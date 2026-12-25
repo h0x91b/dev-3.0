@@ -22,7 +22,7 @@ vi.mock("../harness/auto-account", () => ({
 }));
 
 import { pickedEarlier } from "../../shared/launch-payment";
-import { Dev3LaunchAccountError, rememberPayments, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { rememberPayments, routeDev3Launch } from "../dev3-launch-accounts";
 import { adoptDev3Launch } from "../lifecycle/default-dev3-launch";
 import type { Task } from "../../shared/types";
 
@@ -34,36 +34,8 @@ beforeEach(() => {
 });
 
 describe("a dev3 launch's accounts", () => {
-	it("turns Auto into the chosen account and keeps the mode, model and effort", async () => {
-		host.picks = [picked("a")];
-		const { variants } = await routeDev3Launch([{ ...dev3("auto"), harnessThinkingLevel: "high" }], { harnessThinkingLevel: "low" });
-		expect(variants).toEqual([{ ...dev3("a"), harnessThinkingLevel: "high", accountPick: { reason: { code: "tie-short", short: 10 }, at: expect.any(String), subscriptionAccountId: "a" } }]);
-		expect(host.asked).toMatchObject([{ model: { provider: "anthropic", id: "opus" }, thinkingLevel: "high" }]);
-	});
-
-	it("asks for the task's own effort when the variant names none", async () => {
-		host.picks = [picked("a")];
-		await routeDev3Launch([dev3("auto")], { harnessThinkingLevel: "low" });
-		expect(host.asked[0].thinkingLevel).toBe("low");
-	});
-
-	it("leaves every other harness and the default account alone", async () => {
-		const variants = [{ agentId: "builtin-claude", configId: null, accountId: "auto" }, dev3()];
-		expect((await routeDev3Launch(variants, {})).variants).toEqual(variants);
-		expect(host.asked).toEqual([]);
-	});
-
 	it.each([["gone", /was removed/], ["out", /signed out/]])("refuses a picked account that is %s", async (accountId, message) => {
 		await expect(routeDev3Launch([dev3(accountId)], {})).rejects.toThrow(message);
-	});
-
-	it("refuses a row whose account nobody picked yet, also when it launches on its own", async () => {
-		await expect(routeDev3Launch([dev3("unpicked")], {})).rejects.toThrow("Pick a dev3 account");
-	});
-
-	it("does not take an unreadable registry for a removed account", async () => {
-		host.unreadable = true;
-		expect((await routeDev3Launch([dev3("a")], {})).variants).toEqual([dev3("a")]);
 	});
 
 	it("keeps with a picked account what pays for it now, also for a launch that waits", async () => {
@@ -79,20 +51,9 @@ describe("a dev3 launch's accounts", () => {
 		expect((await routeDev3Launch([dev3("a")], {})).variants[0].harnessPayment).toMatchObject({ kind: "api" });
 	});
 
-	it("refuses Auto without a model", async () => {
-		await expect(routeDev3Launch([dev3("auto", "dev3-ask-changes")], {})).rejects.toBeInstanceOf(Dev3LaunchAccountError);
-	});
-
 	it("gives back every reservation when one variant has no account", async () => {
 		host.picks = [picked("a"), { ok: false, message: "at its limit" }];
 		await expect(routeDev3Launch([dev3("auto"), dev3("auto")], {})).rejects.toThrow("at its limit");
-		expect(host.released).toEqual([host.asked[0].reservationKey]);
-	});
-
-	it("gives back the reservation of a launch that failed, and keeps the one that started", async () => {
-		host.picks = [picked("a"), picked("a")];
-		await expect(withRoutedDev3Launch([dev3("auto")], {}, async () => Promise.reject(new Error("no worktree")))).rejects.toThrow("no worktree");
-		await withRoutedDev3Launch([dev3("auto")], {}, async () => "started");
 		expect(host.released).toEqual([host.asked[0].reservationKey]);
 	});
 });

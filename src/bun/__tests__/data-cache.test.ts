@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { mkdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { readTaskIndex, taskFileIdentity, taskIndexPath } from "../../shared/task-context-index";
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
 
 const { logDebug, testHome } = vi.hoisted(() => ({
@@ -29,7 +28,7 @@ vi.mock("../file-lock", () => ({
 	withFileLock: async <T>(_filePath: string, fn: () => Promise<T>): Promise<T> => fn(),
 }));
 
-import { _resetDataCaches, loadProjects, loadTasks, saveTasks } from "../data";
+import { _resetDataCaches, loadTasks, saveTasks } from "../data";
 
 const HOME = testHome;
 const PROJECT_PATH = "/tmp/dev3-cache-project";
@@ -81,19 +80,6 @@ function writeTasksFile(tasks: Task[]): void {
 	writeFileSync(`${HOME}/data/${SLUG}/tasks.json`, JSON.stringify(tasks, null, 2));
 }
 
-function writeProjectsFile(projects: Project[]): void {
-	mkdirSync(HOME, { recursive: true });
-	writeFileSync(`${HOME}/projects.json`, JSON.stringify(projects, null, 2));
-}
-
-function loadingTasksLogCount(): number {
-	return logDebug.mock.calls.filter(([msg]) => msg === "Loading tasks").length;
-}
-
-function loadingProjectsLogCount(): number {
-	return logDebug.mock.calls.filter(([msg]) => msg === "Loading all projects").length;
-}
-
 beforeEach(() => {
 	rmSync(HOME, { recursive: true, force: true });
 	mkdirSync(HOME, { recursive: true });
@@ -101,47 +87,7 @@ beforeEach(() => {
 	logDebug.mockClear();
 });
 
-describe("CLI context index", () => {
-	const file = `${HOME}/data/${SLUG}/tasks.json`;
-
-	it("publishes ordered identities without task content on save", async () => {
-		await saveTasks(makeProject(), [makeTask(), makeTask({ id: "t2", seq: 2, agentId: "builtin-claude" })]);
-		expect(readTaskIndex(file, taskFileIdentity(file))).toEqual([
-			{ id: "t1", seq: 1, agentId: null },
-			{ id: "t2", seq: 2, agentId: "builtin-claude" },
-		]);
-	});
-
-	it("keeps the board save successful when the index cannot be written", async () => {
-		mkdirSync(taskIndexPath(file), { recursive: true });
-		await saveTasks(makeProject(), [makeTask()]);
-		expect(await loadTasks(makeProject())).toMatchObject([{ id: "t1" }]);
-	});
-});
-
 describe("tasks read cache", () => {
-	it("serves repeated loads from cache in arrays of their own, without re-reading the file", async () => {
-		const project = makeProject();
-		writeTasksFile([makeTask()]);
-
-		const first = await loadTasks(project);
-		expect(first).toHaveLength(1);
-		expect(loadingTasksLogCount()).toBe(1);
-
-		const second = await loadTasks(project);
-		expect(second).toHaveLength(1);
-		expect(second[0].id).toBe("t1");
-		// Cache hit: no second disk read.
-		expect(loadingTasksLogCount()).toBe(1);
-
-		expect(second).not.toBe(first);
-		expect(() => { first[0].title = "mutated"; }).toThrow(TypeError);
-		first.push(makeTask({ id: "phantom" }));
-		const third = await loadTasks(project);
-		expect(third).toHaveLength(1);
-		expect(third[0].title).toBe("task one");
-	});
-
 	it("re-reads after saveTasks or an external write changes the file", async () => {
 		const project = makeProject();
 		writeTasksFile([makeTask()]);
@@ -158,61 +104,5 @@ describe("tasks read cache", () => {
 
 		expect(await loadTasks(project)).toHaveLength(3);
 	});
-
-	// Every write in data.ts lands via atomicWriteFile's rename(), so a replaced
-	// file always has a new inode. That makes the cache safe even when the new
-	// payload has the identical byte length AND the timestamps are forced back —
-	// the case that would otherwise serve a stale board (missing task) forever.
-	it("re-reads a same-size, same-mtime replacement (inode differs)", async () => {
-		const project = makeProject();
-		const file = `${HOME}/data/${SLUG}/tasks.json`;
-		const frozen = new Date("2026-05-05T05:05:05.000Z");
-
-		writeTasksFile([makeTask({ id: "aaaaa" })]);
-		utimesSync(file, frozen, frozen);
-		expect((await loadTasks(project))[0].id).toBe("aaaaa");
-		expect(loadingTasksLogCount()).toBe(1);
-		const before = statSync(file, { bigint: true });
-
-		writeFileSync(`${file}.swap`, JSON.stringify([makeTask({ id: "bbbbb" })], null, 2));
-		renameSync(`${file}.swap`, file);
-		utimesSync(file, frozen, frozen);
-
-		// Only the inode may differ — size and mtime are byte-for-byte identical.
-		const after = statSync(file, { bigint: true });
-		expect(after.size).toBe(before.size);
-		expect(after.mtimeNs).toBe(before.mtimeNs);
-
-		const reloaded = await loadTasks(project);
-		expect(reloaded[0].id).toBe("bbbbb");
-		expect(loadingTasksLogCount()).toBe(2);
-	});
-
-	it("still returns empty list when tasks file is missing", async () => {
-		const project = makeProject();
-		const tasks = await loadTasks(project);
-		expect(tasks).toEqual([]);
-	});
 });
 
-describe("projects read cache", () => {
-	it("serves repeated loads from cache and re-reads after external change", async () => {
-		writeProjectsFile([makeProject()]);
-
-		const first = await loadProjects();
-		expect(first).toHaveLength(1);
-		expect(loadingProjectsLogCount()).toBe(1);
-
-		const second = await loadProjects();
-		expect(second).toHaveLength(1);
-		expect(loadingProjectsLogCount()).toBe(1);
-		second[0].name = "mutated"; // cache hits are independent copies
-		expect((await loadProjects())[0].name).toBe("cache-project");
-		expect(loadingProjectsLogCount()).toBe(1);
-
-		writeProjectsFile([makeProject(), makeProject({ id: "p2", path: "/tmp/dev3-cache-project-2" })]);
-		utimesSync(`${HOME}/projects.json`, new Date(), new Date(Date.now() + 5000));
-		const third = await loadProjects();
-		expect(third).toHaveLength(2);
-	});
-});

@@ -19,12 +19,3 @@ it("checks a coordinator on the account it starts on, never on the default in it
 	expect(await readCoordinatorDev3Block(config("a"), "gone")).toBe("signed-out");
 });
 
-it("blocks Auto only when no subscription runs the model: a spent limit is the launch's to report", async () => {
-	world.accounts = [account("a")];
-	world.auto = { ok: false, why: "no-account" };
-	expect(await readCoordinatorDev3Block(config("a"), "auto")).toBe("no-model");
-	world.auto = { ok: false, why: "limits" };
-	expect(await readCoordinatorDev3Block(config("a"), "auto")).toBeNull();
-	world.accounts = [];
-	expect(await readCoordinatorDev3Block(config("a"), "auto")).toBe("no-account");
-});

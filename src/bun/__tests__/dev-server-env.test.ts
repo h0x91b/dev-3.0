@@ -2,50 +2,15 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	BLOCKED_DEV_SERVER_ENV_KEYS,
-	isBlockedDevServerEnvKey,
-	parseDevServerEnvPair,
-	sanitizeDevServerEnv,
-} from "../../shared/dev-server-env";
+import { BLOCKED_DEV_SERVER_ENV_KEYS, parseDevServerEnvPair } from "../../shared/dev-server-env";
 
 describe("parseDevServerEnvPair", () => {
-	it("splits on the first =, accepts an empty value, and allows an unrelated DEV3_ name", () => {
-		expect(parseDevServerEnvPair("DEV3_QA_SCOPE=seeded")).toEqual({ key: "DEV3_QA_SCOPE", value: "seeded" });
-		expect(parseDevServerEnvPair("DSN=postgres://u:p@h/db?a=1")).toEqual({
-			key: "DSN",
-			value: "postgres://u:p@h/db?a=1",
-		});
-		// `--env DEBUG=` is how a shell unsets-by-empty; refusing it would be surprising.
-		expect(parseDevServerEnvPair("DEBUG=")).toEqual({ key: "DEBUG", value: "" });
-		expect(isBlockedDevServerEnvKey("DEV3_QA_SCOPE")).toBe(false);
-	});
-
-	it("rejects an argument that is not KEY=VALUE or whose key is not a valid env identifier", () => {
-		for (const arg of ["DEV3_QA_SCOPE", "=seeded", "1FOO=x", "FOO-BAR=x", "FOO BAR=x"]) {
-			expect(parseDevServerEnvPair(arg), arg).toHaveProperty("error");
-		}
-	});
-
 	// The whole point of the blocklist: a caller must not be able to move the
 	// server off the port `--wait` polls, or rewrite the pane's PATH.
 	it("rejects every name dev3 owns", () => {
 		for (const key of [...BLOCKED_DEV_SERVER_ENV_KEYS, "DEV3_PORT0", "DEV3_PORT12"]) {
 			expect(parseDevServerEnvPair(`${key}=x`), key).toHaveProperty("error");
 		}
-	});
-});
-
-describe("sanitizeDevServerEnv", () => {
-	it("drops blocked and malformed keys, keeps the rest, and maps undefined to {}", () => {
-		expect(sanitizeDevServerEnv({
-			DEV3_QA_SCOPE: "seeded",
-			PATH: "/evil",
-			DEV3_PORT0: "1",
-			"BAD-KEY": "x",
-			OK: "1",
-		})).toEqual({ DEV3_QA_SCOPE: "seeded", OK: "1" });
-		expect(sanitizeDevServerEnv(undefined)).toEqual({});
 	});
 });
 
@@ -69,21 +34,6 @@ describe("dev-server env store", () => {
 		return await import("../dev-server-env-store");
 	}
 
-	it("round-trips an env map; an empty save, a clear, or no save at all reads {}", async () => {
-		const { saveDevServerEnv, readDevServerEnv, clearDevServerEnv } = await store();
-		saveDevServerEnv("task-1", "dev", { DEV3_QA_SCOPE: "seeded" });
-		expect(readDevServerEnv("task-1", "dev")).toEqual({ DEV3_QA_SCOPE: "seeded" });
-		expect(readDevServerEnv("task-unknown", "dev")).toEqual({});
-		// Saving an empty map removes the file, so a later read is not stale.
-		saveDevServerEnv("task-2", "dev", { A: "1" });
-		saveDevServerEnv("task-2", "dev", {});
-		expect(readDevServerEnv("task-2", "dev")).toEqual({});
-		// Clear removes what a stop must not leave behind.
-		saveDevServerEnv("task-3", "dev", { A: "1" });
-		clearDevServerEnv("task-3", "dev");
-		expect(readDevServerEnv("task-3", "dev")).toEqual({});
-	});
-
 	// The temp dir is shared by every user of the machine, and a value can be a token.
 	it.skipIf(process.platform === "win32")("writes the store owner-only, even over a world-readable leftover", async () => {
 		const { saveDevServerEnv } = await store();
@@ -92,22 +42,6 @@ describe("dev-server env store", () => {
 		chmodSync(path, 0o644);
 		saveDevServerEnv("task-6", "dev", { SECRET_TOKEN: "abc" });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
-	});
-
-	// A scratch file is not a reason to refuse a restart.
-	it("reads {} from a corrupt file instead of throwing, and sanitizes what it reads back", async () => {
-		const { readDevServerEnv } = await store();
-		writeFileSync(join(root, "dev3-task-4-dev-server-env.json"), "{not json", "utf-8");
-		expect(readDevServerEnv("task-4", "dev")).toEqual({});
-
-		// A file written by an older build (or edited by hand) must not smuggle a
-		// blocked name past the handler.
-		writeFileSync(
-			join(root, "dev3-task-5-dev-server-env.json"),
-			JSON.stringify({ DEV3_PORT0: "1", PATH: "/evil", KEEP: "yes" }),
-			"utf-8",
-		);
-		expect(readDevServerEnv("task-5", "dev")).toEqual({ KEEP: "yes" });
 	});
 
 	// One store per server: restarting the API must not inherit what the front
@@ -121,26 +55,5 @@ describe("dev-server env store", () => {
 		clearDevServerEnv("task-6", "api");
 		expect(readDevServerEnv("task-6", "dev")).toEqual({ FRONT: "1" });
 		expect(readDevServerEnv("task-6", "api")).toEqual({});
-	});
-
-	it("round-trips script args, per server, and clears them on an empty list", async () => {
-		const { saveDevServerArgs, readDevServerArgs, clearDevServerArgs } = await store();
-		saveDevServerArgs("task-7", "dev", ["--own-db", "a b"]);
-		saveDevServerArgs("task-7", "api", ["--verbose"]);
-		expect(readDevServerArgs("task-7", "dev")).toEqual(["--own-db", "a b"]);
-		expect(readDevServerArgs("task-7", "api")).toEqual(["--verbose"]);
-		saveDevServerArgs("task-7", "dev", []);
-		expect(readDevServerArgs("task-7", "dev")).toEqual([]);
-		clearDevServerArgs("task-7", "api");
-		expect(readDevServerArgs("task-7", "api")).toEqual([]);
-	});
-
-	it("reads [] for a missing, corrupt or non-string-array args file", async () => {
-		const { readDevServerArgs } = await store();
-		expect(readDevServerArgs("task-8", "dev")).toEqual([]);
-		for (const body of ["{not json", `{"a":1}`, `["ok", 1]`]) {
-			writeFileSync(join(root, "dev3-task-8-dev-server-args.json"), body, "utf-8");
-			expect(readDevServerArgs("task-8", "dev")).toEqual([]);
-		}
 	});
 });

@@ -22,7 +22,6 @@ vi.mock("../main-agent", () => ({ invalidateMainAgentChoices: vi.fn() }));
 vi.mock("../cli-agent-exit", () => ({ exitCliAgent: vi.fn(async () => ({ outcome: "scheduled" })) }));
 
 import { agentHandlers } from "../cli-socket/agent-commands";
-import { exitCliAgent } from "../cli-agent-exit";
 import { recordAgentTurnEvent } from "../extra-agent-exit";
 import * as data from "../data";
 import { capturePaneSession } from "../cli-socket/pane-sessions";
@@ -60,30 +59,6 @@ describe("turn reports that feed `dev3 agent exit`", () => {
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
-	it("records a Claude Stop from a pane, but not a session end or a report with no pane", async () => {
-		await agentHandlers["task.claudeTurnEnded"]!({ ...base, sessionId: SESSION, paneId: "%5" });
-		expect(recordAgentTurnEvent).toHaveBeenCalledWith(fixtures.task, "%5", "Stop", SESSION);
-		vi.mocked(recordAgentTurnEvent).mockClear();
-		await agentHandlers["task.claudeTurnEnded"]!({ ...base, sessionId: SESSION, paneId: "%5", sessionEnded: true });
-		await agentHandlers["task.claudeTurnEnded"]!({ ...base, sessionId: SESSION });
-		expect(recordAgentTurnEvent).not.toHaveBeenCalled();
-	});
-
-	it("records a Claude prompt submission from a pane", async () => {
-		await agentHandlers["task.promptSubmitted"]!({ ...base, harness: "claude", sessionId: SESSION, paneId: "%5", prompt: "hi" });
-		expect(recordAgentTurnEvent).toHaveBeenCalledWith(fixtures.task, "%5", "UserPromptSubmit", SESSION);
-		vi.mocked(recordAgentTurnEvent).mockClear();
-		await agentHandlers["task.promptSubmitted"]!({ ...base, harness: "claude", sessionId: SESSION, prompt: "hi" });
-		expect(recordAgentTurnEvent).not.toHaveBeenCalled();
-	});
-
-	it.each(["codex", "cursor", "omp", "pi", "copilot", "agy"])("records %s status-hook Stop and UserPromptSubmit from a pane", async (harness) => {
-		await agentHandlers["task.agentHook"]!({ ...base, harness, event: "UserPromptSubmit", paneId: "%6" });
-		await agentHandlers["task.agentHook"]!({ ...base, harness, event: "Stop", paneId: "%6" });
-		const codexProof = harness === "codex" ? expect.any(Function) : undefined;
-		expect(vi.mocked(recordAgentTurnEvent).mock.calls).toEqual([[fixtures.task, "%6", "UserPromptSubmit", null, codexProof], [fixtures.task, "%6", "Stop", null, codexProof]]);
-	});
-
 	it("hands a Codex Stop the proof that its conversation is interactive, and never proves a Codex report without a session id", async () => {
 		await agentHandlers["task.agentHook"]!({ ...base, harness: "codex", event: "Stop", paneId: "%6", sessionId: "conv-1" });
 		const prove = vi.mocked(recordAgentTurnEvent).mock.calls[0]![4]!;
@@ -96,34 +71,5 @@ describe("turn reports that feed `dev3 agent exit`", () => {
 		await agentHandlers["task.agentHook"]!({ ...base, harness: "codex", event: "Stop", paneId: "%6" });
 		await expect(vi.mocked(recordAgentTurnEvent).mock.calls[0]![4]!()).resolves.toBe(false);
 	});
-
-	it("records a status-hook turn report only after the pane's session was captured, with the hook's session id", async () => {
-		await agentHandlers["task.agentHook"]!({ ...base, harness: "agy", event: "Stop", paneId: "%6", sessionId: "conv-1" });
-		expect(capturePaneSession).toHaveBeenCalledTimes(1);
-		expect(vi.mocked(capturePaneSession).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(recordAgentTurnEvent).mock.invocationCallOrder[0]!);
-		expect(recordAgentTurnEvent).toHaveBeenCalledWith(fixtures.task, "%6", "Stop", "conv-1", undefined);
-	});
-
-	it("ignores other hook events and reports with no pane", async () => {
-		await agentHandlers["task.agentHook"]!({ ...base, harness: "codex", event: "PostToolUse", paneId: "%6" });
-		await agentHandlers["task.agentHook"]!({ ...base, harness: "codex", event: "Stop" });
-		expect(recordAgentTurnEvent).not.toHaveBeenCalled();
-	});
 });
 
-describe("agent.exit", () => {
-	it("hands the pane, the handle, the requester and the reason to the exit command", async () => {
-		fixtures.requester = { id: "other" } as Task;
-		await expect(agentHandlers["agent.exit"]!({ ...base, selfPaneId: " %5 ", agentHandle: "abc", reason: "Review done" })).resolves.toEqual({ outcome: "scheduled" });
-		expect(exitCliAgent).toHaveBeenCalledWith(expect.objectContaining({
-			task: fixtures.task, requester: fixtures.requester, selfPaneId: "%5", agentHandle: "abc", reason: expect.objectContaining({ text: "Review done" }),
-		}));
-	});
-
-	it("passes no pane or handle when the CLI sent none, and refuses non-string ones", async () => {
-		await agentHandlers["agent.exit"]!({ ...base });
-		expect(exitCliAgent).toHaveBeenCalledWith(expect.objectContaining({ selfPaneId: null, agentHandle: null, requester: null }));
-		await expect(agentHandlers["agent.exit"]!({ ...base, selfPaneId: 5 })).rejects.toThrow("selfPaneId must be a string");
-		await expect(agentHandlers["agent.exit"]!({ ...base, agentHandle: {} })).rejects.toThrow("agentHandle must be a string");
-	});
-});

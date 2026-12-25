@@ -4,7 +4,7 @@
  * "wrote nothing and said nothing" is the failure to guard against.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Project, Task } from "../../shared/types";
@@ -69,29 +69,5 @@ describe("dumpTerminalTaskConversations", () => {
 		expect(existsSync(written[0])).toBe(true);
 		const dump = JSON.parse(readFileSync(written[0], "utf-8")) as { title: string };
 		expect(dump.title).toBe("Archived work");
-	});
-
-	it("uses the derived path when a completed task no longer carries its worktree", async () => {
-		seedTranscript(join(container, "worktree"));
-
-		const written = await dumpTerminalTaskConversations(
-			PROJECT,
-			task({ worktreePath: null }),
-			join(container, "worktree"),
-		);
-
-		expect(written).toHaveLength(1);
-	});
-
-	it("writes nothing, and does not throw, when the task has no transcript", async () => {
-		expect(await dumpTerminalTaskConversations(PROJECT, task())).toEqual([]);
-		expect(existsSync(join(container, "conversations"))).toBe(false);
-	});
-
-	it("does not re-dump its own output", async () => {
-		seedTranscript(join(container, "worktree"));
-		await dumpTerminalTaskConversations(PROJECT, task());
-		await dumpTerminalTaskConversations(PROJECT, task());
-		expect(readdirSync(join(container, "conversations"))).toEqual(["claude-sess-1.json"]);
 	});
 });

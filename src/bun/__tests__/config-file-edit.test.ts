@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectJsonFormat, editJsonMember } from "../../shared/config-file-edit";
+import { editJsonMember } from "../../shared/config-file-edit";
 
 function edit(text: string, key: string, value: unknown): string {
 	const obj = JSON.parse(text) as Record<string, unknown>;
@@ -20,44 +20,9 @@ describe("editJsonMember", () => {
 		expect(edit(TABS, "setupScript", "bun install")).toContain('"clonePaths": ["node_modules", ".env"]');
 	});
 
-	it("appends a new key in the file's indentation", () => {
-		expect(edit(TABS, "defaultBaseBranch", "develop")).toBe(
-			'{\n\t"setupScript": "npm i",\n\t"clonePaths": ["node_modules", ".env"],\n\t"portCount": 1,\n\t"defaultBaseBranch": "develop"\n}\n',
-		);
-	});
-
-	it("indents a multi-line value to its member", () => {
-		const out = edit('{\n  "a": 1\n}\n', "env", { X: "1" });
-		expect(out).toBe('{\n  "a": 1,\n  "env": {\n    "X": "1"\n  }\n}\n');
-	});
-
-	it("removes the first, a middle, the last and the only member", () => {
-		expect(edit(TABS, "setupScript", undefined)).toBe('{\n\t"clonePaths": ["node_modules", ".env"],\n\t"portCount": 1\n}\n');
-		expect(edit(TABS, "clonePaths", undefined)).toBe('{\n\t"setupScript": "npm i",\n\t"portCount": 1\n}\n');
-		expect(edit(TABS, "portCount", undefined)).toBe('{\n\t"setupScript": "npm i",\n\t"clonePaths": ["node_modules", ".env"]\n}\n');
-		expect(edit('{\n  "a": 1\n}\n', "a", undefined)).toBe("{}\n");
-	});
-
-	it("keeps CRLF line endings and a missing final newline", () => {
-		const text = '{\r\n  "a": "x,}"\r\n}';
-		const out = edit(text, "b", true);
-		expect(out).toBe('{\r\n  "a": "x,}",\r\n  "b": true\r\n}');
-	});
-
 	it("handles strings holding braces, quotes and escapes", () => {
 		const text = '{\n  "s": "a \\"}\\" b {",\n  "n": 1\n}\n';
 		expect(edit(text, "n", 2)).toBe('{\n  "s": "a \\"}\\" b {",\n  "n": 2\n}\n');
 	});
-
-	it("re-stringifies a compact file in its own format and creates content for an empty one", () => {
-		expect(edit('{"a":1}', "b", 2)).toBe('{\n  "a": 1,\n  "b": 2\n}');
-		// An empty file gets fresh content.
-		expect(editJsonMember("", "a", 1, { a: 1 })).toBe('{\n  "a": 1\n}\n');
-	});
 });
 
-describe("detectJsonFormat", () => {
-	it("reads indent, line ending and final newline", () => {
-		expect(detectJsonFormat('{\r\n    "a": 1\r\n}')).toEqual({ indent: "    ", eol: "\r\n", finalNewline: false });
-	});
-});

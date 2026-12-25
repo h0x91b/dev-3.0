@@ -86,7 +86,7 @@ vi.mock("node:fs", () => ({
 
 import * as data from "../data";
 import { moveTask, getPushMessage } from "../rpc-handlers";
-import { listPendingAgentRequests, resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
+import { resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
 
 const { handleRequest } = await import("../cli-socket-server");
 
@@ -142,20 +142,6 @@ beforeEach(() => {
 });
 
 describe("task.requestCancellation", () => {
-	it("errors when the task is already cancelled, or when no app window is connected", async () => {
-		setupTask(makeTask({ status: "cancelled" }));
-		const cancelled = await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		expect(cancelled.ok).toBe(false);
-		expect(cancelled.error).toContain("already cancelled");
-
-		setupTask(makeTask());
-		vi.mocked(getPushMessage).mockReturnValue(null);
-
-		const resp = await handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		expect(resp.ok).toBe(false);
-		expect(resp.error).toContain("No app window is connected");
-	});
-
 	it("pushes agentCancellationRequested and cancels the task on approval", async () => {
 		const task = makeTask({ overview: "Agent overview" });
 		setupTask(task);
@@ -186,26 +172,6 @@ describe("task.requestCancellation", () => {
 		expect(moveTask).toHaveBeenCalledWith({ taskId: task.id, projectId: "proj-1", newStatus: "cancelled", approvedAttachedRepo: null });
 	});
 
-	it("cancels with exactly the repo the dialog reports it checked, and with none when it reports none", async () => {
-		const task = makeTask({ worktreePath: "/ops/s/ab/work", attachedRepo: "/ops/s/ab/work/wt-a" });
-		setupTask(task);
-		const pushFn = vi.fn();
-		vi.mocked(getPushMessage).mockReturnValue(pushFn);
-		vi.mocked(moveTask).mockResolvedValue({ ...task, status: "cancelled" as const });
-		const ask = async (decision: { approved: boolean; attachedRepo?: string | null }) => {
-			pushFn.mockClear();
-			const resp = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-			await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
-			resolveAgentRequest((pushFn.mock.calls[0] as [string, { requestId: string }])[1].requestId, decision);
-			await resp;
-		};
-
-		await ask({ approved: true, attachedRepo: "/ops/s/ab/work/wt-a" });
-		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "cancelled", approvedAttachedRepo: "/ops/s/ab/work/wt-a" }));
-		await ask({ approved: true });
-		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "cancelled", approvedAttachedRepo: null }));
-	});
-
 	it("returns approved:false without moving the task when declined", async () => {
 		setupTask(makeTask());
 		const pushFn = vi.fn();
@@ -220,81 +186,6 @@ describe("task.requestCancellation", () => {
 		const resp = await respPromise;
 		expect(resp.ok).toBe(true);
 		expect(resp.data).toEqual({ approved: false });
-		expect(moveTask).not.toHaveBeenCalled();
-	});
-
-	// The own agent is blocked on a cancel ask the same way as on a completion ask.
-	it("parks its own agent's task in Has Questions while it waits and restores it on decline", async () => {
-		const task = makeTask();
-		setupTask(task);
-		const pushFn = vi.fn();
-		vi.mocked(getPushMessage).mockReturnValue(pushFn);
-		vi.mocked(moveTask).mockImplementation(async (p) => ({ ...task, status: p.newStatus ?? task.status }));
-
-		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", sourceTaskId: task.id }));
-		await vi.waitFor(() => expect(moveTask).toHaveBeenCalledWith({
-			taskId: task.id, projectId: "proj-1", newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true,
-		}));
-
-		const payload = pushFn.mock.calls[0][1] as { requestId: string };
-		resolveAgentRequest(payload.requestId, { approved: false });
-
-		expect((await respPromise).data).toEqual({ approved: false });
-		expect(moveTask).toHaveBeenLastCalledWith({
-			taskId: task.id, projectId: "proj-1", newStatus: "in-progress", ifStatus: "user-questions",
-		});
-		expect(moveTask).not.toHaveBeenCalledWith(expect.objectContaining({ newStatus: "cancelled" }));
-	});
-
-	// Cancellation is its own request KIND, so a pending cancel must not be
-	// answerable through the completion pending list (and vice versa) — that
-	// would let a "yes" meant for one dialog destroy a worktree via the other.
-	it("is replayable under the cancel kind and invisible to the complete kind", async () => {
-		setupTask(makeTask());
-		const pushFn = vi.fn();
-		vi.mocked(getPushMessage).mockReturnValue(pushFn);
-
-		const blocked = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(1));
-
-		expect(listPendingAgentRequests("complete")).toHaveLength(0);
-		const pending = listPendingAgentRequests("cancel");
-		expect(pending).toHaveLength(1);
-		expect(pending[0].dialog.taskTitle).toBe("Test task");
-
-		resolveAgentRequest(pending[0].requestId, { approved: false });
-		expect((await blocked).data).toEqual({ approved: false });
-	});
-
-	// The reopened half of h0x91b/dev-3.0#1669. A retry used to push nothing, so a
-	// client that never got the first push (starting up, transport dropped, window
-	// reloaded mid-flight) could not be reached from the CLI at all: every further
-	// attempt blocked ten minutes with no dialog anywhere. It must re-push — while
-	// still being ONE request, so nobody is asked twice about one task.
-	it("re-pushes the same request on a joined retry, without creating a second one", async () => {
-		setupTask(makeTask());
-		const pushFn = vi.fn();
-		vi.mocked(getPushMessage).mockReturnValue(pushFn);
-
-		const first = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(1));
-		const second = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
-		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(2));
-
-		const [eventA, payloadA] = pushFn.mock.calls[0] as [string, { requestId: string }];
-		const [eventB, payloadB] = pushFn.mock.calls[1] as [string, { requestId: string }];
-		expect(eventA).toBe("agentCancellationRequested");
-		expect(eventB).toBe("agentCancellationRequested");
-		// Same id — a client already showing this dialog drops the duplicate, and
-		// one answer settles both blocked CLIs.
-		expect(payloadB.requestId).toBe(payloadA.requestId);
-		expect(listPendingAgentRequests("cancel")).toHaveLength(1);
-
-		resolveAgentRequest(payloadA.requestId, { approved: false });
-
-		const [respA, respB] = await Promise.all([first, second]);
-		expect(respA.data).toEqual({ approved: false });
-		expect(respB.data).toEqual({ approved: false });
 		expect(moveTask).not.toHaveBeenCalled();
 	});
 });

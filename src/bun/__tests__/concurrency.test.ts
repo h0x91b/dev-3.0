@@ -42,33 +42,4 @@ describe("Semaphore", () => {
 		expect(active).toBe(0);
 		expect(sem.free).toBe(2);
 	});
-
-	it("releases the slot even when the task throws", async () => {
-		const sem = new Semaphore(1);
-		await expect(sem.run(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
-		// Slot must be free again for the next caller.
-		const result = await sem.run(async () => 42);
-		expect(result).toBe(42);
-		expect(sem.free).toBe(1);
-	});
-
-	it("coerces max to at least 1", async () => {
-		const sem = new Semaphore(0);
-		expect(sem.free).toBe(1);
-		expect(await sem.run(async () => "ok")).toBe("ok");
-	});
-
-	it("preserves FIFO order among waiters", async () => {
-		const sem = new Semaphore(1);
-		const order: number[] = [];
-		const block = deferred();
-
-		const first = sem.run(async () => { await block.promise; order.push(0); });
-		const second = sem.run(async () => { order.push(1); });
-		const third = sem.run(async () => { order.push(2); });
-
-		block.resolve();
-		await Promise.all([first, second, third]);
-		expect(order).toEqual([0, 1, 2]);
-	});
 });

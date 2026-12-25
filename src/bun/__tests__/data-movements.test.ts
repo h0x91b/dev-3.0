@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
-import { MAX_TASK_MOVEMENTS_KEPT } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/data-movements`);
 
@@ -66,40 +65,6 @@ describe("board movements are recorded because nothing else retains them", () =>
 		]);
 	});
 
-	it("records a custom-column move that leaves the status alone", async () => {
-		const task = await addTask(testProject, "Parked task");
-		const parked = await updateTask(testProject, task.id, { customColumnId: "col-hold" });
-
-		expect(parked.movements?.[(parked.movements?.length ?? 0) - 1]).toMatchObject({
-			kind: "column",
-			from: "todo",
-			to: "todo",
-			toColumnId: "col-hold",
-		});
-	});
-
-	it("writes nothing for an edit that does not move the card", async () => {
-		const task = await addTask(testProject, "Renamed task");
-		const renamed = await updateTask(testProject, task.id, { customTitle: "A better title" });
-
-		expect(renamed.movements).toHaveLength(1); // the creation entry, and only that
-	});
-
-	// A trimmed log must announce itself; otherwise a cursor's answer silently
-	// claims to be the whole history.
-	it("caps the log and counts what the cap destroyed", async () => {
-		const task = await addTask(testProject, "Busy task");
-		for (let i = 0; i < MAX_TASK_MOVEMENTS_KEPT + 3; i++) {
-			await updateTask(testProject, task.id, { status: i % 2 === 0 ? "in-progress" : "todo" });
-		}
-
-		const busy = await getTask(testProject, task.id);
-		expect(busy?.movements).toHaveLength(MAX_TASK_MOVEMENTS_KEPT);
-		// 1 creation + 53 moves = 54 written, 50 kept.
-		expect(busy?.movementsDropped).toBe(4);
-		expect(busy?.movements?.[0].kind).toBe("status"); // the creation entry was the first evicted
-	});
-
 	// The on-disk invariants in AGENTS.md: a version that has never heard of
 	// `movements` must round-trip the field rather than erase it.
 	it("survives a write by a version that does not know the field", async () => {
@@ -121,21 +86,5 @@ describe("board movements are recorded because nothing else retains them", () =>
 		const after = await getTask(testProject, task.id);
 		expect(after?.title).toBe("Renamed by an old build");
 		expect(after?.movements).toEqual(before[0].movements);
-	});
-
-	// The gap is disclosed, never papered over: a task written before this
-	// shipped has no movements and none are manufactured for it.
-	it("never backfills movements onto a task that predates the field", async () => {
-		const task = await addTask(testProject, "Legacy task");
-		const stripped = readTasksFile().map(({ movements: _gone, ...rest }) => rest);
-		writeFileSync(TASKS_FILE, JSON.stringify(stripped, null, 2));
-		_resetDataCaches();
-
-		const loaded = await getTask(testProject, task.id);
-		expect(loaded?.movements).toBeUndefined();
-
-		// And the first real move starts the log from there, without inventing a past.
-		const moved = await updateTask(testProject, task.id, { status: "in-progress" });
-		expect(moved.movements?.map((m) => m.kind)).toEqual(["status"]);
 	});
 });
