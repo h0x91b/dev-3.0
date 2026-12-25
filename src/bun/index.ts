@@ -104,6 +104,7 @@ import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { decideLaunchActivation, handOffToRunningInstance, isWarnableMacPeer, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
+import { scheduleBrokenUploadCleanup } from "./uploaded-files";
 
 const log = createLogger("main");
 
@@ -784,6 +785,7 @@ setTimeout(() => {
 }, 1500);
 
 scheduleStartupHostImagePrune();
+scheduleBrokenUploadCleanup();
 
 // Report processes earlier versions leaked out of finished task worktrees. Detect
 // only, never kill: ending a user's process needs a click (PRODUCT_UX_BIBLE §12.6).

@@ -17,6 +17,7 @@ import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { isAbsolute, join, extname, relative, resolve } from "node:path";
 import { networkInterfaces } from "node:os";
+import { MAX_UPLOAD_BYTES, UPLOAD_ROUTE } from "../shared/uploads";
 import QRCode from "qrcode";
 import type { RemoteAccessStartFailure, RemoteAccessStatus, RemoteNetInterface } from "../shared/types";
 import { NATIVE_STREAM_SINCE_PARAM, parseSinceParam, ptyUrlWithSince } from "../shared/native-terminal-stream";
@@ -218,6 +219,29 @@ export async function handleAuthRefresh(req: Request, ctx: AuthHandlerContext = 
 	}
 	log.info("Auth refresh: success", { ip: clientIp });
 	return Response.json({ ok: true }, { headers: { "Set-Cookie": buildSessionCookie(newToken) } });
+}
+
+/**
+ * POST /upload — one attached file, streamed to disk. Gated like `/rpc`: origin, then session cookie. A page cannot send
+ * it over its socket, which closes on a message over 16 MB. Exported for handler-level tests.
+ */
+export async function handleUpload(req: Request, url: URL): Promise<Response> {
+	if (!checkOrigin(req)) return Response.json({ error: "Forbidden" }, { status: 403 });
+	if (!(await isSessionAuthenticated(req))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+	const projectId = url.searchParams.get("project");
+	if (!projectId) return Response.json({ error: "project required" }, { status: 400 });
+	const { saveUploadStream, UploadTooLargeError } = await import("./uploaded-files");
+	try {
+		if (Number(req.headers.get("content-length")) > MAX_UPLOAD_BYTES) throw new UploadTooLargeError();
+		const saved = req.body && await saveUploadStream(projectId, req.body as unknown as AsyncIterable<Uint8Array>, {
+			filename: url.searchParams.get("name") ?? undefined,
+			mimeType: req.headers.get("content-type") ?? undefined,
+		});
+		return Response.json(saved ?? { path: null });
+	} catch (err) {
+		log.warn("Upload failed", { projectId: projectId.slice(0, 8), error: String(err) });
+		return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: err instanceof UploadTooLargeError ? 413 : 500 });
+	}
 }
 
 // ── Static file serving ─────────────────────────────────────────────
@@ -831,6 +855,12 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 			if (url.pathname.startsWith(SHARED_MEDIA_ROUTE)) {
 				if (!(await isSessionAuthenticated(req))) return new Response("Unauthorized", { status: 401 });
 				return serveSharedMedia(req, url.pathname);
+			}
+
+			if (url.pathname === UPLOAD_ROUTE && req.method === "POST") {
+				// Bun drops a request after 10 idle seconds; a phone changing networks stalls longer.
+				server.timeout(req, 120);
+				return handleUpload(req, url);
 			}
 
 			if (url.pathname === "/health") {

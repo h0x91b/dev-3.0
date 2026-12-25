@@ -5,7 +5,7 @@ import { useT } from "../i18n";
 
 /**
  * Upload picked/pasted files into the project's worktree uploads dir
- * (`uploadFileBase64` RPC). Failed uploads surface an error toast and are
+ * (`uploadDroppedFile`). Failed uploads surface an error toast and are
  * dropped from the result. Returns raw absolute paths — callers that inject
  * into a shell/PTY line must escape spaces themselves.
  */

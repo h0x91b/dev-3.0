@@ -211,6 +211,24 @@ describe("Browser RPC transport", () => {
 		expect((rejection as Error).message).toContain("RPC connection closed");
 	});
 
+	it("sends a file over HTTP with the session cookie, and reports the server's reason when it is refused", async () => {
+		vi.stubGlobal("WebSocket", class { addEventListener() {} });
+		const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: "/uploads/a b.txt" }) });
+		vi.stubGlobal("fetch", fetchMock);
+		const { api } = await import("../rpc");
+		const { uploadDroppedFile } = await import("../utils/uploadDroppedFile");
+		const file = new File(["notes"], "a b.txt", { type: "text/plain" });
+
+		expect(await uploadDroppedFile("p1", file)).toBe("/uploads/a b.txt");
+		expect(fetchMock).toHaveBeenLastCalledWith("/upload?project=p1&name=a+b.txt", { method: "POST", body: file, credentials: "same-origin", headers: { "Content-Type": "text/plain" } });
+
+		await api.request.uploadImageBase64({ projectId: "p1", base64: btoa("png"), filename: "x.png", mimeType: "image/png" });
+		expect(await (fetchMock.mock.lastCall![1].body as File).text()).toBe("png");
+
+		fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: "no space left" }) });
+		await expect(uploadDroppedFile("p1", file)).rejects.toThrow("no space left");
+	});
+
 	it("delivers requests started while reconnecting after the replacement socket opens", async () => {
 		vi.useFakeTimers();
 		const sockets: MockWebSocket[] = [];

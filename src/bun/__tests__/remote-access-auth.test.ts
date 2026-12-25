@@ -64,6 +64,9 @@ vi.mock("qrcode", () => ({
 	default: { toDataURL: vi.fn().mockResolvedValue("data:image/png;base64,test") },
 }));
 
+const { saveUploadStream } = vi.hoisted(() => ({ saveUploadStream: vi.fn() }));
+vi.mock("../uploaded-files", () => ({ saveUploadStream, UploadTooLargeError: class extends Error {} }));
+
 import {
 	SESSION_COOKIE_NAME,
 	parseCookies,
@@ -72,11 +75,12 @@ import {
 	checkOrigin,
 	handleAuthExchange,
 	handleAuthRefresh,
+	handleUpload,
 	assertStaticCodeStrongEnough,
 	getStaticCode,
 	resetWeakSettingsCodeWarning,
 } from "../remote-access-server";
-import { initSecret, createQrToken, _resetForTests } from "../jwt";
+import { createSessionToken, initSecret, createQrToken, _resetForTests } from "../jwt";
 import { AUTH_FAILURE_LIMIT, _resetAuthRateLimitForTests } from "../remote-auth-rate-limit";
 import { MIN_REMOTE_STATIC_CODE_LENGTH } from "../../shared/remote-static-code";
 
@@ -512,6 +516,40 @@ describe("assertStaticCodeStrongEnough", () => {
 		}
 		expect(message).toContain("at least 8 characters");
 		expect(message).not.toContain("hunter2");
+	});
+});
+
+// ── /upload ──
+
+describe("handleUpload", () => {
+	const url = "http://127.0.0.1:1234/upload?project=p1&name=notes.txt";
+	const request = (headers: Record<string, string>) => new Request(url, { method: "POST", body: "notes", headers: { host: "127.0.0.1:1234", "content-type": "text/plain", ...headers } });
+	const upload = (headers: Record<string, string>, at = url) => handleUpload(request(headers), new URL(at));
+	const session = async () => ({ cookie: `${SESSION_COOKIE_NAME}=${await createSessionToken()}` });
+
+	beforeEach(() => { saveUploadStream.mockReset().mockResolvedValue({ path: "/uploads/notes.txt" }); });
+
+	it("saves a signed-in page's file and answers with its path", async () => {
+		const resp = await upload({ ...await session(), origin: "http://127.0.0.1:1234" });
+		expect(await resp.json()).toEqual({ path: "/uploads/notes.txt" });
+		expect(saveUploadStream).toHaveBeenCalledWith("p1", expect.anything(), { filename: "notes.txt", mimeType: "text/plain" });
+	});
+
+	it("writes nothing without a session, from another site, over the limit or without a project", async () => {
+		const cookie = await session();
+		expect((await upload({})).status).toBe(401);
+		expect((await upload({ cookie: `${SESSION_COOKIE_NAME}=aaa.bbb.ccc` })).status).toBe(401);
+		expect((await upload({ ...cookie, origin: "http://evil.example.com" })).status).toBe(403);
+		expect((await upload({ ...cookie, "content-length": String(100 * 1024 * 1024 + 1) })).status).toBe(413);
+		expect((await upload(cookie, "http://127.0.0.1:1234/upload")).status).toBe(400);
+		expect(saveUploadStream).not.toHaveBeenCalled();
+	});
+
+	it("says why a file could not be saved", async () => {
+		saveUploadStream.mockRejectedValue(new Error("ENOSPC: no space left on device"));
+		const resp = await upload(await session());
+		expect(resp.status).toBe(500);
+		expect((await resp.json()).error).toContain("no space left");
 	});
 });
 

@@ -33,16 +33,18 @@ import { autoConfigureProject } from "../project-autoconfig";
 import { storeNewProjectInProject } from "./settings-config";
 import { boardCopyOfferForNewProject, restoreBoardCopy } from "../board-copy";
 import { DEV3_HOME } from "../paths";
+import { saveUploadedFile } from "../uploaded-files";
+import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import { createSandboxProject } from "../sandbox-project";
 import { IGNORED_FOLDER_JUNK, initGitInPlace, probeGitInit } from "../git-init-in-place";
 import { pathBasename } from "../../shared/project-storage-key";
-import { projectWorktreesRoot, storesInProject } from "../../shared/project-storage";
+import { storesInProject } from "../../shared/project-storage";
 import { listFilesystemRoots } from "../../shared/filesystem-roots";
 import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { permissionRegistry } from "../permission-requests/registry";
-import { getActiveContext, getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
+import { getActiveContext, getPushMessage, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
 import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
@@ -856,48 +858,6 @@ async function previewUpdatePopover(): Promise<UpdatePopoverPreview> {
 	};
 }
 
-function sanitizeUploadedFilename(filename?: string): string | null {
-	if (!filename) return null;
-	const baseName = filename.split(/[/\\]/).pop()?.trim() ?? "";
-	const sanitized = baseName.replace(/[\0-\x1f\x7f]/g, "");
-	if (!sanitized) return null;
-	// Prefix "upload-<13digits>-<4hex>-" is ~26 ASCII bytes; NAME_MAX is 255 bytes.
-	// Cap the suffix at 200 bytes to stay well within the limit on any OS/encoding.
-	const MAX_BYTES = 200;
-	if (Buffer.byteLength(sanitized, "utf8") <= MAX_BYTES) return sanitized;
-	const buf = Buffer.from(sanitized, "utf8");
-	// Walk back from the cut point to avoid slicing a multibyte UTF-8 sequence.
-	let end = MAX_BYTES;
-	while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
-	return buf.subarray(0, end).toString("utf8") || null;
-}
-
-function buildUploadedFilename(opts?: { filename?: string; mimeType?: string }): string {
-	const hex = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0");
-	const prefix = `upload-${Date.now()}-${hex}`;
-	const safeName = sanitizeUploadedFilename(opts?.filename);
-	if (safeName) {
-		return `${prefix}-${safeName}`;
-	}
-
-	return `${prefix}${getUploadedImageExtension(undefined, opts?.mimeType)}`;
-}
-
-async function saveUploadedFile(
-	projectId: string,
-	fileData: Buffer | Uint8Array,
-	opts?: { filename?: string; mimeType?: string },
-): Promise<{ path: string }> {
-	const project = await data.getProject(projectId);
-	const uploadsDir = `${projectWorktreesRoot(DEV3_HOME, project.path, storesInProject(project) ? "project" : undefined)}/uploads`;
-	mkdirSync(uploadsDir, { recursive: true });
-	const filename = buildUploadedFilename(opts);
-	const fullPath = `${uploadsDir}/${filename}`;
-	await Bun.write(fullPath, fileData);
-	log.info("Uploaded file saved", { path: fullPath, size: fileData.length });
-	return { path: fullPath };
-}
-
 /** null = no image on the clipboard; throws when there is one that cannot be saved. */
 async function pasteClipboardImage(params: { projectId: string }): Promise<{ path: string } | null> {
 	log.info("→ pasteClipboardImage", { projectId: params.projectId.slice(0, 8) });
@@ -934,8 +894,7 @@ async function uploadFileBase64(params: { projectId: string; base64: string; fil
 		filename: params.filename,
 	});
 	const fileData = Buffer.from(params.base64, "base64");
-	const MAX_FILE_SIZE = 100 * 1024 * 1024;
-	if (fileData.length > MAX_FILE_SIZE) {
+	if (fileData.length > MAX_UPLOAD_BYTES) {
 		log.warn("← uploadFileBase64: payload too large", { len: fileData.length });
 		throw new Error("File too large (max 100 MB)");
 	}
