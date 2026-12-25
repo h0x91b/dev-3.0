@@ -2,6 +2,8 @@
 
 > Superseded in part on 2026-10-28 by `decisions/2026/10/28/claude-store-name-encoding.md`: Claude turns every non-alphanumeric character into `-` (not just `/` and `.`), and cuts and hashes names longer than 200 characters.
 
+> Reading strategy superseded on 2026-12-25 by `decisions/2026/12/25/conversation-search-reads-each-conversation-once.md`: one read per conversation, a raw match before parsing, a time budget.
+
 ## Context
 
 We wanted to let agents (and later the UI) search conversations from completed/cancelled tasks. The obvious corpus — the worktree — is gone: `moveTask` to a terminal status runs `git worktree remove --force` and nulls `task.worktreePath` (`task-lifecycle.ts`). The agent conversation transcripts, however, survive in each agent's own data dir.

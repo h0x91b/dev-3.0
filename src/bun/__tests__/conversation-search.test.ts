@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { searchConversations, type EngineTask } from "../conversation-search";
+import { searchConversations as runSearch, type EngineTask, type SearchConversationsParams } from "../conversation-search";
 import { claudeEncodePath, reconstructWorktreePath } from "../../shared/conversation-search-core";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { discussionText } from "../harness/discussions";
 import { appendLedger } from "../harness/ledger";
 
 const PROJECT = { path: "/test-proj" };
+const searchConversations = (params: SearchConversationsParams) => runSearch(params).matches;
 const wtPath = (taskId: string) => reconstructWorktreePath(dev3Home, PROJECT, { id: taskId });
 
 let home: string;
@@ -379,5 +380,59 @@ describe("searchConversations", () => {
 		expect(search()).toHaveLength(1);
 		appendLedger(folder, { type: "discussion-removed", at, id: "d-1" });
 		expect(search()).toEqual([]);
+	});
+
+	describe("on a large store", () => {
+		const base = () => ({ project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+		const transcriptOf = (id: string) => join(home, ".claude", "projects", claudeEncodePath(wtPath(id)), "session.jsonl");
+		const touch = (path: string, seconds: number) => utimesSync(path, seconds, seconds);
+
+		it("reads a store that several accounts link to only once", () => {
+			seedTranscript("link0000-a", ["the zebra handshake"]);
+			for (const account of ["one", "two"]) {
+				const dir = join(dev3Home, "agent-accounts", "claude", account);
+				mkdirSync(dir, { recursive: true });
+				symlinkSync(join(home, ".claude", "projects"), join(dir, "projects"), "junction");
+			}
+			const [found] = searchConversations({ ...base(), query: "zebra", tasks: [task("link0000-a")] });
+			expect(found.bodyMatches).toBe(1);
+			expect(found.transcriptPaths).toHaveLength(1);
+		});
+
+		it("reads a dump in place of its transcript until the transcript changes", () => {
+			const id = "swap0000-a";
+			seedTranscript(id, ["pelican and later ostrich"]);
+			const dir = join(wtPath(id), "..", "conversations");
+			mkdirSync(dir, { recursive: true });
+			const dump = join(dir, "claude-session.json");
+			writeFileSync(dump, JSON.stringify({ sourcePath: transcriptOf(id), turns: [{ events: [{ kind: "message", text: "pelican" }] }] }, null, 2));
+			touch(transcriptOf(id), 1_000);
+			touch(dump, 1_000);
+			const search = (query: string) => searchConversations({ ...base(), query, tasks: [task(id)] });
+
+			expect(search("ostrich")).toEqual([]);
+			expect(search("pelican")[0].bodyMatches).toBe(1);
+			// The full transcript is what a reader is pointed to.
+			expect(search("pelican")[0].transcriptPaths[0]).toContain("session.jsonl");
+
+			touch(transcriptOf(id), 2_000);
+			expect(search("ostrich")).toHaveLength(1);
+			expect(search("pelican")[0].bodyMatches).toBe(1);
+		});
+
+		it("reads the newest conversations first and says what the budget left out", () => {
+			const ids = ["old00000-a", "new00000-b", "mid00000-c"];
+			for (const [i, id] of ids.entries()) {
+				seedTranscript(id, ["zebra"]);
+				touch(transcriptOf(id), [1_000, 3_000, 2_000][i]);
+			}
+			const tasks = [...ids.map((id) => task(id)), task("note0000-d", { notes: ["zebra note"] })];
+			let now = 0;
+			const result = runSearch({ ...base(), query: "zebra", tasks, budgetMs: 2, clock: () => now++ });
+
+			expect(result).toMatchObject({ searchedTasks: 1, totalTasks: 3 });
+			expect(result.matches.map((match) => match.taskId).sort()).toEqual(["new00000-b", "note0000-d"]);
+			expect(runSearch({ ...base(), query: "zebra", tasks })).toMatchObject({ searchedTasks: 3, totalTasks: 3 });
+		});
 	});
 });
