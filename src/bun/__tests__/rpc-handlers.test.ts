@@ -190,7 +190,8 @@ vi.mock("../github", () => ({
 	isPullRequestMerged: vi.fn(),
 	getPullRequestSnapshot: vi.fn().mockResolvedValue(null),
 	getGitHubShellExports: vi.fn().mockResolvedValue([]),
-	getGitHubCliStatus: vi.fn(),
+	getGitHubCliStatus: vi.fn().mockResolvedValue({ authStatus: "authenticated", binaryPath: "gh", accounts: [] }),
+	resolveGitHubAccount: async () => ({ host: "github.com", login: "me", active: true }),
 }));
 
 vi.mock("../pty-server", () => ({
