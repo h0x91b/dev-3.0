@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Project } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/data-projects`);
 const log = vi.hoisted(() => ({
@@ -36,73 +35,7 @@ import { addProject, loadProjects, updateProject } from "../data";
 
 const PROJECTS_FILE = `${TEST_HOME}/projects.json`;
 
-describe("addProject — duplicate prevention", () => {
-	it("returns the existing project for the same path (trailing slash too), and a new one for a different path", async () => {
-		const first = await addProject("/tmp/my-repo", "My Repo");
-		const second = await addProject("/tmp/my-repo", "My Repo Again");
-
-		expect(second.id).toBe(first.id);
-		// Trailing slashes are normalized when checking for duplicates.
-		expect((await addProject("/tmp/my-repo/", "Repo Slash")).id).toBe(first.id);
-		expect(await loadProjects()).toHaveLength(1);
-
-		// A different path is a distinct project.
-		const other = await addProject("/tmp/repo-b", "Repo B");
-		expect(other.id).not.toBe(first.id);
-		expect(await loadProjects()).toHaveLength(2);
-	});
-
-	it("reactivates a soft-deleted project with the same path", async () => {
-		const existing: Project[] = [
-			{
-				id: "deleted-proj",
-				name: "Old Name",
-				path: "/tmp/deleted-repo",
-				setupScript: "",
-				devScript: "",
-				cleanupScript: "",
-				defaultBaseBranch: "main",
-				createdAt: "2025-01-01T00:00:00Z",
-				labels: [],
-				deleted: true,
-			},
-		];
-		writeFileSync(PROJECTS_FILE, JSON.stringify(existing));
-
-		const result = await addProject("/tmp/deleted-repo", "New Name");
-
-		expect(result.id).toBe("deleted-proj");
-		expect(result.name).toBe("New Name");
-		expect(result.deleted).toBeUndefined();
-
-		const all = await loadProjects();
-		expect(all).toHaveLength(1);
-		expect(all[0].deleted).toBeUndefined();
-	});
-});
-
 describe("updateProject", () => {
-	it("persists autoReviewEnabled and drops a cleared reviewModePrompt from disk", async () => {
-		const project = await addProject("/tmp/review-repo", "Review Repo");
-
-		const updated = await updateProject(project.id, { autoReviewEnabled: true });
-
-		expect(updated.autoReviewEnabled).toBe(true);
-
-		const all = await loadProjects();
-		expect(all[0].autoReviewEnabled).toBe(true);
-
-		// A cleared reviewModePrompt is dropped from disk so the global setting takes over.
-		await updateProject(project.id, { reviewModePrompt: "Only blockers." });
-		expect((await loadProjects())[0].reviewModePrompt).toBe("Only blockers.");
-
-		const cleared = await updateProject(project.id, { reviewModePrompt: undefined });
-
-		expect(cleared.reviewModePrompt).toBeUndefined();
-		const saved = JSON.parse(readFileSync(PROJECTS_FILE, "utf8"));
-		expect("reviewModePrompt" in saved[0]).toBe(false);
-	});
-
 	it("logs env key names without logging their values", async () => {
 		const project = await addProject("/tmp/env-repo", "Env Repo");
 

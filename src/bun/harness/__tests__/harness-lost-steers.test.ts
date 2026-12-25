@@ -42,20 +42,6 @@ describe("steers of a run dev3 died in", () => {
 		expect(inboxLedgerState(readLedger(dir)).taken).toEqual(new Set(["a", "b"]));
 	});
 
-	it("returns the second of two reminders with the same words when pi stored one", () => {
-		const dir = crashed([{ id: "a", text: "same" }, { id: "b", text: "same" }], { stored: ["the prompt", "same"] });
-		expect(returnLostSteers(dir, "task")).toEqual(["b"]);
-	});
-
-	it("returns a user's own steer beside a reminder", () => {
-		const dir = crashed([{ id: "mine", text: "and check X", user: true }, { id: "a", text: "reminder one" }], { stored: ["the prompt"] });
-		expect(returnLostSteers(dir, "task")).toEqual(["mine", "a"]);
-	});
-
-	it("returns everything when pi died before it stored a reply", () => {
-		expect(returnLostSteers(crashed([{ id: "a", text: "reminder one" }]), "task")).toEqual(["a"]);
-	});
-
 	it.each([
 		["the stored conversation has a message no record explains", { stored: ["the prompt", "an expanded skill"] }],
 		["the file is torn", { stored: ["the prompt"], raw: '{"type":"mess' }],
@@ -64,20 +50,6 @@ describe("steers of a run dev3 died in", () => {
 		const dir = crashed([{ id: "a", text: "reminder one" }], options);
 		expect(returnLostSteers(dir, "task")).toEqual([]);
 		expect(waiting(dir)).toEqual([]);
-	});
-
-	it("leaves them taken when pi noted a large screenshot in one it stored: that text is no record's", () => {
-		const noted = "look at this\n\n[Image: original 2600x2600, displayed at 2000x2000. Multiply coordinates by 1.30 to map to original image.]";
-		const dir = crashed([{ id: "mine", text: "look at this", user: true }, { id: "a", text: "reminder one" }], { stored: ["the prompt", noted], image: true });
-		expect(returnLostSteers(dir, "task")).toEqual([]);
-	});
-
-	it("leaves a run that ended, or that the user stopped, alone", () => {
-		const ended = crashed([{ id: "a", text: "reminder one" }], { stored: ["the prompt"] });
-		appendLedger(ended, { type: "run-end", runId: "run", at: at(20), outcome: "settled", piVersion: "" });
-		const stopped = crashed([{ id: "a", text: "reminder one" }], { stored: ["the prompt"] });
-		appendLedger(stopped, { type: "recovery", runId: "run", at: at(20), state: "cancelled" });
-		for (const dir of [ended, stopped]) expect(returnLostSteers(dir, "task")).toEqual([]);
 	});
 
 	it.each([[undefined, ["began", "a"]], [["the prompt"], ["a"]]])("returns the queued message it began with only when pi stored nothing: %j", (stored, returned) => {

@@ -23,13 +23,15 @@ import { rememberTaskSession } from "../task-sessions";
 import { claimFileForTask } from "../file-leases";
 import { paneTurnOpen, recordAgentTurnEvent } from "../extra-agent-exit";
 import { forgetPaneTurn } from "../extra-agent-exit-state";
-import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { mainAgentBusyBeside } from "./main-agent-busy";
 import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { normalizeWindowName } from "../../shared/window-name";
-import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
+import { scheduleBackgroundExpiry } from "./background-agent-expiry";
+import { applyClaudeHookStatus } from "./claude-hook-status";
+import { applyCodexSubagentEvent, withCodexSubagents } from "./codex-subagent-status";
 import { heldForOtherPane } from "./held-for-other-pane";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { noteClaudeHook } from "../claude-lifecycle-shadow";
 import { recordTaskActivity } from "../task-activity";
 import { onItsWay } from "../card-delivery";
@@ -66,17 +68,6 @@ async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	});
 }
 
-/**
- * The task's own agent is mid-turn, so a Stop from any other conversation (an extra pane,
- * a paneless session) must not end the run. A main agent back at its input without a
- * Stop (Escape) is not busy, or nothing would ever move the card.
- */
-function mainAgentBusyBeside(task: Task, stoppingPaneId: string | null): boolean {
-	const main = mainPaneEntry(task.sessionState?.panes ?? []);
-	if (!main?.paneId || main.paneId === stoppingPaneId) return false;
-	return paneTurnOpen(task.id, main.paneId) && !claudeSessionWatches.isIdle(task.id, main.paneId, main.sessionId);
-}
-
 async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 	await agentPromptLedger.run(failure.taskId, async () => {
 		const { project, task: stored } = await resolveTaskFromParams({ projectId: failure.projectId, taskId: failure.taskId });
@@ -91,6 +82,27 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 	});
 }
 
+/**
+ * Esc in Codex: the turn is over without a Stop, and nothing is claimed as done. The card goes where Claude's does
+ * (`claudeReturnedToInput`): Has Questions, with no badge, since the user is at the terminal.
+ */
+async function codexTurnInterrupted({ projectId, taskId, sessionId }: { projectId: string; taskId: string; sessionId: string }): Promise<Task> {
+	const { project, task: stored } = await resolveTaskFromParams({ projectId, taskId });
+	const task = onItsWay(stored);
+	// A turn that began meanwhile is followed again: the user interrupted to say something else.
+	if (codexTurnWatches.isWatching(task.id, sessionId)) return task;
+	const panes = task.sessionState?.panes ?? [];
+	const own = panes.find((pane) => pane.sessionId === sessionId)?.paneId;
+	// Left open, it would count as a working agent beside every other pane.
+	if (own) forgetPaneTurn(task.id, own);
+	if (terminalIsSecondary(task) || task.hibernated || (task.status !== "in-progress" && task.status !== "review-by-ai")) return task;
+	const othersWork = panes.some(({ paneId, sessionId: other }) => paneId && paneId !== own && paneTurnOpen(task.id, paneId) && !claudeSessionWatches.isIdle(task.id, paneId, other ?? null));
+	if (othersWork) return task;
+	// A `codex exec` the agent ran itself says nothing about the user's own conversation.
+	if (!own && !(await isInteractiveCodexConversation(sessionId, await taskCodexHomes(project, task)))) return task;
+	return moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
+}
+
 /** An agy conversation id is spliced into the resume command line, so only a plain token is taken. */
 const AGY_CONVERSATION_ID = /^[A-Za-z0-9._-]+$/;
 
@@ -101,7 +113,7 @@ function settlePermissionRequests(taskId: string, sessionId: string, agentId: st
 	if (event === "PostToolUse") {
 		if (typeof toolName === "string" && typeof inputDigest === "string") permissionRegistry.callFinished({ taskId, sessionId, agentId, toolName, inputDigest });
 	} else if (event === "SessionEnd") permissionRegistry.agentStopped(taskId, sessionId, undefined);
-	else if (event === "Stop" || event === "Interrupt" || event === "UserPromptSubmit") permissionRegistry.agentStopped(taskId, sessionId, agentId);
+	else if (event === "Stop" || event === "SubagentStop" || event === "Interrupt" || event === "UserPromptSubmit") permissionRegistry.agentStopped(taskId, sessionId, agentId);
 }
 
 export const agentHandlers: Record<string, Handler> = {
@@ -111,21 +123,21 @@ export const agentHandlers: Record<string, Handler> = {
 			const sessionId = params.sessionId;
 			permissionRegistry.agentStopped(task.id, sessionId, params.sessionEnded === true ? undefined : null);
 			if (params.sessionEnded === true || params.paneId || params.paneless === true) noteClaudeHook({ taskId: task.id, sessionId, event: params.sessionEnded === true ? "SessionEnd" : "Stop" });
-			await claudeApprovals.run(task.id, async () => {
+			await agentApprovals.run(task.id, async () => {
 				const { task: stored } = await resolveTaskFromParams(params);
 				const current = onItsWay(stored);
 				let target: Task["status"] | null = null;
 				const stopTarget = params.stopTarget;
 				if (params.sessionEnded === true) {
-					const resumed = claudeApprovals.endSession(task.id, sessionId);
+					const resumed = agentApprovals.endSession(task.id, sessionId);
 					// A nested SDK session can finish while the pane's own agent is still working.
 					if (!params.paneId && current.status === "user-questions") target = resumed;
 				} else if ((params.paneId || params.paneless === true) && (
 					stopTarget === "review-by-user" || stopTarget === "review-by-ai" || stopTarget === "user-questions" || stopTarget === "in-progress"
 				)) {
 					target = mainAgentBusyBeside(current, typeof params.paneId === "string" ? params.paneId : null)
-						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
-						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
+						? agentApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
+						: agentApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
 				if (terminalIsSecondary(current)) target = null;
 				const wanted = target;
@@ -135,7 +147,7 @@ export const agentHandlers: Record<string, Handler> = {
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
 					await moveTerminalCard(stored, { newStatus: target, keepCustomColumn, ifStatus: current.status }, held);
 				}
-			}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
+			}).finally(() => scheduleBackgroundExpiry(task.id, task.projectId));
 		}
 		if (typeof params.paneId === "string" && params.paneId && params.sessionEnded !== true) {
 			await recordAgentTurnEvent(task, params.paneId, "Stop", typeof params.sessionId === "string" ? params.sessionId : null);
@@ -191,16 +203,24 @@ export const agentHandlers: Record<string, Handler> = {
 		const paneConversation = answersForTask && promptPane
 			? task.sessionState?.panes.find((pane) => pane.paneId === promptPane)?.sessionId ?? null
 			: null;
-		await claudeApprovals.run(task.id, async () => {
-			claudeApprovals.endSession(task.id, sessionId);
-			if (paneConversation && paneConversation !== sessionId) claudeApprovals.endSession(task.id, paneConversation);
+		const settled = await agentApprovals.run(task.id, async () => {
+			const lane = agentApprovals.stoppedLane(task.id);
+			const ended = [agentApprovals.endSession(task.id, sessionId)];
+			if (paneConversation && paneConversation !== sessionId) ended.push(agentApprovals.endSession(task.id, paneConversation));
+			if (paneConversation) codexTurnWatches.endSubagents(task.id, paneConversation);
 			noteClaudeHook({ taskId: task.id, sessionId: paneConversation ?? sessionId, event: "Exit" });
-		}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
+			return lane && ended.includes(lane) ? lane : null;
+		}).finally(() => scheduleBackgroundExpiry(task.id, task.projectId));
 		const verdict = noteAgentExited(task.id, sessionId, exitCode);
 		if (terminalIsSecondary(task)) {
 			const { invalidateMainAgentChoices } = await import("../main-agent");
 			invalidateMainAgentChoices(task.id);
 			return { moved: false };
+		}
+		// Its turn was over, and only the background agents that died with it still held the card.
+		if (!verdict && settled && task.status === "in-progress") {
+			await moveTerminalCard(stored, { newStatus: settled, keepCustomColumn: hookMoveKeepsCustomColumn(false, settled), ifStatus: "in-progress" });
+			return { moved: true };
 		}
 		if (!verdict) return { moved: false };
 		(await import("../agent-exit-probe")).probeAgentExitsSoon();
@@ -354,6 +374,16 @@ export const agentHandlers: Record<string, Handler> = {
 		const gateSessionId = sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown");
 		const agentId = typeof params.agentId === "string" && params.agentId ? params.agentId : null;
 		if (harness === "codex" && sessionId) settlePermissionRequests(task.id, sessionId, agentId, event, params);
+		if (harness === "codex" && sessionId && agentId) {
+			return applyCodexSubagentEvent({
+				stored, event, sessionId, agentId, paneId: hookPane,
+				toolName: typeof params.toolName === "string" ? params.toolName : undefined,
+				toolUseId: typeof params.toolUseId === "string" ? params.toolUseId : undefined,
+				transcriptPath: typeof params.transcriptPath === "string" ? params.transcriptPath : null,
+				parentTranscriptPath: typeof params.parentTranscriptPath === "string" ? params.parentTranscriptPath : null,
+				stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
+			});
+		}
 		agentPromptLedger.applyStatusHookGate({
 			taskId: task.id,
 			sessionId: gateSessionId,
@@ -364,7 +394,6 @@ export const agentHandlers: Record<string, Handler> = {
 			toolUseId: typeof params.toolUseId === "string" ? params.toolUseId : undefined,
 			promptEnd: params.promptEnd === true,
 			heartbeat: params.heartbeat === true,
-			agentId,
 		}, permissionAwaits(task.id, gateSessionId));
 		const resumeKey = sessionId ? `${task.id}:${sessionId}` : null;
 		const agyWaitKey = sessionId ?? (typeof params.paneId === "string" ? params.paneId : "unknown");
@@ -424,13 +453,16 @@ export const agentHandlers: Record<string, Handler> = {
 			&& (target !== null || task.status === "user-questions") ? params.approvalHold : null;
 		if (questionState.pending || approvalHold) target = "user-questions";
 		else if (questionState.resumeStatus && task.status === "user-questions" && event !== "Stop") {
-			target = event === "Interrupt" || event === "SessionEnd" ? "review-by-user" : questionState.resumeStatus;
+			target = event === "Interrupt" ? null : event === "SessionEnd" ? "review-by-user" : questionState.resumeStatus;
 		}
 		// A To Do card has no run to report on — not even a pending question.
 		if (terminalIsSecondary(task) || task.status === "todo" || agyHold) target = null;
 		if (SELF_PARKING_HARNESSES.has(harness) && task.status === "user-questions" && event !== "UserPromptSubmit") target = null;
 		// An extra pane's Stop beside a main agent still mid-turn does not end the run.
 		if (event === "Stop" && hookPane && target !== null && target !== "user-questions" && mainAgentBusyBeside(task, hookPane)) target = null;
+		if (harness === "codex" && sessionId) {
+			target = await withCodexSubagents({ task, event, sessionId, target, paneId: hookPane, stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType) });
+		}
 		// Its terminal shows no menu meanwhile, so only this card says that a request waits: another agent's events keep it.
 		if (harness === "codex" && event !== "PermissionRequest" && target !== null && target !== "user-questions" && task.status === "user-questions"
 			&& permissionRegistry.open(task.id).some((request) => request.harness === "codex")) target = null;
@@ -475,11 +507,18 @@ export const agentHandlers: Record<string, Handler> = {
 			// Codex names the rollout after its session, so a path that is not that session's file is ignored.
 			if ((event === "SessionStart" || event === "UserPromptSubmit") && typeof params.transcriptPath === "string"
 				&& params.transcriptPath.endsWith(`${sessionId}.jsonl`)) {
-				codexTurnWatches.observe({ projectId: project.id, taskId: task.id, sessionId, transcriptPath: params.transcriptPath }, codexTurnFailed);
+				codexTurnWatches.observe({ projectId: project.id, taskId: task.id, sessionId, transcriptPath: params.transcriptPath }, codexTurnFailed, {
+					// Codex allows its Interrupt hook 3 s, which a loaded machine can miss.
+					onEnd: async ({ kind }) => {
+						if (kind === "interrupted") await agentPromptLedger.run(task.id, () => codexTurnInterrupted({ projectId: project.id, taskId: task.id, sessionId }));
+					},
+				});
 			} else if (event === "Stop" || event === "SessionEnd" || event === "Interrupt") {
 				codexTurnWatches.endTurn(task.id, sessionId);
 			}
 		}
+
+		if (harness === "codex" && sessionId && event === "Interrupt") updated = await codexTurnInterrupted({ projectId: project.id, taskId: task.id, sessionId });
 
 		// Record the session id for this pane (targeted per-pane recovery).
 		// A Codex hook without a pane id (a native session with no pane suffix) is

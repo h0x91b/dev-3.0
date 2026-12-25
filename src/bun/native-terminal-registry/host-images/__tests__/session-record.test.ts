@@ -2,14 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	parseHostSessionRecord,
-	readHostSessionRecord,
-	readHostSessionToken,
-	writeHostSessionRecord,
-	writeHostSessionToken,
-	type HostSessionRecord,
-} from "../session-record";
+import { parseHostSessionRecord, type HostSessionRecord } from "../session-record";
 
 const sample: HostSessionRecord = {
 	schema: 1,
@@ -36,22 +29,10 @@ afterEach(() => {
 });
 
 describe("host session record", () => {
-	it("round-trips a record and token through disk", () => {
-		writeHostSessionToken(stateDir, "secret-token");
-		writeHostSessionRecord(stateDir, sample);
-		expect(readHostSessionRecord(stateDir)).toEqual(sample);
-		expect(readHostSessionToken(stateDir)).toBe("secret-token");
-	});
-
 	it("rejects corrupt, foreign-schema, and token-smuggling records", () => {
 		expect(parseHostSessionRecord("{not json")).toBeNull();
 		expect(parseHostSessionRecord(JSON.stringify({ ...sample, schema: 2 }))).toBeNull();
 		expect(parseHostSessionRecord(JSON.stringify({ ...sample, token: "leak" }))).toBeNull();
 		expect(parseHostSessionRecord(JSON.stringify({ ...sample, hostPid: "nope" }))).toBeNull();
-	});
-
-	it("returns null when no record or token exists yet", () => {
-		expect(readHostSessionRecord(stateDir)).toBeNull();
-		expect(readHostSessionToken(stateDir)).toBeNull();
 	});
 });

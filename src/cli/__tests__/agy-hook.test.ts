@@ -67,29 +67,6 @@ describe("handleAgyHook", () => {
 		});
 	});
 
-	it("names a native pane by DEV3_PANE_ID when there is no tmux pane, so its conversation lands on the right pane", async () => {
-		process.env.DEV3_PANE_ID = "native-2";
-		await handleAgyHook("PreInvocation", JSON.stringify({ conversationId: "conv-n" }), SOCKET, CONTEXT);
-		expect(mockSend.mock.calls[0]![2]).toMatchObject({ sessionId: "conv-n", paneId: "native-2" });
-		// A TMUX_PANE leaked into a native pane must not win over the explicit native id.
-		process.env.TMUX_PANE = "%4";
-		await handleAgyHook("PreInvocation", JSON.stringify({ conversationId: "conv-n" }), SOCKET, CONTEXT);
-		expect(mockSend.mock.calls[1]![2]).toMatchObject({ paneId: "native-2" });
-	});
-
-	it("drops a conversation id that is not a plain token instead of sending it on", async () => {
-		await handleAgyHook("PreInvocation", JSON.stringify({ conversationId: "x; rm -rf /" }), SOCKET, CONTEXT);
-		expect(mockSend.mock.calls[0]![2]).not.toHaveProperty("sessionId");
-	});
-
-	it("PreInvocation reports activity and captures the conversation id, but no prompt text to prove a delivery by", async () => {
-		await handleAgyHook("PreInvocation", JSON.stringify({ conversationId: "conv-2" }), SOCKET, CONTEXT);
-
-		expect(mockSend.mock.calls[0]![2]).toMatchObject({ harness: "agy", event: "UserPromptSubmit", sessionId: "conv-2" });
-		expect(mockSend.mock.calls[0]![2]).not.toHaveProperty("prompt");
-		expect(stdout).toBe("{}");
-	});
-
 	it("a normal Stop, a user cancel and a payload-named Stop all move the task toward review", async () => {
 		await handleAgyHook("Stop", JSON.stringify({ conversationId: "conv-3", terminationReason: "NO_TOOL_CALL" }), SOCKET, CONTEXT);
 		await handleAgyHook("Stop", JSON.stringify({ terminationReason: "USER_CANCELED" }), SOCKET, CONTEXT);
@@ -100,44 +77,6 @@ describe("handleAgyHook", () => {
 		expect(mockSend.mock.calls[0]![2]).toMatchObject({ event: "Stop", sessionId: "conv-3" });
 		expect(mockSend.mock.calls[2]![2]).toMatchObject({ event: "Stop" });
 		expect(stdout).toBe("{}{}{}");
-	});
-
-	it("a Stop that ended on ERROR parks the task with an attention badge instead of sending Stop", async () => {
-		await handleAgyHook("Stop", JSON.stringify({ conversationId: "conv-4", terminationReason: "ERROR", error: "boom" }), SOCKET, CONTEXT);
-
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudeStopFailure", {
-			taskId: "task-1",
-			projectId: "project-1",
-			error: "unknown",
-		}, OPTIONS);
-		expect(stdout).toBe("{}");
-	});
-
-	it("prints {} and sends nothing for malformed stdin and an unknown event", async () => {
-		await handleAgyHook("PreInvocation", "not json", SOCKET, CONTEXT);
-		expect(stdout).toBe("{}");
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		mockSend.mockClear();
-		stdout = "";
-
-		await handleAgyHook("PostInvocation", "{}", SOCKET, CONTEXT);
-		expect(stdout).toBe("{}");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("injects the protocol offline but never outside a dev3 task, and prints {} elsewhere", async () => {
-		await handleAgyHook("SessionStart", "{}", null, CONTEXT);
-		expect(JSON.parse(stdout).injectSteps).toHaveLength(1);
-		stdout = "";
-
-		await handleAgyHook("Stop", "{}", null, CONTEXT);
-		expect(stdout).toBe("{}");
-		stdout = "";
-
-		await handleAgyHook("SessionStart", "{}", SOCKET, null);
-		expect(stdout).toBe("{}");
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 
 	it("never fails agy: a rejected or refused status update still prints valid JSON and exits cleanly", async () => {

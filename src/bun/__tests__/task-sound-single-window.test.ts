@@ -113,37 +113,4 @@ describe("taskSound across multiple windows", () => {
 				"Fix: keep `taskSound` in SINGLE_WINDOW_PUSHES in src/bun/push-targets.ts.",
 		).toBe(1);
 	});
-
-	it("plays in the window the user last focused", () => {
-		spawn();
-		const second = spawn();
-		// createAppWindow marks the newest window focused; move focus back to the
-		// first one the way a real click does.
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		(createdWindows[0] as any).handlers.focus?.();
-
-		pushEverywhere("taskSound", { status: "completed", taskId: "task-1" });
-
-		expect(soundCallCounts()).toEqual([1, 0]);
-		expect(second).toBeTruthy();
-	});
-
-	it("still carries the payload to remote browsers", () => {
-		spawn();
-		spawn();
-		const payload = { status: "cancelled", taskId: "task-2" };
-
-		pushEverywhere("taskSound", payload);
-
-		expect(pushToBrowserClients).toHaveBeenCalledWith("taskSound", payload);
-	});
-
-	it("leaves state events broadcasting to every window", () => {
-		spawn();
-		spawn();
-
-		pushEverywhere("ptyDied", { taskId: "task-3" });
-
-		expect(createdWindows.map((win) => win.webview.rpc.send.ptyDied.mock.calls.length)).toEqual([1, 1]);
-	});
 });

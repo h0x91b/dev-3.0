@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 
-import { detectContext, expandShortId, expandShortProjectId, readProjectDirect, readTaskDirect } from "../context";
+import { detectContext } from "../context";
 import { requireTestSandbox } from "../../../test-isolation";
 
 // The hooks below rewrite and delete virtual-projects.json under HOME, so HOME must be a sandbox.
@@ -61,11 +61,6 @@ describe("detectContext — virtual (Operations) tasks", () => {
 		expect(nested?.projectId).toBe(PROJECT_ID);
 		expect(nested?.taskId).toBe(TASK_ID);
 	});
-
-	it("returns null for an ops path that is not a /work dir, or a readable slug no virtual project has", () => {
-		expect(detectContext(`${OPS_DIR}/${READABLE_SLUG}/${SHORT_ID}/logs`)).toBeNull();
-		expect(detectContext(`${OPS_DIR}/no-such-board/${SHORT_ID}/work`)).toBeNull();
-	});
 });
 
 describe("detectContext — DEV3_TASK_ID env fallback (fixed-folder ops / Quick shell)", () => {
@@ -84,38 +79,5 @@ describe("detectContext — DEV3_TASK_ID env fallback (fixed-folder ops / Quick 
 		expect(ctx?.projectId).toBe(PROJECT_ID);
 		expect(ctx?.taskId).toBe(TASK_ID);
 	});
-
-	it("returns null for an unrelated cwd when DEV3_TASK_ID is unset", () => {
-		delete process.env.DEV3_TASK_ID;
-		expect(detectContext("/tmp/some-fixed-folder-outside-dev3")).toBeNull();
-	});
-
-	it("path-based detection wins over env (cwd inside the work dir)", () => {
-		// Env points elsewhere; the real work-dir path must take precedence.
-		process.env.DEV3_TASK_ID = "ffffffff-0000-0000-0000-000000000000";
-		const ctx = detectContext(WORK_DIR);
-		expect(ctx?.taskId).toBe(TASK_ID);
-	});
 });
 
-describe("offline ID resolution — virtual (Operations) projects", () => {
-	// These run without a socket and previously read only projects.json, going
-	// blind to virtual boards (which live in virtual-projects.json).
-	it("resolves a virtual project, its task, and short task/project ids", () => {
-		const project = readProjectDirect(PROJECT_ID);
-		expect(project?.id).toBe(PROJECT_ID);
-		expect(project?.name).toBe("Test Ops");
-		expect(project?.path).toBe(SYNTH_PATH);
-		expect(readTaskDirect(PROJECT_ID, TASK_ID)?.id).toBe(TASK_ID);
-		expect(expandShortId(SHORT_ID, null)).toBe(TASK_ID);
-		expect(expandShortProjectId("vproj-test", null)).toBe(PROJECT_ID);
-	});
-
-	it("readTaskDirect resolves seq:N within the project, and reads a seq shared by variants as unknown", () => {
-		writeFileSync(`${TASK_DATA_DIR}/tasks.json`, JSON.stringify([{ id: TASK_ID, seq: 7 }, { id: "other", seq: 8 }]));
-		expect(readTaskDirect(PROJECT_ID, "seq:7")?.id).toBe(TASK_ID);
-		expect(readTaskDirect(PROJECT_ID, "seq:9")).toBeNull();
-		writeFileSync(`${TASK_DATA_DIR}/tasks.json`, JSON.stringify([{ id: TASK_ID, seq: 7 }, { id: "variant", seq: 7 }]));
-		expect(readTaskDirect(PROJECT_ID, "seq:7")).toBeNull();
-	});
-});

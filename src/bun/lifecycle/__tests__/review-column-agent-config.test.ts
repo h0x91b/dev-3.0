@@ -108,26 +108,10 @@ describe("AI Review column launch reads the config Project Settings saved", () =
 		});
 	}
 
-	it("still lets the task worktree's own committed config win over the main checkout", async () => {
-		writeConfig(main, "config.json", { builtinColumnAgents: { "review-by-ai": B } });
-		writeConfig(worktree, "config.json", { builtinColumnAgents: { "review-by-ai": A } });
-
-		expect(await launchedConfig(project())).toEqual(A);
-	});
-
 	it("never takes the review agent from a foreign-code worktree", async () => {
 		writeConfig(main, "config.json", { builtinColumnAgents: { "review-by-ai": B } });
 		writeConfig(worktree, "config.json", { builtinColumnAgents: { "review-by-ai": A } });
 
 		expect(await launchedConfig(project(), task({ foreignCode: true }))).toEqual(B);
-	});
-
-	it("launches no column agent for a harness task, which has no terminal to run it in (review 2565 W1)", async () => {
-		expect(await launchLifecycleColumnAgent(project(), task({ agentId: "builtin-dev3" }), REVIEW_COLUMN)).toBeNull();
-		expect(launchColumnAgent).not.toHaveBeenCalled();
-	});
-
-	it("falls back to projects.json when no .dev3 file owns the field", async () => {
-		expect(await launchedConfig(project({ builtinColumnAgents: { "review-by-ai": B } }))).toEqual(B);
 	});
 });

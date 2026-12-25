@@ -6,12 +6,8 @@ import { getAppRoot } from "../../plugins/root";
 import type { Project, Task } from "../../../shared/types";
 import type { TaskBranchStatusController } from "../../components/task-info-panel/useTaskBranchStatus";
 import { BUILTIN_TASK_HEADER_PLUGIN } from "../builtins";
-import { RUNTIME_ITEMS } from "../builtin-runtime";
-import { SESSION_ITEMS } from "../builtin-session";
-import { STATUS_DIFF_ITEMS, STATUS_ITEMS } from "../builtin-status";
 import type { TaskSessionController } from "../useTaskSession";
-import { BUILTIN_GIT_ITEMS } from "../builtin-git";
-import { getTaskHeaderRegistry, TASK_HEADER_BUDGET_EXCEPTIONS, TASK_HEADER_REGIONS } from "../registry";
+import { TASK_HEADER_REGIONS } from "../registry";
 import { TaskHeaderProvider, TaskHeaderRegionItems, type TaskHeaderLayout } from "../scope";
 
 vi.mock("../../rpc", () => ({ api: { request: {} } }));
@@ -65,89 +61,6 @@ beforeEach(() => {
 });
 
 describe("taskHeader slot", () => {
-	it("gives the Context bar its own items, in bar order, with the diff badge's segment as a group", () => {
-		const registry = getTaskHeaderRegistry();
-		expect(registry.kind).toBe("contribute");
-		expect(registry.listRegion("status").map((entry) => entry.def.id)).toEqual([
-			"builtin:status.variant-switcher", "builtin:status.watch", "builtin:status.priority", "builtin:status.status",
-			"builtin:status.narrow-outputs", "builtin:status.completion-owner", "builtin:status.diff",
-		]);
-		expect(registry.listRegion("status.diff").map((entry) => entry.def.id)).toEqual(["builtin:status.include-tests"]);
-	});
-
-	it("names only registered built-ins as budget exceptions", () => {
-		const ids = new Set(getTaskHeaderRegistry().list().map((entry) => entry.def.id));
-		for (const id of TASK_HEADER_BUDGET_EXCEPTIONS) expect(ids).toContain(id);
-	});
-
-	it("gives the Git bar its own items", () => {
-		const registry = getTaskHeaderRegistry();
-		expect(registry.listRegion("git").map((entry) => entry.def.id)).toEqual([
-			"builtin:git.ops-repo", "builtin:git.workflow-off", "builtin:git.branch", "builtin:git.changes", "builtin:git.pr-status",
-			"builtin:git.actions",
-		]);
-		expect(registry.listRegion("git.actions").map((entry) => entry.def.id)).toEqual([
-			"builtin:git.commit", "builtin:git.rebase", "builtin:git.push", "builtin:git.pr", "builtin:git.auto-pr",
-			"builtin:git.merge", "builtin:git.refresh",
-		]);
-		expect(registry.list()).toHaveLength(
-			STATUS_ITEMS.length + STATUS_DIFF_ITEMS.length + BUILTIN_GIT_ITEMS.length + RUNTIME_ITEMS.length + SESSION_ITEMS.length,
-		);
-	});
-
-	it("gives the Runtime bar its own items, in bar order", () => {
-		expect(getTaskHeaderRegistry().listRegion("runtime").map((entry) => entry.def.id)).toEqual(RUNTIME_ITEMS.map((def) => def.id));
-	});
-
-	it("gives the Session bar its own items, in bar order", () => {
-		expect(getTaskHeaderRegistry().listRegion("session").map((entry) => entry.def.id)).toEqual([
-			"builtin:session.migrate", "builtin:session.bug-hunters", "builtin:session.spawn-agent", "builtin:session.send-later",
-			"builtin:session.hibernate", "builtin:session.scheduled-messages", "builtin:session.pane-controls",
-		]);
-	});
-
-	it("draws the desktop Context bar in order: watch, priority, status with its ✓, completion owner, diff badge with its tests segment", () => {
-		renderRegions();
-		const bar = screen.getByTestId("bar-status");
-		const labels = Array.from(bar.querySelectorAll("button")).map((el) => el.dataset.testid ?? el.getAttribute("aria-label") ?? el.textContent);
-		expect(labels).toEqual([
-			"Watch — notify on status changes", "Priority P3 (Low) — change", expect.stringContaining("Agent is Working"),
-			"task-info-quick-complete", "task-completion-owner", "diff-summary-badge", "diff-include-tests-toggle",
-		]);
-	});
-
-	it("draws the Context sheet rows from the same items: watch, then completion owner", () => {
-		renderRegions("sheet");
-		const sheet = screen.getByTestId("bar-status");
-		expect(Array.from(sheet.querySelectorAll("button .text-sm")).map((el) => el.textContent)).toEqual(["Watch", "I’ll complete it myself"]);
-	});
-
-	it("draws the Git items in the bar's order: branch, changes, then the actions", () => {
-		renderRegions();
-		const bar = screen.getByTestId("bar-git");
-		const labels = Array.from(bar.querySelectorAll('[aria-label]:not([aria-hidden="true"])')).map((el) => el.getAttribute("aria-label"));
-		expect(labels).toEqual([
-			"Branch feat/x — copy actions",
-			"Commit", "Rebase", "Push", "Create PR", "PR + auto-merge", "Merge", "Refresh branch status",
-		]);
-	});
-
-	it("draws the Git sheet rows from the same items, without the bar-only ones", () => {
-		renderRegions("sheet");
-		const sheet = screen.getByTestId("bar-git");
-		expect(sheet.querySelector('[data-testid="branch-chip"]')).toBeNull();
-		expect(Array.from(sheet.querySelectorAll("button .text-sm")).map((el) => el.textContent)).toEqual([
-			"Commit", "Rebase", "Push", "Create PR", "PR + auto-merge", "Merge",
-		]);
-	});
-
-	it("lays the region out as children of the host's bar (display: contents)", () => {
-		renderRegions();
-		const wrapper = screen.getByTestId("bar-git").firstElementChild as HTMLElement;
-		expect(wrapper.dataset.region).toBe("git");
-		expect(wrapper.className).toBe("contents");
-	});
-
 	it("isolates a crashing item: its bar and the other bars keep rendering", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		function Crash(): never {

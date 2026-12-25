@@ -38,6 +38,7 @@ import type {
 	HarnessApprovalBinding,
 	HarnessApprovalCall,
 	HarnessPendingSource,
+	HarnessPictureRead,
 	HarnessPromptImage,
 	HarnessQueue,
 	HarnessQueueItem,
@@ -78,7 +79,7 @@ import { type LiveQuestion, type SubagentChat, SubagentDesk, type SubagentDeskLi
 import { namedSubagent } from "./subagent-kind-launch";
 import { readSubagentKinds } from "./subagent-kind-store";
 import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
-import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, subagentNotice, subagentSpend } from "./subagents";
+import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput } from "./command-state";
@@ -108,7 +109,7 @@ import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView, wireCount } from "./tool-view";
-import { findUserMessage, readHistoryPage } from "./history-index";
+import { findCardMessages, findUserMessage, readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { readHarnessUsage } from "./session-usage";
@@ -123,6 +124,7 @@ import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
 import { chatContextChange, chatOfferContext, type ChatOfferContext, OfferContextChangedError, openQuestions } from "./offer-context";
 import type { HarnessImageGenHost } from "./image-gen-tool";
+import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 
@@ -589,6 +591,8 @@ export interface ConversationDeps {
 	liveConfirmMs?: number;
 	/** Image generation for one conversation; absent: the tool does not exist. */
 	imageGen?: (ids: TaskIds) => HarnessImageGenHost;
+	/** The terminal of one conversation's own task; absent: the tool does not exist. */
+	terminal?: (ids: TaskIds) => HarnessTerminalHost;
 	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
@@ -988,6 +992,23 @@ export class HarnessConversations {
 		const partsOf = userPartsReader(ledger, readInboxLog(dir));
 		const found = file ? await findUserMessage(file, anchor, (line) => lineHasUserWords(line, partsOf)) : null;
 		return found ? { status: "ok", ...found } : { status: "gone" };
+	}
+
+	/**
+	 * Where the chat shows these cards: the stored message, or null for one the running turn has not stored yet. A card
+	 * that an edit or a restart took out of the chat is left out.
+	 */
+	async cardPlaces(project: StorageProject & { id: string }, task: ConversationTask, cards: readonly { cardId: string; at: string }[]): Promise<Map<string, string | null>> {
+		this.assertEnabled();
+		if (cards.length === 0) return new Map();
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const file = findHarnessSessionFile(dir, harnessSessionId(task.id, ledger));
+		const places = new Map<string, string | null>(file ? await findCardMessages(file, new Set(cards.map(({ cardId }) => cardId))) : []);
+		const runId = this.turns.get(task.id)?.runId;
+		const since = runId ? runStartOf(ledger, runId)?.at : undefined;
+		for (const { cardId, at } of cards) if (since && at >= since && !places.has(cardId)) places.set(cardId, null);
+		return places;
 	}
 
 	/** The whole reply of the ended turn whose last message is `entryId`, as Markdown, however many messages it took; null when gone. */
@@ -1887,7 +1908,12 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		const started = entryId === undefined ? records.find((record): record is Extract<LedgerRecord, { type: "subagent-started" }> => record.type === "subagent-started" && record.id === subagentId) : undefined;
 		const file = started ? liveSubagentSessionFile(dir, started.sessionId) : await findSubagentSessionFile(dir, harnessSessionId(task.id, records), subagentId, entryId);
-		return file ? readHarnessTranscriptFile(file) : null;
+		const read = file ? await readHarnessTranscriptFile(file) : null;
+		if (!read || !started) return read;
+		// Its runs share one session: each shows what is its own.
+		const next = records.find((record) => record.type === "subagent-started" && record.sessionId === started.sessionId && (record.run ?? 1) > (started.run ?? 1));
+		const [from, until] = [started.run ? started.at : "", next?.at ?? ""].map((at) => (at ? Date.parse(at) : null));
+		return { ...read, messages: read.messages.filter(({ at }) => !at || ((from === null || Date.parse(at) >= from) && (until === null || Date.parse(at) < until))) };
 	}
 
 	/** Messages of the chat's current session that hold `query`: only the host names the folder and the session. */
@@ -1902,7 +1928,7 @@ export class HarnessConversations {
 	}
 
 	/** One image the user attached to message `entryId`, as a data URL; null when gone. */
-	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<string | null> {
+	async messageImage(project: StorageProject & { id: string }, task: ConversationTask, entryId: string, index: number): Promise<HarnessPictureRead> {
 		this.assertEnabled();
 		if (typeof entryId !== "string" || typeof index !== "number") return null;
 		const dir = this.dir(project, task.id);
@@ -2047,6 +2073,7 @@ export class HarnessConversations {
 			},
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
+			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 		};
 	}
 
@@ -2056,6 +2083,7 @@ export class HarnessConversations {
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
 		const chat = this.subagentChat(project, task);
+		if (call.params.to !== undefined) return this.onSubagentMessage(chat, task, entry, request, call, call.params, routes);
 		const { role: name, model, effort, images, restartOf } = call.params;
 		const what = namedSubagent(name, { list: readSubagentKinds, projectId: project.id, before: restartOf ? this.subagents.startedKind(chat, restartOf) : null });
 		if (!what.ok) return what;
@@ -2065,6 +2093,24 @@ export class HarnessConversations {
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		return this.subagents.launch(chat, request, { ...call, params: { ...call.params, role } }, routes, named.asked, kind);
+	}
+
+	/** The turn's word to a subagent it has: into the run it is in, or as one more run of one that ended. */
+	private async onSubagentMessage(chat: SubagentChat, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, message: SubagentMessage, routes: SubagentRoutes): Promise<HarnessSubagentReply> {
+		if (message.stop) return this.subagents.stopFor(chat, message);
+		const refused = ({ error }: { error: string }) => ({ ok: false as const, error: `not sent: ${error}` });
+		const told = this.subagents.tell(chat, call.toolCallId, message);
+		if (told) return told;
+		const before = this.subagents.finished(chat, message.to);
+		if ("error" in before) return refused(before);
+		const works = await routes.check(before.route, before.record.role);
+		if (!works.ok) return refused({ error: `${message.to} cannot go on: ${works.error}. Start a new subagent, or tell the user` });
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return refused({ error: "the turn is ending" });
+		// Another message of the same step may have set it to work meanwhile, and it may even have ended again.
+		const now = this.subagents.tell(chat, call.toolCallId, message);
+		if (now) return now;
+		const finished = this.subagents.finished(chat, message.to);
+		return "error" in finished ? refused(finished) : this.subagents.goOn(chat, request, call, message, finished, routes);
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {
@@ -2286,7 +2332,7 @@ export class HarnessConversations {
 		const spend = subagentSpend(child.end.details);
 		return { notice, kind: "subagent", quiet, part, ...(spend ? { spend: [spend] } : {}), text: () => {
 			const { children } = subagentState(readLedger(dir));
-			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child.sessionId), children.filter((each) => !each.end));
+			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child), children.filter((each) => !each.end));
 		} };
 	}
 
@@ -2399,7 +2445,7 @@ export class HarnessConversations {
 	}
 
 	/** Picture `index` of question `id`, from dev3's own copy; null when there is none. */
-	questionPicture(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): Promise<string | null> {
+	questionPicture(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): Promise<HarnessPictureRead> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		return readQuestionPicture(dir, readLedger(dir), id, index);
@@ -3249,6 +3295,7 @@ export class HarnessConversations {
 			...extra,
 			userWrote: !parts || parts.some((part) => part.kind === "text" || part.kind === "pasted"),
 			...(this.deps.imageGen ? { imageGen: this.deps.imageGen(ids) } : {}),
+			...(this.deps.terminal ? { terminal: this.deps.terminal(ids) } : {}),
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,
 			...(entry.edit ? { unsentEdit: { text: entry.typed ?? prompt, images: entry.images ?? [], pastes: entry.pastes ?? [] } } : {}),

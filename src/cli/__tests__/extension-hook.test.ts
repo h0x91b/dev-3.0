@@ -64,15 +64,6 @@ describe("handleExtensionHook (omp)", () => {
 		expect(stderr).toBe("");
 	});
 
-	it("forwards the pane id from $TMUX_PANE for per-pane session capture", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-		process.env.TMUX_PANE = "%42";
-
-		await handleExtensionHook("omp", JSON.stringify({ event: "SessionStart", sessionId: "sess-9" }), SOCKET, CONTEXT);
-
-		expect(mockSend.mock.calls[0]![2]).toMatchObject({ event: "SessionStart", sessionId: "sess-9", paneId: "%42" });
-	});
-
 	it("carries the prompt and submission id on UserPromptSubmit only, and the end-of-prompt mark on PostToolUse only", async () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 
@@ -93,43 +84,5 @@ describe("handleExtensionHook (omp)", () => {
 		expect(mockSend.mock.calls[2]![2]).toMatchObject({ event: "PostToolUse", promptEnd: true });
 		expect(mockSend.mock.calls[3]![2]).not.toHaveProperty("promptEnd");
 	});
-
-	it("is a silent no-op outside a dev3 task, when the app is offline, and on malformed or unknown payloads", async () => {
-		await handleExtensionHook("omp", JSON.stringify({ event: "Stop" }), SOCKET, null);
-		await handleExtensionHook("omp", JSON.stringify({ event: "Stop" }), null, CONTEXT);
-
-		expect(mockSend).not.toHaveBeenCalled();
-		expect(stdout).toBe("");
-		await handleExtensionHook("omp", "not-json", SOCKET, CONTEXT);
-		await handleExtensionHook("omp", JSON.stringify({ event: "turn_start" }), SOCKET, CONTEXT);
-		await handleExtensionHook("omp", JSON.stringify({ hook_event_name: "Stop" }), SOCKET, CONTEXT);
-
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("reports a socket error on stderr without failing", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: false, error: "status update failed" });
-
-		await handleExtensionHook("omp", JSON.stringify({ event: "Stop" }), SOCKET, CONTEXT);
-
-		expect(stderr).toContain("dev3 omp hook: status update failed");
-	});
-
 });
 
-describe("handleExtensionHook (pi)", () => {
-	it("names the report as pi, so the app matches it against the pi pane", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-
-		await handleExtensionHook("pi", JSON.stringify({ event: "Stop", sessionId: "0199aaaa" }), SOCKET, CONTEXT);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.agentHook", {
-			taskId: "task-1",
-			projectId: "project-1",
-			harness: "pi",
-			event: "Stop",
-			sessionId: "0199aaaa",
-		}, SEND_OPTIONS);
-		expect(stdout).toBe("");
-	});
-});

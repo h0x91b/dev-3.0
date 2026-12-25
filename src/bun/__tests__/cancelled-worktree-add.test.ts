@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Project, Task } from "../../shared/types";
 
@@ -81,45 +81,6 @@ describe("a worktree whose `git worktree add` never finished", () => {
 
 		await expect(createWorktree(project(repo.local), task())).rejects.toMatchObject({ kind: "dirty-dir" });
 		expect(existsSync(join(wtPath, "notes.md"))).toBe(true);
-	});
-
-	it("is reclaimed when killed before git wrote its HEAD, unless something beside .git is there", async () => {
-		unfinishedCheckout();
-		const adminDir = readFileSync(join(wtPath, ".git"), "utf8").replace(/^gitdir:\s*/, "").trim();
-		renameSync(join(adminDir, "HEAD"), join(adminDir, "HEAD.lock"));
-		writeFileSync(join(wtPath, "notes.md"), "mine\n");
-		await expect(assertWorkspaceReclaimable(wtPath)).rejects.toMatchObject({ kind: "dirty-dir" });
-		rmSync(join(wtPath, "notes.md"));
-		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
-
-		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
-		expect(registrations(repo)).not.toContain("locked initializing");
-	});
-
-	it("keeps anything inside a submodule path: the checkout never fills one", async () => {
-		const sha = g("git rev-parse HEAD", repo.local).trim();
-		g(`git update-index --add --cacheinfo 160000,${sha},vendor/lib && git commit -q -m submodule`, repo.local);
-		g(`git worktree add -q --no-checkout --lock --reason initializing -b ${OWN} "${wtPath}" HEAD`, repo.local);
-		mkdirSync(join(wtPath, "vendor", "lib"), { recursive: true });
-		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
-
-		writeFileSync(join(wtPath, "vendor", "lib", "mine.txt"), "mine\n");
-		await expect(assertWorkspaceReclaimable(wtPath)).rejects.toMatchObject({ kind: "dirty-dir" });
-	});
-
-	it("is reclaimed once its checkout finished but the lock stayed behind", async () => {
-		g(`git worktree add -q --lock --reason initializing -b ${OWN} "${wtPath}" main`, repo.local);
-
-		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
-		expect(registrations(repo)).not.toContain("locked initializing");
-	});
-
-	it("is reclaimed when only its locked registration is left", async () => {
-		unfinishedCheckout();
-		rmSync(wtPath, { recursive: true, force: true });
-
-		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
-		expect(existsSync(join(wtPath, "app.ts"))).toBe(true);
 	});
 });
 

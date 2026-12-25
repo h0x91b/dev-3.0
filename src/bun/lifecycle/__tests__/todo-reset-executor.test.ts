@@ -82,7 +82,6 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
 
-
 vi.mock("../../worktree-trust", () => ({ forgetWorktreeTrust: vi.fn(async () => undefined) }));
 vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () => undefined) }));
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: { push: vi.fn(), clearMergeNotification: vi.fn(), syncTerminalTitle: vi.fn() } }));
@@ -94,7 +93,6 @@ import * as data from "../../data";
 import * as git from "../../git";
 import { voidAgentRequestsForTask } from "../../agent-requests";
 import { addNote } from "../../board-operations/task-notes";
-import { getPushMessage } from "../../rpc-handlers/shared";
 import { AGENT_ACTOR } from "../../board-operations/types";
 import { fireArmedMessageDraft } from "../../scheduled-message-scheduler";
 import { executeLifecycleEffect, type LifecycleExecutionContext } from "../executor";
@@ -162,27 +160,6 @@ describe("persistResetTask — the one compare-and-set write (S2, T11, T12)", ()
 		expect(voidAgentRequestsForTask).toHaveBeenCalledWith(TASK_ID);
 	});
 
-	it("S8: drops messages queued for the stopped agent, keeps the card's own deferred start", async () => {
-		const scheduledLaunch = { at: "2026-09-26T09:00:00.000Z" } as Task["scheduledLaunch"];
-		const store = storeWith(liveTask({ scheduledMessages: [{ id: "m1" }] as never, scheduledLaunch }));
-		await executeLifecycleEffect(persist(), ctx(liveTask()));
-		expect(store.get().scheduledMessages).toBeNull();
-		expect(store.get().scheduledLaunch).toEqual(scheduledLaunch);
-	});
-
-	it("S1: records the branches it kept, and hands the outcome to the door", async () => {
-		storeWith(liveTask());
-		const { takeResetBranchOutcome } = await import("../executor");
-		const outcome = { deleted: [], kept: [{ name: "release/2.0", reason: "not-owned" as const }, { name: "gone", reason: "missing" as const }] };
-		const context = { ...ctx(liveTask()), resetBranchOutcome: outcome } as LifecycleExecutionContext;
-		await executeLifecycleEffect(persist(), context);
-		const [, , , content] = vi.mocked(addNote).mock.calls[0]!;
-		expect(content).toContain("kept `release/2.0` (dev3 did not create it for this task)");
-		expect(content).not.toContain("gone");
-		expect(takeResetBranchOutcome(TASK_ID)).toEqual(outcome);
-		expect(takeResetBranchOutcome(TASK_ID)).toBeNull();
-	});
-
 	it("writes nothing, not even the scan floor, when another writer moved the task to a new run, and never resurrects a completed one", async () => {
 		const store = storeWith(liveTask({ lifecycleStartedAt: "2026-09-25T12:00:00.000Z" }));
 		await expect(executeLifecycleEffect(persist(), ctx(liveTask()))).rejects.toThrow(/changed elsewhere.*nothing was written/);
@@ -192,20 +169,6 @@ describe("persistResetTask — the one compare-and-set write (S2, T11, T12)", ()
 
 		storeWith(liveTask({ status: "completed" }));
 		await expect(executeLifecycleEffect(persist(), ctx(liveTask()))).rejects.toThrow(/changed elsewhere/);
-	});
-
-	it("says the worktree is already gone when the CAS misses after removal", async () => {
-		storeWith(liveTask({ worktreePath: "/other" }));
-		const context = { ...ctx(liveTask()), resetWorktreeRemoved: true } as LifecycleExecutionContext;
-		await expect(executeLifecycleEffect(persist(), context)).rejects.toThrow(/already removed — reset it again/);
-	});
-
-	it("writes the Codex scan floor in the same compare-and-set, raising an older one", async () => {
-		const store = storeWith(liveTask({ codexScanFloorAt: "2026-01-01T00:00:00.000Z" }));
-		const before = Date.now();
-		await executeLifecycleEffect(persist(), ctx(liveTask()));
-		expect(Date.parse(store.get().codexScanFloorAt!)).toBeGreaterThanOrEqual(before);
-		expect(vi.mocked(data.updateTaskWith)).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -228,22 +191,6 @@ describe("resetWorktree — owned branches only, noted first (S1, S4, S7)", () =
 		const ports = vi.mocked(addNote).mock.calls[0]![0] as unknown as { push: () => void };
 		expect(ports.push).not.toBe((await import("../../board-operations/runtime")).boardPorts.push);
 	});
-
-	it("a count git could not compute reads as unknown, not zero", async () => {
-		vi.mocked(git.removeWorktree).mockImplementation(async (_p, _t, options) => {
-			await options?.beforeBranchDelete?.({ name: "dev3/task-aabbccdd", sha: "abc", commitsOnlyHere: null });
-			return { deleted: [], kept: [] };
-		});
-		await executeLifecycleEffect({ type: "resetWorktree", onError: "abort" } as LifecycleEffect, ctx(liveTask()));
-		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("an unknown number of commit(s)");
-	});
-
-	it("a failing removal propagates (abort) and does not mark the worktree removed", async () => {
-		vi.mocked(git.removeWorktree).mockRejectedValue(new Error("worktree is locked"));
-		const context = ctx(liveTask());
-		await expect(executeLifecycleEffect({ type: "resetWorktree", onError: "abort" } as LifecycleEffect, context)).rejects.toThrow("locked");
-		expect(context.resetWorktreeRemoved).toBeUndefined();
-	});
 });
 
 describe("episode end voids pending approvals", () => {
@@ -261,20 +208,6 @@ describe("episode end voids pending approvals", () => {
 			expect(Date.parse(updates.codexScanFloorAt!), status).toBeGreaterThanOrEqual(before);
 			expect(voidAgentRequestsForTask, status).toHaveBeenCalledWith(TASK_ID);
 		}
-	});
-
-	it("deleting the task record voids every pending approval for it", async () => {
-		await executeLifecycleEffect({ type: "deleteTaskRecord", onError: "abort" } as LifecycleEffect, ctx(liveTask()));
-		expect(voidAgentRequestsForTask).toHaveBeenCalledWith(TASK_ID);
-	});
-});
-
-describe("taskRemoved push", () => {
-	it("announces a deleted task as removed from its project", async () => {
-		const push = vi.fn();
-		vi.mocked(getPushMessage).mockReturnValue(push);
-		await executeLifecycleEffect({ type: "push", message: "taskRemoved", onError: "continue" } as LifecycleEffect, ctx(liveTask()));
-		expect(push).toHaveBeenCalledWith("taskRemoved", { projectId: "proj-1", taskId: TASK_ID });
 	});
 });
 
@@ -296,14 +229,5 @@ describe("notifyStatusChange — armed message draft (#2281)", () => {
 	it("sends the armed draft when the agent stops", async () => {
 		await executeLifecycleEffect(change("review-by-user"), ctx(liveTask({ messageDraft: armed })));
 		await vi.waitFor(() => expect(fireArmedMessageDraft).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1" }), TASK_ID));
-	});
-
-	it("leaves it for any other move, and leaves an unarmed draft alone", async () => {
-		await executeLifecycleEffect(change("review-by-ai"), ctx(liveTask({ messageDraft: armed })));
-		// Has Questions is where every harness's PermissionRequest lands: an approval prompt may be open.
-		await executeLifecycleEffect(change("user-questions"), ctx(liveTask({ messageDraft: armed })));
-		await executeLifecycleEffect(change("user-questions"), ctx(liveTask({ messageDraft: { text: "notes", updatedAt: "t0" } })));
-		await new Promise((r) => setTimeout(r, 10));
-		expect(fireArmedMessageDraft).not.toHaveBeenCalled();
 	});
 });

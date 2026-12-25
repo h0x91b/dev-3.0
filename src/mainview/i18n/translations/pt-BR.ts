@@ -26,6 +26,7 @@ import harness from "./pt-BR/harness";
 import imageGen from "./pt-BR/imageGen";
 import messageOffer from "./pt-BR/messageOffer";
 import permissionCard from "./pt-BR/permissionCard";
+import waitingCards from "./pt-BR/waitingCards";
 import subagentKinds from "./pt-BR/subagentKinds";
 import userProfile from "./pt-BR/userProfile";
 
@@ -57,6 +58,7 @@ const ptBR: TranslationRecord & Record<string, string> = {
 	...imageGen,
 	...messageOffer,
 	...permissionCard,
+	...waitingCards,
 	...subagentKinds,
 	...userProfile,
 };

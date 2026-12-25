@@ -12,7 +12,7 @@ import Tooltip from "../components/Tooltip";
 import ScheduledMessagesChip from "../components/ScheduledMessagesChip";
 import HeldMessagesChip from "../components/HeldMessagesChip";
 import TaskPaneControls from "../components/task-info-panel/TaskPaneControls";
-import { AddAgentIcon, FindBugsIcon, HibernateIcon, MigrateToDev3Icon, SendLaterIcon } from "../components/TaskIcons";
+import { AddAgentIcon, FindBugsIcon, HibernateIcon, MigrateToDev3Icon, NewTerminalIcon, SendLaterIcon } from "../components/TaskIcons";
 import type { SlotItemProps } from "../plugins/SlotItems";
 import type { TaskHeaderItem, TaskHeaderScope } from "./registry";
 import { useTaskHeaderInternals, useTaskHeaderScope, useTaskHeaderSurface } from "./scope";
@@ -48,6 +48,11 @@ function canHibernate(scope: TaskHeaderScope): boolean {
 function canAddAgent(scope: TaskHeaderScope): boolean {
 	if (!isDev3Variant(scope.task)) return hasLiveSession(scope);
 	return canHibernate(scope) && scope.task.terminalBackend !== "native";
+}
+
+/** A terminal task has its shell already; a dev3 task gets one on request. */
+function canOpenTerminal(scope: TaskHeaderScope): boolean {
+	return isDev3Variant(scope.task) && canHibernate(scope);
 }
 
 /** A coordinator whose terminal agent is still primary can move to a dev3 chat in place (tmux only: chats live beside its panes). */
@@ -104,6 +109,42 @@ function BugHuntersItem() {
 			<button onClick={session.openBugHunters} className={BAR_BUTTON_CLASS} aria-label={t("bugHunters.buttonTooltip")}>
 				<FindBugsIcon className={BAR_ICON_CLASS} />
 				{!layout.compact && <span className={BAR_LABEL_CLASS}>{t("bugHunters.buttonLabel")}</span>}
+			</button>
+		</Tooltip>
+	);
+}
+
+function NewTerminalItem() {
+	const t = useT();
+	const { layout, session, closeSheet } = useTaskHeaderInternals();
+	const onBar = useOnDesktopBar();
+	const onSheet = useOnSheet();
+	if (onSheet) {
+		return (
+			<button
+				type="button"
+				data-testid="task-actions-new-terminal"
+				disabled={session.openingTerminal}
+				onClick={() => {
+					closeSheet();
+					void session.openTerminal();
+				}}
+				className={`${SHEET_ROW_CLASS} disabled:opacity-50`}
+			>
+				<NewTerminalIcon className="h-5 w-5 shrink-0 text-accent-emphasis" />
+				<span className="flex-1">
+					<span className="block text-sm font-medium">{t("userTerminal.new")}</span>
+					<span className="block text-xs text-fg-2">{t("userTerminal.newHint")}</span>
+				</span>
+			</button>
+		);
+	}
+	if (!onBar) return null;
+	return (
+		<Tooltip content={t("userTerminal.new")} detail={t("userTerminal.newHint")}>
+			<button type="button" data-testid="task-new-terminal" disabled={session.openingTerminal} onClick={() => void session.openTerminal()} className={`${BAR_BUTTON_CLASS} disabled:opacity-50`} aria-label={t("userTerminal.new")}>
+				<NewTerminalIcon className={BAR_ICON_CLASS} />
+				{!layout.compact && <span className={BAR_LABEL_CLASS}>{t("harness.terminalTab")}</span>}
 			</button>
 		</Tooltip>
 	);
@@ -284,6 +325,7 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
 	item("migrate", MigrateToDev3Item, canMigrateToDev3),
 	item("bug-hunters", BugHuntersItem, canHuntBugs),
+	item("new-terminal", NewTerminalItem, canOpenTerminal, true),
 	item("spawn-agent", SpawnAgentItem, canAddAgent, true),
 	item("send-later", SendLaterItem, hasLiveSession, true),
 	item("hibernate", HibernateItem, canHibernate, true),

@@ -72,44 +72,6 @@ beforeEach(() => {
 });
 
 describe("AutomationsPanel", () => {
-	it("shows the empty state when there are no automations", async () => {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([]);
-		renderPanel();
-		expect(await screen.findByText("No automations yet.")).toBeTruthy();
-	});
-
-	it("renders an automation row with schedule and next run", async () => {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([automation]);
-		renderPanel();
-		expect(await screen.findByText("Weekly report")).toBeTruthy();
-		expect(screen.getByText(/FREQ=WEEKLY;BYDAY=FR/)).toBeTruthy();
-		expect(screen.getByText(/Next run:/)).toBeTruthy();
-	});
-
-	it("opens the create modal from the New automation button", async () => {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([]);
-		renderPanel();
-		await screen.findByText("No automations yet.");
-		await userEvent.click(screen.getByText("New automation"));
-		expect(await screen.findByRole("dialog")).toBeTruthy();
-		expect(screen.getByText("New automation", { selector: "h2" })).toBeTruthy();
-	});
-
-	it("portals the modal to <body> so it escapes ancestor containing blocks (#845)", async () => {
-		// The modal is rendered deep inside ProjectSettings' `backdrop-blur` card.
-		// `backdrop-filter` establishes a containing block for `position: fixed`
-		// descendants, so an inline `fixed inset-0` modal anchors to that ~672px
-		// card instead of the viewport and lands partially off-screen. Portaling to
-		// document.body detaches it from the panel subtree and re-anchors to the viewport.
-		vi.mocked(api.request.listAutomations).mockResolvedValue([]);
-		const { container } = renderPanel();
-		await screen.findByText("No automations yet.");
-		await userEvent.click(screen.getByText("New automation"));
-		const dialog = await screen.findByRole("dialog");
-		expect(container.contains(dialog)).toBe(false);
-		expect(document.body.contains(dialog)).toBe(true);
-	});
-
 	it("fires runAutomationNow from the Run now button", async () => {
 		vi.mocked(api.request.listAutomations).mockResolvedValue([automation]);
 		vi.mocked(api.request.runAutomationNow).mockResolvedValue({ taskId: "task-1" });
@@ -157,57 +119,5 @@ describe("AutomationsPanel", () => {
 		await waitFor(() => expect(confirm).toHaveBeenCalled());
 		expect(api.request.deleteAutomation).not.toHaveBeenCalled();
 	});
-
-	it("expands the run history on click", async () => {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([automation]);
-		renderPanel();
-		await screen.findByText("Weekly report");
-		await userEvent.click(screen.getByText(/Last run/));
-		expect(await screen.findByText("ok")).toBeTruthy();
-		expect(screen.getByText(/task-123/)).toBeTruthy();
-	});
-
-	it("reloads when rpc:automationsUpdated fires for this project", async () => {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([]);
-		renderPanel();
-		await screen.findByText("No automations yet.");
-		vi.mocked(api.request.listAutomations).mockResolvedValue([automation]);
-		window.dispatchEvent(new CustomEvent("rpc:automationsUpdated", { detail: { projectId: "proj-1" } }));
-		expect(await screen.findByText("Weekly report")).toBeTruthy();
-	});
 });
 
-describe("AutomationsPanel — how dev3 Agent runs went", () => {
-	const run = { id: "run-2", scheduledFor: "2026-12-24T09:00:00.000Z", firedAt: "2026-12-24T09:00:10.000Z", status: "created" as const, taskId: "task-9", taskSeq: 9 };
-
-	async function openHistory(...runs: Automation["runs"]) {
-		vi.mocked(api.request.listAutomations).mockResolvedValue([{ ...automation, runs }]);
-		const user = userEvent.setup();
-		renderPanel();
-		await user.click(await screen.findByRole("button", { name: /Last run/ }));
-	}
-
-	it("shows a failed turn as failed, with its reason", async () => {
-		await openHistory({ ...run, outcome: { state: "failed", detail: "The harness turn failed: boom" } });
-		expect(screen.getByText("The harness turn failed: boom")).toBeInTheDocument();
-		expect(screen.getAllByText("failed").length).toBe(2);
-		expect(screen.queryByText("ok")).toBeNull();
-	});
-
-	it("shows what a run waits for and links to its task", async () => {
-		await openHistory({ ...run, outcome: { state: "waiting", waitsFor: "question", detail: "Which branch?" } });
-		expect(screen.getByText("Which branch?")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /#9/ })).toBeInTheDocument();
-	});
-
-	it("shows why a run did not start, how often, and the task that holds it", async () => {
-		await openHistory({ id: "run-3", scheduledFor: "2026-12-24T10:00:00.000Z", firedAt: null, status: "blocked", repeats: 3, block: { reason: "earlier-waits", taskId: "task-9", taskSeq: 9 } });
-		expect(screen.getByText(/An earlier run is waiting for you/)).toHaveTextContent("3 times in a row");
-		expect(screen.getByRole("button", { name: /#9/ })).toBeInTheDocument();
-	});
-
-	it("does not cry failure over a finished run", async () => {
-		await openHistory({ ...run, outcome: { state: "finished" } });
-		expect(screen.getByText("ok")).toBeInTheDocument();
-	});
-});

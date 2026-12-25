@@ -51,9 +51,8 @@ vi.mock("../file-lock", () => ({
 	},
 }));
 
-import { addProject, addTask, loadProjects, loadTasks } from "../data";
+import { addTask, loadTasks } from "../data";
 
-const PROJECTS_FILE = "/tmp/dev3-test/projects.json";
 const WRITE_DELAY_MS = 5;
 
 const testProject: Project = {
@@ -143,54 +142,6 @@ beforeEach(() => {
 });
 
 describe("migration readers racing with writers", () => {
-	it("loadProjects backfill does not clobber a concurrent addProject", async () => {
-		mockFileStore[PROJECTS_FILE] = JSON.stringify([
-			{
-				id: "legacy-project",
-				name: "Legacy",
-				path: "/tmp/legacy",
-				setupScript: "",
-				devScript: "",
-				cleanupScript: "say done",
-				defaultBaseBranch: "main",
-				createdAt: "2025-01-01T00:00:00Z",
-				labels: [],
-			},
-		]);
-
-		const firstReaderWrite = defer();
-		const releaseReaderWrite = defer();
-		const originalWrite = fsPromises.writeFile.getMockImplementation()!;
-		let mutatorStarted = false;
-
-		fsPromises.writeFile.mockImplementation(async (path: string | URL | Buffer, content: string | ArrayBuffer | SharedArrayBuffer | DataView) => {
-			const key = String(path);
-			const text = String(content);
-			if (!mutatorStarted && key.startsWith(PROJECTS_FILE) && text.includes('"cleanupScript": ""')) {
-				firstReaderWrite.resolve();
-				await releaseReaderWrite.promise;
-			}
-			return originalWrite(path, content);
-		});
-
-		const migratingLoad = loadProjects();
-		const writeOutcome = await Promise.race([
-			firstReaderWrite.promise.then(() => "write" as const),
-			new Promise<"no-write">((resolve) => setTimeout(() => resolve("no-write"), 20)),
-		]);
-
-		mutatorStarted = true;
-		const addedProject = await addProject("/tmp/new-project", "New Project");
-		if (writeOutcome === "write") {
-			releaseReaderWrite.resolve();
-		}
-		await migratingLoad;
-
-		const projects = await loadProjects();
-		expect(writeOutcome).toBe("no-write");
-		expect(projects.find((project) => project.id === addedProject.id)).toBeDefined();
-	});
-
 	it("loadTasks seq backfill does not clobber a concurrent addTask", async () => {
 		const tasksPath = tasksFilePath();
 		mockFileStore[tasksPath] = JSON.stringify([

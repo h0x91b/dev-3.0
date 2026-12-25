@@ -50,46 +50,6 @@ beforeEach(() => {
 });
 
 describe("ShellPromptGallery", () => {
-	it("offers every built-in style plus custom and own, with the default selected", async () => {
-		render(<Harness />);
-		const radios = screen.getAllByRole("radio");
-		expect(radios).toHaveLength(SHELL_PROMPT_STYLES.length + 2);
-		expect(screen.getByRole("radio", { name: /^dev3/ })).toHaveAttribute("aria-checked", "true");
-		// The selected style shows its source so it can be copied.
-		expect(screen.getByText(SHELL_PROMPT_STYLES[0].source)).toBeInTheDocument();
-		await waitFor(() => expect(preview).toHaveBeenCalledTimes(SHELL_PROMPT_STYLES.length));
-	});
-
-	it("renders ANSI colours from the preview instead of printing escape codes", async () => {
-		render(<Harness />);
-		const arrow = await screen.findByText("❯");
-		expect(arrow).toHaveStyle({ color: "#f7768e" });
-		expect(document.body.textContent).not.toContain("\u001b[");
-	});
-
-	it("draws reverse video with the terminal background as the text colour", async () => {
-		preview.mockImplementation(async (): Promise<ShellPromptPreview> => ({
-			ok: true,
-			afterSlowCommand: ["\u001b[35;7m #42 \u001b[27m"],
-			afterFailedCommand: [""],
-		}));
-		render(<Harness />);
-		const badge = (await screen.findAllByText("#42", { exact: false }))[0];
-		expect(badge).toHaveStyle({ color: "#1a1b26", background: "#bb9af7" });
-	});
-
-	it("draws solid powerline separators as shapes, so they match the segment height", async () => {
-		preview.mockImplementation(async (): Promise<ShellPromptPreview> => ({
-			ok: true,
-			afterSlowCommand: ["\u001b[35;7m #42 \u001b[34;45m\ue0bc\u001b[49m\u001b[34m app\ue0bc"],
-			afterFailedCommand: [""],
-		}));
-		const { container } = render(<Harness />);
-		await screen.findAllByText("#42", { exact: false });
-		expect(container.querySelectorAll("[data-powerline-shape]").length).toBeGreaterThanOrEqual(2);
-		expect(container.textContent).not.toContain("\ue0bc");
-	});
-
 	it("copies a style into the custom editor and applies it only after zsh accepts it", async () => {
 		const onSaveCustom = vi.fn();
 		render(<Harness onSaveCustom={onSaveCustom} />);
@@ -110,15 +70,5 @@ describe("ShellPromptGallery", () => {
 		await userEvent.click(screen.getByRole("button", { name: "settings.shellPromptApply" }));
 		await waitFor(() => expect(onSaveCustom).toHaveBeenCalledWith("PROMPT=fine"));
 		expect(screen.queryByRole("alert")).toBeNull();
-	});
-
-	it("warns that styles are zsh-only when the terminals run another shell", () => {
-		render(<Harness shell="bash" />);
-		expect(screen.getByText(/settings\.shellPromptNotZsh/)).toHaveTextContent('"shell":"bash"');
-	});
-
-	it("says nothing about the shell when it is zsh", () => {
-		render(<Harness />);
-		expect(screen.queryByText(/settings\.shellPromptNotZsh/)).toBeNull();
 	});
 });

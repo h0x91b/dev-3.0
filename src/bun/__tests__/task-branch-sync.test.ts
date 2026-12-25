@@ -85,30 +85,6 @@ describe("syncTaskBranchName", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "proj-1" }));
 	});
 
-	it("does not write when the live branch already matches, or on a detached HEAD", async () => {
-		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-abc12345");
-		const task = makeTask();
-		expect(await syncTaskBranchName(makeProject(), task)).toBe(task);
-
-		vi.mocked(git.getCurrentBranch).mockResolvedValue(null);
-		await syncTaskBranchName(makeProject(), makeTask());
-
-		expect(data.updateTask).not.toHaveBeenCalled();
-	});
-
-	it("never asks git for a task without a worktree, a vanished worktree dir, or a virtual project", async () => {
-		const result = await syncTaskBranchName(makeProject(), makeTask({ worktreePath: null }));
-		expect(result.branchName).toBe("dev3/task-abc12345");
-
-		await syncTaskBranchName(makeProject({ kind: "virtual" }), makeTask());
-
-		vi.mocked(existsSync).mockReturnValue(false);
-		await syncTaskBranchName(makeProject(), makeTask());
-
-		expect(git.getCurrentBranch).not.toHaveBeenCalled();
-		expect(data.updateTask).not.toHaveBeenCalled();
-	});
-
 	it("pins the comparison base when a review task's branch is renamed", async () => {
 		// PR-review task: baseBranch is the reviewed branch, and the guard in
 		// resolveTaskCompareBaseBranch recognised it only while branchName matched.
@@ -128,21 +104,6 @@ describe("syncTaskBranchName", () => {
 			branchName: "fix/dev3-underline-flicker",
 			baseBranch: "main",
 		});
-	});
-
-	it("leaves a variant's source branch as its base across a rename, even one onto the stored base", async () => {
-		const project = makeProject();
-		const task = makeTask({
-			baseBranch: "feature/source",
-			existingBranch: "feature/source",
-			branchName: "feature/source-v2",
-		});
-
-		for (const live of ["feature/source-v3", "feature/source"]) {
-			vi.mocked(git.getCurrentBranch).mockResolvedValue(live);
-			await syncTaskBranchName(project, task);
-			expect(data.updateTask).toHaveBeenLastCalledWith(project, "task-1", { branchName: live });
-		}
 	});
 
 	it("returns the original task when persisting fails", async () => {

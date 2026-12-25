@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { MessageOfferView, OfferBlockReason, OfferNotSentReason, OfferWaitReason } from "../../shared/message-offers";
+import { offerCardKey } from "../../shared/waiting-cards";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
 import { TaskRefText } from "../components/TaskRefText";
@@ -7,6 +8,7 @@ import { TaskSeqLink } from "../components/TaskSeqLink";
 import { copyTextInClick } from "../utils/clipboard";
 import { HARNESS_MEASURE } from "./column";
 import { TOUCH_TARGET } from "./touch-target";
+import { CARD_ID_ATTR, useWaitingCardPlace } from "./waiting-cards";
 import { useMessageOffer } from "./useMessageOffer";
 
 /** A card that appears or turns ready under a moving pointer never takes that click. */
@@ -65,6 +67,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	const t = useT();
 	const id = useId();
 	const { offer, error, sending, send, reload } = useMessageOffer(projectId, taskId, offerId);
+	const place = useWaitingCardPlace(offerCardKey(offerId));
 	const status = useRef<HTMLParagraphElement>(null);
 	const hadFocus = useRef(false);
 	const readyAt = useRef(0);
@@ -83,7 +86,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 
 	if (!offer) {
 		return (
-			<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-busy={!error} data-testid="offer-card" data-state={error ? "error" : "loading"}>
+			<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-busy={!error} data-testid="offer-card" {...{ [CARD_ID_ATTR]: offerId }} data-state={error ? "error" : "loading"}>
 				<h4 className="text-xs font-semibold text-fg-3">{t("messageOffer.heading")}</h4>
 				{error ? (
 					<div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-danger">
@@ -139,7 +142,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	const copyFailed = canCopy && copy === "failed" && <p role="alert" className="mb-0 mt-2 text-xs text-danger" data-testid="offer-copy-failed">{t("messageOffer.copyFailed")}</p>;
 	const where = [recipient.projectName, recipient.agent].filter(Boolean).join(" · ");
 	return (
-		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} data-testid="offer-card" data-state={state.kind}>
+		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} {...place} {...{ [CARD_ID_ATTR]: offerId }} data-testid="offer-card" data-state={state.kind}>
 			<h4 id={`${id}-heading`} className="text-xs font-semibold text-fg-3">{t("messageOffer.heading")}</h4>
 			<div id={`${id}-to`} className="mt-1.5 flex min-w-0 items-baseline gap-2" data-testid="offer-recipient">
 				{recipient.seq > 0 && <span className="shrink-0 text-sm font-semibold">{link}</span>}

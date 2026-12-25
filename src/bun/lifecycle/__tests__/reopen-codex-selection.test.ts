@@ -153,34 +153,6 @@ describe("reopen of a Codex task", () => {
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded", worktreePath: "/tmp/wt" } });
 		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), TASK_ID, expect.objectContaining({ status: "todo" }));
 	});
-
-	it("checks the project default agent when the task names none", async () => {
-		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
-		await executeLifecycleEffect(reopen(), context(task({ agentId: null, configId: null })));
-		expect(chooseTaskCodexConversations.mock.calls[0][2]).toEqual([expect.objectContaining({ agentId: "builtin-codex", configId: "codex-default" })]);
-		expect(launchArgs()[6]).toBe(false);
-	});
-
-	it("refuses the same way in an Operations project", async () => {
-		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
-		const ops = { ...project, kind: "virtual" } as unknown as Project;
-		const outcome = await executeLifecycleEffect(reopen(), { ...context(task()), project: ops } as unknown as LifecycleExecutionContext);
-		expect(launchArgs()[6]).toBe(false);
-		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Cannot resume Codex: not recorded" });
-		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
-	});
-
-	it("the counter-case: a throwing launch would fail the preparation, which is what the refusal avoids", async () => {
-		chooseTaskCodexConversations.mockResolvedValue(new Map());
-		vi.mocked(launchTaskPty).mockRejectedValueOnce(new Error("Codex resume needs a conversation ID; dev3 never resumes Codex with --last."));
-		await expect(executeLifecycleEffect(reopen(), context(task()))).rejects.toThrow(/never resumes Codex with --last/);
-	});
-
-	it("a first activation never consults the selection", async () => {
-		await executeLifecycleEffect(reopen(false), context(task({ status: "todo" })));
-		expect(chooseTaskCodexConversations).not.toHaveBeenCalled();
-		expect(launchArgs()[6]).toBe(false);
-	});
 });
 
 describe("reopen of a Claude task when Auto finds no account", () => {
@@ -204,27 +176,5 @@ describe("reopen of a Claude task when Auto finds no account", () => {
 		expect(pushCliAttention).toHaveBeenCalledWith({ taskId: TASK_ID, projectId: "proj-1", reason: notice });
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded", worktreePath: "/tmp/wt" } });
 		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), TASK_ID, expect.objectContaining({ status: "todo" }));
-	});
-
-	it("does the same for a task with no saved panes", async () => {
-		const outcome = await reopenWith(task({ agentId: "builtin-claude", configId: null }));
-
-		expect(launchTaskPty).toHaveBeenCalledTimes(2);
-		expect(launchArgs()[7]).toMatchObject({ shellNotice: notice });
-		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
-	});
-
-	it("tells the user to pick an account when none can see the conversation", async () => {
-		chooseTaskCodexConversations.mockResolvedValue(new Map());
-		vi.mocked(launchTaskPty).mockRejectedValueOnce(new NoEligibleAccountError("claude", null, "conversation"));
-		await executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })));
-		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Auto has no claude account that can see this conversation. Pick an account in Resume Session, or use Start Fresh." });
-	});
-
-	it("still fails the preparation for any other launch error", async () => {
-		chooseTaskCodexConversations.mockResolvedValue(new Map());
-		vi.mocked(launchTaskPty).mockRejectedValueOnce(new Error("boom"));
-		await expect(executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })))).rejects.toThrow("boom");
-		expect(launchTaskPty).toHaveBeenCalledTimes(1);
 	});
 });

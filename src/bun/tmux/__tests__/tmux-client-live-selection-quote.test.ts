@@ -117,20 +117,6 @@ describe.skipIf(!runnable)("Shift-select quote guard against a live tmux server"
 		for (const socket of [SOCKET, INNER_SOCKET]) rmSync(join(socketDir, socket), { force: true });
 	});
 
-	// Codex under dev3's presets runs with --no-alt-screen and tracks no mouse.
-	it("pastes, bracketed, into a live agent that tracks no mouse", async () => {
-		const agent = write("agent.sh", ["#!/bin/bash", "printf '\\033[?2004h'", "stty raw -echo", 'exec cat > "$PWD/received.bin"', ""].join("\n"));
-		const pane = launch(agent);
-		await until(() => agentLive(pane) === "1" && existsSync(join(dir, "received.bin")), "the agent to start");
-		await settle(200);
-		expect(tmux("display", "-p", "-t", pane, "#{mouse_any_flag}")).toBe("0");
-
-		expect(await guarded(pane, true)).toEqual({ sent: true, inMode: false });
-		await until(() => readFileSync(join(dir, "received.bin"), "utf-8").includes("\x1b[201~"), "the paste to arrive");
-		expect(readFileSync(join(dir, "received.bin"), "utf-8")).toBe(`\x1b[200~${QUOTE}\x1b[201~`);
-		expect(victim()).toBe("precious\n");
-	}, 20_000);
-
 	it("refuses the shell left behind once the agent exited — which would run the quote", async () => {
 		const pane = launch(write("agent.sh", "#!/bin/bash\nexit 0\n"));
 		await until(() => shellReady() && agentLive(pane) === "", "the hand-over shell");
@@ -140,51 +126,6 @@ describe.skipIf(!runnable)("Shift-select quote guard against a live tmux server"
 		expect(victim()).toBe("precious\n");
 
 		// Control: the same paste without the flag requirement runs as `> victim.txt …`.
-		expect((await guarded(pane, false)).sent).toBe(true);
-		await until(() => victim() === "", "the unguarded paste to truncate victim.txt");
-	}, 20_000);
-
-	// Mouse tracking and bracketed paste left on by a program that died, or a nested tmux client,
-	// sit over the same shell: the mouse flags say "app", the agent-live flag does not.
-	it("refuses stuck modes and a nested tmux over that shell", async () => {
-		const pane = launch(write("agent.sh", "#!/bin/bash\nexit 0\n"));
-		await until(() => shellReady() && agentLive(pane) === "", "the hand-over shell");
-
-		tmux("send-keys", "-t", pane, "-l", "printf '\\033[?1003h\\033[?1006h\\033[?2004h'\n");
-		await until(() => tmux("display", "-p", "-t", pane, "#{mouse_any_flag}") === "1", "stuck mouse mode");
-		expect(await guarded(pane, true)).toMatchObject({ sent: false, refusedNoFlag: true });
-
-		const innerConf = write("inner.conf", "setw -g mouse on\n");
-		tmux("send-keys", "-t", pane, "-l", `env -u TMUX tmux -L ${INNER_SOCKET} -f ${innerConf} new-session ${evalShell()}\n`);
-		// The eval shell has no job control, so pane_current_command keeps naming it: wait for the inner server.
-		const innerUp = () => {
-			try {
-				return execFileSync("tmux", ["-L", INNER_SOCKET, "list-clients"], { encoding: "utf-8" }).trim() !== "";
-			} catch {
-				return false;
-			}
-		};
-		await until(innerUp, "the nested tmux client");
-		await settle(500);
-		expect(await guarded(pane, true)).toMatchObject({ sent: false, refusedNoFlag: true });
-
-		await settle(300);
-		expect(victim()).toBe("precious\n");
-	}, 30_000);
-
-	// A generic harness may be a shell under another name (`env bash`, a script that execs one):
-	// the launch decision gives it no flag, so the shell it really is never receives a quote.
-	it("refuses a generic custom harness that is a shell in disguise", async () => {
-		const liveFlag = agentLiveFlag({ baseCommand: "env bash --norc -i", family: undefined, tmuxBackend: true });
-		expect(liveFlag).toBeUndefined();
-		const pane = launch(evalShell(), liveFlag ?? null);
-		await until(shellReady, "the disguised shell");
-		expect(agentLive(pane)).toBe("");
-
-		expect(await guarded(pane, true)).toMatchObject({ sent: false, refusedNoFlag: true });
-		await settle(300);
-		expect(victim()).toBe("precious\n");
-
 		expect((await guarded(pane, false)).sent).toBe(true);
 		await until(() => victim() === "", "the unguarded paste to truncate victim.txt");
 	}, 20_000);

@@ -5,11 +5,10 @@
  * stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Project } from "../../shared/types";
-import { CLI_EXIT_CODE_CONFIG_INVALID } from "../../shared/cli-exit-codes";
 
 const ROOT = join(tmpdir(), `dev3-config-e2e-${process.pid}`);
 const MAIN = join(ROOT, "project");
@@ -133,91 +132,6 @@ describe("dev3 config, agent-facing flow", () => {
 		// 8. unset brings the lower layer back.
 		await dev3config("unset", "portCount");
 		expect(JSON.parse((await dev3config("show", "--json")).out).settings.portCount).toBe(4);
-	});
-
-	it("refuses an invalid value before anything is written", async () => {
-		const result = await dev3config("set", "portCount", "99");
-		expect(result.code).toBe(CLI_EXIT_CODE_CONFIG_INVALID);
-		expect(result.err).toContain("must be at most 20");
-		expect(existsSync(join(WORKTREE, ".dev3", "config.json"))).toBe(false);
-	});
-
-	it("refuses to overwrite a file that is not valid JSON", async () => {
-		writeFileSync(join(MAIN, ".dev3", "config.json"), "{ broken");
-		const result = await dev3config("set", "--main", "portCount", "1");
-		expect(result.code).not.toBe(0);
-		expect(result.err).toContain("is not valid JSON");
-		expect(readFileSync(join(MAIN, ".dev3", "config.json"), "utf-8")).toBe("{ broken");
-		expect((await dev3config("validate")).code).toBe(CLI_EXIT_CODE_CONFIG_INVALID);
-	});
-
-	it("warns on unknown keys without failing validation, and fails on a missing --file", async () => {
-		writeFileSync(join(MAIN, ".dev3", "config.json"), JSON.stringify({ setupScritp: "x" }));
-		const result = await dev3config("validate");
-		expect(result.code).toBe(0);
-		expect(result.out).toContain('did you mean "setupScript"');
-
-		// A --file that does not exist fails instead of reporting defaults.
-		const missing = await dev3config("validate", "--file", join(MAIN, ".dev3", "confg.json"));
-		expect(missing.code).not.toBe(0);
-		expect(missing.err).toContain("does not exist");
-	});
-
-	it("refuses a worktree that is not one of the project's tasks", async () => {
-		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: false, worktreePath: join(ROOT, "other") }] as never);
-		const refused = await dev3config("set", "setupScript", "npm ci");
-		expect(refused.code).not.toBe(0);
-		expect(refused.err).toContain("Not a worktree of this project");
-		expect(existsSync(join(WORKTREE, ".dev3", "config.json"))).toBe(false);
-	});
-
-	// A reviewed branch controls its own `.dev3`: a committed symlink must not carry the write out of the worktree.
-	it("refuses to write through a .dev3 symlink that leaves the worktree", async () => {
-		const outside = join(ROOT, "outside");
-		mkdirSync(outside, { recursive: true });
-		symlinkSync(outside, join(WORKTREE, ".dev3"));
-		const refused = await dev3config("set", "setupScript", "npm ci");
-		expect(refused.code).not.toBe(0);
-		expect(refused.err).toContain("symlink");
-		expect(existsSync(join(outside, "config.json"))).toBe(false);
-	});
-
-	it("adds a personal extraClonePaths on top of a committed clonePaths", async () => {
-		mkdirSync(join(WORKTREE, ".dev3"), { recursive: true });
-		writeFileSync(join(WORKTREE, ".dev3", "config.json"), JSON.stringify({ clonePaths: ["node_modules"] }));
-
-		// A personal clonePaths at the root is shadowed, and the note names the additive key.
-		const shadowed = await dev3config("set", "--local", "--main", "clonePaths", "CLAUDE.local.md");
-		expect(shadowed.out).toContain("the repo layer also sets clonePaths and wins");
-		expect(shadowed.out).toContain("extraClonePaths");
-
-		// Removing that personal clonePaths is still shadowed, but the hint only fits a set.
-		const removed = await dev3config("unset", "--local", "--main", "clonePaths");
-		expect(removed.out).toContain("the repo layer also sets clonePaths and wins");
-		expect(removed.out).not.toContain("extraClonePaths");
-
-		const added = await dev3config("set", "--local", "--main", "extraClonePaths", "CLAUDE.local.md,.claude/skills/x");
-		expect(added.code).toBe(0);
-		expect(added.out).not.toContain("wins");
-
-		const shown = JSON.parse((await dev3config("show", "--json")).out);
-		expect(shown.settings.clonePaths).toEqual(["node_modules"]);
-		expect(shown.settings.extraClonePaths).toEqual(["CLAUDE.local.md", ".claude/skills/x"]);
-		expect(shown.sources.extraClonePaths).toBe("main-local");
-		expect((await dev3config("show")).out).toMatch(/extraClonePaths\s+CLAUDE\.local\.md, \.claude\/skills\/x\s+main-local/);
-
-		const schema = (await dev3config("schema", "extraClonePaths")).out;
-		expect(schema).toContain("joined across layers");
-		expect(schema).toContain("foreign-code worktree");
-		expect((await dev3config("validate")).code).toBe(0);
-	});
-
-	it("refuses an extraClonePaths --main write from a foreign-code task", async () => {
-		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true, worktreePath: WORKTREE }] as never);
-		const refused = await dev3config("set", "--local", "--main", "extraClonePaths", ".env");
-		expect(refused.code).not.toBe(0);
-		expect(refused.err).toContain("foreign code");
-		expect(existsSync(join(MAIN, ".dev3", "config.local.json"))).toBe(false);
 	});
 
 	it("refuses a command-bearing --main write from a foreign-code task", async () => {

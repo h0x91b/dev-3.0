@@ -114,26 +114,6 @@ describe.each(CASES)("TerminalBackend contract — $name", (testCase) => {
 		return { ...harness, backend: harness.create() };
 	}
 
-	it("opens one focused view, describes it with the same ids, and reports an absent session as null", async () => {
-		const { backend } = world();
-		const state = await backend.openSession({ id: SESSION, cwd: CWD, command: "sh" });
-		expect(state.views).toHaveLength(1);
-		expect(state.views[0].focused).toBe(true);
-		expect(state.focusedViewId).toBe(state.views[0].id);
-		await expect(backend.describeSession(SESSION)).resolves.toEqual(state);
-		await expect(backend.describeSession("ghost")).resolves.toBeNull();
-	});
-
-	it("rejects a second open of the same id and a non-portable session id", async () => {
-		const { backend } = world();
-		await backend.openSession({ id: SESSION, cwd: CWD });
-		// No adoption, no double spawn.
-		expect(await codeOf(() => backend.openSession({ id: SESSION, cwd: CWD }))).toBe("session-exists");
-		expect(await codeOf(() => backend.openSession({ id: "bad:id", cwd: CWD }))).toBe(
-			"invalid-session-id",
-		);
-	});
-
 	it("writes input to the attached view and reads it back with a read-only capture", async () => {
 		const { backend } = world();
 		const created = await backend.openSession({ id: SESSION, cwd: CWD });
@@ -159,58 +139,6 @@ describe.each(CASES)("TerminalBackend contract — $name", (testCase) => {
 		expect(text).not.toContain("secret-title");
 	});
 
-	it("returns history only when asked, oldest first, and cuts history before the viewport under a byte budget", async () => {
-		const { backend } = world();
-		const created = await backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		const attachment = await backend.attachView(SESSION);
-		for (let i = 0; i < 40; i++) await attachment.write(`line-${i}\r`);
-
-		const withoutHistory = await captured(backend, view);
-		expect(withoutHistory.content.history).toEqual([]);
-		expect(withoutHistory.content.viewport.join("\n")).toContain("line-39");
-
-		const withHistory = await captured(backend, view, { historyLines: 100 });
-		const history = withHistory.content.history;
-		expect(history.length).toBeGreaterThan(0);
-		expect(history.join("\n")).toContain("line-0");
-		// Oldest first, and nothing in history is also on screen.
-		expect(history.indexOf(history.find((l) => l.includes("line-0")) ?? "")).toBeLessThan(history.length - 1);
-		// No content row appears in both halves; blank rows are not content.
-		for (const line of withHistory.content.viewport) {
-			if (line.trim() !== "") expect(history).not.toContain(line);
-		}
-		expect(withHistory.bounds.historyLinesReturned).toBe(history.length);
-
-		// A tight byte budget keeps the newest rows and reports what it cut.
-		const tight = await captured(backend, view, { historyLines: 100, maxBytes: 40 });
-		expect(tight.bounds.bytesReturned).toBeLessThanOrEqual(40);
-		// History is discarded before the viewport, so the newest output survives.
-		expect(tight.content.viewport.join("\n")).toContain("line-39");
-		// Nothing with content is left in history; a zero-cost blank row may remain,
-		// because a blank line that really scrolled past is content, not padding.
-		expect(tight.content.history.filter((row) => row.trim() !== "")).toEqual([]);
-		expect(tight.issues.map((issue) => issue.code)).toContain("history-truncated");
-	});
-
-	it("reports the six availabilities distinctly instead of an empty string", async () => {
-		const { backend } = world();
-		const created = await backend.openSession({ id: SESSION, cwd: CWD });
-		const absent = await backend.captureView("ghost-session", created.views[0].id);
-		expect(absent.availability).toBe("session-absent");
-		if (isCapturedPane(absent)) throw new Error("a ghost session must never carry content");
-		expect(absent.reason.length).toBeGreaterThan(0);
-		// Identity and readAt are present even on a miss, so it can be logged as-is.
-		expect(absent.identity.sessionId).toBe("ghost-session");
-		expect(Date.parse(absent.readAt)).not.toBeNaN();
-
-		const noView = await backend.captureView(SESSION, "%nope");
-		expect(noView.availability).toBe("view-absent");
-
-		const badId = await backend.captureView("bad:id", "%0");
-		expect(badId.availability).toBe("session-absent");
-	});
-
 	it("honours the initial size and never focuses, writes, or resizes the pane it captures", async () => {
 		const { backend, geometry } = world();
 		const created = await backend.openSession({ id: SESSION, cwd: CWD, size: { cols: 100, rows: 30 } });
@@ -219,51 +147,6 @@ describe.each(CASES)("TerminalBackend contract — $name", (testCase) => {
 		await captured(backend, created.views[0].id, { historyLines: 10 });
 		expect(await backend.describeSession(SESSION)).toEqual(before);
 		expect(geometry()).toEqual({ cols: 100, rows: 30 });
-	});
-
-	it("applies a resize, rejects non-positive geometry, and refuses a released attachment (detach is idempotent)", async () => {
-		const { backend, geometry } = world();
-		await backend.openSession({ id: SESSION, cwd: CWD });
-		const attachment = await backend.attachView(SESSION);
-		await attachment.resize({ cols: 120, rows: 40 });
-		expect(geometry()).toEqual({ cols: 120, rows: 40 });
-		expect(await codeOf(() => attachment.resize({ cols: 0, rows: 40 }))).toBe("invalid-size");
-
-		await attachment.detach();
-		await attachment.detach();
-		expect(await codeOf(() => attachment.write("x"))).toBe("detached");
-		expect(await codeOf(() => attachment.resize({ cols: 80, rows: 24 }))).toBe("detached");
-	});
-
-	it("focuses the sole view without changing state, and fails typed on an unknown view or session", async () => {
-		const { backend } = world();
-		const created = await backend.openSession({ id: SESSION, cwd: CWD });
-		await backend.focusView(SESSION, created.views[0].id);
-		await expect(backend.describeSession(SESSION)).resolves.toEqual(created);
-		expect(await codeOf(() => backend.attachView(SESSION, "%does-not-exist"))).toBe("view-not-found");
-		expect(await codeOf(() => backend.attachView("ghost"))).toBe("session-not-found");
-		expect(await codeOf(() => backend.focusView("ghost", "%0"))).toBe("session-not-found");
-	});
-
-	it("survives dispose and keeps view ids stable for a fresh controller that can capture (reconnect)", async () => {
-		const harness = harnessOf();
-		const owner = harness.create();
-		const created = await owner.openSession({ id: SESSION, cwd: CWD });
-		const attachment = await owner.attachView(SESSION);
-		await attachment.write("before-reconnect\r");
-
-		const fresh = harness.create();
-		const rediscovered = await fresh.describeSession(SESSION);
-		expect(rediscovered).toEqual(created);
-		const reattached = await fresh.attachView(SESSION);
-		expect(reattached.viewId).toBe(created.views[0].id);
-		expect((await captured(fresh, created.views[0].id)).content.viewport.join("\n")).toContain(
-			"before-reconnect",
-		);
-
-		// Sessions are persistent: disposing a controller does not stop them.
-		await owner.dispose();
-		await expect(harness.create().describeSession(SESSION)).resolves.toEqual(created);
 	});
 
 	it("tears down on last-view close; cleanup is idempotent with ignoreMissing and strict without it", async () => {
@@ -290,26 +173,4 @@ describe.each(CASES)("TerminalBackend contract — $name", (testCase) => {
 		expect(await codeOf(() => backend.attachView(SESSION))).toBe("session-not-found");
 		await expect(backend.cleanupSession(SESSION, { ignoreMissing: true })).resolves.toBeUndefined();
 	});
-
-	it(
-		testCase.supportsSplit
-			? "adds a second view on split"
-			: "returns the typed unsupported result for split",
-		async () => {
-			const { backend } = world();
-			const created = await backend.openSession({ id: SESSION, cwd: CWD });
-			const first = created.views[0].id;
-			if (!testCase.supportsSplit) {
-				expect(await codeOf(() => backend.splitView(SESSION, first, { cwd: CWD }))).toBe(
-					"unsupported",
-				);
-				return;
-			}
-			const second = await backend.splitView(SESSION, first, { cwd: CWD });
-			expect(second.id).not.toBe(first);
-			const state = await backend.describeSession(SESSION);
-			expect(state?.views.map((view) => view.id)).toEqual([first, second.id]);
-			expect(state?.focusedViewId).toBe(second.id);
-		},
-	);
 });

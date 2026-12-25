@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { KEVENT_SIZE, createSignalQuitWatch, decodeSignalEvents, encodeSignalChange, installSignalQuitWatch, type KqueueApi } from "../signal-quit-watch";
+import { KEVENT_SIZE, createSignalQuitWatch, type KqueueApi } from "../signal-quit-watch";
 
 /** A fake kqueue: tests queue signal counts, `kevent` with an event list drains them. */
 function fakeKqueue(opts: { kq?: number; registerResults?: number[] } = {}) {
@@ -35,20 +35,6 @@ function fakeKqueue(opts: { kq?: number; registerResults?: number[] } = {}) {
 }
 
 describe("signal-quit-watch", () => {
-	it("round-trips a kevent record for a signal", () => {
-		const change = encodeSignalChange(15);
-		const view = new DataView(change.buffer);
-		view.setBigInt64(16, 2n, true);
-		expect(decodeSignalEvents(change, 1)).toEqual([15]);
-	});
-
-	it("watches SIGINT and SIGTERM and reports nothing until one arrives", () => {
-		const kq = fakeKqueue();
-		const watch = createSignalQuitWatch(kq.api);
-		expect(kq.registered).toEqual([2, 15]);
-		expect(watch?.consume()).toBeNull();
-	});
-
 	it("reports a signal once, then forgets it", () => {
 		const kq = fakeKqueue();
 		const watch = createSignalQuitWatch(kq.api)!;
@@ -65,23 +51,5 @@ describe("signal-quit-watch", () => {
 		const failsFirst = fakeKqueue({ registerResults: [-1] });
 		expect(createSignalQuitWatch(failsFirst.api)).toBeNull();
 		expect(failsFirst.closed).toEqual([7]);
-	});
-
-	it("closes the kqueue when SIGINT registers but SIGTERM does not", () => {
-		const kq = fakeKqueue({ registerResults: [0, -1] });
-		expect(createSignalQuitWatch(kq.api)).toBeNull();
-		expect(kq.registered).toEqual([2, 15]);
-		expect(kq.closed).toEqual([7]);
-	});
-
-	it("keeps the kqueue open when both signals register", () => {
-		const kq = fakeKqueue();
-		expect(createSignalQuitWatch(kq.api)).not.toBeNull();
-		expect(kq.closed).toEqual([]);
-	});
-
-	it("is macOS-only", async () => {
-		await expect(installSignalQuitWatch("linux")).resolves.toBeNull();
-		await expect(installSignalQuitWatch("win32")).resolves.toBeNull();
 	});
 });

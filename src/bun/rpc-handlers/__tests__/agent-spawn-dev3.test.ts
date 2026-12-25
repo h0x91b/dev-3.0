@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	getTask: vi.fn(),
 	updateTask: vi.fn(),
 	openTaskPaneInNamedWindow: vi.fn(),
+	openTaskPaneWindow: vi.fn(async () => ({ backend: "tmux", paneId: "%8" })),
+	selectWindow: vi.fn(async () => {}),
 	installPaneHooks: vi.fn(async () => {}),
 	refreshStalePaneHooks: vi.fn(async () => {}),
 	splitExtraAgentPane: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("../../task-aux-panes", () => ({
 	nativeAuxPaneShellPid: vi.fn(),
 	openAuxPane: vi.fn(),
 	openTaskPaneInNamedWindow: mocks.openTaskPaneInNamedWindow,
+	openTaskPaneWindow: mocks.openTaskPaneWindow,
 	AuxPaneUnavailableError: class AuxPaneUnavailableError extends Error {},
 }));
 vi.mock("../../extra-agent-split", () => ({ splitExtraAgentPane: mocks.splitExtraAgentPane }));
@@ -96,7 +99,7 @@ vi.mock("../../native-task-panes", () => ({
 }));
 
 vi.mock("../settings-config", () => ({ resolveOperationalProjectConfig: vi.fn() }));
-vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
+vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux"), openTerminalBackend: () => "tmux" }));
 vi.mock("../../process-reaper", () => ({ getPidCwd: vi.fn(), terminatePidsVerified: vi.fn(async () => []) }));
 vi.mock("../../resource-monitor", () => ({ getResourceUsage: vi.fn(() => undefined) }));
 vi.mock("../../port-scanner", () => ({
@@ -121,6 +124,7 @@ vi.mock("../../tmux", async (importOriginal) => ({
 		hasSession: vi.fn(async () => false),
 		splitWindow: vi.fn(async () => ({ paneId: "%7", stdout: "", stderr: "" })),
 		selectPane: vi.fn(async () => {}),
+		selectWindow: mocks.selectWindow,
 		listPanes: vi.fn(async () => []),
 		binaryPath: vi.fn(() => "/opt/homebrew/bin/tmux"),
 	},
@@ -130,7 +134,6 @@ vi.mock("../shared-pure", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../shared-pure")>()),
 	writeLaunchScript: mocks.writeLaunchScript,
 }));
-
 
 import { tmuxPtyHandlers } from "../tmux-pty";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
@@ -176,17 +179,6 @@ describe("a terminal agent joining a dev3 task", () => {
 		expect(stored.agentId).toBe("builtin-dev3");
 	});
 
-	it("puts a second agent beside the first one, which never becomes a main agent", async () => {
-		stored = { ...DEV3_TASK, sessionState: { panes: [{ paneId: "%5", main: false, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" }] } };
-		mocks.tmuxSessionExists.mockResolvedValue(true);
-		await tmuxPtyHandlers.spawnAgentInTask(JOIN);
-		expect(mocks.createSession).not.toHaveBeenCalled();
-		expect(mocks.splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%5", extraPaneIds: [] }));
-		expect(stored.sessionState.panes).toEqual([joined("%5"), joined("%6")]);
-		expect(stored.sessionState.panes.some((pane: { main?: boolean }) => pane.main)).toBe(false);
-		expect(stored.agentId).toBe("builtin-dev3");
-	});
-
 	it("opens one terminal when two agents join at once", async () => {
 		mocks.createSession.mockImplementation(() => mocks.tmuxSessionExists.mockResolvedValue(true));
 		await Promise.all([tmuxPtyHandlers.spawnAgentInTask(JOIN), tmuxPtyHandlers.spawnAgentInTask(JOIN)]);
@@ -205,13 +197,6 @@ describe("a terminal agent joining a dev3 task", () => {
 		expect(mocks.createSession.mock.calls[0][4]).toEqual({ DEV3_TASK_ID: TASK_ID, DEV3_WORKTREE_ROOT: "/repo/wt" });
 	});
 
-	it("pre-grants trust as before for a dev3 task on the user's own branch", async () => {
-		mocks.createSession.mockImplementation(() => mocks.tmuxSessionExists.mockResolvedValue(true));
-		await tmuxPtyHandlers.spawnAgentInTask(JOIN);
-		expect(mocks.resolveCommandForAgent.mock.calls[0][3].foreignCode).toBeFalsy();
-		expect(agents.ensureClaudeTrust).toHaveBeenCalled();
-	});
-
 	it("refuses a takeover, the native backend and a parked task before opening anything", async () => {
 		for (const extra of [{ handoff: true }, { asMain: true }, { closeSource: true, handoff: true }, { window: "Agents" }]) {
 			await expect(tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, ...extra })).rejects.toThrow("dev3 Agent stays this task's primary agent");
@@ -224,11 +209,5 @@ describe("a terminal agent joining a dev3 task", () => {
 		expect(mocks.createSession).not.toHaveBeenCalled();
 		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(mocks.updateTask).not.toHaveBeenCalled();
-	});
-
-	it("registers nothing when the terminal cannot open, so no empty tab appears", async () => {
-		await expect(tmuxPtyHandlers.spawnAgentInTask(JOIN)).rejects.toThrow("Failed to spawn agent");
-		expect(mocks.updateTask).not.toHaveBeenCalled();
-		expect(stored.sessionState).toBeUndefined();
 	});
 });

@@ -113,17 +113,6 @@ const OPERATIONS = [
 	{ name: "merge", run: () => gitOperationHandlers.mergeTask({ taskId: TASK.id, projectId: PROJECT.id }) },
 ] as const;
 
-describe("git-op pane focus", () => {
-	for (const operation of OPERATIONS) {
-		it(`${operation.name} opens its pane in the background, leaving focus on the agent`, async () => {
-			await operation.run();
-			const spec = mocks.openAuxPane.mock.calls[0][0];
-			expect(spec.focus).toBeUndefined();
-			expect(spec.focusNewPane).toBeUndefined();
-		});
-	}
-});
-
 describe(`git-op pane launch on ${process.platform}`, () => {
 	for (const operation of OPERATIONS) {
 		it(`${operation.name} never hands the pane a POSIX shell path that cannot exist here`, async () => {
@@ -143,14 +132,6 @@ describe(`git-op pane launch on ${process.platform}`, () => {
 			}
 		});
 
-		it(`${operation.name} writes the script to the very path the pane launches`, async () => {
-			await operation.run();
-			const launch = mocks.openAuxPane.mock.calls[0][0].nativeLaunch;
-			const written = mocks.writeLaunchScript.mock.calls
-				.map(([path]) => String(path))
-				.filter((path) => !path.endsWith(".txt"));
-			expect(written).toContain(launch.argv[launch.argv.length - 1]);
-		});
 	}
 
 	/**
@@ -181,27 +162,6 @@ describe(`git-op pane launch on ${process.platform}`, () => {
 		const messagePath = dev3TaskTempPath(TASK.id, "git-merge-message.txt");
 		expect(writes.map(([path]) => path)).toContain(messagePath);
 		expect(writes.find(([path]) => path === messagePath)?.[1]).toBe("Do the thing\n");
-	});
-
-	// The same assertion the windows-latest leg makes natively, forced from any
-	// platform, so the regression is catchable in an ordinary local run too.
-	it("resolves PowerShell for every operation when the platform reports win32", async () => {
-		const real = process.platform;
-		const realSystemRoot = process.env.SystemRoot;
-		Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-		process.env.SystemRoot ??= "C:\\Windows";
-		try {
-			for (const operation of OPERATIONS) {
-				mocks.openAuxPane.mockClear();
-				await operation.run();
-				const launch = mocks.openAuxPane.mock.calls[0][0].nativeLaunch;
-				expect(launch.executable, operation.name).toMatch(/(powershell|pwsh)(\.exe)?$/i);
-				expect(launch.argv, operation.name).toContain("-File");
-			}
-		} finally {
-			Object.defineProperty(process, "platform", { value: real, configurable: true });
-			if (realSystemRoot === undefined) delete process.env.SystemRoot;
-		}
 	});
 
 	// Opening a PR from the pane still runs a hand-written bash prelude

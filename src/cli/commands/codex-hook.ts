@@ -30,6 +30,8 @@ interface CodexHookPayload {
 	source?: string;
 	/** The rollout file, tailed app-side for an errored turn end that fires no hook. */
 	transcriptPath?: string;
+	/** `SubagentStop` only: the parent's rollout. Every other event of a subagent names its own alone. */
+	parentTranscriptPath?: string;
 	/** `Stop` only: the `Approved <ref>` reply the agent asked the user to type. */
 	approvalHold?: string;
 }
@@ -60,6 +62,7 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 			turn_id?: unknown;
 			source?: unknown;
 			transcript_path?: unknown;
+			agent_transcript_path?: unknown;
 			last_assistant_message?: unknown;
 		};
 		if (typeof parsed.hook_event_name !== "string") return null;
@@ -74,6 +77,8 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 			: [];
 		// Codex's AnsweredQuestion framing is a bounded blockquote, followed by
 		// the answer. Match it to queued titles without retaining question text.
+		const subagentStopped = parsed.hook_event_name === "SubagentStop";
+		const transcriptPath = subagentStopped ? parsed.agent_transcript_path : parsed.transcript_path;
 		const approvalHold = parsed.hook_event_name === "Stop" && typeof parsed.last_assistant_message === "string"
 			? findApprovalHoldReply(parsed.last_assistant_message) : null;
 		const answeredTitle = parsed.hook_event_name === "UserPromptSubmit" && typeof parsed.prompt === "string"
@@ -90,7 +95,8 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 			...(typeof parsed.prompt === "string" && parsed.prompt.trim() ? { prompt: parsed.prompt } : {}),
 			...(typeof parsed.turn_id === "string" ? { turnId: parsed.turn_id } : {}),
 			...(typeof parsed.source === "string" ? { source: parsed.source } : {}),
-			...(typeof parsed.transcript_path === "string" && parsed.transcript_path ? { transcriptPath: parsed.transcript_path } : {}),
+			...(typeof transcriptPath === "string" && transcriptPath ? { transcriptPath } : {}),
+			...(subagentStopped && typeof parsed.transcript_path === "string" && parsed.transcript_path ? { parentTranscriptPath: parsed.transcript_path } : {}),
 			...(approvalHold ? { approvalHold } : {}),
 		};
 	} catch {
@@ -142,6 +148,7 @@ export async function handleCodexHook(
 				...(payload.event === "UserPromptSubmit" && payload.prompt ? { prompt: payload.prompt } : {}),
 				...(payload.turnId ? { turnId: payload.turnId } : {}),
 				...(payload.transcriptPath ? { transcriptPath: payload.transcriptPath } : {}),
+				...(payload.parentTranscriptPath ? { parentTranscriptPath: payload.parentTranscriptPath } : {}),
 				...(payload.approvalHold ? { approvalHold: payload.approvalHold } : {}),
 			}, { timeoutMs: 3_000, connectAttempts: 2, retryDelayMs: 50 });
 			if (!response.ok) {

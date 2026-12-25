@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { pastedLineCount } from "../../shared/harness-conversation";
+import { goneImageOf } from "./stored-images";
 
 /** A custom entry beside the fold's `context_edit`: the model never sees it; the tools and the transcript read it. */
 export const FOLD_ENTRY_TYPE = "dev3-context-fold";
@@ -98,7 +99,11 @@ export function fencedSpans(text: string): { start: number; end: number; bodySta
 export function userBlocks(content: unknown): UserBlock[] {
 	const blocks: UserBlock[] = [];
 	partsOf(content).forEach((part, index) => {
-		if (part?.type === "text" && typeof part.text === "string") {
+		const gone = goneImageOf(part);
+		if (gone) {
+			// Still a block: the numbers of those after it, which earlier folds and markers name, must not move.
+			blocks.push({ n: blocks.length + 1, kind: "image", part: index, mimeType: gone.mimeType, sha256: gone.gone?.data ?? "" });
+		} else if (part?.type === "text" && typeof part.text === "string") {
 			for (const span of fencedSpans(part.text)) {
 				const body = part.text.slice(span.bodyStart, span.bodyEnd);
 				blocks.push({ n: blocks.length + 1, kind: "fenced", part: index, ...span, lines: pastedLineCount(body), chars: body.length, sha256: sha256(body) });
@@ -128,6 +133,9 @@ export function blockMarker(entryId: string, block: UserBlock, summary: string):
 /** The block's body in the stored message, or null when the message no longer holds what the record hashed. */
 function bodyOf(content: unknown, block: UserBlock): string | null {
 	const part = partsOf(content)[block.part];
+	const gone = block.kind === "image" ? goneImageOf(part) : null;
+	// Its bytes are gone, not the fold: the summary stands in for them.
+	if (gone) return gone.gone?.data === undefined || gone.gone.data === block.sha256 ? "" : null;
 	if (block.kind === "image") return part?.type === "image" && typeof part.data === "string" && sha256(part.data) === block.sha256 ? part.data : null;
 	if (part?.type !== "text" || typeof part.text !== "string") return null;
 	const body = part.text.slice(block.bodyStart, block.bodyEnd);
@@ -171,6 +179,8 @@ export type BlockRead =
 export function readBlock(content: unknown, block: UserBlock, offset = 1, limit = READ_DEFAULT_LINES): BlockRead {
 	const body = bodyOf(content, block);
 	if (body === null) return { kind: "refused", text: "The stored message no longer matches the fold's record, so it cannot be read." };
+	const part = partsOf(content)[block.part];
+	if (block.kind === "image" && goneImageOf(part)) return { kind: "refused", text: String(part.text) };
 	if (block.kind === "image") return { kind: "image", data: body, mimeType: block.mimeType };
 	return readLines(body, offset, limit, "block");
 }

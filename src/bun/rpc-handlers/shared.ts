@@ -29,7 +29,6 @@ export { getSystemRequirements } from "../../shared/system-requirements";
 // ── Electrobun/native-dependent exports ─────────────────────────────
 
 import type { UserProfileNotice } from "../../shared/user-profile";
-import { extname } from "node:path";
 import { Utils } from "../electrobun-platform";
 import { dlopen, FFIType } from "bun:ffi";
 import type { CliToastMessageKey, RendererLogLevel, SharedArtifact, SharedImage, Task } from "../../shared/types";
@@ -197,6 +196,7 @@ export interface TerminalFocusArtifactPayload {
 	projectId: string;
 	artifacts: SharedArtifact[];
 	newCount: number;
+	dev3Agent: boolean;
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;
@@ -515,36 +515,6 @@ export function _resetWatchedNotificationState(): void {
 	activeContext = { projectId: null, taskId: null };
 	notificationSuppressionSources.clear();
 	queuedTerminalNotifications.length = 0;
-}
-
-const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
-	"image/png": ".png",
-	"image/jpeg": ".jpg",
-	"image/gif": ".gif",
-	"image/webp": ".webp",
-	"image/bmp": ".bmp",
-	"image/svg+xml": ".svg",
-};
-
-export function getUploadedImageExtension(filename?: string, mimeType?: string): string {
-	const fileExt = filename ? extname(filename).toLowerCase() : "";
-	if (fileExt in {
-		".png": true,
-		".jpg": true,
-		".jpeg": true,
-		".gif": true,
-		".webp": true,
-		".bmp": true,
-		".svg": true,
-	}) {
-		return fileExt;
-	}
-
-	if (mimeType) {
-		return IMAGE_MIME_EXTENSIONS[mimeType.toLowerCase()] ?? ".png";
-	}
-
-	return ".png";
 }
 
 /**

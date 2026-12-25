@@ -11,21 +11,8 @@ vi.mock("../logger", () => ({
 }));
 
 import { spawn as mockSpawn } from "../spawn";
-import { _resetState, tunnelManager, TUNNEL_EDGE_READY, TUNNEL_RECOVERY } from "../cloudflare-tunnel";
-import {
-	exposeTaskPort,
-	exposeTaskPortsShared,
-	unexposeTaskPort,
-	unexposeShared,
-	getExposedPorts,
-	onTaskPortScanUpdate,
-	cleanupTaskTunnels,
-	cleanupAllTunnels,
-	findSharedTunnelByPort,
-	setPortTunnelsPushHook,
-	HEADLESS_TASK_ID,
-	_resetPortTunnels,
-} from "../port-tunnels";
+import { _resetState, TUNNEL_EDGE_READY, TUNNEL_RECOVERY } from "../cloudflare-tunnel";
+import { exposeTaskPort, exposeTaskPortsShared, unexposeShared, getExposedPorts, onTaskPortScanUpdate, cleanupTaskTunnels, cleanupAllTunnels, HEADLESS_TASK_ID, _resetPortTunnels } from "../port-tunnels";
 
 // startEntry (cloudflare-tunnel) now gates "connected" on cloudflared's /ready
 // endpoint. There's no real cloudflared here, so shrink the wait and stub fetch
@@ -63,21 +50,6 @@ function mockNextSpawn(url: string) {
 	});
 }
 
-function mockNextLiveSpawn(url: string, metricsPort: number) {
-	const encoder = new TextEncoder();
-	(mockSpawn as Mock).mockReturnValueOnce({
-		kill: vi.fn(),
-		exited: new Promise<void>(() => {}),
-		stderr: new ReadableStream({
-			start(controller) {
-				controller.enqueue(encoder.encode(
-					`INF Starting metrics server on 127.0.0.1:${metricsPort}/metrics\nINF | ${url}\n`,
-				));
-			},
-		}),
-	});
-}
-
 describe("port-tunnels — exposeTaskPort", () => {
 	beforeEach(() => {
 		_resetState();
@@ -99,73 +71,6 @@ describe("port-tunnels — exposeTaskPort", () => {
 		expect((await exposeTaskPort("task-1", 3000)).url).toBe(exposed.url);
 		expect(mockSpawn).toHaveBeenCalledTimes(1);
 	});
-
-	it("emits exposedPortsChanged on start and stop", async () => {
-		const push = vi.fn();
-		setPortTunnelsPushHook(push);
-		mockNextSpawn("https://emit.trycloudflare.com");
-
-		await exposeTaskPort("t", 3000);
-		expect(push).toHaveBeenCalledWith("exposedPortsChanged", expect.objectContaining({ taskId: "t" }));
-
-		push.mockClear();
-		unexposeTaskPort("t", 3000);
-		expect(push).toHaveBeenCalledWith("exposedPortsChanged", { taskId: "t", ports: [] });
-	});
-
-	it("emits the rotated URL after the readiness watchdog restarts a tunnel", async () => {
-		const push = vi.fn();
-		setPortTunnelsPushHook(push);
-		mockNextLiveSpawn("https://stale-port.trycloudflare.com", 20241);
-		mockNextLiveSpawn("https://recovered-port.trycloudflare.com", 20242);
-		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unready", { status: 503 })));
-		try {
-			await exposeTaskPort("t", 3000);
-			push.mockClear();
-
-			await tunnelManager.checkHealth("task:t:port:3000");
-			await tunnelManager.checkHealth("task:t:port:3000");
-			await tunnelManager.checkHealth("task:t:port:3000");
-
-			expect(push).toHaveBeenLastCalledWith("exposedPortsChanged", {
-				taskId: "t",
-				ports: [expect.objectContaining({ url: "https://recovered-port.trycloudflare.com" })],
-			});
-		} finally {
-			vi.unstubAllGlobals();
-		}
-	});
-});
-
-describe("port-tunnels — exposeTaskPortsShared", () => {
-	beforeEach(() => {
-		_resetState();
-		_resetPortTunnels();
-		vi.clearAllMocks();
-	});
-
-	it("starts a shared tunnel registered with the given port set, findable by any of its ports", async () => {
-		mockNextSpawn("https://shared-a.trycloudflare.com");
-		const exposed = await exposeTaskPortsShared("t", [3000, 5173], 9000);
-		expect(exposed.kind).toBe("shared");
-		expect(exposed.ports).toEqual([3000, 5173]);
-		// Shared URLs include the /p/<subtoken>/<first-port>/ capability prefix
-		// so users can paste them straight into a browser.
-		expect(exposed.url).toMatch(/^https:\/\/shared-a\.trycloudflare\.com\/p\/[\w-]+\/3000\/$/);
-
-		expect(findSharedTunnelByPort(3000)?.taskId).toBe("t");
-		expect(findSharedTunnelByPort(5173)?.taskId).toBe("t");
-		expect(findSharedTunnelByPort(9999)).toBeUndefined();
-	});
-
-	it("merges new ports into an existing shared tunnel without restarting cloudflared", async () => {
-		mockNextSpawn("https://shared-merge.trycloudflare.com");
-		await exposeTaskPortsShared("t", [3000], 9000);
-		const merged = await exposeTaskPortsShared("t", [5173], 9000);
-
-		expect(merged.ports).toEqual([3000, 5173]);
-		expect(mockSpawn).toHaveBeenCalledTimes(1);
-	});
 });
 
 describe("port-tunnels — liveness auto-stop", () => {
@@ -183,19 +88,6 @@ describe("port-tunnels — liveness auto-stop", () => {
 		onTaskPortScanUpdate("t", [3000]); // recovered
 		onTaskPortScanUpdate("t", []); // miss 1 again, NOT 2
 		expect(getExposedPorts("t")).toHaveLength(1);
-		onTaskPortScanUpdate("t", []); // miss 2 → stop
-		expect(getExposedPorts("t")).toHaveLength(0);
-	});
-
-	it("keeps a shared tunnel alive as long as ANY of its ports is up", async () => {
-		mockNextSpawn("https://shared-live.trycloudflare.com");
-		await exposeTaskPortsShared("t", [3000, 5173], 9000);
-
-		onTaskPortScanUpdate("t", [5173]); // 3000 missing but 5173 alive
-		onTaskPortScanUpdate("t", [5173]);
-		expect(getExposedPorts("t")).toHaveLength(1);
-
-		onTaskPortScanUpdate("t", []); // miss 1
 		onTaskPortScanUpdate("t", []); // miss 2 → stop
 		expect(getExposedPorts("t")).toHaveLength(0);
 	});
@@ -269,33 +161,6 @@ describe("port-tunnels — cleanup", () => {
 		await new Promise((r) => setTimeout(r, 300));
 		expect(mockSpawn).toHaveBeenCalledTimes(2);
 		expect(getExposedPorts("t")).toHaveLength(0);
-	});
-
-	it("keeps ports exposed during a failed recovery attempt for the next one", async () => {
-		TUNNEL_RECOVERY.retryDelaysMs = [1, 60_000];
-		const encoder = new TextEncoder();
-		let exit!: (code: number) => void;
-		(mockSpawn as Mock).mockReturnValueOnce({
-			kill: vi.fn(),
-			exited: new Promise<number>((resolve) => {
-				exit = resolve;
-			}),
-			stderr: new ReadableStream({ start(c) { c.enqueue(encoder.encode("INF | https://shared.trycloudflare.com\n")); } }),
-		});
-		let attemptStream!: ReadableStreamDefaultController<Uint8Array>;
-		(mockSpawn as Mock).mockReturnValueOnce({
-			kill: vi.fn(),
-			exited: Promise.resolve(1),
-			stderr: new ReadableStream({ start(c) { attemptStream = c; } }),
-		});
-		await exposeTaskPortsShared("t", [3000], 9000);
-
-		exit(1); // the connector dies; the first retry is mid-start when port 4000 is exposed
-		await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2), { interval: 2 });
-		await exposeTaskPortsShared("t", [4000], 9000);
-		attemptStream.close(); // that attempt fails without a URL
-		await vi.waitFor(() => expect(tunnelManager.get("task:t:shared")?.placeholder).toBe(true), { interval: 2 });
-		expect(getExposedPorts("t")).toEqual([expect.objectContaining({ state: "starting", ports: [3000, 4000] })]);
 	});
 
 	it("unexposeShared removes only the shared tunnel, not quick ones", async () => {

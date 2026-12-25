@@ -16,6 +16,7 @@
  *    sprout across the app.
  */
 
+import { isDev3Variant } from "../shared/dev3-agent";
 import type { Task } from "../shared/types";
 import {
 	decodeTerminalBackend,
@@ -74,6 +75,15 @@ export function taskTerminalBackendIdentity(task: Task): TerminalBackendIdentity
 /** True when this task's primary terminal must run on the native backend. */
 export function taskRunsNativeTerminal(task: Task): boolean {
 	return taskTerminalBackendIdentity(task) === "native";
+}
+
+/**
+ * The backend the task's terminal really runs on. A dev3 task is never stamped with one: its user terminal records
+ * where it opened, and a Windows host has only the native one.
+ */
+export function openTerminalBackend(task: Task, platform: NodeJS.Platform = process.platform): TerminalBackendIdentity {
+	if (!isDev3Variant(task)) return taskTerminalBackendIdentity(task);
+	return task.userTerminal?.backend ?? (platform === "win32" ? "native" : taskTerminalBackendIdentity(task));
 }
 
 /**

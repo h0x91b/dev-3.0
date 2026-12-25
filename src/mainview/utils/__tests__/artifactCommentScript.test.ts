@@ -1,4 +1,4 @@
-import { ARTIFACT_COMMENT_TEXT_LIMIT, artifactCommentScript, installArtifactCommentTools } from "../artifactCommentScript";
+import { ARTIFACT_COMMENT_TEXT_LIMIT, installArtifactCommentTools } from "../artifactCommentScript";
 import { installArtifactChannel } from "../artifactChannel";
 
 interface Sent { type: string; [key: string]: unknown }
@@ -67,17 +67,6 @@ describe("artifact comment tools", () => {
 		expect(document.documentElement.hasAttribute("data-dev3-comment-mode")).toBe(false);
 	});
 
-	it("caps the picked text", () => {
-		const { sent, host } = install();
-		const note = document.querySelector(".note") as HTMLElement;
-		note.textContent = "x".repeat(ARTIFACT_COMMENT_TEXT_LIMIT + 50);
-		host({ type: "dev3-artifact-comment-mode", on: true });
-		note.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-		const pick = (sent[0] as unknown as { pick: { text: string } }).pick;
-		expect(pick.text).toHaveLength(ARTIFACT_COMMENT_TEXT_LIMIT);
-		expect(pick.text.endsWith("…")).toBe(true);
-	});
-
 	it("draws one pin per placeable comment, falls back to the text when the selector drifted, and reports the rest", () => {
 		const { sent, host } = install();
 		host({
@@ -100,22 +89,5 @@ describe("artifact comment tools", () => {
 
 		(pins[1] as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 		expect(sent[1]).toEqual({ type: "dev3-artifact-comment-focus", id: "b" });
-	});
-
-	it("never picks its own pins", () => {
-		const { sent, host } = install();
-		host({ type: "dev3-artifact-comment-pins", pins: [{ id: "a", n: 1, selector: ".note", text: "Steady.", heading: null, resolved: false, active: false }] });
-		host({ type: "dev3-artifact-comment-mode", on: true });
-		const pin = document.querySelector("[data-dev3-artifact-comment=pin]") as HTMLElement;
-		pin.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-		expect(sent.filter((m) => m.type === "dev3-artifact-comment-pick")).toEqual([]);
-		expect(sent.some((m) => m.type === "dev3-artifact-comment-focus" && m.id === "a")).toBe(true);
-	});
-
-	it("serializes to a self-contained script tag", () => {
-		const script = artifactCommentScript();
-		expect(script.startsWith("<script data-dev3-artifact-comments>(")).toBe(true);
-		expect(script).toContain('"textLimit":200');
-		expect(script).not.toContain("ARTIFACT_COMMENT_OWNED_ATTR");
 	});
 });

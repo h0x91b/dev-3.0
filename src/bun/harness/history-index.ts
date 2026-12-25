@@ -7,6 +7,8 @@ import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import type { HistoryAnchor } from "../../shared/harness-history";
+import { OFFER_TOOL } from "../../shared/message-offers";
+import { PERMISSION_TOOL } from "../../shared/permission-requests";
 import { APPROVAL_MESSAGE_TYPE } from "./approvals";
 import { ASK_USER_TOOL } from "./ask-user";
 import { IMAGES_LEFT_OUT_TYPE } from "./image-refusal";
@@ -23,6 +25,7 @@ const PAGE_BODY_BUDGET = 400_000;
 /** Far enough into a line to reach a tool result's name, past a long call id. */
 const RESULT_HEAD_BYTES = 2048;
 const ASK_USER_RESULT = `"toolName":"${ASK_USER_TOOL}"`;
+const CARD_RESULTS = [OFFER_TOOL, PERMISSION_TOOL].map((tool) => `"toolName":"${tool}"`);
 
 interface Entry {
 	id: string;
@@ -34,6 +37,8 @@ interface Entry {
 	reply: boolean;
 	/** It may hold the human's own words: a user-role message, or the result of an `ask_user` call. */
 	user?: "message" | "answer";
+	/** The result of a call that put a card for the user in the chat: the card's id, null until its line is read. */
+	card?: { id: string | null };
 	/** The entries a context edit or a fold marks. */
 	marks?: { kind: "edit" | "fold"; targets: string[] };
 }
@@ -108,7 +113,11 @@ class SessionIndex {
 			entry.reply = role === "assistant";
 			entry.shows = role === "user" || role === "assistant";
 			if (role === "user") entry.user = "message";
-			else if (role === "toolResult" && line.prefix(RESULT_HEAD_BYTES).includes(ASK_USER_RESULT)) entry.user = "answer";
+			else if (role === "toolResult") {
+				const start = line.prefix(RESULT_HEAD_BYTES);
+				if (start.includes(ASK_USER_RESULT)) entry.user = "answer";
+				else if (CARD_RESULTS.some((result) => start.includes(result))) entry.card = { id: null };
+			}
 		} else if (head.type === "compaction") entry.shows = true;
 		else if (head.type === "custom_message") {
 			const type = (parsed ?? parseLine(line, true))?.customType;
@@ -341,6 +350,23 @@ export async function findUserMessage(path: string, anchor: { before: string } |
 			target = id;
 		}
 		return { target, more: false };
+	});
+}
+
+/** The messages of the active branch that show these cards, by card id. One an edit took off the branch is not in it. */
+export async function findCardMessages(path: string, cardIds: ReadonlySet<string>): Promise<Map<string, string>> {
+	return withIndex(path, async (index, file) => {
+		const found = new Map<string, string>();
+		for (let at = index.branch.length - 1; at >= 0 && found.size < cardIds.size; at--) {
+			const { card } = index.entryAt(at);
+			if (!card) continue;
+			card.id ??= String((parseLine(await readLine(file, index.entryAt(at)), true)?.message?.details as { offerId?: unknown } | undefined)?.offerId ?? "");
+			if (!cardIds.has(card.id)) continue;
+			let shown = at;
+			while (shown >= 0 && !index.entryAt(shown).reply) shown--;
+			if (shown >= 0) found.set(card.id, index.entryAt(shown).id);
+		}
+		return found;
 	});
 }
 

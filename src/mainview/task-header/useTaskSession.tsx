@@ -1,4 +1,3 @@
-import { isDev3Variant } from "../../shared/dev3-agent";
 import { createPortal } from "react-dom";
 import { useState, type Dispatch, type ReactNode } from "react";
 import type { Project, Task } from "../../shared/types";
@@ -8,6 +7,10 @@ import { useT } from "../i18n";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { formatBytes } from "../utils/formatBytes";
+import { hibernateConfirmBody } from "../utils/hibernateConfirm";
+import { focusHarnessChat } from "../harness/chat-selection";
+import { requestTaskTerminalFocus } from "../terminal-focus-request";
+import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import SpawnAgentModal from "../components/SpawnAgentModal";
 import ScheduleMessageModal from "../components/ScheduleMessageModal";
 import BugHuntersLightbox from "../components/BugHuntersLightbox";
@@ -15,6 +18,9 @@ import BugHuntersLightbox from "../components/BugHuntersLightbox";
 /** One per mounted header: the items, the sheet rows and the restore control act on it. */
 export interface TaskSessionController {
 	openSpawnAgent: () => void;
+	/** A shell of the user's own beside dev3 Agent, on screen once it runs. */
+	openTerminal: () => Promise<void>;
+	openingTerminal: boolean;
 	/** The + Agent dialog fixed to a dev3 chat that continues this conversation and becomes primary. */
 	openMigrateToDev3: () => void;
 	openBugHunters: () => void;
@@ -40,17 +46,27 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 	const [bugHuntersOpen, setBugHuntersOpen] = useState(false);
 	const [hibernating, setHibernating] = useState(false);
 
+	const [openingTerminal, setOpeningTerminal] = useState(false);
+
+	async function openTerminal() {
+		setOpeningTerminal(true);
+		try {
+			const updated = await api.request.openUserTerminal({ taskId: task.id, projectId: project.id });
+			dispatch({ type: "updateTask", task: updated });
+			focusHarnessChat(task.id, null);
+			notifyTmuxWindowsChanged(task.id);
+			requestTaskTerminalFocus(task.id);
+		} catch (err) {
+			toast.error(t("userTerminal.openFailed", { error: err instanceof Error ? err.message : String(err) }), { taskId: task.id });
+		} finally {
+			setOpeningTerminal(false);
+		}
+	}
+
 	async function hibernate() {
-		// Extra agent panes come back only through "Wake and resume agent"; a
-		// plain-shell wake starts none of them, so the dialog counts them.
-		const paneCount = task.sessionState?.panes?.length ?? 0;
 		const confirmed = await confirm({
 			title: t("task.hibernateConfirmTitle"),
-			message: isDev3Variant(task)
-				? t("task.hibernateConfirmBodyDev3")
-				: paneCount > 1
-					? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
-					: t("task.hibernateConfirmBody"),
+			message: await hibernateConfirmBody(task, t),
 			confirmLabel: t("task.hibernateConfirmCta"),
 			danger: true,
 			info: { title: task.title },
@@ -95,6 +111,8 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 
 	return {
 		openSpawnAgent: () => setSpawnModalOpen(true),
+		openTerminal,
+		openingTerminal,
 		openMigrateToDev3: () => setMigrateOpen(true),
 		openBugHunters: () => setBugHuntersOpen(true),
 		openScheduleMessage: () => setScheduleMsgOpen(true),

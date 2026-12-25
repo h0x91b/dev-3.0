@@ -1,16 +1,24 @@
 /**
- * The optional terminal of a dev3 task: a tmux session that exists only while terminal agents
- * joined through `+ Agent` (or `dev3 agent spawn`) run in it. dev3's own conversation stays the
- * task's primary agent throughout; this session never decides the card, its agent or its life.
- * Why: decisions/2026/12/21/external-agents-in-dev3-tasks.md.
+ * The optional terminal of a dev3 task: a tmux session (a native one on Windows) opened by a terminal agent that joined
+ * (`+ Agent`, `dev3 agent spawn`) or by the user for a plain shell (`New terminal`). dev3's own
+ * conversation stays the task's primary agent; this session never decides the card or its agent.
+ * Why: decisions/2026/12/21/external-agents-in-dev3-tasks.md, decisions/2026/12/25/user-terminal-in-dev3-tasks.md.
  */
 
-import type { Project, Task } from "../../../shared/types";
-import { hasExternalAgents, isDev3Variant } from "../../../shared/dev3-agent";
+import { ACTIVE_STATUSES, type Project, type Task } from "../../../shared/types";
+import { hasDev3Terminal, isDev3Variant, newUserTerminal } from "../../../shared/dev3-agent";
+import { listPaneIds } from "../../../shared/split-tree";
+import { assertCanOpenUserTerminal } from "../../dev3-task-terminal";
+import { nativeShellLaunch, nativeTaskPaneLayout, nativeTaskPanesAlive, splitNativeTaskPane } from "../../native-task-panes";
+import { dev3ShellPromptEnv } from "../../shell-init";
+import { openTerminalBackend } from "../../task-terminal-backend";
+import { userShellEnv } from "../../harness-task-env";
+import { getUserShell } from "../../shell-env";
+import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
 import type { AuxPaneHandle } from "../../task-aux-panes";
-import { DEFAULT_TMUX_SOCKET } from "../../tmux";
+import { DEFAULT_TMUX_SOCKET, taskSessionName, tmux } from "../../tmux";
 import { getPushMessage, log } from "../shared-pure";
 import { setTmuxSessionPortEnv } from "./dev-servers";
 import { findTaskAcrossProjects } from "./task-state";
@@ -35,7 +43,58 @@ function socketOf(task: Task): string {
 }
 
 export async function dev3TerminalAlive(task: Task): Promise<boolean> {
+	if (openTerminalBackend(task) === "native") return pty.isNativeSessionSettling(task.id) || await nativeTaskPanesAlive(task.id);
 	return pty.tmuxSessionExists(task.id, socketOf(task));
+}
+
+/**
+ * The user's own shell in a dev3 task: the session's first window, or one more window of a live one. The native
+ * terminal has no windows, so there one more shell is a split.
+ * `cwd` is where a further window starts; the first always starts in the worktree.
+ */
+export async function openUserTerminal(params: { projectId: string; taskId: string }, cwd?: string): Promise<Task> {
+	const project = await data.getProject(params.projectId);
+	return withDev3TerminalLock(params.taskId, async () => {
+		const task = await data.getTask(project, params.taskId);
+		assertCanOpenUserTerminal(task);
+		if (task.hibernated || task.preparing || task.shuttingDown || !ACTIVE_STATUSES.includes(task.status) || !task.worktreePath) {
+			throw new Error("The task is not running: wake it before opening a terminal.");
+		}
+		assertTaskWorkspacePresent(project, task.worktreePath, task);
+		const socket = socketOf(task);
+		const env = { ...await userShellEnv(project, task, task.worktreePath), DEV3_WORKTREE_ROOT: task.worktreePath };
+		const backend = openTerminalBackend(task);
+		if (backend === "native") {
+			await openNativeShell(task, project.id, task.worktreePath, env);
+		} else if (await dev3TerminalAlive(task)) {
+			// A session an agent opened has no project env yet: on the session, so later windows and splits get it too.
+			const session = taskSessionName(task.id);
+			await Promise.all(Object.entries(env).map(([key, value]) => tmux.setEnvironment(session, key, value, { socket, bestEffort: true })));
+			await tmux.newWindow({ target: `${session}:`, cwd: cwd ?? task.worktreePath, focus: true, socket });
+		} else {
+			if (pty.hasSession(task.id)) await pty.destroySessionAwaited(task.id, socket);
+			pty.createSession(task.id, project.id, task.worktreePath, getUserShell(), env, socket);
+			await waitForTaskTmuxSession(task.id, socket);
+		}
+		const { task: updated } = await data.updateTaskWith(project, task.id, (current) => ({
+			updates: current.userTerminal ? {} : { userTerminal: newUserTerminal(backend) },
+			result: null,
+		}));
+		log.info("Opened the user's terminal in a dev3 task", { taskId: task.id.slice(0, 8) });
+		getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
+		return updated;
+	});
+}
+
+async function openNativeShell(task: Task, projectId: string, cwd: string, env: Record<string, string>): Promise<void> {
+	const tree = await nativeTaskPaneLayout(task.id);
+	const from = tree && (tree.activePaneId ?? listPaneIds(tree)[0]);
+	if (from) {
+		await splitNativeTaskPane(task.id, from, "horizontal", { cwd, env, mainHalf: "manual" });
+		return;
+	}
+	if (pty.hasSession(task.id)) await pty.destroySessionAwaited(task.id);
+	await pty.createNativeTaskSession(task.id, projectId, cwd, nativeShellLaunch(cwd), { ...dev3ShellPromptEnv(cwd), ...env });
 }
 
 /** Start the dev3 task's session with the joining agent as its first and only pane. */
@@ -57,24 +116,32 @@ export async function openDev3TerminalSession(project: Project, task: Task, work
  * vanished in between, and then exits at once rather than leaving a stray shell.
  */
 export async function attachDev3TerminalSession(project: Project, task: Task): Promise<boolean> {
-	if (!task.worktreePath || !hasExternalAgents(task) || !(await dev3TerminalAlive(task))) return false;
+	if (!task.worktreePath || !hasDev3Terminal(task) || !(await dev3TerminalAlive(task))) return false;
+	// Two views may ask at once: the first one's session serves both.
+	if (pty.hasSession(task.id)) return true;
+	if (openTerminalBackend(task) === "native") return pty.reattachNativeTaskSession(task.id, project.id, task.worktreePath);
 	pty.createSession(task.id, project.id, task.worktreePath, "true", { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath }, socketOf(task));
 	return true;
 }
 
+/** Parked entries count too: unlike {@link hasDev3Terminal}, this asks whether anything is left to clear. */
+function hasTerminalRecord(task: Task): boolean {
+	return !!task.sessionState?.panes?.length || !!task.userTerminal;
+}
+
 /**
- * The session is gone (last agent exited, hibernate, reboot): the task is native-only again.
- * Clears the agents' entries and nothing else — status, primary and conversation stay as they are.
+ * The session is gone (last pane closed, hibernate, reboot): the task is native-only again.
+ * Clears the agents' entries and the user's terminal and nothing else — status, primary and conversation stay as they are.
  */
 export async function forgetEndedDev3Terminal(taskId: string): Promise<void> {
 	try {
 		const { project, task } = await findTaskAcrossProjects(taskId);
-		if (!project || !task || !isDev3Variant(task) || !task.sessionState?.panes?.length) return;
+		if (!project || !task || !isDev3Variant(task) || !hasTerminalRecord(task)) return;
 		await withDev3TerminalLock(taskId, async () => {
 			if (await dev3TerminalAlive(task)) return;
 			const { task: updated, result: changed } = await data.updateTaskWith(project, taskId, (current) => (
-				isDev3Variant(current) && current.sessionState?.panes?.length
-					? { updates: { sessionState: { panes: [] } }, result: true }
+				isDev3Variant(current) && hasTerminalRecord(current)
+					? { updates: { sessionState: { panes: [] }, ...(current.userTerminal ? { userTerminal: null } : {}) }, result: true }
 					: { updates: {}, result: false }
 			));
 			if (!changed) return;

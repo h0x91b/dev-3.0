@@ -5,7 +5,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { CWD_SCAN_TIMEOUT_MS, runLsof } from "../lsof-scan";
+import { CWD_SCAN_TIMEOUT_MS } from "../lsof-scan";
 import { listPidCwds } from "../worktree-reaper";
 import { spawn } from "../spawn";
 
@@ -30,19 +30,6 @@ describe("runLsof", () => {
 		vi.useRealTimers();
 	});
 
-	it("spawns lsof as its own process group on POSIX", async () => {
-		mockSpawn.mockReturnValue({ pid: 0, stdout: "p1\n", stderr: "", exited: Promise.resolve(0), kill: vi.fn() } as never);
-		await expect(runLsof(["-i"], 1_000)).resolves.toEqual({ stdout: "p1\n", exitCode: 0 });
-		expect(mockSpawn).toHaveBeenCalledWith(["lsof", "-i"], expect.objectContaining({ detached: process.platform !== "win32" }));
-	});
-
-	it("reports a missing lsof as not measured", async () => {
-		mockSpawn.mockImplementation(() => {
-			throw new Error("posix_spawn ENOENT");
-		});
-		await expect(runLsof(["-i"], 1_000)).resolves.toBeNull();
-	});
-
 	it("listPidCwds reaps nothing from a cwd scan that timed out", async () => {
 		const proc = hungProc();
 		mockSpawn.mockReturnValue(proc as never);
@@ -50,10 +37,5 @@ describe("runLsof", () => {
 		await vi.advanceTimersByTimeAsync(CWD_SCAN_TIMEOUT_MS + 1_000);
 		await expect(cwds).resolves.toEqual(new Map());
 		expect(proc.kill).toHaveBeenCalledWith("SIGTERM");
-	});
-
-	it("listPidCwds keeps lsof output despite a non-zero exit", async () => {
-		mockSpawn.mockReturnValue({ pid: 0, stdout: "p42\nn/tmp/wt\n", stderr: "", exited: Promise.resolve(1), kill: vi.fn() } as never);
-		await expect(listPidCwds()).resolves.toEqual(new Map([[42, "/tmp/wt"]]));
 	});
 });

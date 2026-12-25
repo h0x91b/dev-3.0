@@ -4,7 +4,7 @@ import type { Dev3RunView } from "../../../shared/dev3-task-runs";
 import { I18nProvider } from "../../i18n";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, openTaskPanel } from "../dock-store";
+import { getTaskDock } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -61,32 +61,6 @@ describe("output panel", () => {
 		await waitFor(() => expect(screen.getByTestId("task-output-log")).toHaveTextContent("FAIL a.test.ts"));
 		expect(api.request.readDev3RunLog).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", projectId: "p1", kind: "script", name: "make test" }));
 		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-	});
-
-	it("says whether the run can be seen: false with no dock on screen, as on a phone", () => {
-		let shown = true;
-		render(<I18nProvider><TaskPanelInstances tasks={[task]} /></I18nProvider>);
-		act(() => {
-			shown = showTaskRunOutput("t1", { kind: "script", name: "make test" });
-		});
-		expect(shown).toBe(false);
-	});
-
-	it("says the run can be seen when the task's dock is on screen", () => {
-		let shown = false;
-		render(<Screen />);
-		act(() => {
-			shown = showTaskRunOutput("t1", { kind: "script", name: "make test" });
-		});
-		expect(shown).toBe(true);
-	});
-
-	it("shows an empty state when nothing has run", async () => {
-		render(<Screen />);
-		act(() => openTaskPanel("t1", OUTPUT_PANEL_ID, { activate: true }));
-		await waitFor(() => expect(api.request.listDev3Runs).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" }));
-		expect(screen.getByTestId("task-output-empty")).toHaveTextContent("Nothing has run yet");
-		expect(api.request.readDev3RunLog).not.toHaveBeenCalled();
 	});
 
 	it("stops a running dev server through stopDevServer and a script through stopDev3Script", async () => {

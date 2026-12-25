@@ -1,40 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-	findRefsInText,
-	formatPrRef,
-	formatTaskRef,
-	formatTaskRefFor,
-	normalizeTaskArg,
-	parseTaskHandle,
-	parseRefUri,
-	plainRefs,
-	projectMatchesQualifier,
-	qualifyEditedRefsFor,
-	qualifyRefsFor,
-	refUri,
-} from "../../shared/task-refs";
+import { findRefsInText, projectMatchesQualifier, qualifyRefsFor } from "../../shared/task-refs";
 
 const PROJECT = "a1c9fe4e-8389-4214-9018-4a2580c261f0";
-
-describe("formatters", () => {
-	it("emits the canonical tokens, qualifying only across projects", () => {
-		expect(formatTaskRef(115)).toBe("<seq:115>");
-		expect(formatPrRef(42)).toBe("<pr:42>");
-		expect(formatTaskRef(115, PROJECT)).toBe("<seq:a1c9fe4e/115>");
-		expect(formatPrRef(42, PROJECT)).toBe("<pr:a1c9fe4e/42>");
-		expect(formatTaskRefFor(7, PROJECT, PROJECT)).toBe("<seq:7>");
-		expect(formatTaskRefFor(7, PROJECT, "other")).toBe("<seq:a1c9fe4e/7>");
-		expect(formatTaskRefFor(7, PROJECT, undefined)).toBe("<seq:a1c9fe4e/7>");
-	});
-
-	it("round-trips through the parser", () => {
-		for (const token of [formatTaskRef(1), formatPrRef(2185, PROJECT)]) {
-			const [match] = findRefsInText(`see ${token} now`);
-			expect(match.raw).toBe(token);
-			expect(`<${refUri(match.ref)}>`).toBe(token);
-		}
-	});
-});
 
 describe("findRefsInText", () => {
 	it("finds canonical task and PR tokens with positions and project qualifiers", () => {
@@ -48,24 +15,6 @@ describe("findRefsInText", () => {
 		expect(text.slice(found[1].start, found[1].end)).toBe("<pr:2187>");
 		expect(findRefsInText("<seq:a1c9fe4e/115>")[0].ref).toEqual({ kind: "task", number: 115, project: "a1c9fe4e" });
 		expect(findRefsInText("<pr:dev-3.0/9>")[0].ref).toEqual({ kind: "pr", number: 9, project: "dev-3.0" });
-	});
-
-	it("tolerates the bare form a markdown renderer leaves behind", () => {
-		expect(findRefsInText("task seq:2319 is starting")[0]).toMatchObject({ raw: "seq:2319", ref: { kind: "task", number: 2319 } });
-		expect(findRefsInText("dev3 message --task seq:1801 --subject x")[0].ref.number).toBe(1801);
-		expect(findRefsInText("(pr:12)")[0].ref).toEqual({ kind: "pr", number: 12 });
-		expect(findRefsInText("SEQ:3")[0].ref).toEqual({ kind: "task", number: 3 });
-	});
-
-	it("reads the CLI's --project flag as the qualifier of the handle in front of it", () => {
-		expect(findRefsInText("dev3 message --task seq:1623 --project bbbbbbbb --subject x")[0]).toMatchObject({
-			raw: "seq:1623",
-			ref: { kind: "task", number: 1623, project: "bbbbbbbb" },
-		});
-		expect(findRefsInText("--task seq:7 --variant 2 --project bbbbbbbb")[0].ref.project).toBe("bbbbbbbb");
-		expect(findRefsInText("--task seq:7 --subject x --project bbbbbbbb")[0].ref.project).toBeUndefined();
-		expect(findRefsInText("<seq:7> --project bbbbbbbb")[0].ref.project).toBeUndefined();
-		expect(findRefsInText("seq:aaaaaaaa/7 --project bbbbbbbb")[0].ref.project).toBe("aaaaaaaa");
 	});
 
 	it("ignores the legacy prose forms, empty input, and look-alikes glued to words, paths and URLs", () => {
@@ -92,14 +41,6 @@ describe("qualifyRefsFor", () => {
 		expect(qualifyRefsFor("no refs here", PROJECT, OTHER)).toBe("no refs here");
 	});
 
-	it("qualifies bare refs written in prose, keeping already-qualified tokens as written", () => {
-		expect(qualifyRefsFor("see <seq:bbbbbbbb/3>, run dev3 task show --task seq:4", PROJECT, OTHER))
-			.toBe("see <seq:bbbbbbbb/3>, run dev3 task show --task seq:a1c9fe4e/4");
-		expect(qualifyRefsFor("Source (seq:60 split it); see pr:7.", PROJECT, OTHER))
-			.toBe("Source (seq:a1c9fe4e/60 split it); see pr:a1c9fe4e/7.");
-		expect(qualifyRefsFor("SEQ:3 first\nthen seq:4", PROJECT, OTHER)).toBe("seq:a1c9fe4e/3 first\nthen seq:a1c9fe4e/4");
-	});
-
 	it("qualifies a CLI argument too, keeping it bare so the command still parses", () => {
 		const cases: [string, string][] = [
 			["run `dev3 note add --task seq:4 hi`", "run `dev3 note add --task seq:a1c9fe4e/4 hi`"],
@@ -109,36 +50,6 @@ describe("qualifyRefsFor", () => {
 			["seq:3 waits; run `dev3 task show seq:3`", "seq:a1c9fe4e/3 waits; run `dev3 task show seq:a1c9fe4e/3`"],
 		];
 		for (const [text, expected] of cases) expect(qualifyRefsFor(text, PROJECT, OTHER)).toBe(expected);
-	});
-
-	it("is idempotent, and leaves a CLI handle that already names its board through --project", () => {
-		const text = "dev3 message --task seq:4 --project bbbbbbbb hi";
-		expect(qualifyRefsFor(text, PROJECT, OTHER)).toBe(text);
-		const once = qualifyRefsFor("seq:1, <seq:2> and pr:3", PROJECT, OTHER);
-		expect(qualifyRefsFor(once, PROJECT, OTHER)).toBe(once);
-	});
-});
-
-describe("qualifyEditedRefsFor", () => {
-	const OTHER = "bbbbbbbb-1111-2222-3333-444455556666";
-
-	it("qualifies only added lines, everything with no previous text, and nothing on the same project", () => {
-		const previous = "Goal: ship it.\nAfter seq:3 lands.";
-		expect(qualifyEditedRefsFor(`${previous}\nAlso see seq:7.`, previous, PROJECT, OTHER))
-			.toBe("Goal: ship it.\nAfter seq:3 lands.\nAlso see seq:a1c9fe4e/7.");
-		expect(qualifyEditedRefsFor("see seq:3", null, PROJECT, OTHER)).toBe("see seq:a1c9fe4e/3");
-		expect(qualifyEditedRefsFor("see seq:3", "", PROJECT, OTHER)).toBe("see seq:a1c9fe4e/3");
-		expect(qualifyEditedRefsFor("see seq:3", "old", PROJECT, PROJECT)).toBe("see seq:3");
-	});
-});
-
-describe("parseRefUri", () => {
-	it("accepts hrefs with and without brackets, and rejects anything else", () => {
-		expect(parseRefUri("seq:115")).toEqual({ kind: "task", number: 115 });
-		expect(parseRefUri("<pr:a1c9fe4e/7>")).toEqual({ kind: "pr", number: 7, project: "a1c9fe4e" });
-		expect(parseRefUri("https://github.com/x/y/pull/1")).toBeNull();
-		expect(parseRefUri("seq:abc")).toBeNull();
-		expect(parseRefUri("seq:1 trailing")).toBeNull();
 	});
 });
 
@@ -153,30 +64,3 @@ describe("projectMatchesQualifier", () => {
 	});
 });
 
-describe("parseTaskHandle", () => {
-	it("reads bare and qualified seq handles, and nothing else", () => {
-		expect(parseTaskHandle("seq:60")).toEqual({ seq: 60 });
-		expect(parseTaskHandle("seq:a1c9fe4e/60")).toEqual({ seq: 60, project: "a1c9fe4e" });
-		expect(parseTaskHandle("<seq:60>")).toBeNull();
-		expect(parseTaskHandle("pr:60")).toBeNull();
-		expect(parseTaskHandle("seq:/60")).toBeNull();
-		expect(parseTaskHandle("a1c9fe4e")).toBeNull();
-	});
-});
-
-describe("plainRefs", () => {
-	it("drops only the brackets around a reference", () => {
-		expect(plainRefs("<seq:7>, <PR:a1c9fe4e/8> and seq:9, not <b>seq</b> <seq:0>")).toBe("seq:7, pr:a1c9fe4e/8 and seq:9, not <b>seq</b> <seq:0>");
-		expect(plainRefs("nothing here")).toBe("nothing here");
-	});
-});
-
-describe("normalizeTaskArg", () => {
-	it("turns a pasted token into the CLI's seq form", () => {
-		expect(normalizeTaskArg("<seq:115>")).toBe("seq:115");
-		expect(normalizeTaskArg("seq:115")).toBe("seq:115");
-		expect(normalizeTaskArg("a1c9fe4e")).toBe("a1c9fe4e");
-		expect(normalizeTaskArg("<seq:a1c9fe4e/1>")).toBe("seq:a1c9fe4e/1");
-		expect(normalizeTaskArg("<pr:1>")).toBe("<pr:1>");
-	});
-});

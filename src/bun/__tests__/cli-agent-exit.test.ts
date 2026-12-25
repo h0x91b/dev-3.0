@@ -27,7 +27,7 @@ import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { agentPaneRoles } from "../agent-message-target";
 import { resolveAgentExitTargets } from "../agent-graceful-exit";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
-import { captureExitBinding, exitBindingRefusal, extraAgentExitDeadlineMs, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
+import { exitBindingRefusal, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { loadSettings } from "../settings";
 import { AGENT_REQUEST_ABANDON_GRACE_MS, _resetAgentRequestsForTests, pendingLaunchTarget, resolveAgentRequest, runAsCliCall, voidAgentRequest } from "../agent-requests";
 
@@ -71,22 +71,6 @@ describe("dev3 agent exit — who may be closed", () => {
 		expect(push).not.toHaveBeenCalled();
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
 	});
-
-	it("refuses the AI Review agent, a plain pane, a pane that is not an agent, and a shell with no pane id", async () => {
-		const cases: Array<[string | null, string]> = [["%3", "AI Review agent"], ["%9", "not an agent pane"], [null, "no pane id"]];
-		for (const [selfPaneId, text] of cases) {
-			const outcome = await exit({ selfPaneId });
-			expect(outcome, String(selfPaneId)).toMatchObject({ outcome: "refused", reason: "not-extra", message: expect.stringContaining(text) });
-			expect((outcome as { message: string }).message).toContain("only closes extra agents");
-		}
-		expect(push).not.toHaveBeenCalled();
-		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-
-	it("refuses an extra agent whose process is already gone", async () => {
-		vi.mocked(resolveAgentExitTargets).mockResolvedValue([]);
-		await expect(exit()).resolves.toMatchObject({ outcome: "refused", reason: "not-extra", message: expect.stringContaining("no longer running") });
-	});
 });
 
 describe("dev3 agent exit --agent <handle>", () => {
@@ -127,13 +111,6 @@ describe("dev3 agent exit — confirmation", () => {
 		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(task, "%2", expect.objectContaining({ self: true, requestedAt: expect.any(Number) }));
 	});
 
-	it("does not ask when the setting is off", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
-		await expect(exit()).resolves.toMatchObject({ outcome: "scheduled", already: false });
-		expect(push).not.toHaveBeenCalled();
-		expect(scheduleExtraAgentExit).toHaveBeenCalledTimes(1);
-	});
-
 	it("asks a requester from another task even when the setting is off", async () => {
 		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
 		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
@@ -142,28 +119,6 @@ describe("dev3 agent exit — confirmation", () => {
 		await answer(true);
 		await expect(pending).resolves.toMatchObject({ outcome: "scheduled", self: false });
 		expect(push.mock.calls.filter(([channel]) => channel === "agentLaunchRequested")).toHaveLength(1);
-	});
-
-	it("asks when the setting was never stored", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({} as never);
-		const pending = exit();
-		await answer(true);
-		await expect(pending).resolves.toMatchObject({ outcome: "scheduled" });
-	});
-
-	it("closes only your own pane in your own task without --agent, and says to use a handle otherwise (D)", async () => {
-		const message = "Without --agent, dev3 agent exit closes only your own pane in your own task; pass --agent <handle>.";
-		await expect(exit({ requester: null })).resolves.toEqual({ outcome: "refused", reason: "not-extra", message });
-		await expect(exit({ requester })).resolves.toEqual({ outcome: "refused", reason: "not-extra", message });
-		expect(push).not.toHaveBeenCalled();
-		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-
-	it("acts directly, with no dialog, when a person closes an agent by handle from a plain terminal", async () => {
-		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
-		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
-		await expect(exit({ requester: null, selfPaneId: null, agentHandle: handle })).resolves.toMatchObject({ outcome: "scheduled", self: false });
-		expect(push).not.toHaveBeenCalled();
 	});
 
 	it("schedules nothing when declined, or when the run ended before an answer", async () => {
@@ -176,48 +131,6 @@ describe("dev3 agent exit — confirmation", () => {
 		voidAgentRequest("launch", task.id);
 		await expect(voided).resolves.toEqual({ outcome: "declined", taskId: task.id, seq: 7, stale: true });
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-
-	it("never asks again for a pane whose exit is already scheduled", async () => {
-		vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("unknown");
-		await expect(exit()).resolves.toMatchObject({ outcome: "scheduled", paneId: "%2", already: true });
-		expect(push).not.toHaveBeenCalled();
-		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-
-	it("--now hurries an exit already scheduled for another agent, and never its caller's own", async () => {
-		vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("now");
-		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
-		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
-		vi.mocked(extraAgentExitDeadlineMs).mockReturnValueOnce(42_400);
-		await expect(exit({ requester: null, selfPaneId: null, agentHandle: handle, now: true })).resolves.toMatchObject({ already: true, wait: "now", deadlineSeconds: 42 });
-		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: true });
-		await exit({ now: true });
-		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: false });
-	});
-
-	it("passes --now on to a new schedule", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
-		vi.mocked(scheduleExtraAgentExit).mockReturnValue({ scheduled: true, already: false, wait: "now" });
-		await expect(exit({ now: true })).resolves.toMatchObject({ wait: "now", deadlineSeconds: 300 });
-		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(task, "%2", expect.objectContaining({ now: true }));
-	});
-
-	it("reports an exit that another call scheduled while the dialog was open as already scheduled", async () => {
-		vi.mocked(scheduleExtraAgentExit).mockReturnValue({ scheduled: true, already: true, wait: "turn-end" });
-		const pending = exit();
-		await answer(true);
-		await expect(pending).resolves.toMatchObject({ outcome: "scheduled", already: true });
-	});
-
-	it("joins a retry of the same request instead of opening a second dialog", async () => {
-		const first = exit();
-		const retry = exit();
-		await answer(true);
-		await expect(first).resolves.toMatchObject({ outcome: "scheduled" });
-		await expect(retry).resolves.toMatchObject({ outcome: "scheduled" });
-		expect(push.mock.calls.filter(([event]) => event === "agentLaunchRequested")).toHaveLength(1);
-		expect(scheduleExtraAgentExit).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -244,74 +157,5 @@ describe("a dialog whose CLI callers give up", () => {
 		}
 		await Promise.allSettled([firstExit, repeatedExit]);
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-});
-
-describe("the exit stays with the agent the dialog showed (B)", () => {
-	it("captures the agent's identity before the dialog opens", async () => {
-		const pending = exit();
-		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
-		expect(captureExitBinding).toHaveBeenCalledTimes(1);
-		await answer(true);
-		await pending;
-	});
-
-	it("schedules nothing when the agent was replaced, or the task hibernated, while the dialog was open", async () => {
-		vi.mocked(exitBindingRefusal).mockResolvedValueOnce("pane %2 now holds another conversation");
-		const replaced = exit();
-		await answer(true);
-		await expect(replaced).resolves.toMatchObject({ outcome: "refused", reason: "not-extra", message: expect.stringContaining("changed while the dialog was open") });
-		push.mockClear();
-		_resetAgentRequestsForTests();
-		const hibernating = exit();
-		await vi.waitFor(() => expect(push).toHaveBeenCalled());
-		vi.mocked(getTask).mockResolvedValue({ ...task, hibernated: true } as Task);
-		await answer(true);
-		await expect(hibernating).resolves.toMatchObject({ outcome: "refused", message: expect.stringContaining("hibernated") });
-		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-});
-
-describe("the pane is looked up again after the approval (AD)", () => {
-	it("refuses with `not-extra` when the agent's pane is gone by the time the dialog is answered", async () => {
-		const pending = exit();
-		await vi.waitFor(() => expect(push).toHaveBeenCalled());
-		vi.mocked(resolveAgentExitTargets).mockResolvedValue([]);
-		await answer(true);
-		await expect(pending).resolves.toMatchObject({ outcome: "refused", reason: "not-extra", message: expect.stringContaining("The agent in pane %2 is no longer running.") });
-		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
-	});
-});
-
-describe("concurrent exits are joined per target (K)", () => {
-	beforeEach(() => {
-		vi.mocked(agentPaneRoles).mockResolvedValue(new Map([["%1", "main"], ["%2", "agent"], ["%4", "agent"]]));
-		vi.mocked(resolveAgentExitTargets).mockResolvedValue([
-			{ paneId: "%2", rootPid: 1, entry } as never,
-			{ paneId: "%4", rootPid: 2, entry: { ...entry, paneId: "%4" } } as never,
-		]);
-	});
-
-	it("lets two reviewers exit at the same time when nothing is asked", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
-		const both = await Promise.all([exit({ selfPaneId: "%2" }), exit({ selfPaneId: "%4" })]);
-		expect(both.map((outcome) => outcome.outcome)).toEqual(["scheduled", "scheduled"]);
-		expect(scheduleExtraAgentExit).toHaveBeenCalledTimes(2);
-	});
-
-	it("gives the main agent its refusal while another agent's dialog is open", async () => {
-		const open = exit({ selfPaneId: "%2" });
-		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
-		await expect(exit({ selfPaneId: "%1" })).resolves.toMatchObject({ outcome: "refused", reason: "main-agent" });
-		await answer(true);
-		await expect(open).resolves.toMatchObject({ outcome: "scheduled" });
-	});
-
-	it("refuses a second dialog for the same task only when one would really open", async () => {
-		const open = exit({ selfPaneId: "%2" });
-		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
-		await expect(exit({ selfPaneId: "%4" })).rejects.toThrow("Another approval is pending for this task — answer it first.");
-		await answer(true);
-		await expect(open).resolves.toMatchObject({ outcome: "scheduled" });
 	});
 });

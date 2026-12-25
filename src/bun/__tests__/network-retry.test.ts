@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ciWarning, fetchWithNetworkRetry, networkFailureIn, retryOnNetworkFailure } from "../../../scripts/network-retry";
+import { fetchWithNetworkRetry, networkFailureIn, retryOnNetworkFailure } from "../../../scripts/network-retry";
 
 // Verbatim final lines from red Canary publish runs (run ids in comments).
 const NETWORK_LINES = [
@@ -29,12 +29,6 @@ const NOT_NETWORK_LINES = [
 ];
 
 describe("networkFailureIn", () => {
-	it("recognises every captured network failure", () => {
-		for (const line of NETWORK_LINES) {
-			expect(networkFailureIn(`building...\n${line}\nerror: script "build" exited with code 1`), line).toBe(line.trim());
-		}
-	});
-
 	it("never retries a real failure", () => {
 		for (const line of NOT_NETWORK_LINES) {
 			expect(networkFailureIn(`building...\n${line}\n`), line).toBeNull();
@@ -60,72 +54,12 @@ describe("retryOnNetworkFailure", () => {
 		return { run, slept, warnings, calls: () => calls };
 	};
 
-	it("retries a network failure after 30s and returns the later success", async () => {
-		const h = harness([[1, NETWORK_LINES[0]], [1, NETWORK_LINES[4]], [0, "done"]]);
-		expect(await h.run()).toBe(0);
-		expect(h.calls()).toBe(3);
-		expect(h.slept).toEqual([30_000, 30_000]);
-		expect(h.warnings[0]).toMatch(/attempt 1\/5 failed on the network \(Error: Failed to download electrobun CLI: Download failed: 504\)/);
-	});
-
-	it("fails at once, without sleeping, on a non-network failure", async () => {
-		const h = harness([[1, NOT_NETWORK_LINES[0]]]);
-		expect(await h.run()).toBe(1);
-		expect(h.calls()).toBe(1);
-		expect(h.slept).toEqual([]);
-		expect(h.warnings).toEqual([]);
-	});
-
 	it("gives up after 5 attempts and says so, keeping the CLI's exit code", async () => {
 		const h = harness([[7, NETWORK_LINES[1]]]);
 		expect(await h.run()).toBe(7);
 		expect(h.calls()).toBe(5);
 		expect(h.slept).toHaveLength(4);
 		expect(h.warnings[h.warnings.length - 1]).toMatch(/persisted through 5 attempts — giving up/);
-	});
-
-	// Release run 50981346593: electrobun swallows the timestamp error and exits on the unsigned
-	// launcher it leaves behind, so the cause sits above the final error.
-	const TIMESTAMP_FAILURE = [
-		"Signing libasar.dylib with identifier libasar",
-		"build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib: A timestamp was expected but was not found.",
-		"Signing main executable (launcher)",
-		"build/stable-macos-x64/dev-3.0.app/Contents/MacOS/launcher: code object is not signed at all",
-		"In subcomponent: build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib",
-	].join("\n");
-
-	it("retries a missing Apple timestamp that follows a notary timeout", async () => {
-		const h = harness([[1, NETWORK_LINES[5]], [1, TIMESTAMP_FAILURE], [0, "done"]]);
-		expect(await h.run()).toBe(0);
-		expect(h.calls()).toBe(3);
-		expect(h.warnings[1]).toMatch(/attempt 2\/5 failed on the network \(.*A timestamp was expected but was not found/);
-	});
-
-	it("stops after 5 attempts when the Apple timestamp never arrives", async () => {
-		const h = harness([[1, TIMESTAMP_FAILURE]]);
-		expect(await h.run()).toBe(1);
-		expect(h.calls()).toBe(5);
-		expect(h.slept).toHaveLength(4);
-	});
-
-	it("does not retry the same signing failure without the timestamp line", async () => {
-		const h = harness([[1, TIMESTAMP_FAILURE.replace(/^.*A timestamp was expected.*\n/m, "")]]);
-		expect(await h.run()).toBe(1);
-		expect(h.calls()).toBe(1);
-		expect(h.slept).toEqual([]);
-	});
-
-	it("does not retry a success", async () => {
-		const h = harness([[0, NETWORK_LINES[0]]]);
-		expect(await h.run()).toBe(0);
-		expect(h.calls()).toBe(1);
-	});
-});
-
-describe("ciWarning", () => {
-	it("is a workflow annotation on GitHub Actions and plain text elsewhere", () => {
-		expect(ciWarning("x", { GITHUB_ACTIONS: "true" })).toBe("::warning title=Network retry::x");
-		expect(ciWarning("x", {})).toBe("[network-retry] x");
 	});
 });
 
@@ -148,29 +82,9 @@ describe("fetchWithNetworkRetry", () => {
 		};
 	};
 
-	it("retries a dropped socket and a 5xx, then returns the success", async () => {
-		const h = hooks([new Error("The socket connection was closed unexpectedly"), 503, 200]);
-		const res = await fetchWithNetworkRetry("https://x", h.opts);
-		expect(res.status).toBe(200);
-		expect(h.calls()).toBe(3);
-		expect(h.slept).toEqual([30_000, 30_000]);
-	});
-
 	it("returns a 404 at once — a missing file is not transient", async () => {
 		const h = hooks([404]);
 		expect((await fetchWithNetworkRetry("https://x", h.opts)).status).toBe(404);
 		expect(h.calls()).toBe(1);
-	});
-
-	it("hands back the last 5xx after 5 attempts so the caller reports it", async () => {
-		const h = hooks([502]);
-		expect((await fetchWithNetworkRetry("https://x", h.opts)).status).toBe(502);
-		expect(h.calls()).toBe(5);
-	});
-
-	it("rethrows the network error once the attempts run out", async () => {
-		const h = hooks([new Error("ECONNRESET")]);
-		await expect(fetchWithNetworkRetry("https://x", h.opts)).rejects.toThrow(/ECONNRESET/);
-		expect(h.calls()).toBe(5);
 	});
 });

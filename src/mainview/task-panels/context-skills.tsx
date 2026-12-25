@@ -1,9 +1,9 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { HarnessContextItem, HarnessContextSkill } from "../../shared/harness-context";
 import { approxTokens } from "../../shared/harness-context";
 import { formatTokens } from "../harness/composer-commands";
 import type { TranslationKey } from "../i18n";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { type ContextChoices, skillBody } from "./context-choices";
 import { Act, Card, Filter, Note, PinGlyph, RING, RowToggle, SearchBox, Switch } from "./context-parts";
 import { showFile } from "./context-rows";
@@ -32,6 +32,14 @@ interface SkillView {
 	waits: "load" | "unload" | null;
 }
 
+const inContext = (item: HarnessContextItem) => !!item.skill && item.skill.text !== "none";
+
+/** By what the context holds now, never by a waiting click: Load and Unload leave the row under the pointer. */
+function loadedFirst(items: readonly HarnessContextItem[], locale: string): HarnessContextItem[] {
+	const { compare } = new Intl.Collator(locale, { sensitivity: "accent" });
+	return [...items].sort((a, b) => Number(inContext(b)) - Number(inContext(a)) || compare(a.name, b.name));
+}
+
 function viewOf(item: HarnessContextItem, { chosen, pending }: ContextChoices): SkillView {
 	const click = pending.skills.find((each) => each.skill === item.name);
 	return {
@@ -39,7 +47,7 @@ function viewOf(item: HarnessContextItem, { chosen, pending }: ContextChoices): 
 		listed: !item.skill?.userOnly && !chosen.hiddenSkills.includes(item.name),
 		pinned: click?.pinned ?? !!item.skill?.pinned,
 		body: skillBody(item),
-		here: !!item.skill && item.skill.text !== "none",
+		here: inContext(item),
 		waits: click?.text === "loaded" ? "load" : click?.text === "unloaded" ? "unload" : null,
 	};
 }
@@ -49,21 +57,22 @@ const size = (tokens: number) => `≈${formatTokens(tokens)}`;
 
 export function SkillsCard({ id, items, choices, contextWindow, foreign, cacheNote, taskId }: { id: string; items: HarnessContextItem[]; choices: ContextChoices; contextWindow: number | undefined; foreign: boolean; cacheNote: string | null; taskId: string }) {
 	const t = useT();
+	const [locale] = useLocale();
 	const [filter, setFilter] = useState<"all" | "loaded" | "hidden">("all");
 	const [query, setQuery] = useState("");
 	const [all, setAll] = useState(false);
-	const views = items.map((item) => viewOf(item, choices));
-	const loaded = views.filter(inText);
+	const sorted = useMemo(() => loadedFirst(items, locale), [items, locale]);
+	const views = sorted.map((item) => viewOf(item, choices));
+	const loaded = views.filter((view) => view.here);
 	const hidden = views.filter((view) => !view.listed && !view.item.skill?.userOnly);
 	const pinned = views.filter((view) => view.pinned).reduce((total, view) => total + view.body, 0);
 	const room = contextWindow ? Math.min(MAX_PINNED_TOKENS, Math.floor(contextWindow * MAX_PINNED_SHARE)) : MAX_PINNED_TOKENS;
 	const needle = query.trim().toLowerCase();
 	const hits = (filter === "loaded" ? loaded : filter === "hidden" ? hidden : views).filter((view) => `${view.item.name} ${view.item.detail ?? ""}`.toLowerCase().includes(needle));
-	const shown = all || needle || filter !== "all" ? hits : hits.slice(0, FIRST_ROWS);
-	const now = items.filter((item) => item.skill && item.skill.text !== "none");
+	const shown = all || needle || filter !== "all" ? hits : hits.slice(0, Math.max(FIRST_ROWS, loaded.length));
 	const nowTokens = items.reduce((total, item) => total + (item.skill?.present ?? 0), 0);
 	return (
-		<Card id={id} title={t("contextPanel.section.skills")} meta={t("contextPanel.skills.meta", { loaded: now.length, tokens: formatTokens(nowTokens) })} testId="context-section-skills">
+		<Card id={id} title={t("contextPanel.section.skills")} meta={t("contextPanel.skills.meta", { loaded: loaded.length, tokens: formatTokens(nowTokens) })} testId="context-section-skills">
 			{foreign && <Note testId="context-skills-foreign">{t("contextPanel.skills.foreign")}</Note>}
 			{cacheNote && <Note tone="plain" testId="context-cache-note">{cacheNote}</Note>}
 			<div className="flex flex-col gap-1.5 pb-2">

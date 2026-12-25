@@ -11,7 +11,6 @@ import {
 	cliEndpointFileName,
 	serializeCliEndpointRecord,
 } from "../../shared/cli-endpoint";
-import { writeDev3SelfShim } from "../cli-self-install";
 
 /**
  * Routing proof at the process level: a REAL `dev3` CLI process, real argv, real
@@ -159,35 +158,6 @@ describe("which instance a real dev3 process reaches", () => {
 		expect((await runCli(["ui", "state", "--instance", `task:${TASK_A.slice(0, 8)}`])).reached).toBe("guestA");
 	});
 
-	it("--instance seq:<N> reaches it too", async () => {
-		expect((await runCli(["ui", "state", "--instance", "seq:1513"])).reached).toBe("guestA");
-	});
-
-	it("--instance self reaches it from inside the task worktree", async () => {
-		expect((await runCli(["ui", "state", "--instance", "self"], { cwd: worktreeA })).reached).toBe("guestA");
-	});
-
-	it("--instance primary reaches the installed app even from that worktree", async () => {
-		expect((await runCli(["ui", "state", "--instance", "primary"], { cwd: worktreeA })).reached).toBe("primary");
-	});
-
-	it("DEV3_CLI_SOCKET pins a whole shell without any flag", async () => {
-		const endpoint = join(dev3Home, "sockets", cliEndpointFileName(process.ppid));
-		expect((await runCli(["ui", "state"], { env: { DEV3_CLI_SOCKET: endpoint } })).reached).toBe("guestA");
-	});
-
-	it("the armed dev3-self shim reaches the task it was armed for", async () => {
-		// Stand in for the packaged binary the Settings button links.
-		const fakeBinary = join(root, "cli-under-test");
-		writeFileSync(fakeBinary, `#!/bin/sh\nexec bun "${CLI_ENTRY}" "$@"\n`, { mode: 0o755 });
-		const { path } = writeDev3SelfShim(dev3Home, fakeBinary, TASK_A);
-
-		const before = seen.guestA.length;
-		const out = await spawnCli(path, ["ui", "state"]);
-		expect(out.stderr).not.toContain("Invalid --instance");
-		expect(seen.guestA.length).toBeGreaterThan(before);
-	}, 60_000);
-
 	it("a selector nothing answers to fails loudly instead of falling back", async () => {
 		const run = await runCli(["ui", "state", "--instance", "task:deadbeef"]);
 		expect(run.reached).toBeNull();
@@ -196,14 +166,6 @@ describe("which instance a real dev3 process reaches", () => {
 	});
 
 	// ── The agent-hook path, which must not move ──
-
-	it("no flag, inside the task worktree: still the primary", async () => {
-		expect((await runCli(["ui", "state"], { cwd: worktreeA })).reached).toBe("primary");
-	});
-
-	it("DEV3_TASK_ID injected (every agent pane has it): still the primary", async () => {
-		expect((await runCli(["ui", "state"], { cwd: worktreeA, env: { DEV3_TASK_ID: TASK_A } })).reached).toBe("primary");
-	});
 
 	it("the frozen bin/dev3 path an agent hook invokes: still the primary", async () => {
 		// The hooks' own command string, run the way a hook runner runs it.

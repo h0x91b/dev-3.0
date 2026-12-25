@@ -86,6 +86,8 @@ export type TaskPaneCapability =
 export type TmuxCloseWindowResult =
 	| { closed: true }
 	| { closed: false; reason: "agentWindow"; windowId: string }
+	/** The user's own shell still runs something there; null when it could not be told. */
+	| { closed: false; reason: "busy"; windowId?: string; commands: string[] | null }
 	| { closed: false; reason: "lastWindow" | "notFound" };
 
 /** One agent pane the user may make the task's main agent. */

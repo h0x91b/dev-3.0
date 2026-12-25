@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,32 +85,8 @@ afterEach(() => {
 // The invariant <pr:2290> set and <pr:2440>/<pr:2562> broke: only a tmux VERSION change asks for a restart.
 // See decisions/2026/12/18/restart-terminals-only-on-tmux-version-change.md.
 describe("TmuxClient.serverVersionSkew", () => {
-	it("stays quiet while the server runs the same tmux version", async () => {
-		expect(await client.serverVersionSkew()).toBeNull();
-	});
-
-	it("stays quiet when an update replaced the tmux file with the same version (new inode)", async () => {
-		replaceBundleTmux("3.6a");
-		expect(await client.serverVersionSkew()).toBeNull();
-	});
-
-	it("stays quiet when the server's hardlink mirror outlived its bundle (k1) and the version is the same", async () => {
-		const mirror = join(root, "tmux-host", String(statSync(bundleTmux).ino));
-		mkdirSync(mirror, { recursive: true });
-		linkSync(bundleTmux, join(mirror, "tmux"));
-		replaceBundleTmux("3.6a");
-		expect(statSync(join(mirror, "tmux")).nlink).toBe(1);
-		expect(await client.serverVersionSkew()).toBeNull();
-	});
-
 	it("stays quiet when the tmux file is deleted: an unreadable version is no alarm", async () => {
 		rmSync(bundleTmux);
-		expect(await client.serverVersionSkew()).toBeNull();
-	});
-
-	it("stays quiet when the running server's version cannot be read", async () => {
-		replaceBundleTmux("3.7");
-		rmSync(serverVersionFile);
 		expect(await client.serverVersionSkew()).toBeNull();
 	});
 

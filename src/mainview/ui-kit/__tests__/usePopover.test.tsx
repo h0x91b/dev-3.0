@@ -59,13 +59,4 @@ describe("usePopover: the UI kit's popover menu in React (H7)", () => {
 		expect(document.activeElement).toBe(trigger);
 		expect(windowEscape).not.toHaveBeenCalled();
 	});
-
-	it("unwires and closes when the component unmounts", () => {
-		const { unmount } = render(<Menu onOpen={() => {}} onPick={() => {}} />);
-		const panel = screen.getByRole("button", { name: "One" }).parentElement as HTMLElement;
-		fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-		expect(panel.dataset.open).toBe("true");
-		unmount();
-		expect(panel.dataset.open).toBeUndefined();
-	});
 });

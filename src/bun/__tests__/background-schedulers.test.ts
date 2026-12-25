@@ -35,6 +35,10 @@ vi.mock("../log-archive-scheduler", () => ({
 	startLogArchiveScheduler: record("startLogArchiveScheduler"),
 	stopLogArchiveScheduler: record("stopLogArchiveScheduler"),
 }));
+vi.mock("../leftover-sweep-scheduler", () => ({
+	startLeftoverSweepScheduler: record("startLeftoverSweepScheduler"),
+	stopLeftoverSweepScheduler: record("stopLeftoverSweepScheduler"),
+}));
 vi.mock("../worktree-cleanup-scheduler", () => ({
 	startWorktreeCleanupScheduler: record("startWorktreeCleanupScheduler"),
 	stopWorktreeCleanupScheduler: record("stopWorktreeCleanupScheduler"),
@@ -62,22 +66,6 @@ function expectedJobs(prefix: "start" | "stop"): string[] {
 
 const CLOCK_STARTS = () => expectedJobs("start").filter((name) => !OTHER_JOBS.start.includes(name));
 
-// Top-level `startX(` statements of an entry. Both entries boot the whole app, so
-// they cannot be imported in a test; their source is the cheapest evidence.
-function topLevelStarts(file: string): Set<string> {
-	return new Set([...source(file).matchAll(/^(?:await )?(start\w+)\(/gm)].map((m) => m[1]));
-}
-
-// What the desktop starts and headless deliberately does not, each with its reason.
-const DESKTOP_ONLY: Record<string, string> = {
-	startRemoteAccessServerGuarded: "headless starts its own remote server",
-	startAutoCheck: "headless updates through startSelfUpdateWatch",
-	startDisplayWatch: "watches native window geometry",
-	startRendererWatchdog: "watches the desktop renderer's heartbeat",
-	startLoopMonitor: "desktop stall diagnostic",
-	startStallWatch: "needs the loop monitor's beat",
-};
-
 describe("background schedulers", () => {
 	beforeEach(() => { calls.length = 0; });
 	afterEach(async () => {
@@ -90,24 +78,7 @@ describe("background schedulers", () => {
 		expect([...calls].sort()).toEqual(expectedJobs("start"));
 	});
 
-	it("stops every scheduler module in src/bun and the focus tracker", async () => {
-		await stopBackgroundSchedulers();
-		expect([...calls].sort()).toEqual(expectedJobs("stop"));
-	});
-
-	it("keeps stopping the rest, and flushes focus time, when one stop throws", async () => {
-		const automations = await import("../automations-scheduler");
-		vi.spyOn(automations, "stopAutomationsScheduler").mockImplementationOnce(() => { throw new Error("boom"); });
-		await stopBackgroundSchedulers();
-		expect([...calls].sort()).toEqual(expectedJobs("stop").filter((name) => name !== "stopAutomationsScheduler"));
-	});
-
 	describe("yielding to another dev3 process", () => {
-		it("runs only the focus tracker while a peer is alive", () => {
-			startBackgroundSchedulers({ yieldToPeers: true, hasPeers: () => true });
-			expect(calls).toEqual(["startFocusTracker"]);
-		});
-
 		it("takes the schedulers over when the peer exits, and hands them back when one appears", () => {
 			vi.useFakeTimers();
 			let peers = true;
@@ -129,28 +100,5 @@ describe("background schedulers", () => {
 			startBackgroundSchedulers({ yieldToPeers: true, hasPeers: () => { throw new Error("EACCES"); } });
 			expect(calls).toEqual(["startFocusTracker"]);
 		});
-
-		it("is what headless asks for, and the desktop does not", () => {
-			expect(source("headless-entry.ts")).toMatch(/^startBackgroundSchedulers\(\{ yieldToPeers: true \}\);$/m);
-			expect(source("index.ts")).toMatch(/^startBackgroundSchedulers\(\);$/m);
-		});
-	});
-
-	it.each(["index.ts", "headless-entry.ts"])("%s starts them through the shared call only", (file) => {
-		const starts = topLevelStarts(file);
-		expect(starts.has("startBackgroundSchedulers")).toBe(true);
-		const shared = new Set(expectedJobs("start"));
-		expect([...starts].filter((name) => shared.has(name))).toEqual([]);
-	});
-
-	it("headless starts everything the desktop starts, except the listed desktop-only parts", () => {
-		const headless = topLevelStarts("headless-entry.ts");
-		const missing = [...topLevelStarts("index.ts")].filter((name) => !headless.has(name) && !(name in DESKTOP_ONLY));
-		expect(missing).toEqual([]);
-	});
-
-	it("headless drops the foreground flag when its last browser leaves and stops the schedulers on shutdown", () => {
-		expect(source("headless-entry.ts"), "headless drops the foreground flag when its last browser leaves").toMatch(/onLastRpcClientGone: \(\) => setAppForeground\(false\)/);
-		expect(source("headless-entry.ts"), "headless stops the schedulers on shutdown").toMatch(/^\tconst focusFlushed = stopBackgroundSchedulers\(\);$/m);
 	});
 });

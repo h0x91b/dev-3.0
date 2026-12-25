@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { type AutomationAgentMode, automationAgentMode } from "../../shared/automation-choice";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, parseDev3ConfigId } from "../../shared/dev3-agent";
-import type { AgentCheckResult, Automation, AutomationAgentChoice, AutomationLaunchCheck, CodingAgent, LaunchVariant } from "../../shared/types";
+import { dev3SwitchStart } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, onDefaultDev3Account, parseDev3ConfigId } from "../../shared/dev3-agent";
+import type { AgentCheckResult, Automation, AutomationAgentChoice, AutomationLaunchCheck, CodingAgent, GlobalSettings, LaunchVariant } from "../../shared/types";
 import { useAgents } from "../hooks/useAgents";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -67,13 +68,14 @@ export default function AutomationAgentField({ saved, choice, onChange, projectI
 	const [locale] = useLocale();
 	const agents = useAgents();
 	const [availability, setAvailability] = useState<AgentCheckResult[]>([]);
-	const [pxpipeProxyEnabled, setPxpipeProxyEnabled] = useState(false);
+	const [settings, setSettings] = useState<GlobalSettings | null>(null);
+	const start = settings ? dev3SwitchStart(settings, { coordinator: false }) : undefined;
 	const check = useLaunchCheck(choice);
 	const mode = automationAgentMode(choice);
 
 	useEffect(() => {
 		api.request.checkAgentAvailability().then(setAvailability).catch(() => {});
-		Promise.resolve().then(() => api.request.getGlobalSettings()).then((settings) => setPxpipeProxyEnabled(settings?.pxpipeProxyEnabled === true), () => {});
+		Promise.resolve().then(() => api.request.getGlobalSettings()).then((loaded) => setSettings(loaded ?? null), () => {});
 	}, []);
 
 	/** Each field of the picker reports on its own, some in one tick, so every change builds on the newest choice. */
@@ -88,10 +90,12 @@ export default function AutomationAgentField({ saved, choice, onChange, projectI
 		if (next === mode) return;
 		if (next === "terminal-default") return onChange(() => ({ agentId: null, configId: null }));
 		if (next === "default") return onChange(() => ({ agentId: null, configId: null, defaultAgent: "launch" }));
-		const start = agents.find((agent) => agent.id === check?.agentId) ?? agents[0];
-		if (!start) return;
-		const configId = start.id === check?.agentId && check.configId ? check.configId : start.defaultConfigId ?? start.configurations[0]?.id ?? null;
-		onChange(() => ({ agentId: start.id, configId, launch: { agentId: start.id, configId } }));
+		const agent = agents.find((each) => each.id === check?.agentId) ?? agents[0];
+		if (!agent) return;
+		const configId = agent.id === check?.agentId && check.configId ? check.configId : agent.defaultConfigId ?? agent.configurations[0]?.id ?? null;
+		const picked = { agentId: agent.id, configId };
+		const launch = start ? onDefaultDev3Account(picked, start) : picked;
+		onChange(() => ({ agentId: agent.id, configId: launch.configId, launch }));
 	}
 
 	const launch = choice.launch?.agentId === choice.agentId ? choice.launch : undefined;
@@ -131,7 +135,8 @@ export default function AutomationAgentField({ saved, choice, onChange, projectI
 					thinkingLevel={launch?.harnessThinkingLevel}
 					onThinkingLevelChange={(harnessThinkingLevel) => patchLaunch({ harnessThinkingLevel })}
 					projectId={projectId}
-					pxpipeProxyEnabled={pxpipeProxyEnabled}
+					pxpipeProxyEnabled={settings?.pxpipeProxyEnabled === true}
+					dev3Start={start}
 				/>
 			) : (
 				<p className="text-xs text-fg-3 text-pretty" data-testid="automation-agent-now">

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ vi.mock("../cli-socket/task-resolution", () => ({ resolveTaskAcrossProjects: vi.
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import * as data from "../data";
 import type { HarnessAccountWorker } from "../harness/account-worker";
-import { INBOX_DIR } from "../harness/inbox";
+import { INBOX_DIR, INBOX_LOG_FILE } from "../harness/inbox";
 import { markDev3HostThread } from "../harness/lock";
 import type { HarnessTurnRequest } from "../harness/protocol";
 import { setOwnHarnessEnabled } from "../harness-visibility";
@@ -70,4 +70,12 @@ describe.each([
 		await vi.waitFor(() => expect(runTurn).toHaveBeenCalled());
 		expect(runTurn.mock.calls[0][0]).toMatchObject({ prompt: expect.stringContaining("go on"), keepSubscription: true });
 	});
+});
+
+it("records only a message the user sent as the user's own words, never one without a sender", async () => {
+	signedIn("api_key");
+	await sendMessageImmediately(task, "rebase finished", null, null);
+	await sendMessageImmediately(task, "look at the shard", null, null, { origin: "user" });
+	const log = readFileSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_LOG_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { human?: true });
+	expect(log.map(({ human }) => human ?? false)).toEqual([false, true]);
 });

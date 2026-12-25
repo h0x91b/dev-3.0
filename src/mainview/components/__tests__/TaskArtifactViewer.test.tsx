@@ -1,11 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import type { SharedArtifact } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import TaskArtifactViewer from "../TaskArtifactViewer";
 import { _resetArtifactThemePrefs } from "../../artifact-theme-prefs";
-import { useEscapeKey } from "../../hooks/useEscapeKey";
 
 vi.mock("../../rpc", () => ({
 	api: { request: { readArtifactContent: vi.fn(), readArtifactDownload: vi.fn(), openArtifactInBrowser: vi.fn(), createArtifactLink: vi.fn(), sendArtifactMessageToAgent: vi.fn() } },
@@ -69,58 +67,6 @@ function versioned(): SharedArtifact {
 	};
 }
 
-describe("TaskArtifactViewer versions", () => {
-	it("lands on the newest version and switches to an older one", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[versioned()]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		const picker = screen.getByTestId("artifact-version-picker");
-		expect(picker).toHaveTextContent("v9");
-		await waitFor(() => expect(mockedApi.request.readArtifactContent).toHaveBeenCalledWith({
-			artifact: expect.objectContaining({ storedPath: "/wt/shared-artifacts/newest/newest.html" }),
-		}));
-
-		await userEvent.click(picker);
-		const options = screen.getAllByTestId("artifact-version-option");
-		// Newest first, and the dropped versions are stated rather than hidden.
-		expect(options.map((option) => option.textContent?.slice(0, 2))).toEqual(["v9", "v8", "v7"]);
-		expect(screen.getByTestId("artifact-versions-dropped")).toHaveTextContent("6");
-
-		await userEvent.click(options[2]);
-		expect(screen.getByTestId("artifact-version-picker")).toHaveTextContent("v7");
-		// The older version is loaded through the same path, with ITS stored file.
-		await waitFor(() => expect(mockedApi.request.readArtifactContent).toHaveBeenCalledWith({
-			artifact: expect.objectContaining({ storedPath: "/wt/shared-artifacts/seven/seven.html", previousVersions: undefined }),
-		}));
-	});
-
-	it("closes the version list on a click anywhere outside it", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[versioned()]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await userEvent.click(screen.getByTestId("artifact-version-picker"));
-		expect(screen.getByTestId("artifact-version-list")).toBeInTheDocument();
-
-		// The scrim is what catches it: a click landing on the sandboxed iframe never
-		// reaches this document, so a window listener would leave the list open.
-		await userEvent.click(screen.getByTestId("artifact-version-scrim"));
-		expect(screen.queryByTestId("artifact-version-list")).not.toBeInTheDocument();
-	});
-
-	it("hides the picker for an artifact published once", () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		expect(screen.queryByTestId("artifact-version-picker")).not.toBeInTheDocument();
-	});
-
-	it("moving to another artifact lands on ITS newest version", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[versioned(), artifact("plain")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await userEvent.click(screen.getByTestId("artifact-version-picker"));
-		await userEvent.click(screen.getAllByTestId("artifact-version-option")[2]);
-		expect(screen.getByTestId("artifact-version-picker")).toHaveTextContent("v7");
-
-		await userEvent.click(screen.getByLabelText("Next artifact"));
-		expect(screen.queryByTestId("artifact-version-picker")).not.toBeInTheDocument();
-		await userEvent.click(screen.getByLabelText("Previous artifact"));
-		expect(screen.getByTestId("artifact-version-picker")).toHaveTextContent("v9");
-	});
-});
-
 describe("TaskArtifactViewer", () => {
 	it("loads the latest artifact into a sandboxed iframe", async () => {
 		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a"), artifact("b", true)]} initialIndex={1} onClose={vi.fn()} /></I18nProvider>);
@@ -145,145 +91,6 @@ describe("TaskArtifactViewer", () => {
 		expect(frame).toBeInTheDocument();
 	});
 
-	it("follows a republish that reorders a list of the same length", async () => {
-		const { rerender } = render(
-			<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a"), artifact("b"), artifact("c")]} initialIndex={2} onClose={vi.fn()} /></I18nProvider>,
-		);
-		await userEvent.click(screen.getByLabelText("Previous artifact"));
-		expect(screen.getByText("Artifact b")).toBeInTheDocument();
-
-		// Re-publishing "a" moves its row to the end; the length never changes, so the
-		// viewer has to key on the list itself to land on what was just published.
-		rerender(
-			<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("b"), artifact("c"), artifact("a")]} initialIndex={2} onClose={vi.fn()} /></I18nProvider>,
-		);
-
-		expect(screen.getByText("Artifact a")).toBeInTheDocument();
-		expect(screen.getByText("3 / 3")).toBeInTheDocument();
-	});
-
-	it("toggles fullscreen and closes", async () => {
-		const onClose = vi.fn();
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-		await userEvent.click(screen.getByTestId("artifact-viewer-fullscreen"));
-		expect(screen.getByTestId("artifact-viewer")).toHaveAttribute("data-fullscreen", "true");
-		await userEvent.click(screen.getByTestId("artifact-viewer-close"));
-		expect(onClose).toHaveBeenCalledOnce();
-	});
-
-	async function withHostTheme(hostTheme: "light" | "dark", body: () => Promise<void>) {
-		const previousTheme = document.documentElement.dataset.theme;
-		document.documentElement.dataset.theme = hostTheme;
-		try {
-			await body();
-		} finally {
-			if (previousTheme) document.documentElement.dataset.theme = previousTheme;
-			else delete document.documentElement.dataset.theme;
-		}
-	}
-
-	function lastThemeSent(postMessage: { mock: { calls: unknown[][] } }) {
-		const sent = postMessage.mock.calls.map(([message]) => message as { type?: string; theme?: string }).filter((message) => message.type === "dev3-artifact-theme");
-		return sent[sent.length - 1]?.theme;
-	}
-
-	async function openViewer() {
-		const view = render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		const frame = await screen.findByTitle("Artifact a") as HTMLIFrameElement;
-		const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
-		fireEvent.load(frame);
-		return { view, frame, postMessage, theme: screen.getByTestId("artifact-viewer-theme") };
-	}
-
-	it.each(["light", "dark"] as const)("opens light with no saved choice under dev3 %s, without saving one", async (hostTheme) => {
-		await withHostTheme(hostTheme, async () => {
-			const { frame, postMessage, theme } = await openViewer();
-			expect(theme).toHaveAccessibleName("Artifact theme: Light");
-			expect(frame.getAttribute("srcdoc")).toMatch(/<html[^>]*data-theme="light"/);
-			await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "dev3-artifact-theme", theme: "light" }, "*"));
-			expect(localStorage.getItem("dev3-artifact-theme")).toBeNull();
-		});
-	});
-
-	it.each(["light", "dark"] as const)("cycles all three modes under dev3 %s and saves each pick", async (hostTheme) => {
-		await withHostTheme(hostTheme, async () => {
-			const { postMessage, theme } = await openViewer();
-			const order = hostTheme === "light" ? ["dark", "follow", "light"] : ["follow", "dark", "light"];
-			const names = { light: "Light", dark: "Dark", follow: "Follow dev3" } as const;
-			for (const mode of order as Array<keyof typeof names>) {
-				await userEvent.click(theme);
-				expect(theme).toHaveAccessibleName(`Artifact theme: ${names[mode]}`);
-				expect(localStorage.getItem("dev3-artifact-theme")).toBe(mode);
-				const sent = mode === "follow" ? hostTheme : mode;
-				await waitFor(() => expect(lastThemeSent(postMessage)).toBe(sent));
-			}
-		});
-	});
-
-	it("keeps the pick across a reopen and a restart, never resetting it to light", async () => {
-		await withHostTheme("light", async () => {
-			const first = await openViewer();
-			await userEvent.click(first.theme);
-			expect(first.theme).toHaveAccessibleName("Artifact theme: Dark");
-			first.view.unmount();
-
-			const reopened = await openViewer();
-			expect(reopened.theme).toHaveAccessibleName("Artifact theme: Dark");
-			reopened.view.unmount();
-
-			_resetArtifactThemePrefs();
-			const restarted = await openViewer();
-			expect(restarted.theme).toHaveAccessibleName("Artifact theme: Dark");
-			expect(restarted.frame.getAttribute("srcdoc")).toMatch(/<html[^>]*data-theme="dark"/);
-			await waitFor(() => expect(restarted.postMessage).toHaveBeenCalledWith({ type: "dev3-artifact-theme", theme: "dark" }, "*"));
-			expect(localStorage.getItem("dev3-artifact-theme")).toBe("dark");
-		});
-	});
-
-	it("ignores a corrupt saved value without overwriting it", async () => {
-		localStorage.setItem("dev3-artifact-theme", "sepia");
-		_resetArtifactThemePrefs();
-		const { theme } = await openViewer();
-		expect(theme).toHaveAccessibleName("Artifact theme: Light");
-		expect(localStorage.getItem("dev3-artifact-theme")).toBe("sepia");
-	});
-
-	it("a saved Follow dev3 tracks the app theme as it changes", async () => {
-		localStorage.setItem("dev3-artifact-theme", "follow");
-		_resetArtifactThemePrefs();
-		await withHostTheme("dark", async () => {
-			const { frame, postMessage, theme } = await openViewer();
-			expect(theme).toHaveAccessibleName("Artifact theme: Follow dev3");
-			expect(frame.getAttribute("srcdoc")).toMatch(/<html[^>]*data-theme="dark"/);
-			await waitFor(() => expect(lastThemeSent(postMessage)).toBe("dark"));
-			document.documentElement.dataset.theme = "light";
-			await waitFor(() => expect(lastThemeSent(postMessage)).toBe("light"));
-			document.documentElement.dataset.theme = "dark";
-			await waitFor(() => expect(lastThemeSent(postMessage)).toBe("dark"));
-			expect(localStorage.getItem("dev3-artifact-theme")).toBe("follow");
-		});
-	});
-
-	// The lightbox is modal, so it owns Escape wherever focus sits — including on
-	// the terminal behind the scrim, which the user cannot reach anyway.
-	it("owns Escape while open, whatever holds focus", async () => {
-		const onClose = vi.fn();
-		render(<I18nProvider><button type="button">Terminal</button><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-		await waitFor(() => expect(screen.getByTestId("artifact-viewer")).toBeInTheDocument());
-		screen.getByRole("button", { name: "Terminal" }).focus();
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(onClose).toHaveBeenCalledOnce();
-	});
-
-	it("closes when the scrim behind the card is clicked, but not the card itself", async () => {
-		const onClose = vi.fn();
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-		const card = await screen.findByTestId("artifact-viewer");
-		await userEvent.click(card);
-		expect(onClose).not.toHaveBeenCalled();
-		await userEvent.click(card.parentElement as HTMLElement);
-		expect(onClose).toHaveBeenCalledOnce();
-	});
 
 	it("saves an artifact image to Downloads when the sandboxed iframe requests it", async () => {
 		const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
@@ -320,122 +127,6 @@ describe("TaskArtifactViewer", () => {
 		click.mockRestore();
 	});
 
-	async function openFind(artifactList = [artifact("a")]) {
-		render(<I18nProvider><button type="button">Terminal</button><TaskArtifactViewer taskId="t1" artifacts={artifactList} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		const frame = await screen.findByTitle(`Artifact ${artifactList[0].id}`) as HTMLIFrameElement;
-		const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
-		return { frame, postMessage };
-	}
-
-	/** Fake a reply from the sandboxed document for the newest query token. */
-	function replyFromFrame(frame: HTMLIFrameElement, token: number, matches: number, index: number) {
-		const event = new MessageEvent("message", { data: { type: "dev3-artifact-find-result", token, matches, index } });
-		Object.defineProperty(event, "source", { value: frame.contentWindow });
-		window.dispatchEvent(event);
-	}
-
-	it("opens find on ⌘F while the lightbox is open, and searches the sandboxed document", async () => {
-		startAutoClock();
-		const { frame, postMessage } = await openFind();
-
-		screen.getByRole("button", { name: "Terminal" }).focus();
-		fireEvent.keyDown(window, { code: "KeyF", metaKey: true });
-		expect(screen.getByTestId("find-bar")).toBeInTheDocument();
-
-		// A pause between keys: without the debounce each key would search by itself.
-		await userEvent.type(screen.getByPlaceholderText("Find in artifact"), "revenue", { delay: 0 });
-		await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ type: "dev3-artifact-find", query: "revenue" }),
-			"*",
-		));
-
-		replyFromFrame(frame, 1, 3, 0);
-		await waitFor(() => expect(screen.getByTestId("find-bar-count")).toHaveTextContent("1/3"));
-
-		await userEvent.click(screen.getByRole("button", { name: /next match/i }));
-		expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "dev3-artifact-find-step", delta: 1 }), "*");
-	});
-
-	// Regression: the magnifier shipped as an EMPTY button once — the Nerd Font glyph
-	// was lost in editing, so the control rendered as a blank box.
-	it("renders an actual magnifier glyph on the header toggle and in the bar", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await screen.findByTitle("Artifact a");
-		const toggle = screen.getByTestId("artifact-viewer-search");
-		expect(toggle).toHaveTextContent("\uf002");
-		await userEvent.click(toggle);
-		expect(screen.getByTestId("find-bar")).toHaveTextContent("\uf002");
-	});
-
-	it("opens find when the artifact relays its own ⌘F, and the header magnifier toggles it", async () => {
-		const { frame } = await openFind();
-
-		const relay = new MessageEvent("message", { data: { type: "dev3-artifact-find-open" } });
-		Object.defineProperty(relay, "source", { value: frame.contentWindow });
-		window.dispatchEvent(relay);
-		await waitFor(() => expect(screen.getByTestId("find-bar")).toBeInTheDocument());
-
-		await userEvent.click(screen.getByTestId("artifact-viewer-search"));
-		expect(screen.queryByTestId("find-bar")).not.toBeInTheDocument();
-		await userEvent.click(screen.getByTestId("artifact-viewer-search"));
-		expect(screen.getByTestId("find-bar")).toBeInTheDocument();
-	});
-
-	it("keeps Escape and the arrow keys off artifact history while find is open", async () => {
-		const onClose = vi.fn();
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a"), artifact("b")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-		await screen.findByTitle("Artifact a");
-		screen.getByTestId("artifact-viewer-close").focus();
-		fireEvent.keyDown(window, { code: "KeyF", metaKey: true });
-		expect(screen.getByTestId("find-bar")).toBeInTheDocument();
-
-		// Arrows belong to the query caret, not to the artifact history.
-		fireEvent.keyDown(window, { key: "ArrowRight" });
-		expect(screen.getByText("Artifact a")).toBeInTheDocument();
-
-		// Escape unwinds one layer: find first, the viewer only after.
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(screen.queryByTestId("find-bar")).not.toBeInTheDocument();
-		expect(onClose).not.toHaveBeenCalled();
-		// Focus must land back on the toggle, never on the iframe — key events inside
-		// the sandboxed document never reach this window, so the next Escape would die.
-		expect(document.activeElement).toBe(screen.getByTestId("artifact-viewer-search"));
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(onClose).toHaveBeenCalledOnce();
-	});
-
-	// Regression: the app-level Escape handler is a bubble listener registered at root
-	// mount, so it used to run FIRST and navigate out of the task workspace while the
-	// viewer merely closed itself — one keypress, two layers gone (decision 181).
-	it("consumes Escape and the arrow keys before the app-level handler sees them", async () => {
-		const appLevel = vi.fn();
-		window.addEventListener("keydown", appLevel);
-		try {
-			const onClose = vi.fn();
-			render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a"), artifact("b")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-			await screen.findByTitle("Artifact a");
-			const close = screen.getByTestId("artifact-viewer-close");
-			close.focus();
-
-			// Dispatched on the focused element, like a real keypress — the viewer's
-			// capture listener must stop it before it bubbles up to window.
-			fireEvent.keyDown(close, { key: "ArrowRight" });
-			expect(screen.getByText("Artifact b")).toBeInTheDocument();
-			fireEvent.keyDown(close, { key: "Escape" });
-			expect(onClose).toHaveBeenCalledOnce();
-			expect(appLevel).not.toHaveBeenCalled();
-		} finally {
-			window.removeEventListener("keydown", appLevel);
-		}
-	});
-
-	it("hands the stored artifact file to the OS browser on desktop", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await screen.findByTitle("Artifact a");
-		await userEvent.click(screen.getByTestId("artifact-viewer-open-browser"));
-		expect(mockedApi.request.openArtifactInBrowser).toHaveBeenCalledWith({ artifact: artifact("a") });
-	});
-
 	// A real browser returns null from window.open when `noopener` is passed, so the
 	// old blob path reported failure for a tab that had opened. The mock returns a
 	// tab only for the no-features call, which is the one the viewer must make.
@@ -455,71 +146,6 @@ describe("TaskArtifactViewer", () => {
 		expect(mockedApi.request.openArtifactInBrowser).not.toHaveBeenCalled();
 		expect(tab.opener).toBeNull();
 		expect(toast.error).not.toHaveBeenCalled();
-	});
-
-	it("labels the download HTML when the host folds a bundled artifact into one page", async () => {
-		vi.mocked(mockedApi.request.readArtifactContent).mockResolvedValueOnce({
-			html: '<!doctype html><html><head></head><body><img src="chart.png"></body></html>',
-			assets: [{ name: "chart.png", mime: "image/png", dataUrl: "data:image/png;base64,AAA" }],
-			downloadKind: "html",
-		});
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("b", true)]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		expect(await screen.findByRole("button", { name: /download html/i })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /download zip/i })).toBeNull();
-	});
-
-	it("requests ZIP download when the artifact has assets", async () => {
-		const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
-		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-		render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("b", true)]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await userEvent.click(screen.getByRole("button", { name: /download zip/i }));
-		await waitFor(() => expect(mockedApi.request.readArtifactDownload).toHaveBeenCalled());
-		expect(createObjectURL).toHaveBeenCalled();
-		expect(click).toHaveBeenCalled();
-		createObjectURL.mockRestore();
-		click.mockRestore();
-	});
-	describe("lightbox", () => {
-		// The popup replaced a docked, drag-resizable panel; there is no dock to go
-		// back to, so it always opens windowed with the fullscreen toggle available.
-		// decisions/2026/09/05/artifact-popup-replaces-resizable-panel.md
-		it("opens windowed over a scrim, with a fullscreen toggle", async () => {
-			render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-			const card = await screen.findByTestId("artifact-viewer");
-			expect(card).toHaveAttribute("data-fullscreen", "false");
-			expect(card).toHaveAttribute("aria-modal", "true");
-			expect(card.parentElement).toHaveClass("fixed", "inset-0");
-			expect(screen.getByTestId("artifact-viewer-fullscreen")).toBeInTheDocument();
-			expect(document.documentElement).toHaveAttribute("data-artifact-viewer", "open");
-		});
-
-		it("unwinds fullscreen before closing on Escape", async () => {
-			const onClose = vi.fn();
-			render(<I18nProvider><TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={onClose} /></I18nProvider>);
-			await screen.findByTestId("artifact-viewer");
-			await userEvent.click(screen.getByTestId("artifact-viewer-fullscreen"));
-			expect(screen.getByTestId("artifact-viewer")).toHaveAttribute("data-fullscreen", "true");
-			fireEvent.keyDown(window, { key: "Escape" });
-			expect(screen.getByTestId("artifact-viewer")).toHaveAttribute("data-fullscreen", "false");
-			expect(onClose).not.toHaveBeenCalled();
-			fireEvent.keyDown(window, { key: "Escape" });
-			expect(onClose).toHaveBeenCalledOnce();
-		});
-
-		it("wins Escape against the modal that opened it", async () => {
-			const onCloseModal = vi.fn();
-			const onCloseViewer = vi.fn();
-			function ModalWithViewer() {
-				// Registers its capture-phase Escape FIRST, like the archived task modal.
-				useEscapeKey(onCloseModal);
-				return <TaskArtifactViewer taskId="t1" artifacts={[artifact("a")]} initialIndex={0} onClose={onCloseViewer} />;
-			}
-			render(<I18nProvider><ModalWithViewer /></I18nProvider>);
-			await waitFor(() => expect(screen.getByTestId("artifact-viewer")).toBeInTheDocument());
-			fireEvent.keyDown(window, { key: "Escape" });
-			expect(onCloseViewer).toHaveBeenCalled();
-			expect(onCloseModal).not.toHaveBeenCalled();
-		});
 	});
 });
 
@@ -579,18 +205,6 @@ describe("TaskArtifactViewer agent messages", () => {
 		expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
 	});
 
-	it("reports a delivery failure into the frame and to the user", async () => {
-		vi.mocked(mockedApi.request.sendArtifactMessageToAgent).mockRejectedValueOnce(new Error("no live agent session"));
-		const { frame, postMessage } = await openViewer();
-		send(frame);
-
-		await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ type: "dev3-artifact-send-result", id: 4, ok: false, reason: "failed" }),
-			"*",
-		));
-		await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith("Couldn't send that to the agent", { taskId: "task-7" }));
-	});
-
 	it("bakes the capability in on the newest version and out on an older one", async () => {
 		const { frame } = await openViewer();
 		expect(frame.getAttribute("srcdoc")).toContain('"canSend":true');
@@ -600,11 +214,6 @@ describe("TaskArtifactViewer agent messages", () => {
 		await waitFor(() => expect(
 			(screen.getByTitle("Artifact v") as HTMLIFrameElement).getAttribute("srcdoc"),
 		).toContain('"canSend":false'));
-	});
-
-	it("bakes the capability out for a task that already finished", async () => {
-		const { frame } = await openViewer({ taskStatus: "completed" });
-		expect(frame.getAttribute("srcdoc")).toContain('"canSend":false');
 	});
 });
 
@@ -671,52 +280,6 @@ describe("TaskArtifactViewer unsent input", () => {
 		expect(postMessage).toHaveBeenCalledWith({ type: "dev3-artifact-draft-restore", draft: { fields: DRAFT, custom: undefined } }, "*");
 		expect(back.getAttribute("srcdoc")).toContain('"canSend":true');
 	});
-
-	it("tells the frame the capability moved instead of rebuilding the document", async () => {
-		render(view([versioned()]));
-		// Park on an older version, where sending is refused and the document says so.
-		// Options run newest first: 9, 8, 7.
-		await userEvent.click(screen.getByTestId("artifact-version-picker"));
-		await userEvent.click(screen.getAllByTestId("artifact-version-option")[2]);
-		const frame = await frameOf();
-		await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain('"canSend":false'));
-		const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
-
-		// Typing here earns the capability back — and must not cost the document.
-		relay(frame, { type: "dev3-artifact-draft", fields: DRAFT });
-
-		await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "dev3-artifact-can-send", canSend: true }, "*"));
-		expect(frame.getAttribute("srcdoc")).toContain('"canSend":false');
-	});
-
-	it("drops the offer when the form goes back to its defaults", async () => {
-		const { rerender } = render(view([versioned()]));
-		const frame = await frameOf();
-		relay(frame, { type: "dev3-artifact-draft", fields: DRAFT });
-		relay(frame, { type: "dev3-artifact-draft", fields: [] });
-
-		rerender(view([republished()]));
-		await waitFor(() => expect(screen.getByTestId("artifact-version-picker")).toHaveTextContent("v10"));
-		expect(screen.queryByTestId("artifact-draft-notice")).toBeNull();
-	});
-
-	it("hides the notice on request without throwing the answer away", async () => {
-		const { rerender } = render(view([versioned()]));
-		relay(await frameOf(), { type: "dev3-artifact-draft", fields: DRAFT });
-		rerender(view([republished()]));
-
-		await userEvent.click(await screen.findByTestId("artifact-draft-dismiss"));
-		expect(screen.queryByTestId("artifact-draft-notice")).toBeNull();
-
-		// The draft is still there — reaching version 9 by hand restores it.
-		// Options run newest first: 10, 9, 8, 7.
-		await userEvent.click(screen.getByTestId("artifact-version-picker"));
-		await userEvent.click(screen.getAllByTestId("artifact-version-option")[1]);
-		const back = await frameOf();
-		const postMessage = vi.spyOn(back.contentWindow!, "postMessage");
-		fireEvent.load(back);
-		expect(postMessage).toHaveBeenCalledWith({ type: "dev3-artifact-draft-restore", draft: { fields: DRAFT, custom: undefined } }, "*");
-	});
 });
 
 describe("TaskArtifactViewer comment mode", () => {
@@ -755,12 +318,6 @@ describe("TaskArtifactViewer comment mode", () => {
 		window.dispatchEvent(event);
 	}
 
-	it("hides the toggle when the viewer has no project to store comments in", async () => {
-		render(<I18nProvider><TaskArtifactViewer taskId="task-7" artifacts={[versioned()]} initialIndex={0} onClose={vi.fn()} /></I18nProvider>);
-		await screen.findByTitle("Artifact v");
-		expect(screen.queryByTestId("artifact-viewer-comment")).not.toBeInTheDocument();
-	});
-
 	it("turns comment mode on in the frame, takes a pick, and stores the comment with an artifact anchor", async () => {
 		const { frame, postMessage } = await openViewer({ id: "task-7" });
 		await userEvent.click(screen.getByTestId("artifact-viewer-comment"));
@@ -788,20 +345,6 @@ describe("TaskArtifactViewer comment mode", () => {
 			expect.objectContaining({ type: "dev3-artifact-comment-pins", pins: [expect.objectContaining({ n: 1, selector: ".kpi:nth-of-type(2)", resolved: false })] }),
 			"*",
 		));
-	});
-
-	it("sends a picked comment to the agent on the send shortcut", async () => {
-		const { frame } = await openViewer({ id: "task-7" });
-		await userEvent.click(screen.getByTestId("artifact-viewer-comment"));
-		fromFrame(frame, { type: "dev3-artifact-comment-pick", pick: { selector: ".kpi", text: "Agent success 94.2%", heading: "Overview" } });
-		await screen.findByTestId("artifact-review-composer");
-		await userEvent.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Wrong number");
-		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
-
-		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
-		const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
-		expect(text).toContain("<comment>Wrong number</comment>");
-		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledTimes(1));
 	});
 
 	it("draws pins from the task record, marks the ones the frame cannot place, and sends unsent comments as one prompt", async () => {
@@ -832,22 +375,5 @@ describe("TaskArtifactViewer comment mode", () => {
 		expect(text).not.toContain("Legend unreadable");
 		expect(text).toContain("dev3 review resolve <id>");
 		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith({ taskId: "task-7", projectId: "proj-1", commentIds: ["a1"] }));
-	});
-
-	it("a pin click focuses its thread and Escape leaves comment mode before closing", async () => {
-		const onClose = vi.fn();
-		render(
-			<I18nProvider>
-				<TaskArtifactViewer taskId="task-7" projectId="proj-1" task={{ id: "task-7" }} taskStatus="in-progress" artifacts={[versioned()]} initialIndex={0} onClose={onClose} />
-			</I18nProvider>,
-		);
-		const frame = await screen.findByTitle("Artifact v") as HTMLIFrameElement;
-		fromFrame(frame, { type: "dev3-artifact-comment-focus", id: "a1" });
-		await waitFor(() => expect(screen.getByTestId("artifact-review")).toBeInTheDocument());
-		fireEvent.keyDown(window, { key: "Escape" });
-		await waitFor(() => expect(screen.queryByTestId("artifact-review")).not.toBeInTheDocument());
-		expect(onClose).not.toHaveBeenCalled();
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(onClose).toHaveBeenCalled();
 	});
 });

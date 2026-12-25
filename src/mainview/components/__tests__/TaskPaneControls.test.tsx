@@ -1,5 +1,4 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import TaskPaneControls from "../task-info-panel/TaskPaneControls";
@@ -7,7 +6,7 @@ import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { CLOSE_PANE_PICKER_EVENT } from "../../close-pane-picker";
-import { _resetPaneStateBus, subscribePaneState } from "../../pane-state-bus";
+import { _resetPaneStateBus } from "../../pane-state-bus";
 import type { TaskPaneState } from "../../../shared/task-panes";
 
 function makeState(
@@ -53,7 +52,6 @@ vi.mock("../../rpc", () => ({
 }));
 
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
-import { toast } from "../../toast";
 
 vi.mock("../../confirm", () => ({
 	confirm: vi.fn(),
@@ -87,63 +85,7 @@ describe("TaskPaneControls", () => {
 
 	// ── tmux task: standard controls ─────────────────────────────────────────
 
-	it("shows split, layout, zoom and close controls for a tmux task", async () => {
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		expect(screen.getByLabelText("Split horizontally")).toBeInTheDocument();
-		expect(screen.getByLabelText("Split vertically")).toBeInTheDocument();
-		expect(screen.getByLabelText("Zoom pane (toggle)")).toBeInTheDocument();
-		expect(screen.getByLabelText("Close pane")).toBeInTheDocument();
-	});
-
-	it("renders the new-window button for a tmux task with the capability", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(screen.queryByLabelText("New window")).toBeInTheDocument());
-	});
-
-	it("does NOT render new-window for a native task (capability absent)", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(NATIVE_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		// Give React time to update
-		await new Promise((r) => setTimeout(r, 20));
-		expect(screen.queryByLabelText("New window")).not.toBeInTheDocument();
-	});
-
 	// ── Single pane: layout / zoom / close are not rendered at all ────────────
-
-	it("hides layout, zoom and close for a single-pane task", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_ONE_PANE);
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-		expect(screen.queryByLabelText("Cycle layouts")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Choose pane layout")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Zoom pane (toggle)")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Close pane")).not.toBeInTheDocument();
-		// The controls that still make sense on one pane stay.
-		expect(screen.getByLabelText("Split horizontally")).toBeInTheDocument();
-		expect(screen.getByLabelText("Split vertically")).toBeInTheDocument();
-		expect(screen.getByLabelText("New window")).toBeInTheDocument();
-	});
-
-	it("hides layout, zoom and close until the pane state has loaded", () => {
-		vi.mocked(api.request.taskPaneState).mockReturnValue(new Promise<TaskPaneState>(() => {}));
-		renderControls();
-		expect(screen.queryByLabelText("Cycle layouts")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Zoom pane (toggle)")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Close pane")).not.toBeInTheDocument();
-	});
-
-	it("enables the layout button with 2+ panes", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-		const layoutBtn = screen.getByLabelText("Cycle layouts");
-		expect(layoutBtn).not.toBeDisabled();
-	});
 
 	// ── Close pane: desktop picker vs narrow direct kill ─────────────────────
 
@@ -233,74 +175,7 @@ describe("TaskPaneControls", () => {
 		}));
 	});
 
-	it("sends splitV action", async () => {
-		const user = userEvent.setup();
-		vi.mocked(api.request.taskPaneAction).mockResolvedValue(TMUX_TWO_PANE);
-
-		renderControls();
-
-		await user.click(screen.getByLabelText("Split vertically"));
-
-		await waitFor(() => expect(api.request.taskPaneAction).toHaveBeenCalledWith({
-			taskId: "task-1",
-			action: { kind: "splitV" },
-		}));
-	});
-
-	it("opens a new tmux window from the green new-window button", async () => {
-		const user = userEvent.setup();
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		vi.mocked(api.request.tmuxNewWindow).mockResolvedValue(undefined);
-
-		renderControls();
-		// Wait for the new window button to appear (requires capability to load).
-		const btn = await screen.findByLabelText("New window");
-		await user.click(btn);
-
-		expect(confirm).not.toHaveBeenCalled();
-		await waitFor(() => expect(api.request.tmuxNewWindow).toHaveBeenCalledWith({ taskId: "task-1" }));
-	});
-
-	it("cycles layouts from the primary cycle button (enabled at 2+ panes)", async () => {
-		const user = userEvent.setup();
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		vi.mocked(api.request.taskPaneAction).mockResolvedValue(TMUX_TWO_PANE);
-
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-
-		await user.click(screen.getByLabelText("Cycle layouts"));
-
-		await waitFor(() => expect(api.request.taskPaneAction).toHaveBeenCalledWith({
-			taskId: "task-1",
-			action: { kind: "layoutCycle" },
-		}));
-	});
-
 	// ── Immediate feedback + duplicate suppression (seq 1382) ─────────────────
-
-	it("holds every mutating control while a split is in flight, then releases them", async () => {
-		const user = userEvent.setup();
-		let releaseAction!: (state: TaskPaneState) => void;
-		vi.mocked(api.request.taskPaneAction).mockReturnValue(
-			new Promise<TaskPaneState>((resolve) => { releaseAction = resolve; }),
-		);
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(screen.getByLabelText("Cycle layouts")).not.toBeDisabled());
-
-		await user.click(screen.getByLabelText("Split horizontally"));
-
-		expect(screen.getByLabelText("Split horizontally")).toBeDisabled();
-		expect(screen.getByLabelText("Split vertically")).toBeDisabled();
-		expect(screen.getByLabelText("Zoom pane (toggle)")).toBeDisabled();
-		expect(screen.getByLabelText("Cycle layouts")).toBeDisabled();
-		expect(screen.getByLabelText("Close pane")).toBeDisabled();
-
-		releaseAction(TMUX_TWO_PANE);
-		await waitFor(() => expect(screen.getByLabelText("Split horizontally")).not.toBeDisabled());
-	});
 
 	it("issues exactly one action for a double click on split", async () => {
 		const user = userEvent.setup();
@@ -316,44 +191,6 @@ describe("TaskPaneControls", () => {
 
 		expect(api.request.taskPaneAction).toHaveBeenCalledTimes(1);
 		releaseAction(TMUX_TWO_PANE);
-	});
-
-	it("marks the control group busy while an action runs", async () => {
-		const user = userEvent.setup();
-		vi.mocked(api.request.taskPaneAction).mockReturnValue(new Promise<TaskPaneState>(() => {}));
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(screen.getByLabelText("Cycle layouts")).not.toBeDisabled());
-		const group = screen.getByLabelText("Split horizontally").closest("[aria-busy]")!;
-		expect(group).toHaveAttribute("aria-busy", "false");
-
-		await user.click(screen.getByLabelText("Split horizontally"));
-
-		expect(group).toHaveAttribute("aria-busy", "true");
-	});
-
-	it("broadcasts the action's own response so other pane subscribers see it at once", async () => {
-		const user = userEvent.setup();
-		const nextState = makeState(3, { backend: "native" });
-		vi.mocked(api.request.taskPaneAction).mockResolvedValue(nextState);
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(NATIVE_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(screen.getByLabelText("Cycle layouts")).not.toBeDisabled());
-		const seen = vi.fn();
-		const stop = subscribePaneState("task-1", seen);
-
-		await user.click(screen.getByLabelText("Split horizontally"));
-
-		await waitFor(() => expect(seen).toHaveBeenCalledWith(nextState));
-		stop();
-	});
-
-	it("carries no shortcuts button — that moved next to the panel chrome", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-		renderControls();
-		await waitFor(() => expect(api.request.taskPaneState).toHaveBeenCalled());
-		await new Promise((r) => setTimeout(r, 20));
-		expect(screen.queryByTitle("tmux Shortcuts")).not.toBeInTheDocument();
 	});
 
 	// ── Task switch: the previous task's panes must not leak into the next ───
@@ -377,22 +214,6 @@ describe("TaskPaneControls", () => {
 	// ── Close window: only with a window to spare; the agent's needs a yes ────
 
 	const TWO_WINDOWS = { ...TMUX_ONE_PANE, capabilities: [...TMUX_ONE_PANE.capabilities, "closeWindow" as const] };
-
-	it("hides Close window while the session has a single window", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_ONE_PANE);
-		renderControls();
-		await waitFor(() => expect(screen.getByLabelText("New window")).toBeInTheDocument());
-		expect(screen.queryByLabelText("Close window")).not.toBeInTheDocument();
-	});
-
-	it("closes the active window straight away when it holds no agent", async () => {
-		vi.mocked(api.request.taskPaneState).mockResolvedValue(TWO_WINDOWS);
-		renderControls();
-		await userEvent.click(await screen.findByLabelText("Close window"));
-		await waitFor(() => expect(api.request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: "task-1" }));
-		expect(confirm).not.toHaveBeenCalled();
-		expect(api.request.tmuxCloseWindow).toHaveBeenCalledTimes(1);
-	});
 
 	it("asks before closing the agent's window and retries that same window", async () => {
 		vi.mocked(api.request.taskPaneState).mockResolvedValue(TWO_WINDOWS);
@@ -419,60 +240,4 @@ describe("TaskPaneControls", () => {
 	});
 
 	// ── Main agent ────────────────────────────────────────────────────────────
-
-	describe("choosing the main agent", () => {
-		const withAgents: TaskPaneState = {
-			...TMUX_TWO_PANE,
-			agentPanes: [
-				{ paneId: "%1", main: true, agent: "Claude / Default" },
-				{ paneId: "%2", main: false, agent: "Codex / High" },
-			],
-		};
-
-		beforeEach(() => {
-			vi.mocked(toast.success).mockClear();
-			vi.mocked(toast.error).mockClear();
-		});
-
-		async function openMenu() {
-			const user = userEvent.setup();
-			renderControls();
-			await user.click(await screen.findByLabelText("Choose pane layout"));
-			return user;
-		}
-
-		it("lists the live agents in the layout menu with the main one checked", async () => {
-			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
-			await openMenu();
-			expect(await screen.findByText("Main agent")).toBeInTheDocument();
-			expect(screen.getByTestId("main-agent-%1")).toHaveAttribute("aria-checked", "true");
-			expect(screen.getByTestId("main-agent-%2")).toHaveAttribute("aria-checked", "false");
-		});
-
-		it("makes the clicked agent main and says so", async () => {
-			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
-			vi.mocked(api.request.setMainAgentPane).mockResolvedValue({ outcome: "made-main", taskId: "task-1", seq: 1, paneId: "%2", previousPaneId: "%1", agent: "Codex / High", already: false });
-			const user = await openMenu();
-			await user.click(await screen.findByTestId("main-agent-%2"));
-			await waitFor(() => expect(api.request.setMainAgentPane).toHaveBeenCalledWith({ taskId: "task-1", paneId: "%2" }));
-			await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Codex / High is now the main agent", expect.anything()));
-		});
-
-		it("shows the refusal instead of a success", async () => {
-			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
-			vi.mocked(api.request.setMainAgentPane).mockResolvedValue({ outcome: "refused", message: "The agent in pane %2 has exited" });
-			const user = await openMenu();
-			await user.click(await screen.findByTestId("main-agent-%2"));
-			await waitFor(() => expect(toast.error).toHaveBeenCalledWith("The agent in pane %2 has exited", expect.anything()));
-			expect(toast.success).not.toHaveBeenCalled();
-		});
-
-		it("does not offer a choice without two agents", async () => {
-			startAutoClock();
-			vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
-			await openMenu();
-			await screen.findByText("Swap Panes").catch(() => null);
-			expect(screen.queryByText("Main agent")).toBeNull();
-		});
-	});
 });

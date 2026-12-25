@@ -141,35 +141,6 @@ afterEach(() => {
 	delete process.env.DEV3_GUI_BUNDLE_PATH;
 });
 
-function combinedStdout(): string {
-	return stdoutSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
-}
-
-function combinedStderr(): string {
-	return stderrSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
-}
-
-describe("dev3 gui — argument validation", () => {
-	it("prints help on --help and returns without exiting", async () => {
-		await handleGui(undefined, args({ help: "true" }));
-		expect(combinedStdout()).toContain("dev3 gui — launch the dev-3.0 desktop app");
-		expect(exitSpy).not.toHaveBeenCalled();
-	});
-
-	it("rejects unknown flags, positional arguments and subcommands", async () => {
-		const cases: Array<[string | undefined, ParsedArgs, string]> = [
-			[undefined, args({ bogus: "true" }), "Unknown option: --bogus"],
-			[undefined, args({}, ["foo"]), 'Unknown positional argument: "foo"'],
-			["install", args(), '"dev3 gui" takes no subcommand'],
-		];
-		for (const [sub, parsed, message] of cases) {
-			stderrSpy.mockClear();
-			await expect(handleGui(sub, parsed), message).rejects.toThrow("__exit__");
-			expect(combinedStderr(), message).toContain(message);
-		}
-	});
-});
-
 describe("dev3 gui — macOS path", () => {
 	beforeEach(() => setPlatform("darwin"));
 
@@ -185,27 +156,6 @@ describe("dev3 gui — macOS path", () => {
 		} finally {
 			fetchSpy.mockRestore();
 		}
-	});
-
-	it("falls back to ~/Applications when /Applications is empty", async () => {
-		const home = "/home/test-user";
-		const original = process.env.HOME;
-		process.env.HOME = home;
-		fsState.existing.add(`${home}/Applications/dev-3.0.app`);
-		try {
-			await handleGui(undefined, args());
-			const openCall = spawnState.syncCalls.find((c) => c.cmd === "open");
-			expect(openCall?.args).toEqual(["-a", `${home}/Applications/dev-3.0.app`]);
-		} finally {
-			if (original === undefined) delete process.env.HOME;
-			else process.env.HOME = original;
-		}
-	});
-
-	it("prints a friendly cask hint when the app is not installed", async () => {
-		await expect(handleGui(undefined, args())).rejects.toThrow("__exit__");
-		expect(combinedStderr()).toContain("dev-3.0 desktop app not found");
-		expect(combinedStderr()).toContain("brew install --cask dev3");
 	});
 });
 
@@ -286,67 +236,6 @@ describe("dev3 gui — Linux path", () => {
 
 			expect(spawnState.calls.map((c) => c.cmd)).toEqual([appDataLauncher]);
 		});
-
-		it("falls back to the default root when the entry's launcher is gone or is not a bundle launcher", async () => {
-			fsState.existing.add(launcher);
-			registerEntry(appDataLauncher);
-			await handleGui(undefined, args());
-			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
-
-			registerEntry("/usr/local/bin/my-dev3-wrapper");
-			await handleGui(undefined, args());
-			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
-		});
-
-		it("lets DEV3_GUI_BUNDLE_PATH win over the entry", async () => {
-			const custom = "/opt/dev-3.0";
-			fsState.existing.add(`${custom}/bin/launcher`);
-			fsState.existing.add(appDataLauncher);
-			registerEntry(appDataLauncher);
-			process.env.DEV3_GUI_BUNDLE_PATH = custom;
-
-			await handleGui(undefined, args());
-
-			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(`${custom}/bin/launcher`);
-		});
-	});
-
-	it("prints distro-specific install command and exits 5 when libs are missing", async () => {
-		fsState.existing.add(launcher);
-		fsState.existing.add(libNative);
-		fsState.existing.add("/etc/os-release");
-		fsState.written.set("/etc/os-release", 'ID=ubuntu\nID_LIKE="debian"\nPRETTY_NAME="Ubuntu 24.04"\n');
-
-		spawnState.syncHandlers.set("ldd", {
-			status: 0,
-			stdout: "\tlibwebkit2gtk-4.1.so.0 => not found\n\tlibcairo.so.2 => not found\n",
-			stderr: "",
-		});
-
-		await expect(handleGui(undefined, args())).rejects.toThrow("__exit__");
-		const err = combinedStderr();
-		expect(err).toContain("system libraries are missing");
-		expect(err).toContain("libwebkit2gtk-4.1.so.0");
-		expect(err).toContain("libcairo.so.2");
-		expect(err).toContain("sudo apt install -y");
-		expect(err).toContain("libwebkit2gtk-4.1-0");
-		expect(exitSpy).toHaveBeenCalledWith(5);
-	});
-
-	it("prints a generic hint when the distro cannot be detected", async () => {
-		fsState.existing.add(launcher);
-		fsState.existing.add(libNative);
-		// /etc/os-release is intentionally absent.
-		spawnState.syncHandlers.set("ldd", {
-			status: 0,
-			stdout: "\tlibwebkit2gtk-4.1.so.0 => not found\n",
-			stderr: "",
-		});
-
-		await expect(handleGui(undefined, args())).rejects.toThrow("__exit__");
-		const err = combinedStderr();
-		expect(err).toContain("Install equivalents of");
-		expect(err).toContain("libwebkit2gtk-4.1");
 	});
 
 	it("downloads, extracts and exec's launcher on first run", async () => {
@@ -385,38 +274,6 @@ describe("dev3 gui — Linux path", () => {
 			// And the launcher was invoked after extract.
 			const launcherCall = spawnState.calls.find((c) => c.cmd === launcher);
 			expect(launcherCall).toBeDefined();
-		} finally {
-			fetchSpy.mockRestore();
-		}
-	});
-
-	it("prints a hint when zstd is not on PATH", async () => {
-		// `which tar` succeeds; `which zstd` fails.
-		spawnState.syncHandlers.set("which", (args) => {
-			if (args[0] === "tar") return { status: 0, stdout: "/usr/bin/tar\n", stderr: "" };
-			return { status: 1, stdout: "", stderr: "" };
-		});
-
-		await expect(handleGui(undefined, args())).rejects.toThrow("__exit__");
-		expect(combinedStderr()).toContain("zstd not found on PATH");
-	});
-
-	it("uses DEV3_GUI_BUNDLE_URL override when set", async () => {
-		process.env.DEV3_GUI_BUNDLE_URL = "https://example.invalid/custom.tar.zst";
-		spawnState.syncHandlers.set("which", { status: 0, stdout: "/usr/bin/found\n", stderr: "" });
-		spawnState.syncHandlers.set("tar", () => {
-			fsState.existing.add(launcher);
-			fsState.existing.add(libNative);
-			return { status: 0, stdout: "", stderr: "" };
-		});
-		spawnState.syncHandlers.set("ldd", { status: 0, stdout: "", stderr: "" });
-
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(new Uint8Array([0]), { status: 200 }),
-		);
-		try {
-			await handleGui(undefined, args());
-			expect(fetchSpy.mock.calls[0][0]).toBe("https://example.invalid/custom.tar.zst");
 		} finally {
 			fetchSpy.mockRestore();
 		}

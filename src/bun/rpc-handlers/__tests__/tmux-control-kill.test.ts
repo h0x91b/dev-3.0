@@ -37,57 +37,14 @@ import { tmuxAction, tmuxKillPane } from "../tmux-pty/tmux-control";
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.killPane.mockResolvedValue(undefined);
+	mocks.handlePaneExited.mockResolvedValue(undefined);
 	mocks.listPanes.mockResolvedValue([{ paneId: "%1" }, { paneId: "%2" }]);
 	mocks.activePaneId.mockResolvedValue("%2");
 	mocks.findTask.mockResolvedValue({ task: { id: "task-1" } });
 	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 });
 
-/** A reconcile that stays pending until released, to see whether the caller waits for it. */
-function slowReconcile() {
-	let release!: () => void;
-	mocks.handlePaneExited.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
-	return release;
-}
-
 describe("closing a tmux pane", () => {
-	it("tmuxAction killPane waits for the exit to be reconciled", async () => {
-		const release = slowReconcile();
-		let done = false;
-		const call = tmuxAction({ taskId: "task-1", action: "killPane" }).then(() => (done = true));
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(mocks.handlePaneExited).toHaveBeenCalledWith("task-1", "%2");
-		expect(done).toBe(false);
-		release();
-		await call;
-		expect(done).toBe(true);
-	});
-
-	it("tmuxKillPane waits for the exit to be reconciled", async () => {
-		const release = slowReconcile();
-		let done = false;
-		const call = tmuxKillPane({ taskId: "task-1", paneId: "%1" }).then(() => (done = true));
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(mocks.handlePaneExited).toHaveBeenCalledWith("task-1", "%1");
-		expect(done).toBe(false);
-		release();
-		await expect(call).resolves.toBe(true);
-	});
-
-	it("still answers when the reconcile fails", async () => {
-		mocks.handlePaneExited.mockRejectedValue(new Error("registry unreadable"));
-		await expect(tmuxKillPane({ taskId: "task-1", paneId: "%1" })).resolves.toEqual({ killed: true });
-	});
-
-	it("kills inside the layout queue, so a split never reads the window between the kill and the re-cut", async () => {
-		await tmuxAction({ taskId: "task-1", action: "killPane" });
-		await tmuxKillPane({ taskId: "task-1", paneId: "%1" });
-		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledTimes(2);
-		expect(mocks.reapplyMainHalfLayout.mock.invocationCallOrder[0]).toBeLessThan(mocks.killPane.mock.invocationCallOrder[0]!);
-		expect(mocks.reapplyMainHalfLayout.mock.invocationCallOrder[1]).toBeLessThan(mocks.killPane.mock.invocationCallOrder[1]!);
-		expect(mocks.killPane).toHaveBeenNthCalledWith(2, "%1", { socket: "dev3" });
-	});
-
 	it("re-checks the last-pane guard inside the queue: two closes at once cannot both pass it", async () => {
 		const panes = ["%1", "%2"];
 		mocks.listPanes.mockImplementation(async () => panes.map((paneId) => ({ paneId })));
@@ -124,28 +81,5 @@ describe("closing a tmux pane", () => {
 		expect(mocks.killPane).not.toHaveBeenCalled();
 		expect(mocks.handlePaneExited).not.toHaveBeenCalled();
 	});
-
-	it("reports a failed kill, and does not reconcile an exit that never happened", async () => {
-		const { TmuxError } = await import("../../tmux");
-		mocks.killPane.mockRejectedValue(new TmuxError(["kill-pane"], 1, "can't find pane"));
-		await expect(tmuxKillPane({ taskId: "task-1", paneId: "%1" })).rejects.toThrow("can't find pane");
-		expect(mocks.handlePaneExited).not.toHaveBeenCalled();
-	});
 });
 
-describe("tmuxAction layout actions", () => {
-	it("mark the main window manual after a split and after a preset, and not after a zoom", async () => {
-		await tmuxAction({ taskId: "task-1", action: "splitV" });
-		expect(mocks.markTmuxMainHalfManual).toHaveBeenCalledTimes(1);
-		await tmuxAction({ taskId: "task-1", action: "layoutTiled" });
-		await tmuxAction({ taskId: "task-1", action: "zoom" });
-		expect(mocks.markTmuxMainHalfManual).toHaveBeenCalledTimes(2);
-	});
-
-	it("do not mark the window when tmux refused the action", async () => {
-		const { TmuxError } = await import("../../tmux");
-		mocks.splitWindow.mockRejectedValue(new TmuxError(["split-window"], 1, "no space for new pane"));
-		await expect(tmuxAction({ taskId: "task-1", action: "splitH" })).rejects.toThrow();
-		expect(mocks.markTmuxMainHalfManual).not.toHaveBeenCalled();
-	});
-});

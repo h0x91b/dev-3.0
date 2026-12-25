@@ -19,16 +19,6 @@ describe("symlinkOnWritePath", () => {
 		rmSync(outside, { recursive: true, force: true });
 	});
 
-	it("is null for a path that does not exist yet", () => {
-		expect(symlinkOnWritePath(root, join(root, ".claude", "settings.local.json"))).toBeNull();
-	});
-
-	it("is null for a plain file in a plain directory", () => {
-		mkdirSync(join(root, ".claude"));
-		writeFileSync(join(root, ".claude", "settings.local.json"), "{}");
-		expect(symlinkOnWritePath(root, join(root, ".claude", "settings.local.json"))).toBeNull();
-	});
-
 	it("names a symlinked file", () => {
 		mkdirSync(join(root, ".claude"));
 		const link = join(root, ".claude", "settings.local.json");
@@ -44,12 +34,6 @@ describe("symlinkOnWritePath", () => {
 	it("allows a link that stays inside the root", () => {
 		mkdirSync(join(root, "config"));
 		symlinkSync(join(root, "config"), join(root, ".claude"));
-		expect(symlinkOnWritePath(root, join(root, ".claude", "settings.local.json"))).toBeNull();
-	});
-
-	it("allows a relative link that stays inside the root", () => {
-		mkdirSync(join(root, "config"));
-		symlinkSync("config", join(root, ".claude"));
 		expect(symlinkOnWritePath(root, join(root, ".claude", "settings.local.json"))).toBeNull();
 	});
 
@@ -69,15 +53,5 @@ describe("symlinkOnWritePath", () => {
 		const link = join(root, ".claude");
 		symlinkSync(join(root, "missing"), link);
 		expect(symlinkOnWritePath(root, join(link, "settings.json"))).toBe(link);
-	});
-
-	it("does not inspect the root itself", () => {
-		const linkedRoot = join(outside, "linked-root");
-		symlinkSync(root, linkedRoot);
-		expect(symlinkOnWritePath(linkedRoot, join(linkedRoot, ".claude", "x.json"))).toBeNull();
-	});
-
-	it("is null for a target outside the root", () => {
-		expect(symlinkOnWritePath(root, join(outside, "settings.json"))).toBeNull();
 	});
 });

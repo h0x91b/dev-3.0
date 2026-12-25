@@ -15,6 +15,11 @@ let atomicWriteSeq = 0;
 const ATOMIC_WRITE_RETRY_DELAYS_MS = [10, 30, 90];
 const TRANSIENT_WRITE_ERROR_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY"]);
 
+export interface AtomicWriteOptions {
+	draft?: (tmpPath: string) => Promise<boolean>;
+	beforeRename?: (tmpPath: string) => void;
+}
+
 /**
  * Crash-safe write: write `content` to a sibling temp file in the SAME
  * directory, then rename() it over `filePath`. rename() within one filesystem
@@ -24,16 +29,18 @@ const TRANSIENT_WRITE_ERROR_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY
  * leftover is harmless; we still clean it up on failure. The final path and
  * byte content are identical to the old in-place writeFile, so older app
  * versions read/write these files unchanged. `beforeRename` sees the finished temp file.
+ * `draft` may fill the temp file more cheaply; when it answers false, `content` is written whole. A retry never asks it.
  *
  * Lives in its own module so every data-layer sibling (data.ts,
  * automations-data.ts, task-blobs.ts) can use it without importing each other.
  */
-export async function atomicWriteFile(filePath: string, content: string | Uint8Array, beforeRename?: (tmpPath: string) => void): Promise<void> {
+export async function atomicWriteFile(filePath: string, content: string | Uint8Array, options: AtomicWriteOptions = {}): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
 		const tmpPath = `${filePath}.tmp-${process.pid}-${atomicWriteSeq++}`;
 		try {
-			await writeFile(tmpPath, content);
-			beforeRename?.(tmpPath);
+			const drafted = attempt === 0 && (await options.draft?.(tmpPath));
+			if (!drafted) await writeFile(tmpPath, content);
+			options.beforeRename?.(tmpPath);
 			await rename(tmpPath, filePath);
 			return;
 		} catch (err: any) {

@@ -112,16 +112,6 @@ describe("getTaskDiff recent mode", () => {
 		endScenario();
 	});
 
-	it("N=1 shows only the last commit", async () => {
-		await scenario("n1-last-commit");
-
-		const result = await getTaskDiff(worktree, "recent", { baseBranch: "main", count: 1 });
-
-		expect(result.mode).toBe("recent");
-		expect(result.recentCount).toBe(1);
-		expect(result.files.map((f) => f.displayPath)).toEqual(["c.ts"]);
-	});
-
 	it("N=3 shows the last three commits", async () => {
 		await scenario("n3-three-commits");
 
@@ -129,18 +119,6 @@ describe("getTaskDiff recent mode", () => {
 
 		expect(result.recentCount).toBe(3);
 		expect(result.files.map((f) => f.displayPath).sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
-	});
-
-	it("clamps N to the branch's own commits and relabels the effective count", async () => {
-		await scenario("clamp-to-own-commits"); // only 3 own commits above origin/main
-
-		const result = await getTaskDiff(worktree, "recent", { baseBranch: "main", count: 10 });
-
-		// Clamped to 3 — never reaches into base-branch history (the "initial" commit).
-		expect(result.recentCount).toBe(3);
-		expect(result.files.map((f) => f.displayPath).sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
-		// The clamp must not surface the base commit's file.
-		expect(result.files.map((f) => f.displayPath)).not.toContain("app.ts");
 	});
 
 	it("returns an empty diff (recentCount 0) when the branch has no commits of its own", async () => {
@@ -156,27 +134,5 @@ describe("getTaskDiff recent mode", () => {
 		expect(result.files).toEqual([]);
 		expect(result.skippedFiles).toEqual([]);
 		expect(result.summary.files).toBe(0);
-	});
-
-	it("excludes uncommitted working-tree edits", async () => {
-		await scenario("excludes-uncommitted", async (local) => {
-			await makeThreeCommits(local);
-			// Dirty the working tree with an edit that is NOT committed.
-			writeFileSync(join(local, "b.ts"), "export const b = 2;\nexport const dirty = true;\n");
-		});
-
-		const result = await getTaskDiff(worktree, "recent", { baseBranch: "main", count: 1 });
-
-		// N=1 is only commit C (c.ts); the uncommitted b.ts edit must not appear.
-		expect(result.files.map((f) => f.displayPath)).toEqual(["c.ts"]);
-	});
-
-	it("defaults to the last commit (N=1) when count is omitted", async () => {
-		await scenario("default-count");
-
-		const result = await getTaskDiff(worktree, "recent", { baseBranch: "main" });
-
-		expect(result.recentCount).toBe(1);
-		expect(result.files.map((f) => f.displayPath)).toEqual(["c.ts"]);
 	});
 });

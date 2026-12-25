@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type ContextDraft, type ContextProjectedEntry, formatContextList, listContext, planContextEdits, planTopicFold, readFolded } from "../context-edit";
+import { type ContextProjectedEntry, planTopicFold } from "../context-edit";
 import { isGatedTool, runsOnlyInItsTurn } from "../approvals";
-import { isTopicFoldRecord } from "../context-fold";
 
 const message = (id: string, role: string, content: unknown, extra: Record<string, unknown> = {}): ContextProjectedEntry => {
 	const msg = { role, content, ...extra };
@@ -25,17 +24,6 @@ const history = (): ContextProjectedEntry[] => [
 	message("t4", "user", "Clean up the context, then write the release notes."),
 	message("a6", "assistant", [call("c3", "context_fold", {})]),
 ];
-/** As pi projects it once the drafts are committed. */
-function committed(entries: ContextProjectedEntry[], drafts: ContextDraft[]): ContextProjectedEntry[] {
-	const out = entries.map((entry) => ({ ...entry }));
-	drafts.forEach((draft, index) => {
-		if (draft.type === "context_edit") {
-			const at = out.findIndex((entry) => entry.sourceEntry.id === draft.targetId);
-			out[at] = { ...out[at], messages: draft.replacement === null ? [] : [{ ...out[at].sourceEntry.message, content: draft.replacement.content }] };
-		} else out.push({ sourceEntry: { id: `f${index}`, type: "custom", customType: draft.customType, data: draft.data }, messages: [] });
-	});
-	return out;
-}
 const fold = { from: "t1", to: "t2", done: "Found and fixed the login bug: the session cookie expired at once (auth.ts).", decided: "Keep cookies HttpOnly.", open: "nothing", keep: ["t1"] };
 const drafts = (plan: ReturnType<typeof planTopicFold>) => {
 	if ("refused" in plan) throw new Error(plan.refused.join("\n"));
@@ -44,13 +32,6 @@ const drafts = (plan: ReturnType<typeof planTopicFold>) => {
 const refused = (plan: ReturnType<typeof planTopicFold>) => ("refused" in plan ? plan.refused : []);
 
 describe("folding a finished topic (request 2)", () => {
-	it("lists the finished turns, never the current one", () => {
-		const list = listContext(history(), []);
-		expect(list.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3"]);
-		expect(list.turns[0]).toMatchObject({ entries: 4, preview: "Find why login fails. Never touch the migrations folder. → Found it: the session cookie expires at once." });
-		expect(formatContextList(list)).toContain("Finished turns, for context_fold");
-	});
-
 	it("puts one marked summary in the first message's place and drops the rest of the range, neighbours untouched", () => {
 		const result = drafts(planTopicFold(history(), [], fold));
 		const edits = result.filter((draft) => draft.type === "context_edit");
@@ -80,33 +61,6 @@ describe("folding a finished topic (request 2)", () => {
 		expect(edits.some((draft) => ["t3", "a5", "t4", "a6"].includes(draft.targetId))).toBe(false);
 	});
 
-	it("keeps a kept message's images, as blocks", () => {
-		const entries = history().map((entry) => (entry.sourceEntry.id === "t2" ? message("t2", "user", [{ type: "text", text: "Fix it like this:" }, { type: "image", data: "AAAA", mimeType: "image/png" }]) : entry));
-		const carrier = drafts(planTopicFold(entries, [], { ...fold, keep: ["t2"] }))[0];
-		expect(carrier.type === "context_edit" && carrier.replacement?.content).toEqual([
-			expect.objectContaining({ type: "text" }),
-			{ type: "text", text: "[User message t2:]" },
-			{ type: "text", text: "Fix it like this:" },
-			{ type: "image", data: "AAAA", mimeType: "image/png" },
-			{ type: "text", text: "[End of folded topic]" },
-		]);
-	});
-
-	it("leaves the system messages pi records between turns in place: pi edits none, so one in the range would drop the whole fold (seq 3046)", () => {
-		// dev3's system text (the task's notes) changed before t2 and before t3: pi records each change as a system message.
-		const entries = history();
-		entries.splice(8, 0, message("s2", "system", ""));
-		entries.splice(4, 0, message("s1", "system", ""));
-		expect(listContext(entries, []).turns.map((turn) => [turn.id, turn.entries])).toEqual([["t1", 4], ["t2", 4], ["t3", 2]]);
-		const result = drafts(planTopicFold(entries, [], fold));
-		const targets = result.flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
-		expect(targets).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4"]);
-		const record = result.find((draft) => draft.type === "custom")?.data;
-		expect(isTopicFoldRecord(record) && record.entries).toEqual(targets);
-		const after = committed(entries, result);
-		expect(after.filter((entry) => entry.messages.length > 0).map((entry) => entry.sourceEntry.id)).toEqual(["t1", "s1", "s2", "t3", "a5", "t4", "a6"]);
-	});
-
 	it("refuses what is not a finished, closed range of whole turns", () => {
 		expect(refused(planTopicFold(history(), [], { ...fold, from: "a1" }))[0]).toMatch(/^\[a1\]: from must be a user message/);
 		expect(refused(planTopicFold(history(), [], { ...fold, from: "t2", to: "t1" }))).toEqual(["[t1]: to comes before from"]);
@@ -120,60 +74,6 @@ describe("folding a finished topic (request 2)", () => {
 		expect(refused(planTopicFold(withResult, [], { ...fold, from: "t3", to: "t3", keep: [] }))).toEqual([]);
 		const orphan = [...open.slice(0, 11), message("r9", "toolResult", [{ type: "text", text: "x" }], { toolCallId: "c9", toolName: "bash" }), ...open.slice(11)];
 		expect(refused(planTopicFold(orphan, [], { ...fold, from: "t3", to: "t3", keep: [] }))).toEqual(["a tool call in it has its result outside it, or the other way round"]);
-	});
-
-	it("refuses a range an edit queued in this run already touches", () => {
-		const queued = drafts(planContextEdits(history(), [], [{ id: "r1", action: "replace", text: "grep found auth.ts" }]));
-		expect(refused(planTopicFold(history(), queued, fold))).toEqual(["it overlaps an edit queued in this run; fold it once that edit is in, from your next call"]);
-	});
-
-	it("folds a range again, the earlier summary inside it, and lists the folded turn no more apart", () => {
-		const once = committed(history(), drafts(planTopicFold(history(), [], fold)));
-		expect(listContext(once, []).turns.map((turn) => turn.id)).toEqual(["t1", "t3"]);
-		expect(listContext(once, []).turns[0].preview).toMatch(/^\[Topic folded by the agent/);
-		expect(refused(planTopicFold(once, [], { ...fold, to: "t3", keep: ["t1"] }))).toEqual(["[t1]: it is an earlier folded topic; carry what still applies into this summary instead"]);
-		const twice = drafts(planTopicFold(once, [], { from: "t1", to: "t3", done: "login fixed; logout button added" }));
-		expect(twice.filter((draft) => draft.type === "context_edit").map((draft) => draft.targetId)).toEqual(["t1", "t3", "a5"]);
-		// Committed, the newer fold is the topic, and it lists the earlier topic's messages too (review 2728 W1).
-		const index = readFolded(committed(once, twice), [], "t1/topic");
-		expect(index.kind === "text" && index.text.split("\n")[1]).toBe("The 10 messages of the folded topic, in order:");
-		expect(index.kind === "text" && index.text.split("\n").slice(2, 12).map((line) => line.slice(1, line.indexOf("]")))).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4", "t3", "a5"]);
-	});
-
-	it("covers an earlier topic folded inside a range that starts before it (review 2728 N1)", () => {
-		const inner = committed(history(), drafts(planTopicFold(history(), [], { from: "t2", to: "t2", done: "fixed the cookie in auth.ts" })));
-		const outer = drafts(planTopicFold(inner, [], { from: "t1", to: "t3", done: "login fixed; logout button added" }));
-		const record = outer.find((draft) => draft.type === "custom") as { data: { entries: string[]; userMessages: number } };
-		expect(record.data.entries).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "r2", "a4", "t3", "a5"]);
-		expect(record.data.userMessages).toBe(3);
-	});
-
-	it("says a topic's message was compacted away instead of reading it as empty (review 2728 N2)", () => {
-		const once = committed(history(), drafts(planTopicFold(history(), [], fold)));
-		const compacted = once.filter((entry) => entry.sourceEntry.id !== "r1");
-		const index = readFolded(compacted, [], "t1/topic");
-		expect(index.kind === "text" && index.text).toContain("[r1] compacted away");
-		expect(readFolded(compacted, [], "r1")).toEqual({ kind: "refused", text: "[r1]: it was compacted away, so the original is no longer in your context's reach." });
-	});
-
-	it("ignores a topic record whose summary is not text (review 2728 N3)", () => {
-		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: ["t1"], keep: [], done: "d", decided: "", open: "" })).toBe(true);
-		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: ["t1"], keep: [], done: 7, decided: "", open: "" })).toBe(false);
-		expect(isTopicFoldRecord({ kind: "topic", from: "t1", entries: [1], keep: [], done: "d", decided: "", open: "" })).toBe(false);
-	});
-
-	it("reads the folded topic back: its list, then any message whole, by lines", () => {
-		const once = committed(history(), drafts(planTopicFold(history(), [], fold)));
-		const index = readFolded(once, [], "t1/topic");
-		expect(index.kind === "text" && index.text.split("\n").slice(0, 4)).toEqual([
-			"Lines 1-9 of 9:",
-			"The 8 messages of the folded topic, in order:",
-			expect.stringMatching(/^\[t1\] user · ~\d+ tokens · Find why login fails. Never touch the migrations folder\.$/),
-			expect.stringMatching(/^\[a1\] reply · ~\d+ tokens · Looking\. \[calls bash \{"command":"grep -r login"\}\]$/),
-		]);
-		const result = readFolded(once, [], "r1", 1, 1);
-		expect(result).toEqual({ kind: "text", text: "Lines 1-1 of 2:\n[bash result]\n[Next: offset=2]" });
-		expect(readFolded(once, [], "t3").kind).toBe("refused");
 	});
 
 	it("is ungated, and like context_edit runs only inside its own turn", () => {

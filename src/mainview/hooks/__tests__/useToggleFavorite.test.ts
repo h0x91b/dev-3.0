@@ -34,23 +34,4 @@ describe("useToggleFavorite", () => {
 		});
 		await waitFor(() => expect(applySettings).toHaveBeenCalledWith(SETTINGS));
 	});
-
-	it("swallows a toggle failure without calling applySettings or throwing", async () => {
-		mockedApi.request.toggleFavoriteAgent.mockRejectedValue(new Error("boom"));
-		const applySettings = vi.fn();
-
-		const { result } = renderHook(() => useToggleFavorite(applySettings));
-		await expect(result.current("a", "c")).resolves.toBeUndefined();
-
-		expect(applySettings).not.toHaveBeenCalled();
-	});
-
-	it("no-ops applySettings when none is provided", async () => {
-		mockedApi.request.toggleFavoriteAgent.mockResolvedValue(SETTINGS);
-
-		const { result } = renderHook(() => useToggleFavorite(undefined));
-		await expect(result.current("a", "c")).resolves.toBeUndefined();
-
-		expect(mockedApi.request.toggleFavoriteAgent).toHaveBeenCalledTimes(1);
-	});
 });

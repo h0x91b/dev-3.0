@@ -13,6 +13,17 @@ const MARK_MS = 1600;
 /** A place this close to where a jump puts it counts as there, not above or below. */
 const SLACK_PX = 4;
 
+/** Highlights where a jump landed, for a moment or until the returned function is called. */
+export function markJumped(place: HTMLElement): () => void {
+	place.setAttribute(JUMPED_ATTR, "");
+	const unmark = () => {
+		clearTimeout(timer);
+		place.removeAttribute(JUMPED_ATTR);
+	};
+	const timer = setTimeout(unmark, MARK_MS);
+	return unmark;
+}
+
 export type JumpSide = "previous" | "next";
 
 /** The human's messages in the transcript, in reading order. */
@@ -93,14 +104,7 @@ export function useUserJump({ projectId, taskId, paging, view, atEnd, onFailed, 
 	const land = (place: HTMLElement) => {
 		current.current = place;
 		unmark.current?.();
-		const card = place.querySelector("article") ?? place;
-		card.setAttribute(JUMPED_ATTR, "");
-		const timer = setTimeout(() => unmark.current?.(), MARK_MS);
-		unmark.current = () => {
-			clearTimeout(timer);
-			card.removeAttribute(JUMPED_ATTR);
-			unmark.current = null;
-		};
+		unmark.current = markJumped(place.querySelector("article") ?? place);
 		onLanded(place);
 		latestRefresh.current();
 	};

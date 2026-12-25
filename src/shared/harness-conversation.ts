@@ -62,6 +62,19 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
 
+/** What an agent writes to a subagent it started stands between these in the subagent's session. */
+export const AGENT_MESSAGE_OPEN = "<agent-message>\n";
+export const AGENT_MESSAGE_CLOSE = "\n</agent-message>";
+
+/** How each of them starts in the session. */
+export const AGENT_MESSAGE_LEAD = "[dev3] Message from the agent that started you.";
+
+/** What a subagent's first message holds besides: the task it was started with. */
+export const withoutAgentMessages = (text: string): string => text.split(AGENT_MESSAGE_LEAD)[0].trim();
+
+/** The messages of its parent's that one user message of a subagent's session holds, as they were written. */
+export const agentMessages = (text: string): string[] => text.split(AGENT_MESSAGE_OPEN).slice(1).map((rest) => rest.split(AGENT_MESSAGE_CLOSE)[0]);
+
 /** dev3's own tool that shows or stops a command `bash` started with `background: true`. */
 export const BACKGROUND_COMMAND_TOOL = "background_command";
 
@@ -76,6 +89,10 @@ export interface HarnessSubagentStart {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** From 2 on: it goes on with what it did before, on a new message of its parent's. */
+	run?: number;
+	/** What the call did when it started none: wrote to one that had not ended, or stopped it. */
+	act?: "message" | "stop";
 }
 
 /** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
@@ -89,6 +106,8 @@ export interface HarnessActiveSubagent extends HarnessSubagentStart {
 	modelLabel: string | null;
 	/** Clipped; the transcript has it whole. */
 	task: string;
+	/** What its parent wrote to it since, clipped, oldest first. */
+	messages?: string[];
 	startedAt: string;
 	/** Who runs it, once that is settled. Holds the account's name: a view masks it. */
 	route?: SubagentRoute;
@@ -159,8 +178,12 @@ export interface HarnessSubagentPart {
 	subagent: HarnessSubagentSummary;
 	/** Its answer, clipped and made visible; the agent got more of it. */
 	answer: string;
-	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted";
+	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted" | "agent-stopped";
 	error?: string;
+	/** What its parent wrote to it while it ran or waited, clipped, oldest first. */
+	messages?: string[];
+	/** A message came too late for this run: it goes on with it, and another result follows. */
+	goesOn?: true;
 }
 
 /** One subagent as its result describes it: what its card shows once it is over. */
@@ -183,6 +206,8 @@ export interface HarnessSubagentSummary {
 	problem?: RouteProblem;
 	/** Why its provider did not answer. */
 	failure?: HarnessProviderFailure;
+	/** From 2 on: it went on with its earlier work. */
+	run?: number;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
@@ -375,6 +400,9 @@ export const HARNESS_PROMPT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif
 export const MAX_PROMPT_IMAGES = 8;
 export const MAX_PROMPT_IMAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_PROMPT_IMAGES_BYTES = 16 * 1024 * 1024;
+
+/** A stored picture as a data URL; null when it is gone, `removed` when dev3 took its file after the task closed. */
+export type HarnessPictureRead = string | null | { removed: true };
 
 /** An image on a stored user message: only what to ask for, its bytes are read one at a time on demand. */
 export interface HarnessMessageImage {
@@ -597,7 +625,7 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
 	chatgptAstra?: true;
-	/** Where the next turn on it cleans up and compacts; only for a model with token limits of its own (`familyPoints`). */
+	/** Where the next turn on it cleans up and compacts (`contextPoints`); absent while its window is unknown. */
 	limits?: HarnessUsageLimits;
 	/** The account's own list was read and lacks it: another chat is never moved to this account for it. */
 	unlisted?: true;

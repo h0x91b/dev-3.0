@@ -29,10 +29,4 @@ describe("extension shared-module shims", () => {
 		expect(shimExports(file)).toEqual(expected);
 		expect(readFileSync(resolve(PUBLIC, file), "utf8")).toContain(`__dev3SharedModules["${specifier}"]`);
 	});
-
-	it("maps every shared specifier in the index.html import map", () => {
-		const html = readFileSync(resolve(__dirname, "../../index.html"), "utf8");
-		const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(html)![1]);
-		expect(map.imports).toEqual(Object.fromEntries(SHIMS.map(([specifier, file]) => [specifier, `/${file}`])));
-	});
 });

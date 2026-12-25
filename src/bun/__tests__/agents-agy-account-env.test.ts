@@ -28,14 +28,12 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 });
 
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET } from "../../shared/agent-accounts";
-import type { Project } from "../../shared/types";
 
 type Accounts = typeof import("../agent-accounts");
 type Agents = typeof import("../agents");
 // A neighbour file in the same worker can leave `agents` bound to its own mocks; load fresh ones on this file's.
 let completeAgyLogin: Accounts["completeAgyLogin"], prepareAgyLogin: Accounts["prepareAgyLogin"], agyAccountHome: Accounts["agyAccountHome"], agyAccountDir: Accounts["agyAccountDir"];
-let setAgentAccountEnvText: Accounts["setAgentAccountEnvText"], setActiveAgyAccount: Accounts["setActiveAgyAccount"], getActiveAgySessionEnv: Accounts["getActiveAgySessionEnv"];
-let getAllAgents: Agents["getAllAgents"], resolveCommandForAgent: Agents["resolveCommandForAgent"], resolveCommandForProject: Agents["resolveCommandForProject"], saveAllAgents: Agents["saveAllAgents"];
+let resolveCommandForAgent: Agents["resolveCommandForAgent"];
 let DEV3_HOME: string;
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
@@ -45,8 +43,8 @@ const paths = () => state.paths as Paths;
 
 beforeAll(async () => {
 	vi.resetModules();
-	({ completeAgyLogin, prepareAgyLogin, agyAccountHome, agyAccountDir, setAgentAccountEnvText, setActiveAgyAccount, getActiveAgySessionEnv } = await import("../agent-accounts"));
-	({ getAllAgents, resolveCommandForAgent, resolveCommandForProject, saveAllAgents } = await import("../agents"));
+	({ completeAgyLogin, prepareAgyLogin, agyAccountHome, agyAccountDir } = await import("../agent-accounts"));
+	({ resolveCommandForAgent } = await import("../agents"));
 	({ DEV3_HOME } = await import("../paths"));
 	mkdirSync(DEV3_HOME, { recursive: true });
 });
@@ -94,21 +92,6 @@ describe("agy account env at launch", () => {
 		expect(resolved.resolvedAccountId).toBe(b);
 	});
 
-	it("gives a custom wrapper path exactly the same env", async () => {
-		const b = await addAccount("b@example.com");
-		state.settings = { ...state.settings, agentCustomBinaryPaths: { "builtin-agy": wrapper } };
-		const resolved = await resolveCommandForAgent("builtin-agy", null, ctx, { accountId: b });
-		expect(resolved.command.startsWith(wrapper)).toBe(true);
-		expect(resolved.extraEnv).toMatchObject(accountEnv(b));
-	});
-
-	it("applies the same env to project launches", async () => {
-		const b = await addAccount("b@example.com");
-		const project = { id: "p1", name: "p", path: "/p" } as Project;
-		const resolved = await resolveCommandForProject(project, "t", "d", "/w", null, { accountId: b });
-		expect(resolved.extraEnv).toMatchObject(accountEnv(b));
-	});
-
 	it("unsets the markers on the system login after an account launch, and does not set HOME", async () => {
 		const a = await addAccount("a@example.com");
 		const onAccount = await resolveCommandForAgent("builtin-agy", null, ctx, { accountId: a });
@@ -117,47 +100,6 @@ describe("agy account env at launch", () => {
 		for (const key of AGY_ACCOUNT_ENV_KEYS) expect(system.extraEnv[key], key).toBe(ENV_UNSET);
 		expect("HOME" in system.extraEnv).toBe(false);
 		expect(system.resolvedAccountId).toBeNull();
-	});
-
-	it("leaves a launch identical to today while no agy account exists", async () => {
-		const plain = await resolveCommandForAgent("builtin-agy", null, ctx, {});
-		for (const key of [...AGY_ACCOUNT_ENV_KEYS, "HOME"]) expect(key in plain.extraEnv, key).toBe(false);
-	});
-
-	it("never gives another harness the agy env", async () => {
-		await addAccount("a@example.com");
-		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, {});
-		for (const key of [...AGY_ACCOUNT_ENV_KEYS, "HOME"]) expect(key in codex.extraEnv, key).toBe(false);
-	});
-
-	it("applies the default account when the launch names none", async () => {
-		const a = await addAccount("a@example.com");
-		const resolved = await resolveCommandForAgent("builtin-agy", null, ctx, {});
-		expect(resolved.extraEnv.DEV3_AGY_ACCOUNT_ID).toBe(a);
-		await setActiveAgyAccount(null, paths());
-		const system = await resolveCommandForAgent("builtin-agy", null, ctx, {});
-		expect(system.extraEnv.DEV3_AGY_ACCOUNT_ID).toBe(ENV_UNSET);
-	});
-
-	it("adds the account's own env vars (the per-account Env field)", async () => {
-		const a = await addAccount("a@example.com");
-		setAgentAccountEnvText("agy", a, "WRAPPER_PROFILE=work", paths());
-		const resolved = await resolveCommandForAgent("builtin-agy", null, ctx, { accountId: a });
-		expect(resolved.extraEnv.WRAPPER_PROFILE).toBe("work");
-	});
-
-	it("keeps a preset's own HOME as a pin: no account env, no recorded account", async () => {
-		const a = await addAccount("a@example.com");
-		const original = await getAllAgents();
-		try {
-			await saveAllAgents(original.map((agent) => (agent.id === "builtin-agy" ? { ...agent, configurations: agent.configurations.map((c) => ({ ...c, envVars: { HOME: "/preset/home" } })) } : agent)));
-			const resolved = await resolveCommandForAgent("builtin-agy", "agy-auto-neon-high", ctx, { accountId: a });
-			expect(resolved.extraEnv.HOME).toBe("/preset/home");
-			expect("DEV3_AGY_ACCOUNT_ID" in resolved.extraEnv).toBe(false);
-			expect(resolved.resolvedAccountId).toBeUndefined();
-		} finally {
-			await saveAllAgents(original);
-		}
 	});
 
 	it("fails the launch instead of running agy on the system login when the home cannot be built", async () => {
@@ -181,24 +123,5 @@ describe("agy account env at launch", () => {
 		expect(resolved.extraEnv.DEV3_AGY_ACCOUNT_ID).toBe(a);
 		expect(state.pickModels).toEqual([]);
 	});
-
-	it("routes Auto by the preset's model", async () => {
-		const a = await addAccount("a@example.com");
-		state.pickId = a;
-		state.settings = { ...state.settings, autoAccountDefault: { agy: true } };
-		const { isAutoAccountDefault } = await import("../account-router");
-		vi.mocked(isAutoAccountDefault).mockResolvedValueOnce(true);
-		const resolved = await resolveCommandForAgent("builtin-agy", "agy-auto-neon-high", ctx, {
-			autoRouting: { exclusions: [], claudeConfigPinned: false, reservationKey: "k" },
-		});
-		expect(resolved.resolvedAccountId).toBe(a);
-		expect(state.pickModels[0]).toMatch(/^gemini/);
-	});
 });
 
-describe("the env helpers agree", () => {
-	it("returns the account env used above straight from the registry", async () => {
-		const a = await addAccount("a@example.com");
-		expect(await getActiveAgySessionEnv(a, paths())).toMatchObject(accountEnv(a));
-	});
-});

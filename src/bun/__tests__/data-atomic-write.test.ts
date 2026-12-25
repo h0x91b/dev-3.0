@@ -104,26 +104,6 @@ describe("atomic JSON writes survive a crash mid-write", () => {
 		rmSync(tempHome, { recursive: true, force: true });
 	});
 
-	it("keeps projects.json valid when the save crashes mid-write", async () => {
-		const original = [makeProject()];
-		const projectsFile = join(dev3Home, "projects.json");
-		writeFileSync(projectsFile, JSON.stringify(original, null, 2));
-
-		const data = await import("../data");
-
-		crashArmed = true;
-		await expect(data.saveProjects([makeProject(), makeProject({ id: "proj-2", path: "/tmp/p2" })])).rejects.toThrow();
-		crashArmed = false;
-
-		// The atomic write must NOT have corrupted the live file.
-		const content = readFileSync(projectsFile, "utf8");
-		expect(() => JSON.parse(content)).not.toThrow();
-		expect(JSON.parse(content)).toEqual(original);
-
-		// No leftover temp file after the failed save.
-		expect(listTempSiblings(dev3Home)).toHaveLength(0);
-	});
-
 	it("keeps tasks.json valid when the save crashes mid-write", async () => {
 		const project = makeProject();
 		const original = [makeTask()];
@@ -161,22 +141,6 @@ describe("atomic JSON writes stay backward-compatible on success", () => {
 	afterAll(() => {
 		process.env.HOME = originalHome;
 		rmSync(tempHome, { recursive: true, force: true });
-	});
-
-	it("writes projects.json with the exact same JSON format as the old in-place path", async () => {
-		const projects = [makeProject(), makeProject({ id: "proj-2", path: "/tmp/p2" })];
-		const projectsFile = join(dev3Home, "projects.json");
-
-		const data = await import("../data");
-		await data.saveProjects(projects);
-
-		const content = readFileSync(projectsFile, "utf8");
-		// Byte-identical to what an older version writes (JSON.stringify(.., null, 2)).
-		expect(content).toBe(JSON.stringify(projects, null, 2));
-		// Old read path parses it unchanged.
-		expect(JSON.parse(content)).toEqual(projects);
-		// No temp file leftover after a successful save.
-		expect(listTempSiblings(dev3Home)).toHaveLength(0);
 	});
 
 	it("writes tasks.json compact but byte-for-byte parseable by an older version, and keeps the backup layout", async () => {

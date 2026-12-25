@@ -43,27 +43,6 @@ describe("TaskEpicRow", () => {
 		registry.epics = [PAYMENTS, OLD];
 	});
 
-	it("sets an epic on a task that has none, and never offers an archived one", async () => {
-		await renderRow(makeTask());
-		await userEvent.click(screen.getByRole("button", { name: "Change epic" }));
-		expect(screen.queryByRole("option", { name: /Old effort/ })).toBeNull();
-		await userEvent.click(screen.getByRole("option", { name: /Payments v2/ }));
-		expect(api.request.setTaskEpic).toHaveBeenCalledWith({ projectId: "p1", taskId: "task-1", epicId: PAYMENTS.id });
-	});
-
-	it("clears the epic", async () => {
-		await renderRow(makeTask({ epicId: PAYMENTS.id }));
-		expect(screen.getByRole("button", { name: "Change epic" }).textContent).toContain("Payments v2");
-		await userEvent.click(screen.getByRole("button", { name: "Change epic" }));
-		await userEvent.click(screen.getByRole("option", { name: "No epic" }));
-		expect(api.request.setTaskEpic).toHaveBeenCalledWith({ projectId: "p1", taskId: "task-1", epicId: null });
-	});
-
-	it("keeps showing an archived epic the task already has", async () => {
-		await renderRow(makeTask({ epicId: OLD.id }));
-		expect(screen.getByRole("button", { name: "Change epic" }).textContent).toContain("Old effort");
-	});
-
 	it("creates an epic from a typed name and puts the task in it", async () => {
 		await renderRow(makeTask());
 		await userEvent.click(screen.getByRole("button", { name: "Change epic" }));

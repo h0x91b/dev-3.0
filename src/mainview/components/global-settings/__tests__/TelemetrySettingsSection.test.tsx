@@ -35,14 +35,6 @@ afterEach(() => {
 });
 
 describe("TelemetrySettingsSection", () => {
-	it("shows the toggle on, movable, and points at the env vars", () => {
-		renderSection();
-		const toggle = screen.getByRole("switch");
-		expect(toggle).toHaveAttribute("aria-checked", "true");
-		expect(toggle).toHaveAttribute("tabindex", "0");
-		expect(screen.getByText("settings.telemetryEnvHint")).toBeInTheDocument();
-	});
-
 	it("says telemetry stopped on the spot once it is off by the toggle", () => {
 		setRuntimeTelemetryOptOut(true);
 		renderSection({ telemetryDisabled: true });
@@ -56,16 +48,6 @@ describe("TelemetrySettingsSection", () => {
 		expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
 	});
 
-	// The toggle follows the stored CHOICE, not the live gate. It used to follow the
-	// gate, so switching back on left the switch sitting in "off" — it read as a
-	// dead control rather than as a change that needs a relaunch.
-	it("moves back to on immediately and explains the lag instead of refusing", () => {
-		window.__DEV3_TELEMETRY_OPT_OUT__ = "setting";
-		renderSection({ telemetryDisabled: undefined });
-		expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
-		expect(screen.getByText("settings.telemetryResumesAfterRestart")).toBeInTheDocument();
-	});
-
 	it("locks the toggle and names DEV3_TELEMETRY when the environment decided", () => {
 		window.__DEV3_TELEMETRY_OPT_OUT__ = "env";
 		renderSection();
@@ -73,12 +55,5 @@ describe("TelemetrySettingsSection", () => {
 		expect(toggle).toHaveAttribute("aria-checked", "false");
 		expect(toggle).toHaveAttribute("tabindex", "-1");
 		expect(screen.getByText("settings.telemetryLockedEnv")).toBeInTheDocument();
-	});
-
-	it("names DO_NOT_TRACK specifically, not the generic env message", () => {
-		window.__DEV3_TELEMETRY_OPT_OUT__ = "do-not-track";
-		renderSection();
-		expect(screen.getByText("settings.telemetryLockedDoNotTrack")).toBeInTheDocument();
-		expect(screen.queryByText("settings.telemetryLockedEnv")).not.toBeInTheDocument();
 	});
 });

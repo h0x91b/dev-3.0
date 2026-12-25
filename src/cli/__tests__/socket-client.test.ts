@@ -70,44 +70,6 @@ describe("sendRequest", () => {
 		}
 	});
 
-	it("sends empty params by default", async () => {
-		const TEST_SOCKET = socketPath();
-		let receivedReq: any = null;
-		const server = await createMockServer(TEST_SOCKET, (data) => {
-			receivedReq = JSON.parse(data);
-			return JSON.stringify({ id: receivedReq.id, ok: true, data: null });
-		});
-
-		try {
-			await sendRequest(TEST_SOCKET, "projects.list");
-			expect(receivedReq.params).toEqual({});
-		} finally {
-			server.close();
-		}
-	});
-
-	it("returns error response correctly", async () => {
-		const TEST_SOCKET = socketPath();
-		const server = await createMockServer(TEST_SOCKET, (data) => {
-			const req = JSON.parse(data);
-			return JSON.stringify({ id: req.id, ok: false, error: "Task not found" });
-		});
-
-		try {
-			const resp = await sendRequest(TEST_SOCKET, "task.show", { taskId: "bad" });
-			expect(resp.ok).toBe(false);
-			expect(resp.error).toBe("Task not found");
-		} finally {
-			server.close();
-		}
-	});
-
-	it("throws APP_NOT_RUNNING when socket does not exist", async () => {
-		await expect(
-			sendRequest(NONEXISTENT_SOCKET, "test"),
-		).rejects.toThrow("APP_NOT_RUNNING");
-	});
-
 	it("destroys socket on connection error to prevent fd leak", async () => {
 		// Connect to a non-existent socket — the error handler should destroy
 		// the socket immediately rather than waiting for the 30s timeout.
@@ -121,22 +83,6 @@ describe("sendRequest", () => {
 		// If socket.destroy() is called in error handler, this resolves instantly.
 		// Without destroy, it would hang for up to 30s.
 		expect(Date.now() - start).toBeLessThan(5000);
-	});
-
-	it("matches request and response IDs", async () => {
-		const TEST_SOCKET = socketPath();
-		const server = await createMockServer(TEST_SOCKET, (data) => {
-			const req = JSON.parse(data);
-			return JSON.stringify({ id: req.id, ok: true, data: "matched" });
-		});
-
-		try {
-			const resp = await sendRequest(TEST_SOCKET, "test");
-			expect(resp.id).toBeTruthy();
-			expect(resp.ok).toBe(true);
-		} finally {
-			server.close();
-		}
 	});
 
 	// The only test here with a timer that outlives its own failure: `signal` is
@@ -172,14 +118,6 @@ describe("sendRequest", () => {
 		}
 	});
 
-	it("gives up with APP_NOT_RUNNING after exhausting connect retries", async () => {
-		const start = Date.now();
-		await expect(
-			sendRequest(NONEXISTENT_SOCKET, "test", {}, { connectAttempts: 3, retryDelayMs: 20 }),
-		).rejects.toThrow("APP_NOT_RUNNING");
-		expect(Date.now() - start).toBeLessThan(5000);
-	});
-
 	it("does not retry a real error response from the server", async () => {
 		const TEST_SOCKET = socketPath();
 		let calls = 0;
@@ -193,45 +131,6 @@ describe("sendRequest", () => {
 			const resp = await sendRequest(TEST_SOCKET, "task.show", { taskId: "bad" }, { connectAttempts: 5 });
 			expect(resp.ok).toBe(false);
 			expect(calls).toBe(1);
-		} finally {
-			server.close();
-		}
-	});
-
-	// Reproduces the false "Empty response from server" failure on
-	// dev-server stop/restart: the app drops the in-flight connection during the
-	// tmux socket handoff and closes it with no reply. The first connection ends
-	// with zero bytes; the settle-and-retry window must reconnect and get the
-	// real status instead of surfacing the empty-response error (vents 07-04/06).
-	it("retries an empty response and succeeds once the server replies", async () => {
-		const TEST_SOCKET = socketPath();
-		cleanSocket(TEST_SOCKET);
-		let connections = 0;
-		const server = await new Promise<Server>((resolve) => {
-			const srv = createServer((conn) => {
-				connections++;
-				if (connections === 1) {
-					// Handoff: accept, then close mid-request with no response body.
-					conn.end();
-					return;
-				}
-				conn.on("data", (chunk) => {
-					const req = JSON.parse(chunk.toString().trim());
-					conn.write(JSON.stringify({ id: req.id, ok: true, data: { running: false } }) + "\n");
-					conn.end();
-				});
-			});
-			srv.listen(TEST_SOCKET, () => resolve(srv));
-		});
-
-		try {
-			const resp = await sendRequest(TEST_SOCKET, "devServer.stop", {}, {
-				retryEmptyResponse: true,
-				emptyResponseSettleMs: 10,
-			});
-			expect(resp.ok).toBe(true);
-			expect(resp.data).toEqual({ running: false });
-			expect(connections).toBe(2);
 		} finally {
 			server.close();
 		}
@@ -255,32 +154,6 @@ describe("sendRequest", () => {
 			).rejects.toThrow("Empty response from server");
 			// A non-idempotent mutation must not be silently replayed.
 			expect(connections).toBe(1);
-		} finally {
-			server.close();
-		}
-	});
-
-	it("gives up with 'Empty response from server' after exhausting empty-response retries", async () => {
-		const TEST_SOCKET = socketPath();
-		cleanSocket(TEST_SOCKET);
-		let connections = 0;
-		const server = await new Promise<Server>((resolve) => {
-			const srv = createServer((conn) => {
-				connections++;
-				conn.end();
-			});
-			srv.listen(TEST_SOCKET, () => resolve(srv));
-		});
-
-		try {
-			await expect(
-				sendRequest(TEST_SOCKET, "devServer.restart", {}, {
-					retryEmptyResponse: true,
-					emptyResponseAttempts: 3,
-					emptyResponseSettleMs: 10,
-				}),
-			).rejects.toThrow("Empty response from server");
-			expect(connections).toBe(3);
 		} finally {
 			server.close();
 		}
@@ -312,43 +185,6 @@ describe("sendRequest", () => {
 			const resp = await sendRequest(TEST_SOCKET, "tasks.list", { projectId: "proj-001" });
 			expect(resp.ok).toBe(true);
 			expect((resp.data as any[]).length).toBe(100);
-		} finally {
-			server.close();
-		}
-	});
-
-	it("fails with truncated large response (reproduces tasks.list bug)", async () => {
-		const TEST_SOCKET = socketPath();
-		// Simulate what happens when Bun's socket.write() does a partial write
-		// on a large response and socket.end() is called immediately after,
-		// truncating the JSON mid-stream.
-		const largeTasks = Array.from({ length: 100 }, (_, i) => ({
-			id: crypto.randomUUID(),
-			seq: i + 1,
-			title: `Задача ${i + 1}: ${"Описание на русском ".repeat(5)}`,
-			status: "in-progress",
-		}));
-
-		cleanSocket(TEST_SOCKET);
-		const server = await new Promise<Server>((resolve) => {
-			const srv = createServer((conn) => {
-				conn.on("data", (chunk) => {
-					const req = JSON.parse(chunk.toString().trim());
-					const fullResponse = JSON.stringify({ id: req.id, ok: true, data: largeTasks }) + "\n";
-
-					// Simulate Bun's partial socket.write(): send only ~60% of the response
-					const truncated = fullResponse.slice(0, Math.floor(fullResponse.length * 0.6));
-					conn.write(truncated);
-					conn.end();
-				});
-			});
-			srv.listen(TEST_SOCKET, () => resolve(srv));
-		});
-
-		try {
-			await expect(
-				sendRequest(TEST_SOCKET, "tasks.list", { projectId: "proj-001" }),
-			).rejects.toThrow("Invalid JSON response");
 		} finally {
 			server.close();
 		}

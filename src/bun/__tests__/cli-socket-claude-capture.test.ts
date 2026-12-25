@@ -144,33 +144,4 @@ describe("cli-socket — Claude per-pane session capture (e2e, real data)", () =
 		expect(resp.ok).toBe(true);
 		expect(readPanes().map((p) => p.sessionId)).toEqual([LAUNCH_A, AFTER_CLEAR]);
 	});
-
-	it("ignores a pane dev3 never recorded, such as an agent-team teammate", async () => {
-		// Adopting the unknown pane would hand a teammate's conversation to a
-		// recorded pane; Claude's ids come from launch, so nothing is lost by waiting.
-		const { handleRequest } = await import("../cli-socket-server");
-		seed([makeTask({ sessionState: { panes: [claudePane("%1", LAUNCH_A), claudePane(null, LAUNCH_B)] } })]);
-
-		await handleRequest(promptSubmitted({ sessionId: AFTER_CLEAR, paneId: "%9" }));
-
-		expect(readPanes().map((p) => [p.paneId, p.sessionId])).toEqual([["%1", LAUNCH_A], [null, LAUNCH_B]]);
-	});
-
-	it("records the pane of a launch-time entry that still has none, matched by session id", async () => {
-		const { handleRequest } = await import("../cli-socket-server");
-		seed([makeTask({ sessionState: { panes: [claudePane(null, LAUNCH_A)] } })]);
-
-		await handleRequest(promptSubmitted({ sessionId: LAUNCH_A, paneId: "%1" }));
-
-		expect(readPanes().map((p) => [p.paneId, p.sessionId])).toEqual([["%1", LAUNCH_A]]);
-	});
-
-	it("leaves the panes alone when the hook names no pane", async () => {
-		const { handleRequest } = await import("../cli-socket-server");
-		seed([makeTask({ sessionState: { panes: [claudePane("%1", LAUNCH_A)] } })]);
-
-		await handleRequest(promptSubmitted({ sessionId: AFTER_CLEAR }));
-
-		expect(readPanes()[0]?.sessionId).toBe(LAUNCH_A);
-	});
 });

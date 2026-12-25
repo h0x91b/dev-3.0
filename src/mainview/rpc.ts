@@ -7,7 +7,10 @@ import { createRemoteSession, type AccessCodeOutcome, type RemoteSessionState, t
 import { readCodeFromFragment, stripCodeFromFragment } from "../shared/remote-sign-in-link";
 import { debugLog } from "./debug-log";
 import { createBridgeSendGate } from "./bridge-send-gate";
+import { UPLOAD_ROUTE } from "../shared/uploads";
 import { reloadPage } from "./tab-close-guard";
+import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
+import { createPacketReader } from "./rpc-packet-reader";
 
 // ── Transport connection state ──────────────────────────────────────
 // Surfaced to the bootstrap screen so a stuck "Loading…" can tell the user
@@ -209,6 +212,8 @@ type RequestProxy = {
 
 interface ApiShape {
 	request: RequestProxy;
+	/** Browser only: sends a file over HTTP, because its socket takes no message over 16 MB. */
+	uploadFile?: (projectId: string, file: Blob & { name?: string }) => Promise<{ path: string } | null>;
 }
 
 // 6 minutes. Governs every renderer→host request on both transports. It is a
@@ -527,9 +532,9 @@ function initBrowserApi(): ApiShape {
 		}
 	}
 
-	function handlePacket(data: unknown): void {
+	function handlePacket(text: string): void {
 		try {
-			const packet = JSON.parse(String(data));
+			const packet = JSON.parse(text);
 
 			if (packet.type === "response") {
 				const entry = pending.get(packet.id);
@@ -551,6 +556,11 @@ function initBrowserApi(): ApiShape {
 		}
 	}
 
+	const readPacket = createPacketReader(handlePacket, (err) => {
+		console.error("[browser-rpc] Could not unpack a packet:", err);
+		rejectSentRequests(new Error(`Could not read the server's answer: ${String(err)}`));
+	});
+
 	function mapSessionState(state: RemoteSessionState): RpcConnectionState {
 		switch (state) {
 			case "authenticating": return "authenticating";
@@ -568,7 +578,11 @@ function initBrowserApi(): ApiShape {
 		// The HttpOnly session cookie rides same-origin requests; be explicit so
 		// a future fetch-default change can't silently drop auth.
 		fetchFn: (url, init) => fetch(url, { ...init, credentials: "same-origin" }),
-		createSocket: () => new WebSocket(buildWsUrl("/rpc")) as unknown as SocketLike,
+		createSocket: () => {
+			const socket = new WebSocket(buildWsUrl("/rpc", typeof DecompressionStream === "undefined" ? undefined : `${RPC_GZIP_PARAM}=1`));
+			socket.binaryType = "arraybuffer";
+			return socket as unknown as SocketLike;
+		},
 		callbacks: {
 			onStateChange: (state) => setRpcState(mapSessionState(state)),
 			onSocketOpen: (socket) => {
@@ -576,7 +590,7 @@ function initBrowserApi(): ApiShape {
 				activeSocket = socket;
 				flushQueuedRequests(socket);
 			},
-			onMessage: handlePacket,
+			onMessage: readPacket,
 			onSocketClosed: ({ code, reason, hadConnected }) => {
 				activeSocket = null;
 				console.warn("[browser-rpc] WS CLOSED", { code, reason });
@@ -681,8 +695,24 @@ function initBrowserApi(): ApiShape {
 		return { rttMs: Math.round((performance.now() - startedAt) * 10) / 10, serverMs };
 	};
 
+	async function uploadFile(projectId: string, file: Blob & { name?: string }): Promise<{ path: string } | null> {
+		const query = new URLSearchParams({ project: projectId, ...(file.name ? { name: file.name } : {}) });
+		const response = await fetch(`${UPLOAD_ROUTE}?${query}`, {
+			method: "POST", body: file, credentials: "same-origin", headers: { "Content-Type": file.type || "application/octet-stream" },
+		});
+		const answer = await response.json().catch(() => null) as { path?: string | null; error?: string } | null;
+		if (!response.ok || !answer) throw new Error(answer?.error ?? `HTTP ${response.status}`);
+		return answer.path ? { path: answer.path } : null;
+	}
+
 	// ── Browser-side overrides for native-only methods ──────────────
 	const browserOverrides: Record<string, (params: any) => Promise<any>> = {
+		// A board is mostly history: over a network link finished tasks come as cards, and `useWholeTask` loads one on demand.
+		getTasks: (params: BunRequests["getTasks"]["params"]) => rpcRequest("getTasks", { finishedTasks: "card", ...params }),
+
+		uploadImageBase64: ({ projectId, base64, filename, mimeType }: BunRequests["uploadImageBase64"]["params"]) =>
+			uploadFile(projectId, new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], filename ?? "", { type: mimeType })),
+
 		async pasteClipboardImage(params: { projectId: string }): Promise<{ path: string } | null> {
 			try {
 				const items = await navigator.clipboard.read();
@@ -690,15 +720,7 @@ function initBrowserApi(): ApiShape {
 					const imageType = item.types.find(t => t.startsWith("image/"));
 					if (imageType) {
 						const blob = await item.getType(imageType);
-						const buffer = await blob.arrayBuffer();
-						const base64 = btoa(
-							new Uint8Array(buffer).reduce((s, b) => s + String.fromCharCode(b), ""),
-						);
-						return rpcRequest("uploadFileBase64", {
-							projectId: params.projectId,
-							base64,
-							mimeType: imageType,
-						});
+						return uploadFile(params.projectId, blob);
 					}
 				}
 				return null;
@@ -806,7 +828,7 @@ function initBrowserApi(): ApiShape {
 		},
 	});
 
-	return { request };
+	return { request, uploadFile };
 }
 
 // ── Export ───────────────────────────────────────────────────────────

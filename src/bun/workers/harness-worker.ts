@@ -22,6 +22,7 @@ import {
 	type HarnessWorkerData,
 	type HarnessWorkerStats,
 	type HostToWorker,
+	STEER_DELIVERED,
 	SUBAGENT_ACTIVITY,
 	SUBAGENT_CONFIRM_WAIT,
 	USAGE_LIMITS_EVENT,
@@ -38,6 +39,7 @@ import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harn
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
+import { type HarnessTerminalCall, TerminalCalls } from "../harness/terminal-tool";
 import { type HarnessCardCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
@@ -50,6 +52,7 @@ import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
+const terminalCalls = new TerminalCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
 /** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
 const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
@@ -271,15 +274,15 @@ process.on("unhandledRejection", (reason) =>
 );
 
 // The host judges liveness by these stamps (design n4): a frozen worker stops sending them.
-setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
+setInterval(() => post({ type: "heartbeat", at: Date.now(), heapMb: Math.round(process.memoryUsage().heapUsed / 1_048_576) }), HEARTBEAT_INTERVAL_MS);
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 
-/** What the host gets of a subagent's run: its tool calls, its waits for the user, its account's limits, and now and then that it is alive. */
+/** What the host gets of a subagent's run: its tool calls, its waits for the user, which messages it read, its account's limits, and now and then that it is alive. */
 function subagentEvents(forward: (event: HarnessEvent) => void): (event: HarnessEvent) => void {
 	let saidAt = 0;
 	return (event) => {
-		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT) return forward(event);
+		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT || event.type === STEER_DELIVERED) return forward(event);
 		const now = Date.now();
 		if (now - saidAt < SUBAGENT_ACTIVITY_MS) return;
 		saidAt = now;
@@ -350,6 +353,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "image-gen-reply") {
 		imageGenCalls.reply(request.callId, request.reply);
+		return;
+	}
+	if (request.op === "terminal-reply") {
+		terminalCalls.reply(request.callId, request.reply);
 		return;
 	}
 	if (request.op === "discussion-reply") {
@@ -445,6 +452,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			onSessionOpened: (cost) => post({ type: "session-opened", runId, ...cost }),
 			listedMaxWindow: (provider, id) => listedMaxWindow(chatgptCatalog, provider, id),
 			onConfirm: (message) => post({ ...message, runId }),
 			confirmQueue: shared.queue,
@@ -459,6 +467,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(request.request.messageOffers ? { callOffer: (call: HarnessCardCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
 			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
+			...(request.request.terminal ? { readTerminal: (call: HarnessTerminalCall) => terminalCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError, auth: catalogAuth(pi, runtime, authState) });
 				applyAnthropicFloor(runtime);
@@ -474,6 +483,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	askCalls.endRun(runId);
 	offerCalls.endRun(runId);
 	imageGenCalls.endRun(runId);
+	terminalCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
 	commandCalls.endRun(runId);

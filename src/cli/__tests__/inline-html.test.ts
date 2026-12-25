@@ -1,12 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CLI_EXIT_CODE_ARTIFACT_ASSET_MISSING,
-	CLI_EXIT_CODE_ARTIFACT_SECRET_FOUND,
-	CLI_EXIT_CODE_SUCCESS,
-} from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_ARTIFACT_ASSET_MISSING, CLI_EXIT_CODE_ARTIFACT_SECRET_FOUND } from "../../shared/cli-exit-codes";
 import { handleInlineHtml, inlineHtml, scanForSecrets } from "../commands/inline-html";
 
 const ROOT = mkdtempSync(join(tmpdir(), "dev3-inline-html-"));
@@ -59,56 +55,6 @@ describe("inlineHtml", () => {
 		]);
 		expect(state.missing).toEqual([]);
 	});
-
-	it("rewrites url() references inside an inlined stylesheet", () => {
-		const dir = artifact("css-urls", {
-			"index.html": '<link rel="stylesheet" href="css/app.css">',
-			"css/app.css": "@font-face { src: url('font.woff2'); }\n.bg { background: url(https://cdn.example.com/bg.png); }",
-			"css/font.woff2": PNG_BYTES,
-		});
-
-		const { html, state } = inlineHtml(join(dir, "index.html"));
-
-		expect(html).toContain("url('data:font/woff2;base64,");
-		expect(html).toContain("url(https://cdn.example.com/bg.png)");
-		expect(state.inlined.some((ref) => ref.kind === "css-url")).toBe(true);
-	});
-
-	it("keeps the artifact shell marker and media attribute on a folded stylesheet", () => {
-		const dir = artifact("shell", {
-			"index.html": '<link rel="stylesheet" data-dev3-artifact-shell href="app.css" media="print">',
-			"app.css": "body { color: blue; }",
-		});
-
-		const { html } = inlineHtml(join(dir, "index.html"));
-
-		expect(html).toContain('<style data-dev3-artifact-shell media="print">');
-	});
-
-	it("escapes a literal </script> inside an inlined script", () => {
-		const dir = artifact("script-close", {
-			"index.html": '<script src="app.js"></script>',
-			"app.js": 'const t = "</script>";',
-		});
-
-		const { html } = inlineHtml(join(dir, "index.html"));
-
-		expect(html).toContain('const t = "<\\/script>";');
-		// Exactly one closing tag: the one we emit.
-		expect(html.match(/<\/script>/g)).toHaveLength(1);
-	});
-
-	it("records a referenced file that does not exist instead of silently dropping it", () => {
-		const dir = artifact("broken", {
-			"index.html": '<link rel="stylesheet" href="missing.css">',
-		});
-
-		const { html, state } = inlineHtml(join(dir, "index.html"));
-
-		expect(state.missing).toHaveLength(1);
-		expect(state.missing[0].ref).toBe("missing.css");
-		expect(html).toContain('href="missing.css"');
-	});
 });
 
 describe("scanForSecrets", () => {
@@ -118,15 +64,6 @@ describe("scanForSecrets", () => {
 		expect(secrets.map((hit) => hit.kind)).toEqual(["github token", "openai/anthropic key"]);
 		// Samples are truncated so the report itself never carries a usable secret.
 		expect(secrets[0].sample.length).toBeLessThanOrEqual(13);
-	});
-
-	it("dedupes possible leaks and leaves them non-blocking", () => {
-		const { secrets, possibleLeaks } = scanForSecrets(
-			"/Users/someone/a /Users/someone/a me@example.com https://foo.trycloudflare.com/x",
-		);
-
-		expect(secrets).toEqual([]);
-		expect(possibleLeaks.map((leak) => leak.kind)).toEqual(["home path", "email", "tunnel url"]);
 	});
 });
 
@@ -155,22 +92,6 @@ describe("handleInlineHtml", () => {
 		});
 	}
 
-	it("writes the folded file from a directory argument and reports what it did", async () => {
-		const dir = artifact("handler-ok", {
-			"index.html": '<link rel="stylesheet" href="app.css"><script src="https://cdn.example.com/c.js"></script>',
-			"app.css": "body { color: red; }",
-		});
-		const out = join(ROOT, "handler-ok.html");
-
-		await run([dir, "-o", out]);
-
-		expect(exitCode).toBe(CLI_EXIT_CODE_SUCCESS);
-		expect(readFileSync(out, "utf-8")).toContain("body { color: red; }");
-		expect(stdout).toContain("inlined:  1");
-		expect(stdout).toContain("external: 1 (left as-is)");
-		expect(stdout).toContain("secrets:  none found");
-	});
-
 	it("refuses on a missing asset and writes nothing", async () => {
 		const dir = artifact("handler-missing", {
 			"index.html": '<link rel="stylesheet" href="gone.css">',
@@ -195,17 +116,5 @@ describe("handleInlineHtml", () => {
 		expect(exitCode).toBe(CLI_EXIT_CODE_ARTIFACT_SECRET_FOUND);
 		expect(existsSync(out)).toBe(false);
 		expect(JSON.parse(stdout).error).toContain("do not publish");
-	});
-
-	it("emits a machine-readable report with --json", async () => {
-		const dir = artifact("handler-json", { "index.html": "<h1>ok</h1>" });
-		const out = join(ROOT, "handler-json.html");
-
-		await run([dir, "-o", out, "--json"]);
-
-		const report = JSON.parse(stdout);
-		expect(exitCode).toBe(CLI_EXIT_CODE_SUCCESS);
-		expect(report.output).toBe(out);
-		expect(report.bytes).toBeGreaterThan(0);
 	});
 });

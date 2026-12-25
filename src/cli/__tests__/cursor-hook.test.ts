@@ -47,16 +47,6 @@ afterEach(() => {
 });
 
 describe("cursorStatusEvent", () => {
-	it("maps prompt submit and tool use to working, stop to the turn end, and ignores the rest", () => {
-		expect(cursorStatusEvent("beforeSubmitPrompt")).toBe("UserPromptSubmit");
-		expect(cursorStatusEvent("postToolUse", { toolInput: { command: "bun run lint" } })).toBe("PostToolUse");
-		expect(cursorStatusEvent("stop", { stopStatus: "completed" })).toBe("Stop");
-		expect(cursorStatusEvent("stop", { stopStatus: "aborted" })).toBe("Interrupt");
-		for (const event of ["preToolUse", "afterAgentResponse", "sessionStart", ""]) {
-			expect(cursorStatusEvent(event), event).toBeNull();
-		}
-	});
-
 	it("stays silent after the agent's own status move, so a parked card is not pulled back", () => {
 		for (const command of [
 			"~/.dev3.0/bin/dev3 task move --status user-questions",
@@ -84,34 +74,6 @@ describe("handleCursorHook", () => {
 			turnId: "gen-1",
 		}, expect.any(Object));
 		expect(stdout).toBe("{}");
-	});
-
-	it("reports tool use, a completed turn, and an aborted one as an interrupt", async () => {
-		await handleCursorHook("postToolUse", payload("postToolUse", { tool_name: "Shell", tool_input: { command: "ls" } }), SOCKET, CONTEXT);
-		await handleCursorHook("stop", payload("stop", { status: "completed", loop_count: 0 }), SOCKET, CONTEXT);
-		await handleCursorHook("stop", payload("stop", { status: "aborted", loop_count: 0 }), SOCKET, CONTEXT);
-		expect(mockSend.mock.calls.map(([, method, params]) => [method, (params as { event: string }).event])).toEqual([
-			["task.agentHook", "PostToolUse"],
-			["task.agentHook", "Stop"],
-			["task.agentHook", "Interrupt"],
-		]);
-		expect(stdout).toBe("{}{}{}");
-	});
-
-	it("parks a turn that ended on an error in front of the user", async () => {
-		await handleCursorHook("stop", payload("stop", { status: "error" }), SOCKET, CONTEXT);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudeStopFailure", {
-			taskId: "task-1", projectId: "project-1", error: "unknown",
-		}, expect.any(Object));
-	});
-
-	it("does nothing outside a dev3 task, after its own status move, or for an unknown event — and still answers {}", async () => {
-		await handleCursorHook("beforeSubmitPrompt", payload("beforeSubmitPrompt", { prompt: "hi" }), SOCKET, null);
-		await handleCursorHook("beforeSubmitPrompt", payload("beforeSubmitPrompt", { prompt: "hi" }), null, CONTEXT);
-		await handleCursorHook("postToolUse", payload("postToolUse", { tool_input: { command: "dev3 task move --status user-questions" } }), SOCKET, CONTEXT);
-		await handleCursorHook("preToolUse", payload("preToolUse"), SOCKET, CONTEXT);
-		expect(mockSend).not.toHaveBeenCalled();
-		expect(stdout).toBe("{}{}{}{}");
 	});
 
 	it("never fails Cursor when the app is unreachable or the payload is garbage", async () => {

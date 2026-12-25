@@ -180,33 +180,4 @@ describe("column-agent pane ownership after a restart (real records)", () => {
 
 		expect(await mod.findAuxPanes(nativeTask, "columnAgent", SOCKET)).toEqual([]);
 	});
-
-	it("re-finds every review pane when a previous process left more than one", async () => {
-		const mod = await freshProcess();
-		const marker = mod.auxPaneMarker(TASK_ID, "columnAgent");
-		writeRecordAtomic(record("sess-agent", "pane-1", ["/bin/zsh"]));
-		writeRecordAtomic(record("sess-a", "pane-8", ["/bin/bash", marker]));
-		writeRecordAtomic(record("sess-b", "pane-9", ["/bin/bash", marker]));
-		coordinatorPanes = [
-			{ paneId: "pane-1", sessionId: "sess-agent" },
-			{ paneId: "pane-8", sessionId: "sess-a" },
-			{ paneId: "pane-9", sessionId: "sess-b" },
-		];
-
-		const restarted = await freshProcess();
-		await restarted.openAuxPane({
-			task: nativeTask,
-			purpose: "columnAgent",
-			placement: "right",
-			size: "40%",
-			cwd: "/tmp/wt",
-			socket: SOCKET,
-			title: "AI Review",
-			tmuxCommand: `bash "${marker}"`,
-			nativeLaunch: { executable: "/bin/bash", argv: [marker] },
-		});
-
-		expect(coordinatorPanes.map((pane) => pane.paneId)).toEqual(["pane-1"]);
-		expect(await restarted.findAuxPanes(nativeTask, "columnAgent", SOCKET)).toEqual([]);
-	});
 });

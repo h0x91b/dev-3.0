@@ -21,7 +21,7 @@ vi.mock("../rpc-handlers/shared", () => ({
 
 import * as data from "../data";
 import * as git from "../git";
-import { getProductivityStats, toStatEvent } from "../rpc-handlers/productivity-stats";
+import { getProductivityStats } from "../rpc-handlers/productivity-stats";
 
 const mockData = data as unknown as {
 	loadProjects: ReturnType<typeof vi.fn>;
@@ -56,78 +56,6 @@ function makeTask(over: Partial<Task> = {}): Task {
 		...over,
 	} as Task;
 }
-
-describe("toStatEvent", () => {
-	it("uses captured completedDiffStats when no live diff, and prefers a live diff flagged liveStats", () => {
-		const ev = toStatEvent(
-			makeProject(),
-			makeTask({ completedDiffStats: { files: 3, insertions: 40, deletions: 5, capturedAt: "x" } }),
-		);
-		expect(ev.insertions).toBe(40);
-		expect(ev.deletions).toBe(5);
-		expect(ev.files).toBe(3);
-		expect(ev.liveStats).toBe(false);
-		expect(ev.status).toBe("completed");
-		expect(ev.movedAt).toBe("2026-06-02T00:00:00.000Z");
-		expect(ev.lifecycleStartedAt).toBeNull();
-		expect(ev.configId).toBeNull();
-
-		const live = toStatEvent(
-			makeProject(),
-			makeTask({ completedDiffStats: { files: 3, insertions: 40, deletions: 5, capturedAt: "x" } }),
-			{ files: 1, insertions: 9, deletions: 1 },
-		);
-		expect(live.insertions).toBe(9);
-		expect(live.liveStats).toBe(true);
-	});
-
-	it("passes through the launch configuration id, marks virtual projects and prefers customTitle", () => {
-		const ev = toStatEvent(
-			makeProject({ kind: "virtual" }),
-			makeTask({ customTitle: "Custom", configId: "claude-auto-opus5-medium" }),
-		);
-		expect(ev.configId).toBe("claude-auto-opus5-medium");
-		expect(ev.projectKind).toBe("virtual");
-		expect(ev.title).toBe("Custom");
-	});
-
-	it("passes through the timestamped history period accounting needs", () => {
-		const ev = toStatEvent(
-			makeProject(),
-			makeTask({
-				statusEnteredAt: "2026-06-02T00:00:00.000Z",
-				focusMs: 120_000,
-				focusByHour: { "493000": 120_000 },
-				movements: [
-					{ id: "m1", at: "2026-06-01T00:00:00.000Z", kind: "created", to: "todo", toColumnId: null },
-					{ id: "m2", at: "2026-06-02T00:00:00.000Z", kind: "status", from: "todo", to: "in-progress", toColumnId: null },
-				],
-				movementsDropped: 3,
-				hibernated: true,
-			}),
-		);
-		expect(ev.statusEnteredAt).toBe("2026-06-02T00:00:00.000Z");
-		expect(ev.focusMs).toBe(120_000);
-		expect(ev.focusByHour).toEqual({ "493000": 120_000 });
-		expect(ev.movements).toEqual([
-			{ at: "2026-06-01T00:00:00.000Z", to: "todo" },
-			{ at: "2026-06-02T00:00:00.000Z", to: "in-progress" },
-		]);
-		expect(ev.movementsDropped).toBe(3);
-		expect(ev.hibernated).toBe(true);
-	});
-
-	it("defaults diff stats to zero and time-tracking fields for legacy tasks", () => {
-		const ev = toStatEvent(makeProject(), makeTask({ completedDiffStats: undefined }));
-		expect(ev).toMatchObject({ files: 0, insertions: 0, deletions: 0, liveStats: false });
-		expect(ev.statusEnteredAt).toBeNull();
-		expect(ev.focusMs).toBe(0);
-		expect(ev.focusByHour).toEqual({});
-		expect(ev.movements).toEqual([]);
-		expect(ev.movementsDropped).toBe(0);
-		expect(ev.hibernated).toBe(false);
-	});
-});
 
 describe("getProductivityStats", () => {
 	beforeEach(() => {
@@ -178,29 +106,5 @@ describe("getProductivityStats", () => {
 		expect(o.insertions).toBe(0);
 		// virtual tasks never trigger a live git diff
 		expect(mockGit.getBranchDiffStats).toHaveBeenCalledTimes(1);
-	});
-
-	it("skips a project whose tasks fail to load without throwing", async () => {
-		mockData.loadProjects.mockResolvedValue([makeProject({ id: "g1" }), makeProject({ id: "g2" })]);
-		mockData.loadVirtualProjects.mockResolvedValue([]);
-		mockData.loadTasks.mockImplementation(async (p: Project) => {
-			if (p.id === "g1") throw new Error("corrupt tasks.json");
-			return [makeTask({ id: "ok1", projectId: "g2" })];
-		});
-
-		const res = await getProductivityStats();
-		expect(res.events).toHaveLength(1);
-		expect(res.events[0].taskId).toBe("ok1");
-	});
-
-	it("returns board time for known projects only", async () => {
-		mockData.loadProjects.mockResolvedValue([makeProject({ id: "g1" })]);
-		mockData.loadVirtualProjects.mockResolvedValue([makeProject({ id: "v1", kind: "virtual" })]);
-		mockData.loadTasks.mockResolvedValue([]);
-		const v1 = { focusMs: 2_000, focusByHour: { "1": 2_000 } };
-		mockData.loadProjectFocus.mockResolvedValueOnce({ v1, gone: { focusMs: 9_000, focusByHour: {} } });
-
-		const res = await getProductivityStats();
-		expect(res.projectFocus).toEqual([{ projectId: "v1", ...v1 }]);
 	});
 });

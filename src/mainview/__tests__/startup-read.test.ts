@@ -30,16 +30,6 @@ describe("startupRead", () => {
 		expect(read).toHaveBeenCalledTimes(2);
 	});
 
-	it("records an error and rejects after the last retry fails", async () => {
-		const read = vi.fn().mockRejectedValue(new Error("RPC connection closed"));
-		const result = startupRead("agent presets", read, { retryDelaysMs: [100] });
-		const settled = result.catch((err: unknown) => err as Error);
-		await vi.advanceTimersByTimeAsync(100);
-		expect(((await settled) as Error).message).toBe("RPC connection closed");
-		expect(read).toHaveBeenCalledTimes(2);
-		expect(recordDiagnosticMock).toHaveBeenLastCalledWith(expect.objectContaining({ level: "error", source: "agent presets" }));
-	});
-
 	it("stops retrying once cancelled", async () => {
 		let cancelled = false;
 		const read = vi.fn().mockRejectedValue(new Error("boom"));

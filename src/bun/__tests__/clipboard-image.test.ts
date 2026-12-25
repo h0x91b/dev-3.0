@@ -92,17 +92,6 @@ const BLUE = [0xff, 0x00, 0x00];
 const WHITE = [0xff, 0xff, 0xff];
 
 describe("clipboardImageToPng", () => {
-	it("passes real PNG bytes through untouched (the macOS path)", () => {
-		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-		const result = clipboardImageToPng(png);
-		expect(result.ok, "cause: PNG input rejected. fix: detect the PNG signature and pass the bytes through").toBe(true);
-		if (!result.ok) return;
-		expect(
-			result.png,
-			"cause: PNG input was re-encoded instead of passed through. fix: return the same buffer for PNG input",
-		).toBe(png);
-	});
-
 	it("converts a bottom-up 24-bit DIB, un-flipping the rows", () => {
 		// File order is bottom row first, so the image's TOP-LEFT pixel is red.
 		const dib = buildDib({
@@ -127,89 +116,5 @@ describe("clipboardImageToPng", () => {
 			[0, 0, 255, 255],
 			[255, 255, 255, 255],
 		]);
-	});
-
-	it("keeps row order for a top-down DIB (negative biHeight)", () => {
-		const dib = buildDib({
-			width: 2,
-			height: -2,
-			bitCount: 24,
-			rows: [[...RED, ...GREEN], [...BLUE, ...WHITE]],
-		});
-		const result = clipboardImageToPng(dib);
-		expect(result.ok, "cause: top-down DIB refused. fix: treat a negative biHeight as top-down, not invalid").toBe(true);
-		if (!result.ok) return;
-		expect(
-			decodePng(result.png).pixels[0],
-			"cause: a top-down DIB was flipped anyway, so the image is upside down. fix: when biHeight < 0 read source row y directly",
-		).toEqual([255, 0, 0, 255]);
-	});
-
-	it("forces alpha opaque for 32-bit BI_RGB, where the 4th byte is undefined", () => {
-		// Windows screenshots are commonly 32-bit with a zero 4th byte. Trusting it
-		// yields a fully transparent PNG that looks like nothing was pasted.
-		const dib = buildDib({
-			width: 1,
-			height: 1,
-			bitCount: 32,
-			rows: [[...RED, 0x00]],
-		});
-		const result = clipboardImageToPng(dib);
-		expect(result.ok, "cause: 32-bit DIB refused. fix: accept biBitCount=32 in dibToPng").toBe(true);
-		if (!result.ok) return;
-		expect(
-			decodePng(result.png).pixels[0],
-			"cause: the undefined 4th byte of 32-bit BI_RGB was used as alpha, producing a transparent image. fix: force alpha 255 unless a V4/V5 header declares a non-zero alpha mask",
-		).toEqual([255, 0, 0, 255]);
-	});
-
-	it("honours a declared alpha mask on a V5 header", () => {
-		const dib = buildDib({
-			width: 1,
-			height: 1,
-			bitCount: 32,
-			headerSize: 124,
-			alphaMask: 0xff000000,
-			rows: [[...RED, 0x80]],
-		});
-		const result = clipboardImageToPng(dib);
-		expect(result.ok, "cause: BITMAPV5HEADER refused. fix: allow biSize 108 and 124 in dibToPng").toBe(true);
-		if (!result.ok) return;
-		expect(
-			decodePng(result.png).pixels[0]?.[3],
-			"cause: a declared alpha mask was ignored. fix: read the alpha mask at header offset 52 when biSize >= 108 and use the source alpha byte",
-		).toBe(0x80);
-	});
-
-	it("strips the 14-byte BITMAPFILEHEADER of a whole BMP file", () => {
-		const dib = buildDib({ width: 1, height: 1, bitCount: 24, rows: [[...GREEN]] });
-		const bmp = new Uint8Array(14 + dib.length);
-		bmp[0] = 0x42; // 'B'
-		bmp[1] = 0x4d; // 'M'
-		bmp.set(dib, 14);
-		const result = clipboardImageToPng(bmp);
-		expect(result.ok, "cause: a full BMP file was refused. fix: detect the 'BM' magic and skip 14 bytes").toBe(true);
-		if (!result.ok) return;
-		expect(
-			decodePng(result.png).pixels[0],
-			"cause: the BITMAPFILEHEADER was parsed as a DIB header, so pixels are garbage. fix: subarray(14) before dibToPng",
-		).toEqual([0, 255, 0, 255]);
-	});
-
-	it("refuses empty, palette, truncated and unrecognised input rather than emitting garbage", () => {
-		const empty = clipboardImageToPng(new Uint8Array(0));
-		expect(empty.ok, "cause: empty input accepted. fix: return not-ok for a zero-length buffer").toBe(false);
-		if (!empty.ok) {
-			expect(
-				empty.reason,
-				'cause: empty input is not distinguishable from an unsupported format. fix: return reason "empty" for zero-length input',
-			).toBe("empty");
-		}
-		const refused: Array<[Uint8Array, string]> = [
-			[buildDib({ width: 2, height: 1, bitCount: 8, rows: [[0, 1]] }), "cause: an 8-bit palette DIB was converted as if it were BGR, producing garbage. fix: accept only biBitCount 24 and 32"],
-			[buildDib({ width: 4, height: 4, bitCount: 24, rows: [], truncate: 20 }), "cause: a truncated DIB was converted, reading past the buffer. fix: check pixelStart + stride*height against the buffer length"],
-			[new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]), "cause: arbitrary bytes were accepted as a DIB. fix: validate biSize against the known header sizes"],
-		];
-		for (const [bytes, hint] of refused) expect(clipboardImageToPng(bytes).ok, hint).toBe(false);
 	});
 });

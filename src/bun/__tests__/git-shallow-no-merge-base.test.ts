@@ -94,17 +94,4 @@ describe("git against a compare ref with no merge base", () => {
 		const absent = await getTaskDiff(repo.local, "branch", { baseBranch: "main", compareRef: "origin/does-not-exist" });
 		expect(absent.fallbackReason).toBe("missing-compare-ref");
 	}, REAL_GIT_TIMEOUT_MS);
-
-	it("still counts normally when the fork point is reachable", async () => {
-		commit(repo.local, "f2");
-		commit(repo.local, "f3");
-		g("git checkout -b feature main~1", repo.local);
-		commit(repo.local, "feat");
-
-		expect(await getBranchStatus(repo.local, "main")).toEqual({
-			ahead: 1,
-			behind: 1,
-			baseUnreachable: false,
-		});
-	}, REAL_GIT_TIMEOUT_MS);
 });

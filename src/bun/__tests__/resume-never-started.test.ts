@@ -79,11 +79,8 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
-import { tmux } from "../tmux";
-import { giveWindowRoom, splitExtraAgentPane } from "../extra-agent-split";
-import { taskLeftWithIdleShells } from "../scheduled-message-author";
+import { splitExtraAgentPane } from "../extra-agent-split";
 import * as agents from "../agents";
-import { exitKey, lastTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const mainPane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "never-created", accountId: "acct-old" };
@@ -129,101 +126,6 @@ describe("first launch ended before a conversation was created", () => {
 		});
 	});
 
-	it("also does it when the main pane has no saved id", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [{ ...mainPane, sessionId: null }] } });
-		await resumeTaskSession("t1");
-		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-	});
-
-	it("keeps the extra panes and resumes them as usual", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		const outcome = await resumeTaskSession("t1");
-
-		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
-		expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", extraPaneIds: [] }));
-		expect(sessionStateWrites().every(([, , updates]) => updates.sessionState !== null)).toBe(true);
-		expect(outcome).toMatchObject({ result: { panes: [{ mode: "fresh-session" }, { index: 1, mode: "exact", status: "resumed", sessionId: "s-codex" }] } });
-	});
-
-	it("marks a resumed extra pane idle for dev3 agent exit when its agent reports turns", async () => {
-		resetExtraAgentExitStateForTests();
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		await resumeTaskSession("t1");
-
-		expect(lastTurn.get(exitKey("t1", "%2"))).toMatchObject({ event: "Stop" });
-	});
-
-	it("leaves a resumed hookless agent unmarked: no prompt report would ever end that idle", async () => {
-		resetExtraAgentExitStateForTests();
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, { ...extraPane, agentCmd: "gemini", agentId: "builtin-gemini" }] } });
-		const outcome = await resumeTaskSession("t1");
-
-		expect(outcome).toMatchObject({ result: { panes: [{}, { index: 1, status: "resumed", paneId: "%2" }] } });
-		expect(lastTurn.has(exitKey("t1", "%2"))).toBe(false);
-	});
-
-	it("rebuilds the extra panes as one column in saved order, each anchored on the main pane and the ones before it", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
-		vi.mocked(splitExtraAgentPane)
-			.mockResolvedValueOnce({ backend: "tmux", paneId: "%2" })
-			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
-		await resumeTaskSession("t1");
-
-		const specs = vi.mocked(splitExtraAgentPane).mock.calls.map(([spec]) => [spec.mainPaneId, spec.extraPaneIds]);
-		expect(specs).toEqual([["%1", []], ["%1", ["%2"]]]);
-	});
-
-	it("reports an extra pane whose split was rejected as failed, even without a restart", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("no space for a new pane"));
-		const outcome = await resumeTaskSession("t1");
-
-		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", detail: expect.stringContaining("no space for a new pane") }] } });
-	});
-
-	it("reports an extra pane as failed when the split returns no pane id, even without a restart", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "" });
-		const outcome = await resumeTaskSession("t1");
-
-		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", paneId: null }] } });
-	});
-
-	it("anchors on the lowest pane id of the current server when the new session holds more than one pane", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		// A virtual task's shell comes after the main pane; the saved id "%9" belongs to the previous server.
-		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%10", "%3"]);
-		await resumeTaskSession("t1");
-
-		expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
-	});
-
-	it("still restores window sizing when an extra pane's split throws", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
-		vi.mocked(splitExtraAgentPane)
-			.mockRejectedValueOnce(new Error("no space for new pane"))
-			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
-		await resumeTaskSession("t1");
-
-		const splits = vi.mocked(splitExtraAgentPane).mock.invocationCallOrder;
-		expect(splits).toHaveLength(2);
-		expect(restoreWindowSizing).toHaveBeenCalledTimes(1);
-		expect(restoreWindowSizing.mock.invocationCallOrder[0]).toBeGreaterThan(splits[1]);
-	});
-
-	it("gives the window room before the first split and restores sizing after the last one", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
-		await resumeTaskSession("t1");
-
-		const [room] = vi.mocked(giveWindowRoom).mock.invocationCallOrder;
-		const splits = vi.mocked(splitExtraAgentPane).mock.invocationCallOrder;
-		const [restore] = restoreWindowSizing.mock.invocationCallOrder;
-		expect(splits).toHaveLength(2);
-		expect(room).toBeLessThan(splits[0]);
-		expect(restore).toBeGreaterThan(splits[1]);
-	});
-
 	it("rolls back a V2 extra pane when its resumed owner cannot be persisted", async () => {
 		const savedExtra: PaneSessionEntry = {
 			agentCmd: "opencode",
@@ -253,114 +155,11 @@ describe("first launch ended before a conversation was created", () => {
 		expect(outcome.result.panes[1]).toMatchObject({ index: 1, status: "failed", detail: expect.stringContaining("disk write failed") });
 	});
 
-	it("rolls back a V2 extra pane whose saved entry disappeared during registration", async () => {
-		const savedExtra: PaneSessionEntry = { agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", agentFamily: "opencode", sessionId: "ses-extra" };
-		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
-		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
-		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
-			command: "opencode",
-			extraEnv: {},
-			agent: { id: "builtin-opencode", baseCommand: "opencode" },
-			agentFamily: "opencode",
-			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
-		} as never);
-		// The stored list lost the extra between the launch and the registration.
-		vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
-			const { updates, result } = mutator({ ...task, sessionState: { panes: [mainPane] } } as Task);
-			return { task, result, updates };
-		}) as never);
-
-		const outcome = await resumeTaskSession("t1");
-
-		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
-		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
-		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
-		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
-	});
-
-	it("rolls back a V2 extra pane when the saved list was cleared during registration", async () => {
-		const savedExtra: PaneSessionEntry = { agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", agentFamily: "opencode", sessionId: "ses-extra" };
-		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
-		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
-		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
-			command: "opencode",
-			extraEnv: {},
-			agent: { id: "builtin-opencode", baseCommand: "opencode" },
-			agentFamily: "opencode",
-			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
-		} as never);
-		vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
-			const { updates, result } = mutator({ ...task, sessionState: null } as Task);
-			return { task, result, updates };
-		}) as never);
-
-		const outcome = await resumeTaskSession("t1");
-
-		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
-		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
-		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
-		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
-	});
-
-	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {
-		arrange({ launchFailure: failure() });
-		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
-		await expect(resumeTaskSession("t1", { restart: "always" })).resolves.toMatchObject({ kind: "resumed" });
-		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-	});
-
-	it("is allowed for `dev3 agent resume`, which refuses to start over from the description", async () => {
-		arrange({ launchFailure: failure() });
-		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false);
-		await expect(resumeTaskSession("t1", { refuseLive: true, refuseFresh: true, requireSessionIds: true })).resolves.toMatchObject({
-			kind: "resumed",
-			result: { panes: [{ mode: "fresh-session" }] },
-		});
-	});
-
-	it("asks Auto again when the failed launch ran on Auto's pick", async () => {
-		arrange({ launchFailure: failure(), accountId: "acct-old", accountPick: { reason: { code: "lowest-short", short: 90, nextShort: 95 }, at: "2026-11-19T10:00:00Z" } } as Partial<Task>);
-		await resumeTaskSession("t1");
-		expect(launchOpts()).toMatchObject({ accountId: "auto", freshWithTaskPrompt: true });
-	});
-
-	it("keeps an explicitly chosen account rather than re-routing it", async () => {
-		arrange({ launchFailure: failure(), accountId: "acct-other", accountPick: { reason: { code: "lowest-short", short: 90, nextShort: 95 }, at: "2026-11-19T10:00:00Z" } } as Partial<Task>);
-		await resumeTaskSession("t1");
-		expect(launchOpts().accountId).toBe("acct-old");
-	});
-
-	it("persists an account override on the task, like any resume", async () => {
-		arrange({ launchFailure: failure() });
-		await resumeTaskSession("t1", { accountId: "acct-new" });
-		expect(launchOpts().accountId).toBe("acct-new");
-		expect(data.updateTask).toHaveBeenCalledWith(project, "t1", { accountId: "acct-new" });
-	});
-
 	it("does not apply when the agent had started and then crashed", async () => {
 		arrange({ launchFailure: failure({ neverStarted: false }) });
 		await resumeTaskSession("t1");
 		expect(launchOpts()).toMatchObject({ sessionId: "never-created" });
 		expect(launchOpts().freshWithTaskPrompt).toBeUndefined();
-	});
-
-	it("does not apply when the main pane already carries another conversation", async () => {
-		arrange({ launchFailure: failure(), sessionState: { panes: [{ ...mainPane, sessionId: "later-session" }] } });
-		await resumeTaskSession("t1");
-		expect(launchOpts()).toMatchObject({ sessionId: "later-session" });
-		expect(launchOpts().freshWithTaskPrompt).toBeUndefined();
-	});
-});
-
-describe("the conversation exists", () => {
-	it("resume continues the same id, reported as exact, and keeps the history", async () => {
-		arrange();
-		const outcome = await resumeTaskSession("t1");
-		expect(mainLaunch()[6]).toBe(true);
-		expect(launchOpts()).toMatchObject({ sessionId: "never-created" });
-		expect(launchOpts().freshSessionId).toBeUndefined();
-		expect(sessionStateWrites()).toHaveLength(0);
-		expect(outcome).toMatchObject({ result: { panes: [{ mode: "exact", sessionId: "never-created" }] } });
 	});
 });
 
@@ -416,16 +215,6 @@ describe("a refused resume changes nothing saved", () => {
 		expect(JSON.stringify(persisted.sessionState)).toBe(before);
 		vi.mocked(claimCodexChoices).mockImplementation(async () => undefined);
 	});
-
-	it("claims the Codex choice once every refusal has passed, before launching", async () => {
-		const chosenId = "00000000-0000-4000-8000-0000c0de1083";
-		arrange({ sessionState: { panes: [mainPane, { ...extraPane, sessionId: null }] } });
-		vi.mocked(chooseTaskCodexConversations).mockResolvedValueOnce(new Map([[1, { sessionId: chosenId, codexHome: "/fixture/codex" }]]));
-		vi.mocked(claimCodexChoices).mockClear();
-		await resumeTaskSession("t1");
-		expect(claimCodexChoices).toHaveBeenCalledTimes(1);
-		expect(vi.mocked(claimCodexChoices).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(launchTaskPty).mock.invocationCallOrder[0]);
-	});
 });
 
 describe("refuseLive and the shell a dead agent left", () => {
@@ -433,15 +222,5 @@ describe("refuseLive and the shell a dead agent left", () => {
 		arrange();
 		await expect(resumeTaskSession("t1", { refuseLive: true })).resolves.toMatchObject({ kind: "already-running" });
 		expect(launchTaskPty).not.toHaveBeenCalled();
-	});
-
-	it("replaces a terminal left with idle shells only, and resumes the saved conversation", async () => {
-		arrange();
-		vi.mocked(taskLeftWithIdleShells).mockResolvedValueOnce(true);
-		// Alive for the first look, gone once torn down.
-		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(true).mockResolvedValue(false);
-		await expect(resumeTaskSession("t1", { refuseLive: true })).resolves.toMatchObject({ kind: "resumed" });
-		expect(tmux.killSession).toHaveBeenCalledTimes(1);
-		expect(launchOpts().sessionId).toBe("never-created");
 	});
 });

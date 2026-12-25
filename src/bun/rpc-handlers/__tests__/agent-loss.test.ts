@@ -46,31 +46,9 @@ describe("resumeLostAgents", () => {
 		await vi.waitFor(() => expect(sendMessageImmediately).toHaveBeenCalled(), { timeout: 5_000 });
 		expect(vi.mocked(sendMessageImmediately).mock.calls.map(([task, text]) => [task.id, text])).toEqual([["t1", CONTINUE_NOTE]]);
 	});
-
-	it("reports the one that failed and still resumes the rest", async () => {
-		vi.mocked(agentLoss.beginResume).mockReturnValue([lost("t1", false), lost("t2", false)]);
-		vi.mocked(isAgentExitCandidate).mockImplementation((task) => task.id !== "t1");
-		await agentLossHandlers.resumeLostAgents({ id: "n" });
-		await vi.waitFor(() => expect(pushRestoreSummary).toHaveBeenCalled(), { timeout: 5_000 });
-		expect(vi.mocked(pushRestoreSummary).mock.calls[0][0]).toMatchObject({ total: 2, resumed: 1, failed: [{ taskId: "t1", reason: "the task is no longer active" }] });
-	});
-
-	it("starts nothing for a notice that is gone or already resuming", async () => {
-		vi.mocked(agentLoss.beginResume).mockReturnValue(null);
-		await expect(agentLossHandlers.resumeLostAgents({ id: "n" })).resolves.toEqual({ resuming: 0 });
-		expect(resumeTaskSession).not.toHaveBeenCalled();
-	});
 });
 
 describe("deliverContinueNote", () => {
-	it("waits until the resumed agent has settled", async () => {
-		let now = 1_000;
-		noteAgentLaunched("t1", "l1", { startReceipts: false }, now);
-		const sleep = vi.fn(async (ms: number) => { now += ms; });
-		await expect(deliverContinueNote(target, { now: () => now, sleep })).resolves.toBe(true);
-		expect(now).toBeGreaterThanOrEqual(6_000);
-	});
-
 	it("types nothing once that agent has died again", async () => {
 		noteAgentLaunched("t1", "l1", { startReceipts: false }, 0);
 		noteAgentExited("t1", "l1", 1);

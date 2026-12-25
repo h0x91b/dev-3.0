@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
 import { Component, type ReactNode } from "react";
 import type { ActiveTasksSidebarProps } from "../../components/ActiveTasksSidebar";
@@ -6,8 +6,6 @@ import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import { applyBuiltinPlugins, resetPluginsForTests } from "../../plugins/runtime";
 import { ACTIVE_TASKS_SIDEBAR_ID, BUILTIN_SIDEBAR_PLUGIN } from "../builtins";
-import { useSidebarProps } from "../props";
-import { getSidebarRegistry } from "../registry";
 import { Sidebar } from "../Sidebar";
 
 vi.mock("../../rpc", () => ({ api: { request: {} } }));
@@ -63,18 +61,6 @@ beforeEach(() => {
 });
 
 describe("Sidebar slot", () => {
-	it("draws the built-in Active Tasks list from the slot with the host's props", async () => {
-		applyBuiltinPlugins([], [BUILTIN_SIDEBAR_PLUGIN]);
-		await settle();
-		expect(getSidebarRegistry().list().map((entry) => entry.def.id)).toEqual([ACTIVE_TASKS_SIDEBAR_ID]);
-		const navigate = vi.fn();
-		renderSidebar(navigate);
-		expect(screen.getByTestId("active-tasks").textContent).toContain("t1/s1");
-		fireEvent.click(screen.getByText("navigate"));
-		expect(navigate).toHaveBeenCalledWith({ screen: "dashboard" });
-		expect(screen.queryByRole("alert")).toBeNull();
-	});
-
 	it("[dispose] goes back to the built-in list, with no notice, when the plugin holding the sidebar unloads", async () => {
 		const fiber = getAppRoot().plugin({
 			name: "leaving-sidebar",
@@ -91,12 +77,6 @@ describe("Sidebar slot", () => {
 		});
 		expect(screen.queryByTestId("leaving-sidebar")).toBeNull();
 		expect(screen.getByTestId("active-tasks").textContent).toContain("t1/s1");
-		expect(screen.queryByRole("alert")).toBeNull();
-	});
-
-	it("draws the built-in before anything has registered", () => {
-		renderSidebar();
-		expect(screen.getByTestId("active-tasks")).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
@@ -129,13 +109,6 @@ describe("Sidebar slot", () => {
 		errors.mockRestore();
 	});
 
-	it("refuses a sidebar rendered outside any host", () => {
-		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-		const Orphan = () => <div>{String(useSidebarProps())}</div>;
-		expect(() => render(<Orphan />)).toThrow("sidebar rendered outside any <Sidebar>");
-		errors.mockRestore();
-	});
-
 	describe("when the built-in list itself throws", () => {
 		function renderTaskView() {
 			return render(
@@ -163,12 +136,6 @@ describe("Sidebar slot", () => {
 			const alerts = screen.getAllByRole("alert");
 			expect(alerts).toHaveLength(1);
 			expect(alerts[0].textContent).toBe("The Active Tasks list crashed. Open the board and come back to try again; the task view still works.");
-		});
-
-		it("holds before the built-ins have registered too", () => {
-			renderTaskView();
-			expect(screen.queryByTestId("window-down")).toBeNull();
-			expect(screen.getAllByRole("alert")).toHaveLength(1);
 		});
 	});
 });

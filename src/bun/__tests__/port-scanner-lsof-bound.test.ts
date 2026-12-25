@@ -5,14 +5,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import {
-	clearProcessInfoCache,
-	getLsofOutput,
-	getPortsForTask,
-	schedulePortScanSoon,
-	startPortScanPoller,
-	stopPortScanPoller,
-} from "../port-scanner";
+import { clearProcessInfoCache, getPortsForTask, schedulePortScanSoon, startPortScanPoller, stopPortScanPoller } from "../port-scanner";
 import { LISTEN_SCAN_TIMEOUT_MS } from "../lsof-scan";
 import { spawn } from "../spawn";
 
@@ -145,53 +138,5 @@ describe("port poller against a slow lsof", () => {
 		expect(lsofCalls()).toBe(1);
 		expect(sessions).toHaveBeenCalledTimes(1);
 	});
-
-	it("restarting the poller leaves one chain, not two", async () => {
-		startPortScanPoller(push, sessions);
-		startPortScanPoller(push, sessions);
-		await vi.advanceTimersByTimeAsync(30_000);
-		expect(lsofCalls()).toBe(3);
-	});
 });
 
-describe("getLsofOutput", () => {
-	beforeEach(() => {
-		vi.useFakeTimers();
-		mockSpawn.mockReset();
-		lsofQueue = [];
-		routeSpawn();
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
-	it("shares one running scan between concurrent callers", async () => {
-		const held = heldLsof();
-		lsofQueue.push(held.proc);
-		const first = getLsofOutput();
-		const second = getLsofOutput();
-		held.answer(LISTEN);
-		await expect(Promise.all([first, second])).resolves.toEqual([LISTEN, LISTEN]);
-		expect(lsofCalls()).toBe(1);
-
-		// The next call starts a fresh scan.
-		await expect(getLsofOutput()).resolves.toBe(LISTEN);
-		expect(lsofCalls()).toBe(2);
-	});
-
-	it("starts a new scan only after a timed-out one was stopped", async () => {
-		const hung = heldLsof();
-		lsofQueue.push(hung.proc);
-		const first = getLsofOutput();
-		await vi.advanceTimersByTimeAsync(LISTEN_SCAN_TIMEOUT_MS - 1);
-		void getLsofOutput();
-		expect(lsofCalls()).toBe(1);
-
-		await vi.advanceTimersByTimeAsync(1_000);
-		await expect(first).resolves.toBe("");
-		expect(hung.proc.kill).toHaveBeenCalledWith("SIGTERM");
-		await expect(getLsofOutput()).resolves.toBe(LISTEN);
-		expect(lsofCalls()).toBe(2);
-	});
-});

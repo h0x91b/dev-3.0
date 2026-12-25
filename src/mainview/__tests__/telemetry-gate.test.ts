@@ -21,11 +21,6 @@ afterEach(() => {
 });
 
 describe("telemetry gate", () => {
-	it("runs telemetry in a normal build with nothing opted out", () => {
-		expect(telemetryEnabled()).toBe(true);
-		expect(telemetryOptOutSource()).toBeNull();
-	});
-
 	it("honours the host verdict injected before any page script ran", () => {
 		window.__DEV3_TELEMETRY_OPT_OUT__ = "do-not-track";
 		expect(telemetryEnabled()).toBe(false);

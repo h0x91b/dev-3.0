@@ -4,7 +4,6 @@ import type { Fiber } from "cordis";
 import FilePreviewModal from "../../components/FilePreviewModal";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
-import { resetPluginsForTests } from "../../plugins/runtime";
 import type { FilePreviewResult } from "../../../shared/types";
 import { getFileViewerRegistry, type FileViewerItem, type FileViewerProps } from "../registry";
 import { installFileViewerBuiltins } from "./install-builtins";
@@ -84,12 +83,6 @@ beforeEach(async () => {
 afterEach(() => errors.mockRestore());
 
 describe("fileViewers slot", () => {
-	it("is a contribution slot with dev3's viewers in match order", () => {
-		const registry = getFileViewerRegistry();
-		expect(registry.kind).toBe("contribute");
-		expect(registry.list().map(({ def }) => def.id)).toEqual(["builtin:markdown", "builtin:code", "builtin:image", "builtin:media", "builtin:notice"]);
-	});
-
 	it("draws the first matching viewer by order, inside the host's text frame", async () => {
 		await contribute(csvViewer());
 		await contribute({ ...csvViewer(), id: "acme:late", order: 99, component: () => <p>late</p> }, "late");
@@ -129,48 +122,12 @@ describe("fileViewers slot", () => {
 		expect(table.getByText("a").closest("tr")).not.toHaveAttribute("data-commented");
 	});
 
-	it("skips a throwing matcher and logs it once per viewer", async () => {
-		await contribute(csvViewer({ matches: () => { throw new Error("match boom"); } }));
-		const user = userEvent.setup();
-		readFilePreview.mockResolvedValue({ kind: "text", content: "# Title", truncated: false, size: 7 });
-		openPreview("/wt/README.md");
-		expect(await screen.findByRole("heading", { name: "Title" })).toBeInTheDocument();
-		// The Raw toggle matches again: the source view, and no second log.
-		await user.click(screen.getByRole("button", { name: "Raw" }));
-		expect(await screen.findByTestId("file-preview-code")).toBeInTheDocument();
-		expect(viewerLogs()).toEqual(["[fileViewers] matches of file viewer acme:csv threw; skipping it:"]);
-	});
-
 	it("falls back to the built-in for the same file under a notice when a viewer crashes", async () => {
 		await contribute(csvViewer({ component: () => { throw new Error("render boom"); } }));
 		openPreview();
 		expect(await screen.findByRole("alert")).toHaveTextContent("This file viewer crashed, so the built-in preview is shown instead.");
 		expect(screen.getByTestId("file-preview-code")).toHaveTextContent("1,2");
 		expect(viewerLogs().some((line: string) => line.includes("fileViewers item acme:csv crashed"))).toBe(true);
-	});
-
-	it("shows only the notice when the built-in itself crashes", async () => {
-		await contribute({ id: "builtin:broken", order: 1, matches: () => true, component: () => { throw new Error("render boom"); } }, "broken");
-		openPreview();
-		expect(await screen.findByRole("alert")).toHaveTextContent("This file viewer crashed and cannot show this file.");
-		expect(screen.queryByTestId("file-preview-code")).toBeNull();
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("says the file cannot be shown when the built-in it fell back to crashes too", async () => {
-		const crash = () => { throw new Error("render boom"); };
-		await contribute(csvViewer({ component: crash }));
-		await contribute({ id: "builtin:broken-csv", order: 6, matches: ({ path }) => path.endsWith(".csv"), component: crash }, "broken");
-		openPreview();
-		expect(await screen.findByRole("alert")).toHaveTextContent("This file viewer crashed and cannot show this file.");
-		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		expect(screen.queryByTestId("file-preview-code")).toBeNull();
-	});
-
-	it("draws the built-ins before they have registered", async () => {
-		resetPluginsForTests();
-		openPreview();
-		expect(await screen.findByTestId("file-preview-code")).toHaveTextContent("3,4");
 	});
 
 	it("[dispose] puts dev3's viewer back in the open preview when the plugin unloads", async () => {

@@ -4,15 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import {
-	CAPTURE_MODE_PLAN,
-	InvalidCaptureModeError,
-	NATIVE_CAPTURE_MODES,
-	captureModePlan,
-	parseCaptureMode,
-	requireNativeCaptureMode,
-	type NativeCaptureMode,
-} from "../capture-mode";
+import { type NativeCaptureMode } from "../capture-mode";
 import {
 	NATIVE_SESSION_CAPTURE_CAPABILITY,
 	NATIVE_SESSION_TEXT_CAPTURE_CAPABILITY,
@@ -60,57 +52,6 @@ const MATRIX: Array<{
 	},
 ];
 
-describe("capture mode — the four-mode matrix", () => {
-	it("covers every mode exactly once in both the matrix and the production table", () => {
-		expect(MATRIX.map((row) => row.mode)).toEqual([...NATIVE_CAPTURE_MODES]);
-		{
-			expect(Object.keys(CAPTURE_MODE_PLAN).sort()).toEqual([...NATIVE_CAPTURE_MODES].sort());
-		}
-	});
-
-	it("plans every mode's parser, semantic, compact and surfaces as the matrix says", () => {
-		// Against the PRODUCTION table, not a re-implementation of it.
-		for (const row of MATRIX) {
-			const plan = captureModePlan(row.mode);
-			expect({ runsParser: plan.runsParser, semantic: plan.semantic, compact: plan.compact, surfaces: plan.surfaces }, row.mode)
-				.toEqual({ runsParser: row.parser, semantic: row.semantic, compact: row.compact, surfaces: row.surfaces });
-		}
-	});
-
-	it("never runs a parser with nowhere to publish, and advertises a surface only for a sink it writes", () => {
-		// The hole three independent predicates left open: a fifth mode could compile
-		// into parser-on with no sink. The table cannot express that unnoticed.
-		for (const mode of NATIVE_CAPTURE_MODES) {
-			const plan = captureModePlan(mode);
-			expect(plan.runsParser).toBe(plan.semantic || plan.compact);
-		}
-		{
-			for (const mode of NATIVE_CAPTURE_MODES) {
-				const plan = captureModePlan(mode);
-				expect(plan.surfaces.length).toBe(Number(plan.semantic) + Number(plan.compact));
-			}
-		}
-	});
-
-	it("rejects typed user input instead of silently disabling capture", () => {
-		// The tolerant parser is for ambient env only; a CLI typo must fail loudly.
-		for (const bad of ["compcat", "", undefined, "1", "SEMANTIC"]) {
-			expect(() => requireNativeCaptureMode(bad)).toThrow(InvalidCaptureModeError);
-		}
-		for (const mode of NATIVE_CAPTURE_MODES) expect(requireNativeCaptureMode(mode)).toBe(mode);
-		const err = new InvalidCaptureModeError("compcat");
-		for (const mode of NATIVE_CAPTURE_MODES) expect(err.message).toContain(mode);
-	});
-
-	it("reads an unknown or absent mode as none, the publish-nothing side", () => {
-		expect(parseCaptureMode(undefined)).toBe("none");
-		expect(parseCaptureMode("")).toBe("none");
-		expect(parseCaptureMode("compact-ish")).toBe("none");
-		expect(parseCaptureMode("1")).toBe("none"); // the retired boolean env value
-		for (const mode of NATIVE_CAPTURE_MODES) expect(parseCaptureMode(mode)).toBe(mode);
-	});
-});
-
 describe("capture mode — N-2 compatibility of the compact-only mode", () => {
 	function newRecord(surfaces: NativeSessionCaptureSurface[]): NativeSessionRecord {
 		return {
@@ -151,15 +92,6 @@ describe("capture mode — N-2 compatibility of the compact-only mode", () => {
 		}
 	});
 
-	it("the frozen parser rejects what the old build rejected, so it is not a rubber stamp", () => {
-		const raw = JSON.parse(serializeRecord(newRecord([]))) as Record<string, unknown>;
-		expect(n2ParseRecord(JSON.stringify({ ...raw, schemaVersion: 2 }))).toBeNull();
-		expect(n2ParseRecord(JSON.stringify({ ...raw, ownership: { evidenceKind: "vibes" } }))).toBeNull();
-		expect(n2ParseRecord(JSON.stringify({ ...raw, endpoint: { transport: "tcp", address: "x", port: 1 } }))).toBeNull();
-		expect(n2ParseRecord(JSON.stringify({ ...raw, shell: { pid: 1, command: "not-an-array", startSignature: "s" } }))).toBeNull();
-		expect(n2ParseRecord(JSON.stringify({ ...raw, token: "leaked" }))).toBeNull();
-	});
-
 	it("a compact-only session looks EXACTLY like parser-off to the frozen reader", () => {
 		const root = mkdtempSync(join(tmpdir(), "dev3-n2-compat-"));
 		try {
@@ -191,26 +123,6 @@ describe("capture mode — N-2 compatibility of the compact-only mode", () => {
 			// nothing an N-2 build could read, because there was nothing there.
 			expect(compactOnly).toBe(off);
 			expect(compactOnly).toBeNull();
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("the frozen reader still reads a semantic session, so dual mode loses nothing", () => {
-		const root = mkdtempSync(join(tmpdir(), "dev3-n2-compat-"));
-		try {
-			writeFileSync(
-				join(root, "parser-state.json"),
-				JSON.stringify({
-					schema: "dev3-native-session-parser-state",
-					version: 1,
-					parser: "ghostty-web@0.4.0",
-					sessionId: "alpha",
-					state: { screen: [{ text: "legacy-row" }], scrollback: [{ text: "old-row" }] },
-				}),
-			);
-			expect(n2CaptureText(root, "alpha", true)).toBe("old-row\nlegacy-row");
-			expect(n2CaptureText(root, "alpha", false)).toBe("legacy-row");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

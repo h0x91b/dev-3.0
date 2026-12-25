@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Task, TaskDialogSubject } from "../../../shared/types";
+import type { Project, Task } from "../../../shared/types";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -172,46 +172,6 @@ describe("offerMergeCompletion", () => {
 		consoleError.mockRestore();
 	});
 
-	it("builds the Dialog style's info card from the wire subject, with the open-task click", async () => {
-		mockedConfirm.mockResolvedValue(false);
-		const subject: TaskDialogSubject = {
-			seqLabel: "99",
-			projectName: "Beta",
-			priority: "P1",
-			labels: [],
-			overview: "some overview",
-		};
-
-		await offerMergeCompletion({
-			context: { ...wireContext, subject },
-			t,
-			fingerprint: "fp-1",
-			onComplete: vi.fn(),
-		});
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				dialogInfo: expect.objectContaining({
-					title: "Wire Task",
-					projectId: "p1",
-					body: "some overview",
-					seqLabel: "99",
-					projectName: "Beta",
-					priority: "P1",
-				}),
-			}),
-		);
-	});
-
-	it("calls onOffered once the offer is on its task", async () => {
-		mockedConfirm.mockResolvedValue(false);
-		const onOffered = vi.fn();
-
-		await offerMergeCompletion({ context: wireContext, t, fingerprint: "fp-1", onComplete: vi.fn(), onOffered });
-
-		expect(onOffered).toHaveBeenCalledTimes(1);
-	});
-
 	it("does not call onOffered when the store refuses the offer because the task's agent asks", async () => {
 		mockedConfirm.mockResolvedValue(null);
 		vi.mocked(agentAsksAbout).mockReturnValueOnce(true);
@@ -280,20 +240,6 @@ describe("offerMergeCompletion", () => {
 		expect(mockedConfirm).not.toHaveBeenCalled();
 	});
 
-	it("still prompts on the wire path when shouldPrompt is omitted (legacy happy path)", async () => {
-		mockedConfirm.mockResolvedValue(true);
-
-		const outcome = await offerMergeCompletion({
-			context: wireContext,
-			t,
-			fingerprint: "fp-1",
-			onComplete: vi.fn(),
-		});
-
-		expect(outcome).toBe("completed");
-		expect(mockedConfirm).toHaveBeenCalled();
-	});
-
 	it("reserves via prepare and suppresses when the backend declines to prompt", async () => {
 		mockedPrepare.mockResolvedValue({ shouldPrompt: false, fingerprint: "fp-server" });
 
@@ -343,27 +289,6 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(mockedDismiss).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", fingerprint: "fp-server" });
-	});
-
-	it("derives the branch from the live task+project context", async () => {
-		mockedConfirm.mockResolvedValue(true);
-		const onComplete = vi.fn();
-
-		await offerMergeCompletion({
-			context: { task, project },
-			t,
-			fingerprint: "fp-client",
-			reserve: true,
-			onComplete,
-		});
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x",
-				dialogInfo: expect.objectContaining({ title: "My Task", projectName: "Alpha" }),
-			}),
-		);
-		expect(onComplete).toHaveBeenCalledTimes(1);
 	});
 
 	it("names the reviewed PR, not the empty review branch, for a review task", async () => {

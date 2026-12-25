@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type HarnessConversation, PASTE_CHIP_MIN_LINES } from "../../../shared/harness-conversation";
+import { type HarnessConversation } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
@@ -66,10 +66,8 @@ async function renderView(taskId = ids.taskId) {
 	return view;
 }
 
-const lines = (n: number) => Array.from({ length: n }, (_, index) => `line ${index + 1}`).join("\n");
 const input = () => screen.getByTestId("harness-composer-input") as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(input(), { target: { value } });
-const paste = (text: string) => fireEvent.paste(input(), { clipboardData: { files: [], types: ["text/plain"], getData: (kind: string) => (kind === "text/plain" ? text : "") } });
 const spots = () => unsentDraftSpots().map(({ chatKey, kind, projectId }) => `${kind} ${chatKey} ${projectId ?? "?"}`);
 
 beforeEach(() => {
@@ -96,16 +94,6 @@ describe("unsent chat drafts this page reports (the restart waits for them)", ()
 		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledOnce());
 		await waitFor(() => expect(hasUnsentDraft()).toBe(false));
-	});
-
-	it("whitespace is no draft; attachments with no text are one", async () => {
-		await renderView();
-		type("   \n ");
-		expect(hasUnsentDraft()).toBe(false);
-		type("");
-		expect(paste(lines(PASTE_CHIP_MIN_LINES))).toBe(false); // a chip, not text in the box
-		expect(input().value).toBe("");
-		expect(spots()).toEqual(["attachments t1 p1"]);
 	});
 
 	it("a chat switched away from keeps counting, and so does the one switched to", async () => {

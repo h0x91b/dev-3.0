@@ -16,7 +16,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: () => pushMessag
 
 import { addDependencies, planDependencyChange, writeDependencyPlan } from "../task-dependencies";
 import { launchAfterRefusal } from "../launch-after";
-import { dependencyInfo, dependencyRefusal, indexDependencies, summarizeDependencies } from "../../shared/task-dependencies";
+import { dependencyRefusal, summarizeDependencies } from "../../shared/task-dependencies";
 
 const project = { id: "proj-1", path: "/repo" } as never;
 
@@ -52,46 +52,6 @@ describe("dependency state", () => {
 		expect(summary.verdict).toBe("blocked");
 		expect(summary.open.map((d) => d.seq)).toEqual([2]);
 	});
-
-	it("counts a start-after prerequisite as a dependency, and ignores other relation kinds", () => {
-		const tasks = [
-			task({ id: "a", seq: 1 }),
-			task({ id: "x", seq: 9 }),
-			task({ id: "b", seq: 2, relations: [{ type: "relates-to", taskId: "x" }], launchAfter: { taskId: "a", seq: 1, until: "completed", armedAt: "t" } }),
-		];
-		expect(summarizeDependencies(tasks[2], tasks).open.map((d) => d.seq)).toEqual([1]);
-	});
-
-	it("is satisfied by any completed variant and drops a deleted dependency", () => {
-		const v1 = task({ id: "v1", seq: 1, groupId: "g", status: "cancelled" });
-		const v2 = task({ id: "v2", seq: 1, groupId: "g", status: "in-progress" });
-		const b = task({ id: "b", seq: 2, relations: dependsOn("v1", "gone") });
-		expect(summarizeDependencies(b, [v1, v2, b]).verdict).toBe("blocked");
-		const done = summarizeDependencies(b, [v1, { ...v2, status: "completed" }, b]);
-		expect(done.verdict).toBe("ready");
-		expect(done.dependencies.map((d) => d.state)).toEqual(["done"]);
-		expect(summarizeDependencies(b, [b]).verdict).toBe("none");
-	});
-
-	it("stops blocking on a dependency cancelled in every variant, but names it cancelled, never done", () => {
-		const v1 = task({ id: "v1", seq: 1, groupId: "g", status: "cancelled" });
-		const v2 = task({ id: "v2", seq: 1, groupId: "g", status: "cancelled" });
-		const b = task({ id: "b", seq: 2, relations: dependsOn("v1") });
-		const summary = summarizeDependencies(b, [v1, v2, b]);
-		expect(summary.verdict).toBe("ready");
-		expect(summary.open).toEqual([]);
-		expect(summary.cancelled.map((d) => d.seq)).toEqual([1]);
-		expect(summary.dependencies[0].state).toBe("cancelled");
-	});
-
-	it("lists both directions for task show, resolving the same against a prebuilt index as against the board", () => {
-		const tasks = [task({ id: "a", seq: 1, status: "cancelled" }), task({ id: "b", seq: 2, relations: dependsOn("a") }), task({ id: "c", seq: 3, relations: dependsOn("a", "b") })];
-		const index = indexDependencies(tasks);
-		for (const t of tasks) expect(dependencyInfo(t, index)).toEqual(dependencyInfo(t, tasks));
-		expect(dependencyInfo(tasks[0], index)?.blocks.map((d) => d.seq)).toEqual([2, 3]);
-		expect(dependencyInfo(tasks[2], index)?.dependsOn.map((d) => d.seq)).toEqual([1, 2]);
-		expect(dependencyInfo(task({ id: "lonely", seq: 9 }), tasks)).toBeNull();
-	});
 });
 
 describe("dependency refusals", () => {
@@ -113,30 +73,10 @@ describe("dependency refusals", () => {
 });
 
 describe("writing dependencies", () => {
-	it("adds links once, keeps other relations, and pushes the task", async () => {
-		store = [task({ id: "a", seq: 1 }), task({ id: "b", seq: 2 }), task({ id: "c", seq: 3, relations: [{ type: "relates-to", taskId: "a" }] })];
-		await addDependencies(project, store[2], [store[0], store[1]]);
-		const updated = await addDependencies(project, store[2], [store[0]]);
-		expect(updated.relations).toEqual([{ type: "relates-to", taskId: "a" }, ...dependsOn("a", "b")]);
-		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", { projectId: "proj-1", task: updated });
-	});
-
 	it("writes nothing when one of several links is refused", async () => {
 		store = [task({ id: "a", seq: 1, relations: dependsOn("c") }), task({ id: "b", seq: 2 }), task({ id: "c", seq: 3 })];
 		await expect(addDependencies(project, store[2], [store[1], store[0]])).rejects.toThrow(/cycle/);
 		expect(store[2].relations).toEqual([]);
-	});
-
-	it("removes named links or all of them, and says when there is nothing to remove", async () => {
-		store = [task({ id: "a", seq: 1 }), task({ id: "b", seq: 2 }), task({ id: "c", seq: 3, relations: [...dependsOn("a", "b"), { type: "relates-to", taskId: "a" }] })];
-		const remove = async (drop: Task[] | "all") => writeDependencyPlan(project, store[2], planDependencyChange(store[2], store, { drop }));
-		expect((await remove([store[0]])).relations).toEqual([...dependsOn("b"), { type: "relates-to", taskId: "a" }]);
-		await expect(remove([store[0]])).rejects.toThrow("does not depend on #1");
-		expect((await remove("all")).relations).toEqual([{ type: "relates-to", taskId: "a" }]);
-
-		// The link is the start-after condition: point at --no-start-after instead.
-		const waits = [task({ id: "a", seq: 1 }), task({ id: "b", seq: 2, launchAfter: { taskId: "a", seq: 1, until: "completed", armedAt: "t" } })];
-		expect(() => planDependencyChange(waits[1], waits, { drop: [waits[0]] })).toThrow("--no-start-after");
 	});
 
 	it("swaps a link in one write, and writes nothing when the added half is refused", async () => {

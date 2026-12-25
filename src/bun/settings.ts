@@ -1,4 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, parseDev3ConfigId } from "../shared/dev3-agent";
 import { randomUUID } from "node:crypto";
 import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } from "../shared/auto-hibernate";
@@ -41,6 +42,9 @@ const SETTINGS_FILE = `${DEV3_HOME}/settings.json`;
  *  build would silently re-admit an excluded login. See the `auto-account-exclusions-sidecar` record. */
 const AUTO_EXCLUSIONS_FILE = `${DEV3_HOME}/auto-account-exclusions.json`;
 const AUTO_EXCLUSIONS_VERSION = 1;
+/** The dev3 launch accounts, for the same reason: an older build saves settings.json without them. */
+const LAUNCH_ACCOUNTS_FILE = `${DEV3_HOME}/dev3-launch-accounts.json`;
+const LAUNCH_ACCOUNTS_VERSION = 1;
 
 // `GlobalSettings` has a single source of truth in `src/shared/types.ts` (it is
 // the RPC schema type shared with the renderer). Re-export it here so this
@@ -193,7 +197,7 @@ function normalizeAgentEnvDefaults(val: unknown): Record<string, string> | undef
  * dev3 never stays in `defaultAgentId`, which terminal paths and older builds read: a value an S2 build wrote there
  * moves to the launch default, and the terminal default goes back to the builtin one.
  */
-function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId"> {
+function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId"> {
 	const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 	if (d.defaultAgentId === DEV3_AGENT_ID) {
 		const configId = str(d.defaultConfigId);
@@ -210,6 +214,7 @@ function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings
 		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId as string | undefined),
 		...(d.defaultLaunchAgentId === DEV3_AGENT_ID ? { defaultLaunchAgentId: DEV3_AGENT_ID } : {}),
 		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && launchConfigId && parseDev3ConfigId(launchConfigId) ? { defaultLaunchConfigId: launchConfigId } : {}),
+		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && isAutoAccountId(str(d.defaultLaunchAccountId)) ? { defaultLaunchAccountId: AUTO_ACCOUNT_ID } : {}),
 	};
 }
 
@@ -270,6 +275,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		// Both booleans are kept — an explicit false is the user choosing the panel,
 		// not the absence of a choice.
 		openArtifactsInPopup: typeof d.openArtifactsInPopup === "boolean" ? d.openArtifactsInPopup : undefined,
+		dockDev3AgentArtifacts: typeof d.dockDev3AgentArtifacts === "boolean" ? d.dockDev3AgentArtifacts : undefined,
 		// Default = the dev3 template, so only the other modes are stored.
 		artifactTemplate: d.artifactTemplate === "off" || d.artifactTemplate === "custom" || d.artifactTemplate === "disabled" ? d.artifactTemplate : undefined,
 		artifactTemplatePath: typeof d.artifactTemplatePath === "string" && d.artifactTemplatePath.trim() ? d.artifactTemplatePath.trim() : undefined,
@@ -395,6 +401,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		coordinatorLaunchConfigId: d.coordinatorLaunchAgentId === DEV3_AGENT_ID && typeof d.coordinatorLaunchConfigId === "string" && parseDev3ConfigId(d.coordinatorLaunchConfigId)
 			? d.coordinatorLaunchConfigId
 			: undefined,
+		coordinatorLaunchAccountId: d.coordinatorLaunchAgentId === DEV3_AGENT_ID && typeof d.coordinatorLaunchAccountId === "string" && d.coordinatorLaunchAccountId ? d.coordinatorLaunchAccountId : undefined,
 	};
 }
 
@@ -441,6 +448,19 @@ function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
 	return keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
 }
 
+/** What settings.json lost to an older build comes back, while its dev3 pick still stands (`normalizeSettings` drops the rest). */
+function withLaunchAccountsSidecar(raw: Record<string, unknown>): Record<string, unknown> {
+	try {
+		if (!existsSync(LAUNCH_ACCOUNTS_FILE)) return raw;
+		const saved = JSON.parse(readFileSync(LAUNCH_ACCOUNTS_FILE, "utf-8")) as { version?: unknown; default?: unknown; coordinator?: unknown };
+		if (saved?.version !== LAUNCH_ACCOUNTS_VERSION) return raw;
+		return { ...raw, defaultLaunchAccountId: raw.defaultLaunchAccountId ?? saved.default, coordinatorLaunchAccountId: raw.coordinatorLaunchAccountId ?? saved.coordinator };
+	} catch (err) {
+		log.warn("Failed to read the dev3 launch accounts file", { error: String(err) });
+		return raw;
+	}
+}
+
 /** An older build's save drops an explicit "off" for dev3 Agent; its own file still has it. */
 function withSidecars(settings: GlobalSettings): GlobalSettings {
 	const merged = withAutoExclusionsSidecar(settings);
@@ -451,7 +471,7 @@ export async function loadSettings(): Promise<GlobalSettings> {
 	try {
 		const file = Bun.file(SETTINGS_FILE);
 		if (!(await file.exists())) return withSidecars(missingSettingsDefaults());
-		return withSidecars(normalizeSettings(await file.json()));
+		return withSidecars(normalizeSettings(withLaunchAccountsSidecar(await file.json())));
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
 		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
@@ -500,6 +520,12 @@ export async function saveSettings(
 		const exclusionsTemp = `${AUTO_EXCLUSIONS_FILE}.tmp`;
 		writeFileSync(exclusionsTemp, JSON.stringify({ version: AUTO_EXCLUSIONS_VERSION, keys: settings.autoAccountExclusions ?? [] }, null, 2));
 		renameSync(exclusionsTemp, AUTO_EXCLUSIONS_FILE);
+		// Written without a pick too, once it exists: a cleared one must not come back from here.
+		const accounts = { default: settings.defaultLaunchAccountId, coordinator: settings.coordinatorLaunchAccountId };
+		if (accounts.default || accounts.coordinator || existsSync(LAUNCH_ACCOUNTS_FILE)) {
+			writeFileSync(`${LAUNCH_ACCOUNTS_FILE}.tmp`, JSON.stringify({ version: LAUNCH_ACCOUNTS_VERSION, ...accounts }, null, 2));
+			renameSync(`${LAUNCH_ACCOUNTS_FILE}.tmp`, LAUNCH_ACCOUNTS_FILE);
+		}
 		recordOwnHarnessChoice(DEV3_HOME, settings.experimentalOwnHarness);
 		// The settings.json copy stays for builds that read it but predate the sidecar.
 		const tempFile = `${SETTINGS_FILE}.tmp`;
@@ -548,7 +574,7 @@ export async function recordFavoriteUsages(
 export function loadSettingsSync(): GlobalSettings {
 	try {
 		if (!existsSync(SETTINGS_FILE)) return withSidecars(missingSettingsDefaults());
-		return withSidecars(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
+		return withSidecars(normalizeSettings(withLaunchAccountsSidecar(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8")))));
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
 		return withSidecars({ ...DEFAULT_SETTINGS });

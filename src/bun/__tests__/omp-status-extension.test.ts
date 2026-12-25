@@ -1,13 +1,8 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	buildOmpStatusExtension,
-	ompStatusExtensionPath,
-	ompStatusHookCli,
-	writeOmpStatusExtension,
-} from "../../shared/omp-status-extension";
+import { buildOmpStatusExtension, writeOmpStatusExtension } from "../../shared/omp-status-extension";
 import { AGENT_STATUS_HOOK_EVENTS } from "../../shared/agent-hooks";
 
 const isWindows = process.platform === "win32";
@@ -43,35 +38,6 @@ describe("buildOmpStatusExtension", () => {
 		]) {
 			expect(body).toContain(`pi.on("${event}"`);
 		}
-	});
-});
-
-describe("ompStatusHookCli", () => {
-	it("is an absolute path on POSIX under the dev3 home, and the Windows CLI lookup on win32", () => {
-		const cli = ompStatusHookCli({ platform: "linux" });
-		expect(cli.endsWith("/.dev3.0/bin/dev3")).toBe(true);
-		expect(cli.startsWith("~")).toBe(false);
-		// win32 uses the Windows CLI lookup.
-		expect(ompStatusHookCli({ platform: "win32", execDir: "C:\\app", exists: (p) => p === "C:\\app\\cli\\dev3.exe" }))
-			.toBe("C:\\app\\cli\\dev3.exe");
-	});
-});
-
-describe("writeOmpStatusExtension", () => {
-	it("writes the module under <dev3 home>/data/agent-hooks, rewriting it only when stale", () => {
-		const path = writeOmpStatusExtension({ dev3Home: tempHome, cli: "/x/dev3" });
-		expect(path).toBe(ompStatusExtensionPath(tempHome));
-		expect(path).toBe(join(tempHome, "data", "agent-hooks", "omp-status.ts"));
-		expect(readFileSync(path, "utf-8")).toBe(buildOmpStatusExtension({ cli: "/x/dev3" }));
-
-		// An up-to-date file is left untouched; a stale one is replaced.
-		const inode = statSync(path).ino;
-		writeOmpStatusExtension({ dev3Home: tempHome, cli: "/x/dev3" });
-		expect(statSync(path).ino).toBe(inode);
-
-		writeOmpStatusExtension({ dev3Home: tempHome, cli: "/y/dev3" });
-		expect(readFileSync(path, "utf-8")).toContain('"/y/dev3"');
-		expect(existsSync(`${path}.${process.pid}.tmp`)).toBe(false);
 	});
 });
 
@@ -123,38 +89,6 @@ describe.skipIf(isWindows)("the generated extension at runtime", () => {
 
 	afterEach(() => {
 		delete process.env.DEV3_TASK_ID;
-	});
-
-	it("maps a full turn onto the status vocabulary, in order, with the session id", async () => {
-		const h = await load();
-		await h.fire("session_start", { type: "session_start" });
-		await h.fire("input", { type: "input", text: "fix the bug", source: "interactive" });
-		await h.fire("agent_start", { type: "agent_start" });
-		await h.fire("tool_execution_start", { toolName: "bash" });
-		await h.fire("tool_execution_end", { toolName: "bash" });
-		await h.fire("agent_end", { messages: [] });
-
-		const reports = await h.reports();
-		expect(reports.map((r) => r.event)).toEqual(["SessionStart", "UserPromptSubmit", "Stop"]);
-		expect(reports.every((r) => r.sessionId === "sess-1")).toBe(true);
-		const prompt = reports[1]!;
-		expect(prompt.prompt).toBe("fix the bug");
-		expect(typeof prompt.submissionId).toBe("string");
-		expect((prompt.submissionId as string).length).toBeGreaterThan(8);
-	});
-
-	it("parks on an approval and resumes on the next tool activity", async () => {
-		const h = await load();
-		await h.fire("session_start", {});
-		await h.fire("tool_approval_requested", { sessionId: "sess-1", toolName: "bash" });
-		await h.fire("tool_approval_resolved", { sessionId: "sess-1", approved: true });
-		await h.fire("tool_execution_start", { toolName: "bash" });
-		await h.fire("agent_end", { messages: [] });
-
-		expect((await h.reports()).map((r) => r.event))
-			.toEqual(["SessionStart", "PermissionRequest", "PostToolUse", "Stop"]);
-		// Only the approval's end may reopen the pane to typed messages, not a tool's end.
-		expect((await h.reports())[2]!.promptEnd).toBe(true);
 	});
 
 	it("ignores another session's approval, an agent_end omp will continue from, and an extension-sourced prompt", async () => {

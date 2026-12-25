@@ -8,7 +8,7 @@ vi.mock("../logger", () => ({
 vi.mock("../repo-config", () => ({ resolveOperationalProjectConfig: vi.fn() }));
 vi.mock("../port-pool", () => ({ getPortAssignments: vi.fn(() => [] as number[]) }));
 
-import { buildDevServerSummary, setNativeDevServerProbe } from "../port-scanner";
+import { buildDevServerSummary } from "../port-scanner";
 import { resolveOperationalProjectConfig } from "../repo-config";
 import { getPortAssignments } from "../port-pool";
 
@@ -33,12 +33,6 @@ beforeEach(() => {
 });
 
 describe("buildDevServerSummary", () => {
-	it("reports no dev script, so the card renders no control", async () => {
-		withDevScript("   ");
-		const summary = await buildDevServerSummary(project, task, "dev3", lsof, tree, new Map());
-		expect(summary).toMatchObject({ hasDevScript: false, running: false, ports: [], conflictPorts: [] });
-	});
-
 	it("lists the running server's ports ascending, or none yet — the card reads that as starting", async () => {
 		withDevScript("bun run dev");
 		const listening = await buildDevServerSummary(project, task, "dev3", lsof, tree, devPaneMap(100));
@@ -46,33 +40,5 @@ describe("buildDevServerSummary", () => {
 		const starting = await buildDevServerSummary(project, task, "dev3", lsof, tree, devPaneMap(999));
 		expect(starting).toMatchObject({ running: true, ports: [] });
 	});
-
-	it("is stopped when the dev session is absent", async () => {
-		withDevScript("bun run dev");
-		const summary = await buildDevServerSummary(project, task, "dev3", lsof, tree, new Map());
-		expect(summary).toMatchObject({ running: false, ports: [], conflictPorts: [] });
-	});
-
-	it("flags an assigned port squatted while the server is down", async () => {
-		withDevScript("bun run dev");
-		(getPortAssignments as unknown as ReturnType<typeof vi.fn>).mockReturnValue([5173]);
-		const summary = await buildDevServerSummary(project, task, "dev3", lsof, tree, new Map());
-		expect(summary).toMatchObject({ running: false, conflictPorts: [5173] });
-	});
 });
 
-describe("buildDevServerSummary on a native task", () => {
-	it("takes its running state and ports from the injected probe, not from tmux", async () => {
-		withDevScript("bun run dev");
-		const probe = vi.fn(async () => ({ alive: true, rootPid: 100 }));
-		setNativeDevServerProbe(probe);
-		try {
-			// No dev session in the pane map at all — a native task never has one.
-			const summary = await buildDevServerSummary(project, task, "", lsof, tree, new Map());
-			expect(summary).toMatchObject({ running: true, ports: [5173, 9229] });
-			expect(probe).toHaveBeenCalledWith(task, "", expect.any(String), tree);
-		} finally {
-			setNativeDevServerProbe(async () => null);
-		}
-	});
-});

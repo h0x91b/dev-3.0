@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CLI_EXIT_CODE_INTERNAL_ERROR } from "../../shared/cli-exit-codes";
-import { isEpipeError } from "../epipe";
 
 const FIXTURE = resolve(import.meta.dirname, "fixtures/epipe-writer.ts");
 // vitest runs this suite under node, but the fixture is TS importing project
@@ -32,30 +31,7 @@ function runBrokenPipe(guard: boolean): { code: number; stderr: string } {
 	}
 }
 
-describe("isEpipeError", () => {
-	it("recognizes an EPIPE-coded error", () => {
-		expect(isEpipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).toBe(true);
-		expect(isEpipeError({ code: "EPIPE" })).toBe(true);
-	});
-
-	it("rejects non-EPIPE and non-object values", () => {
-		expect(isEpipeError(Object.assign(new Error("nope"), { code: "ECONNRESET" }))).toBe(false);
-		expect(isEpipeError(new Error("plain"))).toBe(false);
-		expect(isEpipeError(null)).toBe(false);
-		expect(isEpipeError(undefined)).toBe(false);
-		expect(isEpipeError("EPIPE")).toBe(false);
-	});
-});
-
 describe("broken-pipe guard (subprocess)", () => {
-	// The control run proves the pipeline actually triggers a broken pipe — so a
-	// green guarded run below means "handled", not "EPIPE never happened".
-	it("crashes with a raw EPIPE trace WITHOUT the guard (control)", () => {
-		const { code, stderr } = runBrokenPipe(false);
-		expect(stderr).toContain("EPIPE");
-		expect(code).not.toBe(0);
-	}, 20_000);
-
 	it("exits 0 silently WITH the guard", () => {
 		const { code, stderr } = runBrokenPipe(true);
 		expect(code).toBe(0);

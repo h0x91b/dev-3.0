@@ -1,0 +1,1 @@
+`dev3 conversations search` answers in seconds on projects with thousands of tasks. It reads each conversation once, newest first, stops after 5 seconds and says how many older ones were left out; `--full` reads them all.

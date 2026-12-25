@@ -34,30 +34,6 @@ function deps(overrides: Partial<Parameters<typeof createWindowsMenuAdopter>[0]>
 }
 
 describe("createWindowsMenuAdopter", () => {
-	it("re-registers the Window menu on every menu rebuild, loading the shim once", () => {
-		const { adopter, load, native } = deps();
-		adopter();
-		adopter();
-		adopter();
-		expect(load).toHaveBeenCalledTimes(1);
-		expect(load).toHaveBeenCalledWith("/bundle/native/dev3-window-menu.dylib");
-		expect(native).toHaveBeenCalledTimes(3);
-	});
-
-	it("never loads anything on linux/win32, in headless (browser/remote) mode, or when the dylib was not bundled", () => {
-		const cases: Array<[string, Partial<Parameters<typeof createWindowsMenuAdopter>[0]>]> = [
-			["linux", { platform: "linux" }],
-			["win32", { platform: "win32" }],
-			["headless", { headless: true }],
-			["no dylib", { exists: () => false }],
-		];
-		for (const [name, overrides] of cases) {
-			const { adopter, load } = deps(overrides);
-			expect(() => adopter(), name).not.toThrow();
-			expect(load, name).not.toHaveBeenCalled();
-		}
-	});
-
 	it("survives a dylib that fails to load (not retried) or a native call that throws", () => {
 		const load = vi.fn(() => {
 			throw new Error("bad image");

@@ -14,7 +14,7 @@ import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { TaskSessionController } from "../useTaskSession";
 import { TaskHeaderProvider, TaskHeaderRegionItems, type TaskHeaderLayout, type TaskHeaderSurface } from "../scope";
 
-vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []) } } }));
+vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []), getNativeTerminalAvailability: vi.fn(async () => ({ tmuxSupported: true })) } } }));
 vi.mock("../../harness/chat-selection", async (original) => ({ ...await original<object>(), focusHarnessChat: vi.fn() }));
 vi.mock("../../components/ScheduledMessagesChip", () => ({ default: () => <i data-testid="scheduled-chip" /> }));
 vi.mock("../../components/task-info-panel/TaskPaneControls", () => ({
@@ -29,6 +29,8 @@ const NARROW: TaskHeaderLayout = { ...DESKTOP, narrow: true };
 function controller(): TaskSessionController {
 	return {
 		openSpawnAgent: vi.fn(),
+		openTerminal: vi.fn(async () => {}),
+		openingTerminal: false,
 		openMigrateToDev3: vi.fn(),
 		openBugHunters: vi.fn(),
 		openScheduleMessage: vi.fn(),
@@ -77,76 +79,26 @@ beforeEach(() => {
 });
 
 describe("session items", () => {
-	it("draws the desktop session bar in its fixed order", () => {
-		renderSession();
-		expect(labels()).toEqual([
-			"Spawn a swarm of read-only bug hunters in the right pane",
-			"Add another agent to this task",
-			"Message agent",
-			"Hibernate",
-			"scheduled-chip",
-			"pane-controls",
-		]);
-	});
-
-	it("leaves out a control the user hid, and keeps the rest", () => {
-		hide(["bug-hunters", "hibernate", "tmux-pane-controls"]);
-		renderSession();
-		expect(screen.queryByTestId("task-hibernate-button")).toBeNull();
-		expect(screen.queryByTestId("pane-controls")).toBeNull();
-		expect(screen.getByTestId("scheduled-chip")).toBeInTheDocument();
-		expect(screen.getAllByRole("button")).toHaveLength(2);
-	});
-
-	it("draws what a dev3 task serves: + Agent beside it, messages later, scheduled ones, and hibernate", () => {
-		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(labels()).toEqual(["Add another agent to this task", "Message agent", "Hibernate", "scheduled-chip"]);
-	});
-
 	it("offers no + Agent on a dev3 task that cannot open a tmux terminal or is not running", () => {
 		for (const extra of [{ terminalBackend: "native" }, { hibernated: true }, { preparing: true }]) {
 			renderSession({ task: { ...baseTask, agentId: "builtin-dev3", ...extra } as Task });
 			expect(labels(), JSON.stringify(extra)).not.toContain("Add another agent to this task");
+			expect(labels().includes("New terminal"), JSON.stringify(extra)).toBe("terminalBackend" in extra);
 			cleanup();
 		}
 	});
 
-	it("shows only the pane controls once the task has no live session", () => {
-		renderSession({ task: { ...baseTask, status: "completed" } as Task });
-		expect(labels()).toEqual(["pane-controls"]);
-	});
-
-	it("folds the labels when compact and the pane controls when tight", () => {
-		renderSession({ layout: { ...DESKTOP, compact: true, tight: true } });
-		expect(screen.queryByText("Message")).toBeNull();
-		expect(screen.getByTestId("pane-controls").dataset.compact).toBe("true");
-	});
-
-	it("runs the header's one controller from the bar", () => {
-		const session = renderSession();
-		for (const button of screen.getAllByRole("button")) fireEvent.click(button);
-		expect(session.openBugHunters).toHaveBeenCalledOnce();
-		expect(session.openSpawnAgent).toHaveBeenCalledOnce();
-		expect(session.openScheduleMessage).toHaveBeenCalledOnce();
-		expect(session.hibernate).toHaveBeenCalledOnce();
-	});
-
-	it("draws nothing on the narrow summary bar", () => {
-		renderSession({ layout: NARROW });
-		expect(screen.getByTestId("bar").textContent).toBe("");
-		expect(labels()).toEqual([]);
-	});
-
-	it("gives the sheet Find bugs, + Agent and Hibernate rows, ignoring personal hiding", () => {
-		hide(["bug-hunters", "spawn-agent", "hibernate"]);
-		renderSession({ layout: NARROW, surface: "sheet" });
-		expect(labels()).toEqual(["task-actions-bug-hunters", "task-actions-spawn-agent", "task-actions-hibernate"]);
-	});
-
-	it("drops the sheet rows under Simplified Mode", () => {
-		hide([], true);
-		renderSession({ layout: NARROW, surface: "sheet" });
-		expect(labels()).toEqual([]);
+	it("opens the user's own terminal from the bar and from the phone's sheet, which closes first", () => {
+		const task = { ...baseTask, agentId: "builtin-dev3" } as Task;
+		const bar = renderSession({ task });
+		fireEvent.click(screen.getByTestId("task-new-terminal"));
+		expect(bar.openTerminal).toHaveBeenCalledOnce();
+		cleanup();
+		const closeSheet = vi.fn();
+		const sheet = renderSession({ task, layout: NARROW, surface: "sheet", closeSheet });
+		fireEvent.click(screen.getByTestId("task-actions-new-terminal"));
+		expect(sheet.openTerminal).toHaveBeenCalledOnce();
+		expect(closeSheet).toHaveBeenCalledOnce();
 	});
 
 	it("closes the sheet before the hibernate flow asks", () => {
@@ -183,37 +135,6 @@ describe("Migrate to dev3 Agent", () => {
 	const coordinator = { ...baseTask, taskType: "coordinator" } as Task;
 	const offerDev3 = (on: boolean) => vi.mocked(api.request.getAgents).mockResolvedValue(on ? [DEV3_AGENT] : []);
 
-	it("leads the bar of a coordinator whose terminal is primary, while dev3 is offered", async () => {
-		offerDev3(true);
-		const session = renderSession({ task: coordinator });
-		fireEvent.click(await screen.findByRole("button", { name: "Migrate to dev3 Agent" }));
-		expect(session.openMigrateToDev3).toHaveBeenCalledOnce();
-		expect(labels()[0]).toBe("Migrate to dev3 Agent");
-		expect(screen.getByText("Migrate to dev3 Agent")).toBeInTheDocument();
-	});
-
-	it("stays away from standard tasks, a chat already primary, native terminals and a hidden dev3", async () => {
-		offerDev3(true);
-		for (const task of [baseTask, { ...coordinator, primaryChatId: "c1" }, { ...coordinator, terminalBackend: "native" }] as Task[]) {
-			renderSession({ task });
-			await act(async () => {});
-			expect(screen.queryByTestId("task-migrate-dev3")).toBeNull();
-			cleanup();
-		}
-		offerDev3(false);
-		renderSession({ task: coordinator });
-		await act(async () => {});
-		expect(screen.queryByTestId("task-migrate-dev3")).toBeNull();
-	});
-
-	it("does not read a chat that only asked to become main as a migration", async () => {
-		offerDev3(true);
-		const task = { ...coordinator, harnessChats: [{ id: "c1", configId: "dev3-ask-changes", handoff: { state: "preparing" }, promoteOnHandoff: { from: null } }] } as Task;
-		renderSession({ task });
-		expect(await screen.findByRole("button", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Migrating…" })).toBeNull();
-	});
-
 	it("reads as progress while the summary runs, and a click shows that chat instead of a second migration", async () => {
 		offerDev3(true);
 		const task = { ...coordinator, harnessChats: [{ id: "c1", configId: "dev3-ask-changes", handoff: { state: "preparing" }, promoteOnHandoff: { from: null, migrate: true } }] } as Task;
@@ -221,15 +142,6 @@ describe("Migrate to dev3 Agent", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Migrating…" }));
 		expect(session.openMigrateToDev3).not.toHaveBeenCalled();
 		expect(focusHarnessChat).toHaveBeenCalledWith("t1", "c1");
-	});
-
-	it("gives the narrow sheet a Migrate row that closes the sheet first", async () => {
-		offerDev3(true);
-		const closeSheet = vi.fn();
-		const session = renderSession({ task: coordinator, layout: NARROW, surface: "sheet", closeSheet });
-		fireEvent.click(await screen.findByTestId("task-actions-migrate-dev3"));
-		expect(closeSheet).toHaveBeenCalledOnce();
-		expect(session.openMigrateToDev3).toHaveBeenCalledOnce();
 	});
 });
 

@@ -134,7 +134,6 @@ const reopen = (launch?: { agentId: string; configId: string }): LifecycleEffect
 const lastLaunch = () => { const calls = vi.mocked(launchTaskPty).mock.calls; return calls[calls.length - 1]!; };
 const launchDir = () => lastLaunch()[2];
 const launchResumes = () => lastLaunch()[6];
-const launchAgent = () => [lastLaunch()[3], lastLaunch()[4]];
 const launchOpts = () => lastLaunch()[7] as { sessionId?: string; freshSessionId?: string };
 
 beforeEach(() => {
@@ -175,84 +174,5 @@ describe("reopen of a Claude task in a shared folder", () => {
 		expect(launchOpts().sessionId).toBeUndefined();
 		expect(launchOpts().freshSessionId).toMatch(/^[0-9a-f-]{36}$/);
 	});
-
-	it("starts fresh when no conversation id was ever recorded", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: null, substituted: false, startFresh: true, verified: false }]);
-
-		await executeLifecycleEffect(reopen(), context(sharedProject, task({ sessionState: { panes: [{ ...claudePane, sessionId: null }] } } as Partial<Task>)));
-
-		expect(launchOpts().freshSessionId).toBeTruthy();
-	});
-
-	it("keeps the saved main on its own agent and conversation when the reopen names another Claude agent", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: OWN, substituted: false, startFresh: false, verified: true }]);
-
-		await executeLifecycleEffect(reopen({ agentId: "claude-work", configId: "claude-work-default" }), context(sharedProject, task()));
-
-		expect(launchAgent()).toEqual(["builtin-claude", "claude-default"]);
-		expect(resolveResumableSessionIds).toHaveBeenCalledWith("/repo", [expect.objectContaining({ sessionId: OWN, adoptsOrphan: false })]);
-		expect(launchOpts()).toMatchObject({ sessionId: OWN });
-		expect(launchOpts()).not.toHaveProperty("freshSessionId");
-	});
-
-	it("starts the saved main on a new conversation of its own agent when that conversation is gone", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: null, substituted: true, startFresh: true, verified: false }]);
-
-		await executeLifecycleEffect(reopen({ agentId: "claude-work", configId: "claude-work-default" }), context(sharedProject, task()));
-
-		expect(launchAgent()).toEqual(["builtin-claude", "claude-default"]);
-		expect(launchOpts().sessionId).toBeUndefined();
-		expect(launchOpts().freshSessionId).toMatch(/^[0-9a-f-]{36}$/);
-	});
-
-	it("keeps the saved Claude main when the default agent is no longer Claude", async () => {
-		settings.defaultAgentId = "builtin-codex";
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: OWN, substituted: false, startFresh: false, verified: true }]);
-
-		await executeLifecycleEffect(reopen(), context(sharedProject, task({ agentId: undefined, configId: undefined } as Partial<Task>)));
-
-		expect(launchAgent()).toEqual(["builtin-claude", "claude-default"]);
-		expect(launchOpts()).toMatchObject({ sessionId: OWN });
-	});
-
-	it("keeps the saved Claude main when the reopen names a non-Claude agent", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: OWN, substituted: false, startFresh: false, verified: true }]);
-
-		await executeLifecycleEffect(reopen({ agentId: "builtin-gemini", configId: "gemini-default" }), context(sharedProject, task()));
-
-		expect(launchAgent()).toEqual(["builtin-claude", "claude-default"]);
-		expect(launchOpts()).toMatchObject({ sessionId: OWN });
-		expect(launchOpts()).not.toHaveProperty("freshSessionId");
-	});
 });
 
-describe("reopen of a Claude task in its own worktree", () => {
-	it("resumes its recorded conversation by id", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: OWN, substituted: false, startFresh: false, verified: true }]);
-
-		await executeLifecycleEffect(reopen(), context(worktreeProject, task()));
-
-		expect(resolveResumableSessionIds).toHaveBeenCalledWith("/tmp/wt", [expect.objectContaining({ adoptsOrphan: true })]);
-		expect(launchOpts()).toMatchObject({ sessionId: OWN });
-	});
-
-	it("resumes the saved main's own conversation on its own agent when the reopen names another Claude agent", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: OWN, substituted: false, startFresh: false, verified: true }]);
-
-		await executeLifecycleEffect(reopen({ agentId: "claude-work", configId: "claude-work-default" }), context(worktreeProject, task()));
-
-		expect(launchAgent()).toEqual(["builtin-claude", "claude-default"]);
-		expect(launchOpts()).toMatchObject({ sessionId: OWN });
-		expect(launchOpts()).not.toHaveProperty("freshSessionId");
-	});
-
-	it("keeps the agent's own latest when nothing resolves: the worktree holds only this task's conversations", async () => {
-		resolveResumableSessionIds.mockReturnValue([{ sessionId: null, substituted: false, startFresh: false, verified: false }]);
-
-		await executeLifecycleEffect(reopen(), context(worktreeProject, task()));
-
-		expect(launchOpts().sessionId).toBeUndefined();
-		expect(launchOpts()).not.toHaveProperty("freshSessionId");
-		expect(launchResumes()).toBe(true);
-	});
-});

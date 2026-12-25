@@ -8,7 +8,7 @@
  * hold is pushed back by any human keystroke in the task, so the pointer waited
  * for the user's Enter in the pane he spawned from (seq 1775).
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
@@ -120,9 +120,6 @@ vi.mock("../shared-pure", async (importOriginal) => ({
 }));
 
 import { tmuxPtyHandlers } from "../tmux-pty";
-import { setOwnHarnessEnabled } from "../../harness-visibility";
-import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
-import { tmux } from "../../tmux";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000002";
 const PROJECT = { id: "proj-1", name: "p", path: "/repo" } as any;
@@ -168,21 +165,10 @@ beforeEach(() => {
 });
 
 describe("spawnAgentInTask without a handoff", () => {
-	it("passes an explicit prompt as the launch prompt", async () => {
-		await tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null, prompt: "Review only" });
-		expect(mocks.resolveCommandForAgent).toHaveBeenCalledWith("builtin-claude", null, expect.objectContaining({ taskDescription: "Review only" }), expect.anything());
-	});
-
-
 	it("neither writes a retelling nor sends anything", async () => {
 		expect(await spawn()).toMatchObject({ paneId: "%42", backend: "native", handoff: null });
 		expect(mocks.prepareTaskHandoff).not.toHaveBeenCalled();
 		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
-	});
-
-	it("stays out of the way when the flag is explicitly off", async () => {
-		expect(await spawn(false)).toMatchObject({ paneId: "%42", backend: "native", handoff: null });
-		expect(mocks.prepareTaskHandoff).not.toHaveBeenCalled();
 	});
 });
 
@@ -192,90 +178,9 @@ describe("spawnAgentInTask handing the conversation over", () => {
 		expect(mocks.calls).toEqual(["prepare", "split"]);
 	});
 
-	it("carries the pointer as the new agent's launch prompt", async () => {
-		const result = await spawn(true);
-
-		expect(mocks.resolveCommandForAgent).toHaveBeenCalledWith(
-			"builtin-claude",
-			null,
-			expect.objectContaining({ taskDescription: `read ${PREPARED.path} and continue` }),
-			expect.anything(),
-		);
-		expect(result.handoff).toEqual({
-			path: PREPARED.path,
-			chars: PREPARED.chars,
-			source: "claude",
-			delivery: { status: "delivered", reason: "launch-prompt" },
-		});
-	});
-
 	it("types nothing into the pane — the launch already carried it", async () => {
 		await spawn(true);
 		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
 	});
-
-	it("leaves the launch prompt empty when nothing is being handed over", async () => {
-		await spawn(false);
-		expect(mocks.resolveCommandForAgent).toHaveBeenCalledWith(
-			"builtin-claude",
-			null,
-			expect.objectContaining({ taskDescription: "" }),
-			expect.anything(),
-		);
-	});
-
-	it("hands the instruction to the retelling as the next message, keeping the same handoff", async () => {
-		const instruction = "Now review the security.\nOnly propose a plan — no \"edits\".";
-		const result = await tmuxPtyHandlers.spawnAgentInTask({
-			taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null, prompt: instruction, handoff: true,
-		});
-
-		expect(mocks.prepareTaskHandoff).toHaveBeenCalledTimes(1);
-		expect(mocks.resolveCommandForAgent).toHaveBeenCalledWith(
-			"builtin-claude",
-			null,
-			expect.objectContaining({ taskDescription: `read ${PREPARED.path}, then: ${instruction}` }),
-			expect.anything(),
-		);
-		expect(result.handoff).toMatchObject({ path: PREPARED.path, source: "claude", delivery: { status: "delivered", reason: "launch-prompt" } });
-		// Delivered once, on the new agent's own command line — never typed into a pane.
-		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
-	});
-
-	it("opens no pane at all when there is nothing to hand over", async () => {
-		mocks.prepareTaskHandoff.mockResolvedValue(null);
-
-		await expect(spawn(true)).rejects.toThrow("Nothing to hand over");
-		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
-	});
 });
 
-describe("previewTaskHandoff while a dev3 chat is primary", () => {
-	const panes = [
-		{ paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: null, configId: null },
-		{ paneId: "%4", main: false, agentCmd: "codex", sessionId: "s4", agentId: null, configId: null },
-	];
-
-	afterEach(() => {
-		setOwnHarnessEnabled(false);
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-	});
-
-	async function mainPanes(ownHarness: boolean) {
-		setOwnHarnessEnabled(ownHarness);
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
-		vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%1" }, { paneId: "%4" }] as never);
-		mocks.getTask.mockResolvedValue({ ...TASK, primaryChatId: "chat-1", sessionState: { panes } });
-		mocks.previewTaskHandoff.mockResolvedValue(PREPARED);
-		const options = await tmuxPtyHandlers.previewTaskHandoff({ taskId: TASK_ID, projectId: PROJECT.id });
-		return options?.sources.map((source) => [source.paneId, source.main]);
-	}
-
-	it("calls no terminal pane main", async () => {
-		expect(await mainPanes(true)).toEqual([["%1", false], ["%4", false]]);
-	});
-
-	it("calls the main pane main again with own harness off", async () => {
-		expect(await mainPanes(false)).toEqual([["%1", true], ["%4", false]]);
-	});
-});

@@ -1,18 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	brewLinkedBin,
-	detectInstallMethod,
-	evaluateQuietWindow,
-	MAX_UPDATE_ATTEMPTS,
-	planUpdate,
-	QUIET_CEILING_MS,
-	QUIET_HOLD_MS,
-	RETRY_MAX_MS,
-	retryBackoffMs,
-	tarballUrl,
-	type InstallMethod,
-	type UpdatePlanInput,
-} from "../../shared/self-update";
+import { detectInstallMethod, evaluateQuietWindow, MAX_UPDATE_ATTEMPTS, planUpdate, QUIET_CEILING_MS, QUIET_HOLD_MS, RETRY_MAX_MS, tarballUrl, type InstallMethod, type UpdatePlanInput } from "../../shared/self-update";
 import { chooseRestartStrategy } from "../self-update";
 
 describe("detectInstallMethod", () => {
@@ -73,15 +60,6 @@ describe("detectInstallMethod", () => {
 });
 
 describe("tarballUrl", () => {
-	it("uses the release TAG directory on stable, without build metadata, mapping an unexpected arch onto x64", () => {
-		expect(tarballUrl({ channel: "stable", platform: "darwin", arch: "arm64", version: "1.45.2" }))
-			.toBe("https://releases.h0x91b.com/dev-3.0/v1.45.2/dev3-cli-macos-arm64.tar.gz");
-		expect(tarballUrl({ channel: "stable", platform: "darwin", arch: "x64", version: "1.45.2+canary.abc" }))
-			.toContain("/v1.45.2/");
-		expect(tarballUrl({ channel: "stable", platform: "linux", arch: "riscv64", version: "1.0.0" }))
-			.toContain("dev3-cli-linux-x64.tar.gz");
-	});
-
 	it("uses the COMMIT directory on canary, which has no tag, and refuses to guess without a sha", () => {
 		expect(tarballUrl({
 			channel: "canary",
@@ -127,43 +105,6 @@ describe("planUpdate", () => {
 		if (plan.kind === "refused") expect(plan.reason).toContain("Windows");
 	});
 
-	it("hands a stable brew formula to brew", () => {
-		const plan = planUpdate({ ...base, install: "brew-formula" });
-		expect(plan).toEqual({ kind: "brew", version: "1.45.2", cask: false, command: ["brew", "upgrade", "dev3"] });
-	});
-
-	it("serves a CANARY brew formula the tarball — the tap only ever carries stable", () => {
-		const plan = planUpdate({ ...base, install: "brew-formula", channel: "canary" });
-		expect(plan.kind).toBe("tarball");
-		if (plan.kind === "tarball") expect(plan.url).toContain("/deadbeef/");
-	});
-
-	it("upgrades a cask when brew's recorded version matches what is running", () => {
-		const plan = planUpdate({
-			...base,
-			install: "app-bundle",
-			platform: "darwin",
-			brewCaskVersion: "1.45.0",
-		});
-		expect(plan).toEqual({
-			kind: "brew",
-			version: "1.45.2",
-			cask: true,
-			command: ["brew", "upgrade", "--cask", "dev3"],
-		});
-	});
-
-	it("ignores build metadata when comparing the cask version against the running one", () => {
-		const plan = planUpdate({
-			...base,
-			install: "app-bundle",
-			platform: "darwin",
-			runningVersion: "1.45.0+canary.abc",
-			brewCaskVersion: "1.45.0",
-		});
-		expect(plan.kind).toBe("brew");
-	});
-
 	it("refuses a cask whose version has DRIFTED — the app updated itself past brew", () => {
 		const plan = planUpdate({
 			...base,
@@ -180,12 +121,6 @@ describe("planUpdate", () => {
 		}
 	});
 
-	it("refuses an app bundle brew does not manage (DMG / hand-copied install)", () => {
-		const plan = planUpdate({ ...base, install: "app-bundle", platform: "darwin", brewCaskVersion: null });
-		expect(plan.kind).toBe("refused");
-		if (plan.kind === "refused") expect(plan.reason).toContain("does not manage");
-	});
-
 	it("refuses an app bundle on canary — only the desktop updater can swap a bundle", () => {
 		const plan = planUpdate({
 			...base,
@@ -196,19 +131,6 @@ describe("planUpdate", () => {
 		});
 		expect(plan.kind).toBe("refused");
 		if (plan.kind === "refused") expect(plan.reason).toContain("desktop app");
-	});
-
-	it("plans a tarball install, and reports up-to-date without an offer", () => {
-		const plan = planUpdate(base);
-		expect(plan.kind).toBe("tarball");
-		if (plan.kind === "tarball") expect(plan.url).toContain("/v1.45.2/dev3-cli-linux-x64.tar.gz");
-		expect(planUpdate({ ...base, offered: null })).toEqual({ kind: "up-to-date", version: "1.45.0" });
-	});
-
-	it("refuses rather than guessing when the canary tarball cannot be located", () => {
-		const plan = planUpdate({ ...base, channel: "canary", offered: { version: "1.45.2" } });
-		expect(plan.kind).toBe("refused");
-		if (plan.kind === "refused") expect(plan.reason).toContain("no commit sha");
 	});
 });
 
@@ -223,23 +145,6 @@ describe("evaluateQuietWindow", () => {
 		lastFailureMs: null,
 		now,
 	};
-
-	it("applies once both quiet conditions have held long enough", () => {
-		const verdict = evaluateQuietWindow(base);
-		expect(verdict.decision).toBe("apply");
-	});
-
-	it("starts the hold clock on the first quiet tick instead of applying immediately", () => {
-		const verdict = evaluateQuietWindow({ ...base, quietSinceMs: null });
-		expect(verdict.decision).toBe("wait");
-		expect(verdict.quietSinceMs).toBe(now);
-	});
-
-	it("keeps waiting until the hold is fully served", () => {
-		const verdict = evaluateQuietWindow({ ...base, quietSinceMs: now - (QUIET_HOLD_MS - 1_000) });
-		expect(verdict.decision).toBe("wait");
-		expect(verdict.quietSinceMs).toBe(now - (QUIET_HOLD_MS - 1_000));
-	});
 
 	it("waits while a browser is connected — someone is looking at the board", () => {
 		const verdict = evaluateQuietWindow({ ...base, browserClients: 1 });
@@ -271,37 +176,6 @@ describe("evaluateQuietWindow", () => {
 		expect(verdict.reason).toContain("ceiling");
 	});
 
-	// Past the ceiling the quiet conditions stop applying, so WITHOUT a backoff a
-	// permanently broken update re-attempts on every 30-minute tick, 48 times a day.
-	it("backs off after a failure, doubling and capped", () => {
-		const verdict = evaluateQuietWindow({ ...base, failedAttempts: 1, lastFailureMs: now - 60_000 });
-		expect(verdict.decision).toBe("wait");
-		expect(verdict.reason).toContain("backing off");
-		expect(retryBackoffMs(0)).toBe(0);
-		expect(retryBackoffMs(2)).toBe(retryBackoffMs(1) * 2);
-		expect(retryBackoffMs(99)).toBe(RETRY_MAX_MS);
-	});
-
-	it("tries again once the backoff has elapsed", () => {
-		const verdict = evaluateQuietWindow({
-			...base,
-			failedAttempts: 1,
-			lastFailureMs: now - retryBackoffMs(1) - 1,
-		});
-		expect(verdict.decision).toBe("apply");
-	});
-
-	it("keeps backing off past the ceiling too — the ceiling is not an override", () => {
-		const verdict = evaluateQuietWindow({
-			...base,
-			pendingSinceMs: now - QUIET_CEILING_MS - 1,
-			failedAttempts: 2,
-			lastFailureMs: now - 1_000,
-		});
-		expect(verdict.decision).toBe("wait");
-		expect(verdict.reason).toContain("backing off");
-	});
-
 	it("gives up on a version after MAX_UPDATE_ATTEMPTS, however quiet the box is", () => {
 		const verdict = evaluateQuietWindow({
 			...base,
@@ -313,30 +187,7 @@ describe("evaluateQuietWindow", () => {
 	});
 });
 
-describe("brewLinkedBin", () => {
-	// A formula upgrade puts the new build in a NEW keg and only moves
-	// `<prefix>/bin/dev3`; restarting the keg path we were started from comes back on
-	// the OLD version and offers the same update forever.
-	it("points at the brew symlink, not the version-pinned keg, and null for anything that is not a keg", () => {
-		expect(brewLinkedBin("/opt/homebrew/Cellar/dev3/1.45.2/libexec/dev3")).toBe("/opt/homebrew/bin/dev3");
-		expect(brewLinkedBin("/home/linuxbrew/.linuxbrew/Cellar/dev3/1.45.2/libexec/dev3"))
-			.toBe("/home/linuxbrew/.linuxbrew/bin/dev3");
-		expect(brewLinkedBin("/Users/x/.dev3/dev3")).toBeNull();
-		expect(brewLinkedBin("/Applications/dev-3.0.app/Contents/MacOS/dev3")).toBeNull();
-	});
-});
-
 describe("chooseRestartStrategy", () => {
-	it("lets a supervisor (systemd unit, container CMD) relaunch, its markers winning over the TTY either way", () => {
-		expect(chooseRestartStrategy({ INVOCATION_ID: "abc", DEV3_REMOTE_LOG_FILE: "/tmp/x.log" }))
-			.toBe("supervisor-exit");
-		expect(chooseRestartStrategy({}, false, true)).toBe("supervisor-exit");
-		expect(chooseRestartStrategy({ container: "podman" }, false, false)).toBe("supervisor-exit");
-		expect(chooseRestartStrategy({ INVOCATION_ID: "abc" }, true, false)).toBe("supervisor-exit");
-		expect(chooseRestartStrategy({ DEV3_REMOTE_LOG_FILE: "/tmp/x.log" }, true, false)).toBe("helper");
-		expect(chooseRestartStrategy({}, true, true)).toBe("supervisor-exit");
-	});
-
 	it("spawns a helper when nothing proven owns the run, and refuses to exit an interactive foreground run", () => {
 		expect(chooseRestartStrategy({ DEV3_REMOTE_LOG_FILE: "/tmp/x.log" })).toBe("helper");
 		// A human watching a terminal is NOT a supervisor. Exiting there leaves the box

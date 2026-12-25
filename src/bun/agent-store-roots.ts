@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { claudeProjectsDir } from "../shared/conversation-search-core";
 import { listPinnedClaudeConfigDirs } from "./claude-config-dirs";
 
 /**
@@ -55,6 +56,20 @@ export function claudeConfigDirs(home: string, pinnedDirs: string[] = listPinned
 		dirs.push(dir);
 	}
 	return dirs;
+}
+
+/**
+ * The `projects/` dir of every Claude config dir, each real directory once: account
+ * dirs often symlink it to one shared store, and reading it per account multiplies the work.
+ */
+export function claudeProjectRoots(home: string): string[] {
+	const seen = new Set<string>();
+	return claudeConfigDirs(home).map(claudeProjectsDir).filter((dir) => {
+		const real = realpathOf(dir);
+		if (!real || seen.has(real)) return false;
+		seen.add(real);
+		return true;
+	});
 }
 
 /** Codex rollout stores: `~/.codex/sessions` plus each agent account's. */

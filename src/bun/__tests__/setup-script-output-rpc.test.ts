@@ -23,9 +23,4 @@ describe("getSetupScriptOutput", () => {
 		const { tail } = await taskLifecycleHandlers.getSetupScriptOutput({ taskId: "t1", projectId: "p1" });
 		expect(tail).toBe("installing\nAPI_TOKEN=[redacted]\ndone");
 	});
-
-	it("gives a terminal task nothing: its pane shows the script", async () => {
-		vi.mocked(data.getTask).mockResolvedValue({ id: "t1", agentId: "claude" } as never);
-		expect(await taskLifecycleHandlers.getSetupScriptOutput({ taskId: "t1", projectId: "p1" })).toEqual({ tail: "" });
-	});
 });

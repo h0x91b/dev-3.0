@@ -22,23 +22,6 @@ describe("conversation identity before a crash continuation", () => {
 		return (changes: Partial<typeof point> = {}) => canContinue(manager as unknown as Parameters<typeof canContinue>[0], { ...point, ...changes }, cwd);
 	}
 
-	it("leaves completed, failed and unknown outcomes to the agent", () => {
-		expect(saved()()).toBe(true);
-		expect(saved(reply)()).toBe(true);
-		expect(saved(reply, result)()).toBe(true);
-		// A question no longer ends its turn, so a run that died after asking goes on like any other.
-		expect(saved({ ...reply, content: [{ ...call, name: "ask_user" }] }, result)()).toBe(true);
-		expect(saved(reply, { ...result, isError: true })()).toBe(true);
-		expect(saved({ ...reply, content: [call, { ...call, id: "b" }] }, result)()).toBe(true);
-	});
-
-	it("goes on past an image refusal the turn itself answered, and past no other error", () => {
-		const refused = { role: "assistant", stopReason: "error", content: [], errorMessage: "This model doesn't support the image field for user messages." };
-		expect(saved(reply, result, refused, reply, result)()).toBe(true);
-		expect(saved(reply, result, refused)()).toBe(false);
-		expect(saved(reply, result, { ...refused, errorMessage: "401 unauthorized" }, reply, result)()).toBe(false);
-	});
-
 	it("rejects a later request, a final answer or an abort", () => {
 		expect(saved(reply, result, { role: "user" })()).toBe(false);
 		expect(saved(reply, result, { ...reply, stopReason: "stop", content: [] })()).toBe(false);

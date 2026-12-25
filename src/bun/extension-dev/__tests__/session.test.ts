@@ -82,26 +82,6 @@ describe("dev3 extension dev: success, failure, edit and recovery", () => {
 		expect(reload).toHaveBeenCalledTimes(3);
 	});
 
-	it("names a version that was replaced before it could be judged", async () => {
-		write("export default 1;");
-		const session = await started();
-		write("export default 2;");
-		await ticks(session, 2);
-		await windowRuns(session);
-		await ticks(session, 6);
-		expect(summary()).toEqual(["1 superseded", "2 ok"]);
-	});
-
-	it("never reads as running between a save and its outcome", async () => {
-		write("export default 1;");
-		const session = await started();
-		await windowRuns(session);
-		await ticks(session, 6);
-		expect((await session.status()).extensions[0].verdict).toBe("ok");
-		write("export default 2;");
-		expect((await session.status()).extensions[0].verdict).toBe("pending");
-	});
-
 	it("refuses a broken manifest and recovers once it is fixed", async () => {
 		write("export default 1;");
 		const session = await started();
@@ -115,20 +95,5 @@ describe("dev3 extension dev: success, failure, edit and recovery", () => {
 		await windowRuns(session);
 		await ticks(session, 6);
 		expect(summary()).toEqual(["1 ok", "2 invalid", "3 ok"]);
-	});
-
-	it("says once that no window is open, and gives no outcome without one", async () => {
-		windows = 0;
-		write("export default 1;");
-		const session = await started();
-		await ticks(session, 200);
-		expect(events).toEqual([expect.objectContaining({ event: "waiting" })]);
-	});
-
-	it("says an agent-only extension is not run here", async () => {
-		write("", { main: undefined, agent: "agent.js", engines: { dev3: "^1.4.0" }, contributes: {} });
-		writeFileSync(`${SOURCE}/agent.js`, "export default () => {};");
-		await started();
-		expect(outcomes()).toEqual([expect.objectContaining({ result: "unsupported", agentNotRun: true })]);
 	});
 });

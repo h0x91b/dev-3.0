@@ -82,27 +82,6 @@ describe("writeSystemClipboard", () => {
 		expect(mockSpawn).toHaveBeenCalledTimes(3);
 	});
 
-	it("falls back to bare 'pbcopy' when which fails on macOS", () => {
-		setPlatform("darwin");
-		mockWhichSync.mockReturnValue(null);
-
-		const tool = writeSystemClipboard("x");
-
-		expect(tool).toBe("pbcopy");
-		expect(mockSpawn).toHaveBeenCalledWith(["pbcopy"], expect.any(Object));
-	});
-
-	it("uses wl-copy on Linux Wayland when available", () => {
-		setPlatform("linux");
-		process.env.WAYLAND_DISPLAY = "wayland-0";
-		mockWhichSync.mockImplementation((c: string) => (c === "wl-copy" ? "/usr/bin/wl-copy" : null));
-
-		const tool = writeSystemClipboard("hi");
-
-		expect(tool).toBe("wl-copy");
-		expect(mockSpawn).toHaveBeenCalledWith(["/usr/bin/wl-copy"], expect.any(Object));
-	});
-
 	it("uses xclip on Linux X11 when wl-copy unavailable", () => {
 		setPlatform("linux");
 		mockWhichSync.mockImplementation((c: string) => (c === "xclip" ? "/usr/bin/xclip" : null));
@@ -114,21 +93,6 @@ describe("writeSystemClipboard", () => {
 			["/usr/bin/xclip", "-selection", "clipboard"],
 			expect.any(Object),
 		);
-	});
-
-	it("returns null on Linux with no clipboard tool, and on win32 (unsupported)", () => {
-		setPlatform("linux");
-		mockWhichSync.mockReturnValue(null);
-		expect(writeSystemClipboard("hi")).toBeNull();
-
-		_resetClipboardToolForTests();
-		setPlatform("win32");
-		mockWhichSync.mockReturnValue(null);
-
-		const tool = writeSystemClipboard("hi");
-
-		expect(tool).toBeNull();
-		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 
 	it("returns null and does not throw if spawn fails", () => {

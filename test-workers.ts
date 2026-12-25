@@ -1,14 +1,13 @@
-import { availableParallelism } from "node:os";
+import { availableParallelism, cpus, totalmem } from "node:os";
 
 /**
  * `bun run test` starts three vitest processes at once and each one defaults to
  * `availableParallelism() - 1` workers, so the box gets ~3 workers per core and the
- * suite starves itself into timeouts. `DEV3_TEST_CONCURRENT=1` (set by those scripts
- * only) hands each process a share of ONE budget instead.
+ * suite starves itself into timeouts. `DEV3_TEST_CONCURRENT=<total>` (set by those scripts
+ * only, from `scripts/test-budget.ts`) hands each process a share of ONE budget instead.
  *
- * The budget is deliberately quieter than the box can take — the machine stays usable
- * while the suite runs, and that is worth more than the wall-clock it costs. Numbers,
- * and why the shares are uneven: `decisions/2026/08/27/cap-total-vitest-worker-count.md`.
+ * On a busy box the budget is 9 of 16 cores, so it stays usable: `decisions/2026/08/27/cap-total-vitest-worker-count.md`.
+ * Cores that stand idle are used too: `decisions/2026/12/25/test-run-takes-idle-cores.md`.
  */
 export type TestSuite = "mainview" | "bun" | "cli";
 
@@ -16,25 +15,46 @@ export type TestSuite = "mainview" | "bun" | "cli";
 const MEASURED_CORES = 16;
 const MEASURED_BUDGET = 9;
 
+/** RAM to have per worker before a run goes past the base budget: a 16 GB box once ran out of it. */
+const BYTES_PER_EXTRA_WORKER = 2 * 1024 ** 3;
+
 /** Relative weight of each suite, roughly its share of the repo's test files. */
 const SUITE_WEIGHTS: Record<TestSuite, number> = { mainview: 7, bun: 7, cli: 2 };
 const TOTAL_WEIGHT = Object.values(SUITE_WEIGHTS).reduce((sum, weight) => sum + weight, 0);
 
-export function concurrentBudget(cores: number = availableParallelism()): number {
-	return Math.max(3, Math.round((cores * MEASURED_BUDGET) / MEASURED_CORES));
+/** Idle cores a run leaves alone, for the installed app and whatever starts next. */
+const CORES_LEFT_FREE = 2;
+
+/** The total for a machine with `idleCores` standing idle, never below the base. */
+export function concurrentBudget(cores: number, idleCores = 0, memoryBytes: number = totalmem()): number {
+	const base = Math.max(3, Math.round((cores * MEASURED_BUDGET) / MEASURED_CORES));
+	return Math.max(base, Math.min(Math.min(cores, Math.round(idleCores)) - CORES_LEFT_FREE, Math.floor(memoryBytes / BYTES_PER_EXTRA_WORKER)));
 }
 
-export function concurrentShare(
-	suite: TestSuite,
-	cores: number = availableParallelism(),
-): number {
-	const budget = concurrentBudget(cores);
-	const weighted = (name: TestSuite) =>
-		Math.max(1, Math.round((budget * SUITE_WEIGHTS[name]) / TOTAL_WEIGHT));
+/** The three shares always sum to exactly the budget (3 or more). */
+export function concurrentShare(suite: TestSuite, budget: number): number {
+	const weighted = (name: TestSuite) => Math.max(1, Math.round((budget * SUITE_WEIGHTS[name]) / TOTAL_WEIGHT));
+	const mainview = weighted("mainview");
+	const bun = Math.min(weighted("bun"), budget - mainview - 1);
+	return { mainview, bun, cli: budget - mainview - bun }[suite];
+}
 
-	if (suite !== "cli") return weighted(suite);
-	// cli takes the remainder, so the three shares always sum to exactly the budget.
-	return Math.max(1, budget - weighted("mainview") - weighted("bun"));
+type CpuTimes = ReturnType<typeof cpus>[number]["times"];
+
+/** How many cores stood idle between two readings. The load average cannot say: it read 80 here with 6 cores idle. */
+export function idleCoresBetween(before: CpuTimes[], after: CpuTimes[]): number {
+	return after.reduce((sum, times, core) => {
+		const spent = (name: keyof CpuTimes) => times[name] - (before[core]?.[name] ?? 0);
+		const total = (Object.keys(times) as (keyof CpuTimes)[]).reduce((all, name) => all + spent(name), 0);
+		return sum + (total > 0 ? spent("idle") / total : 0);
+	}, 0);
+}
+
+export async function measureIdleCores(sampleMs = 500): Promise<number> {
+	const read = () => cpus().map(({ times }) => times);
+	const before = read();
+	await new Promise((resolve) => setTimeout(resolve, sampleMs));
+	return idleCoresBetween(before, read());
 }
 
 /** A run by path gains almost nothing past this. `decisions/2026/12/24/no-queue-between-test-runs.md` */
@@ -51,7 +71,8 @@ export function resolveMaxWorkers(
 ): number | undefined {
 	const override = Number.parseInt(env.DEV3_TEST_MAX_WORKERS ?? "", 10);
 	if (Number.isFinite(override) && override > 0) return override;
-	if (env.DEV3_TEST_CONCURRENT) return concurrentShare(suite);
+	const budget = Number.parseInt(env.DEV3_TEST_CONCURRENT ?? "", 10);
+	if (Number.isFinite(budget) && budget > 0) return concurrentShare(suite, Math.max(3, budget));
 	return env.CI ? undefined : Math.min(LOCAL_RUN_WORKERS, cores);
 }
 
@@ -96,12 +117,12 @@ export const DEFAULT_VM_MEMORY_LIMIT = "512MiB";
 const VM_MEMORY_LIMIT_PATTERN = /^\d+(\.\d+)?(KiB|MiB|GiB|KB|MB|GB|K|M|G)$/i;
 
 /**
- * `undefined` keeps the vitest default, as in CI, unless the env var overrides it. Without a limit
- * the whole renderer on 4 local workers reached 3.6 GB per heap, and vitest ended without a report.
+ * CI needs it too: a third of a runner's 16 GB is more than the 4 GB heap V8 allows, so vitest's default
+ * never recycles a worker, and one that runs out of memory ends the run without a report.
  */
-export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string {
 	const override = env.DEV3_TEST_VM_MEMORY_LIMIT?.trim();
-	if (!override) return env.CI ? undefined : DEFAULT_VM_MEMORY_LIMIT;
+	if (!override) return DEFAULT_VM_MEMORY_LIMIT;
 	if (!VM_MEMORY_LIMIT_PATTERN.test(override)) {
 		throw new Error(
 			`DEV3_TEST_VM_MEMORY_LIMIT="${override}" is not a size vitest reads reliably. ` +

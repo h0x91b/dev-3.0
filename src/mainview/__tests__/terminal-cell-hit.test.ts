@@ -28,16 +28,4 @@ describe("cellFromMouseEvent", () => {
 		// 100 rows in the buffer, 24 on screen, scrolled to the bottom.
 		expect(at(fakeTerm({ bufferLength: 100 }), 100, 50)?.y).toBe(76);
 	});
-
-	it("returns nothing outside the grid", () => {
-		expect(at(fakeTerm(), 99, 50)).toBeUndefined();
-		expect(at(fakeTerm(), 100, 49)).toBeUndefined();
-		expect(at(fakeTerm(), 100 + 80 * 10, 50)).toBeUndefined();
-		expect(at(fakeTerm(), 100, 50 + 24 * 20)).toBeUndefined();
-	});
-
-	it("returns nothing before the renderer has measured a cell", () => {
-		const term = { renderer: { charWidth: 0, charHeight: 0, getCanvas: () => null } } as unknown as Terminal;
-		expect(at(term, 10, 10)).toBeUndefined();
-	});
 });

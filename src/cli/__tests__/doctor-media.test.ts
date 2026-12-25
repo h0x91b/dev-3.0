@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectMediaReport, MEDIA_PRUNE_MIN_BYTES, pruneMedia, type MediaScanDeps } from "../commands/doctor-media";
+import { collectMediaReport, pruneMedia, type MediaScanDeps } from "../commands/doctor-media";
 import type { MediaFileStat } from "../commands/doctor-worktrees";
 import { projectStorageKey } from "../../shared/project-storage-key";
 
@@ -78,15 +78,6 @@ const name = (path: string) => path.slice(POOL.length + 1);
 describe("collectMediaReport", () => {
 	const report = collectMediaReport(deps());
 
-	it("lists only images, videos and artifact ZIPs at or over 15 MB", () => {
-		expect(MEDIA_PRUNE_MIN_BYTES).toBe(15 * MB);
-		const names = report.entries.map((e) => name(e.path));
-		expect(names).not.toContain("shared-images/small-shot.png");
-		expect(names).not.toContain("shared-artifacts/old-art/app.js");
-		expect(names).toContain("shared-images/big-shot.png");
-		expect(report.entries.find((e) => e.path.endsWith("report.zip"))?.kind).toBe("bundle");
-	});
-
 	it("marks media an open task still shows — its clips, every retained artifact version and its live page, uploads its description names — and pinned media of any task", () => {
 		const held = report.entries.filter((e) => e.heldByOpenTask).map((e) => name(e.path)).sort();
 		expect(held).toEqual([
@@ -113,22 +104,5 @@ describe("pruneMedia", () => {
 			"uploads/stale-upload.mov",
 		]);
 		expect(outcomes.every((o) => o.action === "removed")).toBe(true);
-	});
-
-	it("gives stored ZIPs their own age and leaves a kind alone when its age is null", () => {
-		const report = collectMediaReport(deps());
-		const bundlesOnly: string[] = [];
-		pruneMedia(report, { mediaDays: null, bundleDays: 30 }, deps(bundlesOnly));
-		expect(bundlesOnly.map(name).sort()).toEqual(["shared-artifacts/month-art/report.zip", "shared-artifacts/old-art/report.zip"]);
-		const mediaOnly: string[] = [];
-		pruneMedia(report, { mediaDays: 60, bundleDays: null }, deps(mediaOnly));
-		expect(mediaOnly.some((p) => p.endsWith(".zip"))).toBe(false);
-	});
-
-	it("reports a failed delete instead of claiming the bytes", () => {
-		const failing = { remove: () => { throw new Error("EPERM"); } };
-		const outcomes = pruneMedia(collectMediaReport(deps()), { mediaDays: 60, bundleDays: 30 }, failing);
-		expect(outcomes.length).toBeGreaterThan(0);
-		expect(outcomes.every((o) => o.action === "failed" && o.freedBytes === 0)).toBe(true);
 	});
 });

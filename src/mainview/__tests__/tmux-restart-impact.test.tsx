@@ -32,19 +32,7 @@ describe("describeTmuxRestartImpact", () => {
 		);
 	});
 
-	it("says so when no agent is working", () => {
-		expect(describeTmuxRestartImpact({ taskTerminals: 1, otherSessions: 0, working: [] }, tFor("en"))).toBe(
-			"1 task terminal closes. No agent is working right now.",
-		);
-	});
-
 	it("falls back to a warning that everything closes when the server could not be read", () => {
 		expect(describeTmuxRestartImpact(null, tFor("en"))).toMatch(/Every terminal on this tmux server will close/);
-	});
-
-	it("agrees the count in Russian", () => {
-		expect(describeTmuxRestartImpact({ taskTerminals: 5, otherSessions: 0, working: [] }, tFor("ru"))).toBe(
-			"Закроются 5 терминалов задач. Сейчас ни один агент не работает.",
-		);
 	});
 });

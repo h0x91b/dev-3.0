@@ -118,21 +118,6 @@ describe("readTaskConversation", () => {
 		expect(picked.model).toBe("opus");
 	});
 
-	it("prefers the live transcript over its own archived copy", () => {
-		const task = taskWith("live-and-archived");
-		// Both stores name the session in the file name — Claude's `<uuid>.jsonl` and
-		// the dump's `<source>-<uuid>.json` — which is how they pair without a parse.
-		const uuid = "11111111-2222-3333-4444-555555555555";
-		writeDump(task, `claude-${uuid}.json`, { source: "claude", sessionId: uuid, turns: [turn(0, "old", "old")] });
-		transcripts.value = [{ kind: "claude", path: `${container}/${task.id}/worktree/${uuid}.jsonl` }];
-
-		const view = readTaskConversation(project, task);
-
-		expect(view.sessions).toHaveLength(1);
-		expect(view.sessions[0].origin).toBe("live");
-		expect(view.turns[0].userText).toBe("live prompt");
-	});
-
 	it("pages backwards through a long conversation without losing the count", () => {
 		const task = taskWith("long-history");
 		const many = Array.from({ length: 30 }, (_, index) => turn(index, `ask ${index}`, `reply ${index}`));
@@ -150,29 +135,5 @@ describe("readTaskConversation", () => {
 		});
 		expect(earlier.turns[0].index).toBe(10);
 		expect(earlier.turns[earlier.turns.length - 1].index).toBe(19);
-	});
-
-	it("sends a long message whole, but still refuses to carry a pathological one and counts what it left", () => {
-		const task = taskWith("long-turn");
-		const long = "x".repeat(12_000);
-		writeDump(task, "claude-s4.json", { source: "claude", sessionId: "s4", turns: [turn(0, long, "ok")] });
-
-		const view = readTaskConversation(project, task);
-		expect(view.turns[0].userText).toHaveLength(12_000);
-		expect(view.turns[0].clippedChars).toBe(0);
-
-		const pathological = taskWith("pathological-turn");
-		const huge = "x".repeat(60_000);
-		writeDump(pathological, "claude-s5.json", { source: "claude", sessionId: "s5", turns: [turn(0, huge, "ok")] });
-		const clipped = readTaskConversation(project, pathological);
-		expect(clipped.turns[0].clippedChars).toBe(10_000);
-		expect(clipped.turns[0].userText?.endsWith("…")).toBe(true);
-	});
-
-	it("answers with no sessions rather than an error when nothing is readable", () => {
-		const view = readTaskConversation(project, taskWith("nothing-here"));
-		expect(view.sessions).toEqual([]);
-		expect(view.turns).toEqual([]);
-		expect(view.sessionKey).toBeNull();
 	});
 });

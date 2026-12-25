@@ -34,6 +34,7 @@ import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessQuestionNote } from "./question-note";
 import { adoptLegacyQuestion } from "./questions";
 import type { HarnessImageGenHost } from "./image-gen-tool";
+import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
@@ -164,6 +165,8 @@ export interface HarnessTaskTurn {
 	messageOffers?: HarnessOfferHost;
 	/** Image generation as this turn starts; absent, the tool does not exist. */
 	imageGen?: HarnessImageGenHost;
+	/** The task's terminal, read as this turn starts; absent or without one, the tool does not exist. */
+	terminal?: HarnessTerminalHost;
 	/**
 	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
 	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
@@ -332,6 +335,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		let observedWork = false;
 		// Read as the turn starts; every call checks the setting again. Unreadable is off.
 		const imageGen = turn.imageGen && !turn.task.foreignCode && !turn.compact && (await turn.imageGen.enabled().catch(() => false)) ? turn.imageGen : undefined;
+		// Every call checks again, so a terminal that closes during the turn is a plain refusal.
+		const terminal = turn.terminal && !turn.compact && (await turn.terminal.enabled().catch(() => false)) ? turn.terminal : undefined;
 		const request: HarnessTurnRequest = {
 			runId,
 			taskId: turn.task.id,
@@ -379,6 +384,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
 			...(imageGen ? { imageGen: true as const } : {}),
+			...(terminal ? { terminal: true as const } : {}),
 			defaultTools: turn.defaultTools,
 			newestLedgerPiVersion: newestLedgerPiVersion(records),
 			...(question.spend?.length ? { spend: question.spend } : {}),
@@ -426,6 +432,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onSubagent ? (call) => turn.onSubagent!(request, call) : undefined,
 			imageGen ? (call, signal) => imageGen.call({ runId, worktreePath: turn.task.worktreePath, dir, attachments: request.images ?? [] }, call, signal) : undefined,
 			turn.onCommand ? (call) => turn.onCommand!(runId, call) : undefined,
+			terminal?.call,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;

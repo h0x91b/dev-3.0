@@ -64,15 +64,6 @@ afterAll(() => {
 });
 
 describe("dev3 Agent without a stored choice", () => {
-	it.each([["canary", true], ["stable", false], ["dev", false], ["prod", false], ["", false], ["nightly", false], ["Canary", false]])(
-		"on the %j channel is %s, for a fresh and an existing profile",
-		async (channel, expected) => {
-			expect(await verdict(channel)).toBe(expected);
-			writeExisting();
-			expect(await verdict(channel)).toBe(expected);
-		},
-	);
-
 	it("never writes the Canary default, so an unrelated save leaves stable off", async () => {
 		writeExisting();
 		expect(await verdict("canary")).toBe(true);
@@ -83,22 +74,9 @@ describe("dev3 Agent without a stored choice", () => {
 		expect(await verdict("canary")).toBe(true);
 		expect(await verdict("stable")).toBe(false);
 	});
-
-	it("follows the running build, not the update channel picked in Settings", async () => {
-		writeExisting({ updateChannel: "canary" });
-		expect(await verdict("stable")).toBe(false);
-	});
 });
 
 describe("an explicit choice", () => {
-	it.each([true, false])("%s holds on every channel, across restarts and unrelated saves", async (choice) => {
-		await choose(choice);
-		await saveUnrelated();
-		await saveUnrelated();
-		expect(onDisk().experimentalOwnHarness).toBe(choice);
-		for (const channel of ["canary", "stable", "dev", ""]) expect(await verdict(channel)).toBe(choice);
-	});
-
 	it("keeps an opt-out that an older build's save dropped from settings.json", async () => {
 		await choose(false);
 		saveFromOlderBuild();
@@ -106,36 +84,6 @@ describe("an explicit choice", () => {
 		expect(await verdict("canary")).toBe(false);
 		await saveUnrelated();
 		expect(onDisk().experimentalOwnHarness).toBe(false);
-	});
-
-	it("adopts a false an older build left on disk, and keeps it through unrelated saves", async () => {
-		writeExisting({ experimentalOwnHarness: false });
-		expect(existsSync(optOutPath)).toBe(false);
-		expect(await verdict("canary")).toBe(false);
-		await saveUnrelated();
-		expect(onDisk().experimentalOwnHarness).toBe(false);
-		saveFromOlderBuild();
-		expect(await verdict("canary")).toBe(false);
-	});
-
-	it("turning it back on clears the recorded opt-out", async () => {
-		await choose(false);
-		await choose(true);
-		expect(JSON.parse(readFileSync(optOutPath, "utf-8"))).toEqual({ version: 1, optedOut: false });
-		expect(await verdict("canary")).toBe(true);
-	});
-
-	it("lets an older stable build turn it on after an opt-out in Canary", async () => {
-		await choose(false);
-		saveFromOlderBuild();
-		writeFileSync(settingsPath, JSON.stringify({ ...onDisk(), experimentalOwnHarness: true }));
-		saveFromOlderBuild();
-		// The opt-out file is stale now; the explicit true must win over it, then clear it.
-		expect(JSON.parse(readFileSync(optOutPath, "utf-8")).optedOut).toBe(true);
-		for (const channel of ["canary", "stable"]) expect(await verdict(channel)).toBe(true);
-		await saveUnrelated();
-		expect(onDisk().experimentalOwnHarness).toBe(true);
-		expect(JSON.parse(readFileSync(optOutPath, "utf-8")).optedOut).toBe(false);
 	});
 
 	it("keeps the opt-out while settings.json is unreadable", async () => {

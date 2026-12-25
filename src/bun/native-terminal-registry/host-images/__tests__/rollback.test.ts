@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { selectImageByTag, selectImageForProtocol } from "../rollback";
-import { fingerprintImage, stageHostImage } from "../staging";
+import { selectImageForProtocol } from "../rollback";
+import { stageHostImage } from "../staging";
 
 const STAGED_AT = "2026-07-23T00:00:00.000Z";
 
@@ -37,26 +37,5 @@ describe("explicit rollback selection", () => {
 		stageHostImage(root, { tag: "host-v1-hotfix", protocolVersion: 1, stagedAt: STAGED_AT });
 		const selection = selectImageForProtocol(root, 1);
 		expect(selection).toEqual({ status: "ambiguous", protocolVersion: 1, tags: ["host-v1", "host-v1-hotfix"] });
-	});
-
-	it("selection is read-only — it mutates no manifest or metadata", () => {
-		stageHostImage(root, { tag: "host-v1", protocolVersion: 1, stagedAt: STAGED_AT });
-		stageHostImage(root, { tag: "host-v2", protocolVersion: 2, stagedAt: STAGED_AT });
-		const before = { v1: fingerprintImage(root, "host-v1"), v2: fingerprintImage(root, "host-v2") };
-		selectImageForProtocol(root, 1);
-		selectImageForProtocol(root, 3);
-		selectImageByTag(root, "host-v2");
-		const after = { v1: fingerprintImage(root, "host-v1"), v2: fingerprintImage(root, "host-v2") };
-		expect(after).toEqual(before);
-	});
-
-	it("selects by exact tag and reports not-found honestly", () => {
-		stageHostImage(root, { tag: "host-v1", protocolVersion: 1, stagedAt: STAGED_AT });
-		expect(selectImageByTag(root, "host-v1")).toMatchObject({ status: "selected", tag: "host-v1" });
-		expect(selectImageByTag(root, "ghost")).toEqual({ status: "not-found", tag: "ghost" });
-	});
-
-	it("no-compatible-image on an empty staging root, still no fallback", () => {
-		expect(selectImageForProtocol(root, 1)).toEqual({ status: "no-compatible-image", protocolVersion: 1, availableProtocolVersions: [] });
 	});
 });

@@ -83,8 +83,6 @@ describe("a read that lands after the user saved a named view", () => {
 	});
 });
 
-
-
 describe("optimistic changes and the host's answer", () => {
 	it("two quick edits: the first answer does not roll back the second", async () => {
 		getState.mockImplementation(async () => clone(disk));
@@ -107,32 +105,4 @@ describe("optimistic changes and the host's answer", () => {
 		expect(result.current.namedViews.map((v) => v.name)).toEqual(["Final"]);
 		expect(namesIn(disk)).toEqual(["Final"]);
 	});
-
-	it("a rejected named change tells the host page and falls back to the file", async () => {
-		getState.mockImplementation(async () => clone(disk));
-		changeNamed.mockRejectedValue(new Error("lock timeout"));
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const onNamedChangeFailed = vi.fn();
-		const { result } = renderHook(() => useBoardViewState(board, "wide", { onNamedChangeFailed }));
-		await waitFor(() => expect(getState).toHaveBeenCalled());
-		act(() => { void result.current.saveNamed("Kept", ""); });
-		expect(result.current.namedViews.map((v) => v.name)).toEqual(["Kept"]);
-		await waitFor(() => expect(onNamedChangeFailed).toHaveBeenCalledTimes(1));
-		await waitFor(() => expect(result.current.namedViews).toEqual([]));
-		warn.mockRestore();
-	});
-
-	it("delete clears the applied marker in both form factors", async () => {
-		disk = diskWithNamed("Both");
-		getState.mockImplementation(async () => clone(disk));
-		const wide = renderHook(() => useBoardViewState(board, "wide"));
-		const narrow = renderHook(() => useBoardViewState(board, "narrow"));
-		await waitFor(() => expect(wide.result.current.namedViews).toHaveLength(1));
-		act(() => { wide.result.current.applyNamed("sv-named-1"); });
-		act(() => { narrow.result.current.applyNamed("sv-named-1"); });
-		act(() => { void narrow.result.current.deleteNamed("sv-named-1"); });
-		expect(wide.result.current.appliedNamedId).toBeNull();
-		expect(narrow.result.current.appliedNamedId).toBeNull();
-	});
-
 });

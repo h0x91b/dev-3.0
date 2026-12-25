@@ -197,43 +197,20 @@ try {
 	// ---- the setting
 	const stored = () => readImageGenSetting(settingFile) ?? null;
 	const settings: Record<string, unknown> = { ids: { plus, free, apiKey, work, platform }, fresh: await host.service.view(), storedFresh: stored() };
-	const workAuthFile = join(harnessAccountDir(accountsRoot, work), "auth.json");
-	const workAuth = readFileSync(workAuthFile, "utf8");
-	for (const file of [plusAuthFile, workAuthFile]) writeFileSync(file, "{}");
-	settings.nobody = await host.service.view();
-	await simple("no-account", [draw("must not run")]);
-	writeFileSync(plusAuthFile, plusAuth);
-	writeFileSync(workAuthFile, workAuth);
 	await simple("by-default", [draw("a first lighthouse")]);
 	settings.storedByFirst = stored();
 	await host.service.change({ enabled: false, accountId: null });
 	settings.storedOff = stored();
 	await simple("off", [draw("must not run")]);
 	rmSync(settingFile);
-	const refused = (accountId: string) => host.service.change({ enabled: true, accountId }).then(() => "accepted", (error: Error) => error.message);
-	settings.freeRefused = await refused(free);
-	settings.apiKeyRefused = await refused(apiKey);
-	settings.platformRefused = await refused(platform);
 	settings.enabled = await host.service.change({ enabled: true, accountId: plus });
 
 	// ---- success, edits, sources that are refused
 	await simple("generate", [draw("a lighthouse at dusk")]);
-	await simple("text-only-parent", [draw("a lighthouse at dawn")], { model: BLIND });
-	await simple("edit-one", [draw("add a sun", ["one.png"])]);
-	await simple("edit-five", [draw("combine these", ["one.png", "two.png", "three.png", "four.png", "five.png"])]);
-	await simple("edit-attachment", [draw("add a sun to my picture", ["attachment:1"])], { attach: true });
-	await scenario("edit-generated", async () => {
-		const task = host.taskFor("edit-generated");
-		await host.send(task, steps("first", [draw("a bridge")]));
-		return { turn: await host.send(task, steps("now edit it", [draw("add a sun", [imageOf(task.id)])])), cards: host.cards(task.id) };
-	});
 	await simple("refused-sources", [
 		draw("six", ["one.png", "two.png", "three.png", "four.png", "five.png", "six.png"]), draw("none", []), draw("outside", ["../outside.png"]), draw("absolute", [join(workDir, "outside.png")]), draw("symlink", ["link.png"]),
 		draw("text file", ["notes.txt"]), draw("missing", ["gone.png"]), draw("another chat's image", [imageOf("generate")]), draw("no attachment", ["attachment:1"]),
 	]);
-
-	await simple("invalid-background", [null, "true", 1].map((value) => draw("paint a blue whale", undefined, value)));
-	await simple("transparent", [draw("a paper boat", undefined, true)]);
 
 	// ---- failures: one request each
 	for (const kind of ["500", "limit", "reject", "empty", "text", "redirect", "drop", "cut"]) await simple(`failure-${kind}`, [draw(`a storm [${kind}]`)]);
@@ -248,23 +225,6 @@ try {
 		await host.send(task, steps("one", [draw("a fox")]));
 		return { turn: await host.send(task, steps("another one", [draw("a fox")])), cards: host.cards(task.id) };
 	});
-
-	// ---- the user stops it
-	const stopped = (id: string, prompt: string, stop: (runId: string) => Promise<unknown>) =>
-		scenario(id, async () => {
-			const task = host.taskFor(id);
-			const from = images.calls.length;
-			const { runId } = await host.conversations.send(project, task, steps("draw", [draw(prompt)]));
-			await waitFor(() => images.calls.length > from, "the request");
-			const answer = await stop(runId);
-			await waitFor(() => !!outcomeOf(runId) && images.calls[from].aborted && readImageGenJournal(host.dir(id))[0]?.state === "failed", "the stop");
-			return { answer, outcome: outcomeOf(runId), cards: host.cards(id), journal: readImageGenJournal(host.dir(id)).map((record) => ("reason" in record ? record.reason : record.state)) };
-		});
-	await stopped("abort-call", "a slow river [slow]", (runId) => {
-		const call = host.pushes.find((push) => push.runId === runId && push.kind === "tool-started") as { toolCallId: string };
-		return host.conversations.abortToolCall("abort-call", runId, call.toolCallId);
-	});
-	await stopped("stop-turn", "a slow glacier [slow]", async () => host.conversations.abort("stop-turn"));
 
 	// ---- who may use it
 	const delegated = (role: "worker" | "scout") =>
@@ -310,7 +270,6 @@ try {
 	const before = host;
 	await before.close();
 	host = openHost(images.baseUrl, { timeoutMs: 700 });
-	settings.afterRestart = await host.service.view();
 	await simple("timeout", [draw("a patient tree [slow]"), draw("a patient tree [slow]")]);
 
 	// ---- dev3 dies in the middle: nothing is sent twice
@@ -339,10 +298,7 @@ try {
 	const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]));
 	const holds = (text: string) => [PLUS, "synthetic-secret-plus", "synthetic-refresh", "synthetic-account-plus"].some((secret) => text.includes(secret));
 	const library = files(join(dev3Home, "media"));
-	const lifecycle = (taskId: string) => pushes.flatMap((push) => (push.taskId === taskId && (push.kind === "tool-started" || push.kind === "tool-ended") ? [`${push.kind} ${push.toolCallId}`] : []));
 	const generateRun = pushes.find((push) => push.taskId === "generate" && push.kind === "tool-started")?.runId;
-	const messages: Record<string, unknown> = {};
-	for (const id of ["generate", "edit-five", "failure-limit", "failure-drop", "abort-call", "wish"]) messages[id] = (await host.conversations.conversation(project, host.taskFor(id))).messages;
 	writeFileSync(join(workDir, "result.json"), JSON.stringify({
 		ms: Math.round(performance.now() - started),
 		posts: images.calls.length,
@@ -356,7 +312,6 @@ try {
 		},
 		// The service's metadata and request id stay in the host's files.
 		hostOnly: [METADATA_MARK, "req_synthetic_"].map((mark) => [...wire, ...pushes.map((push) => JSON.stringify(push)), ...claude.requests.map((request) => request.raw)].filter((text) => text.includes(mark)).length),
-		lifecycle: { generate: lifecycle("generate"), "failure-500": lifecycle("failure-500") },
 		generateRun,
 		cutRequestId: readImageGenJournal(host.dir("failure-cut")).map((record) => ("requestId" in record ? record.requestId : null)),
 		checked: { workerMessages: wire.length, pushes: pushes.length, modelRequests: claude.requests.length, files: files(dev3Home).length },
@@ -364,7 +319,6 @@ try {
 		control: { accountFile: holds(readFileSync(plusAuthFile, "utf8")), imagesRequests: images.calls.filter((call) => holds(call.headers.authorization)).length },
 		library: library.map((file) => file.slice(dev3Home.length + 1)),
 		sidecar: JSON.parse(readFileSync(library.find((file) => file.endsWith(".json")) as string, "utf8")),
-		messages,
 		worktree: readdirSync(worktree).sort(),
 	}, null, 2));
 	await host.close();

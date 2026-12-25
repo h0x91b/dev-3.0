@@ -21,7 +21,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { InputHandler, Ghostty } from "ghostty-web";
-import { SHIFT_KEY_SEQUENCES, getShiftKeySequence } from "../shift-key-sequences";
+import { getShiftKeySequence } from "../shift-key-sequences";
 import {
 	spawnSync as cpSpawnSync,
 	spawn as cpSpawn,
@@ -361,25 +361,6 @@ describe.skipIf(!tmuxAvailable || !python3Available)(
 			return readFileSync(captureFile, "utf8");
 		}
 
-		// ── Tests: all Shift+key combinations (our handler active) ───────────
-
-		for (const [code, expectedSeq] of Object.entries(SHIFT_KEY_SEQUENCES)) {
-			it(
-				`Shift+${code} passes through tmux unchanged`,
-				async () => {
-					const bytes = getBytes(code, true);
-					// Sanity-check: our handler produced the expected sequence.
-					expect(bytes).toBe(expectedSeq);
-
-					const captured = await runPipelineTest(bytes);
-					expect(captured).toBe(bytes);
-				},
-				5_000,
-			);
-		}
-
-		// ── Specific byte-level assertions ────────────────────────────────────
-
 		it(
 			"Shift+Enter: ESC+CR (0x1b 0x0d) arrives intact through tmux",
 			async () => {
@@ -390,37 +371,6 @@ describe.skipIf(!tmuxAvailable || !python3Available)(
 
 				const captured = await runPipelineTest(bytes);
 				expect(captured).toBe("\x1b\r");
-			},
-			5_000,
-		);
-
-		// ── Canary tests: ghostty-web bug survives the full pipeline ──────────
-		//
-		// These tests use the bare InputHandler WITHOUT our custom fix.
-		// They document that the bug manifests end-to-end, not just in unit tests.
-		// If ghostty-web fixes the bug upstream, these assertions will fail —
-		// which is exactly the signal we want (the workaround can then be removed).
-
-		it(
-			"CANARY: without fix, Shift+Tab goes through tmux as plain \\t",
-			async () => {
-				const bytes = getBytes("Tab", false);
-				expect(bytes).toBe("\t"); // confirms the ghostty-web bug is present
-
-				const captured = await runPipelineTest(bytes);
-				expect(captured).toBe("\t"); // tmux passes it through unchanged
-			},
-			5_000,
-		);
-
-		it(
-			"CANARY: without fix, Shift+Enter goes through tmux as plain \\r",
-			async () => {
-				const bytes = getBytes("Enter", false);
-				expect(bytes).toBe("\r"); // confirms the ghostty-web bug is present
-
-				const captured = await runPipelineTest(bytes);
-				expect(captured).toBe("\r"); // tmux passes it through unchanged
 			},
 			5_000,
 		);

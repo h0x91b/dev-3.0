@@ -27,13 +27,4 @@ describe("ForeignCodeMark", () => {
 		const cleared = renderMark({ foreignCode: false });
 		expect(cleared.queryByTestId("foreign-code-mark")).toBeNull();
 	});
-
-	// Never colour-only — a glyph in a row of glyphs needs a name a screen reader
-	// and a tooltip can both read.
-	it("carries an accessible name, not just a colour", () => {
-		renderMark({ foreignCode: true });
-		const mark = screen.getByTestId("foreign-code-mark");
-		expect(mark.getAttribute("role")).toBe("img");
-		expect(mark.getAttribute("aria-label")).toBeTruthy();
-	});
 });

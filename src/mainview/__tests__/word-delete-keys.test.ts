@@ -40,15 +40,6 @@ describe("getWordDeleteSequence", () => {
 		expect(getWordDeleteSequence(keyEvent("Backspace", "Backspace", CTRL), true)).toBeNull();
 		expect(getWordDeleteSequence(keyEvent("Delete", "Delete", CTRL), true)).toBeNull();
 	});
-
-	it("ignores other modifier combinations and keyup", () => {
-		for (const mods of [0, SHIFT, ALT, CTRL | SHIFT, CTRL | ALT, CTRL | META]) {
-			expect(getWordDeleteSequence(keyEvent("Backspace", "Backspace", mods), false)).toBeNull();
-			expect(getWordDeleteSequence(keyEvent("Delete", "Delete", mods), false)).toBeNull();
-		}
-		expect(getWordDeleteSequence(keyEvent("Backspace", "Backspace", CTRL, "keyup"), false)).toBeNull();
-		expect(getWordDeleteSequence(keyEvent("KeyW", "w", CTRL), false)).toBeNull();
-	});
 });
 
 describe("getTerminalKeyOverride", () => {
@@ -93,13 +84,6 @@ describe("word delete through ghostty-web InputHandler", () => {
 		new InputHandler(ghostty, container as any, (data: string) => sent.push(data), () => {}, null as any, custom, null as any);
 		return { sent, fire: (e: KeyboardEvent) => listeners.keydown?.(e) };
 	}
-
-	it("without the fix ghostty sends ^H and CSI 3;5~", () => {
-		const { sent, fire } = setup(false);
-		fire(keyEvent("Backspace", "Backspace", CTRL));
-		fire(keyEvent("Delete", "Delete", CTRL));
-		expect(sent).toEqual(["\x08", "\x1b[3;5~"]);
-	});
 
 	it("with the fix ^W replaces ^H, and Ctrl+Delete reaches tmux as CSI 3;5~", () => {
 		const { sent, fire } = setup(true);

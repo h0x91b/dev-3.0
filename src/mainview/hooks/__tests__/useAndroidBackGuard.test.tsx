@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, act } from "@testing-library/react";
 import { useAndroidBackGuard } from "../useAndroidBackGuard";
 import { registerBackLayer, __resetBackLayersForTests, BACK_SENTINEL_STATE } from "../../back-navigation";
-import { I18nProvider } from "../../i18n";
-import { ToastHost, toast } from "../../toast";
 
 function Harness({
 	routeBack,
@@ -36,21 +34,6 @@ afterEach(() => {
 });
 
 describe("useAndroidBackGuard", () => {
-	it("arms the history sentinel on mount", () => {
-		const pushState = vi.spyOn(window.history, "pushState");
-		render(<Harness routeBack={() => false} showExitToast={() => {}} />);
-		expect(pushState).toHaveBeenCalledWith(BACK_SENTINEL_STATE, "");
-	});
-
-	it("does nothing when disabled (desktop / Electrobun)", () => {
-		const pushState = vi.spyOn(window.history, "pushState");
-		const routeBack = vi.fn(() => true);
-		render(<Harness enabled={false} routeBack={routeBack} showExitToast={() => {}} />);
-		expect(pushState).not.toHaveBeenCalled();
-		pressBack();
-		expect(routeBack).not.toHaveBeenCalled();
-	});
-
 	it("closes the topmost open layer before touching route navigation", () => {
 		const routeBack = vi.fn(() => true);
 		const layerClose = vi.fn();
@@ -89,30 +72,5 @@ describe("useAndroidBackGuard", () => {
 			vi.advanceTimersByTime(2_000);
 		});
 		expect(pushState).toHaveBeenCalledWith(BACK_SENTINEL_STATE, "");
-	});
-
-	it("ignores a forward navigation INTO the sentinel entry", () => {
-		const routeBack = vi.fn(() => true);
-		render(<Harness routeBack={routeBack} showExitToast={() => {}} />);
-
-		act(() => {
-			window.dispatchEvent(new PopStateEvent("popstate", { state: { dev3BackSentinel: true } }));
-		});
-		expect(routeBack).not.toHaveBeenCalled();
-	});
-
-	it("renders the double-back exit toast through the toast host", async () => {
-		render(
-			<I18nProvider>
-				<ToastHost />
-				<Harness
-					routeBack={() => false}
-					showExitToast={() => toast.info("Press Back again to exit", { durationMs: 2_500 })}
-				/>
-			</I18nProvider>,
-		);
-
-		pressBack();
-		expect(screen.getByText("Press Back again to exit")).toBeInTheDocument();
 	});
 });

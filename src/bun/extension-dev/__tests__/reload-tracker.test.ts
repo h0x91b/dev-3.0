@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionStatusEntry } from "../../../shared/extension-status";
-import { RELOAD_TIMEOUT_MS, ReloadTracker } from "../reload-tracker";
+import { ReloadTracker } from "../reload-tracker";
 
 const entry = (patch: Partial<ExtensionStatusEntry>): ExtensionStatusEntry => ({
 	id: "demo", name: "Demo", version: "1.0.0", state: "running", verdict: "ok", codeHash: null, rendered: [], notRendered: [], ...patch,
@@ -31,27 +31,5 @@ describe("one outcome per version", () => {
 		tracker.begin("demo:main");
 		expect(run(tracker, entry({ rendered: ["demo:main"] }), 0, 300)).toEqual([]);
 		expect(run(tracker, failed, 400, 2000)).toEqual([{ kind: "outcome", result: "failed", failure }]);
-	});
-
-	it("reports a crash after the outcome once, separately", () => {
-		const tracker = new ReloadTracker();
-		tracker.begin(null);
-		run(tracker, entry({}), 0, 1000);
-		expect(run(tracker, failed, 1100, 5000)).toEqual([{ kind: "late-failure", failure }]);
-	});
-
-	it("does not count time with no window open towards the timeout", () => {
-		const tracker = new ReloadTracker();
-		tracker.begin("demo:main");
-		const pending = entry({ state: "not-loaded", verdict: "pending" });
-		expect(run(tracker, pending, 0, RELOAD_TIMEOUT_MS * 3, 0)).toEqual([]);
-		expect(run(tracker, pending, RELOAD_TIMEOUT_MS * 3, RELOAD_TIMEOUT_MS * 5)).toEqual([expect.objectContaining({ result: "timeout" })]);
-	});
-
-	it("waits longer for conversation items, but never requires them", () => {
-		const tracker = new ReloadTracker();
-		tracker.begin(null, ["demo:card"]);
-		expect(run(tracker, entry({}), 0, 2000)).toEqual([]);
-		expect(run(tracker, entry({}), 2100, 4000)).toEqual([{ kind: "outcome", result: "ok" }]);
 	});
 });

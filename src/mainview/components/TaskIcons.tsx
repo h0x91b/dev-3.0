@@ -145,6 +145,17 @@ export function AddAgentIcon({ className }: TaskIconProps) {
 	);
 }
 
+// New terminal: a window with a prompt; the caret blinks as if waiting for the first command.
+export function NewTerminalIcon({ className }: TaskIconProps) {
+	return (
+		<svg {...svgBase(className)}>
+			<rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+			<path d="m7 9.5 3 2.5-3 2.5" />
+			<path d="M12.5 15H17" className="th-nt-caret" />
+		</svg>
+	);
+}
+
 // Migrate to dev3: a terminal prompt hands over to a chat bubble.
 export function MigrateToDev3Icon({ className }: TaskIconProps) {
 	return (
@@ -321,6 +332,15 @@ export function PanelLeftIcon({ className, open }: TaskIconProps & { open?: bool
 }
 
 // 13b — The same toggle mirrored, for the task dock on the right: its pane is filled while the dock shows.
+export function PopupIcon({ className }: TaskIconProps) {
+	return (
+		<svg {...svgBase(className)}>
+			<rect x="3" y="4.5" width="18" height="15" rx="2.5" opacity="0.45" />
+			<rect x="7" y="8.5" width="10" height="7" rx="1.5" />
+		</svg>
+	);
+}
+
 export function PanelRightIcon({ className, open }: TaskIconProps & { open?: boolean }) {
 	return (
 		<svg {...svgBase(className)}>

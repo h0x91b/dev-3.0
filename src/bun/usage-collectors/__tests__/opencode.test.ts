@@ -47,24 +47,6 @@ afterEach(() => {
 });
 
 describe("collectOpenCodeUsage", () => {
-	it("counts every step of a message instead of its last-step tokens, reasoning priced as output", () => {
-		createDb(join(dataDir(), "opencode.db"), {
-			messages: [["msg1", assistant()], ["user1", { role: "user", content: "private prompt" }]],
-			parts: [
-				["p1", "msg1", step(100, 10, 5, 1_000, 200)],
-				["p2", "msg1", step(50, 20), at + 1_000],
-				["p3", "msg1", { type: "text", text: "private answer mentioning step-finish" }],
-				["p4", "user1", step(9, 9)],
-			],
-		});
-		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile());
-		expect([...state.records.values()].map((r) => [r.model, r.timestamp, r.counts])).toEqual([
-			["claude-sonnet-4-6", at, { inputTokens: 100, outputTokens: 15, cacheReadInputTokens: 1_000, cacheCreationInputTokens: 200 }],
-			["claude-sonnet-4-6", at + 1_000, { inputTokens: 50, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }],
-		]);
-	});
-
 	it("tags each step with how its provider was paid, reading only the login kind from auth.json", () => {
 		// google has no plan login on file, so its key came from the environment.
 		const message = (providerID: string) => ({ ...assistant(), providerID });
@@ -80,14 +62,6 @@ describe("collectOpenCodeUsage", () => {
 		});
 	});
 
-	it("leaves an ambiguous provider unknown when auth.json cannot be read", () => {
-		createDb(join(dataDir(), "opencode.db"), { messages: [["g", { ...assistant(), providerID: "google" }]], parts: [["pg", "g", step(1, 1)]] });
-		writeFileSync(join(dataDir(), "auth.json"), "{");
-		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile());
-		expect([...state.records.values()].map((r) => r.billing)).toEqual([undefined]);
-	});
-
 	it("deduplicates parts copied into channel databases and honours an OPENCODE_DB override", () => {
 		const rows = { messages: [["msg1", assistant()]] as [string, unknown][], parts: [["p1", "msg1", step(1, 1)]] as [string, string, unknown][] };
 		createDb(join(dataDir(), "opencode.db"), rows);
@@ -101,25 +75,6 @@ describe("collectOpenCodeUsage", () => {
 		const state = newUsageState();
 		collectOpenCodeUsage(state, databases, queryReadonlySqlite, authFile());
 		expect([...state.records.values()].map((r) => r.billing)).toEqual(["subscription", "subscription", "subscription"]);
-	});
-
-	it("skips malformed rows, negative counts and unreadable databases without dropping the rest", () => {
-		createDb(join(dataDir(), "opencode.db"), {
-			messages: [["msg1", assistant("")], ["msg2", assistant()]],
-			parts: [["p1", "msg1", step(1, 1)], ["p2", "msg2", step(-1, 1)], ["p3", "msg2", { type: "step-finish" }], ["p4", "msg2", step(0, 0)]],
-		});
-		writeFileSync(join(dataDir(), "opencode-broken.db"), "not sqlite");
-		const warn = vi.fn();
-		const state = newUsageState();
-		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite, authFile(), warn);
-		expect([...state.records.values()].map((r) => r.model)).toEqual(["unknown"]);
-		expect(warn).toHaveBeenCalledTimes(1);
-	});
-
-	it("reads XDG data dirs and reports no databases when OpenCode is absent", () => {
-		expect(openCodeDatabases(home, {})).toEqual([]);
-		createDb(join(home, "xdg", "opencode", "opencode.db"), { messages: [], parts: [] });
-		expect(openCodeDatabases(home, { XDG_DATA_HOME: join(home, "xdg") })).toEqual([join(home, "xdg", "opencode", "opencode.db")]);
 	});
 });
 

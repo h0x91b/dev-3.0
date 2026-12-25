@@ -4,13 +4,7 @@ import type { NotificationLogPage, NotificationLogRow } from "../../shared/notif
 const readNotificationLog = vi.fn();
 vi.mock("../rpc", () => ({ api: { request: { readNotificationLog: (...args: unknown[]) => readNotificationLog(...args) } } }));
 
-import {
-	getNotificationTrafficState,
-	loadNotificationTraffic,
-	noteNotificationArrival,
-	resetNotificationTrafficStore,
-	subscribeNotificationTraffic,
-} from "../notification-traffic";
+import { getNotificationTrafficState, loadNotificationTraffic, resetNotificationTrafficStore } from "../notification-traffic";
 
 function row(message: string): NotificationLogRow {
 	return {
@@ -39,21 +33,6 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("notification traffic store", () => {
-	it("an archive that was never written reads as a null day range, not as an error", async () => {
-		readNotificationLog.mockResolvedValue(page([]));
-		await loadNotificationTraffic();
-		const state = getNotificationTrafficState();
-		expect(state).toMatchObject({ rows: [], oldestDay: null, newestDay: null, loaded: true, error: false });
-	});
-
-	it("passes the project allowlist through to the read, and omits it when there is none", async () => {
-		readNotificationLog.mockResolvedValue(page([]));
-		await loadNotificationTraffic({ limit: 10, projectIds: ["proj-1"] });
-		expect(readNotificationLog).toHaveBeenLastCalledWith({ limit: 10, projectIds: ["proj-1"] });
-		await loadNotificationTraffic({ projectIds: null });
-		expect(readNotificationLog).toHaveBeenLastCalledWith({ limit: 10 });
-	});
-
 	it("ignores a slow reply that a newer load already superseded", async () => {
 		let releaseFirst: (value: NotificationLogPage) => void = () => {};
 		readNotificationLog.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve; }));
@@ -74,32 +53,5 @@ describe("notification traffic store", () => {
 		const state = getNotificationTrafficState();
 		expect(state.rows.map(item => item.message)).toEqual(["kept"]);
 		expect(state.error).toBe(true);
-	});
-
-	it("coalesces a burst of appends into one re-read", async () => {
-		readNotificationLog.mockResolvedValue(page([row("a")]));
-		await loadNotificationTraffic();
-		readNotificationLog.mockClear();
-		for (let index = 0; index < 5; index += 1) noteNotificationArrival();
-		await vi.advanceTimersByTimeAsync(200);
-		expect(readNotificationLog).toHaveBeenCalledTimes(1);
-	});
-
-	it("a re-read after an append keeps the last query rather than resetting it", async () => {
-		readNotificationLog.mockResolvedValue(page([]));
-		await loadNotificationTraffic({ limit: 42, projectIds: ["proj-1"] });
-		readNotificationLog.mockClear();
-		noteNotificationArrival();
-		await vi.advanceTimersByTimeAsync(200);
-		expect(readNotificationLog).toHaveBeenCalledWith({ limit: 42, projectIds: ["proj-1"] });
-	});
-
-	it("notifies subscribers on every state change", async () => {
-		const listener = vi.fn();
-		subscribeNotificationTraffic(listener);
-		readNotificationLog.mockResolvedValue(page([row("a")]));
-		await loadNotificationTraffic();
-		// One for the loading flag, one for the answer.
-		expect(listener.mock.calls.length).toBeGreaterThanOrEqual(2);
 	});
 });

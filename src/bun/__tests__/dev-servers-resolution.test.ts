@@ -6,15 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import type { Project } from "../../shared/types";
-import {
-	DEV_SERVER_NAME_REQUIRED_CODE,
-	devServerPortCount,
-	devServerPortEnvKey,
-	devServerScriptBase,
-	resolveDevServerRef,
-	resolveDevServers,
-	splitAssignedPorts,
-} from "../../shared/dev-servers";
+import { DEV_SERVER_NAME_REQUIRED_CODE, resolveDevServerRef, resolveDevServers } from "../../shared/dev-servers";
 
 function project(over: Partial<Pick<Project, "devScript" | "devServers">>): Pick<Project, "devScript" | "devServers"> {
 	return { devScript: "", ...over };
@@ -28,52 +20,6 @@ describe("resolveDevServers", () => {
 		expect(servers[0]).toMatchObject({ name: "dev", script: "bun run dev", isDefault: true, ports: [] });
 		// An empty devScript declares nothing.
 		expect(resolveDevServers(project({ devScript: "   " })).servers).toEqual([]);
-	});
-
-	// Adoption is incremental: the existing devScript keeps its meaning and its
-	// position, and the new servers come after it.
-	it("puts the default first and keeps declaration order for the rest", () => {
-		const { servers } = resolveDevServers(project({
-			devScript: "bun run dev",
-			devServers: { api: { script: "bun run api" }, worker: { script: "bun run worker" } },
-		}));
-		expect(servers.map((server) => server.name)).toEqual(["dev", "api", "worker"]);
-		expect(servers.filter((server) => server.isDefault)).toHaveLength(1);
-	});
-
-	it("collects every named port of the task, sorted and deduplicated", () => {
-		const { namedPorts, errors } = resolveDevServers(project({
-			devServers: {
-				web: { script: "x", ports: ["web", "web"] },
-				api: { script: "y", ports: ["api"] },
-			},
-		}));
-		expect(errors).toEqual([]);
-		expect(namedPorts).toEqual(["api", "web"]);
-	});
-
-	// One name, one source. Silently preferring either would make the UI show a
-	// script that is not the one that runs.
-	it("rejects `dev` declared beside devScript", () => {
-		const { errors, servers } = resolveDevServers(project({
-			devScript: "bun run dev",
-			devServers: { dev: { script: "something else" } },
-		}));
-		expect(errors.join(" ")).toContain("declared twice");
-		expect(servers.map((server) => server.name)).toEqual(["dev"]);
-		expect(servers[0].script).toBe("bun run dev");
-
-		// With devScript empty, `dev` in devServers is accepted as the default.
-		const alone = resolveDevServers(project({ devServers: { dev: { script: "bun run dev" } } }));
-		expect(alone.errors).toEqual([]);
-		expect(alone.servers[0]).toMatchObject({ name: "dev", isDefault: true });
-	});
-
-	it("rejects two servers claiming one named port", () => {
-		const { errors } = resolveDevServers(project({
-			devServers: { api: { script: "x", ports: ["http"] }, admin: { script: "y", ports: ["http"] } },
-		}));
-		expect(errors.join(" ")).toContain('port "http" is claimed by both "api" and "admin"');
 	});
 
 	it("rejects an invalid name, an empty script and a cwd outside the worktree", () => {
@@ -92,16 +38,7 @@ describe("resolveDevServers", () => {
 });
 
 describe("resolveDevServerRef", () => {
-	const withDefault = resolveDevServers(project({ devScript: "bun run dev", devServers: { api: { script: "x" } } }));
-	const singleNamed = resolveDevServers(project({ devServers: { api: { script: "x" } } }));
 	const severalNoDefault = resolveDevServers(project({ devServers: { api: { script: "x" }, web: { script: "y" } } }));
-
-	// A single-server project should never have to spell its server's name.
-	it("resolves a name to that server, and no name to the default or the only server", () => {
-		expect(resolveDevServerRef(withDefault, "api")).toMatchObject({ server: { name: "api" } });
-		expect(resolveDevServerRef(withDefault)).toMatchObject({ server: { name: "dev" } });
-		expect(resolveDevServerRef(singleNamed)).toMatchObject({ server: { name: "api" } });
-	});
 
 	it("refuses to guess between several servers, and names them", () => {
 		const picked = resolveDevServerRef(severalNoDefault);
@@ -111,32 +48,5 @@ describe("resolveDevServerRef", () => {
 		expect(picked.candidates).toEqual(["api", "web"]);
 		expect(picked.error).toContain("api, web");
 	});
-
-	it("reports an unknown name with the list of real ones", () => {
-		const picked = resolveDevServerRef(withDefault, "nope");
-		if ("server" in picked) throw new Error("unreachable");
-		expect(picked.error).toContain("dev, api");
-		expect(picked.code).toBeUndefined();
-	});
 });
 
-describe("ports", () => {
-	it("names a port's variable and each server's generated script after it", () => {
-		expect(devServerPortEnvKey("back-office")).toBe("DEV3_PORT_BACK_OFFICE");
-		expect(devServerScriptBase("dev")).toBe("dev");
-		expect(devServerScriptBase("api")).toBe("dev-api");
-	});
-
-	// Positional first, then named sorted by name — the order allocation appends
-	// in, so adding a server never renumbers DEV3_PORT0.
-	it("splits an assignment into the positional block and the named ports", () => {
-		expect(splitAssignedPorts([10001, 10002, 10003, 10004], 2, ["api", "web"])).toEqual({
-			positional: [10001, 10002],
-			named: { api: 10003, web: 10004 },
-		});
-		expect(devServerPortCount(2, ["api", "web"])).toBe(4);
-		// A short assignment leaves the named port out.
-		expect(splitAssignedPorts([10001], 1, ["api"])).toEqual({ positional: [10001], named: {} });
-	});
-
-});

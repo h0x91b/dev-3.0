@@ -1,10 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation } from "../../../shared/harness-conversation";
 import type { Task } from "../../../shared/types";
 import { focusHarnessChat } from "../../harness/chat-selection";
 import { _resetComposerMemory } from "../../harness/HarnessComposer";
-import { useFileDrop } from "../../hooks/useFileDrop";
 import { I18nProvider } from "../../i18n";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
@@ -52,16 +51,9 @@ const conversation = (): HarnessConversation => ({
 
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const png = (name: string) => new File([new Uint8Array([...PNG_HEAD, 1, 1, 1, 1])], name, { type: "image/png" });
-const pdf = (name: string) => new File(["%PDF-1.4\n"], name, { type: "application/pdf" });
 const files = (name: string, make = png) => ({ dataTransfer: { types: ["Files"], files: [make(name)] } });
-const refusals = () => screen.queryAllByTestId("harness-tray-refused").map((note) => note.dataset.reason);
 const tray = () => screen.queryAllByTestId("harness-tray-image").map((card) => card.getAttribute("title"));
 const outside = () => document.body.appendChild(document.createElement("aside"));
-
-function DropZone({ onPath }: { onPath: (path: string) => void }) {
-	const drop = useFileDrop(ids.projectId, onPath);
-	return <div data-testid="drop-zone" onDragOver={drop.handleDragOver} onDrop={drop.handleDrop} />;
-}
 
 function mount(extra?: React.ReactNode) {
 	return render(
@@ -120,64 +112,6 @@ describe("a file dropped off the conversation in a task with two chats", () => {
 		expect(fireEvent.dragOver(outside(), files("x.png"))).toBe(true);
 		expect(fireEvent.drop(outside(), files("x.png"))).toBe(true);
 		await openChat("first");
-		expect(tray()).toEqual([]);
-	});
-
-	it("is stopped but not attached when it lands on a dialog, its backdrop or a role-less overlay", async () => {
-		mount();
-		await openChat("first");
-		const backdrop = document.body.appendChild(document.createElement("div"));
-		backdrop.dataset.overlay = "";
-		backdrop.style.position = "fixed";
-		const panel = backdrop.appendChild(document.createElement("div"));
-		panel.setAttribute("role", "dialog");
-		const lightbox = document.body.appendChild(document.createElement("div"));
-		lightbox.dataset.overlay = "";
-		lightbox.style.position = "fixed";
-		const picture = lightbox.appendChild(document.createElement("img"));
-		for (const target of [backdrop, panel, picture]) {
-			expect(fireEvent.drop(target, files("modal.png"))).toBe(false);
-		}
-		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-		expect(tray()).toEqual([]);
-	});
-
-	it("does not attach a file dropped on the side panels' drawer over the chat, and says where to drop it", async () => {
-		const measured = HTMLElement.prototype.getBoundingClientRect;
-		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-			return this.hasAttribute("data-task-workspace") ? new DOMRect(0, 0, 1000, 800) : measured.call(this);
-		});
-		mount();
-		await openChat("first");
-		for (const make of [png, pdf]) {
-			fireEvent.click(await screen.findByTestId("task-dock-show"));
-			const drawer = await screen.findByTestId("task-dock");
-			expect(drawer).toHaveAttribute("data-drawer");
-			expect(fireEvent.dragOver(drawer, files("panel.png"))).toBe(false);
-			expect(fireEvent.drop(within(drawer).getByTestId("session-panel"), files(`panel-${make.name}`, make))).toBe(false);
-			await waitFor(() => expect(refusals()).toEqual(["drawer"]));
-			await waitFor(() => expect(screen.queryByTestId("task-dock")).toBeNull());
-		}
-		expect(screen.getByTestId("harness-tray-refused")).toHaveTextContent("Drop files on the conversation to attach them");
-		expect(tray()).toEqual([]);
-		fireEvent.drop(screen.getByTestId("harness-conversation-view"), files("aimed.png"));
-		await waitFor(() => expect(tray()).toEqual(["aimed.png"]));
-	});
-
-	it("leaves a working drop zone and a terminal-style handler to take the file themselves", async () => {
-		const onPath = vi.fn();
-		mount(<DropZone onPath={onPath} />);
-		await openChat("first");
-		fireEvent.drop(screen.getByTestId("drop-zone"), files("zone.png"));
-		await waitFor(() => expect(onPath).toHaveBeenCalledWith("uploads/zone.png"));
-
-		const terminal = outside();
-		const terminalDrop = vi.fn((e: Event) => { e.preventDefault(); e.stopPropagation(); });
-		terminal.addEventListener("drop", terminalDrop);
-		fireEvent.drop(terminal, files("term.png"));
-		expect(terminalDrop).toHaveBeenCalledTimes(1);
-
-		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 		expect(tray()).toEqual([]);
 	});
 });

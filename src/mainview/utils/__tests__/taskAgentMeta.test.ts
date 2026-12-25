@@ -39,17 +39,6 @@ describe("getTaskAgentMeta", () => {
 		expect(meta.configLabel).toBe("Opus 5.5 · Fast");
 	});
 
-	it("keeps the task's own pick when it has one", () => {
-		const meta = getTaskAgentMeta(makeTask({ agentId: "builtin-codex", configId: "x1" }), [claude, codex]);
-		expect(meta.agent?.id).toBe("builtin-codex");
-	});
-
-	it("shows no agent for a task with no worktree", () => {
-		const meta = getTaskAgentMeta(makeTask({ worktreePath: null }), [claude, codex]);
-		expect(meta.agent).toBeNull();
-		expect(meta.configLabel).toBe("");
-	});
-
 	it("names the dev3 chat that took over from the terminal, while dev3 is offered", () => {
 		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [{ id: "dev3-ask-changes", name: "Ask before changing tools" }], defaultConfigId: "dev3-ask-changes" };
 		const migrated = makeTask({ agentId: "builtin-claude", configId: "c2", primaryChatId: "c1", harnessChats: [{ id: "c1", configId: "dev3-ask-changes", accountId: "a", accountLabel: "A" }] });

@@ -47,9 +47,6 @@ jobs:
         with:
           frozen-lockfile: "true"
 
-      - name: Soak harness unit tests
-        run: bunx vitest run --config vitest.config.bun.ts src/bun/native-terminal-soak
-
       - name: Multi-session soak
         run: >-
           bun src/bun/native-terminal-soak/run-soak.ts

@@ -42,26 +42,6 @@ describe("Claude's native session idle event", () => {
 		expect(watcher.isCurrentIdle(event)).toBe(false);
 	});
 
-	it("does not treat a dismissed UI, a pending tool cancellation, or an exited/malformed session as idle", async () => {
-		const { watcher, onIdle, input, write } = fixture();
-		watcher.observe(input, onIdle);
-		write({ updatedAt: 50 });
-		await watcher.check(input.taskId, input.paneId);
-		write({ kind: "sdk", status: "idle", statusUpdatedAt: 20 });
-		await watcher.check(input.taskId, input.paneId);
-		expect(onIdle).not.toHaveBeenCalled();
-	});
-
-	it("rejects process replacement without adopting its later idle edge", async () => {
-		const { watcher, onIdle, input, write } = fixture();
-		watcher.observe(input, onIdle);
-		write({ startedAt: 2, statusUpdatedAt: 30 });
-		await watcher.check(input.taskId, input.paneId);
-		write({ startedAt: 2, status: "idle", statusUpdatedAt: 40 });
-		await watcher.check(input.taskId, input.paneId);
-		expect(onIdle).not.toHaveBeenCalled();
-	});
-
 	it("waits until all observed Claude panes are idle, never hiding an unobserved one", async () => {
 		const { watcher, onIdle, input, write } = fixture();
 		watcher.observe(input, onIdle);

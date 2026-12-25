@@ -3,6 +3,7 @@ import { isValidNotificationDurationMs, NOTIFICATION_MAX_DURATION_MS, NOTIFICATI
 import { compareMismatch, getTaskTitle, isSharedAudio, taskSharedMedia, type SharedMediaRequestItem } from "../../shared/types";
 import { extname } from "node:path";
 import { SharedImageError, saveSharedClips, saveSharedImage } from "../shared-images";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { SharedArtifactError, saveSharedArtifact } from "../shared-artifacts";
 import { appendArtifactVersion, artifactVersions, latestArtifactVersion, recordGroupKey } from "../../shared/artifact-versions";
 import * as data from "../data";
@@ -288,6 +289,7 @@ export const uiHandlers: Record<string, Handler> = {
 			projectId: project.id,
 			artifacts: updated.sharedArtifacts ?? [],
 			newCount: 1,
+			dev3Agent: isDev3Variant(updated),
 			taskSeq: task.seq,
 			taskTitle: getTaskTitle(task),
 			projectName: project.name,

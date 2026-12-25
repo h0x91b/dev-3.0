@@ -26,6 +26,7 @@ import type {
 	HarnessSteerCancelOutcome,
 	HarnessConfirmMessage,
 	HarnessModelInfo,
+	HarnessSessionCost,
 	HarnessStopCause,
 	HarnessTurnRequest,
 	HarnessTurnResult,
@@ -36,6 +37,7 @@ import type {
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
+import type { HarnessTerminalCall, HarnessTerminalHost, HarnessTerminalReply } from "./terminal-tool";
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandHost, HarnessCommandReply } from "./background-bash";
@@ -133,6 +135,9 @@ export interface HarnessAccountWorkerOptions {
 	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
 	onCatalogError?: (reason: string) => void;
 	onHealth?: (note: HarnessWorkerNote) => void;
+	onSessionOpened?: (chat: { taskId: string; runId: string }, cost: HarnessSessionCost) => void;
+	/** pi kept a command's full output in this file. */
+	onOutputFile?: (path: string) => void;
 	/** Asked when it falls idle: `surplus` ends it at once, `keep` lets it outlive its idle time. */
 	pool?: { surplus: () => boolean; keep: () => boolean };
 }
@@ -204,6 +209,7 @@ interface LiveTurn {
 	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
 	imageGen: Map<string, AbortController>;
 	onCommand?: HarnessCommandHost;
+	onTerminal?: HarnessTerminalHost["call"];
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -252,6 +258,8 @@ export class HarnessAccountWorker {
 	private readonly worker: Worker;
 	private readonly policy: HarnessWorkerPolicy;
 	private readonly live = new Map<string, LiveTurn>();
+	/** Its JS heap at the last heartbeat, garbage included. */
+	heapMb = 0;
 	private exited = false;
 	private stopping = false;
 	private stopped: Promise<void> | null = null;
@@ -272,6 +280,7 @@ export class HarnessAccountWorker {
 	private silent = false;
 	private readonly commands = new WorkerCommands();
 	private readonly onHealth: HarnessAccountWorkerOptions["onHealth"];
+	private readonly onOutputFile: HarnessAccountWorkerOptions["onOutputFile"];
 	private graceTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly gone = Promise.withResolvers<void>();
 	private codeLoads = 0;
@@ -291,6 +300,7 @@ export class HarnessAccountWorker {
 		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
 		this.onHealth = options.onHealth;
+		this.onOutputFile = options.onOutputFile;
 		this.pool = options.pool;
 		const workerData: HarnessWorkerData = {
 			chunkPath: options.chunkPath,
@@ -307,7 +317,13 @@ export class HarnessAccountWorker {
 		});
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.heard();
-			if (message.type === "command") this.commands.note(message);
+			if (message.type === "heartbeat") this.heapMb = message.heapMb;
+			else if (message.type === "command") this.commands.note(message);
+			else if (message.type === "session-opened") {
+				const { type: _type, runId, ...cost } = message;
+				const taskId = this.live.get(runId)?.taskId;
+				if (taskId) options.onSessionOpened?.({ taskId, runId }, cost);
+			}
 			else if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
 			else if (message.type === "batch-complete") {
 				const { runId, leaf } = message;
@@ -327,6 +343,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
 			else if (message.type === "image-gen") this.answerImageGen(message.runId, message.callId, message.call);
 			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
+			else if (message.type === "terminal") this.answerTerminal(message.runId, message.callId, message.call);
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "background-command") this.answerCommand(message.runId, message.callId, message.call);
@@ -455,6 +472,7 @@ export class HarnessAccountWorker {
 		onSubagent?: LiveTurn["onSubagent"],
 		onImageGen?: LiveTurn["onImageGen"],
 		onCommand?: LiveTurn["onCommand"],
+		onTerminal?: LiveTurn["onTerminal"],
 	): Promise<HarnessTurnResult> {
 		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
@@ -469,7 +487,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -521,6 +539,17 @@ export class HarnessAccountWorker {
 		void reply.then((answer) => {
 			turn?.imageGen.delete(callId);
 			if (!this.exited) this.send({ op: "image-gen-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's `read_terminal` call; a turn without a handler is refused, never hung. */
+	private answerTerminal(runId: string, callId: string, call: HarnessTerminalCall): void {
+		const handler = this.live.get(runId)?.onTerminal;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessTerminalReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+			: Promise.resolve<HarnessTerminalReply>({ ok: false, error: "not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "terminal-reply", callId, reply: answer });
 		});
 	}
 
@@ -877,6 +906,10 @@ export class HarnessAccountWorker {
 	}
 
 	private onWorkerEvent(runId: string, event: HarnessEvent): void {
+		if (event.type === "tool_execution_end") {
+			const path = (event.result as { details?: { fullOutputPath?: unknown } } | undefined)?.details?.fullOutputPath;
+			if (typeof path === "string") this.onOutputFile?.(path);
+		}
 		const turn = this.live.get(runId);
 		if (!turn) return;
 		turn.lastStep = typeof event.toolName === "string" ? `${event.type}:${event.toolName}` : event.type;

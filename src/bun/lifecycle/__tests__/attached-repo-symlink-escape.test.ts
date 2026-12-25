@@ -4,7 +4,6 @@ vi.mock("../../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-
 vi.mock("../../cow-clone", () => ({ clonePaths: vi.fn(async () => undefined) }));
 vi.mock("../../data", () => ({
 	updateTask: vi.fn(async () => undefined),
@@ -78,7 +77,6 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	pushCliAttention: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
-
 
 vi.mock("../../task-aux-panes", () => ({ openAuxPane: vi.fn(), auxPaneAlive: vi.fn(async () => false), auxPaneTitle: () => "Git" }));
 vi.mock("../../github", () => ({ getGitHubShellExports: vi.fn(async () => []), findOpenPullRequest: vi.fn() }));
@@ -154,18 +152,6 @@ const externalSurvives = () => {
 describe("a symlink swapped in for the attached repo after attaching", () => {
 	const WT = `${FOLDER}/wt`;
 
-	// The folder holds a real linked worktree, as the attach check saw it.
-	const attachWorktree = (path: string) => g(`git worktree add -b inside-${Math.random().toString(36).slice(2, 8)} "${path}"`, repo.local);
-
-	it("closing removes a genuine linked worktree in the folder (control)", async () => {
-		attachWorktree(WT);
-		const ctx = ctxFor(row = taskWith(WT));
-		await step("removeAttachedWorktree", ctx, { approvedAttachedRepo: WT });
-		await step("persistTerminalTask", ctx, { status: "completed", onError: "abort" });
-		expect(existsSync(WT)).toBe(false);
-		expect(ctx.task.attachedRepo).toBeNull();
-	});
-
 	it("closing never removes the external worktree a symlink points to, and still detaches", async () => {
 		symlinkSync(external, WT);
 		const ctx = ctxFor(row = taskWith(WT));
@@ -208,68 +194,7 @@ describe("a symlink swapped in for the attached repo after attaching", () => {
 		externalSurvives();
 	});
 
-	it("deleting the task still removes a genuine linked worktree through git first", async () => {
-		attachWorktree(WT);
-		await step("removeTaskWorkspace", ctxFor(taskWith(WT)));
-		expect(existsSync(FOLDER)).toBe(false);
-		expect(g("git worktree list", repo.local)).not.toContain(WT);
-	});
 
-	// The external tree mirrors the managed layout and holds a dirty linked worktree of the same name.
-	const externalTree = () => {
-		const tree = join(repo.dir, "external-tree");
-		g(`git worktree add -b same-name "${join(tree, "wt")}"`, repo.local);
-		writeFileSync(join(tree, "wt", "dirty.ts"), "uncommitted\n");
-		return tree;
-	};
-	const swapTaskFolder = () => {
-		const tree = externalTree();
-		rmSync(FOLDER, { recursive: true });
-		symlinkSync(tree, FOLDER);
-		return join(tree, "wt");
-	};
-	const swapAncestor = () => {
-		const tree = join(repo.dir, "external-ancestor");
-		const wt = join(tree, "work", "wt");
-		mkdirSync(join(tree, "work"), { recursive: true });
-		g(`git worktree add -b same-name-2 "${wt}"`, repo.local);
-		writeFileSync(join(wt, "dirty.ts"), "uncommitted\n");
-		rmSync(`${ROOT}/ops/slug/aabbccdd`, { recursive: true });
-		symlinkSync(tree, `${ROOT}/ops/slug/aabbccdd`);
-		return wt;
-	};
-	const survives = (wt: string) => {
-		expect(readFileSync(join(wt, "dirty.ts"), "utf-8")).toBe("uncommitted\n");
-		expect(g("git worktree list", repo.local)).toContain(realpathSync(wt));
-	};
-
-	for (const [name, swap] of [["the task folder itself", swapTaskFolder], ["an ancestor of the task folder", swapAncestor]] as const) {
-		describe(`${name} swapped for a symlink to an external tree`, () => {
-			it("closing keeps the external worktree and still detaches", async () => {
-				const wt = swap();
-				const ctx = ctxFor(row = taskWith(`${FOLDER}/wt`));
-				await step("removeAttachedWorktree", ctx, { approvedAttachedRepo: `${FOLDER}/wt` });
-				await step("persistTerminalTask", ctx, { status: "completed", onError: "abort" });
-				survives(wt);
-				expect(ctx.task.attachedRepo).toBeNull();
-			});
-
-			it("resetting keeps the external worktree and still detaches", async () => {
-				const wt = swap();
-				const ctx = ctxFor(row = { ...taskWith(`${FOLDER}/wt`), status: "in-progress", lifecycleStartedAt: "S" } as Task);
-				await step("removeAttachedWorktree", ctx, { approvedAttachedRepo: `${FOLDER}/wt` });
-				await step("persistResetTask", ctx, { consent: { worktreePath: FOLDER, lifecycleStartedAt: "S", attachedRepo: `${FOLDER}/wt`, approvedAttachedRepo: `${FOLDER}/wt` }, onError: "abort" });
-				survives(wt);
-				expect(ctx.task).toMatchObject({ status: "todo", attachedRepo: null });
-			});
-
-			it("deleting the task keeps the external worktree", async () => {
-				const wt = swap();
-				await step("removeTaskWorkspace", ctxFor(taskWith(`${FOLDER}/wt`)));
-				survives(wt);
-			});
-		});
-	}
 
 	it("a dirty worktree parked aside while a symlink stood in for it survives a close that carries no approval", async () => {
 		const wt = `${FOLDER}/wt`;

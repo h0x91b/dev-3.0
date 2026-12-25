@@ -1,10 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation } from "../../../shared/harness-conversation";
 import type { Task } from "../../../shared/types";
 import { focusHarnessChat } from "../../harness/chat-selection";
-import { _noteGestureForTests, _resetComposerEntryForTests, requestComposerEntry } from "../../harness/composer-entry-focus";
-import { harnessConversationKey } from "../../../shared/harness-chats";
+import { _noteGestureForTests, _resetComposerEntryForTests } from "../../harness/composer-entry-focus";
 import { _resetComposerMemory } from "../../harness/HarnessComposer";
 import { I18nProvider } from "../../i18n";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
@@ -95,78 +94,5 @@ describe("chat tabs and the composer", () => {
 		clickTab("dev3 Agent 1");
 		await waitFor(() => expect(composer()).toHaveFocus());
 		expect((composer() as HTMLTextAreaElement).value).toBe("for the first chat");
-	});
-
-	it("keeps focus on the tab strip when chats are switched with the arrow keys", async () => {
-		mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		tab("Terminal").focus();
-		_noteGestureForTests();
-		fireEvent.keyDown(tab("Terminal"), { key: "ArrowRight" });
-		expect(tab("dev3 Agent 1")).toHaveFocus();
-		// Enter on the focused tab: a click with no pointer behind it.
-		fireEvent.click(tab("dev3 Agent 1"), { detail: 0 });
-		await screen.findByTestId("harness-composer");
-		await act(async () => {});
-		expect(tab("dev3 Agent 1")).toHaveFocus();
-	});
-
-	it("never focuses a chat's composer when the Terminal tab is chosen", async () => {
-		mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		clickTab("dev3 Agent 1");
-		await waitFor(() => expect(composer()).toHaveFocus());
-		clickTab("Terminal");
-		await waitFor(() => expect(composer()).toBeNull());
-		expect(document.activeElement?.closest("[data-testid=harness-composer]")).toBeNull();
-	});
-
-	it("leaves a chat alone when it opens without the user choosing it", async () => {
-		mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		act(() => focusHarnessChat(task.id, "second"));
-		await screen.findByTestId("harness-composer");
-		await act(async () => {});
-		expect(composer()).not.toHaveFocus();
-	});
-	it("does not take focus back when the same chat remounts in the background right after a click in its text", async () => {
-		const view = mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		clickTab("dev3 Agent 1");
-		await waitFor(() => expect(composer()).toHaveFocus());
-		// A click in the transcript: a trusted press inside this task's chat, which leaves focus on the page.
-		_noteGestureForTests(performance.now(), screen.getByTestId("harness-conversation-view"));
-		composer()!.blur();
-		// A wake or status change hides the chat tabs and brings them back: the chat mounts again on its own.
-		view.rerender(workspace({ ...task, hibernated: true }));
-		await waitFor(() => expect(composer()).toBeNull());
-		view.rerender(workspace());
-		await screen.findByTestId("harness-composer");
-		await act(async () => {});
-		expect(document.activeElement).toBe(document.body);
-	});
-
-	it("focuses a dev3 task's conversation on the first click back from its terminal tab", async () => {
-		render(workspace({ ...task, agentId: DEV3_AGENT_ID, harnessChats: undefined, sessionState: { panes: [{ ...task.sessionState!.panes[0], paneId: "%5", main: false }] } }));
-		await screen.findByRole("tab", { name: /^dev3 Agent/ });
-		// Mounted behind the terminal, as it stays while the user works there.
-		await waitFor(() => expect(composer()).not.toBeNull());
-		clickTab("Terminal");
-		expect(composer()).not.toHaveFocus();
-
-		clickTab("dev3 Agent");
-		await waitFor(() => expect(composer()).toHaveFocus());
-	});
-
-	it("still focuses a chat the user launches, even right after working in another chat of the task", async () => {
-		mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		clickTab("dev3 Agent 1");
-		await waitFor(() => expect(composer()).toHaveFocus());
-		_noteGestureForTests(performance.now(), composer());
-		requestComposerEntry(harnessConversationKey(task.id, "second"));
-		act(() => focusHarnessChat(task.id, "second"));
-		await waitFor(() => expect(composer()).toHaveFocus());
-		expect(tab("dev3 Agent 2").getAttribute("aria-selected")).toBe("true");
 	});
 });

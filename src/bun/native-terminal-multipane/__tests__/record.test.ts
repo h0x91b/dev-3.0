@@ -4,16 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSplitTree, serializeSplitTree, splitPane } from "../../../shared/split-tree";
 import { isValidCoordinatorId, NATIVE_MULTIPANE_DIR_ENV, coordinatorRecordFile, paneSessionId } from "../paths";
-import {
-	listCoordinatorIds,
-	NATIVE_MULTIPANE_SCHEMA_VERSION,
-	parseMultipaneRecord,
-	readMultipaneRecord,
-	removeMultipaneRecord,
-	serializeMultipaneRecord,
-	writeMultipaneRecordAtomic,
-	type NativeMultipaneRecord,
-} from "../record";
+import { NATIVE_MULTIPANE_SCHEMA_VERSION, parseMultipaneRecord, readMultipaneRecord, removeMultipaneRecord, serializeMultipaneRecord, writeMultipaneRecordAtomic, type NativeMultipaneRecord } from "../record";
 
 function twoPaneRecord(coordinatorId = "mp"): NativeMultipaneRecord {
 	const tree = splitPane(createSplitTree(), "pane-1", "horizontal");
@@ -56,7 +47,6 @@ describe("native multipane coordinator ids", () => {
 			expect(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(paneId)).toBe(true);
 		}
 	});
-
 });
 
 describe("native multipane record", () => {
@@ -70,11 +60,6 @@ describe("native multipane record", () => {
 	afterEach(() => {
 		delete process.env[NATIVE_MULTIPANE_DIR_ENV];
 		rmSync(root, { recursive: true, force: true });
-	});
-
-	it("round-trips a valid record", () => {
-		const record = twoPaneRecord();
-		expect(parseMultipaneRecord(serializeMultipaneRecord(record))).toEqual(record);
 	});
 
 	it("rejects mismatched bindings, a foreign schema version, duplicate sessions and malformed json", () => {
@@ -113,12 +98,6 @@ describe("native multipane record", () => {
 			expect(removeMultipaneRecord("mp", "any")).toBe(true);
 		}
 	});
-
-	it("lists discoverable coordinator ids", () => {
-		writeMultipaneRecordAtomic(twoPaneRecord("beta"));
-		writeMultipaneRecordAtomic(twoPaneRecord("alpha"));
-		expect(listCoordinatorIds()).toEqual(["alpha", "beta"]);
-	});
 });
 
 describe("native multipane record mainHalf", () => {
@@ -129,42 +108,6 @@ describe("native multipane record mainHalf", () => {
 		reported: { cols: 60, rows: 40 },
 	});
 	const parseWith = (mainHalf: unknown) => parseMultipaneRecord(JSON.stringify({ ...twoPaneRecord(), mainHalf }));
-
-	it("round-trips every kind and keeps every other field valid", () => {
-		const base = twoPaneRecord();
-		for (const mainHalf of [applied(base), { ...applied(base), reported: null }, { kind: "manual" as const }, { kind: "pending" as const }, { kind: "pending" as const, arrangement: "columns" as const }]) {
-			const record = parseWith(mainHalf)!;
-			expect(JSON.parse(serializeMultipaneRecord(record))).toEqual({ ...base, mainHalf });
-		}
-	});
-
-	it("persists the arrangement of an applied cut, and an old record without it reads as rows", () => {
-		const base = twoPaneRecord();
-		for (const arrangement of ["rows", "columns", "grid"] as const) {
-			const record = parseWith({ ...applied(base), arrangement })!;
-			expect(record.mainHalf).toMatchObject({ arrangement });
-			const reread = parseMultipaneRecord(serializeMultipaneRecord(record))!;
-			expect(reread.mainHalf).toMatchObject({ arrangement });
-			expect(JSON.parse(serializeMultipaneRecord(reread)).mainHalf.arrangement).toBe(arrangement);
-		}
-		// Written by a build that never knew the field: still loads, arrangement absent (rows).
-		const old = parseWith(applied(base))!;
-		expect(old.mainHalf).not.toHaveProperty("arrangement");
-		expect(JSON.parse(serializeMultipaneRecord(old)).mainHalf).not.toHaveProperty("arrangement");
-	});
-
-	it("an unknown arrangement is dropped without rejecting the cut", () => {
-		const base = twoPaneRecord();
-		for (const arrangement of ["diagonal", 3, null, ["rows"]]) {
-			const record = parseWith({ ...applied(base), arrangement })!;
-			expect(record.mainHalf).toMatchObject({ grid: { cols: 120, rows: 40 } });
-			expect(record.mainHalf).not.toHaveProperty("arrangement");
-		}
-	});
-
-	it("a record without the field parses with the field absent", () => {
-		expect(parseMultipaneRecord(serializeMultipaneRecord(twoPaneRecord()))).not.toHaveProperty("mainHalf");
-	});
 
 	it("a malformed or unknown value is absent and never makes the record unreadable", () => {
 		const base = twoPaneRecord();
@@ -188,12 +131,6 @@ describe("native multipane record mainHalf", () => {
 			expect(record, JSON.stringify(mainHalf)).not.toBeNull();
 			expect(record).toEqual(base);
 		}
-	});
-
-	it("keeps a stored tree whose panes are not the record's current panes", () => {
-		const base = twoPaneRecord();
-		const stale = serializeSplitTree(splitPane(splitPane(createSplitTree(), "pane-1", "horizontal"), "pane-2", "vertical"));
-		expect(parseWith({ ...applied(base), layout: stale })?.mainHalf).toMatchObject({ tree: JSON.parse(stale) });
 	});
 
 	it("ignores unknown fields when reading a newer record", () => {

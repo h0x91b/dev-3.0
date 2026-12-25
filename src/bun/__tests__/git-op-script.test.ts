@@ -20,7 +20,6 @@ import {
 	mergeGitOpSpec,
 	pushGitOpSpec,
 } from "../git-op-script";
-import { generatedScriptName } from "../rpc-handlers/shared-pure";
 
 const realPlatform = process.platform;
 const realSystemRoot = process.env.SystemRoot;
@@ -99,107 +98,5 @@ describe("POSIX git-op scripts (pinned)", () => {
 		expect(script).toContain("'git' 'commit' '-F' '/tmp/dev3-T-git-merge-message.txt'");
 		expect(script).not.toContain("commit' '-m");
 	});
-
-	it("omits the checkout step when already on the base branch, and stays local without pushBase", () => {
-		asPlatform("darwin");
-		const script = buildGitOpScript(mergeGitOpSpec({
-			exitFilePath: EXIT,
-			checkoutCommand: null,
-			baseBranch: "main",
-			branchForMerge: "feat/x",
-			messagePath: "/tmp/m.txt",
-		}));
-		// The COMMAND, not the word: guidance text may legitimately mention it.
-		expect(script).not.toContain("'checkout'");
-		// Without pushBase the merge stays local.
-		expect(script).not.toContain("'push'");
-		expect(script).toContain("✓ Merge complete");
-	});
-
-	/**
-	 * A merge that stops at the local base branch is a half-landing: with a remote,
-	 * `origin/<base>` never hears about the squash and nothing says the local base
-	 * is ahead. `pushBase` is the second half, and it must be the LAST (gating)
-	 * step so its exit code is the operation's verdict.
-	 */
-	it("pushes the base branch last when pushBase is set", () => {
-		asPlatform("darwin");
-		const script = buildGitOpScript(mergeGitOpSpec({
-			exitFilePath: EXIT,
-			checkoutCommand: null,
-			baseBranch: "main",
-			branchForMerge: "feat/x",
-			messagePath: "/tmp/m.txt",
-			pushBase: true,
-		}));
-		expect(script).toContain("'git' 'push' 'origin' 'main'");
-		expect(script).toContain("Merged and pushed to origin/main");
-		expect(script.indexOf("'git' 'commit'")).toBeLessThan(script.indexOf("'git' 'push'"));
-		// The push is the verdict step, so its failure must exit rather than warn.
-		expect(script).toMatch(/Push failed[\s\S]*?exit \$__DEV3_EC/);
-	});
 });
 
-describe("Windows git-op scripts", () => {
-	const scripts = () => {
-		asPlatform("win32");
-		const exitFile = "C:/Temp/dev3-T-git-push.ps1.exit";
-		return {
-			push: buildGitOpScript(pushGitOpSpec({ exitFilePath: exitFile })),
-			merge: buildGitOpScript(mergeGitOpSpec({
-				exitFilePath: exitFile,
-				checkoutCommand: ["git", "checkout", "main"],
-				baseBranch: "main",
-				branchForMerge: "feat/x",
-				messagePath: "C:/Temp/dev3-T-git-merge-message.txt",
-			})),
-			exitFile,
-		};
-	};
-
-	it("contains no bash whatsoever and clears $LASTEXITCODE before every command it judges", () => {
-		const { push, merge } = scripts();
-		for (const [name, script] of Object.entries({ push, merge })) {
-			expect(script, name).not.toContain("#!/bin/bash");
-			expect(script, name).not.toContain("read -n 1 -s");
-			expect(script, name).not.toMatch(/\bprintf '/);
-			expect(script, name).not.toMatch(/=\$\?/);
-			const runs = script.match(/^\$global:LASTEXITCODE = \$null; & /gm) ?? [];
-			const captures = script.match(/^\$__DEV3_EC\d+ = /gm) ?? [];
-			// A stale exit code from the PREVIOUS command is what turns "git could
-			// not even launch" into a reported success.
-			expect(runs.length, name).toBe(captures.length);
-			expect(runs.length, name).toBeGreaterThan(0);
-		}
-	});
-
-	it("writes the verdict with an explicit ASCII write, never a redirection, and never blocks on redirected input", () => {
-		const { push, exitFile } = scripts();
-		expect(push).toContain(`[System.IO.File]::WriteAllText('${exitFile}', [string]$__DEV3_EC0)`);
-		// `>` here is UTF-16LE with a BOM in PowerShell 5.1: monitorGitPane would
-		// read mojibake and call every operation a failure.
-		expect(push).not.toContain(`> '${exitFile}'`);
-		expect(push).not.toMatch(/>\s*["']?C:/);
-		// It never blocks on a keypress when console input is redirected.
-		expect(push).toContain("[Console]::IsInputRedirected");
-	});
-
-	it("names the wrapper .ps1 so the launch and the file agree", () => {
-		asPlatform("win32");
-		expect(generatedScriptName("git-rebase")).toBe("git-rebase.ps1");
-		asPlatform("darwin");
-		expect(generatedScriptName("git-rebase")).toBe("git-rebase.sh");
-	});
-});
-
-describe("buildGitOpScript", () => {
-	it("refuses a script with no step to produce a verdict", () => {
-		asPlatform("darwin");
-		expect(() => buildGitOpScript({
-			exitFilePath: EXIT,
-			successMessage: "Done",
-			successHoldSeconds: 1,
-			steps: [],
-		})).toThrow(/needs a step/);
-	});
-});

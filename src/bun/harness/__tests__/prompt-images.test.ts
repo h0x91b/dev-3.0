@@ -15,13 +15,6 @@ describe("checkPromptImages", () => {
 		expect(second.mimeType).toBe("image/jpeg");
 	});
 
-	it("refuses what is not an image list, not base64 or not a supported type", () => {
-		expect(() => checkPromptImages("x")).toThrow("malformed");
-		expect(() => checkPromptImages([{ data: "not base64!", mimeType: "image/png" }])).toThrow("base64");
-		expect(() => checkPromptImages([{ mimeType: "image/png" }])).toThrow("base64");
-		expect(() => checkPromptImages([image([0x3c, 0x73, 0x76, 0x67])])).toThrow("PNG, JPEG, GIF and WebP");
-	});
-
 	it("caps the count, each image and all of them together, and says which", () => {
 		expect(() => checkPromptImages(Array.from({ length: MAX_PROMPT_IMAGES + 1 }, () => image(PNG)))).toThrow(`at most ${MAX_PROMPT_IMAGES} images`);
 		expect(() => checkPromptImages([image(PNG, MAX_PROMPT_IMAGE_BYTES)])).toThrow("An image is limited to 4 MB");

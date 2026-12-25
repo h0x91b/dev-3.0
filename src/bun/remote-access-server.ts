@@ -13,9 +13,11 @@
  */
 
 import { RpcOutbox } from "./rpc-outbox";
+import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { isAbsolute, join, extname, relative, resolve } from "node:path";
 import { networkInterfaces } from "node:os";
+import { MAX_UPLOAD_BYTES, UPLOAD_ROUTE } from "../shared/uploads";
 import QRCode from "qrcode";
 import type { RemoteAccessStartFailure, RemoteAccessStatus, RemoteNetInterface } from "../shared/types";
 import { NATIVE_STREAM_SINCE_PARAM, parseSinceParam, ptyUrlWithSince } from "../shared/native-terminal-stream";
@@ -36,6 +38,7 @@ import { isLoopbackListen, resolveListenHost } from "./remote-listen-host";
 import { ptyWsUrl } from "./pty-server-access";
 import { SHARED_MEDIA_ROUTE, serveSharedMedia } from "./shared-media-stream";
 import { FILE_LINK_ROUTE, serveFileLink } from "./file-links";
+import { isHashedAsset, serveHashedAsset } from "./hashed-assets";
 import { runAsRemoteRpc } from "./rpc-origin";
 
 const log = createLogger("remote-access");
@@ -218,6 +221,29 @@ export async function handleAuthRefresh(req: Request, ctx: AuthHandlerContext = 
 	return Response.json({ ok: true }, { headers: { "Set-Cookie": buildSessionCookie(newToken) } });
 }
 
+/**
+ * POST /upload — one attached file, streamed to disk. Gated like `/rpc`: origin, then session cookie. A page cannot send
+ * it over its socket, which closes on a message over 16 MB. Exported for handler-level tests.
+ */
+export async function handleUpload(req: Request, url: URL): Promise<Response> {
+	if (!checkOrigin(req)) return Response.json({ error: "Forbidden" }, { status: 403 });
+	if (!(await isSessionAuthenticated(req))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+	const projectId = url.searchParams.get("project");
+	if (!projectId) return Response.json({ error: "project required" }, { status: 400 });
+	const { saveUploadStream, UploadTooLargeError } = await import("./uploaded-files");
+	try {
+		if (Number(req.headers.get("content-length")) > MAX_UPLOAD_BYTES) throw new UploadTooLargeError();
+		const saved = req.body && await saveUploadStream(projectId, req.body as unknown as AsyncIterable<Uint8Array>, {
+			filename: url.searchParams.get("name") ?? undefined,
+			mimeType: req.headers.get("content-type") ?? undefined,
+		});
+		return Response.json(saved ?? { path: null });
+	} catch (err) {
+		log.warn("Upload failed", { projectId: projectId.slice(0, 8), error: String(err) });
+		return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: err instanceof UploadTooLargeError ? 413 : 500 });
+	}
+}
+
 // ── Static file serving ─────────────────────────────────────────────
 
 const MIME_TYPES: Record<string, string> = {
@@ -298,7 +324,7 @@ export function escapesRoot(
  * Exported for testing. `staticRootOverride` lets tests point at a temp dir
  * without going through the lazily-resolved bundle path.
  */
-export async function serveStatic(pathname: string, staticRootOverride?: string): Promise<Response | null> {
+export async function serveStatic(pathname: string, staticRootOverride?: string, acceptEncoding: string | null = null): Promise<Response | null> {
 	const staticRoot = staticRootOverride ?? getStaticRoot();
 	let filePath = resolve(staticRoot, "." + pathname);
 
@@ -340,6 +366,8 @@ export async function serveStatic(pathname: string, staticRootOverride?: string)
 			},
 		});
 	}
+
+	if (isHashedAsset(pathname)) return serveHashedAsset(filePath, ext, contentType, acceptEncoding);
 
 	// Materialize the file into memory instead of handing Bun.serve a raw
 	// `Bun.file` blob. When the body is a Bun.file, Bun serves large files via
@@ -509,8 +537,9 @@ let requestHandler: RpcRequestHandler | null = null;
 
 function outboxOf(ws: any): RpcOutbox {
 	const wsData = ws.data as WsData;
-	wsData.outbox ??= new RpcOutbox(ws, (waitingBytes) => {
-		log.warn("A browser page is too far behind to take more", { waitingBytes });
+	wsData.outbox ??= new RpcOutbox(ws, {
+		gzip: wsData.gzip === true,
+		onOverloaded: (waitingBytes) => log.warn("A browser page is too far behind to take more", { waitingBytes }),
 	});
 	return wsData.outbox;
 }
@@ -559,6 +588,8 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 interface WsData {
 	type: "rpc" | "pty" | "shared-proxy";
 	sessionId?: string;
+	/** For `rpc`: the page reads gzip frames. */
+	gzip?: boolean;
 	/** For `rpc`: what this page has still to receive. */
 	outbox?: RpcOutbox;
 	/** For `rpc`: the heartbeat clients this page reported; forgotten when the socket closes, with or without a goodbye. */
@@ -763,7 +794,7 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 					return new Response("Unauthorized", { status: 401 });
 				}
 				log.info("RPC WS upgrade: authorized", { ip: clientIp, ua });
-				if (server.upgrade(req, { data: { type: "rpc" } as WsData })) return;
+				if (server.upgrade(req, { data: { type: "rpc", gzip: url.searchParams.get(RPC_GZIP_PARAM) === "1" } as WsData })) return;
 				return new Response("WebSocket upgrade failed", { status: 400 });
 			}
 
@@ -834,6 +865,12 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 				return serveSharedMedia(req, url.pathname);
 			}
 
+			if (url.pathname === UPLOAD_ROUTE && req.method === "POST") {
+				// Bun drops a request after 10 idle seconds; a phone changing networks stalls longer.
+				server.timeout(req, 120);
+				return handleUpload(req, url);
+			}
+
 			if (url.pathname === "/health") {
 				if (!(await isSessionAuthenticated(req))) return new Response("Unauthorized", { status: 401 });
 				return Response.json({ ok: true, ptyPort: ptyPortGetter?.() ?? 0 });
@@ -888,7 +925,7 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 			}
 
 			// ── Static files (no auth — UI code is not sensitive) ──
-			const resp = await serveStatic(url.pathname);
+			const resp = await serveStatic(url.pathname, undefined, req.headers.get("accept-encoding"));
 			if (resp) return resp;
 			return (await serveStatic("/")) || new Response("Not Found", { status: 404 });
 		},

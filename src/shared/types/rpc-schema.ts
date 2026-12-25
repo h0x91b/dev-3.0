@@ -8,7 +8,6 @@ import type { RPCSchema } from "electrobun/bun";
 import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartChat, RestartWaitState } from "../restart-wait";
-import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
@@ -57,6 +56,7 @@ import type { AgentLiveModels } from "../agent-live-models";
 import type { ExternalApp, FilePreviewResult, GlobalSettings, NativeTerminalAvailability, ResolvedTerminalPath, TaskTerminalBackendInfo, TipState } from "./global-settings";
 import type { ModelCatalogView, ModelSidecarStatus, PxpipeProxyStatus } from "./model-routing";
 import type { ClaudeModStatus } from "./claude-mods";
+import type { FinishedTaskDetail } from "../finished-task-cards";
 import type { AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
 import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
@@ -83,6 +83,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
 
@@ -674,8 +675,19 @@ export type AppRPCSchema = {
 				response: AgentLiveModels;
 			};
 			getTasks: {
-				params: { projectId: string };
+				/** `finishedTasks` is obeyed only for a browser page; the desktop app always gets whole tasks. */
+				params: { projectId: string; finishedTasks?: FinishedTaskDetail };
 				response: Task[];
+			};
+			/** One whole task, or null once it is gone: what a `cardOnly` task lacks. */
+			getTaskDetails: {
+				params: { projectId: string; taskId: string };
+				response: Task | null;
+			};
+			/** Description of every finished task by id, for a text search over a board of `cardOnly` tasks. */
+			getFinishedTaskDescriptions: {
+				params: { projectId: string };
+				response: Record<string, string>;
 			};
 			getAllProjectTasks: {
 				params: void;
@@ -848,10 +860,6 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string; label: string };
 				response: void;
 			};
-			searchConversations: {
-				params: { projectId: string; query: string; currentTaskId?: string | null; limit?: number; allStatuses?: boolean };
-				response: ConversationMatch[];
-			};
 			/**
 			 * One task's own agent conversation, newest session first and one page of
 			 * turns at a time. Reads the live transcript while the worktree exists and
@@ -979,6 +987,16 @@ export type AppRPCSchema = {
 			sendMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: MessageOfferView;
+			};
+			/** The user put an unsent message out of the lists of what waits; its card still sends it. */
+			putAwayMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: void;
+			};
+			/** The cards of one kind in this chat that wait for the user's click, most urgent first. */
+			getWaitingCards: {
+				params: { taskId: string; projectId: string; kind: WaitingCardKind };
+				response: WaitingCard[];
 			};
 			/** Other tasks' permission requests as a card shows them; `taskId` names the conversation that made the card. */
 			getPermissionCard: {
@@ -1108,7 +1126,7 @@ export type AppRPCSchema = {
 			};
 			/** Why a coordinator could not start on dev3 Agent with this mode and model now; null when it can, or while that is not known. */
 			getCoordinatorDev3Block: {
-				params: { configId: string };
+				params: { configId: string; accountId?: string };
 				response: import("../coordinator-launch").CoordinatorDev3Block | null;
 			};
 			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
@@ -1303,7 +1321,7 @@ export type AppRPCSchema = {
 			/** Picture `index` of question `questionId`, as the user was shown it: dev3 keeps its own copy. Null when gone. */
 			readHarnessQuestionPicture: {
 				params: { taskId: string; projectId: string; questionId: string; index: number };
-				response: { dataUrl: string | null };
+				response: { dataUrl: string | null; /** dev3 took its file to free disk space, after the task closed. */ removed?: true };
 			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {
@@ -1324,7 +1342,7 @@ export type AppRPCSchema = {
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
-				response: { dataUrl: string | null };
+				response: { dataUrl: string | null; /** dev3 took its file to free disk space, after the task closed. */ removed?: true };
 			};
 			/** The text the user pasted as chip `index` on message `entryId` (A2); null when gone. */
 			readHarnessPastedText: {
@@ -1583,6 +1601,11 @@ export type AppRPCSchema = {
 				params: { taskId: string };
 				response: void;
 			};
+			/** The user's own shell beside dev3 Agent: opens the task's terminal, or one more window of it (tmux only). */
+			openUserTerminal: {
+				params: { projectId: string; taskId: string };
+				response: Task;
+			};
 			getProjectPtyUrl: {
 				params: { projectId: string };
 				response: ProjectPtyAttach;
@@ -1682,7 +1705,8 @@ export type AppRPCSchema = {
 			getUnsavedWork: {
 				// `expectedAttachedRepo`: the attached repo the caller is about to approve for removal; a task
 				// attached to anything else is an error, so the check and the approval name the same repo.
-				params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null };
+				// `terminalOnly`: git is not at stake, only what still runs in the user's terminal.
+				params: { taskId: string; projectId: string; expectedAttachedRepo?: string | null; terminalOnly?: boolean };
 				response: UnsavedWork;
 			};
 			refreshTaskPrStatus: {
@@ -3282,6 +3306,8 @@ export type AppRPCSchema = {
 				projectId: string;
 				artifacts: SharedArtifact[];
 				newCount: number;
+				/** The task's main agent is dev3 Agent, whose artifacts open as a popup by default. */
+				dev3Agent: boolean;
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;

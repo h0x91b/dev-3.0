@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessConversation } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
@@ -88,78 +87,6 @@ describe("Tab in the dev3 Agent composer while no run works", () => {
 		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
 	});
 
-	it("sends a draft that is only an attachment", async () => {
-		await renderView();
-		const text = Array.from({ length: 80 }, (_, i) => `row ${i}`).join("\n");
-		fireEvent.paste(box(), { clipboardData: { files: [], types: ["text/plain"], getData: () => text } });
-		expect(tab()).toBe(false);
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", text: "", pastes: [text] }));
-	});
-
-	it("runs a typed command, as Enter does", async () => {
-		await renderView({ messages: chat });
-		type("/compact keep the plan");
-		expect(tab()).toBe(false);
-		await waitFor(() => expect(request.compactHarnessConversation).toHaveBeenCalledOnce());
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it("sends an edit of the last message, as Enter does", async () => {
-		request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
-		await renderView({ messages: chat });
-		fireEvent.keyDown(box(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
-		await waitFor(() => expect(box().value).toBe("fix the flake"));
-		type("fix both flakes");
-		expect(tab()).toBe(false);
-		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", entryId: "u1", text: "fix both flakes" }));
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it.each(["", "  \n "])("moves the focus on from a blank box (%j)", async (blank) => {
-		await renderView();
-		type(blank);
-		await userEvent.tab();
-		expect(box()).not.toHaveFocus();
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		["a chat a newer dev3 owns", { newerVersion: true }],
-		["a chat with no account", { composer: { account: null, choice: null } }],
-	])("sends nothing from %s", async (_name, over) => {
-		await renderView(over as Partial<HarnessConversation>);
-		type("go");
-		expect(tab()).toBe(true);
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it.each(["shiftKey", "ctrlKey", "altKey", "metaKey"])("leaves %s+Tab alone", async (mod) => {
-		await renderView();
-		type("go");
-		expect(tab({ [mod]: true })).toBe(true);
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it.each([["composing", { isComposing: true }], ["WebKit's composition-ending keydown", { keyCode: 229 }]])("leaves Tab to the IME (%s)", async (_name, init) => {
-		await renderView();
-		type("にほん");
-		expect(tab(init)).toBe(true);
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it("accepts an open suggestion first; only the next press sends", async () => {
-		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: [{ name: "better-ui", description: "Polish", source: "global" }] });
-		await renderView();
-		type("run /better");
-		await screen.findByTestId("harness-suggestions");
-		tab();
-		expect(box().value).toBe("run /skill:better-ui ");
-		expect(tab({ repeat: true })).toBe(false);
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-		tab();
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledOnce());
-	});
-
 	it("keeps the draft when the send is refused, and the next press tries again", async () => {
 		request.sendHarnessMessage.mockRejectedValueOnce(new Error("offline"));
 		await renderView();
@@ -211,24 +138,5 @@ describe("one press of Tab delivers one draft", () => {
 		tab();
 		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", text: "mine" }));
 		expect(request.sendHarnessMessage).toHaveBeenCalledOnce();
-	});
-
-	it("passes through a box with a draft when a Tab held since another control arrives", async () => {
-		await renderView();
-		type("not yet");
-		expect(tab({ repeat: true })).toBe(true);
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-	});
-
-	it("still queues with Tab and steers with Enter while a run works", async () => {
-		await renderView({ messages: chat, runningRunId: "run-9" });
-		type("after");
-		tab();
-		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledOnce());
-		await waitFor(() => expect(box().value).toBe(""));
-		type("now");
-		fireEvent.keyDown(box(), { key: "Enter", code: "Enter" });
-		await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledOnce());
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 });

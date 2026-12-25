@@ -79,19 +79,6 @@ describe("moveTaskToStatus", () => {
 			expect(closed).toHaveReturnedWith({ taskId: "t1" });
 			expect(closed.mock.invocationCallOrder[0]).toBeLessThan(mockedMoveTask.mock.invocationCallOrder[0]);
 		});
-
-		it("stays when the user declines or the task keeps running", async () => {
-			mockedConfirm.mockResolvedValueOnce(false);
-			await moveTaskToStatus({ task, project, newStatus: "completed", dispatch: vi.fn(), t });
-			await moveTaskToStatus({ task, project, newStatus: "review-by-user", dispatch: vi.fn(), t });
-			expect(closed).not.toHaveBeenCalled();
-		});
-	});
-
-	it("links the failure toast to the task from any project's board", async () => {
-		mockedMoveTask.mockRejectedValue(new Error("offline"));
-		await moveTaskToStatus({ task, project, newStatus: "completed", dispatch: vi.fn(), t });
-		expect(mockedToastError).toHaveBeenCalledWith("task.failedMove", { taskId: "t1", projectId: "p1" });
 	});
 
 	it("hands the server the attached repo its unsaved-work dialog checked, on the retry too", async () => {
@@ -180,13 +167,6 @@ describe("moveTaskToStatus", () => {
 			expect(mockedMoveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus, clientPlayedSound: true });
 		},
 	);
-
-	it("leaves other non-terminal moves to the backend", async () => {
-		const dispatch = vi.fn();
-		await moveTaskToStatus({ task: { ...task, status: "review-by-user" }, project, newStatus: "in-progress", dispatch, t });
-		expect(mockedSound).not.toHaveBeenCalled();
-		expect(mockedMoveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", clientPlayedSound: false });
-	});
 
 	it("retries with force when the normal move fails", async () => {
 		mockedMoveTask

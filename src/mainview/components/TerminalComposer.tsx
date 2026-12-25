@@ -28,7 +28,7 @@ interface TerminalComposerProps {
 	/**
 	 * Enables file-paste uploads when no full `project` is available (the
 	 * project-level terminal passes only the id). Uploads land in the project's
-	 * worktree uploads dir via `uploadFileBase64`.
+	 * worktree uploads dir via `uploadDroppedFile`.
 	 */
 	projectId?: string;
 	/** Populated with the composer's imperative API while mounted. */

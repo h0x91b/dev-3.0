@@ -1,6 +1,6 @@
 ---
 name: verify-changes
-description: How to test and verify work in the dev-3.0 repo — which vitest config covers what, how to write a test that fits the house style, mocking Electrobun RPC and i18n providers, what coverage is actually expected, and the browser QA hand-off. Use when writing or fixing tests, deciding what a change needs covered, hitting a failing or flaky suite, or preparing a change for review. Triggers — "write tests for this", "which config runs this", "how do I mock the RPC", "is this covered enough", "the suite is failing".
+description: How to test and verify work in the dev-3.0 repo — which vitest config covers what, how to write a test that fits the house style, mocking Electrobun RPC and i18n providers, how few tests are expected, and the browser QA hand-off. Use when writing or fixing tests, deciding whether a change needs a test at all, hitting a failing or flaky suite, or preparing a change for review. Triggers — "write tests for this", "which config runs this", "how do I mock the RPC", "is this covered enough", "the suite is failing".
 ---
 
 # verify-changes — testing and verification in dev-3.0
@@ -105,7 +105,7 @@ prints nothing meanwhile: run it in the background.
 driver inside vitest: the real pi, turn, worker code and conversations, with a worker and a provider
 that are objects (`fixtures/in-memory.ts`). Put a new scenario there unless its claim needs Bun, the
 built chunk, a real socket, or a thread or process that hangs or dies: those stay in
-`harness-contract.test.ts`. They run on Node, so a Bun quirk passes there unseen. Wait for a state,
+`harness-contract.test.ts`. Several scenarios in one file load pi once (`scenariosInMemory`). They run on Node, so a Bun quirk passes there unseen. Wait for a state,
 never for a fixed time: a dev3 goes on in the background after a turn or an opened chat.
 
 **Code that really waits** (a pause before Enter, a poll for a pane): call `useAutoClock()` from
@@ -128,20 +128,31 @@ behavior means running that one E2E file or test case.
 
 ## What to test
 
-- **Unit (mandatory)** — state reducer actions and their edge cases, all pure
-  functions/utils/parsers, every RPC handler (happy path plus 2-3 error cases), CLI commands
-  (parsing, validation, output), data-layer CRUD plus corrupt-data handling, git operations
-  with mocked spawn, i18n interpolation and pluralization for every locale.
-- **Component (mandatory)** — every major interactive component: board views, task cards,
-  modals, settings panels.
-- **E2E (CLI-based)** — full lifecycle through the CLI plus Unix socket against a real app
-  process in a tmpdir: task lifecycle (create → move statuses → complete), project CRUD,
-  worktree creation and cleanup, notes CRUD, CLI context auto-detection, concurrent writes
-  with no data corruption.
+Few tests, each for a failure that hurts. The rule is in `AGENTS.md`, "Tests"; this is how to apply it.
+
+- **A fix: one test** that fails without the fix. **A feature: a handful**, one per main flow and one
+  per way it can lose data or hit the wrong target. **A refactor: none**; delete the tests that only
+  pinned the old shape.
+- **Pick the level** by asking "what is the cheapest test that can fail for this bug?". Logic in a pure
+  function: test the function. A lost message between two processes: one scenario. Not both.
+- **Name the harm in the title**: "sends a queued message once after a restart", not "calls sendMessage".
+- **Not worth a test:** labels, tooltips, classes, icons, order on screen, constants, defaults, getters,
+  types, formatting, `null` for empty input, text of a source file, a doc or a workflow, dev scripts,
+  test helpers.
+- **Mock calls** are a proof only when the call is the effect: delete, kill, spawn, send, merge, publish.
+- **Text is behaviour** only when a model reads it, an old file on disk holds it, or the user approves it.
+- **When you touch a test file**, remove its tests that check nothing: near-identical siblings, table
+  rows past one normal case, one edge and one failure, copies of a test at another level.
+
+Never thinned blindly: data under `~/.dev3.0` (slug, storage, board writes, old versions), telemetry and
+its opt-out, approvals, message authority, double sends, foreign code, secrets, spawn and kill, exit codes,
+updates and publishing, the harness contract, and the guards that keep a test run off the live `~/.dev3.0`.
+
+CI prints tests added against removed for each PR (`scripts/pr-test-report.ts`). It warns, it never blocks.
 
 ## House style
 
-- One logical assertion per test; no dependencies between tests.
+- One behaviour per test, with as many assertions as it needs; no dependencies between tests.
 - Always `userEvent`, never `fireEvent`. Test behavior, not implementation.
 - Mock only external boundaries — git, tmux, fs, Electrobun. Never mock internal modules.
 - No `sleep` and no timer juggling; use proper `async`/`await`.
@@ -166,51 +177,16 @@ Components calling `useT()` must render inside `<I18nProvider>` (import from `..
 Handler tests mock the `tmux` singleton the same way they mock `rpc.ts`; the tmux client's
 own tests inject a fake spawn instead.
 
-### A test that reads a file as data is an untyped interface
-
-Some tests consume something as **data** rather than importing it as code: workflow YAML parsed
-line by line, a fixture matched by a regex, a log line asserted on, a JSON shape read by string
-matching. Nothing type-checks that link, so reshaping the source breaks the test with the
-compiler silent.
-
-The failure is worse than silent — it is misleading. When the test finally fails it describes the
-**invariant** ("every Bun-pinning workflow would ship an unproven pin"), not the missing source,
-so it reads as a real regression and someone spends an hour proving it is not.
-
-Two rules:
-
-- **Before deleting or reshaping anything, grep who reads it** — not just who imports it. A YAML
-  key, a fixture line shape, a log string.
-- **If you write one of these, make its failure message name the cause and the fix** — "the
-  pinned string moved; update it in this test" — never just restate the invariant.
-
 ## Bug fixing — reproduce first
 
-Write the failing test that reproduces the bug (red), then fix until it passes (green), and
-commit test and fix together. The rare exception is a bug that genuinely cannot be
-reproduced in a test (OS-specific timing, hardware, unmockable third-party behavior) —
-default to writing the test.
+Write the one failing test that reproduces the bug (red), then fix until it passes (green), and
+commit test and fix together. Skip it when the bug hurts nobody (a wrong label, a shifted icon) or
+cannot be reproduced in a test (OS timing, hardware).
 
 For a suspected flake, reproduce **under load** before theorising: `--repeat`, several
 concurrent vitest processes, and the file run together with its neighbours rather than
 alone (cross-test leakage vanishes in isolation). Never "fix" a flake with `retry`, `skip`,
 or a bumped timeout on its own.
-
-## Coverage — expectations, not a gate
-
-Two numbers, no per-metric split: **~70% for normal code, ~85% for critical modules.**
-
-- **Critical modules** (a silent regression here is expensive): `state.ts`,
-  `src/shared/types.ts` helpers, `src/mainview/i18n/`, `src/cli/`, `src/bun/data.ts`,
-  `src/bun/git.ts`, `src/bun/tmux/`, `src/mainview/utils/`.
-- **Not expected to be covered** (bootstrap/wrappers that only make sense in e2e):
-  `src/bun/index.ts`, `updater.ts`, `shell-env.ts`, `spawn.ts`, `src/mainview/rpc.ts`,
-  `main.tsx`.
-
-**No coverage provider is wired up** — no `coverage` block in any vitest config, nothing
-installed, no CI gate. These are review-time expectations, so never cite a percentage as if
-a tool measured it. What gets rejected in review is a change that leaves its area, or a
-critical module, visibly less tested than before.
 
 ## Visual surfaces
 

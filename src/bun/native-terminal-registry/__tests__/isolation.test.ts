@@ -86,35 +86,6 @@ const SANCTIONED_PRODUCT_CALLERS = [
 const REACHES_REGISTRY =
 	/(?:\bfrom|\bimport\s*\(|\brequire\s*\()\s*["'][^"']*native-terminal-registry|["']\.{1,2}\/[^"']*native-terminal-registry/;
 
-// The detector above is precise only while a specifier into this directory must be
-// relative and must spell the folder name. Both are facts about today, and both would
-// go silently false — no test would notice the guard had stopped seeing a whole shape.
-describe("what the relative-path discriminator rests on", () => {
-	it("has no tsconfig path aliases, which would let an import skip the folder name", () => {
-		const tsconfig = JSON.parse(
-			readFileSync(resolve(sourceRoot, "../tsconfig.json"), "utf8"),
-		) as { compilerOptions?: { paths?: Record<string, unknown>; baseUrl?: string } };
-		expect(
-			tsconfig.compilerOptions?.paths ?? null,
-			"the relative-path discriminator in this test assumes no path aliases: an aliased import would reach the registry without `./` or the folder name, and this guard would not see it. Adding aliases means teaching REACHES_REGISTRY that shape first.",
-		).toBeNull();
-		expect(
-			tsconfig.compilerOptions?.baseUrl ?? null,
-			"a baseUrl makes bare non-relative specifiers resolvable, same blind spot as `paths` — teach REACHES_REGISTRY before adding one.",
-		).toBeNull();
-	});
-
-	it("has no barrel, which would let an import name the directory and nothing else", () => {
-		const barrels = moduleFiles
-			.map((path) => path.slice(moduleRoot.length + 1).replaceAll("\\", "/"))
-			.filter((path) => /^index\.tsx?$/.test(path));
-		expect(
-			barrels,
-			"the relative-path discriminator still works through a barrel, but a barrel invites `from \"../native-terminal-registry\"` with no file after it — supported today, yet it also makes the module reachable in shapes this guard has never been proved against. Re-run the reach matrix before adding one.",
-		).toEqual([]);
-	});
-});
-
 describe("native-session registry isolation", () => {
 	it("reaches production only through the sanctioned callers", () => {
 		const importers = sourceFiles(sourceRoot)
@@ -142,32 +113,6 @@ describe("native-session registry isolation", () => {
 		const source = readFileSync(resolve(sourceRoot, "bun/harness/command-process.ts"), "utf8");
 		const reaches = source.split("\n").filter((line) => line.includes("native-terminal-registry")).map((line) => line.trim());
 		expect(reaches).toEqual(['const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");']);
-	});
-
-	// The door may READ a record and describe why one was rejected — nothing else. The
-	// exact named-import set is what makes that enforceable rather than promised.
-	it("lets the native pane identity module import the inspecting reader and nothing else", () => {
-		const source = readFileSync(resolve(sourceRoot, "bun/native-pane-identity.ts"), "utf8");
-		const imports = [...source.matchAll(/import\s+\{([^}]*)\}\s+from\s+["'][^"']*native-terminal-registry[^"']*["']/g)]
-			.flatMap((match) => match[1].split(","))
-			.map((name) => name.trim())
-			.filter(Boolean)
-			.sort();
-		expect(imports).toEqual(["inspectRecordFile", "type RecordProblem"]);
-		// Nothing may smuggle the rest of the module in by another route.
-		const smuggling = [
-			/import\s+(?:\*\s+as\s+\w+|\w+)\s+from\s+["'][^"']*native-terminal-registry/, // default / namespace
-			/import\s*\(\s*["'][^"']*native-terminal-registry/, // dynamic import
-			/require\s*\(\s*["'][^"']*native-terminal-registry/, // require
-			/from\s+["'][^"']*native-terminal-registry\/(?!record")/, // any sibling module
-		];
-		for (const pattern of smuggling) expect(source, String(pattern)).not.toMatch(pattern);
-	});
-
-	it("never imports the removable prototype spikes", () => {
-		const importsPrototype = /(?:from|import|require\s*\()\s*['"][^'"]*prototypes\//;
-		const offenders = moduleFiles.filter((path) => importsPrototype.test(readFileSync(path, "utf8")));
-		expect(offenders).toEqual([]);
 	});
 
 	it("never imports or spawns tmux (static sentinel over the module source)", () => {

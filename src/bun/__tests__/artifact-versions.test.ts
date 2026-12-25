@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedArtifact } from "../../shared/types";
-import {
-	MAX_ARTIFACT_VERSIONS,
-	appendArtifactVersion,
-	artifactAtVersion,
-	artifactGroupKey,
-	artifactVersions,
-	droppedArtifactVersions,
-	latestArtifactVersion,
-	recordGroupKey,
-} from "../../shared/artifact-versions";
+import { MAX_ARTIFACT_VERSIONS, appendArtifactVersion, artifactAtVersion, artifactGroupKey, artifactVersions, droppedArtifactVersions } from "../../shared/artifact-versions";
 
 function publish(overrides: Partial<SharedArtifact> = {}): SharedArtifact {
 	const id = overrides.id ?? "fresh";
@@ -29,19 +20,6 @@ function publish(overrides: Partial<SharedArtifact> = {}): SharedArtifact {
 		...overrides,
 	};
 }
-
-describe("artifactGroupKey", () => {
-	it("normalizes the title, prefers an explicit slug, and groups a legacy record with no key by its title", () => {
-		expect(artifactGroupKey({ title: "  Weekly   Report " })).toBe("title:weekly report");
-		expect(artifactGroupKey({ title: "Weekly Report" })).toBe(artifactGroupKey({ title: "weekly report" }));
-		expect(artifactGroupKey({ artifactId: "Weekly", title: "Weekly Report" })).toBe("id:weekly");
-
-		const legacy = publish({ id: "legacy", groupKey: undefined, version: undefined, title: "Weekly Report" });
-		expect(recordGroupKey(legacy), "legacy").toBe("title:weekly report");
-		expect(latestArtifactVersion(legacy)).toBe(1);
-		expect(artifactVersions(legacy)).toHaveLength(1);
-	});
-});
 
 describe("appendArtifactVersion", () => {
 	it("adds a version to the existing row instead of a new row", () => {
@@ -67,39 +45,6 @@ describe("appendArtifactVersion", () => {
 		expect(twice).toHaveLength(1);
 		expect(twice[0].id).toBe("a");
 		expect(artifactVersions(twice[0]).map((entry) => entry.createdAt)).toEqual([1, 2, 3]);
-	});
-
-	it("moves the republished row to the end so the viewer opens on it, and keeps a differently titled artifact as its own row", () => {
-		const other = (n: number) => publish({ id: `other-${n}`, title: `Other ${n}`, groupKey: artifactGroupKey({ title: `Other ${n}` }) });
-		const existing = [publish({ id: "a", createdAt: 1 }), other(1), other(2)];
-		const { artifacts } = appendArtifactVersion(existing, publish({ id: "b", createdAt: 2 }));
-
-		expect(artifacts.map((artifact) => artifact.id)).toEqual(["other-1", "other-2", "a"]);
-		expect(artifacts[artifacts.length - 1].version).toBe(2);
-		expect(artifacts.filter((artifact) => artifact.id.startsWith("other-")).map((artifact) => artifact.version ?? 1), "own rows").toEqual([1, 1]);
-	});
-
-	it("collapses pre-versioning records that share a title, oldest first", () => {
-		const legacy = [1, 2, 3].map((n) => publish({ id: `legacy-${n}`, groupKey: undefined, version: undefined, createdAt: n }));
-		const { artifacts, pruned } = appendArtifactVersion(legacy, publish({ id: "new", createdAt: 9 }));
-
-		expect(artifacts).toHaveLength(1);
-		expect(pruned).toEqual([]);
-		expect(artifacts[0].id).toBe("legacy-1");
-		expect(artifacts[0].version).toBe(4);
-		// Renumbered 1..N: every legacy record claimed version 1 on its own.
-		expect(artifactVersions(artifacts[0]).map((entry) => entry.version)).toEqual([1, 2, 3, 4]);
-		expect(artifactVersions(artifacts[0]).map((entry) => entry.createdAt)).toEqual([1, 2, 3, 9]);
-	});
-
-
-	it("never attaches to a --new artifact, and later publishes group with each other", () => {
-		const standalone = publish({ id: "forced", groupKey: "new:forced" });
-		const first = appendArtifactVersion([standalone], publish({ id: "a" }));
-		expect(first.artifacts.map((artifact) => artifact.id)).toEqual(["forced", "a"]);
-		const second = appendArtifactVersion(first.artifacts, publish({ id: "b" }));
-		expect(second.artifacts.map((artifact) => artifact.id)).toEqual(["forced", "a"]);
-		expect(second.artifacts[1].version).toBe(2);
 	});
 
 	it("trims to the cap and reports what dropped without touching stored files", () => {

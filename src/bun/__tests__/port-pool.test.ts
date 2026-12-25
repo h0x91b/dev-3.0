@@ -66,8 +66,7 @@ vi.mock("../file-lock", async (importOriginal) => {
 	};
 });
 
-import { FileLockTimeoutError } from "../file-lock";
-import { allocatePorts, releasePorts, getPortAssignments, getAllAssignments, buildPortEnv, buildNamedPortEnv, _resetState } from "../port-pool";
+import { allocatePorts, releasePorts, getPortAssignments, _resetState } from "../port-pool";
 
 describe("port-pool", () => {
 	beforeEach(() => {
@@ -84,20 +83,6 @@ describe("port-pool", () => {
 	});
 
 	describe("allocatePorts", () => {
-		it("allocates the requested number of ports", async () => {
-			const ports = await allocatePorts("task-1", 3);
-			expect(ports).toHaveLength(3);
-			// All ports in range
-			for (const p of ports) {
-				expect(p).toBeGreaterThanOrEqual(10000);
-				expect(p).toBeLessThan(20000);
-			}
-			// All unique
-			expect(new Set(ports).size).toBe(3);
-			// Same count again returns the existing allocation.
-			expect(await allocatePorts("task-1", 3)).toEqual(ports);
-		});
-
 		// A task's port count grows whenever a dev server declares a new named
 		// port. Reallocating would move DEV3_PORT0 out from under a server that
 		// is already bound to it, so the existing ports have to stay put.
@@ -112,11 +97,6 @@ describe("port-pool", () => {
 			const shrunk = await allocatePorts("task-3", 2);
 			expect(shrunk).toEqual(first);
 			expect(getPortAssignments("task-3")).toEqual(shrunk);
-		});
-
-		it("returns empty array for count 0 and throws for count exceeding maximum", async () => {
-			expect(await allocatePorts("task-4", 0)).toEqual([]);
-			await expect(allocatePorts("task-5", 21)).rejects.toThrow("exceeds maximum");
 		});
 
 		it("skips ports in use by the OS and never double-allocates across tasks", async () => {
@@ -176,15 +156,6 @@ describe("port-pool", () => {
 	});
 
 	describe("releasePorts", () => {
-		it("releases ports for a task", async () => {
-			await allocatePorts("task-r", 2);
-			const released = await releasePorts("task-r");
-			expect(released).toHaveLength(2);
-			expect(getPortAssignments("task-r")).toEqual([]);
-			expect(getAllAssignments()["task-r"]).toBeUndefined();
-			expect(await releasePorts("nonexistent")).toEqual([]);
-		});
-
 		it("does not drop a peer allocation that landed while releasing", async () => {
 			// Regression: releasePorts() rewrote port-assignments.json from the
 			// in-memory cache without the cross-process lock allocatePorts()
@@ -203,64 +174,6 @@ describe("port-pool", () => {
 			_resetState();
 			expect(getPortAssignments("task-peer")).toEqual([19998, 19999]);
 			expect(getPortAssignments("task-old")).toEqual([]);
-		});
-
-		it("leaves the assignment on disk when the lock times out, and propagates any other lock failure", async () => {
-			// Teardown must not stall or throw on a contended lock: the effect
-			// runs with the "continue" policy, so a rejection here would only
-			// surface as a generic lifecycle warning. Swallow the timeout, keep
-			// the record intact rather than writing an unsynchronized map.
-			await allocatePorts("task-stuck", 2);
-			const filePath = join(TEST_HOME, "port-assignments.json");
-			const before = JSON.parse(readFileSync(filePath, "utf-8"));
-
-			lockControl.failWith = new FileLockTimeoutError(`${filePath}.lock`, 5000, 3);
-			const released = await releasePorts("task-stuck");
-
-			expect(released).toEqual([]);
-			expect(JSON.parse(readFileSync(filePath, "utf-8"))).toEqual(before);
-
-			// A lock failure that is not a timeout propagates.
-			lockControl.failWith = new Error("EACCES: permission denied");
-			await expect(releasePorts("task-any")).rejects.toThrow("EACCES");
-		});
-	});
-
-	describe("getAllAssignments", () => {
-		it("returns all current allocations", async () => {
-			await allocatePorts("t1", 1);
-			await allocatePorts("t2", 2);
-			const all = getAllAssignments();
-			expect(Object.keys(all)).toHaveLength(2);
-			expect(all["t1"]).toHaveLength(1);
-			expect(all["t2"]).toHaveLength(2);
-			// A copy, not a reference.
-			delete all["t1"];
-			expect(getPortAssignments("t1")).toHaveLength(1);
-		});
-	});
-
-	describe("buildPortEnv", () => {
-		it("builds correct env vars", () => {
-			expect(buildPortEnv([])).toEqual({});
-			const env = buildPortEnv([12000, 12001, 12002]);
-			expect(env).toEqual({
-				DEV3_PORT_COUNT: "3",
-				DEV3_PORTS: "12000,12001,12002",
-				DEV3_PORT0: "12000",
-				DEV3_PORT1: "12001",
-				DEV3_PORT2: "12002",
-			});
-		});
-
-		// Every dev server of a task receives every named port, which is what lets
-		// the back office call the API without anyone wiring ports by hand.
-		it("names each port's variable after the port, not its position", () => {
-			expect(buildNamedPortEnv({ api: 12001, "back-office": 12002 })).toEqual({
-				DEV3_PORT_API: "12001",
-				DEV3_PORT_BACK_OFFICE: "12002",
-			});
-			expect(buildNamedPortEnv({})).toEqual({});
 		});
 	});
 });

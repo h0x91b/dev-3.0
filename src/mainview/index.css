@@ -2144,6 +2144,13 @@ svg .th-draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
 .task-anim:is(:hover, :focus-visible) .th-ro-ping { transform-origin: 12px 4.3px; animation: th-ro-ping 2.4s ease-out infinite; }
 .task-anim:is(:hover, :focus-visible) .th-ro-head { transform-origin: 12px 13.5px; animation: th-ro-head 2.4s ease-in-out infinite; }
 
+/* -- New terminal: the caret waits for a command -- */
+.task-anim:is(:hover, :focus-visible) .th-nt-caret { animation: th-nt-caret 1.2s steps(1) infinite; }
+@keyframes th-nt-caret {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0; }
+}
+
 /* -- Open in…: the arrow launches out of the box, the box recoils -- */
 @keyframes th-oi-arrow {
 	0%, 15% { transform: translate(0, 0); }

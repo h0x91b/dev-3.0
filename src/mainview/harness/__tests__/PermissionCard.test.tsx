@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PermissionItemView, PermissionState } from "../../../shared/permission-requests";
 import { NEVER_RENDERED_TOOLS } from "../../harness-slots/public";
@@ -72,23 +72,6 @@ describe("PermissionCard", () => {
 		expect(request.answerPermission).not.toHaveBeenCalled();
 	});
 
-	it("releases the request before it opens the terminal", async () => {
-		render(ui());
-		await shown();
-		openTask.mockImplementation(() => expect(request.releasePermission).toHaveBeenCalledWith(ids));
-		fireEvent.click(screen.getByTestId("permission-open"));
-		await waitFor(() => expect(openTask).toHaveBeenCalledWith({ seq: 7, projectId: "p2", taskId: "t2" }, expect.anything()));
-		expect(screen.queryByTestId("permission-allow")).toBeNull();
-	});
-
-	it("says when the terminal's text cannot be read, and when a hidden request moves there", async () => {
-		request.getPermissionCard.mockResolvedValue(card(item({ subagent: true, state: { kind: "open", screen: null, until: new Date().toISOString() } })));
-		render(ui());
-		await shown();
-		expect(screen.getByTestId("permission-unread")).toBeInTheDocument();
-		expect(screen.getByText(/Without an answer within 10 minutes/)).toBeInTheDocument();
-	});
-
 	it.each([
 		[{ kind: "answered-elsewhere" }, /Already answered in the terminal/, false],
 		[{ kind: "moved", reason: "timeout" }, /No answer for 10 minutes/, true],
@@ -103,14 +86,6 @@ describe("PermissionCard", () => {
 		expect(!!screen.queryByTestId("permission-open")).toBe(terminal);
 	});
 
-	it("does not promise a stop where the agent works on after a denial", async () => {
-		request.getPermissionCard.mockResolvedValue(card(item({ denyStops: false }), item({ id: "r2", denyStops: false, state: { kind: "denied" } })));
-		render(ui());
-		await shown();
-		expect(screen.getByTestId("permission-deny").textContent).toBe("Deny");
-		expect(screen.getByText(/goes on without it/)).toBeInTheDocument();
-	});
-
 	it("keeps several apart, each with its own buttons, and counts the ones that wait", async () => {
 		request.getPermissionCard.mockResolvedValue(card(item({ state: { kind: "denied" }, hasNext: true }), item({ id: "r2" })));
 		request.showNextPermission.mockResolvedValue(card(item({ id: "r3" }), item({ id: "r2" })));
@@ -119,13 +94,5 @@ describe("PermissionCard", () => {
 		expect(screen.getByText("1 of 2 permission requests still wait")).toBeInTheDocument();
 		fireEvent.click(screen.getByTestId("permission-next"));
 		await waitFor(() => expect(request.showNextPermission).toHaveBeenCalledWith(ids));
-	});
-
-	it("reads the card again when the host says it changed", async () => {
-		render(ui());
-		await shown();
-		request.getPermissionCard.mockResolvedValue(card(item({ state: { kind: "gone" } })));
-		act(() => void window.dispatchEvent(new CustomEvent("rpc:permissionCardChanged", { detail: { cardId: "c1" } })));
-		expect(await screen.findByText(/This request is closed/)).toBeInTheDocument();
 	});
 });

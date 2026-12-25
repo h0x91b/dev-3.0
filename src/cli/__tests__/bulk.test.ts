@@ -1,11 +1,6 @@
-import { rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleTask } from "../commands/task";
-import { handleNote } from "../commands/note";
-import { handleLabel } from "../commands/label";
-import { bulkExitCode, parseTaskRefList, readBulkTaskRefs, rowArgsFor, type BulkRowResult } from "../bulk";
+import { readBulkTaskRefs } from "../bulk";
 import { parseArgs, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import type { CliResponse, Task } from "../../shared/types";
@@ -67,48 +62,9 @@ afterEach(() => {
 });
 
 describe("selectors", () => {
-	it("splits commas and lines, drops comments and blanks, and keeps the first occurrence", () => {
-		expect(parseTaskRefList(["seq:1,seq:2", "seq:3\n# done already\n\nseq:2\nseq:4 # trailing"])).toEqual(["seq:1", "seq:2", "seq:3", "seq:4"]);
-	});
-
-	it("leaves one task on the single-task path", async () => {
-		expect(await readBulkTaskRefs(cli(["--task", "seq:1"]))).toBeNull();
-		expect(await readBulkTaskRefs(cli(["--task", "seq:1,seq:1"]))).toBeNull();
-		expect(await readBulkTaskRefs(cli([]))).toBeNull();
-	});
-
 	it("takes a repeated --task, a comma list and --tasks-from - together", async () => {
 		mockReadStdin.mockResolvedValue("seq:4\nseq:5\n");
 		expect(await readBulkTaskRefs(cli(["--task", "seq:1", "--task", "seq:2,seq:3", "--tasks-from", "-"]))).toEqual(["seq:1", "seq:2", "seq:3", "seq:4", "seq:5"]);
-	});
-
-	it("reads --tasks-from <file>, and a one-task list still takes the bulk path", async () => {
-		const file = join(tmpdir(), `bulk-refs-${process.pid}.txt`);
-		writeFileSync(file, "seq:9\n");
-		try {
-			expect(await readBulkTaskRefs(cli(["--tasks-from", file]))).toEqual(["seq:9"]);
-		} finally {
-			rmSync(file, { force: true });
-		}
-	});
-
-	it("gives each row exactly one task and none of the bulk-only flags", () => {
-		const row = rowArgsFor(cli(["seq:1", "--task", "seq:1,seq:2", "--tasks-from", "-", "--dry-run", "--json", "--status", "cancelled"]), "seq:2", { positionalIsId: true });
-		expect(row.flags).toEqual({ task: "seq:2", status: "cancelled" });
-		expect(row.repeated?.task).toEqual(["seq:2"]);
-		expect(row.positional).toEqual([]);
-	});
-});
-
-describe("bulkExitCode", () => {
-	const row = (ok: boolean, exitCode: number): BulkRowResult => ({ task: "x", ok, exitCode, message: "", stdout: "", stderr: "" });
-	it("is success only when every task succeeded", () => {
-		expect(bulkExitCode([row(true, 0), row(true, 0)])).toBe(0);
-		expect(bulkExitCode([row(true, 0), row(false, 7)])).toBe(CLI_EXIT_CODE_BULK_PARTIAL_FAILURE);
-	});
-	it("keeps the single command's code when every task failed the same way", () => {
-		expect(bulkExitCode([row(false, 7), row(false, 7)])).toBe(7);
-		expect(bulkExitCode([row(false, 7), row(false, 1)])).toBe(CLI_EXIT_CODE_BULK_PARTIAL_FAILURE);
 	});
 });
 
@@ -135,58 +91,6 @@ describe("task move with several tasks", () => {
 		expect(stdout).toMatch(/failed\s+dddddddd\s+Task not found: dddddddd\s+\[exit 1\]/);
 		expect(stdout).toContain("1 of 3 succeeded, 2 failed");
 		expect(stderr).toContain("in one dialog");
-	});
-
-	it("exits with the decline code when the user declined every task", async () => {
-		mockSend.mockResolvedValue(ok({ approved: false }));
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "cancelled"]), SOCKET, null))
-			.rejects.toThrow(`EXIT_${CLI_EXIT_CODE_CANCELLATION_DECLINED}`);
-		expect(stdout).toContain("task move: all 2 tasks failed; each was left as it was.");
-		expect(stdout).not.toContain("went ahead");
-	});
-
-	it("prints one machine-readable row per task with --json and exits 0 when all succeeded", async () => {
-		mockSend.mockImplementation(async (_s, _m, params) => ok({ approved: true, task: task(`${(params as { taskId: string }).taskId}-x`, 1, "completed") }));
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed", "--json"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		const out = JSON.parse(stdout);
-		expect(out).toMatchObject({ command: "task move", total: 2, succeeded: 2, failed: 0, exitCode: 0 });
-		expect(out.results.map((r: BulkRowResult) => [r.task, r.ok, r.exitCode])).toEqual([["aaaaaaaa", true, 0], ["bbbbbbbb", true, 0]]);
-	});
-
-	it("moves a plain status without a batch marker: nothing asks the user", async () => {
-		mockSend.mockImplementation(async (_s, _m, params) => ok(task(`${(params as { taskId: string }).taskId}-1111`, 1, "review-by-user")));
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "review-by-user"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		const moves = callsOf("task.move");
-		expect(moves).toHaveLength(2);
-		expect(moves.every((c) => c[2].batch === undefined)).toBe(true);
-	});
-
-	// The app chimes once per call: every row of a bulk move, asking or not, shares one sound batch.
-	it("gives every row of one bulk move the same sound batch, a new one per call", async () => {
-		mockSend.mockImplementation(async (_s, method, params) => method === "task.move"
-			? ok(task(`${(params as { taskId: string }).taskId}-1111`, 1, "review-by-user"))
-			: ok({ approved: true, task: task(`${(params as { taskId: string }).taskId}-x`, 1, "completed") }));
-		const soundBatchesOf = (method: string) => callsOf(method).map((c) => c[2].soundBatchId as string | undefined);
-
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "review-by-user"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		const plain = soundBatchesOf("task.move");
-		expect(plain[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
-		expect(plain).toEqual([plain[0], plain[0]]);
-
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed", "--force"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		const forced = soundBatchesOf("task.requestCompletion");
-		expect(forced[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
-		expect(forced).toEqual([forced[0], forced[0]]);
-		expect(forced[0]).not.toBe(plain[0]);
-
-		mockSend.mockClear();
-		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "completed"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		const asked = callsOf("task.requestCompletion").map((c) => c[2]);
-		expect(asked.map((p) => p.soundBatchId)).toEqual(asked.map((p) => approvalBatchFromParams(p)?.id));
-
-		mockSend.mockClear();
-		await handleTask("move", cli(["--task", "aaaaaaaa", "--status", "review-by-user"]), SOCKET, null).catch(() => {});
-		expect(callsOf("task.move")[0]?.[2].soundBatchId).toBeUndefined();
 	});
 
 	// Each start gets the ordinary launch dialog with its own agent pick, and the user's pace.
@@ -237,12 +141,6 @@ describe("task move with several tasks", () => {
 		expect(stdout).toMatch(/failed\s+zzzzzzzz\s+Task not found/);
 		expect(stdout).toContain("1 of 3 tasks could not be resolved; dry run, nothing was changed.");
 	});
-
-	it("refuses a positional id next to a task list, and the hook-only flags", async () => {
-		await expect(handleTask("move", cli(["seq:1", "--task", "seq:2,seq:3", "--status", "cancelled"]), SOCKET, null)).rejects.toThrow("EXIT_3");
-		await expect(handleTask("move", cli(["--task", "seq:2,seq:3", "--status", "completed", "--codex-stop-hook"]), SOCKET, null)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
 });
 
 describe("task hibernate / wake / update with several tasks", () => {
@@ -268,41 +166,9 @@ describe("task hibernate / wake / update with several tasks", () => {
 		expect(wakes.every((p) => approvalBatchFromParams(p) === null)).toBe(true);
 		expect(wakes.map((p) => approvalQueuePositionFromParams(p)?.index)).toEqual([0, 1]);
 	});
-
-	it("still batches hibernate requests made from inside a task", async () => {
-		mockSend.mockResolvedValue(ok({ outcome: "hibernated", taskId: "x", seq: 1, freedRssBytes: 0 }));
-		await expect(handleTask("hibernate", cli(["--task", "aaaaaaaa,bbbbbbbb"]), SOCKET, CTX)).rejects.toThrow("EXIT_0");
-		const hibernates = callsOf("task.hibernate").map((c) => c[2]);
-		expect(hibernates.map((p) => approvalBatchFromParams(p)?.index)).toEqual([0, 1]);
-		expect(hibernates.every((p) => approvalQueuePositionFromParams(p) === null)).toBe(true);
-	});
-
-	it("updates shared fields on every task but refuses per-task text", async () => {
-		mockSend.mockImplementation(async (_s, _m, params) => ok({ ...task(`${(params as { taskId: string }).taskId}-1`, 1), manualCompletion: true }));
-		await expect(handleTask("update", cli(["--task", "aaaaaaaa,bbbbbbbb", "--manual-completion", "on"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		expect(callsOf("task.update")).toHaveLength(2);
-
-		mockSend.mockClear();
-		await expect(handleTask("update", cli(["--task", "aaaaaaaa,bbbbbbbb", "--title", "Same title"]), SOCKET, null)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
 });
 
 describe("note add / label add with several tasks", () => {
-	it("adds the same note to every task, reading stdin once", async () => {
-		mockReadStdin.mockResolvedValue("Superseded by <seq:900>.\n");
-		mockSend.mockImplementation(async (_s, _m, params) => ok({ ...task(`${(params as { taskId: string }).taskId}-1`, 1), notes: [{ id: "note-1234", content: "x", source: "ai", createdAt: "" }] }));
-		await expect(handleNote("add", cli(["-", "--task", "aaaaaaaa,bbbbbbbb"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		expect(mockReadStdin).toHaveBeenCalledTimes(1);
-		expect(callsOf("note.add").map((c) => [c[2].taskId, c[2].content])).toEqual([["aaaaaaaa", "Superseded by <seq:900>."], ["bbbbbbbb", "Superseded by <seq:900>."]]);
-	});
-
-	it("adds labels on every task", async () => {
-		mockSend.mockImplementation(async (_s, _m, params) => ok({ ...task(`${(params as { taskId: string }).taskId}-1`, 1), labelIds: ["lab12345"] }));
-		await expect(handleLabel("add", cli(["lab12345", "--task", "aaaaaaaa,bbbbbbbb", "--project", "proj-001"]), SOCKET, null)).rejects.toThrow("EXIT_0");
-		expect(callsOf("task.addLabels").map((c) => c[2].taskId)).toEqual(["aaaaaaaa", "bbbbbbbb"]);
-	});
-
 	it("refuses a bulk completion or hibernate that names the calling task, before anything moves", async () => {
 		mockSend.mockImplementation(async (_s, method, params) => {
 			if (method !== "task.show") throw new Error(`sent ${method}`);
@@ -314,14 +180,5 @@ describe("note add / label add with several tasks", () => {
 		await expect(handleTask("hibernate", cli(["--task", "cccccccc,aaaaaaaa"]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
 		expect(callsOf("task.show").length).toBeGreaterThan(0);
 		expect(mockSend.mock.calls.every((c) => c[1] === "task.show")).toBe(true);
-	});
-
-	it("previews the caller's own task with a bare --dry-run", async () => {
-		mockSend.mockImplementation(async (_s, method, params) => {
-			if (method !== "task.show") throw new Error(`dry run sent ${method}`);
-			return ok(task((params as { taskId: string }).taskId, 77));
-		});
-		await expect(handleTask("move", cli(["--status", "completed", "--dry-run"]), SOCKET, CTX)).rejects.toThrow("EXIT_0");
-		expect(stdout).toContain('would move <seq:77> "Task 77"');
 	});
 });

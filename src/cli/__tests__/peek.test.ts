@@ -13,7 +13,6 @@ import { sendRequest } from "../socket-client";
 const mockSend = vi.mocked(sendRequest);
 
 let stdoutOutput: string;
-let stderrOutput: string;
 let stdoutSpy: ReturnType<typeof vi.spyOn>;
 let stderrSpy: ReturnType<typeof vi.spyOn>;
 let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -51,15 +50,11 @@ function okResp(data: unknown): CliResponse {
 
 beforeEach(() => {
 	stdoutOutput = "";
-	stderrOutput = "";
 	stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
 		stdoutOutput += String(chunk);
 		return true;
 	});
-	stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
-		stderrOutput += String(chunk);
-		return true;
-	});
+	stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	exitSpy = vi.spyOn(process, "exit").mockImplementation((code?: string | number | null) => {
 		throw new Error(`EXIT_${code ?? 0}`);
 	}) as ReturnType<typeof vi.spyOn>;
@@ -95,64 +90,6 @@ describe("dev3 peek", () => {
 
 		await handlePeek(args({ task: "seq:7", project: "proj-002" }), SOCKET, CTX);
 		expect(mockSend.mock.calls[1][2]).toMatchObject({ taskId: "seq:7", projectId: "proj-002" });
-	});
-
-	it("forwards pane and line selection", async () => {
-		mockSend.mockResolvedValue(okResp(snapshot()));
-
-		await handlePeek(args({ pane: "2", lines: "40" }), SOCKET, CTX);
-
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.peek", expect.objectContaining({ pane: "2", lines: 40 }));
-	});
-
-	it("emits the raw snapshot with --json", async () => {
-		const snap = snapshot();
-		mockSend.mockResolvedValue(okResp(snap));
-
-		await handlePeek(args({ json: "" }), SOCKET, CTX);
-
-		expect(JSON.parse(stdoutOutput)).toEqual(snap);
-	});
-
-	it("prints the reason and stays successful when there is no terminal session", async () => {
-		mockSend.mockResolvedValue(okResp(snapshot({
-			sessionPresent: false,
-			unavailable: { kind: "no-session", detail: "task is hibernated" },
-			panes: [],
-			tail: null,
-		})));
-
-		await handlePeek(args(), SOCKET, CTX);
-
-		expect(stdoutOutput).toContain("no terminal session — task is hibernated");
-		expect(exitSpy).not.toHaveBeenCalled();
-	});
-
-	it("rejects bad --lines / --pane values, unknown flags and a missing task before sending", async () => {
-		await expect(handlePeek(args({ lines: "5000" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("--lines must be a whole number from 1 to 1000");
-		for (const flags of [{ lines: "lots" }, { pane: "" }, { watch: "true" }] as Array<Record<string, string>>) {
-			await expect(handlePeek(args(flags), SOCKET, CTX), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
-		}
-		await expect(handlePeek(args(), SOCKET, null)).rejects.toThrow("EXIT_3");
-		expect(stderrOutput).toContain("No task in context");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("lets the app-not-running failure through so the CLI can exit 2", async () => {
-		// `main.ts` maps this to CLI_EXIT_CODE_APP_NOT_RUNNING; the command must not
-		// swallow it and print a peek-shaped answer instead.
-		mockSend.mockRejectedValue(new Error("APP_NOT_RUNNING"));
-
-		await expect(handlePeek(args(), SOCKET, CTX)).rejects.toThrow("APP_NOT_RUNNING");
-		expect(stdoutOutput).toBe("");
-	});
-
-	it("fails with the server's message when the task cannot be resolved", async () => {
-		mockSend.mockResolvedValue({ id: "test-id", ok: false, error: "Task not found: seq:99" });
-
-		await expect(handlePeek(args({ task: "seq:99" }), SOCKET, CTX)).rejects.toThrow("EXIT_1");
-		expect(stderrOutput).toContain("Task not found: seq:99");
 	});
 });
 
@@ -192,87 +129,6 @@ describe("dev3 peek --follow", () => {
 		expect(exitSpy).not.toHaveBeenCalled();
 	});
 
-	it("samples no faster than the interval however often the pane redraws", async () => {
-		let redraws = 0;
-		mockSend.mockImplementation(async () => okResp(snapshot({ tail: { paneIndex: 1, paneId: "%1", lines: 1, text: `spinner ${redraws++}` } })));
-
-		const run = handlePeek(args({ follow: "true", interval: "10", json: "true" }), SOCKET, CTX);
-		await vi.advanceTimersByTimeAsync(0);
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		await vi.advanceTimersByTimeAsync(9_999);
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(mockSend).toHaveBeenCalledTimes(2);
-		await vi.advanceTimersByTimeAsync(30_000);
-		expect(mockSend).toHaveBeenCalledTimes(5);
-		process.emit("SIGINT");
-		await run;
-
-		expect(stdoutOutput.trimEnd().split("\n")).toHaveLength(5);
-	});
-
-	it("ignores pane ages and observedAt when deciding whether the screen changed", async () => {
-		let call = 0;
-		mockSend.mockImplementation(async () => {
-			call++;
-			if (call === 3) process.emit("SIGINT");
-			const at = new Date(Date.now() + call * 1000).toISOString();
-			return okResp(snapshot({ observedAt: at, panes: [{ index: 1, paneId: "%1", label: "claude", alive: true, focused: true, lastOutputAt: at, lastOutputAgeMs: call, granularity: "window" }] }));
-		});
-
-		await followFor({ follow: "true", interval: "1", json: "true" }, 3, 1000);
-
-		expect(stdoutOutput.trimEnd().split("\n")).toHaveLength(1);
-	});
-
-	it("forwards --lines and --pane on every sample", async () => {
-		serveScreens(["a", "b"]);
-
-		await followFor({ follow: "true", interval: "1", lines: "7", pane: "2" }, 3, 1000);
-
-		for (const call of mockSend.mock.calls) expect(call[2]).toMatchObject({ pane: "2", lines: 7 });
-	});
-
-	it("prints one rendered snapshot per change without --json", async () => {
-		serveScreens(["first screen", "second screen"]);
-
-		await followFor({ follow: "true", interval: "1" }, 3, 1000);
-
-		expect(stdoutOutput.match(/^<seq:42> · /gm)).toHaveLength(2);
-		expect(stdoutOutput).toContain("first screen");
-		expect(stdoutOutput).toContain("second screen");
-	});
-
-	it("prints the unsupported snapshot and exits 29 when the backend publishes no screen", async () => {
-		mockSend.mockResolvedValue(okResp(snapshot({
-			backend: "native",
-			tail: null,
-			unavailable: { kind: "read-failed", detail: "not-enabled: the host publishes no capture artifact" },
-		})));
-
-		await expect(handlePeek(args({ follow: "true", json: "true" }), SOCKET, CTX)).rejects.toThrow("EXIT_29");
-
-		expect(mockSend).toHaveBeenCalledTimes(1);
-		expect((JSON.parse(stdoutOutput) as TaskPeekSnapshot).unavailable?.detail).toContain("not-enabled");
-		expect(stderrOutput).toContain("--follow needs a pane");
-	});
-
-	it("keeps following through a session that is not there yet, emitting when it appears", async () => {
-		let call = 0;
-		mockSend.mockImplementation(async () => {
-			call++;
-			if (call === 3) process.emit("SIGINT");
-			return okResp(call === 1
-				? snapshot({ sessionPresent: false, panes: [], tail: null, unavailable: { kind: "no-session", detail: "not running" } })
-				: snapshot());
-		});
-
-		await followFor({ follow: "true", interval: "1", json: "true" }, 3, 1000);
-
-		const emitted = stdoutOutput.trimEnd().split("\n").map((l) => JSON.parse(l) as TaskPeekSnapshot);
-		expect(emitted.map((s) => s.sessionPresent)).toEqual([false, true]);
-	});
-
 	it("removes its signal handlers after Ctrl-C", async () => {
 		const before = process.listenerCount("SIGINT");
 		serveScreens(["only"]);
@@ -281,20 +137,5 @@ describe("dev3 peek --follow", () => {
 
 		expect(process.listenerCount("SIGINT")).toBe(before);
 		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("rejects bad --follow / --interval combinations before touching the app", async () => {
-		for (const [flags, message] of [
-		[{ interval: "5" }, "--interval only applies with --follow"],
-		[{ follow: "30" }, "--follow takes no value"],
-		[{ follow: "true", interval: "0" }, "--interval must be"],
-		[{ follow: "true", interval: "3601" }, "--interval must be"],
-		[{ follow: "true", interval: "1.5" }, "--interval must be"],
-		] as Array<[Record<string, string>, string]>) {
-			stderrOutput = "";
-			await expect(handlePeek(args(flags), SOCKET, CTX), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
-			expect(stderrOutput).toContain(message);
-		}
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 });

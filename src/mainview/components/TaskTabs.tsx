@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { isDev3Variant, terminalIsNative } from "../../shared/dev3-agent";
 import type { HarnessChat } from "../../shared/harness-chats";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { isTaskAgentless, isTaskWorking, type Task, type TmuxWindowEntry } from "../../shared/types";
@@ -15,7 +15,7 @@ import { api } from "../rpc";
 import type { AppAction } from "../state";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { useRememberTmuxSideBySide } from "../terminal-width";
-import { openTmuxWindow } from "../terminal-window-nav";
+import { closeTmuxWindow, openTmuxWindow } from "../terminal-window-nav";
 import { isTouchPrimary } from "../utils/platform";
 import { toast } from "../toast";
 import { Dev3EyeGlyph } from "./agent-launcher-icons";
@@ -65,7 +65,8 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const dev3 = isDev3Variant(task);
 	const chatLeads = dev3 || !!primary;
 	const asleep = task.hibernated === true;
-	const hasWindows = task.terminalBackend !== "native" && !asleep;
+	const native = terminalIsNative(task);
+	const hasWindows = !native && !asleep;
 	const terminalOnScreen = chatId === null;
 
 	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, quietHome: false });
@@ -187,6 +188,10 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		markTaskTerminalEnded(task.id, primary.id);
 	}
 
+	function closeNativeTerminal() {
+		void closeTmuxWindow(task.id, undefined, t).catch((error) => toast.error(t("panes.actionFailed", { error: String(error) }), { taskId: task.id }));
+	}
+
 	async function promote() {
 		setPending(true);
 		try {
@@ -218,7 +223,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	}
 
 	const terminalId = agentTabId(task.id);
-	const closableSingle = !!primary && sessionGone;
+	const closeSingle = primary && sessionGone ? dropResumeOffer : dev3 && native ? closeNativeTerminal : undefined;
 
 	const chatGroup = (
 		<Fragment key="chats">
@@ -271,19 +276,19 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 						aria-controls={`${terminalId}-panel`}
 						aria-selected={terminalOnScreen}
 						tabIndex={terminalOnScreen ? 0 : -1}
-						className={`${tabClass(terminalOnScreen)} pl-2 ${closableSingle ? "pr-6" : "pr-2"} ${TOUCH_TARGET}`}
+						className={`${tabClass(terminalOnScreen)} pl-2 ${closeSingle ? "pr-6" : "pr-2"} ${TOUCH_TARGET}`}
 						onClick={selectTerminal}
 						onKeyDown={(event) => {
-							if (!closableSingle || (event.key !== "Delete" && event.key !== "Backspace")) return;
+							if (!closeSingle || (event.key !== "Delete" && event.key !== "Backspace")) return;
 							event.preventDefault();
-							dropResumeOffer();
-							document.getElementById(agentTabId(task.id, chatId ?? primary.id))?.focus();
+							closeSingle();
+							document.getElementById(agentTabId(task.id, chatId ?? primary?.id ?? DEV3_CONVERSATION_TAB))?.focus();
 						}}
 					>
 						{singleName}
 						{terminalBadge && <span className={TAB_BADGE}>{terminalBadge}</span>}
 					</button>
-					{closableSingle && <TabCloseButton label={t("windowNav.close", { name: singleName })} selected={terminalOnScreen} tabIndex={-1} onClick={dropResumeOffer} />}
+					{closeSingle && <TabCloseButton label={t("windowNav.close", { name: singleName })} selected={terminalOnScreen} tabIndex={-1} onClick={closeSingle} />}
 				</div>
 			)}
 		</Fragment>

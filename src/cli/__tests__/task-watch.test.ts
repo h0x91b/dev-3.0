@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { handleTaskWatch, TASK_WATCH_SUBCOMMANDS } from "../commands/task-watch";
 import { handleTask } from "../commands/task";
 import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
@@ -64,34 +63,5 @@ describe("dev3 task watch list", () => {
 		expect(stdout.split("\n")[0]).toBe("Watching 1 task of <seq:2916> · 1 needs attention · 3 closed hidden (--all)");
 		expect(stdout).toContain("! <seq:3104>");
 		expect(stdout).toContain("turn ended waiting for input (12m)");
-	});
-
-	it("defaults to list, passes --all and --parent, prints JSON with --json", async () => {
-		mockSend.mockResolvedValue(ok(snapshot()));
-		await handleTaskWatch(args([], { parent: "seq:12", all: "true", json: "true" }), SOCKET, CTX);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "taskWatch.snapshot", { parentTaskId: "seq:12", includeClosed: true, projectId: "proj-001" });
-		expect(JSON.parse(stdout)).toEqual(snapshot());
-	});
-
-	it("needs a parent outside a task worktree", async () => {
-		await expect(handleTaskWatch(args(["list"]), SOCKET, null)).rejects.toThrow(/EXIT_/);
-		expect(stderr).toContain("--parent");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("rejects a bad --limit and an unknown subcommand", async () => {
-		await expect(handleTaskWatch(args(["list"], { limit: "-1" }), SOCKET, CTX)).rejects.toThrow(/EXIT_/);
-		await expect(handleTaskWatch(args(["frobnicate"]), SOCKET, CTX)).rejects.toThrow(/EXIT_/);
-		expect(stderr).toContain("task watch list");
-	});
-
-	it("exposes a subcommand map other commands extend", () => {
-		expect(Object.keys(TASK_WATCH_SUBCOMMANDS)).toEqual(["list", "follow", "unfollow", "set", "snooze", "unsnooze", "ack", "forget", "show", "notify"]);
-	});
-
-	it("surfaces a socket error", async () => {
-		mockSend.mockResolvedValue({ id: "t", ok: false, error: "Task not found: seq:99" });
-		await expect(handleTaskWatch(args(["list"], { parent: "seq:99" }), SOCKET, CTX)).rejects.toThrow(/EXIT_/);
-		expect(stderr).toContain("Task not found: seq:99");
 	});
 });

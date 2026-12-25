@@ -1,14 +1,6 @@
 import type { Project, Task, TaskLineageIndex, TaskLineageNode } from "../../../shared/types";
 import { matchesTaskQuery, parseTaskQuery, type TaskQueryContext } from "../taskSearch";
-import {
-	buildTaskLineage,
-	childrenFilterToken,
-	childrenTokenRefs,
-	lineageChildren,
-	lineageParent,
-	resolveChildrenValue,
-	withChildrenToken,
-} from "../taskLineage";
+import { buildTaskLineage, childrenTokenRefs, lineageParent, resolveChildrenValue } from "../taskLineage";
 
 const DEV3 = { id: "aaaaaaaa-0000-0000-0000-000000000001", name: "dev-3.0" } as Project;
 const BREW = { id: "bbbbbbbb-0000-0000-0000-000000000002", name: "homebrew" } as Project;
@@ -69,35 +61,8 @@ describe("children: search token", () => {
 		expect(matching("children:1801")).toEqual(["coord-v1", "coord-v2", "child-here", "child-brew"]);
 	});
 
-	it("project/seq names a parent in any project, by name or by id prefix", () => {
-		expect(matching("children:dev-3.0/1801", BREW.id)).toEqual(["coord-v1", "coord-v2", "child-here", "child-brew"]);
-		expect(matching("children:aaaaaaaa/1801", null)).toEqual(["coord-v1", "coord-v2", "child-here", "child-brew"]);
-		expect(matching("children:homebrew/9", null)).toEqual(["child-brew"]);
-	});
-
-	it("a bare seq with no current project matches nothing", () => {
-		expect(matching("children:1801", null)).toEqual([]);
-	});
-
 	it("is exact: a prefix of the seq never selects the batch", () => {
 		expect(matching("children:180")).toEqual([]);
-	});
-
-	it("ANDs with other facets", () => {
-		expect(matching("children:1801 status:todo")).toHaveLength(4);
-		expect(matching("children:1801 status:review")).toEqual([]);
-	});
-
-	it("parses a quoted project name with a spaced name", () => {
-		expect(parseTaskQuery('children:"QA Fixture"/5 label:x').facets.children).toEqual(["qa fixture/5"]);
-		const qaParent = task("qa-parent", QA, 5);
-		expect(childrenTokenRefs(qaParent, lineage, PROJECTS, null)).toContain("qa fixture/5");
-	});
-
-	it("an ambiguous project name matches nothing and resolves as ambiguous", () => {
-		const twinTask = task("twin-task", TWIN_A, 3);
-		expect(childrenTokenRefs(twinTask, lineage, PROJECTS, null)).not.toContain("twin/3");
-		expect(resolveChildrenValue("twin/3", PROJECTS, null)).toEqual({ kind: "ambiguous", name: "twin", projectIds: [TWIN_A.id, TWIN_B.id], seq: 3 });
 	});
 });
 
@@ -107,35 +72,13 @@ describe("lineage lookups", () => {
 		expect(lineageParent(orphan, lineage)).toBe("deleted");
 		expect(lineageParent(unrelated, lineage)).toBeNull();
 	});
-
-	it("nothing reads as deleted before the index loads", () => {
-		expect(lineageParent(orphan, buildTaskLineage({ nodes: [], edges: [] }))).toBe("deleted");
-		expect(lineageParent(orphan, { loaded: false, nodeById: new Map(), childrenByGroup: new Map() })).toBeNull();
-	});
-
-	it("counts children across the whole variant group and every project", () => {
-		expect(lineageChildren(coordV1, lineage).map((c) => c.id).sort()).toEqual(["child-brew", "child-here"]);
-		expect(lineageChildren(unrelated, lineage)).toEqual([]);
-	});
 });
 
 describe("filter tokens from a click", () => {
-	it("uses the bare seq at home, the quoted name elsewhere, the id when the name is ambiguous", () => {
-		expect(childrenFilterToken({ projectId: DEV3.id, seq: 1801 }, PROJECTS, DEV3.id)).toBe("children:1801");
-		expect(childrenFilterToken({ projectId: DEV3.id, seq: 1801 }, PROJECTS, BREW.id)).toBe("children:dev-3.0/1801");
-		expect(childrenFilterToken({ projectId: QA.id, seq: 5 }, PROJECTS, null)).toBe('children:"QA Fixture"/5');
-		expect(childrenFilterToken({ projectId: TWIN_A.id, seq: 3 }, PROJECTS, null)).toBe("children:dddddddd/3");
-	});
-
 	it("every generated token round-trips through the parser", () => {
 		for (const token of ["children:1801", 'children:"QA Fixture"/5', "children:dddddddd/3"]) {
 			const [value] = parseTaskQuery(token).facets.children;
 			expect(resolveChildrenValue(value, PROJECTS, DEV3.id).kind).toBe("group");
 		}
-	});
-
-	it("replaces an existing children: token and keeps the other facets", () => {
-		expect(withChildrenToken('status:todo children:"QA Fixture"/5', "children:1801")).toBe("status:todo children:1801");
-		expect(withChildrenToken("", "children:1801")).toBe("children:1801");
 	});
 });

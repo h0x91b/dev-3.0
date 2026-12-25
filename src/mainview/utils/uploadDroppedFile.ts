@@ -1,3 +1,4 @@
+import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import { api } from "../rpc";
 
 async function fileToBase64(file: File): Promise<string> {
@@ -13,16 +14,16 @@ async function fileToBase64(file: File): Promise<string> {
 	return btoa(chunks.join(""));
 }
 
-export const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
-
 export async function uploadDroppedFile(projectId: string, file: File): Promise<string | null> {
 	if (!projectId) {
 		return null;
 	}
 
-	if (file.size > MAX_FILE_SIZE) {
+	if (file.size > MAX_UPLOAD_BYTES) {
 		throw new Error(`File too large (max 100 MB)`);
 	}
+
+	if (api.uploadFile) return (await api.uploadFile(projectId, file))?.path ?? null;
 
 	const base64 = await fileToBase64(file);
 	const uploaded = await api.request.uploadFileBase64({

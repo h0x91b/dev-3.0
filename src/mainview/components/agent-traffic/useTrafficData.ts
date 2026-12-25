@@ -69,7 +69,7 @@ export function useTrafficData(cutoff?: number) {
 				const visible = allProjects.filter(project => !isLocked(project.id) && !isLocked(project));
 				if (cancelled) return;
 				setProjects(visible);
-				const taskLoads = visible.map(project => api.request.getTasks({ projectId: project.id }).then(loaded => {
+				const taskLoads = visible.map(project => api.request.getTasks({ projectId: project.id, finishedTasks: "card-and-moves" }).then(loaded => {
 					if (cancelled) return;
 					const snapshot = loaded.filter(task => !updated.has(endpointKey(task.projectId, task.id)));
 					const pushed = [...updated.values()].filter((task): task is Task => task !== null && task.projectId === project.id);

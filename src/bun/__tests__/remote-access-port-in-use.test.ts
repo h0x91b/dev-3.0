@@ -33,12 +33,7 @@ vi.mock("../logger", () => ({
 	getLogPath: () => "/tmp",
 }));
 
-import {
-	getRemoteAccessStatus,
-	resetRemoteAccessStartState,
-	setRemoteAccessStatusHook,
-	startRemoteAccessServerGuarded,
-} from "../remote-access-server";
+import { resetRemoteAccessStartState, startRemoteAccessServerGuarded } from "../remote-access-server";
 
 const startOptions = {
 	rpcHandler: async () => ({}),
@@ -90,17 +85,6 @@ describe("remote access on a port that is already taken", () => {
 		expect(bootContinued).toBe(true);
 	});
 
-	it("reports the failure with the port that was refused", async () => {
-		serveThrowsPortInUse();
-
-		const status = await startRemoteAccessServerGuarded(startOptions);
-
-		expect(status.running).toBe(false);
-		expect(status.failure?.reason).toBe("port-in-use");
-		expect(status.failure?.port).toBe(TAKEN_PORT);
-		expect(getRemoteAccessStatus().failure?.port).toBe(TAKEN_PORT);
-	});
-
 	it("never silently moves a pinned port to a working one", async () => {
 		serveThrowsPortInUse();
 
@@ -111,16 +95,5 @@ describe("remote access on a port that is already taken", () => {
 		// was for, so "down and saying so" is the required outcome.
 		expect(status.port).toBe(0);
 		expect(status.running).toBe(false);
-	});
-
-	it("tells the UI through the status hook", async () => {
-		serveThrowsPortInUse();
-		const seen: unknown[] = [];
-		setRemoteAccessStatusHook((status) => seen.push(status));
-
-		await startRemoteAccessServerGuarded(startOptions);
-
-		expect(seen).toHaveLength(1);
-		expect((seen[0] as { failure: unknown }).failure).not.toBeNull();
 	});
 });

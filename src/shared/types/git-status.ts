@@ -99,6 +99,8 @@ export interface UnsavedWork {
 	preservedOutsideBranch: boolean;
 	ahead: number; // commits ahead of the base branch, per the last known origin ref
 	baseUnreachable: boolean; // see BranchStatus.baseUnreachable — `ahead` is 0 and unknown
+	/** What still runs in the user's terminal beside dev3 Agent, which ending the task stops. Absent: no such terminal; null: unknown. */
+	terminalCommands?: string[] | null;
 }
 
 export type TaskDiffMode = "branch" | "uncommitted" | "unpushed" | "recent";

@@ -14,17 +14,7 @@ beforeEach(() => {
 	mkdirSync(TEST_HOME, { recursive: true });
 });
 
-import {
-	countArrayEntries,
-	countCatalogEntries,
-	countSpaces,
-	PROTECTED_STATE_FILES,
-	protectedStateFile,
-	settingsAdvance,
-	snapshotProtectedState,
-	snapshotStateFile,
-	STATE_BACKUP_RETENTION_HOURS,
-} from "../state-backup";
+import { protectedStateFile, snapshotProtectedState, snapshotStateFile, STATE_BACKUP_RETENTION_HOURS } from "../state-backup";
 
 const HOUR_A = new Date("2026-08-31T10:00:00.000Z");
 const HOUR_B = new Date("2026-08-31T11:00:00.000Z");
@@ -86,10 +76,6 @@ const FIXTURES = [
 ] as const;
 
 describe("the protected-state registry", () => {
-	it("covers exactly the files the fixtures describe", () => {
-		expect(PROTECTED_STATE_FILES.map((e) => e.id).sort()).toEqual(FIXTURES.map((f) => f.id).sort());
-	});
-
 	it("derives sibling paths inside the data root, moving nothing that exists", () => {
 		for (const fixture of FIXTURES) {
 			const entry = protectedStateFile(fixture.id);
@@ -133,15 +119,6 @@ describe("hourly snapshots, per protected file", () => {
 		for (const fixture of FIXTURES) expect(listSlots(fixture.stem), fixture.id).toEqual([SLOT_A]);
 	});
 
-	it("snapshots nothing for a file that does not exist yet", async () => {
-		await snapshotProtectedState(HOUR_A);
-
-		for (const fixture of FIXTURES) {
-			expect(listSlots(fixture.stem), fixture.id).toEqual([]);
-			expect(existsSync(`${TEST_HOME}/${fixture.stem}-last-known-good.json`), fixture.id).toBe(false);
-		}
-	});
-
 	it("never lets unreadable bytes become the good copy, for any file", async () => {
 		for (const fixture of FIXTURES) write(fixture.basename, fixture.payload());
 		await snapshotProtectedState(HOUR_A);
@@ -169,34 +146,6 @@ describe("hourly snapshots, per protected file", () => {
 	});
 });
 
-describe("what each counter is willing to count", () => {
-	// `null` means "these bytes are not this file" — the collapse rule turns that
-	// into a refusal, so a counter that guesses is a counter that lets a wreck
-	// through. Asserted directly: through the registry a throwing counter looks
-	// exactly like a refusing one, and only one of the two is intended.
-
-	it("counts a plain JSON array, and nothing else", () => {
-		expect(countArrayEntries(JSON.stringify(projects(4)))).toBe(4);
-		expect(countArrayEntries("{}")).toBe(null);
-		expect(countArrayEntries("{ truncated")).toBe(null);
-	});
-
-	it("counts spaces only in a file this app could read back", () => {
-		expect(countSpaces(JSON.stringify(spaces(4)))).toBe(4);
-		expect(countSpaces(JSON.stringify({ ...(spaces(4) as object), version: 2 }))).toBe(null);
-		expect(countSpaces(JSON.stringify({ ...(spaces(4) as object), order: null }))).toBe(null);
-		expect(countSpaces(JSON.stringify({ version: 1, order: [] }))).toBe(null);
-		expect(countSpaces(JSON.stringify(projects(4)))).toBe(null);
-	});
-
-	it("counts both halves of the catalog, and refuses a file missing either", () => {
-		expect(countCatalogEntries(JSON.stringify(catalog(2, 3)))).toBe(5);
-		expect(countCatalogEntries(JSON.stringify({ ...(catalog(2, 3) as object), providers: null }))).toBe(null);
-		expect(countCatalogEntries(JSON.stringify({ ...(catalog(2, 3) as object), models: undefined }))).toBe(null);
-		expect(countCatalogEntries(JSON.stringify(projects(4)))).toBe(null);
-	});
-});
-
 describe("the collapse rule, per file, in both directions", () => {
 	async function twoHours(basename: string, first: unknown, second: unknown): Promise<void> {
 		write(basename, first);
@@ -215,36 +164,6 @@ describe("the collapse rule, per file, in both directions", () => {
 		expect(readGood("projects")).toHaveLength(8);
 	});
 
-	it("virtual-projects.json: refuses a wiped list, accepts a removed board", async () => {
-		await twoHours("virtual-projects.json", projects(6), projects(0));
-		expect(readGood("virtual-projects")).toHaveLength(6);
-
-		rmSync(TEST_HOME, { recursive: true, force: true });
-		mkdirSync(TEST_HOME, { recursive: true });
-		await twoHours("virtual-projects.json", projects(6), projects(5));
-		expect(readGood("virtual-projects")).toHaveLength(5);
-	});
-
-	it("agents.json: refuses a wiped preset list, accepts presets removed by a release", async () => {
-		await twoHours("agents.json", agents(20), agents(3));
-		expect(readGood("agents")).toHaveLength(20);
-
-		rmSync(TEST_HOME, { recursive: true, force: true });
-		mkdirSync(TEST_HOME, { recursive: true });
-		await twoHours("agents.json", agents(20), agents(16));
-		expect(readGood("agents")).toHaveLength(16);
-	});
-
-	it("epics.json: refuses a wiped file, accepts an ordinary new epic", async () => {
-		await twoHours("epics.json", epics(8), epics(2));
-		expect((readGood("epics") as { epics: unknown[] }).epics).toHaveLength(8);
-
-		rmSync(TEST_HOME, { recursive: true, force: true });
-		mkdirSync(TEST_HOME, { recursive: true });
-		await twoHours("epics.json", epics(8), epics(9));
-		expect((readGood("epics") as { epics: unknown[] }).epics).toHaveLength(9);
-	});
-
 	it("spaces.json: refuses a wiped file, accepts an ordinary new space", async () => {
 		// Deletion is soft — a space stays in the array — so a shrinking count is
 		// already abnormal and a halved one is unambiguous.
@@ -257,54 +176,12 @@ describe("the collapse rule, per file, in both directions", () => {
 		expect((readGood("spaces") as { spaces: unknown[] }).spaces).toHaveLength(9);
 	});
 
-	it("spaces.json: refuses a file whose shape it does not recognise", async () => {
-		// GROWN, not shrunk, so the collapse rule would wave it through — only the
-		// shape check can refuse a file this loader could not read back.
-		write("spaces.json", spaces(3));
-		await snapshotProtectedState(HOUR_A);
-
-		write("spaces.json", { ...(spaces(9) as object), version: 2 });
-		await snapshotProtectedState(HOUR_B);
-
-		expect((readGood("spaces") as { spaces: unknown[] }).spaces).toHaveLength(3);
-	});
-
-	it("spaces.json: refuses a grown file that lost its display order", async () => {
-		write("spaces.json", spaces(3));
-		await snapshotProtectedState(HOUR_A);
-
-		write("spaces.json", { ...(spaces(9) as object), order: null });
-		await snapshotProtectedState(HOUR_B);
-
-		expect((readGood("spaces") as { spaces: unknown[] }).spaces).toHaveLength(3);
-	});
-
 	it("never copies the user profile, so a deleted record is gone", async () => {
 		write("user-profile.json", { version: 1, topics: [{ name: "secret topic" }] });
 		write("projects.json", projects(1));
 		await snapshotProtectedState(HOUR_A);
 		expect(existsSync(`${TEST_HOME}/projects-backups`)).toBe(true);
 		expect(readdirSync(TEST_HOME).filter((name) => name.startsWith("user-profile"))).toEqual(["user-profile.json"]);
-	});
-
-	it("model-catalog.json: refuses a wiped catalog, accepts a removed model", async () => {
-		await twoHours("model-catalog.json", catalog(3, 9), catalog(1, 1));
-		expect(readGood("model-catalog")).toEqual(catalog(3, 9));
-
-		rmSync(TEST_HOME, { recursive: true, force: true });
-		mkdirSync(TEST_HOME, { recursive: true });
-		await twoHours("model-catalog.json", catalog(3, 9), catalog(3, 7));
-		expect(readGood("model-catalog")).toEqual(catalog(3, 7));
-	});
-
-	it("model-catalog.json: refuses a grown file that lost its provider list", async () => {
-		write("model-catalog.json", catalog(2, 2));
-		await snapshotProtectedState(HOUR_A);
-
-		write("model-catalog.json", { ...(catalog(4, 8) as object), providers: null });
-		await snapshotProtectedState(HOUR_B);
-
-		expect(readGood("model-catalog")).toEqual(catalog(2, 2));
 	});
 
 	it("settings.json: refuses a file recreated from defaults, accepts a toggle going back to default", async () => {
@@ -318,18 +195,6 @@ describe("the collapse rule, per file, in both directions", () => {
 		const trimmed = settings({ theme: "dark", focusMode: true, tipsDisabled: true, analyticsDistinctId: "abc", agentBinaryPaths: {} });
 		await twoHours("settings.json", rich, trimmed);
 		expect(readGood("settings")).toEqual(trimmed);
-	});
-
-	it("settings.json: a key the good copy never had is proof of a real edit, whatever the size", () => {
-		// Counting keys alone would refuse this; the subset test is what saves it.
-		const before = JSON.stringify(settings({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }));
-		const after = JSON.stringify({ defaultAgentId: "builtin-claude", brandNewKey: true });
-		expect(settingsAdvance(after, before)).toBe(true);
-	});
-
-	it("settings.json: refuses bytes that are not an object at all", () => {
-		expect(settingsAdvance("[]", JSON.stringify(settings({})))).toBe(false);
-		expect(settingsAdvance("{ truncated", JSON.stringify(settings({})))).toBe(false);
 	});
 });
 

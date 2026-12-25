@@ -5,6 +5,7 @@ import { toast } from "../toast";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
+import { useWholeTask } from "../finished-task-details";
 import BoardHost from "../board-views/BoardHost";
 import { useBoardViewStateReady } from "../board-views/useBoardViewState";
 import { useTaskVisibility } from "../board-views/useTaskVisibility";
@@ -181,6 +182,7 @@ function ProjectView({
 		[boardFetched, boardProjectIds, taskSnapshots],
 	);
 	const currentTasks = storedTasks ?? tasks;
+	useWholeTask(activeTaskId ? currentTasks.find((task) => task.id === activeTaskId) : undefined);
 	// App-level consumers (Cmd+O, the task switcher) read the store, so fill it before paint.
 	// Snapshots already carry every push, so one fill per board switch is enough.
 	const snapshotsRef = useRef(taskSnapshots);

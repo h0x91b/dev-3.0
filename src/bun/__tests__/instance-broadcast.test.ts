@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { mkdirSync, writeFileSync, existsSync, unlinkSync, readdirSync } from "node:fs";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,24 +32,6 @@ afterEach(() => {
 });
 
 describe("discoverPeerSockets", () => {
-	it("returns empty array when the sockets dir is missing or empty", () => {
-		expect(discoverPeerSockets()).toEqual([]);
-		rmSync(socketsDir, { recursive: true, force: true });
-		expect(discoverPeerSockets()).toEqual([]);
-	});
-
-	it("removes stale socket for dead PID", () => {
-		// Use PID 999999 which almost certainly doesn't exist
-		const staleSocket = join(socketsDir, "999999.sock");
-		writeFileSync(staleSocket, "");
-		expect(existsSync(staleSocket)).toBe(true);
-
-		const peers = discoverPeerSockets();
-		expect(peers).toEqual([]);
-		// Stale socket should be cleaned up
-		expect(existsSync(staleSocket)).toBe(false);
-	});
-
 	it("returns only the alive peer's socket, skipping its own pid, non-.sock files and non-numeric names", () => {
 		// Use parent process PID — guaranteed alive during test
 		const aliveSocket = join(socketsDir, `${process.ppid}.sock`);

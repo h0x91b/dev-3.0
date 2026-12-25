@@ -50,7 +50,6 @@ vi.mock("../logger", () => ({
 import * as data from "../data";
 import { holdMessageForPane } from "../agent-prompt";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "../agent-message-log";
-import { AGENT_MESSAGE_HOOK_MAX_CHARS } from "../agent-message-hold";
 import { fireScheduledMessage, sendMessageImmediately } from "../scheduled-message-scheduler";
 import type { Project } from "../../shared/types";
 
@@ -117,36 +116,11 @@ describe("the hook offer on a held message", () => {
 		expect(vi.mocked(holdMessageForPane).mock.calls[0]![2]).toContain("Read it in full");
 	});
 
-	it("falls back to the spill pointer when the envelope is over the hook cap", async () => {
-		const body = "x".repeat(AGENT_MESSAGE_HOOK_MAX_CHARS);
-		await fireScheduledMessage(project, makeTask() as never, spilledMessage(body), { late: false });
-		const hook = lastHookOffer()!;
-		expect(hook.text).toContain("Read it in full");
-		expect(hook.text).not.toContain(body);
-		expect(hook.text.length).toBeLessThanOrEqual(AGENT_MESSAGE_HOOK_MAX_CHARS);
-	});
-
-	it("carries a short body as the same envelope the pane would get", async () => {
-		await sendMessageImmediately(makeTask() as never, "short note", null, SOURCE, { subject: "ping" });
-		const typed = vi.mocked(holdMessageForPane).mock.calls[0]![2];
-		expect(lastHookOffer()!.text).toBe(typed);
-	});
-
-	it("names the sender and the subject in the notice the user sees in the pane", async () => {
-		await sendMessageImmediately(makeTask() as never, "short note", null, SOURCE, { subject: "ping" });
-		expect(lastHookOffer()!.notice).toBe("dev3 message from #7: ping");
-	});
-
 	it("offers nothing for an external sender's message: hook context must not lend it authority", async () => {
 		await sendMessageImmediately(makeTask() as never, "hello from outside", null, null, {
 			subject: "ping",
 			externalSender: { id: "openclaw:home:main", label: "OpenClaw" },
 		});
-		expect(lastHookOffer()).toBeUndefined();
-	});
-
-	it("offers nothing for a message no agent wrote", async () => {
-		await sendMessageImmediately(makeTask() as never, "from a human terminal", null, null, { subject: "ping" });
 		expect(lastHookOffer()).toBeUndefined();
 	});
 

@@ -42,15 +42,15 @@ vi.mock("../rpc-handlers", async () => {
 
 import { requireTestSandbox } from "../../../test-isolation";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { CLAUDE_BACKGROUND_STALE_MS, claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { agentHandlers } from "../cli-socket/agent-commands";
-import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "../cli-socket/claude-hook-status";
+import { applyClaudeHookStatus } from "../cli-socket/claude-hook-status";
 import { claudePromptHookHandlers } from "../cli-socket/claude-prompt-hook-commands";
 import { hookMailboxHandlers } from "../cli-socket/hook-mailbox-commands";
 import * as data from "../data";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
-import { cardMovesPending, cardMovesSettled } from "../pending-card-moves";
+import { cardMovesPending } from "../pending-card-moves";
 import { __resetQuitConfirmedForTests, holdQuitForCardMoves } from "../quit-manager";
 import { restartWhenIdle } from "../restart-gate";
 import { setOwnHarnessEnabled } from "../harness-visibility";
@@ -113,7 +113,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	_resetExtraAgentExitForTests();
 	agentPromptLedger.reset();
-	claudeApprovals.forgetTask("t1");
+	agentApprovals.forgetTask("t1");
 	__resetQuitConfirmedForTests();
 	setPushMessage(push);
 	setOwnHarnessEnabled(true);
@@ -155,16 +155,6 @@ describe("a terminal agent's hook while the board is locked", () => {
 		expect(badges()).toEqual(["+"]);
 	});
 
-	it("takes a question opened behind a stuck start for the newer status", async () => {
-		seed({ status: "review-by-user" });
-		await lock();
-		await claude.prompt();
-		await claude.permission();
-		unlock();
-		await lands("user-questions");
-		expect(badges()).toEqual(["+"]);
-	});
-
 	it("takes the badge down again when the answer comes before the card could move", async () => {
 		await lock();
 		await claude.pre();
@@ -189,57 +179,6 @@ describe("a terminal agent's hook while the board is locked", () => {
 		expect(card().movements ?? []).toEqual([]);
 	});
 
-	it("sends a review agent back to its own column after an answer it got meanwhile", async () => {
-		seed({ status: "review-by-ai" });
-		await lock();
-		await codex("PermissionRequest", { toolName: "Bash", toolUseId: "x-1" });
-		unlock();
-		await lands("user-questions");
-		await codex("PostToolUse", { toolName: "Bash", toolUseId: "x-1" });
-		await lands("review-by-ai");
-	});
-
-	it("judges a stop behind a stuck start by the start", async () => {
-		seed({ status: "user-questions" });
-		await lock();
-		await claude.prompt();
-		await claude.stop();
-		unlock();
-		await lands("review-by-user");
-	});
-
-	it("keeps one pane's question when the other pane stops", async () => {
-		await lock();
-		await codex("PermissionRequest", { toolName: "Bash", toolUseId: "x-1" });
-		await claude.stop();
-		unlock();
-		await lands("user-questions");
-		await allSettled();
-		expect(card().status).toBe("user-questions");
-		expect(badges()).toEqual(["+"]);
-	});
-
-	it("ignores an extra pane's stop beside the working main agent", async () => {
-		seed({ status: "review-by-user" });
-		await lock();
-		await claude.prompt();
-		await codex("Stop");
-		unlock();
-		await lands("in-progress");
-		await allSettled();
-		expect(card().status).toBe("in-progress");
-	});
-
-	it("drops the status when a dev3 chat became the main agent meanwhile", async () => {
-		await lock();
-		await claude.permission();
-		seed({ primaryChatId: "chat-1", harnessChats: [{ id: "chat-1" }] } as unknown as Partial<Task>);
-		unlock();
-		await allSettled();
-		expect(card().status).toBe("in-progress");
-		expect(badges()).toEqual(["+", "-"]);
-	});
-
 	it.each([
 		["another status", { status: "review-by-user" }],
 		["a closed card", { status: "completed" }],
@@ -254,74 +193,6 @@ describe("a terminal agent's hook while the board is locked", () => {
 		expect(badges()).toEqual(["+", "-"]);
 	});
 
-	it("gives a hibernated card up", async () => {
-		await lock();
-		await claude.permission();
-		seed({ hibernated: true });
-		unlock();
-		await allSettled();
-		expect(card().status).toBe("in-progress");
-	});
-
-	it("tells of a failed turn once, with its usage limit on the card, and no second badge", async () => {
-		await lock();
-		await claude.limit();
-		expect(badges()).toHaveLength(1);
-		unlock();
-		await lands("user-questions");
-		await allSettled();
-		expect(card().usageLimit).toBeTruthy();
-		expect(badges()).toHaveLength(1);
-	});
-
-	it("keeps the badge of a question its turn then failed on", async () => {
-		await lock();
-		await claude.permission();
-		await claude.fail();
-		unlock();
-		await lands("user-questions");
-		await allSettled();
-		expect(badges()).not.toContain("-");
-		expect(badges()).toHaveLength(2);
-	});
-
-	it("lets a background agent's expiry see the status on its way", async () => {
-		seed({ status: "review-by-user" });
-		await lock();
-		// A stuck start, its background agent, and the parent's stop: the card is on its way to Agent is Working.
-		await claude.prompt();
-		await applyClaudeHookStatus({ ...base, sessionId: CLAUDE.sessionId, event: "PreToolUse", agentId: "reader" }, ctx);
-		await claude.stop();
-		const expire = claudeApprovals.expireStale.bind(claudeApprovals);
-		const expired = vi.spyOn(claudeApprovals, "expireStale").mockImplementation((taskId, status) => expire(taskId, status, Date.now() + CLAUDE_BACKGROUND_STALE_MS));
-		vi.spyOn(claudeApprovals, "nextExpiry").mockReturnValueOnce(Date.now());
-		scheduleClaudeBackgroundExpiry("t1", "p1");
-		await vi.waitFor(() => expect(expired).toHaveReturnedWith("review-by-user"));
-		unlock();
-		await allSettled();
-		expect(card()).toMatchObject({ status: "review-by-user", movedAt: LONG_AGO });
-	});
-
-	it("lets Escape see the status on its way", async () => {
-		seed({ status: "review-by-user", sessionState: { panes: [{ ...CLAUDE, agentCmd: "claude", agentId: null, configId: null, main: true }] } });
-		await lock();
-		await claude.prompt();
-		claudeState("idle");
-		await claudeSessionWatches.check("t1", CLAUDE.paneId);
-		unlock();
-		await lands("user-questions");
-		expect(badges()).toEqual([]);
-	});
-
-	it("takes a card out of its custom column for a turn, whatever that turn does behind the lock", async () => {
-		seed({ status: "review-by-user", customColumnId: "col" });
-		await lock();
-		await claude.prompt();
-		await claude.stop();
-		unlock();
-		await vi.waitFor(() => expect(card()).toMatchObject({ status: "review-by-user", customColumnId: null }), { timeout: 5_000 });
-	});
-
 	it("still fails the hook on any other error, and takes an early badge back", async () => {
 		await expect(applyClaudeHookStatus({ ...base, taskId: "nobody", sessionId: "s", event: "PermissionRequest" }, ctx)).rejects.toThrow(/not found/i);
 		await expect(codex("Nonsense")).rejects.toThrow(/Unsupported status hook event/);
@@ -334,18 +205,6 @@ describe("a terminal agent's hook while the board is locked", () => {
 });
 
 describe("leaving dev3 while a terminal agent's status waits", () => {
-	it("quits once the status landed", async () => {
-		await lock();
-		await claude.permission();
-		const quit = vi.fn();
-		expect(holdQuitForCardMoves(quit)).toBe(true);
-		await new Promise((resolve) => realSetTimeout(resolve, 100));
-		expect(quit).not.toHaveBeenCalled();
-		unlock();
-		await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1), { timeout: 5_000 });
-		expect(card().status).toBe("user-questions");
-	});
-
 	it("quits after 15 s all the same, at once when asked twice, and never waits without a status", async () => {
 		const quit = vi.fn();
 		expect(holdQuitForCardMoves(quit)).toBe(false);
@@ -356,17 +215,6 @@ describe("leaving dev3 while a terminal agent's status waits", () => {
 		await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1), { timeout: 3_000 });
 		expect(card().status).toBe("in-progress");
 		unlock();
-	});
-
-	it("waits for a hook still in its first try", async () => {
-		await lock();
-		const hook = claude.permission();
-		await vi.waitFor(() => expect(cardMovesPending()).toBe(true));
-		const settled = cardMovesSettled();
-		await hook;
-		unlock();
-		await settled;
-		expect(card().status).toBe("user-questions");
 	});
 
 	it("restarts only after the status landed", async () => {

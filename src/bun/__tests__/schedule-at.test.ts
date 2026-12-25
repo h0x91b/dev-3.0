@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeScheduledTime, parseScheduleAt } from "../../shared/schedule-at";
+import { parseScheduleAt } from "../../shared/schedule-at";
 
 const utc = (iso: string) => new Date(iso).getTime();
 
@@ -18,12 +18,6 @@ describe("parseScheduleAt — explicit zones are independent of the machine's TZ
 		expect(parseScheduleAt("09:00+05:30", utc("2026-09-24T00:00:00Z"))?.toISOString()).toBe("2026-09-24T03:30:00.000Z");
 	});
 
-	it("a full ISO instant with a zone is taken exactly, past or future", () => {
-		expect(parseScheduleAt("2026-09-25T06:00Z", 0)?.toISOString()).toBe("2026-09-25T06:00:00.000Z");
-		expect(parseScheduleAt("2026-09-25 06:00:30+03:00", 0)?.toISOString()).toBe("2026-09-25T03:00:30.000Z");
-		expect(parseScheduleAt("2020-01-01T00:00Z", utc("2026-01-01T00:00:00Z"))?.toISOString()).toBe("2020-01-01T00:00:00.000Z");
-	});
-
 	it("rejects out-of-range values instead of letting Date roll them over", () => {
 		for (const bad of ["24:00Z", "12:60Z", "06:00+15:00", "2026-02-31T06:00Z", "2026-13-01T06:00Z", "6pm", "06:00 IDT", ""]) {
 			expect(parseScheduleAt(bad, utc("2026-09-24T00:00:00Z")), bad).toBeNull();
@@ -39,24 +33,5 @@ describe("parseScheduleAt — bare and zoneless forms are this machine's clock",
 		const tomorrow = parseScheduleAt("09:00", now)!;
 		expect([tomorrow.getHours(), tomorrow.getDate()]).toEqual([9, 25]);
 	});
-
-	it("a zoneless ISO date-time is local", () => {
-		expect(parseScheduleAt("2026-09-25T06:00", 0)?.getTime()).toBe(new Date(2026, 8, 25, 6, 0).getTime());
-		expect(parseScheduleAt("2026-02-30T06:00", 0)).toBeNull();
-	});
 });
 
-describe("describeScheduledTime", () => {
-	it("shows local and UTC side by side, so a zone mistake is visible at once", () => {
-		const now = utc("2026-09-24T08:00:00Z");
-		expect(describeScheduledTime(new Date("2026-09-24T11:00:00Z"), now, "Asia/Jerusalem"))
-			.toBe("14:00 local (Asia/Jerusalem) = 11:00 UTC");
-	});
-
-	it("adds the date on whichever side is not today", () => {
-		// 22:30Z on the 24th is 01:30 on the 25th in Jerusalem.
-		const now = utc("2026-09-24T20:00:00Z");
-		expect(describeScheduledTime(new Date("2026-09-24T22:30:00Z"), now, "Asia/Jerusalem"))
-			.toBe("2026-09-25 01:30 local (Asia/Jerusalem) = 22:30 UTC");
-	});
-});

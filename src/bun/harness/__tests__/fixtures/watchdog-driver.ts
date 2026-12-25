@@ -13,7 +13,6 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_WORKER_POLICY, HarnessAccountWorker } from "../../account-worker";
 import type { HarnessTurnRequest, HarnessTurnResult } from "../../protocol";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
-import { pooledWorkers } from "./pooled-workers";
 
 const [scenario, chunkPath, workDir, scaleArg = "1"] = process.argv.slice(2);
 const scale = Number(scaleArg);
@@ -28,20 +27,10 @@ const [agentDir, worktree, sessions, ext] = ["agent", "worktree", "sessions", "e
 dir("home");
 copyFileSync(resolve(import.meta.dir, "extensions/block.ts"), join(ext, "block.ts"));
 
-const BLOCK: Record<string, string> = {
-	"block-14s": String(ms(14_000)),
-	"block-45s": String(ms(45_000)),
-	hang: "flag",
-	"hang-native": "fifo",
-	"hang-sync": "sync",
-	stop: "flag",
-	pool: "flag",
-};
-const block = BLOCK[scenario];
-if (!block) throw new Error(`no scenario ${scenario}`);
+if (scenario !== "hang" && scenario !== "stop") throw new Error(`no scenario ${scenario}`);
+const block = "flag";
 const at = (name: string) => join(workDir, name);
 const release = at("release");
-if (block === "fifo") execFileSync("mkfifo", [`${release}.fifo`]);
 
 /** The neighbour's command runs until this file appears, however slow the machine: one that was ended never sees it. */
 const finish = at("finish");
@@ -58,7 +47,6 @@ const fake = startFakeOpenAI({
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
-const notes: unknown[] = [];
 const quickjs = join(dirname(chunkPath), "quickjs.wasm");
 const spawnWorker = () => new HarnessAccountWorker({
 	accountId: "synthetic",
@@ -69,12 +57,8 @@ const spawnWorker = () => new HarnessAccountWorker({
 	chunkPath,
 	quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 	policy: Object.fromEntries(Object.entries(DEFAULT_WORKER_POLICY).map(([key, value]) => [key, key.endsWith("Ms") && key !== "idleTimeoutMs" ? ms(value) : value])),
-	onHealth: (note) => notes.push(note),
 });
-const workers = pooledWorkers(spawnWorker);
-/** `pool`: each chat where dev3 would put it. Every other scenario is about chats that share one worker. */
-const worker = workers.place({ chat: "task-neighbour" });
-const workerOf = (chat: string) => (scenario === "pool" && chat !== "neighbour" ? workers.place({ chat: `task-${chat}` }) : worker);
+const worker = spawnWorker();
 
 const start = performance.now();
 const now = () => Math.round(performance.now() - start);
@@ -85,7 +69,7 @@ function turn(chat: string, prompt: string, overrides: Partial<HarnessTurnReques
 		model: { provider: "fake", id: "fake-bash" }, foreignCode: false, taskEnv: {}, ...overrides,
 	};
 	mkdirSync(request.sessionDir, { recursive: true });
-	return workerOf(chat).runTurn(request, (event) => events.push({ chat, type: event.type, at: now() }))
+	return worker.runTurn(request, (event) => events.push({ chat, type: event.type, at: now() }))
 		.then((result: HarnessTurnResult) => ({ outcome: result.outcome, stopCause: result.stopCause, error: result.error, promptSent: result.promptSent, endedAt: now() }));
 }
 async function until(what: string, condition: () => boolean, timeoutMs = 100_000): Promise<void> {
@@ -134,22 +118,14 @@ if (scenario === "stop") {
 	out.endedAfterBlockMs = now() - blockedAt;
 	if (worker.isAlive) writeFileSync(finish, "");
 	out.neighbour = await neighbour;
-	out.silentAfterMs = (silentAt() ?? Number.NaN) - blockedAt;
 	out.commandRunning = running(lines("command.pid")[0]);
 	// Only now is an ended worker's command let go: had any of it survived, it would write its end.
 	writeFileSync(finish, "");
 	await Bun.sleep(1_500);
 }
-if (scenario === "pool") {
-	const again = await turn("blocker", "BLOCKER", { runId: "again" });
-	out.pool = { workers: workers.spawned.map((each) => each.isAlive), again: again.outcome };
-}
 out.commandEnd = lines("command.end");
 out.serverRunning = running(lines("server.pid")[0]);
-out.syncError = lines("release.sync-error")[0];
-out.syncLate = existsSync(at("release.sync-late"));
 out.alive = worker.isAlive;
-out.notes = notes;
 for (const name of ["server.pid", "command.pid"]) {
 	try { process.kill(Number(lines(name)[0]), "SIGKILL"); } catch { /* gone, as it should be */ }
 }

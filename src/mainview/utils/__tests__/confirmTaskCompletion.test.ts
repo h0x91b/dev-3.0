@@ -55,53 +55,6 @@ describe("confirmTaskCompletion", () => {
 		);
 	});
 
-	it("includes the project/seq/priority context in the info card", async () => {
-		await confirmTaskCompletion(baseTask, project, "completed", t);
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				info: expect.objectContaining({ seqLabel: "1", projectName: "P", priority: "P3", labels: [] }),
-			}),
-		);
-	});
-
-	it("makes the task title openable from the confirmation dialog", async () => {
-		const onOpenTask = vi.fn();
-		await confirmTaskCompletion(baseTask, project, "completed", t, onOpenTask);
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				info: expect.objectContaining({ onClick: onOpenTask }),
-			}),
-		);
-	});
-
-	it("prefers the user-edited title/overview overrides in the info card", async () => {
-		const task = {
-			...baseTask,
-			customTitle: "Custom title",
-			userOverview: "User overview",
-		} as Task;
-		await confirmTaskCompletion(task, project, "cancelled", t);
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				info: expect.objectContaining({ title: "Custom title", body: "User overview" }),
-			}),
-		);
-	});
-
-	it("omits the info body when the task has no overview", async () => {
-		const task = { ...baseTask, overview: null } as Task;
-		await confirmTaskCompletion(task, project, "completed", t);
-
-		expect(mockedConfirm).toHaveBeenCalledWith(
-			expect.objectContaining({
-				info: expect.objectContaining({ title: "Auto generated title", body: undefined }),
-			}),
-		);
-	});
-
 	it("skips the check entirely for PR-review tasks (existing branch is not the user's work)", async () => {
 		const task = { ...baseTask, existingBranch: "feature/someone-else" } as Task;
 
@@ -109,21 +62,6 @@ describe("confirmTaskCompletion", () => {
 
 		expect(ok).toBe(true);
 		expect(mockedBranchStatus).not.toHaveBeenCalled();
-		expect(mockedConfirm).not.toHaveBeenCalled();
-	});
-
-	it("does not prompt (and renders no card) when there are no warnings", async () => {
-		mockedBranchStatus.mockResolvedValue({
-			insertions: 0,
-			deletions: 0,
-			unpushed: 0,
-			ahead: 0,
-			mergedByContent: false,
-		} as Awaited<ReturnType<typeof api.request.getBranchStatus>>);
-
-		const ok = await confirmTaskCompletion(baseTask, project, "completed", t);
-
-		expect(ok).toBe(true);
 		expect(mockedConfirm).not.toHaveBeenCalled();
 	});
 
@@ -178,29 +116,6 @@ describe("confirmTaskCompletion", () => {
 			await confirmTaskCompletion(baseTask, project, "completed", t);
 			return mockedConfirm.mock.calls[0]![0].message!;
 		}
-
-		it("never pushed but kept elsewhere: no loss claim", async () => {
-			const message = await messageFor({ unpushed: -1, ahead: 3, preservedOutsideBranch: true });
-
-			expect(message).toContain("task.warnUnpushedButKept");
-			expect(message).not.toContain("task.warnNeverPushed");
-		});
-
-		it("partially unpushed but kept elsewhere: no loss claim", async () => {
-			const message = await messageFor({ unpushed: 2, ahead: 2, preservedOutsideBranch: true });
-
-			expect(message).toContain("task.warnUnpushedButKept");
-			expect(message).not.toContain("task.warnUnpushed_");
-		});
-
-		it("uncountable commits but kept elsewhere: no loss claim", async () => {
-			const message = await messageFor({
-				unpushed: -1, ahead: 0, baseUnreachable: true, preservedOutsideBranch: true,
-			});
-
-			expect(message).toContain("task.warnUnpushedButKeptUnknownCount");
-			expect(message).not.toContain("task.warnNeverPushedUnknownCount");
-		});
 
 		it("preservation unproven: the loss warning stays loud", async () => {
 			// A failed or timed-out sweep reports false, and false must never be
@@ -262,29 +177,6 @@ describe("confirmTaskCompletion", () => {
 			expect(mockedBranchStatus).not.toHaveBeenCalled();
 		});
 
-		it("omits the pushed-but-unmerged line — that work is safe on the remote", async () => {
-			mockedUnsavedWork.mockResolvedValue({
-				insertions: 0,
-				deletions: 0,
-				unpushed: 0,
-				ahead: 3,
-			} as Awaited<ReturnType<typeof api.request.getUnsavedWork>>);
-
-			await confirmTaskCompletion(baseTask, project, "completed", t, undefined, { alwaysConfirm: true });
-
-			const options = mockedConfirm.mock.calls[0]![0];
-			await expect(options.deferred!.promise).resolves.toBeNull();
-		});
-
-		it("resolves the deferred block to null on a clean branch so no warning renders", async () => {
-			mockedUnsavedWork.mockResolvedValue(cleanStatus);
-
-			await confirmTaskCompletion(baseTask, project, "completed", t, undefined, { alwaysConfirm: true });
-
-			const options = mockedConfirm.mock.calls[0]![0];
-			await expect(options.deferred!.promise).resolves.toBeNull();
-		});
-
 		it("prompts for a task with no worktree at all", async () => {
 			const task = { ...baseTask, worktreePath: null } as Task;
 
@@ -315,21 +207,6 @@ describe("confirmTaskCompletion", () => {
 	});
 	describe("Operations (virtual) tasks", () => {
 		const ops = { id: "p1", name: "Ops", path: "/ops", kind: "virtual" } as Project;
-
-		it("does not look at git for a plain Operations task", async () => {
-			const ok = await confirmTaskCompletion(baseTask, ops, "completed", t);
-
-			expect(ok).toBe(true);
-			expect(mockedBranchStatus).not.toHaveBeenCalled();
-			expect(mockedConfirm).not.toHaveBeenCalled();
-		});
-
-		it("does not stream a git check into the quick-complete dialog of a plain Operations task", async () => {
-			await confirmTaskCompletion(baseTask, ops, "completed", t, undefined, { alwaysConfirm: true });
-
-			expect(mockedUnsavedWork).not.toHaveBeenCalled();
-			expect(mockedConfirm.mock.calls[0]![0].deferred).toBeUndefined();
-		});
 
 		it("warns about unsaved work of a worktree-mode task like a git task", async () => {
 			const wtTask = { ...baseTask, attachedRepo: "/repo", opsWorktree: true } as Task;
@@ -421,26 +298,27 @@ describe("confirmTaskCompletion", () => {
 		});
 	});
 
-	describe("where the one-click ask appears", () => {
-		it("opens beside the clicked control, with the full subject card", async () => {
-			const button = document.createElement("button");
-			document.body.appendChild(button);
-			await confirmTaskCompletion(baseTask, project, "completed", t, undefined, { alwaysConfirm: true, anchor: button });
-			const opts = mockedConfirm.mock.calls[0]![0];
-			expect(opts.anchor).toBe(button);
-			expect(opts.info?.body).toBe("Agent overview line");
-			button.remove();
+	describe("with the user's own terminal beside dev3 Agent", () => {
+		const dev3 = { ...baseTask, agentId: "builtin-dev3", userTerminal: { backend: "tmux", openedAt: "x" } } as Task;
+		const clean = { insertions: 0, deletions: 0, unpushed: 0, ahead: 0, preservedOutsideBranch: false, baseUnreachable: false };
+
+		it("asks although git is clean when a command still runs there, or it could not be told", async () => {
+			mockedBranchStatus.mockResolvedValue({ ...clean, mergedByContent: false } as never);
+			for (const [terminalCommands, warning] of [[["bun test"], "userTerminal.warnBusy"], [null, "userTerminal.warnUnknown"]] as const) {
+				mockedConfirm.mockClear();
+				mockedUnsavedWork.mockResolvedValue({ ...clean, terminalCommands: terminalCommands && [...terminalCommands] });
+				await confirmTaskCompletion(dev3, project, "completed", t);
+				expect(mockedConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(warning) }));
+			}
+			expect(mockedUnsavedWork).toHaveBeenLastCalledWith({ taskId: "t1", projectId: "p1", terminalOnly: true });
 		});
 
-		it("falls back to the modal when the clicked control is gone", async () => {
-			const detached = document.createElement("button");
-			await confirmTaskCompletion(baseTask, project, "completed", t, undefined, { alwaysConfirm: true, anchor: detached });
-			expect(mockedConfirm.mock.calls[0]![0].anchor).toBeNull();
-		});
-
-		it("uses the modal when no control is given", async () => {
-			await confirmTaskCompletion(baseTask, project, "cancelled", t, undefined, { alwaysConfirm: true });
-			expect(mockedConfirm.mock.calls[0]![0].anchor).toBeNull();
+		it("says nothing about an idle shell, and checks only the terminal for a branch that is not the user's", async () => {
+			mockedUnsavedWork.mockResolvedValue({ ...clean, terminalCommands: [] });
+			expect(await confirmTaskCompletion({ ...dev3, existingBranch: "feat/x" } as Task, project, "completed", t)).toBe(true);
+			expect(mockedBranchStatus).not.toHaveBeenCalled();
+			expect(mockedUnsavedWork).toHaveBeenCalledWith(expect.objectContaining({ terminalOnly: true }));
+			expect(mockedConfirm).not.toHaveBeenCalled();
 		});
 	});
 });

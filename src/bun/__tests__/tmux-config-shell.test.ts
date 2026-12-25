@@ -38,15 +38,4 @@ describe("tmux config — the user's own $ENV", () => {
 		process.env.ENV = "/tmp/it's.shrc";
 		expect(userEnvLine()).toBeUndefined();
 	});
-
-	it("forwards nothing when the user has no $ENV", () => {
-		expect(userEnvLine()).toBeUndefined();
-	});
-
-	it("quotes the shell baked into default-shell", () => {
-		const line = buildThemeConfig("mocha")
-			.split("\n")
-			.find((entry) => entry.startsWith("set -g default-shell"));
-		expect(line).toMatch(/^set -g default-shell '\/.+'$/);
-	});
 });

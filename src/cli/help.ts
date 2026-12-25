@@ -862,11 +862,12 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "search",
-				usage: 'dev3 conversations search "<query>" [--limit N] [--all-statuses] [--json]',
+				usage: 'dev3 conversations search "<query>" [--limit N] [--all-statuses] [--full] [--json]',
 				summary: "Search completed/cancelled task conversations for relevant prior work.",
 				details: [
 					"--limit N        Max results (default 5).",
 					"--all-statuses   Include active tasks too.",
+					"--full           Read every transcript. By default reading stops after 5 s, newest tasks first, and says what was left out.",
 					"--json           Machine-readable output.",
 				],
 			},

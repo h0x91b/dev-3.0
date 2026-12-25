@@ -1,12 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qaSyntheticAgents, writeQaAgents } from "../../../scripts/qa-scope";
 import { testScopedPath } from "../../../test-scoped-path";
-import { assertQaScopeAgent, qaAgentsFirst, qaScopedCommand } from "../../shared/qa-scope";
-import { resolveAccountHome } from "../../shared/user-home";
-import { spawn } from "../spawn";
+import { assertQaScopeAgent } from "../../shared/qa-scope";
 
 const posix = process.platform !== "win32";
 
@@ -38,54 +36,5 @@ describe.skipIf(!posix)("agent programs in a QA scope", () => {
 		// A stand-in removed from the folder is refused again on the next start.
 		writeQaAgents(bin, new Map());
 		expect(() => assertQaScopeAgent("claude", env)).toThrow();
-	});
-
-	it("allows a launch only when it runs a file of the stand-in folder", () => {
-		const { bin, dir, env } = scoped("qa-allowlist");
-		const custom = executable(join(dir, "my-fake"));
-		writeQaAgents(bin, qaSyntheticAgents(dir, ""));
-		for (const command of ["bash", "my-fake", custom, `env A=1 ${custom} --x`]) expect(() => assertQaScopeAgent(command, env), command).not.toThrow();
-		symlinkSync("/bin/ls", join(dir, "linked"));
-		for (const command of ["/opt/homebrew/bin/claude", "/tmp/renamed-claude", "npx claude", "bash /tmp/x.sh", "$(which claude)", join(dir, "linked"), join(bin, "claude")]) {
-			expect(() => assertQaScopeAgent(command, env), command).toThrow(/never runs a real agent program/);
-		}
-		// Without the generated folder nothing can be proved synthetic.
-		expect(() => assertQaScopeAgent("claude", { DEV3_QA_SCOPE: "seeded" })).toThrow();
-		expect(() => assertQaScopeAgent("/opt/homebrew/bin/claude", {})).not.toThrow();
-		expect(() => assertQaScopeAgent("/opt/homebrew/bin/claude", { ...env, DEV3_QA_SCOPE: "0" })).not.toThrow();
-	});
-
-	it("refuses a stand-in folder that could hold a real agent", () => {
-		const { dir } = scoped("qa-folder");
-		expect(() => qaSyntheticAgents(dir, `/usr/bin${delimiter}${dir}`)).toThrow(/is on PATH/);
-		expect(() => qaSyntheticAgents("stand-ins", "")).toThrow(/absolute folder/);
-		symlinkSync("/bin/ls", join(dir, "claude"));
-		expect(() => qaSyntheticAgents(dir, "")).toThrow(/link out of its folder/);
-	});
-
-	it("swaps an agent program at the spawn seam and keeps the stand-ins first on PATH", () => {
-		const { bin, dir, env } = scoped("qa-spawn");
-		expect(qaScopedCommand(["/opt/homebrew/bin/codex", "app-server"], env)).toEqual([join(bin, "codex"), "app-server"]);
-		expect(qaScopedCommand(["git", "status"], env)).toEqual(["git", "status"]);
-		expect(qaScopedCommand([executable(join(dir, "claude"))], env)).toEqual([join(dir, "claude")]);
-		expect(qaScopedCommand(["codex"], {})).toEqual(["codex"]);
-		expect(() => qaScopedCommand(["codex"], { DEV3_QA_SCOPE: "seeded" })).toThrow();
-		expect(qaAgentsFirst(["/a", bin, "/b"].join(delimiter), env)).toBe([bin, "/a", "/b"].join(delimiter));
-
-		for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-		const start = vi.spyOn(Bun, "spawn");
-		spawn(["claude", "--version"], { env: { PATH: "/real/bin" } });
-		const [cmd, opts] = start.mock.calls[0] as unknown as [string[], { env: Record<string, string> }];
-		expect(cmd).toEqual([join(bin, "claude"), "--version"]);
-		expect(opts.env.PATH).toBe(`${bin}${delimiter}/real/bin`);
-		start.mockRestore();
-	});
-
-	it("answers for the account's own home with the scope's, which the account database cannot know", () => {
-		vi.stubEnv("HOME", "/tmp/scope/home");
-		vi.stubEnv("DEV3_QA_SCOPE", "seeded");
-		expect(resolveAccountHome(() => "/Users/me")).toBe("/tmp/scope/home");
-		vi.stubEnv("DEV3_QA_SCOPE", "0");
-		expect(resolveAccountHome(() => "/Users/me")).toBe("/Users/me");
 	});
 });

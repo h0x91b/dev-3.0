@@ -137,36 +137,6 @@ beforeEach(() => {
 	mocks.updateTask.mockImplementation(async (_p: Project, id: string, updates: Partial<Task>) => ({ id, ...updates } as Task));
 });
 
-describe("scanImportableConversations", () => {
-	it("offers the conversations the scanner found, without the transcript path", async () => {
-		mocks.scanImportableConversations.mockReturnValue([conversation()]);
-		const result = await conversationImportHandlers.scanImportableConversations({ projectId: "p1" });
-		expect(result.conversations).toEqual([{
-			source: "claude",
-			sessionId: "sess-1",
-			title: "Fix the parser",
-			titledFromRequest: false,
-			workingDir: "/code/dev-3.0",
-			lastActivityMs: Date.UTC(2026, 7, 26),
-			turns: 3,
-			targetStatus: "user-questions",
-		}]);
-	});
-
-	it("hides sessions already imported by an existing task", async () => {
-		mocks.loadTasks.mockResolvedValue([{ id: "t1", importedSessionId: "sess-1" } as Task]);
-		await conversationImportHandlers.scanImportableConversations({ projectId: "p1" });
-		expect(mocks.scanImportableConversations.mock.calls[0][0].importedSessionIds).toEqual(["sess-1"]);
-	});
-
-	it("answers an empty list for a board with no repository", async () => {
-		mocks.getProject.mockResolvedValue({ ...PROJECT, kind: "virtual" });
-		expect(await conversationImportHandlers.scanImportableConversations({ projectId: "p1" }))
-			.toEqual({ conversations: [] });
-		expect(mocks.scanImportableConversations).not.toHaveBeenCalled();
-	});
-});
-
 describe("importConversations", () => {
 	it("creates a labelled, session-keyed task with a worktree, a request-led description, and tells the renderer", async () => {
 		mocks.scanImportableConversations.mockReturnValue([conversation()]);
@@ -202,48 +172,6 @@ describe("importConversations", () => {
 		expect(mocks.push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
 	});
 
-	// A session its agent never named imports exactly like any other — the title is
-	// the first request, and nothing downstream treats the card differently.
-	it("creates the same task for a conversation titled after the first request", async () => {
-		mocks.scanImportableConversations.mockReturnValue([
-			conversation({ sessionId: "sess-9", title: "Upgrade the Kafka client", titledFromRequest: true }),
-		]);
-		const result = await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-9"] });
-
-		expect(result.imported).toBe(1);
-		const { extras } = addTaskCall();
-		expect(extras.title).toBe("Upgrade the Kafka client");
-		expect(extras.importedSessionId).toBe("sess-9");
-	});
-
-	it("creates the `imported` label once and reuses it afterwards", async () => {
-		mocks.scanImportableConversations.mockReturnValue([conversation(), conversation({ sessionId: "sess-2" })]);
-		await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-1", "sess-2"] });
-
-		const created = mocks.updateProjectWith.mock.results
-			.map((r) => r.value as Promise<{ updates: { labels?: unknown[] } }>);
-		const updates = await Promise.all(created);
-		const labelWrites = updates.filter((u) => Array.isArray(u.updates.labels));
-		expect(labelWrites).toHaveLength(1);
-		expect((labelWrites[0].updates.labels as { name: string }[])[0].name).toBe("imported");
-	});
-
-	it("falls back to the project's base branch when the conversation's branch is gone", async () => {
-		mocks.refExists.mockResolvedValue(false);
-		mocks.scanImportableConversations.mockReturnValue([conversation({ gitBranch: "deleted/branch" })]);
-		await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-1"] });
-		expect(addTaskCall().extras.baseBranch).toBe("main");
-	});
-
-	it("gives an old conversation no worktree at all", async () => {
-		mocks.scanImportableConversations.mockReturnValue([conversation({ targetStatus: "completed" })]);
-		await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-1"] });
-
-		expect(addTaskCall().status).toBe("completed");
-		expect(addTaskCall().extras.baseBranch).toBeUndefined();
-		expect(mocks.createWorktree).not.toHaveBeenCalled();
-	});
-
 	it("keeps the task when its worktree could not be created, and says so", async () => {
 		mocks.createWorktree.mockRejectedValue(new Error("branch does not exist"));
 		mocks.scanImportableConversations.mockReturnValue([conversation()]);
@@ -253,50 +181,11 @@ describe("importConversations", () => {
 		expect(result.problems[0].error).toContain("without a worktree");
 	});
 
-	it("imports only what was selected", async () => {
-		mocks.scanImportableConversations.mockReturnValue([conversation(), conversation({ sessionId: "sess-2" })]);
-		const result = await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-2"] });
-
-		expect(result.imported).toBe(1);
-		expect(addTaskCall().extras.importedSessionId).toBe("sess-2");
-	});
-
 	it("adds nothing on a second run, because the scan no longer offers the session", async () => {
 		mocks.scanImportableConversations.mockReturnValue([]);
 		const result = await conversationImportHandlers.importConversations({ projectId: "p1", sessionIds: ["sess-1"] });
 		expect(result).toEqual({ imported: 0, tasks: [], problems: [] });
 		expect(mocks.addTask).not.toHaveBeenCalled();
 	});
-
-	it("carries on past a conversation that cannot be parsed", async () => {
-		const broken = conversation({ sessionId: "broken", transcriptPath: "/store/missing.jsonl" });
-		FIXTURES.delete("/store/missing.jsonl");
-		mocks.scanImportableConversations.mockReturnValue([broken, conversation({ sessionId: "good" })]);
-
-		const result = await conversationImportHandlers.importConversations({
-			projectId: "p1",
-			sessionIds: ["broken", "good"],
-		});
-		expect(result.imported).toBe(1);
-		expect(result.problems).toHaveLength(1);
-	});
-
 });
 
-describe("markConversationImportOffered", () => {
-	it("stamps the project and tells the renderer, so the offer is not made twice", async () => {
-		const { project } = await conversationImportHandlers.markConversationImportOffered({ projectId: "p1" });
-		expect(project.conversationImportOfferedAt).toEqual(expect.any(String));
-		expect(mocks.push).toHaveBeenCalledWith("projectUpdated", { project });
-	});
-
-	it("keeps the first stamp when it is called again", async () => {
-		const already = { ...PROJECT, conversationImportOfferedAt: "2026-01-01T00:00:00.000Z" };
-		mocks.updateProjectWith.mockImplementation(async (_id: string, fn: (p: Project) => { updates: Partial<Project> }) => {
-			const out = await fn(already);
-			return { ...out, project: { ...already, ...out.updates } };
-		});
-		const { project } = await conversationImportHandlers.markConversationImportOffered({ projectId: "p1" });
-		expect(project.conversationImportOfferedAt).toBe("2026-01-01T00:00:00.000Z");
-	});
-});

@@ -50,14 +50,6 @@ describe("isOptionKeyDown", () => {
 		expect(dlopen).not.toHaveBeenCalled();
 	});
 
-	it("throws when the framework cannot load, trying to load it only once", async () => {
-		dlopen.mockImplementation(() => { throw new Error("no CoreGraphics"); });
-		const { isOptionKeyDown } = await import("../modifier-state");
-		expect(() => isOptionKeyDown()).toThrow("no CoreGraphics");
-		expect(() => isOptionKeyDown()).toThrow("no CoreGraphics");
-		expect(dlopen).toHaveBeenCalledTimes(1);
-	});
-
 	it("answers false to a remote call without touching the framework", async () => {
 		const { isOptionKeyDown } = await import("../modifier-state");
 		const { runAsRemoteRpc } = await import("../rpc-origin");

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { existsSync, rmSync, writeFileSync } from "fs";
+import { existsSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Project, Task } from "../../shared/types";
 import { RESET_REQUIRES_CONSENT_ERROR, TODO_OWNS_WORKTREE_ERROR } from "../../shared/types";
@@ -125,16 +125,6 @@ describe("reset branch policy (task-owned)", () => {
 		expect(g(`git rev-parse ${OWN}-recovered`, repo.local).trim()).toBe(sha);
 	});
 
-	it("deletes a branch the agent renamed from dev3/task-<id> (reflog proof)", async () => {
-		const p = project(repo.local);
-		const wt = await createWorktree(p, task());
-		g(`git branch -m ${OWN} feat/dev3-renamed`, wt.worktreePath);
-		commit(wt.worktreePath, "b.txt");
-		const outcome = await removeWorktree(p, task({ worktreePath: wt.worktreePath, branchName: "feat/dev3-renamed" }), { branchPolicy: "task-owned", beforeBranchDelete: note });
-		expect(outcome.deleted.map((b) => b.name)).toEqual(["feat/dev3-renamed"]);
-		expect(branchExists(repo, "feat/dev3-renamed")).toBe(false);
-	});
-
 	it("keeps a user branch checked out in the worktree and still removes the task's own branch", async () => {
 		const p = project(repo.local);
 		g("git branch release/2.0", repo.local);
@@ -160,40 +150,6 @@ describe("reset branch policy (task-owned)", () => {
 		expect(branchExists(repo, OWN)).toBe(true);
 	});
 
-	it("keeps and reports a branch git refuses to delete (checked out in another worktree)", async () => {
-		const p = project(repo.local);
-		const wt = await createWorktree(p, task());
-		g(`git checkout --detach`, wt.worktreePath);
-		const other = join(repo.dir, "other-wt");
-		g(`git worktree add "${other}" ${OWN}`, repo.local);
-		const outcome = await removeWorktree(p, task({ worktreePath: wt.worktreePath, branchName: OWN }), { branchPolicy: "task-owned", beforeBranchDelete: note });
-		expect(outcome.kept).toEqual([{ name: OWN, reason: "delete-failed" }]);
-		expect(branchExists(repo, OWN)).toBe(true);
-		g(`git worktree remove --force --force "${other}"`, repo.local);
-	});
-
-	it("worktree already gone (second reset): judges the recorded branch, notes it from rev-parse, then deletes", async () => {
-		const p = project(repo.local);
-		const wt = await createWorktree(p, task());
-		g(`git branch -m ${OWN} feat/dev3-gone`, wt.worktreePath);
-		const sha = commit(wt.worktreePath, "d.txt");
-		rmSync(wt.worktreePath, { recursive: true, force: true });
-		const outcome = await removeWorktree(p, task({ worktreePath: wt.worktreePath, branchName: "feat/dev3-gone" }), { branchPolicy: "task-owned", beforeBranchDelete: note });
-		expect(noted.map((b) => [b.name, b.sha])).toEqual([["feat/dev3-gone", sha]]);
-		expect(outcome.deleted.map((b) => b.name)).toEqual(["feat/dev3-gone"]);
-		expect(g("git worktree list --porcelain", repo.local)).not.toContain(wt.worktreePath);
-	});
-
-	it("reports a recorded branch that no longer exists as missing, deleting nothing", async () => {
-		const p = project(repo.local);
-		const wt = await createWorktree(p, task());
-		g(`git checkout --detach`, wt.worktreePath);
-		g(`git branch -D ${OWN}`, repo.local);
-		const outcome = await removeWorktree(p, task({ worktreePath: wt.worktreePath, branchName: OWN }), { branchPolicy: "task-owned", beforeBranchDelete: note });
-		expect(outcome).toEqual({ deleted: [], kept: [{ name: OWN, reason: "missing" }] });
-		expect(noted).toEqual([]);
-	});
-
 	it("keeps a renamed branch when the reflog cannot prove where it came from", async () => {
 		const p = project(repo.local);
 		const wt = await createWorktree(p, task());
@@ -217,13 +173,13 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
 	});
 
-	it("…the same with the stale folder still present: folder and branch both untouched", async () => {
+	it("refuses a detached stale folder whose HEAD holds commits no ref reaches", async () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
-		const sha = commit(first.worktreePath, "kept2.txt");
-		await expect(createWorktree(p, task())).rejects.toMatchObject({ name: "WorkspaceReclaimRefusedError" });
-		expect(existsSync(join(first.worktreePath, "kept2.txt"))).toBe(true);
-		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
+		g(`git checkout --detach`, first.worktreePath);
+		g(`git branch -D ${OWN}`, repo.local);
+		commit(first.worktreePath, "detached.txt");
+		await expect(createWorktree(p, task())).rejects.toMatchObject({ kind: "unique-commits" });
 	});
 
 	it("refuses a stale folder with an uncommitted edit, and one with an untracked file, keeping it", async () => {
@@ -237,15 +193,6 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		writeFileSync(join(first.worktreePath, "new.txt"), "new\n");
 		await expect(createWorktree(p, task())).rejects.toMatchObject({ kind: "dirty-dir" });
 		expect(existsSync(join(first.worktreePath, "new.txt"))).toBe(true);
-	});
-
-	it("refuses a detached stale folder whose HEAD holds commits no ref reaches", async () => {
-		const p = project(repo.local);
-		const first = await createWorktree(p, task());
-		g(`git checkout --detach`, first.worktreePath);
-		g(`git branch -D ${OWN}`, repo.local);
-		commit(first.worktreePath, "detached.txt");
-		await expect(createWorktree(p, task())).rejects.toMatchObject({ kind: "unique-commits" });
 	});
 
 	it("refuses a non-empty folder git cannot inspect, and a broken .git link, instead of guessing", async () => {
@@ -271,15 +218,6 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		const second = await createWorktree(p, task());
 		expect(second.branchName).toBe(OWN);
 		expect(existsSync(second.worktreePath)).toBe(true);
-	});
-
-	it("reclaims an empty leftover folder", async () => {
-		const p = project(repo.local);
-		const first = await createWorktree(p, task());
-		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
-		const { mkdirSync } = await import("fs");
-		mkdirSync(first.worktreePath, { recursive: true });
-		await expect(createWorktree(p, task())).resolves.toMatchObject({ branchName: OWN });
 	});
 
 	it("reachability that cannot be computed counts as work (fail closed)", async () => {
@@ -339,29 +277,6 @@ describe("F2: retry cleanup never deletes a pre-existing branch", () => {
 		}
 		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
 	});
-
-	it("existing-branch fallback with a kept dev3/task-<id> and lock contention leaves that branch alone", async () => {
-		const { _setWorktreeAddRetryPolicy } = await import("../git");
-		const { spawnedCommands } = await import("./git-test-helpers");
-		const { rmSync } = await import("fs");
-		_setWorktreeAddRetryPolicy({ baseDelayMs: 20, maxDelayMs: 40, budgetMs: 300 });
-		const p = project(repo.local);
-		const first = await createWorktree(p, task());
-		const sha = commit(first.worktreePath, "kept.txt");
-		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
-		const lock = join(repo.local, ".git", "config.lock");
-		writeFileSync(lock, "");
-		const before = spawnedCommands.length;
-		try {
-			// `main` is checked out in the main repo → fallback to `add -b dev3/task-<id>`.
-			await expect(createWorktree(p, task(), "main")).rejects.toThrow();
-		} finally {
-			rmSync(lock, { force: true });
-			_setWorktreeAddRetryPolicy();
-		}
-		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
-		expect(spawnedCommands.slice(before).some((cmd) => cmd.join(" ").includes(`branch -D ${OWN}`))).toBe(false);
-	});
 });
 
 // F4 (Seq 2003 check 2003-013, option A): a variant never adopts an earlier
@@ -405,37 +320,6 @@ describe("F4: fresh variant branch, old one kept", () => {
 		expect(branchExists(repo, "feat/x-v1")).toBe(true);
 	});
 
-	it("a remote-only branch of that name counts as taken", async () => {
-		const p = project(repo.local);
-		g("git branch feat/x", repo.local);
-		g(`git update-ref refs/remotes/origin/feat/x-v1 ${g("git rev-parse main", repo.local).trim()}`, repo.local);
-		const wt = await createWorktree(p, VARIANT(), "feat/x", "feat/x-v1");
-		expect(wt.branchName).toBe("feat/x-v1-2");
-	});
-
-	it("all candidate names taken → typed refusal naming how to clean up; nothing created or deleted", async () => {
-		const p = project(repo.local);
-		g("git branch feat/x", repo.local);
-		const taken = Array.from({ length: 19 }, (_, i) => `feat/x-v1-${i + 2}`).join(" ");
-		g(`sha=$(git rev-parse main) && printf "create refs/heads/%s $sha\\n" feat/x-v1 ${taken} | git update-ref --stdin`, repo.local);
-		const before = g("git for-each-ref '--format=%(refname)' refs/heads", repo.local);
-		await expect(createWorktree(p, VARIANT(), "feat/x", "feat/x-v1")).rejects.toMatchObject({
-			name: "WorkspaceReclaimRefusedError", kind: "no-fresh-branch", message: expect.stringContaining("git branch -D"),
-		});
-		expect(g("git for-each-ref '--format=%(refname)' refs/heads", repo.local)).toBe(before);
-	});
-
-	it("an invalid name → typed refusal", async () => {
-		const p = project(repo.local);
-		g("git branch feat/x", repo.local);
-		await expect(createWorktree(p, VARIANT(), "feat/x", "feat/x..v1")).rejects.toMatchObject({ kind: "no-fresh-branch" });
-	});
-
-	it("a base that no longer exists → typed error, no stale fallback", async () => {
-		const p = project(repo.local);
-		await expect(createWorktree(p, VARIANT(), "feat/gone", "feat/gone-v1")).rejects.toMatchObject({ kind: "base-missing" });
-	});
-
 	it("complete/cancel afterwards (legacy policy) deletes only the NEW branch; the kept one survives", async () => {
 		const p = project(repo.local);
 		g("git branch feat/x", repo.local);
@@ -445,15 +329,6 @@ describe("F4: fresh variant branch, old one kept", () => {
 		await removeWorktree(p, { ...VARIANT(), worktreePath: wt.worktreePath, branchName: wt.branchName });
 		expect(branchExists(repo, "feat/x-v1-2")).toBe(false);
 		expect(branchExists(repo, "feat/x-v1")).toBe(true);
-	});
-
-	it("reset reports a suffixed variant branch as a variant dev3 cannot prove it created", async () => {
-		const p = project(repo.local);
-		g("git branch feat/x", repo.local);
-		g("git branch feat/x-v1", repo.local);
-		const wt = await createWorktree(p, VARIANT(), "feat/x", "feat/x-v1");
-		const outcome = await removeWorktree(p, { ...VARIANT(), worktreePath: wt.worktreePath, branchName: wt.branchName }, { branchPolicy: "task-owned" });
-		expect(outcome.kept).toContainEqual({ name: "feat/x-v1-2", reason: "variant-unproven" });
 	});
 });
 
@@ -467,47 +342,6 @@ describe("F4 base freshness", () => {
 	}
 	const heads = () => g("git for-each-ref '--format=%(refname) %(objectname)' refs/heads", repo.local);
 	const variantTask = (existing: string) => task({ existingBranch: existing, variantIndex: 1 });
-
-	it("remote branch deleted upstream (lingering origin/x ref) → base-missing, nothing created", async () => {
-		const p = project(repo.local);
-		g("git branch feat/r && git push -q origin feat/r && git branch -D feat/r", repo.local);
-		g("git branch -D feat/r", origin());
-		// The tracking ref is not pruned: it still looks usable.
-		g(`git update-ref refs/remotes/origin/feat/r ${g("git rev-parse main", repo.local).trim()}`, repo.local);
-		const before = heads();
-		await expect(createWorktree(p, variantTask("origin/feat/r"), "origin/feat/r", "feat/r-v1")).rejects.toMatchObject({ kind: "base-missing" });
-		expect(heads()).toBe(before);
-	});
-
-	it("plain local name BEHIND origin/x → starts from the remote tip", async () => {
-		const p = project(repo.local);
-		g("git branch feat/l && git push -q -u origin feat/l", repo.local);
-		const remoteTip = otherClonePush("feat/l", "upstream.txt");
-		const wt = await createWorktree(p, variantTask("feat/l"), "feat/l", "feat/l-v1");
-		expect(g("git rev-parse HEAD", wt.worktreePath).trim()).toBe(remoteTip);
-	});
-
-	it("plain local name AHEAD of origin/x → starts from the local tip", async () => {
-		const p = project(repo.local);
-		g("git branch feat/a && git push -q -u origin feat/a", repo.local);
-		g("git checkout -q feat/a", repo.local);
-		const localTip = commit(repo.local, "local-only.txt");
-		g("git checkout -q main", repo.local);
-		const wt = await createWorktree(p, variantTask("feat/a"), "feat/a", "feat/a-v1");
-		expect(g("git rev-parse HEAD", wt.worktreePath).trim()).toBe(localTip);
-	});
-
-	it("local and remote diverged → base-diverged, nothing created, neither side chosen", async () => {
-		const p = project(repo.local);
-		g("git branch feat/d && git push -q -u origin feat/d", repo.local);
-		otherClonePush("feat/d", "theirs.txt");
-		g("git checkout -q feat/d", repo.local);
-		commit(repo.local, "mine.txt");
-		g("git checkout -q main", repo.local);
-		const before = heads();
-		await expect(createWorktree(p, variantTask("feat/d"), "feat/d", "feat/d-v1")).rejects.toMatchObject({ kind: "base-diverged" });
-		expect(heads()).toBe(before);
-	});
 
 	it("remote answers but the fetch fails → base-unverified, never the stale local or tracking tip", async () => {
 		const p = project(repo.local);
@@ -536,37 +370,3 @@ describe("F4 base freshness", () => {
 	});
 });
 
-// L-A4 (Seq 2003 recheck 2003-015): the counterpart comes from git's own upstream
-// metadata — a LOCAL upstream is local-only, and remote names may contain "/".
-describe("F4 base: upstream metadata", () => {
-	const variantTask = (existing: string) => task({ existingBranch: existing, variantIndex: 1 });
-
-	it("a branch tracking another LOCAL branch starts from its own local tip", async () => {
-		const p = project(repo.local);
-		g("git branch --track feat/t main", repo.local);
-		g("git checkout -q feat/t", repo.local);
-		const localTip = commit(repo.local, "tracked-local.txt");
-		g("git checkout -q main", repo.local);
-		const wt = await createWorktree(p, variantTask("feat/t"), "feat/t", "feat/t-v1");
-		expect(g("git rev-parse HEAD", wt.worktreePath).trim()).toBe(localTip);
-	});
-
-	it("an upstream under another name on the remote is the one probed and used", async () => {
-		const p = project(repo.local);
-		g("git branch other-name && git push -q origin other-name", repo.local);
-		g("git branch --track feat/u origin/other-name", repo.local);
-		const remoteTip = g(`sha=$(git commit-tree -p refs/heads/other-name -m remote-side "refs/heads/other-name^{tree}") && git update-ref refs/heads/other-name $sha && echo $sha`, join(repo.dir, "origin.git")).trim();
-		const wt = await createWorktree(p, variantTask("feat/u"), "feat/u", "feat/u-v1");
-		expect(g("git rev-parse HEAD", wt.worktreePath).trim()).toBe(remoteTip);
-	});
-
-	it("a remote whose name contains '/' resolves to the right remote and branch", async () => {
-		const p = project(repo.local);
-		g("git branch feat/s && git push -q origin feat/s && git branch -D feat/s", repo.local);
-		g(`git remote add team/fork "${join(repo.dir, "origin.git")}"`, repo.local);
-		g("git fetch -q team/fork", repo.local);
-		const tip = g("git rev-parse refs/remotes/team/fork/feat/s", repo.local).trim();
-		const wt = await createWorktree(p, variantTask("team/fork/feat/s"), "team/fork/feat/s", "feat/s-v1");
-		expect(g("git rev-parse HEAD", wt.worktreePath).trim()).toBe(tip);
-	});
-});

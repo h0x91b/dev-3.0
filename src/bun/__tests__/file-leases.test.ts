@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +17,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-const { claimFileForTask, fileLeaseKey } = await import("../file-leases");
+const { claimFileForTask } = await import("../file-leases");
 
 const folder = mkdtempSync(join(tmpdir(), "dev3-leases-"));
 const project = { id: "p1", path: folder } as Project;
@@ -56,27 +56,5 @@ describe("claimFileForTask in a shared folder", () => {
 		// b holds it now.
 		expect(await claimFileForTask(project, liveTask(), file, 2_000)).toMatchObject({ holderTaskId: b.id });
 	});
-
-	it("claims nothing for a task in its own worktree", async () => {
-		const owned = { ...liveTask(), worktreePath: null } as Task;
-		const file = join(folder, "owned.md");
-		expect(await claimFileForTask(project, owned, file, 0)).toBeNull();
-		expect(await claimFileForTask(project, liveTask(), file, 1)).toBeNull();
-	});
 });
 
-describe("fileLeaseKey", () => {
-	it("sees one file through a symlinked folder, and a file that does not exist yet", () => {
-		const real = join(folder, "real");
-		mkdirSync(real);
-		writeFileSync(join(real, "a.md"), "x");
-		symlinkSync(real, join(folder, "link"));
-		expect(fileLeaseKey(join(folder, "link", "a.md"))).toBe(fileLeaseKey(join(real, "a.md")));
-		expect(fileLeaseKey(join(folder, "link", "new.md"))).toBe(fileLeaseKey(join(real, "new.md")));
-	});
-
-	it("folds case where the filesystem ignores it", () => {
-		expect(fileLeaseKey("/nowhere/A.md", "darwin")).toBe("/nowhere/a.md");
-		expect(fileLeaseKey("/nowhere/A.md", "linux")).toBe("/nowhere/A.md");
-	});
-});

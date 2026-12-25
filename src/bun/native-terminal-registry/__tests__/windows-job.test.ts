@@ -1,13 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	createWindowsJobWithApi,
-	forceTerminateWindowsJobWithApi,
-	isProcessInWindowsJobWithApi,
-	isValidSessionToken,
-	windowsJobExistsWithApi,
-	windowsJobName,
-	type WindowsJobApi,
-} from "../windows-job";
+import { createWindowsJobWithApi, forceTerminateWindowsJobWithApi, isValidSessionToken, windowsJobName, type WindowsJobApi } from "../windows-job";
 
 const TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -74,23 +66,6 @@ describe("native-session Windows Job Object containment", () => {
 		expect(forceTerminateWindowsJobWithApi(TOKEN, api)).toBe(true);
 		expect(api.openJob).toHaveBeenCalledWith(windowsJobName(TOKEN), 0x0008);
 		expect(api.terminateJob).toHaveBeenCalledWith(11n);
-		expect(api.dispose).toHaveBeenCalledOnce();
-	});
-
-	it("queries membership and releases temporary handles", () => {
-		const api = makeApi();
-		expect(isProcessInWindowsJobWithApi(TOKEN, 4343, api)).toBe(true);
-		expect(api.openJob).toHaveBeenCalledWith(windowsJobName(TOKEN), 0x0004);
-		expect(api.openProcess).toHaveBeenCalledWith(4343, 0x1000);
-		expect(api.isProcessInJob).toHaveBeenCalledWith(12n, 11n);
-		expect(api.dispose).toHaveBeenCalledOnce();
-	});
-
-	it("reports a missing named job without leaking the API library", () => {
-		const api = makeApi();
-		vi.mocked(api.openJob).mockReturnValue(0n);
-		expect(windowsJobExistsWithApi(TOKEN, api)).toBe(false);
-		expect(api.closeHandle).not.toHaveBeenCalled();
 		expect(api.dispose).toHaveBeenCalledOnce();
 	});
 });

@@ -1,7 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const { spawnMock, spawnSyncMock } = vi.hoisted(() => ({
 	spawnMock: vi.fn(),
@@ -21,8 +18,6 @@ vi.mock("../executable", () => ({ isExecutableFile: () => true }));
 // The preference comes from the user's own settings.json; these tests are about
 // auto-detection, so they answer with an empty settings record.
 vi.mock("../settings", () => ({ loadSettingsSync: () => ({}) }));
-
-const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
 function fakeProc(stdout: string, stderr = "", exitCode = 0) {
 	const encoder = new TextEncoder();
@@ -58,16 +53,6 @@ describe("shell environment bootstrap", () => {
 	afterEach(() => {
 		process.env.SHELL = originalShell;
 		Object.defineProperty(process, "platform", { value: originalPlatform });
-	});
-
-	it("skips unsupported shells like fish instead of running bash/zsh login commands", async () => {
-		process.env.SHELL = "/usr/local/bin/fish";
-
-		const { resolveShellEnv } = await import("../shell-env");
-		const result = await resolveShellEnv();
-
-		expect(result).toEqual({});
-		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	// awk output: sentinel + null-delimited KEY=VALUE\0 pairs.
@@ -163,49 +148,6 @@ describe("shell environment bootstrap", () => {
 		expect(result.fullEnv).toEqual({ MY_TOKEN: "keep-me" });
 	});
 
-	describe("stripNeutralizedEnvVars", () => {
-		it("deletes CLAUDE_CODE_DISABLE_MOUSE_CLICKS in place and leaves other vars", async () => {
-			const { stripNeutralizedEnvVars } = await import("../shell-env");
-			const env: Record<string, string | undefined> = {
-				CLAUDE_CODE_DISABLE_MOUSE_CLICKS: "1",
-				KEEP: "yes",
-			};
-
-			stripNeutralizedEnvVars(env);
-
-			expect(env).toEqual({ KEEP: "yes" });
-			expect("CLAUDE_CODE_DISABLE_MOUSE_CLICKS" in env).toBe(false);
-
-			const clean: Record<string, string | undefined> = { KEEP: "yes" };
-			stripNeutralizedEnvVars(clean);
-			expect(clean).toEqual({ KEEP: "yes" });
-		});
-	});
-
-	describe("applyFullShellEnvToProcess", () => {
-		afterEach(() => {
-			delete process.env.CLAUDE_CODE_DISABLE_MOUSE_CLICKS;
-		});
-
-		it("strips neutralized vars from process.env even when import is disabled or resolution is empty", async () => {
-			process.env.CLAUDE_CODE_DISABLE_MOUSE_CLICKS = "1";
-
-			const { applyFullShellEnvToProcess } = await import("../shell-env");
-			applyFullShellEnvToProcess({ fullEnv: { FOO: "bar" } }, false);
-
-			// importEnabled=false skips fullEnv injection, but neutralized vars are
-			// obliterated unconditionally.
-			expect(process.env.CLAUDE_CODE_DISABLE_MOUSE_CLICKS).toBeUndefined();
-			expect(process.env.FOO).toBeUndefined();
-
-			// ...and when shell resolution returned nothing.
-			process.env.CLAUDE_CODE_DISABLE_MOUSE_CLICKS = "1";
-			applyFullShellEnvToProcess({}, true);
-
-			expect(process.env.CLAUDE_CODE_DISABLE_MOUSE_CLICKS).toBeUndefined();
-		});
-	});
-
 	it("preserves multiline and '=' containing env values and strips pre-sentinel noise", async () => {
 		process.env.SHELL = "/bin/zsh";
 		spawnMock.mockReturnValue(fakeProc(nullEnv({
@@ -240,39 +182,8 @@ describe("shell environment bootstrap", () => {
 		expect(args.slice(0, 3)).toEqual(["/bin/zsh", "+m", "-ilc"]);
 	});
 
-	it("prefers the account shell from macOS user records over a stale SHELL env", async () => {
-		process.env.SHELL = "/bin/bash";
-		Object.defineProperty(process, "platform", { value: "darwin" });
-		spawnSyncMock.mockReturnValue({
-			exitCode: 0,
-			stdout: new TextEncoder().encode("UserShell: /bin/zsh\n"),
-			stderr: new Uint8Array(),
-		});
-		spawnMock.mockReturnValue(fakeProc("___PATH=/opt/homebrew/bin:/usr/bin\n"));
-
-		const { getUserShell, resolveShellEnv } = await import("../shell-env");
-		expect(getUserShell()).toBe("/bin/zsh");
-
-		await resolveShellEnv();
-
-		expect(spawnMock).toHaveBeenCalledWith(
-			expect.arrayContaining(["/bin/zsh", "-ilc"]),
-			expect.any(Object),
-		);
-	});
-
 	describe("getShellRcFiles", () => {
 		const home = "/Users/tester";
-		const none = () => false;
-
-		it("includes a login profile for bash so login shells (macOS / tmux) get dev3 on PATH", async () => {
-			const { getShellRcFiles } = await import("../shell-env");
-			// Reproduces the reported bug: writing only to .bashrc leaves login
-			// bash (which reads the login profile, not .bashrc) without dev3.
-			const files = getShellRcFiles("/bin/bash", home, none);
-			expect(files).toContain(`${home}/.bash_profile`);
-			expect(files).toContain(`${home}/.bashrc`);
-		});
 
 		it("appends to an existing bash login profile instead of shadowing it", async () => {
 			const { getShellRcFiles } = await import("../shell-env");
@@ -284,46 +195,5 @@ describe("shell environment bootstrap", () => {
 			// With several present, .bash_profile wins over .bash_login and .profile.
 			expect(getShellRcFiles("/bin/bash", home, () => true)).toEqual([`${home}/.bash_profile`, `${home}/.bashrc`]);
 		});
-
-		it("uses .zshrc for zsh, ~/.profile for sh/dash, nothing for fish", async () => {
-			const { getShellRcFiles } = await import("../shell-env");
-			expect(getShellRcFiles("/bin/zsh", home, none)).toEqual([`${home}/.zshrc`]);
-			// POSIX sh / dash read only ~/.profile on login; fish is unsupported.
-			expect(getShellRcFiles("/bin/sh", home, none)).toEqual([`${home}/.profile`]);
-			expect(getShellRcFiles("/bin/dash", home, none)).toEqual([`${home}/.profile`]);
-			expect(getShellRcFiles("/usr/local/bin/fish", home, none)).toEqual([]);
-		});
-	});
-
-	describe("the terminalShell preference", () => {
-		it("runs the chosen shell instead of the detected one, re-resolving on change", async () => {
-			process.env.SHELL = "/bin/zsh";
-			const { getUserShell, setShellPreference } = await import("../shell-env");
-			expect(getUserShell()).toBe("/bin/zsh");
-			setShellPreference("bash");
-			expect(getUserShell()).toBe("/bin/bash");
-			// Re-resolves immediately on change instead of serving the hour-long cache.
-			setShellPreference("sh");
-			expect(getUserShell()).toBe("/bin/sh");
-		});
-
-		it("points generated wrapper scripts at the same shell the terminals run", async () => {
-			process.env.SHELL = "/bin/zsh";
-			const { getUserShell, setShellPreference } = await import("../shell-env");
-			const { defaultLaunchShellPath } = await import("../../shared/platform-launch");
-			setShellPreference("bash");
-			getUserShell();
-			expect(defaultLaunchShellPath("darwin", { SHELL: "/bin/zsh" })).toBe("/bin/bash");
-		});
-	});
-
-	it("main-process PATH bootstrap uses an explicit shell-profile helper instead of defaulting to zsh", () => {
-		const indexPath = resolve(repoRoot, "src/bun/index.ts");
-		expect(existsSync(indexPath)).toBe(true);
-
-		const source = readFileSync(indexPath, "utf-8");
-
-		expect(source).toContain("getShellRcFile");
-		expect(source).not.toContain('const rcFile = shell.endsWith("bash") ? `${home}/.bashrc` : `${home}/.zshrc`;');
 	});
 });

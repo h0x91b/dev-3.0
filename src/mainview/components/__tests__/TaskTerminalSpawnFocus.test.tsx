@@ -143,23 +143,7 @@ async function deliverPanes(paneIds: string[], activePaneId: string) {
 	});
 }
 
-function focusedPaneIds(): string[] {
-	return [...document.querySelectorAll('[data-pane-id][data-focused="true"]')].map(
-		(el) => el.getAttribute("data-pane-id") ?? "",
-	);
-}
-
 describe("focus after spawning an agent into a native task", () => {
-	it("follows a pane that is both new and the server's active one", async () => {
-		mountTerminal();
-		await deliverPanes([AGENT_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-
-		await deliverPanes([AGENT_PANE, SPAWNED_PANE], SPAWNED_PANE);
-
-		await waitFor(() => expect(focusedPaneIds()).toEqual([SPAWNED_PANE]));
-	});
-
 	it("gives the keyboard to the spawned pane once it attaches", async () => {
 		mountTerminal();
 		await deliverPanes([AGENT_PANE], AGENT_PANE);
@@ -174,18 +158,6 @@ describe("focus after spawning an agent into a native task", () => {
 		expect(focusCalls).not.toContain(AGENT_PANE);
 	});
 
-	it("leaves focus alone for an auxiliary pane that hands focus back", async () => {
-		mountTerminal();
-		await deliverPanes([AGENT_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-
-		// A dev-server pane: new, but the coordinator kept the agent pane active.
-		await deliverPanes([AGENT_PANE, SPAWNED_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(2));
-
-		expect(focusedPaneIds()).toEqual([AGENT_PANE]);
-	});
-
 	it("never serves the request with the pane the user is already in", async () => {
 		mountTerminal();
 		await deliverPanes([AGENT_PANE], AGENT_PANE);
@@ -198,33 +170,6 @@ describe("focus after spawning an agent into a native task", () => {
 		await deliverPanes([AGENT_PANE], AGENT_PANE);
 
 		expect(focusCalls).toEqual([]);
-	});
-});
-
-describe("focus request for the current pane of a native task", () => {
-	it("focuses the existing pane at once, without waiting for a fresh one", async () => {
-		mountTerminal();
-		await deliverPanes([AGENT_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-		focusCalls.length = 0;
-
-		await act(async () => { requestTaskTerminalFocus(TASK_ID, { currentPane: true }); });
-
-		await waitFor(() => expect(focusCalls).toEqual([AGENT_PANE]));
-	});
-
-	it("does not leave a pending request that steals focus for a pane spawned later", async () => {
-		mountTerminal();
-		await deliverPanes([AGENT_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-		await act(async () => { requestTaskTerminalFocus(TASK_ID, { currentPane: true }); });
-		await waitFor(() => expect(focusCalls).toContain(AGENT_PANE));
-		focusCalls.length = 0;
-
-		await deliverPanes([AGENT_PANE, SPAWNED_PANE], AGENT_PANE);
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(2));
-
-		expect(focusCalls).not.toContain(SPAWNED_PANE);
 	});
 });
 

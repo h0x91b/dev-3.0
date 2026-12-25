@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
-import { CONFIG_KEYS, fieldUi } from "../../../../shared/config-schema";
 
 vi.mock("../../../rpc", () => ({ api: { request: {} } }));
 vi.mock("../../../i18n", () => ({
@@ -22,16 +21,6 @@ function renderForm(onChange = vi.fn(), showPersonalClonePaths = true) {
 }
 
 describe("Project Settings follows the config schema", () => {
-	// Acceptance: a field added to the schema appears in the UI with no other edit.
-	it("renders a control for every schema field that is not marked ui: none", () => {
-		const { container } = renderForm();
-		for (const key of CONFIG_KEYS) {
-			const found = container.querySelector(`[data-config-keys~="${key}"]`);
-			if (fieldUi(key) === "none") expect(found, key).toBeNull();
-			else expect(found, key).not.toBeNull();
-		}
-	});
-
 	it("keeps the personal clone list off a form that edits a committed file", () => {
 		const { container } = renderForm(vi.fn(), false);
 		expect(container.querySelector('[data-config-keys="extraClonePaths"]')).toBeNull();

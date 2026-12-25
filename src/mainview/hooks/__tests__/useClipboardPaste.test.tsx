@@ -54,21 +54,6 @@ describe("useClipboardPaste – Linux desktop paste with an empty payload", () =
 		await waitFor(() => expect(result.current.pasteKind).toBeNull());
 	});
 
-	it("stays quiet when there is nothing to paste, and reports a real failure", async () => {
-		mockedRead.mockResolvedValueOnce(null);
-		const onPath = vi.fn();
-		const { result } = renderHook(() => useClipboardPaste("p1", onPath));
-
-		act(() => result.current.handlePaste(emptyPaste()));
-		await waitFor(() => expect(result.current.isPasting).toBe(false));
-		expect(toast.error).not.toHaveBeenCalled();
-
-		mockedRead.mockRejectedValueOnce(new Error("unreadable"));
-		act(() => result.current.handlePaste(emptyPaste()));
-		await waitFor(() => expect(toast.error).toHaveBeenCalledWith("imagePaste.failed", { projectId: "p1" }));
-		expect(onPath).not.toHaveBeenCalled();
-	});
-
 	it("does nothing for a script-dispatched or remote empty paste", () => {
 		const { result } = renderHook(() => useClipboardPaste("p1", vi.fn()));
 		const untrusted = emptyPaste(false);

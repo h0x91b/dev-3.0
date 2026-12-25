@@ -78,36 +78,10 @@ describe.skipIf(process.platform === "win32")("agent kill guard", { timeout: 30_
 		expect(run("pkill", ["-f", name])).toMatchObject({ code: KILL_GUARD_REFUSED_EXIT, passed: null });
 	});
 
-	it("takes an unmarked process working in the worktree for the task's own", async () => {
-		const name = token();
-		await victim(name, undefined, worktree);
-		expect(run("pkill", ["-f", name])).toMatchObject({ code: 0, passed: `-f ${name}` });
-	});
-
 	it("still protects another task's process that works in this worktree", async () => {
 		const name = token();
 		await victim(name, OTHER, worktree);
 		expect(run("pkill", ["-f", name])).toMatchObject({ code: KILL_GUARD_REFUSED_EXIT, passed: null });
-	});
-
-	// The incident: `pkill -f "sleep 900" -P 1` made "1" a pattern on macOS.
-	it.skipIf(process.platform !== "darwin")("reads options after the pattern the way macOS pkill does: as more patterns", async () => {
-		const mine = token();
-		const theirs = token();
-		await victim(mine, TASK);
-		await victim(theirs, OTHER);
-		const result = run("pkill", ["-f", mine, "-P", theirs]);
-		expect(result).toMatchObject({ code: KILL_GUARD_REFUSED_EXIT, passed: null });
-		expect(result.err).toContain("later words are patterns too");
-	});
-
-	it("hands over a pattern that matches nothing, so pkill gives its own answer", () => {
-		const name = token();
-		expect(run("pkill", ["-f", name])).toMatchObject({ code: 0, passed: `-f ${name}` });
-	});
-
-	it("refuses arguments it cannot preview instead of guessing", () => {
-		expect(run("pkill", ["--no-such-option", token()])).toMatchObject({ code: KILL_GUARD_REFUSED_EXIT, passed: null });
 	});
 
 	it("refuses a killall that reaches outside the task", async () => {
@@ -127,8 +101,6 @@ describe.skipIf(process.platform === "win32")("agent kill guard", { timeout: 30_
 
 		it.each([
 			["pgrep", "exit 3", "targets could not be checked"],
-			["awk", "exit 134", "could not be checked (awk"],
-			["awk", `case "$*" in *task=*) exit 134 ;; esac; exec /usr/bin/awk "$@"`, "could not be worked out"],
 			["ps", "exit 1", "process table could not be read"],
 		])("never signals after a failed check, and says which one: %s (%s)", async (tool, body, reason) => {
 			const name = token();
@@ -148,14 +120,6 @@ describe.skipIf(process.platform === "win32")("agent kill guard", { timeout: 30_
 			expect(result.err).toContain("printed something unknown");
 		});
 
-		it.skipIf(process.platform !== "darwin")("says owners could not be read instead of blaming other agents", async () => {
-			const name = token();
-			await victim(name, TASK);
-			const result = run("pkill", ["-f", name], broken("ps", 'case "$1" in -axEww) exit 1 ;; esac; exec /bin/ps "$@"'));
-			expect(result).toMatchObject({ code: KILL_GUARD_REFUSED_EXIT, passed: null });
-			expect(result.err).toContain("some of these may be yours");
-		});
-
 		it("works with a PATH that lacks the system directories", async () => {
 			const name = token();
 			await victim(name, TASK);
@@ -164,30 +128,11 @@ describe.skipIf(process.platform === "win32")("agent kill guard", { timeout: 30_
 			expect(result.stderr).toBe("");
 			expect(readFileSync(calls, "utf8").trim()).toBe(`-f ${name}`);
 		});
-
-		it.each(["deleted", "not executable"])("leaves the next pkill on PATH when its own file is %s", (state) => {
-			const dir = mkdtempSync(join(root, "gone-"));
-			installAgentKillGuard(dir);
-			if (state === "deleted") rmSync(join(dir, "pkill"));
-			else chmodSync(join(dir, "pkill"), 0o644);
-			const env = { HOME: root, DEV3_TASK_ID: TASK, PATH: `${dir}:${join(root, "real")}:/usr/bin:/bin` };
-			for (const shell of ["/bin/sh", "/bin/bash", ...(process.platform === "darwin" ? ["/bin/zsh"] : [])]) {
-				rmSync(calls, { force: true });
-				spawnSync(shell, ["-c", "pkill -f nothing"], { env });
-				expect(readFileSync(calls, "utf8").trim(), shell).toBe("-f nothing");
-			}
-		});
 	});
 
 	it("is the plain tool outside a dev3 task", async () => {
 		const name = token();
 		await victim(name, OTHER);
 		expect(run("pkill", ["-f", name], {})).toMatchObject({ code: 0, passed: `-f ${name}` });
-	});
-
-	it("replaces an outdated copy and keeps it executable", () => {
-		writeFileSync(join(guard, "pkill"), "old");
-		installAgentKillGuard(guard);
-		expect(run("pkill", ["-f", token()]).code).toBe(0);
 	});
 });

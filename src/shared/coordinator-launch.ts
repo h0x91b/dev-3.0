@@ -1,4 +1,4 @@
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
+import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
 import { dev3FallbackAccount } from "./harness-accounts";
 import { type HarnessComposerAccount, type HarnessModelOption, modelOnAccount } from "./harness-conversation";
 import type { CodingAgent, GlobalSettings, LaunchVariant, Task } from "./types";
@@ -31,7 +31,7 @@ export function coordinatorFallbackName(agents: readonly CodingAgent[], settings
 	return [agent?.name ?? agentId, agent?.configurations.find((config) => config.id === configId)?.name].filter(Boolean).join(" · ");
 }
 
-type CoordinatorSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "coordinatorLaunchAgentId" | "coordinatorLaunchConfigId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId">;
+type CoordinatorSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "coordinatorLaunchAgentId" | "coordinatorLaunchConfigId" | "coordinatorLaunchAccountId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId">;
 
 /**
  * Claude presets dev3 itself shipped as the coordinator's or Claude's own default. Saved by a picker that could not offer
@@ -59,6 +59,23 @@ export function coordinatorDev3Default(settings: CoordinatorSettings, foreignCod
 	return foreignCode ? saved : dev3ConfigId(DEV3_MODE_NEVER_ASK, parseDev3ConfigId(saved)?.model ?? null);
 }
 
+/** The dev3 account a coordinator starts on: its own pick, else the one its model comes from, the default agent's. Undefined: the registry's default. */
+export function coordinatorDev3Account(settings: CoordinatorSettings): string | undefined {
+	return settings.coordinatorLaunchAgentId === DEV3_AGENT_ID ? settings.coordinatorLaunchAccountId : launchDefault(settings, true).accountId;
+}
+
+/** What a task that lands on dev3 with no account of its own starts on. */
+export function dev3Start(settings: CoordinatorSettings, task: { coordinator: boolean; foreignCode?: boolean }): Dev3Start {
+	const accountId = task.coordinator ? coordinatorDev3Account(settings) : launchDefault(settings, true).accountId;
+	return { configId: task.coordinator ? coordinatorDev3Default(settings, task.foreignCode) : savedDev3Config(settings), ...(accountId ? { accountId } : {}) };
+}
+
+/** What a launch dialog's switch to dev3 starts on; undefined leaves it to dev3's own preset and the registry's default account. */
+export function dev3SwitchStart(settings: CoordinatorSettings, task: { coordinator: boolean; foreignCode?: boolean }): Dev3Start | undefined {
+	const start = dev3Start(settings, task);
+	return task.coordinator || task.foreignCode || start.accountId ? start : undefined;
+}
+
 /** Resolve a new native coordinator's own choice, never a mode for an existing conversation. */
 export function coordinatorDev3Config(configId: string | null | undefined, settings: CoordinatorSettings, foreignCode = false): string {
 	if (configId == null) return coordinatorDev3Default(settings, foreignCode);
@@ -68,11 +85,9 @@ export function coordinatorDev3Config(configId: string | null | undefined, setti
 }
 
 /** What Migrate to dev3 proposes. A review starts on the Settings preset, else Bypass. */
-export function migrationDev3Mode(settings: CoordinatorSettings, coordinator: boolean, review = false): string {
-	if (coordinator) return coordinatorDev3Default(settings, review);
-	if (review) return savedDev3Config(settings);
-	const own = launchDefault(settings, true);
-	return own.agentId === DEV3_AGENT_ID ? own.configId : DEV3_MODE_ASK_CHANGES;
+export function migrationDev3Start(settings: CoordinatorSettings, coordinator: boolean, review = false): Dev3Start {
+	if (coordinator || review || launchDefault(settings, true).agentId === DEV3_AGENT_ID) return dev3Start(settings, { coordinator, foreignCode: review });
+	return { configId: DEV3_MODE_ASK_CHANGES };
 }
 
 /** Why a dev3 start would fail now: nobody is signed in, the account it starts on is signed out, or that account lacks the model. */
@@ -99,8 +114,9 @@ export function coordinatorStartDefault(
 	agents: readonly CodingAgent[],
 	settings: CoordinatorSettings,
 	dev3Usable: boolean,
-	task: Partial<Pick<Task, "agentId" | "configId" | "status" | "foreignCode" | "foreignBypass">> = {},
+	task: Partial<Pick<Task, "agentId" | "configId" | "accountId" | "status" | "foreignCode" | "foreignBypass">> = {},
 ): LaunchVariant | null {
 	if (!dev3Usable || !(isDev3Variant(task) || coordinatorPrefersDev3(settings, agents))) return coordinatorLaunchDefault(agents, settings);
-	return { agentId: DEV3_AGENT_ID, configId: storedDev3Config(task) ?? coordinatorDev3Default(settings, task.foreignCode) };
+	const variant = { agentId: DEV3_AGENT_ID, configId: storedDev3Config(task) ?? coordinatorDev3Default(settings, task.foreignCode) };
+	return task.accountId ? variant : onDefaultDev3Account(variant, dev3Start(settings, { coordinator: true, foreignCode: task.foreignCode }));
 }

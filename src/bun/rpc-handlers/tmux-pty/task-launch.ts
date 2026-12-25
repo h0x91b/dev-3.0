@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
-import { isDev3Variant } from "../../../shared/dev3-agent";
+import { isDev3Variant, newUserTerminal, terminalIsNative } from "../../../shared/dev3-agent";
 import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
@@ -1483,7 +1483,7 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 	// After the reconcile, so a lone survivor promoted to main counts as the main pane.
 	try {
 		const { task } = await findTaskAcrossProjects(taskId);
-		if (task) await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+		if (task) await reapplyMainHalfLayout(terminalIsNative(task) ? { ...task, terminalBackend: "native" } : task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	} catch (err) {
 		log.warn("Could not re-cut the window after a pane exit (non-fatal)", { taskId: taskId.slice(0, 8), error: String(err) });
 	}
@@ -1556,6 +1556,9 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
+			// Its session outlives the last agent only through a shell someone left there: that is the user's terminal now.
+			const shellLeft = dev3 && livePaneIds.size > 0 && !task.userTerminal && !surviving.some(p => p.paneId && !p.parked);
+
 			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
 			// The main pane left with one agent beside it: that agent is the task's now, or no message could reach it.
 			if (!dev3) surviving = withSoleAgentAsMain(surviving);
@@ -1576,6 +1579,7 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 				return {
 					updates: {
 						sessionState: { panes: surviving },
+						...(shellLeft ? { userTerminal: newUserTerminal() } : {}),
 						...(restoreAgent ? { agentId: owner.agentId ?? null, configId: owner.configId ?? null } : {}),
 					},
 					// A dev3 task's Terminal tab follows its agents, so every change reaches the renderer.

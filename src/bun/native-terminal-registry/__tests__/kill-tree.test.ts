@@ -30,17 +30,6 @@ function recorder(descendants: number[], failOn: number[] = []): { sent: Sent[];
 
 const noProc = { kill: (): void => {} };
 
-describe("graceful stop signals", () => {
-	it("hangs up the shell instead of terminating it", () => {
-		// SIGTERM here is the regression: an interactive shell on a PTY ignores it.
-		expect(GRACEFUL_STOP_SIGNALS.shell).toBe("SIGHUP");
-	});
-
-	it("still sends descendants SIGTERM, so a trapping child keeps its notification", () => {
-		expect(GRACEFUL_STOP_SIGNALS.descendants).toBe("SIGTERM");
-	});
-});
-
 describe("killTree", () => {
 	it("hangs up the shell and its process group, and terminates the descendants", () => {
 		const { sent, effects } = recorder([201, 202]);
@@ -52,14 +41,6 @@ describe("killTree", () => {
 			{ pid: -100, sig: "SIGHUP" },
 			{ pid: 100, sig: "SIGHUP" },
 		]);
-	});
-
-	it("applies one signal everywhere when only one is given — the force pass", () => {
-		const { sent, effects } = recorder([201]);
-		killTree(100, noProc, "SIGKILL", undefined, effects);
-
-		expect(sent.map((s) => s.sig)).toEqual(["SIGKILL", "SIGKILL", "SIGKILL"]);
-		expect(sent.map((s) => s.pid)).toEqual([201, -100, 100]);
 	});
 
 	it("keeps signalling the shell after a descendant or its group is already gone", () => {

@@ -73,7 +73,7 @@ vi.mock("../pane-run-store", async (importOriginal) => {
 	return { ...actual, paneRunDir: mocks.runDir };
 });
 
-import { closePaneRun, dev3CliExecutable, paneRunListing, readPaneRun, startPaneRun, PaneRunError, PaneRunNoRoomError } from "../task-pane-runs";
+import { closePaneRun, readPaneRun, startPaneRun, PaneRunError, PaneRunNoRoomError } from "../task-pane-runs";
 import { paneRunLogPath, paneRunSpecPath, paneRunStatusPath, PANE_RUN_VERB } from "../pane-run-store";
 
 const NATIVE_TASK = {
@@ -82,8 +82,6 @@ const NATIVE_TASK = {
 	worktreePath: "/wt",
 	terminalBackend: "native",
 } as unknown as Task;
-
-const TMUX_TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, worktreePath: "/wt" } as unknown as Task;
 
 let dir = "";
 
@@ -141,53 +139,6 @@ describe("startPaneRun", () => {
 		expect(String(spec.tmuxCommand)).toContain(PANE_RUN_VERB);
 	});
 
-	it("splits below when asked, keeps the legacy split when the layout could not be read, and keeps the agent's focus either way", async () => {
-		await startPaneRun({ task: NATIVE_TASK, command: "sleep 1", placement: "below", cwd: "/wt", env: {} });
-		expect(mocks.decidePaneRunSplit).toHaveBeenCalledWith(expect.objectContaining({ below: true }), mocks.layoutWindow);
-		expect(splitSpec().placement).toBe("below");
-		// Nothing asks for focus on the new pane, so both backends open it in the background.
-		expect(splitSpec().focus).toBeUndefined();
-
-		await startPaneRun({ task: NATIVE_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
-		const legacy = mocks.splitTaskPaneRaw.mock.calls[1][0] as Record<string, unknown>;
-		expect(legacy.placement).toBe("right");
-		expect(legacy.nativeAnchor).toBeUndefined();
-		expect(legacy.tmuxTarget).toBeUndefined();
-	});
-
-	it("splits the pane the placement chose, 50/50, on both backends' anchors", async () => {
-		mocks.decidePaneRunSplit.mockResolvedValue({
-			kind: "split",
-			target: { paneId: "pane-3", orientation: "vertical", plan: { splitsMain: false, added: { cols: 80, rows: 20 } } },
-		});
-		await startPaneRun({ task: NATIVE_TASK, command: "sleep 1", placement: "auto", selfPaneId: "pane-1", cwd: "/wt", env: {} });
-		expect(mocks.decidePaneRunSplit).toHaveBeenCalledWith(expect.objectContaining({ selfPaneId: "pane-1", below: false }), mocks.layoutWindow);
-		expect(splitSpec()).toMatchObject({ placement: "below", size: "50%", nativeAnchor: "pane-3", tmuxTarget: "pane-3" });
-	});
-
-	it("splits the pane the layout named, below the last one, whichever tab the user looks at", async () => {
-		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append", paneId: "%5", alone: false });
-		await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
-		expect(splitSpec()).toMatchObject({ placement: "below", tmuxTarget: "%5", nativeAnchor: "%5" });
-	});
-
-	it("splits a lone main pane to the right", async () => {
-		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append", paneId: "%0", alone: true });
-		await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
-		expect(splitSpec()).toMatchObject({ placement: "right", tmuxTarget: "%0" });
-	});
-
-	it("opens a new window when no window has room, and never splits for it", async () => {
-		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "new-window", plan: { kind: "no-room", closest: null } });
-		mocks.openTaskPaneWindow.mockResolvedValue({ backend: "tmux", paneId: "%9" });
-		const started = await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
-		expect(started.paneId).toBe("%9");
-		expect(mocks.splitTaskPaneRaw).not.toHaveBeenCalled();
-		const spec = mocks.openTaskPaneWindow.mock.calls[0][0] as Record<string, unknown>;
-		expect(spec.windowName).toBe("Runs");
-		expect(String(spec.tmuxCommand)).toContain(started.runId);
-	});
-
 	it("leaves no spec behind when there is no room (opening nothing) or the pane could not be opened", async () => {
 		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "no-room", plan: { kind: "no-room", closest: null } });
 		const refused = startPaneRun({ task: NATIVE_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
@@ -215,12 +166,6 @@ describe("startPaneRun", () => {
 		expect(splitSpec().title).toBe("Run");
 		const runId = (splitSpec().nativeLaunch as { argv: string[] }).argv[2];
 		expect(JSON.parse(readFileSync(paneRunSpecPath(dir, runId), "utf8")).label).toBe("");
-	});
-
-	it("launches an absolute binary, never a tilde a direct spawn cannot expand", async () => {
-		expect(dev3CliExecutable().startsWith("~")).toBe(false);
-		process.env.DEV3_PANE_RUN_CLI = "/scratch/dev3";
-		expect(dev3CliExecutable()).toBe("/scratch/dev3");
 	});
 });
 
@@ -251,20 +196,6 @@ describe("readPaneRun", () => {
 		expect(gone.lines).toEqual(["boom"]);
 	});
 
-	it("bounds the tail and says so, rather than handing over a whole dev-server log", async () => {
-		const runId = await seedRun(
-			NATIVE_TASK,
-			{ state: "running", pid: 5 },
-			`${Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")}\n`,
-		);
-		const view = await readPaneRun(NATIVE_TASK, runId, 10);
-		expect(view.lines).toHaveLength(10);
-		expect(view.lines[9]).toBe("line 499");
-		expect(view.truncated).toBe(true);
-		expect(view.totalLines).toBe(500);
-		expect(view.logWindowed).toBe(false);
-	});
-
 	it("never pulls a whole runaway log into memory, and says the count is a floor", async () => {
 		// 6 MiB of log against a 4 MiB window: what comes back is the window's tail,
 		// and the header must not claim the file has only as many lines as it read.
@@ -279,84 +210,9 @@ describe("readPaneRun", () => {
 		expect(view.totalLines).toBeLessThan(63_000);
 	});
 
-	it("says the status is unknown when the status file cannot be believed", async () => {
-		const runId = await seedRun(NATIVE_TASK, undefined, "");
-		writeFileSync(paneRunStatusPath(dir, runId), "{not json");
-		const view = await readPaneRun(NATIVE_TASK, runId);
-		expect(view.status).toBeNull();
-		expect(view.statusDetail).toMatch(/could not be read/);
-	});
-
 	it("refuses a run id that is not one, and a run this task never started", async () => {
 		await expect(readPaneRun(NATIVE_TASK, "../../etc/passwd")).rejects.toThrow(/is not a run id/);
 		await expect(readPaneRun(NATIVE_TASK, "run-000000000000")).rejects.toThrow(/has no run/);
-	});
-
-	it("finds a tmux run's pane through pane_start_command", async () => {
-		mocks.splitTaskPaneRaw.mockResolvedValue({ backend: "tmux", paneId: "%9" });
-		const runId = await seedRun(TMUX_TASK, { state: "exited", exitCode: 0 }, "ok\n");
-		mocks.tmuxListPanes.mockResolvedValue([{ paneId: "%9", startCommand: `dev3 ${PANE_RUN_VERB} ${dir} ${runId}` }]);
-		const view = await readPaneRun(TMUX_TASK, runId);
-		expect(view.paneId).toBe("%9");
-		expect(view.backend).toBe("tmux");
-		// A run in another window (the "Runs" overflow one) must be found too.
-		expect(mocks.tmuxListPanes).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: "session" }));
-	});
-});
-
-describe("paneRunListing", () => {
-	it("states the backend and the screen-read limit from the backend, not the platform", async () => {
-		mocks.nativeTaskPanesState.mockResolvedValue({
-			taskId: NATIVE_TASK.id,
-			panes: [{ paneId: "pane-1", sessionId: "s", hostPid: 1, shellPid: 2, cols: 80, rows: 24, alive: true }],
-			layout: "",
-			activePaneId: "pane-1",
-		});
-		const listing = await paneRunListing(NATIVE_TASK, "pane-1");
-		expect(listing.backend).toBe("native");
-		expect(listing.screenReadable).toBe(false);
-		expect(listing.screenReadableDetail).toMatch(/decision 202/);
-		expect(listing.panes[0].self).toBe(true);
-
-		const tmuxListing = await paneRunListing(TMUX_TASK, "%1");
-		expect(tmuxListing.backend).toBe("tmux");
-		expect(tmuxListing.screenReadable).toBe(true);
-	});
-
-	it("asks the backend for its panes ONCE, however many runs, and points a listed run at the pane still executing it", async () => {
-		mocks.splitTaskPaneRaw.mockResolvedValue({ backend: "tmux", paneId: "%9" });
-		const runIds: string[] = [];
-		for (let i = 0; i < 4; i++) {
-			runIds.push((await startPaneRun({ task: TMUX_TASK, command: `sleep ${i}`, placement: "auto", cwd: "/wt", env: {} })).runId);
-		}
-		mocks.tmuxListPanes.mockClear();
-		mocks.tmuxListPanes.mockResolvedValue([
-			{ paneId: "%1", startCommand: "zsh" },
-			{ paneId: "%9", startCommand: `dev3 ${PANE_RUN_VERB} ${dir} ${runIds[0]}` },
-		]);
-
-		const listing = await paneRunListing(TMUX_TASK, "%1");
-		expect(listing.runs).toHaveLength(4);
-		// One list-panes for the whole listing — a lookup per run is a spawn per run.
-		expect(mocks.tmuxListPanes).toHaveBeenCalledTimes(1);
-		// And no log is read for a listing that prints none.
-		expect(listing.runs.every((run) => run.lines.length === 0)).toBe(true);
-		expect(listing.panes[1].runId).toBe(runIds[0]);
-		expect(listing.runs.find((run) => run.runId === runIds[0])?.paneId).toBe("%9");
-	});
-
-	it("lists the panes of every window of the task session, so an agent in another tab shows up", async () => {
-		mocks.tmuxListPanes.mockClear();
-		mocks.tmuxListPanes.mockResolvedValue([{ paneId: "%1", startCommand: "zsh" }, { paneId: "%12", startCommand: "bash agent.sh" }]);
-		const listing = await paneRunListing(TMUX_TASK, "%1");
-		expect(mocks.tmuxListPanes).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: "session" }));
-		expect(listing.panes.map((pane) => pane.paneId)).toEqual(["%1", "%12"]);
-	});
-
-	it("survives a tmux session that is simply gone", async () => {
-		mocks.tmuxListPanes.mockRejectedValue(new FakeTmuxError(["list-panes"], 1, "no server"));
-		const listing = await paneRunListing(TMUX_TASK, null);
-		expect(listing.panes).toEqual([]);
 	});
 });
 

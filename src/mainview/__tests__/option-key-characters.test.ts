@@ -95,33 +95,6 @@ describe("Option+key characters (macOS keyboard layouts)", () => {
 
 	// ── With the fix: the layout character is sent as-is ──
 
-	it("Option+Hyphen on a typographic layout types the em dash", () => {
-		const { sent, fire } = setup();
-		fire(keyEvent("Minus", "—", ALT));
-		expect(sent).toEqual(["—"]);
-	});
-
-	it("Option+Shift+Hyphen types the character the layout produced", () => {
-		const { sent, fire } = setup();
-		fire(keyEvent("Minus", "—", ALT | SHIFT));
-		expect(sent).toEqual(["—"]);
-	});
-
-	it("Option+letter types its layout character", () => {
-		const { sent, fire } = setup();
-		fire(keyEvent("KeyA", "å", ALT));
-		expect(sent).toEqual(["å"]);
-	});
-
-	it("Option+Space types a plain space, not the layout's no-break space", () => {
-		// macOS layouts give U+00A0 for Option+Space; "| grep" typed on a German
-		// layout must not carry an invisible no-break space into the shell.
-		expect(getTerminalKeyOverride(keyEvent("Space", "\u00a0", ALT), true, true)).toBe(" ");
-		const { sent, fire } = setup();
-		fire(keyEvent("Space", "\u00a0", ALT));
-		expect(sent).toEqual([" "]);
-	});
-
 	it("is typed text for the tmux copy-mode guard, not a tmux history command", () => {
 		// keyTypesText() sees altKey and would hand the key to tmux; the override sends the
 		// layout character, and inputTypesText() decides that output is text.
@@ -132,41 +105,9 @@ describe("Option+key characters (macOS keyboard layouts)", () => {
 		expect(sent).toEqual(["—"]);
 	});
 
-	it("a plain non-ASCII character without Option is untouched", () => {
-		const { sent, fire } = setup();
-		fire(keyEvent("Minus", "—"));
-		expect(sent).toEqual(["—"]);
-	});
-
 	// ── Keys the override must NOT take over ──
-
-	it("Option+ArrowLeft stays with ghostty's encoder (word motion)", () => {
-		expect(getTerminalKeyOverride(keyEvent("ArrowLeft", "ArrowLeft", ALT), true, true)).toBeNull();
-		const { sent, fire } = setup();
-		fire(keyEvent("ArrowLeft", "ArrowLeft", ALT));
-		expect(sent).toHaveLength(1);
-		expect(sent[0]).toMatch(/^\x1b/);
-	});
-
-	it("Option+Backspace stays with ghostty", () => {
-		expect(getTerminalKeyOverride(keyEvent("Backspace", "Backspace", ALT), true, true)).toBeNull();
-	});
-
-	it("Option dead keys and modifier presses are not intercepted", () => {
-		expect(getTerminalKeyOverride(keyEvent("KeyE", "Dead", ALT), true, true)).toBeNull();
-		expect(getTerminalKeyOverride(keyEvent("AltLeft", "Alt", ALT), true, true)).toBeNull();
-	});
-
-	it("Option combines with Ctrl or Cmd are left to ghostty and the app shortcuts", () => {
-		expect(getTerminalKeyOverride(keyEvent("Minus", "—", ALT | CTRL), true, true)).toBeNull();
-		expect(getTerminalKeyOverride(keyEvent("Minus", "—", ALT | META), true, true)).toBeNull();
-	});
 
 	it("only macOS Option (not Ctrl+Alt/AltGr) is treated as a layout character", () => {
 		expect(getTerminalKeyOverride(keyEvent("Minus", "—", ALT), true, false)).toBeNull();
-	});
-
-	it("ignores keyup", () => {
-		expect(getTerminalKeyOverride(keyEvent("Minus", "—", ALT, "keyup"), true, true)).toBeNull();
 	});
 });

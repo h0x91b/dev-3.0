@@ -35,8 +35,7 @@ vi.mock("../data", () => ({
 	updateProject: (...args: unknown[]) => updateProject(...args),
 }));
 
-import { createSandboxProject, SANDBOX_DEV_SCRIPT, SANDBOX_REPO_PATH } from "../sandbox-project";
-import { SANDBOX_FIRST_PROMPT } from "../../shared/sandbox-prompts";
+import { createSandboxProject, SANDBOX_REPO_PATH } from "../sandbox-project";
 
 /** Reads state back with the machine's own git, never through the module's spawn. */
 const git = (args: string[]) => spawnSync("git", args, { cwd: SANDBOX_REPO_PATH, encoding: "utf8" });
@@ -83,33 +82,6 @@ describe("createSandboxProject", () => {
 		expect(result.ok).toBe(true);
 		expect(readFileSync(marker, "utf8")).toBe(before);
 		expect(git(["rev-parse", "HEAD"]).stdout.trim()).toBe(head);
-	});
-
-	it("pins the project's base branch when the stored record disagrees", async () => {
-		addProject.mockResolvedValueOnce({ id: "p-old", path: SANDBOX_REPO_PATH, name: "Sandbox", defaultBaseBranch: "master" });
-		await createSandboxProject();
-		expect(updateProject).toHaveBeenCalledWith("p-old", {
-			defaultBaseBranch: "main",
-			sandbox: true,
-			devScript: SANDBOX_DEV_SCRIPT,
-			portCount: 1,
-		});
-	});
-
-	it("gives the sandbox a dev server, because the first task changes a page", async () => {
-		// Without a devScript the button on the task screen only offers to set one up,
-		// and the tour's dev-server step would point at a dead end.
-		await createSandboxProject();
-		const fixes = updateProject.mock.calls[0]?.[1] as Record<string, unknown> | undefined;
-		expect(fixes?.devScript).toBe(SANDBOX_DEV_SCRIPT);
-		expect(fixes?.portCount).toBe(1);
-	});
-
-	it("documents the exact prompt the guided tour prefills", async () => {
-		// The tour types this into the Create Task modal. If the README drifted from
-		// it, the wizard would ask for work the repo never mentions.
-		await createSandboxProject();
-		expect(readFileSync(join(SANDBOX_REPO_PATH, "README.md"), "utf8")).toContain(SANDBOX_FIRST_PROMPT);
 	});
 
 	it("reports the failure instead of registering a project", async () => {

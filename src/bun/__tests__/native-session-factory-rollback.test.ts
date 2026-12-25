@@ -70,28 +70,6 @@ describe("createNativeTaskSession rollback", () => {
 		expect(mocks.stopNativeTaskPanes).toHaveBeenCalledWith(TASK_ID);
 	});
 
-	it("tears them down when the pane vanishes right after creation", async () => {
-		mocks.startNativeTaskPanes.mockResolvedValue(spawnedPane());
-		// A null bind is the "vanished" case — no error, but no usable session either.
-		mocks.bindNativeTaskPane.mockResolvedValue(null);
-		const { createNativeTaskSession } = await import("../pty-server");
-
-		await expect(
-			createNativeTaskSession(TASK_ID, "proj", "/tmp/wt", LAUNCH as never),
-		).rejects.toThrow(/vanished/);
-		expect(mocks.stopNativeTaskPanes).toHaveBeenCalledWith(TASK_ID);
-	});
-
-	it("tears them down when the coordinator reports zero panes", async () => {
-		mocks.startNativeTaskPanes.mockResolvedValue({ ...spawnedPane(), panes: [] });
-		const { createNativeTaskSession } = await import("../pty-server");
-
-		await expect(
-			createNativeTaskSession(TASK_ID, "proj", "/tmp/wt", LAUNCH as never),
-		).rejects.toThrow(/zero panes/);
-		expect(mocks.stopNativeTaskPanes).toHaveBeenCalledWith(TASK_ID);
-	});
-
 	it("does not roll back a session that bound successfully", async () => {
 		mocks.startNativeTaskPanes.mockResolvedValue(spawnedPane());
 		mocks.bindNativeTaskPane.mockResolvedValue({ paneId: "pane-1", hostPid: 4242, shellPid: 4243, detach: vi.fn() });

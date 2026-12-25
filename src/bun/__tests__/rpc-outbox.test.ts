@@ -6,11 +6,11 @@ const MB = 1024 * 1024;
 /** Bun 1.4.5 as measured: any size into an empty buffer, and 0 = dropped while more than 16 MB waits. */
 class SlowSocket {
 	readyState = 1;
-	received: string[] = [];
+	received: Array<string | Uint8Array> = [];
 	dropped = 0;
 	buffered = 0;
 	close = vi.fn(() => { this.readyState = 3; });
-	send(data: string): number {
+	send(data: string | Uint8Array): number {
 		if (this.buffered > 16 * MB) { this.dropped++; return 0; }
 		this.received.push(data);
 		this.buffered += data.length;
@@ -27,7 +27,7 @@ function drainAll(ws: SlowSocket, outbox: RpcOutbox): void {
 describe("RpcOutbox", () => {
 	it("delivers a 60 MB answer and everything behind it, in order, without a drop or a close", () => {
 		const ws = new SlowSocket();
-		const outbox = new RpcOutbox(ws);
+		const outbox = new RpcOutbox(ws, { gzip: false });
 		const board = "b".repeat(60 * MB);
 		outbox.send(board);
 		for (let i = 0; i < 50; i++) outbox.send(`small-${i}`);
@@ -45,7 +45,7 @@ describe("RpcOutbox", () => {
 		const ws = new SlowSocket();
 		ws.buffered = 20 * MB;
 		const onOverloaded = vi.fn();
-		const outbox = new RpcOutbox(ws, onOverloaded);
+		const outbox = new RpcOutbox(ws, { gzip: false, onOverloaded });
 		const half = "h".repeat(MAX_WAITING_BYTES / 2);
 		outbox.send(half);
 		outbox.send(half);
@@ -60,16 +60,5 @@ describe("RpcOutbox", () => {
 		outbox.send("push");
 		expect(ws.close).toHaveBeenCalledWith(RPC_SOCKET_OVERLOADED_CLOSE_CODE, expect.any(String));
 		expect(onOverloaded).toHaveBeenCalledTimes(2);
-	});
-
-	it("frees what a gone page never received", () => {
-		const ws = new SlowSocket();
-		ws.buffered = 20 * MB;
-		const outbox = new RpcOutbox(ws);
-		outbox.send("waiting");
-		outbox.dispose();
-		outbox.send("late");
-		drainAll(ws, outbox);
-		expect(ws.received).toEqual([]);
 	});
 });

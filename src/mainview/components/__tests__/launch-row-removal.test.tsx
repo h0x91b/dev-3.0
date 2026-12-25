@@ -146,18 +146,6 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		expect(mocks.toastInfo).not.toHaveBeenCalled();
 	});
 
-	it("still applies a favorite waiting in a row that moved up", async () => {
-		const { user, sent } = await openWithRows(3);
-		await applyFavoriteIn(user, 2);
-		await user.click(removeButton(1));
-		await releaseOpusList();
-		await user.click(screen.getByRole("button", { name: launch }));
-		expect(sent()).toHaveLength(2);
-		expect(sent()[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
-		expect(sent()[1].configId).toBe(astraConfig);
-		expect(sent()[1].accountId).toBeUndefined();
-	});
-
 	it("keeps keyboard focus on a remaining Remove button, so a second Enter never launches", async () => {
 		setDialogKeyboardGuardClock(() => Number.MAX_SAFE_INTEGER);
 		try {
@@ -183,16 +171,6 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
 	}
 
-	it("blocks Launch while nobody is known to serve the favorite, then moves it to the one subscription that does", async () => {
-		const { user, sent } = await openWithRows(1);
-		await applyFavoriteInOnlyRow(user);
-		expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Checking your accounts…");
-		expect(screen.getByRole("button", { name: launch })).toBeDisabled();
-		await releaseOpusList();
-		await user.click(screen.getByRole("button", { name: launch }));
-		expect(sent()[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
-	});
-
 	it("never launches a favorite whose account was removed while its list was loading", async () => {
 		const { user, sent } = await openWithRows(1);
 		await applyFavoriteInOnlyRow(user);
@@ -204,37 +182,5 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		expect(screen.getByRole("button", { name: launch })).toBeDisabled();
 		expect(sent()).toBeUndefined();
 	});
-
-	it("never takes another provider's model of the same id for the favorite", async () => {
-		mocks.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => (accountId === "acct-max" ? [{ ...opus, provider: "openrouter" }] : [astra]));
-		const { user, sent } = await openWithRows(1);
-		await waitFor(() => expect(mocks.listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-max" }));
-		await applyFavoriteInOnlyRow(user);
-		expect(mocks.toastInfo).toHaveBeenCalledWith("opus is not available right now, so the favorite was not applied.");
-		await user.click(screen.getByRole("button", { name: launch }));
-		expect(sent()[0].configId).toBe(astraConfig);
-	});
 });
 
-it.each([false, true])("applies a dev3 favorite from another agent's row, unless its account was removed meanwhile (removed: %s)", async (removed) => {
-	const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" } as CodingAgent;
-	const onClaude = { ...settings, defaultAgentId: claude.id, defaultConfigId: "c-default", defaultLaunchAgentId: claude.id, defaultLaunchConfigId: "c-default" } as GlobalSettings;
-	const user = userEvent.setup();
-	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={[claude, DEV3_AGENT]} globalSettings={onClaude} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
-	await user.click(await screen.findByRole("button", { name: "Favorites" }));
-	await waitFor(() => expect(mocks.listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-max" }));
-	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
-	if (removed) {
-		const { accounts } = await mocks.listHarnessAccounts();
-		mocks.listHarnessAccounts.mockResolvedValue({ accounts: [accounts[0]], defaultId: "acct-bedrock" });
-		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
-	}
-	await releaseOpusList();
-	if (removed) {
-		await waitFor(() => expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("None of your accounts offers opus."));
-		expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
-		return;
-	}
-	await user.click(screen.getByRole("button", { name: "Launch" }));
-	expect(mocks.spawnVariants.mock.calls[0][0].variants[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
-});

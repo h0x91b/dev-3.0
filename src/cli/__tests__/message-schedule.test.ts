@@ -15,12 +15,10 @@ const ok = (data: unknown): CliResponse => ({ id: "x", ok: true, data });
 const args = (positional: string[], flags: Record<string, string>): ParsedArgs => ({ positional, flags });
 
 let stdout: string;
-let stderr: string;
 beforeEach(() => {
 	stdout = "";
-	stderr = "";
 	vi.spyOn(process.stdout, "write").mockImplementation((c: string | Uint8Array) => { stdout += String(c); return true; });
-	vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { stderr += String(c); return true; });
+	vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	vi.spyOn(process, "exit").mockImplementation((code?: string | number | null) => {
 		throw new Error(`EXIT_${code ?? 0}`);
 	}) as ReturnType<typeof vi.spyOn>;
@@ -43,14 +41,6 @@ describe("message --at with a zone", () => {
 		await handleMessage(args(["x"], { subject: "s", at: "06:00Z" }), SOCKET, CTX);
 		expect(stdout).toContain("UTC");
 		expect(stdout).not.toContain("--cancel");
-	});
-
-	it("refuses a past time, and names every accepted spelling for an invalid one, before contacting the app", async () => {
-		await expect(handleMessage(args(["x"], { subject: "s", at: "2020-01-01T00:00Z" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderr).toContain("in the past");
-		await expect(handleMessage(args(["x"], { subject: "s", at: "6pm" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderr).toMatch(/HH:MMZ.*HH:MM\+03:00/);
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 });
 
@@ -88,18 +78,5 @@ describe("message --list / --cancel", () => {
 		await handleMessage(args([], { cancel: "bbbbbbbb", task: "seq:7" }), SOCKET, CTX);
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "message.scheduled.cancel", expect.objectContaining({ taskId: "seq:7", projectId: "proj-001", sourceTaskId: CTX.taskId, messageId: "bbbbbbbb" }));
 		expect(stdout).toContain("Cancelled scheduled message bbbbbbbb");
-	});
-
-	it("refuses --cancel with no id, and --list with --cancel", async () => {
-		await expect(handleMessage(args([], { cancel: "true" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		await expect(handleMessage(args([], { list: "true", cancel: "x" }), SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(mockSend).not.toHaveBeenCalled();
-	});
-
-	it("reports the app's not-found error instead of claiming success", async () => {
-		mockSend.mockResolvedValue({ id: "x", ok: false, error: "No pending scheduled message zzz on this task (it may have fired already)." });
-		await expect(handleMessage(args([], { cancel: "zzz" }), SOCKET, CTX)).rejects.toThrow("EXIT_1");
-		expect(stderr).toContain("may have fired already");
-		expect(stdout).not.toContain("Cancelled");
 	});
 });

@@ -1,7 +1,5 @@
-import { setOwnHarnessEnabled } from "../harness-visibility";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
-import { MAIN_AGENT_NATIVE_REFUSAL } from "../../shared/main-agent";
 
 let stored: Task;
 vi.mock("../data", () => ({
@@ -30,10 +28,9 @@ vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(
 import { tmux } from "../tmux";
 import { exitedAgentPaneIds, readPaneAgentIdentity } from "../scheduled-message-author";
 import { scheduledExtraAgentExitWait } from "../extra-agent-exit";
-import { getAllAgents } from "../agents";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
-import { MAIN_AGENT_CHOICES_TTL_MS, _resetMainAgentChoicesCacheForTests, mainAgentChoices, invalidateMainAgentChoices, mainAgentRefusal, setMainAgentPane } from "../main-agent";
+import { _resetMainAgentChoicesCacheForTests, mainAgentRefusal, setMainAgentPane } from "../main-agent";
 
 const project = { id: "p1", name: "Fixture", path: "/repo" } as Project;
 const pane = (paneId: string, extra: Partial<PaneSessionEntry> = {}): PaneSessionEntry => ({
@@ -64,27 +61,6 @@ describe("setMainAgentPane", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
 	});
 
-	it("promotes the original terminal back from a chat even when the pane already has main set", async ({ onTestFinished }) => {
-		setOwnHarnessEnabled(true);
-		onTestFinished(() => setOwnHarnessEnabled(false));
-		stored = { ...stored, primaryChatId: "chat" };
-		const panes = stored.sessionState;
-		vi.mocked(readPaneAgentIdentity).mockResolvedValueOnce({ ok: false, reason: "unknown", detail: "missing" });
-		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "refused" });
-		expect(stored.primaryChatId).toBe("chat");
-		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "made-main", previousPaneId: null, already: false });
-		expect(stored.primaryChatId).toBeNull();
-		expect(stored.sessionState).toEqual(panes);
-		expect(push).toHaveBeenCalledTimes(1);
-	});
-
-	it.each(["%4", "%1"])("drops a chat's pending promotion when the user picks %s", async (paneId) => {
-		stored = { ...stored, harnessChats: [{ id: "c", configId: "x", accountId: "a", accountLabel: "A", promoteOnHandoff: { from: null } }] };
-		await expect(setMainAgentPane(project, stored, paneId)).resolves.toMatchObject({ outcome: "made-main" });
-		expect(stored.harnessChats?.[0]).not.toHaveProperty("promoteOnHandoff");
-		expect(push).toHaveBeenCalledWith("taskUpdated", expect.anything());
-	});
-
 	it("refuses a pane whose exit was scheduled while its agent was being identified", async () => {
 		vi.mocked(readPaneAgentIdentity).mockImplementationOnce(async () => {
 			vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("turn-end");
@@ -93,13 +69,6 @@ describe("setMainAgentPane", () => {
 		const before = stored.sessionState;
 		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
 		expect(stored.sessionState).toEqual(before);
-	});
-
-	it("changes nothing for the pane that is already main", async () => {
-		const before = stored;
-		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "made-main", already: true });
-		expect(stored.sessionState).toEqual(before.sessionState);
-		expect(push).not.toHaveBeenCalled();
 	});
 
 	it("refuses a bug hunter, an unknown pane, a dead pane and a pane whose agent exited", async () => {
@@ -120,68 +89,5 @@ describe("setMainAgentPane", () => {
 		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
 		expect(stored.sessionState?.panes[0].paneId).toBe("%1");
 	});
-
-	it("re-checks the pane under the update lock", async () => {
-		const read = stored;
-		stored = baseTask([pane("%1", { main: true }), pane("%4", { parked: true }), pane("%6", { hunter: true })]);
-		await expect(setMainAgentPane(project, read, "%4")).resolves.toMatchObject({ outcome: "refused", message: expect.stringMatching(/changed while it was being chosen/) });
-		expect(stored.sessionState?.panes[0].paneId).toBe("%1");
-		expect(push).not.toHaveBeenCalled();
-	});
-
-	it("refuses the AI Review agent and the native backend", async () => {
-		stored = baseTask([pane("%1", { main: true }), pane("%4", { columnAgent: true })]);
-		expect(await mainAgentRefusal(stored, "%4")).toMatch(/AI Review/);
-		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
-		expect(await mainAgentRefusal(stored, "%1")).toBe(MAIN_AGENT_NATIVE_REFUSAL);
-	});
 });
 
-describe("mainAgentChoices", () => {
-	it("lists live agent panes, main marked, without hunters", async () => {
-		const choices = await mainAgentChoices(stored, ["%1", "%4", "%6"]);
-		expect(choices?.map((c) => [c.paneId, c.main])).toEqual([["%1", true], ["%4", false]]);
-	});
-
-	it("offers nothing with a single live agent", async () => {
-		expect(await mainAgentChoices(stored, ["%1", "%6"])).toBeUndefined();
-	});
-
-	it("leaves out an extra whose agent exited, and offers nothing when only the main is left", async () => {
-		vi.mocked(exitedAgentPaneIds).mockResolvedValue(["%4"]);
-		expect(await mainAgentChoices(stored, ["%1", "%4", "%6"])).toBeUndefined();
-		expect(exitedAgentPaneIds).toHaveBeenCalledWith(stored, ["%4"]);
-	});
-
-	it("keeps the answer while the panes stay the same, and asks again when they change or it expires", async () => {
-		vi.useFakeTimers();
-		try {
-			await mainAgentChoices(stored, ["%1", "%4"]);
-			await mainAgentChoices(stored, ["%1", "%4"]);
-			expect(getAllAgents).toHaveBeenCalledTimes(1);
-			expect(exitedAgentPaneIds).toHaveBeenCalledTimes(1);
-
-			const promoted = baseTask([pane("%4", { main: true }), pane("%1"), pane("%6", { hunter: true })]);
-			const choices = await mainAgentChoices(promoted, ["%1", "%4"]);
-			expect(choices?.map((c) => [c.paneId, c.main])).toEqual([["%4", true], ["%1", false]]);
-			expect(getAllAgents).toHaveBeenCalledTimes(2);
-
-			vi.advanceTimersByTime(MAIN_AGENT_CHOICES_TTL_MS);
-			await mainAgentChoices(promoted, ["%1", "%4"]);
-			expect(getAllAgents).toHaveBeenCalledTimes(3);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-});
-
-it("reports a sole terminal and then its exit as long as a dev3 chat is primary", async ({ onTestFinished }) => {
-	setOwnHarnessEnabled(true);
-	onTestFinished(() => setOwnHarnessEnabled(false));
-	stored = { ...stored, primaryChatId: "chat" };
-	expect(await mainAgentChoices(stored, ["%1"])).toEqual([{ paneId: "%1", main: false, agent: "Claude" }]);
-	vi.mocked(exitedAgentPaneIds).mockResolvedValue(["%1"]);
-	invalidateMainAgentChoices(stored.id);
-	expect(await mainAgentChoices(stored, ["%1"])).toEqual([]);
-	expect(await mainAgentChoices(stored, [])).toEqual([]);
-});

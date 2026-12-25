@@ -2,6 +2,8 @@
 
 > Superseded in part on 2026-10-28 by `decisions/2026/10/28/claude-store-name-encoding.md`: Claude turns every non-alphanumeric character into `-` (not just `/` and `.`), and cuts and hashes names longer than 200 characters.
 
+> Reading strategy superseded on 2026-12-25 by `decisions/2026/12/25/conversation-search-reads-each-conversation-once.md`: one read per conversation, a raw match before parsing, a time budget.
+
 ## Context
 
 We wanted to let agents (and later the UI) search conversations from completed/cancelled tasks. The obvious corpus — the worktree — is gone: `moveTask` to a terminal status runs `git worktree remove --force` and nulls `task.worktreePath` (`task-lifecycle.ts`). The agent conversation transcripts, however, survive in each agent's own data dir.
@@ -14,7 +16,7 @@ Claude Code stores transcripts at `~/.claude/projects/<encoded-cwd>/*.jsonl`, wh
 
 - Pure core in `src/shared/conversation-search-core.ts` (encode, tokenize, word-boundary term counts, BM25 idf/score, exclusion set, recency multiplier, ranking).
 - I/O engine in `src/bun/conversation-search.ts` reads transcripts via a per-agent locator registry. Each locator maps a worktree cwd → transcript files: **Claude** is path-keyed (`~/.claude/projects/<encoded-cwd>`); **Codex** is date-bucketed (`~/.codex/sessions/.../rollout-*.jsonl`) with the cwd in the SessionMeta header, so we build a cwd→files index once per search by reading each rollout's first line; **Gemini** uses aliased dirs (`~/.gemini/tmp/<alias>`) whose real cwd lives in `.project_root`, indexed the same way. Pure JS file scan, no ripgrep dependency. Adding another agent = one locator.
-- Surfaced as `dev3 conversations search` (CLI, runs direct without the app) and a `searchConversations` RPC (for a future UI panel).
+- Surfaced as `dev3 conversations search` (CLI, runs direct without the app). A `searchConversations` RPC for a future UI panel was removed on 2026-12-25: nothing called it, and on the app's main thread it would freeze the window for as long as it reads, minutes for a project of thousands of tasks. A panel needs a worker.
 - **Ranking = BM25** over one "document" per task (transcript body + the task's curated meta: title, description, overview, notes). Meta is a boosted field (BM25F-lite, `META_FIELD_BOOST`). A bounded recency factor multiplies the BM25 score as a tie-breaker. Tasks are searchable by notes/overview alone, so a task with no surviving transcript still surfaces.
 
 ### Why hand-rolled BM25 (no library)

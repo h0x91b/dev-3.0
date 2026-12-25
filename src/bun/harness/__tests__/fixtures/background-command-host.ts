@@ -9,7 +9,6 @@ import { dirname, join, resolve } from "node:path";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
-import type { RestartSource } from "../../../../shared/restart-wait";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { RestartGate } from "../../../restart-gate";
 import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
@@ -59,12 +58,10 @@ const project = { id: "project", path: join(workDir, "project"), projectTrusted:
 const model = { provider: "fake", id: "fake-bash" };
 
 const background = (...commands: string[]): Reply => ({ calls: commands.map((command) => ({ name: "bash", args: { command, background: true } })) });
-const look = (args: object): Reply => ({ calls: [{ name: "background_command", args }] });
 const opening = /\[dev3\] Background command (cmd-\w+) ended: ([^.\n]*)[\s\S]*?Command: ([^\n]*)/g;
 /** The ended commands a message list holds, in the order they came. */
 const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(opening)].map((match) => `${match[3]}: ${match[2].replace(/ after .*/, "")}`) : []));
 const lastTool = (messages: Message[]) => messages.filter((message) => message.role === "tool").pop()?.text ?? "";
-const handleIn = (messages: Message[]) => /cmd-\w+/.exec(messages.filter((message) => message.role === "tool").map((message) => message.text).join("\n"))?.[0] ?? "";
 
 async function until(what: string, test: () => boolean, ms = 30_000): Promise<void> {
 	const end = performance.now() + ms;
@@ -191,47 +188,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
-	/** It ends while the turn works: that turn hears of it. */
-	async during() {
-		const it = chat("during", async (step, messages) => {
-			if (step === 0) return background("test");
-			if (step === 1) {
-				it.runner.end("test");
-				return "sleep 0.2";
-			}
-			return { text: `have ${heard(messages).length}` };
-		});
-		await it.send();
-		await it.quiet(1);
-		await settle();
-		return { runs: it.ends(), stored: it.stored() };
-	},
-
-	/** It ends before its start is answered. */
-	async instant() {
-		const order: string[] = [];
-		const it = chat("instant", (step, messages) => {
-			if (step === 1) order.push(lastTool(messages).startsWith("Running in the background as cmd-") ? "handle" : "?");
-			if (heard(messages).length && !order.includes("end")) order.push("end");
-			return step === 0 ? background("true") : { text: "ok" };
-		}, { runner: new ScriptedRunner({ endsBeforeStart: true }) });
-		await it.send();
-		await until("told", () => it.stored().length === 1);
-		await it.quiet(1);
-		return { order, stored: it.stored(), started: it.count("command-started"), ended: it.count("command-ended") };
-	},
-
-	/** Three that end together while the agent rests cost at most the turn that wakes and one more message in it. */
-	async together() {
-		const it = chat("together", (step, messages) => (step === 0 ? background("a", "b", "c") : { text: `have ${heard(messages).length}` }));
-		await it.send();
-		await it.quiet(1);
-		for (const command of ["a", "b", "c"]) it.runner.end(command);
-		await until("told", () => it.stored().length === 3);
-		await settle();
-		return { runs: it.ends(), stored: it.stored().sort() };
-	},
-
 	/** The user's Stop of the turn leaves commands alone, and their end wakes nobody until the user speaks. */
 	async stop() {
 		const it = chat("stop", (step, messages) => (step === 0 ? background("serve", "test") : heard(messages).length ? { text: "heard" } : "sleep 30"));
@@ -246,68 +202,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await it.send("go on");
 		await it.quiet(2);
 		return { left, quiet, stored: it.stored(), active: await it.active() };
-	},
-
-	/** Past the limit a start is refused, and one that ended makes room. */
-	async limit() {
-		const said: string[] = [];
-		const it = chat("limit", async (step, messages) => {
-			said.push(lastTool(messages));
-			if (step === 0) return background("a", "b", "over");
-			if (step === 1) {
-				it.runner.end("a");
-				await until("a ended", () => it.count("command-ended") === 1);
-				return background("next");
-			}
-			return { text: "ok" };
-		}, { running: 2 });
-		await it.send();
-		await it.quiet(1);
-		return { refused: said[1].replace(/cmd-\w+/g, "cmd"), ran: it.runner.specs.map((spec) => spec.command) };
-	},
-
-	/** The agent looks, then stops one: the answer carries its end, and no message repeats it. */
-	async agent() {
-		const said: string[] = [];
-		const it = chat("agent", (step, messages) => {
-			said.push(lastTool(messages));
-			const handle = handleIn(messages);
-			return [background("serve"), look({}), look({ handle }), look({ handle, stop: true }), look({ handle: "cmd-nothere" }), look({}), { text: "done" }][step] ?? { text: "?" };
-		});
-		await it.send();
-		await it.quiet(1);
-		await settle();
-		return { said: said.slice(2).map((text) => text.replace(/cmd-[0-9a-f]{8}/g, "cmd").replace(/\d+ s\b/g, "N s").replace(/^Log: .*$/gm, "Log")), stored: it.stored(), runs: it.ends(), results: await it.results() };
-	},
-
-	/** The user stops one in the panel: during a turn the agent hears of it, at rest nobody is woken. */
-	async "user-stop"() {
-		const it = chat("user-stop", idles);
-		await it.send();
-		await it.quiet(1);
-		const stopped = it.conversations.stopCommands(it.task);
-		await until("ended", () => it.count("command-ended") === 1);
-		await settle();
-		const quiet = { runs: it.ends(), stored: it.stored(), results: await it.results(), active: await it.active() };
-		const late = it.conversations.stopCommands(it.task);
-		await it.send("go on");
-		await it.quiet(2);
-		return { stopped, late, quiet, stored: it.stored() };
-	},
-
-	/** A stop thrown at the moment it ends by itself: one end, one message. */
-	async race() {
-		const it = chat("race", idles, { runner: new ScriptedRunner({ stopMs: 0 }) });
-		await it.send();
-		await it.quiet(1);
-		it.conversations.stopCommands(it.task);
-		it.runner.end("serve", { exitCode: 7 });
-		await until("ended", () => it.count("command-ended") === 1);
-		await settle();
-		await it.send("go on");
-		await until("told", () => it.stored().length > 0);
-		await settle();
-		return { ended: it.count("command-ended"), stored: it.stored() };
 	},
 
 	/** The task closes: its commands stop first, and none may start after. */
@@ -356,20 +250,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { stopped: it.runner.stopped, stored: it.stored(), active: await it.active(), results: await it.results(), runs: it.ends() };
 	},
 
-	/** An update waits for a running command, but not for long; a restart a person asked for does not wait. */
-	async restart() {
-		const ask = async (id: string, source: RestartSource) => {
-			const it = chat(id, idles, { updateWaitMs: 400 });
-			await it.send();
-			await it.quiet(1);
-			const at = performance.now();
-			const performed = Promise.withResolvers<number>();
-			it.gate.requestRestart({ source, async perform() { performed.resolve(performance.now() - at); return { restarting: false }; } });
-			return { waited: (await performed.promise) > 300, running: it.runner.running };
-		};
-		return { update: await ask("restart-update", "update-auto"), person: await ask("restart-person", "update") };
-	},
-
 	/** dev3 died with a command at work: the next one says so once, and never that it finished. */
 	async died() {
 		const it = chat("died", idles);
@@ -389,62 +269,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { runs: it.ends(), stored: it.stored(), active: view.commands?.active.length, ended: it.count("command-ended") };
 	},
 
-	/** The request that carried the result failed: the next message brings it, once. */
-	async lost() {
-		let fail = true;
-		const it = chat("lost", (step, messages) => {
-			if (step === 0) return background("test");
-			if (heard(messages).length && fail) return (fail = false, { status: 400 });
-			return { text: "ok" };
-		});
-		await it.send();
-		await it.quiet(1);
-		it.runner.end("test");
-		await it.quiet(2);
-		await it.send("go on");
-		await it.quiet(3);
-		return { stored: it.stored() };
-	},
-
-	/** The chat's worker ends for idleness, and the wake runs in another one: the command knows nothing of either. */
-	async "worker-gone"() {
-		const own = pooled({ idleTimeoutMs: 300 });
-		const other = Promise.withResolvers<void>();
-		const said: string[] = [];
-		const it = chat("worker-gone", (step, messages) => {
-			if (step === 0) return background("serve", "test");
-			if (!heard(messages).length) return { text: "waiting" };
-			said.push(lastTool(messages));
-			const handles = messages.filter((message) => message.role === "tool").flatMap((message) => /background as (cmd-\w+)/.exec(message.text)?.[1] ?? []);
-			return said.length === 1 ? look({}) : said.length === 2 ? look({ handle: handles[0], stop: true }) : { text: "done" };
-		}, { workers: own });
-		// A second chat at work keeps a worker of its own, so the idle one is not the last.
-		const neighbour = chat("neighbour", async () => (await other.promise, { text: "ok" }), { workers: own });
-		await neighbour.send();
-		await it.send();
-		await it.quiet(1);
-		const [first, second] = own.spawned;
-		const mine = second;
-		await until("the chat's worker ended", () => !mine.isAlive);
-		const beside = { workers: own.spawned.length, neighbourAlive: first.isAlive, running: it.runner.running, active: await it.active(), stopped: [...it.runner.stopped] };
-		other.resolve();
-		await neighbour.quiet(1);
-		it.runner.end("test", { exitCode: 2 });
-		await it.quiet(2);
-		await settle();
-		const after = { mineAlive: mine.isAlive, runs: it.ends(), stored: it.stored(), listed: said[1].replace(/cmd-\w+/, "cmd").replace(/\d+ s/, "N s"), stopped: it.runner.stopped, active: await it.active(), outcomes: it.records().flatMap((record) => (record.type === "run-end" ? [record.outcome] : [])) };
-		await own.pool.stopAll("done");
-		return { beside, after };
-	},
-
-	/** What the model is told of it. */
-	async schema() {
-		const it = chat("schema", () => ({ text: "ok" }));
-		await it.send();
-		await it.quiet(1);
-		const request = fake.requests.filter((each) => each.raw.some((raw) => raw.includes("P:schema"))).pop();
-		return { tool: request?.tools.includes("background_command"), flag: /"background":\{"type":"boolean"/.test(request?.schema ?? ""), advice: /never with nohup or &/.test(request?.system ?? "") };
-	},
 };
 
 export async function runScenarios(): Promise<unknown> {

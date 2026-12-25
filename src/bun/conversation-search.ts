@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { readTranscriptWindow } from "./transcript-window";
+import { readTranscriptWindow, transcriptPieces } from "./transcript-window";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import type { TaskStatus } from "../shared/types";
 import { withoutTopicLine } from "../shared/harness-answer-topics";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
@@ -9,20 +9,21 @@ import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { hideRemovedWords } from "./harness/discussion-erase";
 import { isHarnessSessionFile } from "./harness/ledger";
 import { storedImageOf } from "./harness/stored-images";
-import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
+import { claudeProjectRoots, codexSessionRoots } from "./agent-store-roots";
 import {
 	bm25Score,
 	CLAUDE_STORE_NAME_MAX,
 	claudeEncodePath,
-	claudeProjectsDir,
 	computeExclusionSet,
 	countTermFrequencies,
 	countWords,
 	DEFAULT_SEARCH_STATUSES,
 	findClaudeStoreName,
+	firstTokenIndex,
 	idf,
 	META_FIELD_BOOST,
 	rankMatches,
+	rawTextPattern,
 	reconstructWorktreePath,
 	recencyMultiplier,
 	tokenizeQuery,
@@ -47,6 +48,8 @@ const MAX_SNIPPETS_PER_TASK = 3;
 const SNIPPET_WINDOW = 140;
 /** Max bytes read to recover a session-header line (codex SessionMeta is the first line). */
 const HEADER_READ_BYTES = 64 * 1024;
+const DUMP_HEADER_BYTES = 8 * 1024;
+const RELEASE_EVERY_BYTES = 128 * 1024 * 1024;
 
 /** worktree cwd → transcript file paths, built once per search for non-path-keyed stores. */
 type WorktreeIndex = Map<string, string[]>;
@@ -64,8 +67,10 @@ interface TranscriptLocator {
 	 * keyed by task instead of path (dev3's own conversation folder).
 	 */
 	filesForWorktree(worktreePath: string, home: string, index: WorktreeIndex | null, task?: TaskStoreContext): string[];
-	/** Parse a transcript file into searchable message texts (one unit per message). */
-	extractUnits(filePath: string): string[];
+	/** The store writes one JSON document per file, so its text cannot be cut at line ends. */
+	wholeFile?: true;
+	/** Parse a transcript's text, or whole lines of it, into searchable message texts (one unit per message). */
+	extractUnits(content: string, filePath: string): string[];
 }
 
 /** What locates a task-keyed store: the task, its project, and the dev3 home that holds its data. */
@@ -96,16 +101,13 @@ function readFileSafe(path: string): string | null {
 	}
 }
 
-/** Read just the first line of a (possibly large) file without loading it whole. */
-function readFirstLine(path: string): string | null {
+/** The first `maxBytes` of a (possibly large) file. */
+function readHead(path: string, maxBytes: number): string | null {
 	let fd: number | null = null;
 	try {
 		fd = openSync(path, "r");
-		const buf = Buffer.alloc(HEADER_READ_BYTES);
-		const bytes = readSync(fd, buf, 0, HEADER_READ_BYTES, 0);
-		const text = buf.toString("utf-8", 0, bytes);
-		const nl = text.indexOf("\n");
-		return nl === -1 ? text : text.slice(0, nl);
+		const buf = Buffer.alloc(maxBytes);
+		return buf.toString("utf-8", 0, readSync(fd, buf, 0, maxBytes, 0));
 	} catch {
 		return null;
 	} finally {
@@ -117,6 +119,14 @@ function readFirstLine(path: string): string | null {
 			}
 		}
 	}
+}
+
+/** Read just the first line of a (possibly large) file without loading it whole. */
+function readFirstLine(path: string): string | null {
+	const text = readHead(path, HEADER_READ_BYTES);
+	if (text === null) return null;
+	const nl = text.indexOf("\n");
+	return nl === -1 ? text : text.slice(0, nl);
 }
 
 function textFromBlocks(content: unknown, wanted: (type: string) => boolean): string {
@@ -140,7 +150,7 @@ function textFromBlocks(content: unknown, wanted: (type: string) => boolean): st
  * set: a conversation that ran under a second account is history all the same.
  */
 export function claudeTranscriptDirs(workingDir: string, home: string): string[] {
-	return claudeConfigDirs(home).map((configDir) => claudeStoreDir(claudeProjectsDir(configDir), workingDir));
+	return claudeProjectRoots(home).map((projectsDir) => claudeStoreDir(projectsDir, workingDir));
 }
 
 /**
@@ -163,12 +173,27 @@ export function claudeStoreDir(projectsDir: string, workingDir: string): string 
 
 const claudeLocator: TranscriptLocator = {
 	kind: "claude",
-	filesForWorktree(worktreePath, home) {
-		return claudeTranscriptDirs(worktreePath, home).flatMap(jsonlFilesIn);
+	// Store name → its dirs, so a search over thousands of tasks lists each root once.
+	buildIndex(home) {
+		const index: WorktreeIndex = new Map();
+		for (const root of claudeProjectRoots(home)) {
+			let names: string[];
+			try {
+				names = readdirSync(root);
+			} catch {
+				continue;
+			}
+			for (const name of names) index.set(name, [...(index.get(name) ?? []), `${root}/${name}`]);
+		}
+		return index;
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	filesForWorktree(worktreePath, home, index) {
+		const name = claudeEncodePath(worktreePath);
+		// A cut name may carry another hash than ours.
+		const dirs = name.length > CLAUDE_STORE_NAME_MAX ? claudeTranscriptDirs(worktreePath, home) : index?.get(name) ?? [];
+		return dirs.flatMap(jsonlFilesIn);
+	},
+	extractUnits(content) {
 		const units: string[] = [];
 		for (const line of content.split("\n")) {
 			if (!line.trim()) continue;
@@ -230,9 +255,7 @@ const codexLocator: TranscriptLocator = {
 	filesForWorktree(worktreePath, _home, index) {
 		return index?.get(worktreePath) ?? [];
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	extractUnits(content) {
 		const units: string[] = [];
 		for (const line of content.split("\n")) {
 			if (!line.trim()) continue;
@@ -256,6 +279,7 @@ const codexLocator: TranscriptLocator = {
 
 const geminiLocator: TranscriptLocator = {
 	kind: "gemini",
+	wholeFile: true,
 	buildIndex(home) {
 		const root = `${home}/.gemini/tmp`;
 		if (!existsSync(root)) return null;
@@ -287,9 +311,7 @@ const geminiLocator: TranscriptLocator = {
 	filesForWorktree(worktreePath, _home, index) {
 		return index?.get(worktreePath) ?? [];
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	extractUnits(content) {
 		let parsed: Record<string, unknown>;
 		try {
 			parsed = JSON.parse(content) as Record<string, unknown>;
@@ -362,9 +384,7 @@ const cursorLocator: TranscriptLocator = {
 		if (!existsSync(`${derived}/.workspace-trusted`)) dirs.add(derived);
 		return [...dirs].flatMap(cursorTranscriptsIn);
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	extractUnits(content) {
 		const units: string[] = [];
 		for (const line of content.split("\n")) {
 			if (!line.trim()) continue;
@@ -389,6 +409,7 @@ const cursorLocator: TranscriptLocator = {
 
 const dumpLocator: TranscriptLocator = {
 	kind: "dev3-dump",
+	wholeFile: true,
 	filesForWorktree(worktreePath) {
 		const container = worktreePath.slice(0, worktreePath.lastIndexOf("/"));
 		if (!container) return [];
@@ -400,9 +421,7 @@ const dumpLocator: TranscriptLocator = {
 			return [];
 		}
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	extractUnits(content) {
 		let dump: { turns?: { events?: { kind?: string; text?: unknown }[] }[] };
 		try {
 			dump = JSON.parse(content) as typeof dump;
@@ -420,6 +439,16 @@ const dumpLocator: TranscriptLocator = {
 	},
 };
 
+/** The transcript a dump was made from; it stands in the dump's header, before the turns. */
+function dumpSourcePath(dumpFile: string): string | null {
+	const found = readHead(dumpFile, DUMP_HEADER_BYTES)?.match(/"sourcePath":\s*("(?:[^"\\]|\\.)*")/);
+	try {
+		return found ? (JSON.parse(found[1]) as string) : null;
+	} catch {
+		return null;
+	}
+}
+
 /** The words of a message, without the sentence that stands for an image kept in a file. */
 const withoutStoredImages = (content: unknown) => (Array.isArray(content) ? content.filter((block) => !storedImageOf(block)) : content);
 
@@ -431,9 +460,7 @@ const dev3Locator: TranscriptLocator = {
 		if (!task || task.agentId !== DEV3_AGENT_ID) return [];
 		return jsonlFilesIn(harnessTaskDataDir(task.dev3Home, task.project, task.taskId)).filter((file) => isHarnessSessionFile(file, task.taskId));
 	},
-	extractUnits(filePath) {
-		const content = readFileSafe(filePath);
-		if (!content) return [];
+	extractUnits(content, filePath) {
 		const units: string[] = [];
 		const shown = hideRemovedWords(dirname(filePath));
 		for (const line of content.split("\n")) {
@@ -512,18 +539,26 @@ export interface SearchConversationsParams {
 	/** Statuses to search; defaults to terminal (completed + cancelled). */
 	statuses?: TaskStatus[];
 	limit?: number;
+	/** Stop reading transcripts after this long; titles, overviews and notes are always searched. Absent = read all. */
+	budgetMs?: number;
+	/** Called before each task's transcripts are read. */
+	onProgress?(searched: number, total: number): void;
+	/** Milliseconds clock behind `budgetMs`. */
+	clock?(): number;
 	home?: string;
 	dev3Home?: string;
 	nowMs?: number;
 }
 
+export interface ConversationSearchResult {
+	matches: ConversationMatch[];
+	/** Tasks whose transcripts were read, out of those that have any; the ones left out are the oldest. */
+	searchedTasks: number;
+	totalTasks: number;
+}
+
 function buildSnippet(text: string, tokens: string[]): string | null {
-	const lower = text.toLowerCase();
-	let idx = -1;
-	for (const token of tokens) {
-		const found = lower.indexOf(token);
-		if (found !== -1 && (idx === -1 || found < idx)) idx = found;
-	}
+	const idx = firstTokenIndex(text, tokens);
 	if (idx === -1) return null;
 	const start = Math.max(0, idx - Math.floor(SNIPPET_WINDOW / 3));
 	const end = Math.min(text.length, start + SNIPPET_WINDOW);
@@ -549,7 +584,8 @@ interface TaskAggregate {
 	termFreqs: number[];
 	/** Document length in word tokens (body + meta), for BM25 normalization. */
 	docLength: number;
-	/** Raw (unboosted) occurrence counts, for informational output. */
+	files: SearchableFile[];
+	/** Unboosted occurrence counts, for informational output. */
 	bodyMatches: number;
 	metaMatches: number;
 	metaSnippet: string | null;
@@ -573,10 +609,106 @@ function metaTextFor(task: EngineTask): string {
 	return [...new Set(parts)].join("\n");
 }
 
-export function searchConversations(params: SearchConversationsParams): ConversationMatch[] {
-	const tokens = tokenizeQuery(params.query);
-	if (tokens.length === 0) return [];
+/** One transcript to search. */
+interface SearchableFile {
+	locator: TranscriptLocator;
+	/** The file that is read. */
+	path: string;
+	/** The file named in the results: the full transcript, also when its smaller dump was read. */
+	shownPath: string;
+	mtimeMs: number;
+	sizeBytes: number;
+}
 
+/**
+ * The files that hold a task's conversation, each conversation once. A dump keeps every message of its transcript at a
+ * fraction of the size (tool output is cut), so it is read instead unless the transcript changed after it was written.
+ */
+function searchableFiles(found: { locator: TranscriptLocator; path: string }[]): SearchableFile[] {
+	const files = found.flatMap(({ locator, path }): SearchableFile[] => {
+		try {
+			const { mtimeMs, size } = statSync(path);
+			return [{ locator, path, shownPath: path, mtimeMs, sizeBytes: size }];
+		} catch {
+			return [];
+		}
+	});
+	const transcripts = new Map(files.filter((file) => file.locator !== dumpLocator).map((file) => [basename(file.path), file]));
+	const covered = new Set<SearchableFile>();
+	for (const dump of files) {
+		if (dump.locator !== dumpLocator || transcripts.size === 0) continue;
+		const source = dumpSourcePath(dump.path);
+		const transcript = source ? transcripts.get(basename(source)) : undefined;
+		if (!transcript) continue;
+		if (dump.mtimeMs < transcript.mtimeMs) {
+			covered.add(dump);
+			continue;
+		}
+		covered.add(transcript);
+		dump.shownPath = transcript.path;
+		dump.mtimeMs = transcript.mtimeMs;
+	}
+	return files.filter((file) => !covered.has(file));
+}
+
+/** Frees the texts already searched: in one long synchronous pass Bun lets gigabytes of them pile up. */
+function memoryRelease(): (bytes: number) => void {
+	let held = 0;
+	return (bytes) => {
+		held += bytes;
+		if (held < RELEASE_EVERY_BYTES || typeof Bun === "undefined") return;
+		held = 0;
+		Bun.gc(true);
+	};
+}
+
+/** A transcript's text a few megabytes at a time; nothing once it cannot be read. */
+function* piecesOf(file: SearchableFile): Generator<string> {
+	try {
+		if (file.locator.wholeFile) yield readTranscriptWindow(file.path).text;
+		else yield* transcriptPieces(file.path);
+	} catch {
+		// Gone or unreadable: what was read before still counts.
+	}
+}
+
+/** Read one transcript into its task's document. `mentioned` is tested on the raw text, before any JSON is parsed. */
+function addTranscript(agg: TaskAggregate, file: SearchableFile, tokens: string[], mentioned: RegExp): void {
+	let mentions = false;
+	for (const piece of piecesOf(file)) {
+		mentions = mentioned.test(piece);
+		if (mentions) break;
+	}
+	if (!mentions) return;
+	let words = 0;
+	let hits = 0;
+	for (const piece of piecesOf(file)) {
+		for (const text of file.locator.extractUnits(piece, file.path)) {
+			words += countWords(text);
+			const lineTfs = countTermFrequencies(text, tokens);
+			const lineHits = lineTfs.reduce((a, b) => a + b, 0);
+			if (lineHits === 0) continue;
+			hits += lineHits;
+			lineTfs.forEach((count, i) => (agg.termFreqs[i] += count));
+			const key = lineKey(text);
+			const existing = agg.lines.get(key);
+			if (existing) existing.hits += lineHits;
+			else agg.lines.set(key, { hits: lineHits, snippet: buildSnippet(text, tokens) ?? text.slice(0, SNIPPET_WINDOW) });
+		}
+	}
+	if (hits === 0) return;
+	agg.docLength += words;
+	agg.bodyMatches += hits;
+	agg.transcriptPaths.push(file.shownPath);
+	agg.lastActivityMs = Math.max(agg.lastActivityMs ?? 0, file.mtimeMs);
+}
+
+export function searchConversations(params: SearchConversationsParams): ConversationSearchResult {
+	const tokens = tokenizeQuery(params.query);
+	if (tokens.length === 0) return { matches: [], searchedTasks: 0, totalTasks: 0 };
+
+	const clock = params.clock ?? Date.now;
+	const deadline = clock() + (params.budgetMs ?? Number.POSITIVE_INFINITY);
 	const home = params.home ?? homedir();
 	const dev3Home = params.dev3Home ?? `${home}/.dev3.0`;
 	const nowMs = params.nowMs ?? Date.now();
@@ -588,10 +720,7 @@ export function searchConversations(params: SearchConversationsParams): Conversa
 	// Build each non-path-keyed locator's worktree→files index once per search.
 	const locatorIndices = LOCATORS.map((loc) => (loc.buildIndex ? loc.buildIndex(home) : null));
 
-	// Pass 1 — build one BM25 "document" per candidate task: per-term frequencies
-	// (body + meta*boost), document length, and matched lines for snippets. The
-	// corpus is every candidate (even non-matching ones) so IDF and average length
-	// reflect the real distribution — this is what makes common terms decay.
+	// Pass 1 — one BM25 "document" per candidate task, from its curated text first: it is in memory and always complete.
 	const aggregates: TaskAggregate[] = [];
 	for (const task of params.tasks) {
 		if (exclusion.has(task.id)) continue;
@@ -599,83 +728,63 @@ export function searchConversations(params: SearchConversationsParams): Conversa
 
 		const metaText = metaTextFor(task);
 		const metaTfs = countTermFrequencies(metaText, tokens);
-		const metaLen = countWords(metaText);
-		const metaHasMatch = metaTfs.some((c) => c > 0);
-		const metaSnippet = metaHasMatch ? buildSnippet(metaText, tokens) : null;
-
-		const worktreePath = reconstructWorktreePath(dev3Home, params.project, task);
-		const bodyTfs = new Array(tokens.length).fill(0);
-		let bodyLen = 0;
-		const lines = new Map<string, MatchedLine>();
-		let lastActivityMs: number | null = null;
-		const transcriptPaths: string[] = [];
-
-		for (let li = 0; li < LOCATORS.length; li++) {
-			const locator = LOCATORS[li];
-			const store = { taskId: task.id, agentId: task.agentId, project: params.project, dev3Home };
-			for (const file of locator.filesForWorktree(worktreePath, home, locatorIndices[li], store)) {
-				let mtimeMs = 0;
-				try {
-					mtimeMs = statSync(file).mtimeMs;
-				} catch {
-					continue;
-				}
-				let fileMatched = false;
-				for (const text of locator.extractUnits(file)) {
-					bodyLen += countWords(text);
-					const lineTfs = countTermFrequencies(text, tokens);
-					let lineHits = 0;
-					for (let i = 0; i < tokens.length; i++) {
-						bodyTfs[i] += lineTfs[i];
-						lineHits += lineTfs[i];
-					}
-					if (lineHits === 0) continue;
-					fileMatched = true;
-					const key = lineKey(text);
-					const existing = lines.get(key);
-					if (existing) {
-						existing.hits += lineHits;
-					} else {
-						lines.set(key, { hits: lineHits, snippet: buildSnippet(text, tokens) ?? text.slice(0, SNIPPET_WINDOW) });
-					}
-				}
-				if (fileMatched) {
-					transcriptPaths.push(file);
-					lastActivityMs = lastActivityMs == null ? mtimeMs : Math.max(lastActivityMs, mtimeMs);
-				}
-			}
-		}
-
-		const docLength = bodyLen + metaLen;
-		if (docLength === 0) continue;
-
-		const termFreqs = tokens.map((_, i) => bodyTfs[i] + metaTfs[i] * META_FIELD_BOOST);
-		const bodyMatches = bodyTfs.reduce((a: number, b: number) => a + b, 0);
 		const metaMatches = metaTfs.reduce((a, b) => a + b, 0);
-		aggregates.push({ task, termFreqs, docLength, bodyMatches, metaMatches, metaSnippet, lastActivityMs, transcriptPaths, lines });
+		const worktreePath = reconstructWorktreePath(dev3Home, params.project, task);
+		const store = { taskId: task.id, agentId: task.agentId, project: params.project, dev3Home };
+		const files = searchableFiles(LOCATORS.flatMap((locator, i) =>
+			locator.filesForWorktree(worktreePath, home, locatorIndices[i], store).map((path) => ({ locator, path }))));
+		if (!metaText && files.length === 0) continue;
+		aggregates.push({
+			task,
+			files,
+			termFreqs: metaTfs.map((count) => count * META_FIELD_BOOST),
+			docLength: countWords(metaText),
+			bodyMatches: 0,
+			metaMatches,
+			metaSnippet: metaMatches > 0 ? buildSnippet(metaText, tokens) : null,
+			lastActivityMs: null,
+			transcriptPaths: [],
+			lines: new Map(),
+		});
 	}
 
-	if (aggregates.length === 0) return [];
+	// Pass 2 — the transcripts, newest conversation first, until the budget runs out.
+	const mentioned = rawTextPattern(tokens);
+	const newest = (agg: TaskAggregate) => Math.max(...agg.files.map((file) => file.mtimeMs));
+	const withFiles = aggregates.filter((agg) => agg.files.length > 0).sort((a, b) => newest(b) - newest(a));
+	const release = memoryRelease();
+	let searchedTasks = 0;
+	for (const agg of withFiles) {
+		if (clock() >= deadline) break;
+		params.onProgress?.(searchedTasks, withFiles.length);
+		for (const file of agg.files) {
+			addTranscript(agg, file, tokens, mentioned);
+			release(file.sizeBytes);
+		}
+		searchedTasks++;
+	}
+	const coverage = { searchedTasks, totalTasks: withFiles.length };
 
-	// Corpus statistics for BM25.
-	const totalDocs = aggregates.length;
-	const docFreq = tokens.map((_, i) => aggregates.reduce((n, agg) => n + (agg.termFreqs[i] > 0 ? 1 : 0), 0));
-	const idfs = docFreq.map((df) => idf(df, totalDocs));
-	const avgDocLength = aggregates.reduce((sum, agg) => sum + agg.docLength, 0) / totalDocs;
+	// Corpus statistics for BM25. The average length is that of the matching documents: a transcript that mentions no
+	// token is never parsed, so its length is unknown.
+	const matching = aggregates.filter((agg) => agg.termFreqs.some((tf) => tf > 0));
+	if (matching.length === 0) return { matches: [], ...coverage };
+	const idfs = tokens.map((_, i) => idf(matching.filter((agg) => agg.termFreqs[i] > 0).length, aggregates.length));
+	const avgDocLength = matching.reduce((sum, agg) => sum + agg.docLength, 0) / matching.length;
 
 	// Boilerplate for snippet display only: a matched line recurring across tasks
 	// (injected skill/CLI text). BM25 IDF already handles its weight in scoring.
 	const taskCountByKey = new Map<string, number>();
-	for (const agg of aggregates) {
+	for (const agg of matching) {
 		for (const key of agg.lines.keys()) {
 			taskCountByKey.set(key, (taskCountByKey.get(key) ?? 0) + 1);
 		}
 	}
 	const isBoilerplate = (key: string): boolean => (taskCountByKey.get(key) ?? 0) > 1;
 
-	// Pass 2 — BM25 score × recency tie-breaker; pick densest non-boilerplate snippets.
+	// Pass 3 — BM25 score × recency tie-breaker; pick densest non-boilerplate snippets.
 	const matches: ConversationMatch[] = [];
-	for (const agg of aggregates) {
+	for (const agg of matching) {
 		const relevance = bm25Score(agg.termFreqs, idfs, agg.docLength, avgDocLength);
 		if (relevance <= 0) continue;
 		const recency = agg.lastActivityMs == null ? 1 : recencyMultiplier(nowMs - agg.lastActivityMs, nowMs);
@@ -707,5 +816,5 @@ export function searchConversations(params: SearchConversationsParams): Conversa
 		});
 	}
 
-	return rankMatches(matches, limit);
+	return { matches: rankMatches(matches, limit), ...coverage };
 }

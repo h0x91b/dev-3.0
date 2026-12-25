@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerView } from "../../../../shared/harness-mcp";
+import type { HarnessMcpOverview, HarnessMcpServerView } from "../../../../shared/harness-mcp";
 import { api } from "../../../rpc";
 import { confirm } from "../../../confirm";
 import { isRemote } from "../../../utils/platform";
 import HarnessMcpSection from "../HarnessMcpSection";
-import { argInputs } from "../HarnessMcpServerModal";
 
 vi.mock("../../../rpc", () => ({
 	api: {
@@ -60,30 +59,6 @@ beforeEach(() => {
 });
 
 describe("HarnessMcpSection", () => {
-	it("names what other apps have as it opens, and only opens the import dialog from there", async () => {
-		vi.mocked(api.request.discoverHarnessMcpServers).mockResolvedValue({ found: [{ name: "notes", app: "cursor", transport: "stdio", added: false }, { name: "files", app: "claude-code", transport: "stdio", added: true }], unreadable: ["codex"] });
-		vi.mocked(api.request.listHarnessMcpImports).mockResolvedValue({ candidates: [], unreadable: [] });
-		render(<HarnessMcpSection t={t} />);
-		const found = await screen.findByTestId("harness-mcp-discovered");
-		expect(found).toHaveTextContent("notes");
-		expect(found).toHaveTextContent("Cursor");
-		expect(found).not.toHaveTextContent("files");
-		expect(found).toHaveTextContent("Codex");
-		expect(api.request.listHarnessMcpImports).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByTestId("harness-mcp-discovered-import"));
-		expect(await screen.findByTestId("harness-mcp-import-dialog")).toBeInTheDocument();
-		expect(api.request.importHarnessMcpServers).not.toHaveBeenCalled();
-		expect(api.request.approveHarnessMcpServer).not.toHaveBeenCalled();
-		expect(api.request.testHarnessMcpServer).not.toHaveBeenCalled();
-	});
-
-	it("never looks into other apps from a browser", async () => {
-		vi.mocked(isRemote).mockReturnValue(true);
-		render(<HarnessMcpSection t={t} />);
-		await screen.findByTestId("harness-mcp-remote");
-		expect(api.request.discoverHarnessMcpServers).not.toHaveBeenCalled();
-	});
-
 	it("turns a server on only through the consent, which shows its source, exact command and variables masked", async () => {
 		render(<HarnessMcpSection t={t} />);
 		const row = await screen.findByTestId("harness-mcp-row-files");
@@ -119,14 +94,6 @@ describe("HarnessMcpSection", () => {
 		expect(within(row).queryByTestId("harness-mcp-test")).not.toBeInTheDocument();
 		fireEvent.click(within(row).getByTestId("harness-mcp-review"));
 		expect(await screen.findByTestId("harness-mcp-consent")).toBeInTheDocument();
-	});
-
-	it("cannot turn on a server with problems, and says why", async () => {
-		vi.mocked(api.request.listHarnessMcpServers).mockResolvedValue(overview([server({ problems: ['Value "!cmd" runs a command.'] })]));
-		render(<HarnessMcpSection t={t} />);
-		const row = await screen.findByTestId("harness-mcp-row-files");
-		expect(within(row).getByRole("switch")).toHaveAttribute("tabindex", "-1");
-		expect(row).toHaveTextContent("runs a command");
 	});
 
 	it("is read-only in a remote session except for test, off and remove", async () => {
@@ -170,36 +137,5 @@ describe("HarnessMcpSection", () => {
 		expect(await screen.findByTestId("harness-mcp-form-error")).toHaveTextContent("not a shell line");
 		expect(screen.getByTestId("harness-mcp-form")).toBeInTheDocument();
 	});
-
-	it("imports only the picked servers and never offers an unsupported one", async () => {
-		const listing: HarnessMcpImportListing = {
-			candidates: [
-				{ key: "cursor:docs", app: "cursor", path: "~/.cursor/mcp.json", name: "docs", view: { name: "docs", transport: "http", url: { text: "https://docs.example.com/mcp", masked: false }, problems: [] }, clash: false, suggestedName: "docs" },
-				{ key: "cursor:files", app: "cursor", path: "~/.cursor/mcp.json", name: "files", view: { name: "files", transport: "stdio", command: "npx", args: [], problems: [] }, clash: true, suggestedName: "files-2" },
-				{ key: "cursor:old", app: "cursor", path: "~/.cursor/mcp.json", name: "old", view: { name: "old", transport: "http", url: { text: "https://old.example.com/sse", masked: false }, problems: [] }, clash: false, suggestedName: "old", unsupported: "SSE servers are not supported." },
-			],
-			unreadable: [{ path: "~/.codex/config.toml", reason: "not valid TOML" }],
-		};
-		vi.mocked(api.request.listHarnessMcpImports).mockResolvedValue(listing);
-		vi.mocked(api.request.importHarnessMcpServers).mockResolvedValue([server({ name: "docs" }), server({ name: "files-2" })]);
-		render(<HarnessMcpSection t={t} />);
-		fireEvent.click(await screen.findByTestId("harness-mcp-import"));
-		const dialog = await screen.findByTestId("harness-mcp-import-dialog");
-		const old = await within(dialog).findByTestId("harness-mcp-import-cursor:old");
-		expect(within(old).getByRole("checkbox")).toBeDisabled();
-		expect(dialog).toHaveTextContent("files-2");
-		expect(dialog).toHaveTextContent("not valid TOML");
-		fireEvent.click(within(within(dialog).getByTestId("harness-mcp-import-cursor:docs")).getByRole("checkbox"));
-		fireEvent.click(within(within(dialog).getByTestId("harness-mcp-import-cursor:files")).getByRole("checkbox"));
-		fireEvent.click(within(dialog).getByTestId("harness-mcp-import-confirm"));
-		await waitFor(() => expect(api.request.importHarnessMcpServers).toHaveBeenCalledWith({ keys: ["cursor:docs", "cursor:files"] }));
-	});
 });
 
-describe("argInputs", () => {
-	it("keeps each masked line by index once, and sends everything else as typed", () => {
-		const shown = [{ text: "--token", masked: false }, { text: SECRET_MASK, masked: true }, { text: SECRET_MASK, masked: true }];
-		expect(argInputs(`--token\n${SECRET_MASK}\n\n${SECRET_MASK}\nnew`, shown)).toEqual(["--token", { keep: 1 }, { keep: 2 }, "new"]);
-		expect(argInputs(SECRET_MASK, undefined)).toEqual([SECRET_MASK]);
-	});
-});

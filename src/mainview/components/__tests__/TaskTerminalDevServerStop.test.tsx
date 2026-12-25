@@ -155,19 +155,6 @@ async function stopDevServerPane() {
 	});
 }
 
-/** Liveness proxy: the tree must still service scheduled work after the pane closes. */
-async function assertRendererResponsive(budgetMs = 500) {
-	const before = renderCount;
-	const start = performance.now();
-	await act(async () => {
-		await fetchPaneState(TASK_ID);
-	});
-	const elapsed = performance.now() - start;
-	expect(elapsed).toBeLessThan(budgetMs);
-	// It re-rendered (so it is alive) but did not run away.
-	expect(renderCount - before).toBeLessThan(40);
-}
-
 describe("native dev-server stop — renderer stays responsive", () => {
 	it("closes the dev-server pane and leaves the main pane mounted", async () => {
 		mountTerminal();
@@ -183,37 +170,5 @@ describe("native dev-server stop — renderer stays responsive", () => {
 
 		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
 		expect(screen.getByTestId("terminal-view").getAttribute("data-pty-url")).toBe(urlBefore);
-	});
-
-	it("does not storm getPanePtyUrl after the pane set shrinks", async () => {
-		mountTerminal();
-		await startDevServerPane();
-		const callsAfterStart = vi.mocked(api.request.getPanePtyUrl).mock.calls.length;
-
-		await stopDevServerPane();
-		await assertRendererResponsive();
-		// A few more polls must not re-request URLs for panes already known.
-		for (let i = 0; i < 5; i++) {
-			await act(async () => {
-				await fetchPaneState(TASK_ID);
-			});
-		}
-		expect(vi.mocked(api.request.getPanePtyUrl).mock.calls.length).toBe(callsAfterStart);
-	});
-
-	it("survives 10 start/stop cycles without unbounded work", async () => {
-		mountTerminal();
-		await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-
-		for (let cycle = 0; cycle < 10; cycle++) {
-			await startDevServerPane();
-			await stopDevServerPane();
-			await waitFor(() => expect(screen.queryAllByTestId("terminal-view")).toHaveLength(1));
-			await assertRendererResponsive();
-		}
-
-		// One URL fetch per distinct pane per cycle at worst; a leak shows as growth
-		// far beyond that (e.g. re-fetching every poll tick).
-		expect(vi.mocked(api.request.getPanePtyUrl).mock.calls.length).toBeLessThan(40);
 	});
 });

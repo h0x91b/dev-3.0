@@ -63,6 +63,7 @@ const lines = (text: string): string[] => text.replace(/\n$/, "").split("\n");
 
 /** The header's one line: what the call did, never the whole payload, and no control that could reorder it. */
 export function toolSummary(name: string, args: Record<string, unknown>): string {
+	if (name === "read_terminal") return typeof args.tab === "string" ? args.tab : "";
 	if (name === "bash") return visibleApprovalText(lines(str(args.command))[0] ?? "");
 	if (PATH_TOOLS.has(name) && str(args.path)) return visibleApprovalText(str(args.path));
 	// pi's search tools: the pattern, then where, as a person would say it, not their JSON.

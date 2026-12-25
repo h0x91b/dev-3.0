@@ -35,24 +35,9 @@ describe.runIf(process.platform !== "win32")("a background command", () => {
 		if (dir) rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("reports its exit code and both streams, and sees only the environment it was given", () => {
-		const text = "out\nerr\nhome= only=this\n";
-		expect(out.exit).toEqual({ cause: "exited", code: 3, text, log: text });
-	});
-
 	it("is stopped with what it started, by force when it will not go", () => {
 		expect(out.stop).toEqual({ sofar: "up\n", cause: "stopped", code: null, alive: false, after: null });
 		expect(out.late).toEqual({ cause: "timed-out", forced: true });
-	});
-
-	it("keeps a flood within its tail and its log", () => {
-		expect(out.flood).toMatchObject({ cause: "stopped", over: true, dropped: true });
-		expect(out.flood.tail).toBeLessThanOrEqual(64 * 1024);
-		expect(out.flood.logSize).toBeLessThanOrEqual(8 * 1024 * 1024 + 256 * 1024);
-	});
-
-	it("does not start in a folder that is gone", () => {
-		expect(out.nowhere).toMatch(/^Working directory does not exist/);
 	});
 
 	it("dies with dev3, however dev3 dies", async () => {

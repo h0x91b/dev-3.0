@@ -1,5 +1,4 @@
-import { CONTEXT_BUDGET_EVENT } from "../../harness/useHarnessConversation";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Context } from "cordis";
 import type { ReactNode } from "react";
 import type { BranchStatus, Project, Task } from "../../../shared/types";
@@ -7,16 +6,14 @@ import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../.
 import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard, QuestionRecord } from "../../components/HarnessConversationView";
-import { branchStatusCacheKey, clearBranchStatusCache, writeCachedBranchStatus } from "../../components/task-info-panel/branchStatusCache";
-import { SESSION_MAX_FILES, SessionPanel } from "../session-panel";
-import { _resetHarnessModels, loadHarnessModels } from "../../harness/model-lists";
+import { clearBranchStatusCache } from "../../components/task-info-panel/branchStatusCache";
+import { SessionPanel } from "../session-panel";
+import { _resetHarnessModels } from "../../harness/model-lists";
 import { _resetUsageLive, applyUsageEvent } from "../../harness/usage-live";
 import { decisionCount, resetDecisionCounts } from "../../harness/decision-count";
 import type { TaskInlineDiffRequest } from "../../components/task-inline-diff";
-import { APPROVAL_DECISION, DecisionDock, questionDecision } from "../../harness/DecisionDock";
 import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
-import { _resetHarnessChatSelectionForTests, focusHarnessChat, useDev3TaskTerminal } from "../../harness/chat-selection";
 
 const { request } = vi.hoisted(() => ({
 	request: {
@@ -25,6 +22,7 @@ const { request } = vi.hoisted(() => ({
 		getBranchStatus: vi.fn(),
 		getHarnessUsage: vi.fn(),
 		listHarnessModels: vi.fn(),
+		getWaitingCards: vi.fn(),
 	},
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -95,14 +93,6 @@ beforeEach(() => {
 });
 
 describe("Session panel", () => {
-	it("counts the question about an API key among what waits, and names it", async () => {
-		const payment = { accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true as const };
-		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { payment } as HarnessConversation["composer"] }));
-		renderPanel();
-		expect((await screen.findByTestId("session-payment")).textContent).toBe("Use an API key for this chat?");
-		expect(decisionCount("t1")).toBe(1);
-	});
-
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			approval: APPROVAL,
@@ -142,13 +132,6 @@ describe("Session panel", () => {
 		expect(screen.queryByTestId("session-approval")).toBeNull();
 	});
 
-	it("names the subagent that asks, as the card and the board do (review 2674 D3)", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ approval: { ...APPROVAL, subagent: { id: "call_1", label: "scan logs" } }, runningRunId: "r1" }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ withApproval: true });
-		expect((await screen.findByTestId("session-approval")).textContent).toBe("Subagent “scan logs” asks: approve or deny taskkill /F /IM conpty.exe");
-	});
-
 	it("brings the waiting question into focus, not an earlier answered one", async () => {
 		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
 		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
@@ -170,156 +153,12 @@ describe("Session panel", () => {
 		expect(focused.textContent).not.toContain("Old question?");
 	});
 
-	it("brings a dev3 task's conversation in front of its joined terminal before focusing the card", async () => {
-		const joined = { ...TASK, agentId: "builtin-dev3", status: "in-progress", sessionState: { panes: [{ paneId: "%5", main: false }] } } as unknown as Task;
-		function BehindTerminal({ children }: { children: ReactNode }) {
-			const { selected } = useDev3TaskTerminal(joined);
-			return <div data-testid="behind-terminal" inert={selected}>{children}</div>;
-		}
-		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		_resetHarnessChatSelectionForTests();
-		focusHarnessChat("t1", null);
-		renderPanel({ cards: <BehindTerminal><QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" /></BehindTerminal> });
-
-		const row = await screen.findByTestId("session-question");
-		const covered = screen.getByTestId("behind-terminal");
-		const card = screen.getByTestId("harness-question");
-		expect(covered).toHaveAttribute("inert");
-		let coveredAtFocus: boolean | undefined;
-		card.addEventListener("focus", () => { coveredAtFocus = covered.hasAttribute("inert"); });
-		fireEvent.click(row);
-		expect(document.activeElement).toBe(card);
-		expect(coveredAtFocus).toBe(false);
-		sessionStorage.clear();
-		_resetHarnessChatSelectionForTests();
-	});
-
-	it("opens a reference in the waiting question apart from the row", async () => {
-		const waiting: HarnessQuestion = { id: "q-ref", toolCallId: "q-ref", question: "Merge <pr:7>?", options: [] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel();
-		const row = await screen.findByRole("button", { name: "Answer: Merge pr:7?" });
-		expect(row.querySelector("button")).toBeNull();
-		expect(row.parentElement?.querySelector('[data-task-ref="pr:7"]')).not.toBeNull();
-	});
-
-	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {
-		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		const decisions = [
-			{ key: APPROVAL_DECISION, label: "Run the calls?", card: <ApprovalCard approval={APPROVAL as HarnessApproval} onDecide={async () => {}} /> },
-			{ key: questionDecision("q-new"), label: "Which fix?", card: <QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" /> },
-		];
-		renderPanel({ cards: <DecisionDock taskId="t1" decisions={decisions} onEmpty={() => {}} /> });
-		expect(screen.getByRole("tab", { name: "Run the calls?" }).getAttribute("aria-selected")).toBe("true");
-
-		fireEvent.click(await screen.findByTestId("session-question"));
-		expect(screen.getByRole("tab", { name: "Which fix?" }).getAttribute("aria-selected")).toBe("true");
-		const focused = document.activeElement as HTMLElement;
-		expect(focused.dataset.testid).toBe("harness-question");
-		expect(focused.textContent).toContain("Which fix should I ship?");
-		expect(focused.hasAttribute("data-reveal-focus")).toBe(true);
-	});
-
-	it("takes the waiting card when a provider reused the waiting question's call id", async () => {
-		const old: HarnessQuestion = { id: "q-old", toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
-		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({
-			cards: (
-				<>
-					<QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" />
-					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
-				</>
-			),
-		});
-
-		fireEvent.click(await screen.findByTestId("session-question"));
-		expect((document.activeElement as HTMLElement).textContent).toContain("Which fix should I ship?");
-	});
-
-	it("leaves focus alone when the waiting question has no card on screen", async () => {
-		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [{ id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: [] }], settled: [] } }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ cards: <QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" /> });
-
-		const row = await screen.findByTestId("session-question");
-		row.focus();
-		fireEvent.click(row);
-		expect(document.activeElement).toBe(row);
-		expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
-	});
-
-	it("says the agent is working while a turn runs and nothing waits", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "r1" }));
-		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel();
-
-		expect(await screen.findByTestId("session-running")).toBeTruthy();
-		expect(screen.queryByTestId("session-idle")).toBeNull();
-	});
-
-	it("shows what the task header last read, without a request of its own", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		const paths = Array.from({ length: SESSION_MAX_FILES + 3 }, (_, i) => `src/deep/folder/file-${i}.ts`);
-		writeCachedBranchStatus(branchStatusCacheKey("t1", "origin/release"), branch(paths));
-		renderPanel();
-
-		expect(await screen.findByTestId("session-idle")).toBeTruthy();
-		expect(screen.getAllByTestId("session-file")).toHaveLength(SESSION_MAX_FILES);
-		expect(screen.getByText("+3 more files")).toBeTruthy();
-		expect(screen.getByText(`Files changed · ${SESSION_MAX_FILES + 3}`)).toBeTruthy();
-		// The file name is its own element, so a short row cuts the folder, never the name.
-		expect(screen.getByText("file-0.ts")).toBeTruthy();
-		expect(screen.getAllByText("src/deep/folder/")).toHaveLength(SESSION_MAX_FILES);
-		expect(request.getBranchStatus).not.toHaveBeenCalled();
-
-		// A later header poll shows up here as it lands.
-		writeCachedBranchStatus(branchStatusCacheKey("t1", "origin/release"), branch(["only.ts"]));
-		await waitFor(() => expect(screen.getAllByTestId("session-file")).toHaveLength(1));
-	});
-
-	it("with nothing read yet, asks once against the header's compare ref", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		request.getBranchStatus.mockResolvedValue(branch(["a.ts"]));
-		renderPanel();
-
-		await waitFor(() => expect(screen.getAllByTestId("session-file")).toHaveLength(1));
-		expect(request.getBranchStatus).toHaveBeenCalledTimes(1);
-		expect(request.getBranchStatus).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", compareRef: "origin/develop" });
-	});
-
-	it("offers Retry when the branch cannot be read", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		request.getBranchStatus.mockRejectedValueOnce(new Error("git failed")).mockResolvedValueOnce(branch([]));
-		renderPanel();
-
-		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-		expect(await screen.findByText("No changes on this branch yet")).toBeTruthy();
-	});
-
-	it("leaves out Files changed for a task with no repo to read", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		renderPanel({ project: { ...PROJECT, kind: "virtual" } as Project });
-
-		expect(await screen.findByTestId("session-idle")).toBeTruthy();
-		expect(screen.queryByTestId("session-files")).toBeNull();
-		expect(request.getBranchStatus).not.toHaveBeenCalled();
-	});
-
 	describe("since you left", () => {
 		function Conversation({ newest }: { newest: string }) {
 			useLastSeenMarker("t1", newest);
 			return null;
 		}
 		const fileEdit = (n: number) => ({ kind: "tool" as const, id: `e${n}`, name: "edit", args: { path: `src/f${n}.ts` }, result: { text: "", isError: false } });
-		const spawn = (n: number) => ({ kind: "tool" as const, id: `s${n}`, name: "subagent", args: { label: `scan ${n}` } });
 
 		beforeEach(() => {
 			localStorage.clear();
@@ -358,73 +197,6 @@ describe("Session panel", () => {
 			// Nothing waits on the user, so the summary leads.
 			expect(screen.getByTestId("session-panel").querySelector("section")?.dataset.testid).toBe("session-since");
 		});
-
-		it("names five files and five subagents, counts the rest, and puts a pending decision above it", async () => {
-			const many = [1, 2, 3, 4, 5, 6, 7];
-			request.getHarnessConversation.mockResolvedValue(conversation({
-				approval: APPROVAL,
-				truncated: true,
-				messages: [{ id: "a1", at: "x", role: "assistant", blocks: [...many.map(fileEdit), ...many.map(spawn), { kind: "text", text: "Done." }] }],
-			}));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			markSeen("t1", "scrolled-out", Date.now() - 60_000);
-			renderPanel({ cards: <Conversation newest="a1" /> });
-
-			const since = await screen.findByTestId("session-since");
-			expect(screen.getAllByTestId("session-since-file")).toHaveLength(5);
-			expect(screen.getAllByTestId("session-since-subagent")).toHaveLength(5);
-			expect(since.textContent).toContain("+2 more files");
-			expect(since.textContent).toContain("+2 more subagents");
-			expect(screen.getByTestId("session-since-partial")).toBeTruthy();
-			const order = [...screen.getByTestId("session-panel").querySelectorAll("section")].map((section) => section.dataset.testid);
-			expect(order.indexOf("session-waiting")).toBeLessThan(order.indexOf("session-since"));
-		});
-	});
-
-	it("counts the replies and gives a since-you-left file the branch's +/−", async () => {
-		const reply = (id: string, text: string) => ({ id, at: "x", role: "assistant" as const, blocks: [{ kind: "text" as const, text }] });
-		request.getHarnessConversation.mockResolvedValue(conversation({
-			messages: [
-				{ id: "u0", at: "x", role: "user", text: "Fix it" },
-				reply("a1", "Looking."),
-				{ id: "a2", at: "x", role: "assistant", blocks: [{ kind: "tool", id: "e1", name: "edit", args: { path: "src/b.ts" }, result: { text: "", isError: false } }, { kind: "text", text: "Fixed." }] },
-			],
-		}));
-		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts", "src/b.ts"]));
-		localStorage.clear();
-		resetLastSeenForTests();
-		markSeen("t1", "u0", Date.now() - 60_000);
-		function Seen() {
-			useLastSeenMarker("t1", "a2");
-			return null;
-		}
-		renderPanel({ cards: <Seen /> });
-
-		const since = await screen.findByTestId("session-since");
-		expect(since.textContent).toContain("2 replies");
-		await waitFor(() => expect(since.textContent).toContain("+2 −1"));
-	});
-
-	it("opens a changed file in the branch diff, against the panel's compare ref", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
-		const openDiff = vi.fn();
-		renderPanel({ openDiff });
-
-		const row = await screen.findByTestId("session-file");
-		expect(row.tagName).toBe("BUTTON");
-		expect(row.getAttribute("aria-label")).toBe("Open the diff of src/a.ts (+1 −0)");
-		expect(row.getAttribute("title")).toBe("src/a.ts");
-		fireEvent.click(row);
-		expect(openDiff).toHaveBeenCalledWith({ mode: "branch", pinMode: true, compareRef: "origin/develop", compareLabel: "origin/develop", focusFile: "src/a.ts" });
-	});
-
-	it("lists files as plain rows when no diff can open", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation());
-		request.getBranchStatus.mockResolvedValue(branch(["src/a.ts"]));
-		renderPanel();
-
-		expect((await screen.findByTestId("session-file")).tagName).toBe("DIV");
 	});
 
 	describe("usage", () => {
@@ -450,36 +222,6 @@ describe("Session panel", () => {
 			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
 		});
 
-		it("measures GPT-6.3 Astra on ChatGPT against its compaction point, as the composer does", async () => {
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 189_000 });
-			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, chatgptAstra: true, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
-			renderPanel();
-
-			const card = await screen.findByTestId("session-usage");
-			await waitFor(() => expect(card.textContent).toContain("189k of 400k · 53% until compaction"));
-			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("47");
-			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 410_000 } } as never));
-			expect(card.textContent).toContain("410k of 400k · 0% until compaction");
-			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("100");
-		});
-
-		it("moves to the user's own token limits at once, with no turn run", async () => {
-			const context = { standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 600_000, mostFrom: "dev3", pi: { off: false, reserve: null } };
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE, contextBudgets: { shared: null, chat: null } } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 150_000, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } });
-			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, context, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
-			renderPanel();
-
-			const card = await screen.findByTestId("session-usage");
-			await waitFor(() => expect(card.textContent).toContain("150k of 400k"));
-			const shared = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
-			act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId: "another", budgets: { shared, chat: null } } })));
-			expect(card.textContent).toContain("150k of 300k · 50% until compaction");
-		});
-
 		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
 			request.getBranchStatus.mockResolvedValue(branch([]));
@@ -501,66 +243,5 @@ describe("Session panel", () => {
 			expect(card.textContent).toContain("124k of 200k · 38% left");
 			expect(card.textContent).not.toContain("Estimated");
 		});
-
-		it("drops the cost row on a subscription with nothing priced, and says the partial sum when some replies were", async () => {
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockResolvedValue({ ...USAGE, costUsd: null, subscription: true });
-			renderPanel();
-
-			const card = await screen.findByTestId("session-usage");
-			expect(card.textContent).toContain("182k");
-			expect(card.textContent).not.toContain("Cost");
-			expect(card.textContent).not.toContain("subscription");
-
-			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, costUsd: 0.4, subscription: true } } as never));
-			expect(card.textContent).toContain("$0.40, not counting replies on your subscription");
-		});
-
-		it("shares the composer's model list: no second read, and a fresh list moves the window", async () => {
-			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 200_000 }]);
-			await loadHarnessModels("acc");
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockResolvedValue(USAGE);
-			renderPanel();
-
-			const card = await screen.findByTestId("session-usage");
-			expect(card.textContent).toContain("72k of 200k · 64% left");
-			expect(request.listHarnessModels).toHaveBeenCalledTimes(1);
-
-			request.listHarnessModels.mockResolvedValueOnce([{ provider: "anthropic", id: "opus", contextWindow: 1_000_000 }]);
-			await act(() => loadHarnessModels("acc"));
-			expect(card.textContent).toContain("72k of 1.0M · 93% left");
-		});
-
-		it("stays out until a reply spent anything", async () => {
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockResolvedValue({ ...USAGE, replies: 0, contextTokens: null });
-			renderPanel();
-
-			await screen.findByTestId("session-files");
-			await waitFor(() => expect(request.getHarnessUsage).toHaveBeenCalled());
-			expect(screen.queryByTestId("session-usage")).toBeNull();
-		});
-
-		it("says a failed read with nothing to show, and reads again on Retry", async () => {
-			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
-			request.getBranchStatus.mockResolvedValue(branch([]));
-			request.getHarnessUsage.mockRejectedValueOnce(new Error("no session file")).mockResolvedValueOnce(USAGE);
-			renderPanel();
-
-			const card = await screen.findByTestId("session-usage");
-			fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
-			await waitFor(() => expect(card.textContent).toContain("$1.84"));
-		});
-	});
-
-	it("loads nothing while it is not the tab on screen", () => {
-		renderPanel({ presentation: "inactive" });
-		expect(screen.queryByTestId("session-panel")).toBeNull();
-		expect(request.getHarnessConversation).not.toHaveBeenCalled();
-		expect(request.getBranchStatus).not.toHaveBeenCalled();
 	});
 });

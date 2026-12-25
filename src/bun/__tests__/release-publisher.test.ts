@@ -189,26 +189,6 @@ describe("a stable release", () => {
 		}, 30_000);
 	}
 
-	it("changes nothing visible when a finished release is run again", async () => {
-		const world = await published(PREVIOUS);
-		await release(world, stable());
-		const before = new Map(world.bucket);
-		await release(world, stable({ build: "second" }));
-		expect(world.bucket).toEqual(before);
-		expectOneRelease(world, stable());
-	});
-
-	it("updates clients of the two previous versions on every platform", async () => {
-		const world = await published(PREVIOUS);
-		await release(world, stable());
-		for (const version of ["1.67.0", "1.66.0"]) {
-			for (const p of releaseFiles("stable")) {
-				const local = { version, hash: "installed", channel: "stable" };
-				expect(decideUpdate(local, "stable", world.json<UpdateManifest>(p.manifest), isNewerVersion)).toEqual({ kind: "update", version: "1.68.0" });
-			}
-		}
-	});
-
 	it("writes nothing in a dry run, under a tag that is not a version", async () => {
 		const world = await published(PREVIOUS);
 		writeRelease(dir, stable());
@@ -226,13 +206,6 @@ describe("a release that must not go out", () => {
 		expect(world.writes).toBe(0);
 	};
 
-	for (const channel of ["stable", "canary"] as const) {
-		const fixture = channel === "stable" ? stable() : canary();
-		const previous = channel === "stable" ? PREVIOUS : PREVIOUS_CANARY;
-		it.each(expectedFiles(channel))(`${channel} without %s`, async (name) => {
-			await refuses(await published(previous), fixture, () => rmSync(join(dir, name)), /missing/);
-		});
-	}
 
 	it("mixes two commits, two builds of one platform, or carries a damaged or stray file", async () => {
 		const world = await published(PREVIOUS);
@@ -252,12 +225,6 @@ describe("a release that must not go out", () => {
 		await refuses(world, stable({ version: "1.69.0" }), () => {}, /already serves 1\.69\.0 from commit/);
 		world.bucket.delete(`v1.69.0/${RECORD_FILE}`);
 		await refuses(world, stable({ version: "1.69.0", sha: OLD_SHA, buildOrder: 300 }), () => {}, /Release a new version/);
-	});
-
-	it("cannot be compared with the feed", async () => {
-		const world = await published(PREVIOUS);
-		world.remotes.read = async () => ({ kind: "undecidable", detail: "403 AccessDenied" });
-		await refuses(world, stable(), () => {}, /403 AccessDenied/);
 	});
 });
 

@@ -8,12 +8,13 @@ import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
@@ -29,6 +30,7 @@ import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { imageGenHost } from "./harness-image-gen";
+import { harnessTerminalHost } from "../harness-terminal";
 import { harnessClaudeDir } from "../harness-task-env";
 import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -65,6 +67,8 @@ function assertAwake(task: Task): void {
 	const id = harnessChatId(task.id);
 	if (id && (!harnessTaskTakesMessages(task) || chatOf(task, id).handoff?.state === "preparing")) throw new Error("This chat is not ready to run.");
 }
+
+const pictureAnswer = (read: HarnessPictureRead): { dataUrl: string | null; removed?: true } => (typeof read === "string" || read === null ? { dataUrl: read } : { dataUrl: null, removed: true });
 
 export const HARNESS_TASK_HIBERNATED_ERROR = "This dev3 task is hibernated: wake it first";
 
@@ -191,6 +195,7 @@ const defaultDeps: ConversationDeps = {
 				named: async (...args) => (await routes).named(...args),
 				prepare: async (...args) => (await routes).prepare(...args),
 				open: async (...args) => (await routes).open(...args),
+				check: async (...args) => (await routes).check(...args),
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
 			};
 		},
@@ -228,6 +233,7 @@ const defaultDeps: ConversationDeps = {
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
 	imageGen: imageGenHost,
+	terminal: harnessTerminalHost,
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
@@ -508,6 +514,20 @@ export const harnessConversationHandlers = {
 		if (!anchor || "around" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
 		return conversations.findUserMessage(project, task, params.sessionId, anchor);
 	},
+	/** The chat's cards of one kind that wait for the user's click, most urgent first. */
+	async getWaitingCards(params: { projectId: string; taskId: string; kind: WaitingCardKind }): Promise<WaitingCard[]> {
+		const { project, task } = await harnessTask(params);
+		const source = { projectId: params.projectId, taskId: params.taskId };
+		// Both services deliver through this module.
+		const found = params.kind === "permission"
+			? await (await import("../permission-requests/service")).waitingPermissions(source)
+			: await (await import("../message-offers/service")).waitingOffers(source);
+		const places = await conversations.cardPlaces(project, task, found.map(({ card, at }) => ({ cardId: card.cardId, at })));
+		return found.flatMap(({ card }) => {
+			const entryId = places.get(card.cardId);
+			return entryId === undefined ? [] : [{ ...card, entryId }];
+		}).sort(byUrgency);
+	},
 	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
 		const { project, task } = await harnessTask(params);
 		if (typeof params.sessionId !== "string" || typeof params.entryId !== "string") return null;
@@ -516,9 +536,9 @@ export const harnessConversationHandlers = {
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
 	},
-	async getCoordinatorDev3Block(params: { configId: string }): Promise<CoordinatorDev3Block | null> {
+	async getCoordinatorDev3Block(params: { configId: string; accountId?: string }): Promise<CoordinatorDev3Block | null> {
 		if (!isOwnHarnessEnabled() || !parseDev3ConfigId(params.configId)) return null;
-		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId);
+		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId, params.accountId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
 		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
@@ -706,11 +726,11 @@ export const harnessConversationHandlers = {
 	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
-		return { dataUrl: await conversations.questionPicture(project, task, params.questionId, params.index) };
+		return pictureAnswer(await conversations.questionPicture(project, task, params.questionId, params.index));
 	},
 	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
-		return { dataUrl: await conversations.messageImage(project, task, params.entryId, params.index) };
+		return pictureAnswer(await conversations.messageImage(project, task, params.entryId, params.index));
 	},
 	async readHarnessPastedText(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);

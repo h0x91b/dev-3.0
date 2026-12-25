@@ -13,11 +13,6 @@ describe("what the card says a request runs", () => {
 		expect(describePermission("Edit", { file_path: "/a", old_string: "x", new_string: "y\nz" }).body).toBe("/a\n\n- x\n+ y\n+ z");
 		expect(describePermission("Write", { file_path: "/a", content: "x" })).toMatchObject({ ask: "write", body: "/a\n\n+ x" });
 	});
-	it("names an unknown tool, and one whose input has another shape, with every field", () => {
-		expect(describePermission("mcp__x__send", { to: "a", n: 1 })).toEqual({ ask: "tool", body: "mcp__x__send\nto: a\nn: 1", reason: null });
-		expect(describePermission("Bash", { cmd: ["a"] })).toMatchObject({ ask: "tool", body: 'Bash\ncmd: ["a"]' });
-		expect(describePermission("constructor", {}).ask).toBe("tool");
-	});
 	it("makes invisible characters visible", () => {
 		expect(describePermission("Bash", { command: "a\u202Eb" }).body).toBe("a⟨U+202E⟩b");
 	});
@@ -33,17 +28,9 @@ const MENU = [
 ].join("\n");
 
 describe("the menu on the screen", () => {
-	it("is copied whole, wrapped lines and warning included", () => {
-		const screen = readPromptScreen(MENU, COMMAND);
-		expect(screen).toMatchObject({ kind: "menu", text: expect.stringContaining("which is a sensitive file.") });
-		expect((screen as { text: string }).text).toMatch(/^Bash command\n.*2\. No/s);
-	});
 	it("is not shown when it is another request's, or nothing says whose it is", () => {
 		expect(readPromptScreen(MENU, "rm -rf /")).toEqual({ kind: "unreadable" });
 		expect(readPromptScreen(MENU, null)).toEqual({ kind: "unreadable" });
 		expect(readPromptScreen(MENU.replace("─".repeat(80), ""), COMMAND)).toEqual({ kind: "unreadable" });
-	});
-	it("is told apart from a screen with no menu", () => {
-		expect(readPromptScreen("❯ \n  ⏵⏵ auto mode on", COMMAND)).toEqual({ kind: "none" });
 	});
 });

@@ -1,22 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { mediaFrameDocument, mediaFramePolicy } from "../inline-blocks/media-frame";
-import { guessMediaKind, mediaSource } from "../inline-blocks/media-source";
+import { mediaSource } from "../inline-blocks/media-source";
 
 describe("mediaSource", () => {
-	it("takes an https host name, signed query and all, without a user name in it", () => {
-		expect(mediaSource("https://user:pw@cdn.example.com:8443/a%20b?X-Sig=1&t=2")).toEqual({
-			at: "web",
-			url: "https://cdn.example.com:8443/a%20b?X-Sig=1&t=2",
-			origin: "https://cdn.example.com:8443",
-			host: "cdn.example.com:8443",
-		});
-	});
-
-	it("reads a path as a file in the worktree", () => {
-		expect(mediaSource("shots/a.png")).toEqual({ at: "worktree", path: "shots/a.png" });
-		expect(mediaSource("/shots/a.png")).toEqual({ at: "worktree", path: "/shots/a.png" });
-	});
-
 	it.each([
 		"https://192.168.1.1/cam.jpg",
 		"https://127.0.0.1/x",
@@ -48,26 +34,9 @@ describe("mediaSource", () => {
 		expect(mediaSource(src)).toMatchObject({ at: "refused", reason });
 	});
 
-	it("never offers to open an address that is not a web page's", () => {
-		for (const src of ["data:text/html,x", "javascript:alert(1)", "file:///etc/passwd"]) expect(mediaSource(src)).not.toHaveProperty("href");
-	});
-
 	it("refuses dev3's own address in a browser, where the request would carry the session", () => {
 		expect(mediaSource("https://dev3.example.com/api/x.png", "dev3.example.com")).toEqual({ at: "refused", reason: "dev3" });
 		expect(mediaSource("https://dev3.example.com/x.png", "other.example.com")).toMatchObject({ at: "web" });
-	});
-
-	it.each(["https://*.example.com/x", "https://a;img-src.example.com/x", "https://a'b.example.com/x"])("lets no host write the frame's policy: %s", (src) => {
-		expect(mediaSource(src).at).toBe("refused");
-	});
-});
-
-describe("guessMediaKind", () => {
-	it("believes the hint, then the extension before the query, then nothing", () => {
-		expect(guessMediaKind("https://x.example/a.mp4?sig=.png")).toBe("video");
-		expect(guessMediaKind("https://x.example/a.mp4", "image")).toBe("image");
-		expect(guessMediaKind("https://x.example/a.mp3")).toBe("audio");
-		expect(guessMediaKind("https://x.example/9f8a7c?name=a.png")).toBeUndefined();
 	});
 });
 

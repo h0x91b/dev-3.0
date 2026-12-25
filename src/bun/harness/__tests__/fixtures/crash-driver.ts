@@ -178,7 +178,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.deepEqual(shown.images?.map(image => image.width), [large ? 2000 : 8, 9]);
 		const read = await Promise.all([0, 1].map(index => conversations.messageImage(project, task, shown.id, index)));
 		assert.equal(read[1], `data:image/png;base64,${pictures[1].data}`);
-		if (large) assert.ok(read[0]?.startsWith("data:image/") && read[0] !== read[1]);
+		if (large) assert.ok(String(read[0]).startsWith("data:image/") && read[0] !== read[1]);
 		else assert.equal(read[0], `data:image/png;base64,${pictures[0].data}`);
 
 		const goesOn = phase === "recover" && scenario === "images-small";

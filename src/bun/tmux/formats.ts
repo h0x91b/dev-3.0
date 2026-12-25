@@ -12,7 +12,7 @@
  * one tail field per format, by construction.
  */
 
-import { TMUX_MAIN_HALF_ARRANGEMENT_OPTION, TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
+import { TMUX_MAIN_HALF_ARRANGEMENT_OPTION, TMUX_MAIN_HALF_LAYOUT_OPTION, TMUX_WINDOW_NAME_OPTION } from "./constants";
 
 export const TMUX_FORMAT_SEPARATOR = "\t";
 
@@ -174,6 +174,30 @@ export const PANE_START_COMMAND_FORMAT = tmuxFormat()
 export const PANE_PID_COMMAND_FORMAT = tmuxFormat()
 	.number("panePid", "pane_pid")
 	.tail("currentCommand", "pane_current_command")
+	.build();
+
+/** What each pane runs and where it sits: the busy check of a task's terminal. */
+export const TASK_PANE_COMMAND_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.string("paneId", "pane_id")
+	.flag("agent", "@dev3_agent")
+	.number("panePid", "pane_pid")
+	.tail("currentCommand", "pane_current_command")
+	.build();
+
+/** Every pane of a session with its tab's number and name: what dev3 Agent's `read_terminal` lists and picks from. */
+export const TERMINAL_READ_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.number("windowIndex", "window_index")
+	.flag("windowActive", "window_active")
+	.string("customName", TMUX_WINDOW_NAME_OPTION)
+	.string("paneId", "pane_id")
+	.number("paneIndex", "pane_index")
+	.flag("paneActive", "pane_active")
+	.string("hostShort", "host_short")
+	.string("host", "host")
+	.string("name", "window_name")
+	.tail("title", "pane_title")
 	.build();
 
 /** Pane id + current foreground command — running-tool discovery (yazi). */

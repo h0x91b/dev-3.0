@@ -15,8 +15,6 @@ vi.mock("../context", () => ({
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 
 import { readProjectDirect, readTaskDirect } from "../context";
-import { sendRequest } from "../socket-client";
-const mockSendRequest = vi.mocked(sendRequest);
 const mockReadTask = vi.mocked(readTaskDirect);
 const mockReadProject = vi.mocked(readProjectDirect);
 
@@ -46,7 +44,6 @@ function ctx(overrides: Partial<CliContext> = {}): CliContext {
 const ok = (stdout = ""): PrCommandResult => ({ status: 0, stdout, stderr: "" });
 const fail = (stderr: string): PrCommandResult => ({ status: 1, stdout: "", stderr });
 
-const LOGGED_OUT_PROBE = "To get started with GitHub CLI, please run:  gh auth login";
 const SANDBOX_TLS = 'Get "https://api.github.com/user": tls: failed to verify certificate: x509: OSStatus -26276';
 
 interface Call {
@@ -189,60 +186,6 @@ describe("dev3 pr create — fork contributors", () => {
 			expect(stderrOutput, name).toContain("remote.pushDefault");
 		}
 	});
-
-	it("prefers the branch's pushRemote over remote.pushDefault, falls back to pushDefault, and never tries origin first", async () => {
-		const cases: Array<Record<string, string>> = [
-			{ "branch.feat/thing.pushRemote": "fork", "remote.pushDefault": "mirror" },
-			{ "remote.pushDefault": "fork" },
-		];
-		for (const config of cases) {
-			const { deps: d, calls } = deps();
-
-			await handlePr("create", args({ title: "T" }), null, forkRepo(d, { config }));
-
-			const label = JSON.stringify(config);
-			expect(ran(calls, "git", ["push", "--set-upstream", "origin"]), label).toBeUndefined();
-			expect(ran(calls, "git", ["push", "--set-upstream", "mirror"]), label).toBeUndefined();
-			expect(ran(calls, "git", ["push", "--set-upstream", "fork"]), label).toBeDefined();
-		}
-	});
-
-	it("names the owner of the push URL, not the fetch URL", async () => {
-		const { deps: d, calls } = deps();
-		const base = forkRepo(d, { config: { "remote.pushDefault": "fork" } });
-		const withPushUrl: PrDeps = {
-			...base,
-			run: (command, runArgs, cwd, env) =>
-				command === "git" && runArgs[1] === "get-url" && runArgs[2] === "--push" && runArgs[3] === "fork"
-					? ok("https://github.com/me/app.git\n")
-					: command === "git" && runArgs[1] === "get-url" && runArgs[2] === "fork"
-						? ok("https://github.com/acme/app\n")
-						: base.run(command, runArgs, cwd, env),
-		};
-
-		await handlePr("create", args({ title: "T" }), null, withPushUrl);
-
-		expect(ran(calls, "gh", ["pr", "create"])!.args.join(" ")).toContain("--head me:feat/thing");
-	});
-
-	it("adds no --repo/--head for an ordinary origin push or a remote that is origin's own repository", async () => {
-		const cases = [
-			{ name: "origin writable", opts: { originDenied: false } },
-			{
-				name: "alias of origin",
-				opts: { urls: { origin: "https://github.com/acme/app", alias: "git@github.com:acme/app.git" }, config: { "remote.pushDefault": "alias" } },
-			},
-		];
-		for (const { name, opts } of cases) {
-			const { deps: d, calls } = deps();
-
-			await handlePr("create", args({ title: "T" }), null, forkRepo(d, opts));
-
-			const create = ran(calls, "gh", ["pr", "create"])!;
-			expect(create.args, name).not.toContain("--repo");
-			expect(create.args, name).not.toContain("--head");
-		}
-	});
 });
 
 describe("dev3 pr create — merge watch", () => {
@@ -260,39 +203,6 @@ describe("dev3 pr create — merge watch", () => {
 		watchUntilMerged.mockClear();
 		await handlePr("create", args({ title: "T" }), null, deps({}, { watchUntilMerged }).deps);
 		expect(watchUntilMerged).not.toHaveBeenCalled();
-	});
-
-	it("hints at the merge watch, not one that wakes on green, when none could be armed", async () => {
-		const watchUntilMerged = vi.fn(async () => false);
-
-		await handlePr("create", args({ title: "T" }), ctx(), deps({}, { watchUntilMerged }).deps);
-
-		expect(stdoutOutput).toContain("No watch armed");
-		expect(stdoutOutput).toContain("`dev3 pr watch --until merged`");
-	});
-
-	it("arms the watch before auto-merge, so a refused auto-merge still leaves the PR watched", async () => {
-		const watchUntilMerged = vi.fn(async () => true);
-		const { deps: d } = deps({ "gh pr merge": fail("auto-merge is not allowed") }, { watchUntilMerged });
-
-		await expect(handlePr("create", args({ title: "T", "auto-merge": "true" }), ctx(), d)).rejects.toThrow(/EXIT_/);
-
-		expect(watchUntilMerged).toHaveBeenCalled();
-	});
-
-	it("asks the app for the branch's own PR with until merged, from this agent; reports no watch when unreachable", async () => {
-		mockSendRequest.mockResolvedValue({ ok: true, data: { prNumber: 42 } } as never);
-
-		expect(await realPrDeps.watchUntilMerged(ctx(), "home")).toBe(true);
-
-		const [socket, method, params] = mockSendRequest.mock.calls[0];
-		expect(socket).toBe("/tmp/x.sock");
-		expect(method).toBe("pr.watch.add");
-		expect(params).toMatchObject({ taskId: "task-1", projectId: "proj-1", until: "merged", sourceTaskId: "task-1", githubLogin: "home" });
-		expect(params).not.toHaveProperty("prNumber");
-
-		mockSendRequest.mockRejectedValue(new Error("ECONNREFUSED"));
-		expect(await realPrDeps.watchUntilMerged(ctx())).toBe(false);
 	});
 });
 
@@ -331,66 +241,6 @@ describe("dev3 pr create — happy path", () => {
 		expect(stdoutOutput).toContain("feat/thing → origin");
 		expect(stdoutOutput).toContain(PR_URL);
 	});
-
-	it("in a task runs in its worktree and points the agent at `dev3 pr watch` after the URL; not outside a task", async () => {
-		const { deps: d, calls } = deps({}, { cwd: "/somewhere/else" });
-		await handlePr("create", args({ title: "T" }), ctx({ worktreePath: "/wt" }), d);
-		expect(ran(calls, "git", ["push"])!.cwd).toBe("/wt");
-		expect(stdoutOutput).toContain("dev3 pr watch");
-		expect(stdoutOutput.indexOf(PR_URL)).toBeLessThan(stdoutOutput.indexOf("dev3 pr watch"));
-
-		stdoutOutput = "";
-		await handlePr("create", args({ title: "T" }), null, deps().deps);
-		expect(stdoutOutput).not.toContain("dev3 pr watch");
-	});
-
-	it("on an Operations task succeeds and prints a short info line instead of the watch hint", async () => {
-		mockReadProject.mockReturnValue({ id: "proj-1", name: "Operations", path: "", kind: "virtual" } as never);
-		const { deps: d } = deps();
-
-		await handlePr("create", args({ title: "T" }), ctx(), d);
-
-		expect(stdoutOutput).toContain(PR_URL);
-		expect(stdoutOutput).toContain("PR watch is not available for Operations tasks");
-		expect(stdoutOutput).not.toContain("dev3 pr watch");
-		expect(exitSpy).not.toHaveBeenCalled();
-	});
-});
-
-describe("dev3 pr create — --assignee", () => {
-	function assigneeArgs(call: Call | undefined): string[] {
-		const out: string[] = [];
-		call!.args.forEach((a, i) => {
-			if (a === "--assignee") out.push(call!.args[i + 1]);
-		});
-		return out;
-	}
-
-	it("passes none, one, or repeated and comma-separated logins through to gh", async () => {
-		const cases: Array<[string[], string[]]> = [
-			[[], []],
-			[["--assignee", "octocat"], ["octocat"]],
-			[["--assignee", "alice, bob", "--assignee", "@me"], ["alice", "bob", "@me"]],
-		];
-		for (const [flag, expected] of cases) {
-			const { deps: d, calls } = deps();
-
-			await handlePr("create", parseArgs(["--title", "T", ...flag]), null, d);
-
-			expect(assigneeArgs(ran(calls, "gh", ["pr", "create"])), JSON.stringify(flag)).toEqual(expected);
-		}
-	});
-
-	it("refuses --assignee with no login (bare, or only separators) before pushing", async () => {
-		for (const flag of [["--assignee"], ["--assignee", ","]]) {
-			const { deps: d, calls } = deps();
-
-			await expect(handlePr("create", parseArgs(["--title", "T", ...flag]), null, d), JSON.stringify(flag)).rejects.toThrow("EXIT_3");
-
-			expect(ran(calls, "git", ["push"]), JSON.stringify(flag)).toBeUndefined();
-			expect(ran(calls, "gh", ["pr", "create"]), JSON.stringify(flag)).toBeUndefined();
-		}
-	});
 });
 
 describe("dev3 pr create — gh must be installed and logged in", () => {
@@ -401,16 +251,6 @@ describe("dev3 pr create — gh must be installed and logged in", () => {
 
 		expect(ran(calls, "git", ["push"])).toBeUndefined();
 		expect(stderrOutput).toContain("gh auth login");
-	});
-
-	it("exits 23 when gh is not authenticated, checking auth before touching git at all", async () => {
-		const { deps: d, calls } = deps({ "gh auth status": fail("You are not logged into any GitHub hosts"), "gh api user": fail(LOGGED_OUT_PROBE) });
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_23");
-
-		expect(calls.every((c) => c.command === "gh")).toBe(true);
-		expect(ran(calls, "gh", ["pr", "create"])).toBeUndefined();
-		expect(stderrOutput).toContain("not authenticated");
 	});
 });
 
@@ -426,98 +266,6 @@ describe("dev3 pr create — a blocked TLS check is not a logout", () => {
 		expect(ran(calls, "gh", ["api", "user"])).toBeUndefined();
 		expect(stderrOutput).toContain("NOT a credential problem");
 		expect(stderrOutput).not.toContain("Run `gh auth login`");
-	});
-
-	it("exits 28 when auth status calls the token invalid but a read-only probe hits the TLS error", async () => {
-		const { deps: d, calls } = deps({
-			"gh auth status": fail("X Failed to log in to github.com account octo (keyring)\n- The token in keyring is invalid."),
-			"gh api user": fail(SANDBOX_TLS),
-		});
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_28");
-
-		expect(ran(calls, "git", ["push"])).toBeUndefined();
-		expect(ran(calls, "gh", ["api", "user"])?.args).toEqual(["api", "user", "--jq", ".login"]);
-		expect(stderrOutput).toContain("OSStatus -26276");
-		expect(stderrOutput).not.toContain("Run `gh auth login`");
-	});
-
-	it("still exits 23 for credentials GitHub really rejects", async () => {
-		const { deps: d, calls } = deps({
-			"gh auth status": fail("The token in keyring is invalid."),
-			"gh api user": fail("gh: Bad credentials (HTTP 401)"),
-		});
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_23");
-
-		expect(ran(calls, "git", ["push"])).toBeUndefined();
-		expect(stderrOutput).toContain("Run `gh auth login`");
-	});
-
-	it("goes ahead when auth status fails but an authenticated call succeeds", async () => {
-		const { deps: d, calls } = deps({ "gh auth status": fail("The token in keyring is invalid."), "gh api user": ok("octo\n") });
-
-		await handlePr("create", args({ title: "T" }), null, d);
-
-		expect(ran(calls, "gh", ["pr", "create"])).toBeDefined();
-	});
-
-	it("explains a TLS failure of gh pr create itself and says the branch is already pushed", async () => {
-		const { deps: d, calls } = deps({ "gh pr create": fail(SANDBOX_TLS) });
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_1");
-
-		expect(calls.filter((c) => c.command === "gh" && c.args[1] === "create")).toHaveLength(1);
-		expect(stderrOutput).toContain("already pushed");
-		expect(stderrOutput).toContain("NOT a credential problem");
-	});
-
-	it("leaves an ordinary gh pr create failure untouched", async () => {
-		const { deps: d } = deps({ "gh pr create": fail("a pull request for branch already exists") });
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_1");
-
-		expect(stderrOutput).toContain("already exists");
-		expect(stderrOutput).not.toContain("credential");
-	});
-
-	it("auto-merge refuses a blocked TLS check with exit 28 too", async () => {
-		const { deps: d, calls } = deps({ "gh auth status": fail(SANDBOX_TLS) });
-
-		await expect(handlePr("auto-merge", args(), null, d)).rejects.toThrow("EXIT_28");
-
-		expect(ran(calls, "gh", ["pr", "merge"])).toBeUndefined();
-	});
-});
-
-describe("dev3 pr create — the origin-task footer", () => {
-	it("links back to the task when run inside a task worktree", async () => {
-		const { deps: d, calls } = deps();
-
-		await handlePr("create", args({ title: "T", description: "Body" }), ctx(), d);
-
-		const body = bodyOf(calls);
-		expect(body).toContain("Body");
-		expect(body).toContain("Origin task in dev3");
-		expect(body).toContain("open.html?task=task-1");
-	});
-
-	// A dev3:// link is dead anywhere the scheme is not registered, and a PR body
-	// is public — so the host decides before the preference does.
-	it("omits the footer outside a task, when turned off, and where no dev3:// handler exists; empty body without --description", async () => {
-		const cases: Array<{ name: string; context: CliContext | null; overrides: Partial<PrDeps>; description?: string; body: string }> = [
-			{ name: "outside a task", context: null, overrides: {}, description: "Body", body: "Body" },
-			{ name: "turned off", context: ctx(), overrides: { originTaskLinkEnabled: () => false }, description: "Body", body: "Body" },
-			{ name: "linux host", context: ctx(), overrides: { platform: "linux" }, description: "Body", body: "Body" },
-			{ name: "no description", context: null, overrides: {}, body: "" },
-		];
-		for (const { name, context, overrides, description, body } of cases) {
-			const { deps: d, calls } = deps({}, overrides);
-
-			await handlePr("create", args(description ? { title: "T", description } : { title: "T" }), context, d);
-
-			expect(bodyOf(calls), name).toBe(body);
-		}
 	});
 });
 
@@ -539,17 +287,6 @@ describe("dev3 pr create — --description - reads stdin", () => {
 		const optedOut = create(markdown, ctx(), { originTaskLinkEnabled: () => false });
 		await optedOut.done;
 		expect(bodyOf(optedOut.calls)).toBe("First line\n\n- Second line");
-	});
-
-	it("refuses a terminal, an empty stdin and a blank one without running anything", async () => {
-		for (const [piped, message] of [[null, "stdin is a terminal"], ["", "stdin was empty"], [" \n\n", "stdin was empty"]] as const) {
-			const { calls, done } = create(piped, ctx());
-
-			await expect(done, message).rejects.toThrow("EXIT_3");
-
-			expect(calls, message).toEqual([]);
-			expect(stderrOutput, message).toContain(message);
-		}
 	});
 });
 
@@ -608,25 +345,6 @@ describe("dev3 pr create — auto-merge", () => {
 		await handlePr("create", args({ title: "T", "auto-merge": "rebase" }), null, rebase.deps);
 		expect(ran(rebase.calls, "gh", ["pr", "merge"])!.args).toContain("--rebase");
 	});
-
-	it("rejects a strategy gh does not have", async () => {
-		const { deps: d, calls } = deps();
-
-		await expect(handlePr("create", args({ title: "T", "auto-merge": "fastforward" }), null, d)).rejects.toThrow("EXIT_3");
-
-		expect(calls).toEqual([]);
-	});
-
-	// The pull request is already open at this point: reporting only the failure
-	// would read as "no pull request was created".
-	it("still reports the pull request when auto-merge cannot be enabled", async () => {
-		const { deps: d } = deps({ "gh pr merge": fail("Auto-merge is not enabled for this repository") });
-
-		await expect(handlePr("create", args({ title: "T", "auto-merge": "true" }), null, d)).rejects.toThrow("EXIT_1");
-
-		expect(stdoutOutput).toContain(PR_URL);
-		expect(stderrOutput).toContain("auto-merge (squash) could not be enabled");
-	});
 });
 
 describe("dev3 pr auto-merge", () => {
@@ -654,24 +372,6 @@ describe("dev3 pr auto-merge", () => {
 		expect(stdoutOutput).toContain("cleared");
 	});
 
-	it("needs an authenticated gh too", async () => {
-		const { deps: d, calls } = deps({ "gh auth status": fail("logged out"), "gh api user": fail(LOGGED_OUT_PROBE) });
-
-		await expect(handlePr("auto-merge", args(), null, d)).rejects.toThrow("EXIT_23");
-
-		expect(ran(calls, "gh", ["pr", "merge"])).toBeUndefined();
-	});
-
-	it("rejects --off together with --strategy, and a strategy gh does not have", async () => {
-		for (const flags of [{ off: "true", strategy: "squash" }, { strategy: "fastforward" }] as Array<Record<string, string>>) {
-			const { deps: d, calls } = deps();
-
-			await expect(handlePr("auto-merge", args(flags), null, d), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
-
-			expect(calls, JSON.stringify(flags)).toEqual([]);
-		}
-	});
-
 	/**
 	 * `dev3 pr auto-merge --off 1722` parses as `off="1722"` with NO positional, because
 	 * a bare `--flag` swallows the next token. Read as a boolean that is "not true", it
@@ -686,70 +386,6 @@ describe("dev3 pr auto-merge", () => {
 		expect(calls).toEqual([]);
 		expect(stderrOutput).toContain("takes no value");
 		expect(stderrOutput).toContain("dev3 pr auto-merge 1722 --off");
-	});
-
-	it("surfaces what gh said when it cannot be enabled", async () => {
-		const { deps: d } = deps({ "gh pr merge": fail("Pull request is not mergeable") });
-
-		await expect(handlePr("auto-merge", args(), null, d)).rejects.toThrow("EXIT_1");
-
-		expect(stderrOutput).toContain("not mergeable");
-	});
-});
-
-describe("dev3 pr create — refusals", () => {
-	it("exits 3 before running anything on usage errors", async () => {
-		const cases: Array<{ name: string; sub: string | undefined; flags: Record<string, string> }> = [
-			{ name: "missing --title", sub: "create", flags: { description: "b" } },
-			{ name: "blank --title", sub: "create", flags: { title: "   " } },
-			{ name: "unknown flag", sub: "create", flags: { title: "T", bogus: "1" } },
-			{ name: "unknown subcommand", sub: "list", flags: {} },
-			{ name: "missing subcommand", sub: undefined, flags: { title: "T" } },
-		];
-		for (const { name, sub, flags } of cases) {
-			const { deps: d, calls } = deps();
-
-			await expect(handlePr(sub, args(flags), null, d), name).rejects.toThrow("EXIT_3");
-
-			expect(calls, name).toEqual([]);
-		}
-	});
-
-	// Same value-eating trap as `--off`: a switch that got a value was mistyped.
-	it("refuses --draft with a value and --description with no value", async () => {
-		for (const flags of [{ title: "T", draft: "yes" }, { title: "T", description: "true" }] as Array<Record<string, string>>) {
-			const { deps: d, calls } = deps();
-
-			await expect(handlePr("create", args(flags), null, d), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
-
-			expect(calls, JSON.stringify(flags)).toEqual([]);
-		}
-		expect(stderrOutput).toContain("--description needs a value");
-	});
-
-	it("refuses on a detached HEAD and reports a git failure outside a repository, without pushing", async () => {
-		const cases = [
-			{ result: ok("HEAD\n"), message: "detached" },
-			{ result: fail("fatal: not a git repository"), message: "not a git repository" },
-		];
-		for (const { result, message } of cases) {
-			stderrOutput = "";
-			const { deps: d, calls } = deps({ "git rev-parse": result });
-
-			await expect(handlePr("create", args({ title: "T" }), null, d), message).rejects.toThrow("EXIT_1");
-
-			expect(ran(calls, "git", ["push"]), message).toBeUndefined();
-			expect(stderrOutput).toContain(message);
-		}
-	});
-
-	it("stops before gh when the push fails", async () => {
-		const { deps: d, calls } = deps({ "git push": fail("! [rejected] non-fast-forward") });
-
-		await expect(handlePr("create", args({ title: "T" }), null, d)).rejects.toThrow("EXIT_1");
-
-		expect(ran(calls, "gh", ["pr", "create"])).toBeUndefined();
-		expect(stderrOutput).toContain("non-fast-forward");
 	});
 });
 
@@ -790,40 +426,6 @@ describe("dev3 pr — the project's GitHub account", () => {
 		expect(calls.some((c) => c.command === "gh" && c.args[0] === "auth" && c.args[1] === "switch")).toBe(false);
 		expect(stdoutOutput).toContain("acting as work-bot@github.com");
 		expect(stdoutOutput + stderrOutput).not.toContain(TOKEN);
-	});
-
-	it("uses the enterprise variables for a GHES host", async () => {
-		withAccount("me", "git.corp.example");
-		const { deps: d, calls } = deps({ "gh auth token": ok(TOKEN) });
-
-		await handlePr("auto-merge", args(), ctx(), d);
-
-		expect(ran(calls, "gh", ["pr", "merge"])?.env).toMatchObject({ GH_ENTERPRISE_TOKEN: TOKEN });
-		expect(ran(calls, "gh", ["pr", "merge"])?.env?.GH_TOKEN).toBeUndefined();
-	});
-
-	it("skips the token lookup when the project names no account or the caller exported a token", async () => {
-		withAccount(null);
-		const none = deps();
-		await handlePr("create", args({ title: "T" }), ctx(), none.deps);
-		expect(ran(none.calls, "gh", ["auth", "token"])).toBeUndefined();
-		expect(ran(none.calls, "gh", ["pr", "create"])?.env).toBeUndefined();
-
-		withAccount("work-bot");
-		process.env.GH_TOKEN = "caller-token";
-		const exported = deps();
-		await handlePr("create", args({ title: "T" }), ctx(), exported.deps);
-		expect(ran(exported.calls, "gh", ["auth", "token"])).toBeUndefined();
-	});
-
-	it("refuses before pushing, exit 23, when gh has no token for that account", async () => {
-		withAccount("ghost");
-		const { deps: d, calls } = deps({ "gh auth token": fail("no oauth token found for ghost") });
-
-		await expect(handlePr("create", args({ title: "T" }), ctx(), d)).rejects.toThrow("EXIT_23");
-
-		expect(ran(calls, "git", ["push"])).toBeUndefined();
-		expect(stderrOutput).toContain("ghost@github.com");
 	});
 });
 

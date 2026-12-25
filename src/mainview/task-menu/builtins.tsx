@@ -11,6 +11,7 @@ import { trackEvent, agentNameFromId } from "../analytics";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { messageNamingTask, taskIdentityInfo } from "../utils/taskDialogInfo";
 import { formatBytes } from "../utils/formatBytes";
+import { hibernateConfirmBody } from "../utils/hibernateConfirm";
 import { LAUNCH_REQUESTED_EVENT, moveTaskToStatus, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 import BottomSheet from "../components/BottomSheet";
 import LabelPicker, { LabelPickerPanel } from "../components/LabelPicker";
@@ -347,14 +348,9 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		label: ({ t }) => t("task.hibernate"),
 		disabled: (s) => !hasSession(s),
 		run: async ({ task, project, dispatch, t }) => {
-			const paneCount = task.sessionState?.panes?.length ?? 0;
 			const confirmed = await confirm({
 				title: t("task.hibernateConfirmTitle"),
-				message: isDev3Variant(task)
-					? t("task.hibernateConfirmBodyDev3")
-					: paneCount > 1
-						? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
-						: t("task.hibernateConfirmBody"),
+				message: await hibernateConfirmBody(task, t),
 				confirmLabel: t("task.hibernateConfirmCta"),
 				danger: true,
 				info: taskIdentityInfo(task),

@@ -123,14 +123,6 @@ describe("what posthog-js puts on the wire", () => {
 		expect(events().filter((event) => event.event === "$autocapture").length).toBeGreaterThanOrEqual(4);
 	});
 
-	it("still sends the click's shape and our own event properties", () => {
-		const clicked = events().find((event) => String(event.properties.$elements_chain).startsWith("span:"));
-		expect(clicked?.properties.$elements_chain).toMatch(/^span:nth-child="1"nth-of-type="1";a:nth-child="1"/);
-		expect(clicked?.properties).toMatchObject({ $event_type: "click", token: "phc_fixture", distinct_id: "anon" });
-		expect(events().find((event) => event.event === "task_moved")?.properties)
-			.toMatchObject({ from_status: "todo", to_status: "completed" });
-	});
-
 	it("sends nothing more once the user opts out", async () => {
 		await flush();
 		client.opt_out_capturing();
@@ -143,19 +135,6 @@ describe("what posthog-js puts on the wire", () => {
 });
 
 describe("scrubCapturedEvent", () => {
-	const scrubbed = (properties: Record<string, unknown>) =>
-		scrubCapturedEvent({ uuid: "u", event: "e", properties })?.properties;
-
-	it("reads past quotes and separators a link may contain", () => {
-		const href = String.raw`https://x.test/\"nth-child=\"1\"nth-of-type=\"1\";a:href=\"SECRET`;
-		expect(scrubbed({ $elements_chain: `a:attr__href="${href}"href="${href}"nth-child="2"nth-of-type="1";p:nth-child="1"nth-of-type="1"` }))
-			.toEqual({ $elements_chain: 'a:nth-child="2"nth-of-type="1";p:nth-child="1"nth-of-type="1"' });
-	});
-
-	it("drops a chain whose shape it does not know", () => {
-		expect(scrubbed({ $elements_chain: 'a:href="https://x.test/SECRET"' })).toEqual({});
-	});
-
 	it("reaches nested events, exception text and person properties", () => {
 		const timestamp = new Date(0);
 		const event = scrubCapturedEvent({

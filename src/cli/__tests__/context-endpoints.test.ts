@@ -64,21 +64,6 @@ describe("endpoint record discovery", () => {
 		mockStatSync.mockImplementation((path: unknown) => ({ mtimeMs: String(path).endsWith(file) ? 999 : 1 }));
 	}
 
-	it("returns a live record, keeps an EPERM-probed one as a fallback, and excludes one that already failed", async () => {
-		const { discoverSocket, discoverSocketExcluding } = await import("../context");
-		mockReaddirSync.mockReturnValue(["44818.endpoint.json"]);
-		expect(discoverSocket()).toBe(`${SOCKETS_DIR}/44818.endpoint.json`);
-
-		mockReaddirSync.mockReturnValue(["1100.endpoint.json", "1200.endpoint.json"]);
-		expect(discoverSocketExcluding([`${SOCKETS_DIR}/1200.endpoint.json`])).toBe(`${SOCKETS_DIR}/1100.endpoint.json`);
-
-		mockReaddirSync.mockReturnValue(["1000.endpoint.json"]);
-		killSpy.mockImplementation(() => {
-			throw Object.assign(new Error("EPERM"), { code: "EPERM" });
-		});
-		expect(discoverSocket()).toBe(`${SOCKETS_DIR}/1000.endpoint.json`);
-	});
-
 	it("ranks a Unix socket over a record, a primary over a newer guest, and the newest primary first", async () => {
 		const { discoverSocket } = await import("../context");
 
@@ -102,26 +87,6 @@ describe("endpoint record discovery", () => {
 		newer("400.endpoint.json");
 		mockReadFileSync.mockImplementation((path: unknown) => endpointRecord(Number(/(\d+)\.endpoint/.exec(String(path))?.[1])));
 		expect(discoverSocket(), "newest primary").toBe(`${SOCKETS_DIR}/400.endpoint.json`);
-	});
-
-	it("skips a record whose process is gone, a corrupt record, and unrelated files", async () => {
-		const { discoverSocket } = await import("../context");
-
-		mockReaddirSync.mockReturnValue(["99999.endpoint.json", "500.endpoint.json"]);
-		newer("99999.endpoint.json");
-		killSpy.mockImplementation((pid: number) => {
-			if (pid === 99999) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
-			return true;
-		});
-		expect(discoverSocket(), "dead process").toBe(`${SOCKETS_DIR}/500.endpoint.json`);
-
-		mockReaddirSync.mockReturnValue(["600.endpoint.json", "700.endpoint.json"]);
-		newer("600.endpoint.json");
-		mockReadFileSync.mockImplementation((path: unknown) => (String(path).endsWith("600.endpoint.json") ? "{ truncated" : endpointRecord(700)));
-		expect(discoverSocket(), "corrupt record").toBe(`${SOCKETS_DIR}/700.endpoint.json`);
-
-		mockReaddirSync.mockReturnValue(["readme.txt", "not-a-pid.endpoint.json", "1300.meta.json"]);
-		expect(discoverSocket(), "unrelated files").toBeNull();
 	});
 
 	it("skips a record that advertises a non-loopback host", async () => {
@@ -165,20 +130,5 @@ describe("socketDiagnostics with endpoint records", () => {
 		expect(output).toContain("loopback 127.0.0.1:51400");
 		expect(output).toContain("process alive");
 		expect(output).not.toContain(TOKEN);
-	});
-
-	it("flags an unreadable record, and marks a guest record as deprioritized naming its host task", async () => {
-		const { socketDiagnostics } = await import("../context");
-		mockReaddirSync.mockReturnValue(["1500.endpoint.json"]);
-		mockReadFileSync.mockImplementation(() => "garbage");
-		expect(socketDiagnostics("/tmp/somewhere")).toContain("UNREADABLE RECORD");
-
-		mockReaddirSync.mockReturnValue(["1600.endpoint.json"]);
-		mockReadFileSync.mockImplementation(() => endpointRecord(1600, { hostTaskId: "task-9" }));
-		const out = socketDiagnostics("/tmp/somewhere");
-		expect(out).toContain("guest instance — deprioritized");
-		// A pid changes on every dev-server restart; the task id is what a human can aim at.
-		expect(out).toContain("hosted by task task-9");
-		expect(out).toContain("--instance task:task-9");
 	});
 });

@@ -966,6 +966,8 @@ const common = {
 	"artifactViewer.next": "Artefacto siguiente",
 	"artifactViewer.fullscreen": "Pantalla completa",
 	"artifactViewer.exitFullscreen": "Salir de pantalla completa",
+	"artifactViewer.toSidePanel": "Mover al panel lateral",
+	"artifactViewer.toPopup": "Abrir como ventana emergente",
 	"artifactViewer.downloadZip": "Descargar ZIP",
 	"artifactViewer.downloadHtml": "Descargar HTML",
 	"artifactViewer.downloadFailed": "No se pudo descargar el artefacto",

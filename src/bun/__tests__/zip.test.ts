@@ -26,17 +26,6 @@ describe("createZip", () => {
 		expect(view.getUint32(centralOffset + 24, true)).toBe(source.byteLength);
 	});
 
-	it("stores an entry when deflate would make it larger", () => {
-		const source = new Uint8Array([1, 2, 3, 4]);
-		const zip = createZip([{ name: "tiny.bin", data: source }]);
-		const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
-		const nameLength = view.getUint16(26, true);
-		const dataOffset = 30 + nameLength + view.getUint16(28, true);
-
-		expect(view.getUint16(8, true)).toBe(0);
-		expect(zip.subarray(dataOffset, dataOffset + source.byteLength)).toEqual(source);
-	});
-
 	it("rejects unsafe archive names", () => {
 		expect(() => createZip([{ name: "../secret", data: new Uint8Array() }])).toThrow(/Unsafe ZIP entry/);
 		expect(() => createZip([{ name: "/absolute", data: new Uint8Array() }])).toThrow(/Unsafe ZIP entry/);

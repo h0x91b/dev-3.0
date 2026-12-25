@@ -6,6 +6,7 @@ import { startAgentExitProbe, stopAgentExitProbe } from "./agent-exit-probe";
 import { startTaskKeepAliveScheduler, stopTaskKeepAliveScheduler } from "./task-keep-alive-scheduler";
 import { startWorktreeCleanupScheduler, stopWorktreeCleanupScheduler } from "./worktree-cleanup-scheduler";
 import { discoverPeerSockets } from "./instance-broadcast";
+import { startLeftoverSweepScheduler, stopLeftoverSweepScheduler } from "./leftover-sweep-scheduler";
 import { startLogArchiveScheduler, stopLogArchiveScheduler } from "./log-archive-scheduler";
 import { startTaskWatchWake, stopTaskWatchWake } from "./task-watch-wake-live";
 import { wakeTargetsFromSnapshot, watchMemoryChangeFeed } from "./task-watch-wake-sources";
@@ -48,6 +49,8 @@ function startClockJobs(): void {
 	startWorktreeCleanupScheduler();
 	// Packs day logs older than three days into `.tgz`. First pass five minutes after boot.
 	startLogArchiveScheduler();
+	// Removes temporary files a killed dev3 left behind. First pass ten minutes after boot.
+	startLeftoverSweepScheduler();
 	// Task Watch notices to opted-in coordinators; one process only, or every notice goes out twice.
 	startTaskWatchWake({ targets: wakeTargetsFromSnapshot, changeFeeds: [watchMemoryChangeFeed, onAgentTurnEnded] });
 }
@@ -62,6 +65,7 @@ function stopClockJobs(): void {
 		stopAgentExitProbe,
 		stopWorktreeCleanupScheduler,
 		stopLogArchiveScheduler,
+		stopLeftoverSweepScheduler,
 		stopTaskWatchWake,
 	];
 	for (const stop of stops) {

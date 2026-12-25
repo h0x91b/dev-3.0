@@ -1,5 +1,7 @@
 # Cap the total vitest worker count across the three concurrent configs
 
+Partly superseded on 2026-12-25 by `decisions/2026/12/25/test-run-takes-idle-cores.md`: 9 is now the total on a busy machine; idle cores are used too.
+
 Narrowed on 2026-12-22 by `decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`: no gate asks for either concurrent command any more; the worker cap below still applies whenever someone runs one.
 
 ## Context

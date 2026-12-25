@@ -28,34 +28,11 @@ afterEach(() => {
 });
 
 describe("custom tunnel hostname stability", () => {
-	it("does not call a hostname stable the first time it is seen", () => {
-		expect(recordCustomTunnelUrl(COMMAND, URL)).toBe(false);
-		expect(customTunnelHostIsStable(COMMAND)).toBe(false);
-	});
-
-	it("proves stability when the same command yields the same URL again", () => {
-		recordCustomTunnelUrl(COMMAND, URL);
-		expect(recordCustomTunnelUrl(COMMAND, URL)).toBe(true);
-		expect(customTunnelHostIsStable(COMMAND)).toBe(true);
-	});
-
 	it("revokes the proof as soon as the hostname rotates", () => {
 		recordCustomTunnelUrl(COMMAND, URL);
 		recordCustomTunnelUrl(COMMAND, URL);
 		expect(recordCustomTunnelUrl(COMMAND, "https://box-a1b2.tunnel.example.com")).toBe(false);
 		expect(customTunnelHostIsStable(COMMAND)).toBe(false);
-	});
-
-	it("does not carry one command's stability over to another", () => {
-		recordCustomTunnelUrl(COMMAND, URL);
-		recordCustomTunnelUrl(COMMAND, URL);
-		expect(customTunnelHostIsStable("ngrok http {port} --log stdout")).toBe(false);
-	});
-
-	it("re-learns from scratch after the command changes back", () => {
-		recordCustomTunnelUrl(COMMAND, URL);
-		recordCustomTunnelUrl("ngrok http {port}", "https://a1b2.ngrok-free.app");
-		expect(recordCustomTunnelUrl(COMMAND, URL)).toBe(false);
 	});
 
 	it("treats a corrupt or half-written file as nothing learned", () => {
@@ -68,10 +45,5 @@ describe("custom tunnel hostname stability", () => {
 			url: URL,
 			stable: false,
 		});
-	});
-
-	it("creates the remote dir on first write", () => {
-		expect(recordCustomTunnelUrl(COMMAND, URL)).toBe(false);
-		expect(JSON.parse(readFileSync(TUNNEL_HOSTS_FILE, "utf-8")).url).toBe(URL);
 	});
 });

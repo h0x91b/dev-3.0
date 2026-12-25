@@ -318,8 +318,17 @@ export class AgentPromptLedger {
 		this.sessionReturned(taskId, sessionId, "claude", awaitsAnswer);
 	}
 
-	/** The user refused this one agent's call through its hook: no harness reports that call's end. */
-	callDenied(harness: PromptHarness, taskId: string, sessionId: string, agentId: string | null): void {
+	/** Whether a question tracked for the card's status (Codex) still waits for its answer. */
+	questionPending(taskId: string): boolean {
+		const task = this.tasks.get(taskId);
+		return !!task && this.statusPending(task);
+	}
+
+	/**
+	 * This one agent has no call left: it ended, or the user refused its call through its hook, whose end no harness
+	 * reports.
+	 */
+	agentCallsOver(harness: PromptHarness, taskId: string, sessionId: string, agentId: string | null): void {
 		const task = this.tasks.get(taskId);
 		if (!task) return;
 		const closed = new Set<string>();

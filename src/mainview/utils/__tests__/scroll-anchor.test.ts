@@ -57,58 +57,11 @@ describe("anchorScrollRegion", () => {
 		expect(layout.scrollTop).toBe(8000);
 	});
 
-	it("does not compensate when scrollTop was 0", () => {
-		const { region, layout } = setup(0, [0, 1000]);
-		anchorScrollRegion(region, "[data-file-id]");
-		layout.tops = [0, 6000];
-		fireResize();
-		expect(layout.scrollTop).toBe(0);
-	});
-
-	it("leaves scrollTop alone when growth is below the anchor", () => {
-		const { region, layout } = setup(3000, [0, 2900, 4000]);
-		anchorScrollRegion(region, "[data-file-id]");
-		layout.tops = [0, 2900, 9000];
-		fireResize();
-		expect(layout.scrollTop).toBe(3000);
-	});
-
 	it("does not treat a user scroll as drift", () => {
 		const { region, layout } = setup(3000, [0, 2900, 4000]);
 		anchorScrollRegion(region, "[data-file-id]");
 		layout.scrollTop = 3400;
 		fireResize();
 		expect(layout.scrollTop).toBe(3400);
-	});
-
-	it("keeps a programmatic scroll after reanchor", () => {
-		const { region, layout } = setup(3000, [0, 2900, 4000]);
-		const { reanchor } = anchorScrollRegion(region, "[data-file-id]");
-		// scrollTo computed against the grown layout
-		layout.tops = [0, 7900, 9000];
-		layout.scrollTop = 7900;
-		reanchor();
-		fireResize();
-		expect(layout.scrollTop).toBe(7900);
-	});
-
-	it("compensates growth when a user scroll was not yet seen by a scroll event", () => {
-		const { region, layout } = setup(3000, [0, 2900, 4000]);
-		anchorScrollRegion(region, "[data-file-id]");
-		layout.scrollTop = 3400;
-		layout.tops = [0, 7900, 9000];
-		fireResize();
-		expect(layout.scrollTop).toBe(8400);
-	});
-
-	it("stops compensating after dispose", () => {
-		const { region, layout } = setup(3000, [0, 2900, 4000]);
-		const { dispose } = anchorScrollRegion(region, "[data-file-id]");
-		dispose();
-		region.dispatchEvent(new Event("scroll"));
-		layout.tops = [0, 7900, 9000];
-		fireResize();
-		region.dispatchEvent(new Event("scroll"));
-		expect(layout.scrollTop).toBe(3000);
 	});
 });

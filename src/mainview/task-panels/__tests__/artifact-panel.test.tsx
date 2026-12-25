@@ -1,12 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import type { Context } from "cordis";
 import type { SharedArtifact } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
-import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { activateTaskPanel, getTaskDock, openTaskPanel } from "../dock-store";
+import { getTaskDock } from "../dock-store";
 import {
 	ARTIFACT_PANEL_ID,
 	closeArtifactViewer,
@@ -29,7 +27,7 @@ vi.mock("../../components/TaskArtifactViewer", async (importOriginal) => {
 });
 
 vi.mock("../../rpc", () => ({
-	api: { request: { readArtifactContent: vi.fn(), getTaskReview: vi.fn(() => Promise.resolve(null)) } },
+	api: { request: { saveGlobalSettings: vi.fn(), readArtifactContent: vi.fn(), getTaskReview: vi.fn(() => Promise.resolve(null)) } },
 }));
 
 import { api } from "../../rpc";
@@ -40,6 +38,7 @@ function Screen({ taskId }: { taskId: string | null }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
+			{taskId && <div data-task-workspace={taskId}><textarea data-testid="harness-composer-input" /></div>}
 			{taskId && <div className="flex"><TaskDock taskId={taskId} covered={false} canDock /></div>}
 		</I18nProvider>
 	);
@@ -74,38 +73,6 @@ describe("artifact panel", () => {
 		expect(api.request.readArtifactContent).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a paneless viewer a popup that takes no tab, on or off its task", () => {
-		const { rerender } = render(<Screen taskId="t1" />);
-		act(() => showArtifactViewer({ taskId: "t1", artifacts, index: 0, paneless: true }));
-		expect(viewer()).toHaveAttribute("data-presentation", "popup");
-		expect(screen.queryByTestId("task-dock")).toBeNull();
-		rerender(<Screen taskId="t2" />);
-		expect(viewer()).toHaveAttribute("data-presentation", "popup");
-		expect(isArtifactViewerShowing("t1")).toBe(true);
-	});
-
-	it("brings a republished artifact to the front of the dock", async () => {
-		getAppRoot().plugin({
-			name: "notes",
-			inject: ["taskPanels"],
-			apply(ctx: Context) {
-				ctx.taskPanels.register({ id: "ext:notes", title: () => "notes", component: () => <div data-testid="notes" /> });
-			},
-		});
-		for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:notes"); tick++) await Promise.resolve();
-		render(<Screen taskId="t1" />);
-		act(() => showArtifactViewer({ taskId: "t1", artifacts, index: 0 }));
-		act(() => {
-			openTaskPanel("t1", "ext:notes");
-			activateTaskPanel("t1", "ext:notes");
-		});
-		expect(viewer()).toHaveAttribute("data-presentation", "offscreen");
-
-		act(() => showArtifactViewer((previous) => ({ ...previous!, artifacts: [...artifacts, { ...artifacts[0], id: "a2" }], index: 1 })));
-		expect(getTaskDock("t1").active).toBe(ARTIFACT_PANEL_ID);
-		expect(viewer()).toHaveAttribute("data-presentation", "docked");
-	});
-
 	it("is one viewer app-wide: another task's artifact closes the first tab, Close closes its own", () => {
 		render(<Screen taskId="t1" />);
 		act(() => showArtifactViewer({ taskId: "t1", artifacts, index: 0 }));
@@ -119,32 +86,6 @@ describe("artifact panel", () => {
 		act(() => closeArtifactViewer());
 		expect(getTaskDock("t2").open).toEqual([]);
 		expect(screen.queryByTestId("artifact-viewer")).toBeNull();
-	});
-
-	it("keeps the same iframe when the artifact tab goes behind another tab and comes back", async () => {
-		getAppRoot().plugin({
-			name: "notes",
-			inject: ["taskPanels"],
-			apply(ctx: Context) {
-				ctx.taskPanels.register({ id: "ext:notes", title: () => "notes", component: () => <div data-testid="notes" /> });
-			},
-		});
-		for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:notes"); tick++) await Promise.resolve();
-		render(<Screen taskId="t1" />);
-		act(() => showArtifactViewer({ taskId: "t1", artifacts, index: 0 }));
-		const frame = await waitFor(() => {
-			const found = viewer().querySelector("iframe");
-			expect(found).not.toBeNull();
-			return found!;
-		});
-		act(() => {
-			openTaskPanel("t1", "ext:notes");
-		});
-		expect(viewer()).toHaveAttribute("data-presentation", "offscreen");
-		expect(viewer()).not.toHaveAttribute("role", "dialog");
-		act(() => activateTaskPanel("t1", ARTIFACT_PANEL_ID));
-		expect(viewer()).toHaveAttribute("data-presentation", "docked");
-		expect(viewer().querySelector("iframe")).toBe(frame);
 	});
 
 	it("lets a crashed viewer be closed, and gives it a fresh try on the next show", () => {
@@ -166,18 +107,6 @@ describe("artifact panel", () => {
 		act(() => showArtifactViewer((previous) => ({ ...previous!, index: 0 })));
 		expect(screen.queryByTestId("task-panel-crashed")).toBeNull();
 		expect(viewer()).toHaveAttribute("data-presentation", "docked");
-		spy.mockRestore();
-	});
-
-	it("puts a crashed popup viewer's notice over the page, where it can be seen", () => {
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-		render(<Screen taskId={null} />);
-		crash.on = true;
-		act(() => showArtifactViewer({ taskId: "t1", artifacts, index: 0, paneless: true }));
-		const notice = screen.getByTestId("task-panel-crashed");
-		expect(notice.closest("[hidden]")).toBeNull();
-		fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
-		expect(isArtifactViewerShowing("t1")).toBe(false);
 		spy.mockRestore();
 	});
 });

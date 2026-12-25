@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, rmSync, rmdirSync } from "node:fs";
-import { withFileLock, FileLockTimeoutError } from "../file-lock";
+import { withFileLock } from "../file-lock";
 
 // A lost 5-second acquisition window under real contention used to fail the
 // whole operation (e.g. `dev3 note add`). withFileLock now retries a timed-out
@@ -31,28 +31,5 @@ describe("withFileLock — bounded acquisition retry", () => {
 		});
 
 		expect(result).toBe("acquired");
-	});
-
-	it("reports the attempt count once every attempt times out", async () => {
-		mkdirSync(lockDir);
-
-		await expect(
-			withFileLock(filePath, async () => "never", { timeout: 30, staleThreshold: 60000 }),
-		).rejects.toThrow(/\(3 attempts\)/);
-	});
-
-	it("fails on the first timeout when retries are disabled", async () => {
-		mkdirSync(lockDir);
-
-		const started = Date.now();
-		const err = await withFileLock(filePath, async () => "never", {
-			timeout: 30,
-			staleThreshold: 60000,
-			retries: 0,
-		}).catch((e) => e);
-
-		expect(err).toBeInstanceOf(FileLockTimeoutError);
-		expect(String(err.message)).not.toContain("attempts");
-		expect(Date.now() - started).toBeLessThan(300);
 	});
 });

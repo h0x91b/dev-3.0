@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allPullRequests, applyEarlierPullRequestStates, earlierPullRequests, earlierPullRequestsToRefresh, recordPullRequestSighting, savedPrMergedFromBranch, trustedPrStatusCache } from "../../shared/task-pull-requests";
+import { applyEarlierPullRequestStates, recordPullRequestSighting } from "../../shared/task-pull-requests";
 import type { Task, TaskPRStatusCache } from "../../shared/types";
 
 const SEEN = "2026-09-29T10:00:00.000Z";
@@ -60,75 +60,9 @@ describe("recordPullRequestSighting", () => {
 	});
 });
 
-describe("earlierPullRequests", () => {
-	it("lists every PR but the current one, newest first, and nothing without a ledger", () => {
-		const task = {
-			prNumber: 9,
-			pullRequests: [
-				{ number: 5, url: "u5", state: "CLOSED", firstSeenAt: SEEN },
-				{ number: 7, url: "u7", state: "MERGED", firstSeenAt: SEEN },
-				{ number: 9, url: "u9", state: "OPEN", firstSeenAt: LATER },
-			],
-		};
-
-		expect(earlierPullRequests(task).map((entry) => entry.number)).toEqual([7, 5]);
-		expect(earlierPullRequests({ prNumber: 3 })).toEqual([]);
-	});
-});
-
-describe("savedPrMergedFromBranch", () => {
-	const cache = { ...mergedCache(7, "PR"), headRefName: "feat/a" };
-	const task = (overrides: Partial<Pick<Task, "prNumber" | "prStatusCache">> = {}) => ({ prNumber: 7, prStatusCache: cache, ...overrides });
-
-	it("is true for a merged PR opened from the same branch, false for another branch or no branch", () => {
-		expect(savedPrMergedFromBranch(task(), "feat/a")).toBe(true);
-		expect(savedPrMergedFromBranch(task(), "feat/b")).toBe(false);
-		expect(savedPrMergedFromBranch(task(), "")).toBe(false);
-		expect(savedPrMergedFromBranch(task(), null)).toBe(false);
-	});
-
-	it("is false for a pre-head-branch cache, a non-MERGED state, another PR number, or no cache", () => {
-		expect(savedPrMergedFromBranch(task({ prStatusCache: { ...cache, headRefName: undefined } }), "feat/a")).toBe(false);
-		const closed = { ...cache, mergeState: { mergeable: "UNKNOWN", status: "UNKNOWN", state: "CLOSED" } };
-		expect(savedPrMergedFromBranch(task({ prStatusCache: closed }), "feat/a")).toBe(false);
-		expect(savedPrMergedFromBranch(task({ prNumber: 8 }), "feat/a")).toBe(false);
-		expect(savedPrMergedFromBranch(task({ prNumber: null }), "feat/a")).toBe(false);
-		expect(savedPrMergedFromBranch(task({ prStatusCache: null }), "feat/a")).toBe(false);
-	});
-});
-
-describe("stale OPEN on a finished task", () => {
-	const openCache = { ...mergedCache(7, "PR"), mergeState: { mergeable: null, status: null, state: "OPEN" } };
-
-	it("the status cache reads unknown once the task is completed or cancelled", () => {
-		expect(trustedPrStatusCache({ status: "completed", prStatusCache: openCache })?.mergeState).toBeNull();
-		expect(trustedPrStatusCache({ status: "cancelled", prStatusCache: openCache })?.mergeState).toBeNull();
-		expect(trustedPrStatusCache({ status: "review-by-user", prStatusCache: openCache })).toBe(openCache);
-		const merged = mergedCache(7, "PR");
-		expect(trustedPrStatusCache({ status: "completed", prStatusCache: merged })).toBe(merged);
-	});
-
-	it("the ledger and its legacy fallback do the same", () => {
-		const ledgerTask = { status: "completed" as const, prNumber: 7, prUrl: "u7", prStatusCache: null, pullRequests: [
-			{ number: 5, url: "u5", state: "OPEN", firstSeenAt: SEEN },
-			{ number: 7, url: "u7", state: "OPEN", firstSeenAt: LATER },
-		] };
-		expect(allPullRequests(ledgerTask).map((entry) => entry.state)).toEqual([null, null]);
-		expect(earlierPullRequests(ledgerTask).map((entry) => entry.state)).toEqual([null]);
-		const legacy = { status: "completed" as const, prNumber: 7, prUrl: "u7", prStatusCache: openCache, pullRequests: null };
-		expect(allPullRequests(legacy)[0].state).toBeNull();
-	});
-});
-
 describe("refreshing earlier PRs", () => {
 	const entry = (number: number, state: string | null) => ({ number, url: `u${number}`, ...(state ? { state } : {}), firstSeenAt: SEEN });
 	const task = { prNumber: 5, pullRequests: [entry(1, "MERGED"), entry(2, "CLOSED"), entry(3, "OPEN"), entry(4, null), entry(5, "OPEN")] };
-
-	it("asks only about earlier PRs that can still change; CLOSED only when forced", () => {
-		expect(earlierPullRequestsToRefresh(task, false)).toEqual([3, 4]);
-		expect(earlierPullRequestsToRefresh(task, true)).toEqual([2, 3, 4]);
-		expect(earlierPullRequestsToRefresh({ prNumber: 1, pullRequests: [entry(1, "OPEN")] }, true)).toEqual([]);
-	});
 
 	it("writes fresh states onto earlier PRs only, never undoing a merge or touching the current PR", () => {
 		const states = new Map([

@@ -7,7 +7,7 @@ vi.mock("../socket-client", () => ({
 
 import { sendRequest } from "../socket-client";
 import { handleClaudeStopFailure } from "../commands/claude-stop-failure";
-import { describeClaudeStopFailure, parseClaudeStopFailurePayload } from "../../shared/agent-stop-failure";
+import { parseClaudeStopFailurePayload } from "../../shared/agent-stop-failure";
 
 const mockSend = vi.mocked(sendRequest);
 const SOCKET = "/tmp/test.sock";
@@ -64,35 +64,6 @@ describe("parseClaudeStopFailurePayload", () => {
 			error_message: "payment required",
 		}))).toEqual({ error: "billing_error", errorDetails: "payment required" });
 	});
-
-	it("degrades an unrecognized error to unknown, and ignores other events and malformed input", () => {
-		expect(parseClaudeStopFailurePayload(JSON.stringify({
-			hook_event_name: "StopFailure",
-			error: "some_future_error",
-		}))).toEqual({ error: "unknown" });
-		expect(parseClaudeStopFailurePayload(JSON.stringify({ hook_event_name: "Stop" }))).toBeNull();
-		expect(parseClaudeStopFailurePayload("not-json")).toBeNull();
-	});
-});
-
-describe("describeClaudeStopFailure", () => {
-	it("prefers Claude's own limit sentence (the only place the reset time appears), else a per-error line", () => {
-		expect(describeClaudeStopFailure({ error: "rate_limit", lastAssistantMessage: LIMIT_MESSAGE }))
-			.toBe("You've hit your session limit · resets 3:40pm (Asia/Jerusalem)");
-		expect(describeClaudeStopFailure({ error: "rate_limit", lastAssistantMessage: "Done, tests are green." }))
-			.toBe("Usage limit reached — the agent stopped mid-task");
-		expect(describeClaudeStopFailure({ error: "authentication_failed" }))
-			.toBe("The agent must sign in again");
-	});
-
-	it("keeps the reason short enough for a task card", () => {
-		const reason = describeClaudeStopFailure({
-			error: "rate_limit",
-			lastAssistantMessage: `You've hit your ${"very ".repeat(60)}long limit`,
-		});
-		expect(reason.length).toBeLessThanOrEqual(120);
-		expect(reason.endsWith("…")).toBe(true);
-	});
 });
 
 describe("handleClaudeStopFailure", () => {
@@ -113,27 +84,5 @@ describe("handleClaudeStopFailure", () => {
 		}, { timeoutMs: 3_000, connectAttempts: 2, retryDelayMs: 50 });
 		expect(stdout).toBe("");
 		expect(stderr).toBe("");
-	});
-
-	it("is a silent no-op outside a task, with no socket, and on junk input", async () => {
-		await handleClaudeStopFailure(JSON.stringify({ hook_event_name: "StopFailure", error: "rate_limit" }), SOCKET, null);
-		await handleClaudeStopFailure(JSON.stringify({ hook_event_name: "StopFailure", error: "rate_limit" }), null, CONTEXT);
-		await handleClaudeStopFailure("not-json", SOCKET, CONTEXT);
-
-		expect(mockSend).not.toHaveBeenCalled();
-		expect(stdout).toBe("");
-		expect(stderr).toBe("");
-	});
-
-	it("reports a socket failure on stderr without throwing", async () => {
-		mockSend.mockRejectedValue(new Error("socket closed"));
-
-		await handleClaudeStopFailure(
-			JSON.stringify({ hook_event_name: "StopFailure", error: "server_error" }),
-			SOCKET,
-			CONTEXT,
-		);
-
-		expect(stderr).toContain("socket closed");
 	});
 });

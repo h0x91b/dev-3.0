@@ -20,6 +20,9 @@ import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
 import { FailedLine, Section } from "./panel-cards";
 import { APPROVAL_DECISION, focusDecisionCard, PAYMENT_DECISION, questionDecision, showDecision } from "../harness/DecisionDock";
+import { waitingCardText } from "../harness/WaitingLine";
+import { revealWaitingCard, useWaitingCards } from "../harness/waiting-cards";
+import type { WaitingCard } from "../../shared/waiting-cards";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
@@ -49,10 +52,14 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
+/** A dev3 task's joined terminal may cover its conversation; a hidden card takes no focus. */
+function bringChatForward(taskId: string): void {
+	if (harnessOwnerTaskId(taskId) === taskId) flushSync(() => focusHarnessChat(taskId, DEV3_CONVERSATION_TAB));
+}
+
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
-	// A dev3 task's joined terminal may cover its conversation; a hidden card takes no focus.
-	if (harnessOwnerTaskId(taskId) === taskId) flushSync(() => focusHarnessChat(taskId, DEV3_CONVERSATION_TAB));
+	bringChatForward(taskId);
 	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : decision.kind === "payment" ? PAYMENT_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);
@@ -76,7 +83,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const files = useBranchFiles(task, project, hasGit);
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
-	const waitsOnUser = !!conversation && pendingDecisions(conversation) > 0;
+	const cards = useWaitingCards(task.projectId, taskId);
+	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length > 0;
 	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
@@ -86,7 +94,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} />
+					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} />
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
@@ -108,6 +116,7 @@ const ICONS = {
 	file: "file-pen-line",
 	fork: "bot",
 	shield: "shield-question",
+	send: "send-horizontal",
 	question: "askBubble",
 } as const;
 
@@ -216,7 +225,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
-function WaitingSection({ projectId, taskId, conversation, running }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean }) {
+function WaitingSection({ projectId, taskId, conversation, running, cards }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[] }) {
 	const t = useT();
 	if (!conversation) {
 		return (
@@ -227,10 +236,26 @@ function WaitingSection({ projectId, taskId, conversation, running }: { projectI
 	}
 	const { questions, queued } = conversation;
 	const approval = waitingApproval(conversation);
-	const pending = pendingDecisions(conversation);
+	const pending = pendingDecisions(conversation) + cards.length;
+	// In the order of the bar above the composer: a permission request runs out, an unsent message waits for good.
+	const rowsOf = (kind: WaitingCard["kind"], icon: "shield" | "send") => cards.filter((card) => card.kind === kind).map((card) => (
+		<RowLink
+			key={card.key}
+			icon={icon}
+			testId="session-waiting-card"
+			title={card.task.title}
+			onClick={() => {
+				bringChatForward(taskId);
+				revealWaitingCard(taskId, card);
+			}}
+		>
+			<span className="min-w-0 truncate">{waitingCardText(t, card)}{card.task.title && <span className="text-fg-3"> · {card.task.title}</span>}</span>
+		</RowLink>
+	));
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
 	return (
 		<Section title={pending > 0 ? t("sessionPanel.waitingCount", { count: String(pending) }) : t("sessionPanel.waiting")} testId="session-waiting">
+			{rowsOf("permission", "shield")}
 			{conversation.composer.payment && (
 				<RowLink onClick={() => revealDecision(taskId, { kind: "payment" })} icon="shield" testId="session-payment">
 					{t(conversation.composer.payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading")}
@@ -252,6 +277,7 @@ function WaitingSection({ projectId, taskId, conversation, running }: { projectI
 					</span>
 				</RowLink>
 			))}
+			{rowsOf("offer", "send")}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
 					<HarnessIcon name="beadTriangle" className="mx-[3px] size-2 shrink-0 text-accent motion-safe:animate-pulse" />

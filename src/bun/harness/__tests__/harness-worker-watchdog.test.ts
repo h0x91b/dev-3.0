@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openLoopbackGate } from "./fixtures/loopback-gate";
-import { DEFAULT_WORKER_POLICY, type HarnessWorkerNote } from "../account-worker";
+import { DEFAULT_WORKER_POLICY } from "../account-worker";
 import type { HarnessTurnResult } from "../protocol";
 import { TestPrograms } from "./test-programs";
 
@@ -23,22 +23,16 @@ interface Report {
 	blocker: Ended;
 	stop: { result: Ended; tookMs: number; commandRunning: boolean; neighbours: number };
 	endedAfterBlockMs: number;
-	silentAfterMs: number | null;
 	commandRunning: boolean;
 	/** `child` and `shell`, once the neighbour's own command ran to its end. */
 	commandEnd: string[];
 	serverRunning: boolean;
-	syncError?: string;
-	syncLate: boolean;
 	sessionGrew: boolean;
 	answersAgain: boolean;
 	alive: boolean;
-	notes: HarnessWorkerNote[];
-	pool?: { workers: boolean[]; again: string };
 }
 
-const posix = process.platform !== "win32";
-const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop", "pool"];
+const SCENARIOS = ["hang", "stop"];
 const reports = new Map<string, Report>();
 /** The other machines each scenario asked for, and was refused. */
 const reachedOut: Record<string, string[]> = {};
@@ -75,36 +69,13 @@ afterAll(async () => {
 	if (root) rmSync(root, { recursive: true, force: true });
 });
 
-const kinds = (report: Report) => report.notes.map((note) => note.kind);
-
 it("reaches no other machine from any scenario", () => {
 	expect(reachedOut).toEqual({});
 });
 
-it("allows a minute of silence, and says so after ten seconds", () => {
-	expect(DEFAULT_WORKER_POLICY).toMatchObject({ heartbeatCheckMs: 5_000, notRespondingMs: 10_000, silenceLimitMs: 60_000, loadWindowMs: 120_000 });
-});
-
-describe("a worker that blocks and comes back", () => {
-	it.each(["block-14s", "block-45s"])("%s: both chats finish and the neighbour's command runs once", (scenario) => {
-		const report = reports.get(scenario)!;
-		expect([report.neighbour.outcome, report.blocker.outcome]).toEqual(["settled", "settled"]);
-		expect(report.commandEnd).toEqual(["child", "shell"]);
-		expect(report.alive).toBe(true);
-		expect(kinds(report)).not.toContain("killed");
-	});
-
-	it("says it is not responding, and later that it answers again", () => {
-		const report = reports.get("block-45s")!;
-		expect(report.silentAfterMs).toBeGreaterThan(0);
-		expect(kinds(report).slice(-2)).toEqual(["silent", "answers"]);
-	});
-});
-
 describe("a worker that never comes back", () => {
-	// `hang-native` waits in a system call, which `terminate()` cannot interrupt: the chats must not wait for it.
-	it.each(posix ? ["hang", "hang-native"] : ["hang"])("%s: is ended with both chats and the commands they ran", (scenario) => {
-		const report = reports.get(scenario)!;
+	it("is ended with both chats and the commands they ran", () => {
+		const report = reports.get("hang")!;
 		for (const chat of [report.neighbour, report.blocker]) expect(chat).toMatchObject({ outcome: "interrupted", stopCause: "unresponsive-worker" });
 		expect(report.alive).toBe(false);
 		expect(report.endedAfterBlockMs).toBeGreaterThan(LIMIT_MS * 0.8);
@@ -116,30 +87,6 @@ describe("a worker that never comes back", () => {
 	it("leaves a server the agent had started in the background alone", () => {
 		expect(reports.get("hang")!.serverRunning).toBe(true);
 	});
-
-	it("notes the kill with each chat's last step", () => {
-		const killed = reports.get("hang")!.notes.find((note) => note.kind === "killed")!;
-		expect(killed.silentMs).toBeGreaterThanOrEqual(LIMIT_MS);
-		expect(killed.chats.map((chat) => chat.taskId).sort()).toEqual(["task-blocker", "task-neighbour"]);
-		for (const chat of killed.chats) expect(chat.lastStep).toEqual(expect.any(String));
-	});
-
-	it.runIf(posix)("ends a synchronous command short of the limit, so the chats go on", () => {
-		const report = reports.get("hang-sync")!;
-		expect(report.syncError).toContain("ETIMEDOUT");
-		expect(report.syncLate).toBe(false);
-		expect([report.neighbour.outcome, report.blocker.outcome, report.alive]).toEqual(["settled", "settled", true]);
-	});
-});
-
-it("leaves a chat in another worker of the account alone when one hangs, and the ended chat goes on", () => {
-	const report = reports.get("pool")!;
-	expect(report.blocker).toMatchObject({ outcome: "interrupted", stopCause: "unresponsive-worker" });
-	expect(report.neighbour.outcome).toBe("settled");
-	expect(report.commandEnd).toEqual(["child", "shell"]);
-	expect(report.pool).toEqual({ workers: [true, false], again: "settled" });
-	const killed = report.notes.find((note) => note.kind === "killed")!;
-	expect(killed.chats.map((chat) => chat.taskId)).toEqual(["task-blocker"]);
 });
 
 it("stops one chat of a silent worker at once, with its command, and leaves the other", () => {

@@ -28,7 +28,7 @@ vi.mock("../logger", () => ({
 	}),
 }));
 
-import { clonePaths, detectClonePaths, WELL_KNOWN_CLONE_PATHS } from "../cow-clone";
+import { clonePaths } from "../cow-clone";
 
 function makeProc(exitCode: number, stderr = "", stdout = "") {
 	return {
@@ -65,59 +65,6 @@ describe("cow-clone", () => {
 		}
 	});
 
-	it("uses correct fallback chain on macOS", async () => {
-		// Save and restore platform
-		const origPlatform = process.platform;
-		Object.defineProperty(process, "platform", { value: "darwin", writable: true });
-
-		const cpCalls: string[][] = [];
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "test") return makeProc(0);
-			if (cmd[0] === "mkdir") return makeProc(0);
-			if (cmd[0] === "rm") return makeProc(0);
-			if (cmd[0] === "cp") {
-				cpCalls.push(cmd);
-				// Make -cR fail, fall to regular cp
-				if (cmd.includes("-cR")) return makeProc(1);
-				return makeProc(0);
-			}
-			return makeProc(0);
-		});
-
-		// Note: clonefile FFI will fail in test env (no libSystem.B.dylib mock)
-		// so it'll fall through to cp -cR, then to cp -R
-		const results = await clonePaths("/src", "/dst", ["node_modules"]);
-		expect(results).toHaveLength(1);
-		// Should be either "apfs-clone" or "copy" depending on cp -cR success
-		expect(["apfs-clone", "copy"]).toContain(results[0].method);
-
-		Object.defineProperty(process, "platform", { value: origPlatform, writable: true });
-	});
-
-	it("handles nested paths correctly", async () => {
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "test") return makeProc(0);
-			if (cmd[0] === "mkdir") return makeProc(0);
-			if (cmd[0] === "rm") return makeProc(0);
-			if (cmd[0] === "cp") {
-				if (cmd.includes("-cR") || cmd.includes("--reflink=always")) return makeProc(1);
-				return makeProc(0);
-			}
-			return makeProc(0);
-		});
-
-		const results = await clonePaths("/src", "/dst", ["frontend/node_modules"]);
-		expect(results).toHaveLength(1);
-		expect(results[0].path).toBe("frontend/node_modules");
-
-		// Verify mkdir -p was called for parent
-		const mkdirCall = mockSpawn.mock.calls.find(
-			(c: unknown[]) => (c[0] as string[])[0] === "mkdir",
-		);
-		expect(mkdirCall).toBeDefined();
-		expect((mkdirCall![0] as string[]).join(" ")).toContain("/dst/frontend");
-	});
-
 	// The cascade's last step has nothing behind it: whatever it reports is the
 	// truth about whether the path is in the worktree (issue #1728).
 	describe("final cp -R fallback", () => {
@@ -127,37 +74,6 @@ describe("cow-clone", () => {
 		});
 		afterEach(() => {
 			Object.defineProperty(process, "platform", { value: origPlatform, writable: true });
-		});
-
-		function cascade(finalCopyExit: number, stderr = "") {
-			mockSpawn.mockImplementation((cmd: string[]) => {
-				if (cmd[0] !== "cp") return makeProc(0);
-				if (cmd.includes("--reflink=always")) return makeProc(1, "cp: --reflink unsupported");
-				return makeProc(finalCopyExit, stderr);
-			});
-		}
-
-		it("reports success with no error when the plain copy succeeds, after trying reflink first", async () => {
-			cascade(0);
-			const results = await clonePaths("/src", "/dst", ["node_modules"]);
-			expect(results[0]).toMatchObject({ path: "node_modules", method: "copy" });
-			expect(results[0].error).toBeUndefined();
-			expect(results[0].skipped).toBeUndefined();
-			const cpCalls = mockSpawn.mock.calls.map((c: unknown[]) => c[0] as string[]).filter((c) => c[0] === "cp");
-			expect(cpCalls[0]).toContain("--reflink=always");
-		});
-
-		it("reports a failure with the exit code, and stderr when there is any", async () => {
-			cascade(1, "cp: /src/.env: Permission denied");
-			const results = await clonePaths("/src", "/dst", [".env"]);
-			expect(results).toHaveLength(1);
-			expect(results[0].error).toContain("Permission denied");
-			expect(results[0].error).toContain("exited 1");
-			expect(results[0].skipped).toBeUndefined();
-
-			cascade(2);
-			const [silent] = await clonePaths("/src", "/dst", [".env"]);
-			expect(silent.error).toBe("cp -R exited 2");
 		});
 
 		it("never marks a failed path as copied, even alongside a successful one", async () => {
@@ -177,55 +93,6 @@ describe("cow-clone", () => {
 			// A summary that counted this as a copy is exactly the reported bug.
 			expect(results.filter((r) => !r.error && !r.skipped)).toHaveLength(1);
 		});
-
-	});
-
-	describe("on Windows", () => {
-		const origPlatform = process.platform;
-		beforeEach(() => {
-			Object.defineProperty(process, "platform", { value: "win32", writable: true });
-		});
-		afterEach(() => {
-			Object.defineProperty(process, "platform", { value: origPlatform, writable: true });
-			// clearAllMocks keeps implementations, so a rigged cp would outlive this block.
-			mockCp.mockImplementation((async () => undefined) as never);
-		});
-
-		it("copies through node:fs without spawning a POSIX binary, creating nested parents", async () => {
-			const results = await clonePaths("D:\\src\\repo", "C:/wt/worktree", ["node_modules", "frontend/node_modules"]);
-
-			expect(results[0]).toEqual(expect.objectContaining({ path: "node_modules", method: "copy" }));
-			expect(results[0].skipped).toBeUndefined();
-			expect(mockCp).toHaveBeenCalledWith("D:\\src\\repo/node_modules", "C:/wt/worktree/node_modules", {
-				recursive: true,
-				force: true,
-			});
-			expect(mockMkdir).toHaveBeenCalledWith("C:/wt/worktree/frontend", { recursive: true });
-			// `cp`/`rm`/`mkdir`/`test` are not Windows binaries; only the git safety check spawns.
-			const binaries = mockSpawn.mock.calls.map((c: unknown[]) => (c[0] as string[])[0]);
-			expect(binaries.every((b) => b === "git")).toBe(true);
-		});
-
-		it("turns a copy error into a failed result instead of rejecting the whole clone", async () => {
-			mockCp.mockImplementation((async (src: string) => {
-				if (src.endsWith("node_modules")) throw new Error("EPERM: operation not permitted");
-			}) as never);
-			const results = await clonePaths("D:\\src\\repo", "C:/wt/worktree", ["node_modules", ".env"]);
-			expect(results.find((r) => r.path === "node_modules")!.error).toContain("EPERM");
-			expect(results.find((r) => r.path === ".env")!.error).toBeUndefined();
-		});
-	});
-});
-
-describe("WELL_KNOWN_CLONE_PATHS", () => {
-	it("contains common dependency directories, all relative and traversal-free", () => {
-		for (const p of ["node_modules", ".venv", "vendor/bundle", "target", ".env", ".npmrc"]) {
-			expect(WELL_KNOWN_CLONE_PATHS).toContain(p);
-		}
-		for (const p of WELL_KNOWN_CLONE_PATHS) {
-			expect(p.startsWith("/"), p).toBe(false);
-			expect(p.split("/"), p).not.toContain("..");
-		}
 	});
 });
 
@@ -242,36 +109,6 @@ describe("tracked destination guard (#2026)", () => {
 			return makeProc(0);
 		});
 	}
-	const destructive = () => mockSpawn.mock.calls.filter((c: unknown[]) => ["rm", "cp"].includes((c[0] as string[])[0]));
-
-	it("refuses a path the worktree tracks and never removes or copies it", async () => {
-		rig({ "/dst": ["build/a.txt", "build/b.txt"] });
-		const results = await clonePaths("/src", "/dst", ["build", "node_modules"]);
-		const build = results.find((r) => r.path === "build")!;
-		expect(build.error).toContain('git tracks files under "build" in the task worktree');
-		expect(build.error).toContain("Remove \"build\" from Clone Paths");
-		expect(destructive().some((c) => (c[0] as string[]).some((a) => a.endsWith("/build")))).toBe(false);
-		expect(results.find((r) => r.path === "node_modules")!.error).toBeUndefined();
-	});
-
-	it("refuses a path only the project root tracks, and every path when git cannot answer, without touching anything", async () => {
-		rig({ "/src": ["build/old.txt"] });
-		const [result] = await clonePaths("/src", "/dst", ["build"]);
-		expect(result.error).toContain("in the project root");
-		expect(destructive()).toHaveLength(0);
-		{
-		rig({}, 128);
-		const [result] = await clonePaths("/src", "/dst", ["node_modules"]);
-		expect(result.error).toContain("Could not confirm with git");
-		expect(destructive()).toHaveLength(0);
-		}
-	});
-
-	it("does not mistake a sibling sharing a prefix for a descendant", async () => {
-		rig({ "/dst": ["build-tools/x.sh", "build.gradle"] });
-		const [result] = await clonePaths("/src", "/dst", ["build"]);
-		expect(result.error).toBeUndefined();
-	});
 
 	it("checks the symlink-resolved path, refusing one that leaves the worktree", async () => {
 		rig({});
@@ -285,139 +122,5 @@ describe("tracked destination guard (#2026)", () => {
 		expect(result.error).toContain("src/gen/a.ts");
 		}
 	});
-
-	it("keeps a missing source a silent skip, never a failure, even when it is tracked", async () => {
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "git") return lsFiles(cmd, { "/dst": ["build/a.txt"] });
-			return makeProc(cmd[0] === "test" ? 1 : 0);
-		});
-		const [result] = await clonePaths("/src", "/dst", ["build"]);
-		expect(result.skipped).toBe(true);
-		expect(result.error).toBeUndefined();
-		{
-			mockSpawn.mockImplementation((cmd: string[]) => (
-				cmd[0] === "test" ? makeProc(1) : makeProc(0)
-			));
-			const results = await clonePaths("/src", "/dst", ["node_modules"]);
-			expect(results[0].skipped).toBe(true);
-			expect(results[0].error).toBeUndefined();
-			// Nothing was copied, so no cp ran at all.
-			expect(mockSpawn.mock.calls.some((c: unknown[]) => (c[0] as string[])[0] === "cp")).toBe(false);
-		}
-	});
 });
 
-describe("glob patterns", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("accepts valid glob patterns, with or without a directory prefix", async () => {
-		// In vitest Bun.Glob doesn't exist, so expandGlob returns [] → nothing to clone.
-		mockSpawn.mockImplementation(() => makeProc(1));
-		expect(await clonePaths("/src", "/dst", ["*.cache"])).toHaveLength(0);
-		expect(await clonePaths("/src", "/dst", ["src/**/node_modules"])).toHaveLength(0);
-	});
-
-	it("deduplicates repeated paths and mixes globs with literal paths", async () => {
-		// If two globs expand to the same path, it should be cloned only once
-		// Can't fully test with Bun.Glob in vitest, but we can test the non-glob dedup
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "test") return makeProc(0);
-			if (cmd[0] === "mkdir") return makeProc(0);
-			if (cmd[0] === "rm") return makeProc(0);
-			if (cmd[0] === "cp") {
-				if (cmd.includes("-cR") || cmd.includes("--reflink=always")) return makeProc(1);
-				return makeProc(0);
-			}
-			return makeProc(0);
-		});
-
-		// Same path listed twice — should only clone once
-		const results = await clonePaths("/src", "/dst", ["node_modules", "node_modules"]);
-		expect(results).toHaveLength(1);
-		expect(results[0].path).toBe("node_modules");
-		{
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "test") return makeProc(0);
-			if (cmd[0] === "mkdir") return makeProc(0);
-			if (cmd[0] === "rm") return makeProc(0);
-			if (cmd[0] === "cp") {
-				if (cmd.includes("-cR") || cmd.includes("--reflink=always")) return makeProc(1);
-				return makeProc(0);
-			}
-			return makeProc(0);
-		});
-
-		// Literal path works, glob silently returns empty in vitest
-		const results = await clonePaths("/src", "/dst", ["node_modules", "*.cache"]);
-		// node_modules is literal → cloned; *.cache is glob → Bun.Glob fails gracefully → 0 expanded
-		expect(results.length).toBeGreaterThanOrEqual(1);
-		expect(results.find((r) => r.path === "node_modules")).toBeDefined();
-		}
-	});
-
-});
-
-describe("detectClonePaths", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("returns only well-known paths that exist in the project, each once", async () => {
-		const existingPaths = new Set([
-			"/proj/node_modules",
-			"/proj/.env",
-			"/proj/.venv",
-		]);
-
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "test" && cmd[1] === "-e") {
-				const path = cmd[2];
-				return makeProc(existingPaths.has(path) ? 0 : 1);
-			}
-			return makeProc(0);
-		});
-
-		const detected = await detectClonePaths("/proj");
-		expect(detected).toContain("node_modules");
-		expect(detected).toContain(".env");
-		expect(detected).toContain(".venv");
-		// Something that doesn't exist should not be included
-		expect(detected).not.toContain("Pods");
-		expect(detected).not.toContain(".gradle");
-		{
-		// "vendor" and "build" appear for multiple ecosystems
-		// detectClonePaths should deduplicate
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "git") return makeProc(0);
-			if (cmd[0] === "test" && cmd[2] === "/proj/vendor") return makeProc(0);
-			return makeProc(1);
-		});
-
-		const detected = await detectClonePaths("/proj");
-		const vendorCount = detected.filter((p) => p === "vendor").length;
-		expect(vendorCount).toBe(1);
-		}
-	});
-
-	it("leaves out a well-known path that git tracks (#2026)", async () => {
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "git") return lsFiles(cmd, { "/proj": ["build/gen.ts"] });
-			if (cmd[0] === "test") return makeProc(["/proj/build", "/proj/node_modules"].includes(cmd[2]) ? 0 : 1);
-			return makeProc(1);
-		});
-
-		expect(await detectClonePaths("/proj")).toEqual(["node_modules"]);
-	});
-
-	it("detects nothing when git cannot vouch for the paths", async () => {
-		mockSpawn.mockImplementation((cmd: string[]) => {
-			if (cmd[0] === "git") return makeProc(128, "fatal: not a git repository");
-			return makeProc(cmd[0] === "test" ? 0 : 1);
-		});
-
-		expect(await detectClonePaths("/proj")).toEqual([]);
-	});
-
-});

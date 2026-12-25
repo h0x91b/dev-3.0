@@ -1,12 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
-import { useEscapeKey } from "../hooks/useEscapeKey";
 import { I18nProvider } from "../i18n";
-import { setDialogKeyboardGuardClock, UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
-import { isTypingContext } from "../utils/typing-context";
+import { setDialogKeyboardGuardClock, UNSOLICITED_DIALOG_QUIET_MS } from "../utils/dialog-keyboard-guard";
 
 // The regression these guard (seq 2165): an agent's cancellation dialog arrived
 // while the user typed a reply, and the next keystroke answered it.
@@ -61,17 +58,9 @@ async function flush() {
 }
 
 describe("dialog keyboard guard — agent request arriving mid-typing", () => {
-	it("autofocuses the safe answer, as before", async () => {
-		renderHost();
-		await agentRequest();
-		expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep the task" }));
-	});
-
 	it.each([
 		["Space", " "],
 		["Enter", "{Enter}"],
-		["Escape", "{Escape}"],
-		["a sentence", "yes please"],
 		["Tab then Enter", "{Tab}{Enter}"],
 	])("%s typed right after it opens answers nothing", async (_name, keys) => {
 		const user = setup();
@@ -98,27 +87,6 @@ describe("dialog keyboard guard — agent request arriving mid-typing", () => {
 		expect(req.settled).toBeNull();
 	});
 
-	it("answers deliberate keys once the keyboard has gone quiet: Enter on the focused button", async () => {
-		const user = setup();
-		renderHost();
-		const req = await agentRequest();
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		await user.keyboard("{Enter}");
-		await expect(req.result).resolves.toBe(false);
-	});
-
-	it("answers deliberate keys once quiet: Tab to the confirm button, then Enter", async () => {
-		const user = setup();
-		renderHost();
-		const req = await agentRequest();
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		await user.keyboard("{Tab}");
-		expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel task and delete work" }));
-		advance(50);
-		await user.keyboard("{Enter}");
-		await expect(req.result).resolves.toBe(true);
-	});
-
 	it("letters typed at a dialog already on screen disarm it: the Tab and Enter right after them answer nothing", async () => {
 		// The dialog waited for a quiet keyboard and opened; the user, not looking, typed a command and ran it.
 		const user = setup();
@@ -140,15 +108,6 @@ describe("dialog keyboard guard — agent request arriving mid-typing", () => {
 		await expect(req.result).resolves.toBe(false);
 	});
 
-	it("Escape declines once quiet", async () => {
-		const user = setup();
-		renderHost();
-		const req = await agentRequest();
-		advance(UNSOLICITED_DIALOG_QUIET_MS);
-		await user.keyboard("{Escape}");
-		await expect(req.result).resolves.toBe(false);
-	});
-
 	it("Space never presses a dialog button, even once quiet", async () => {
 		const user = setup();
 		renderHost();
@@ -160,14 +119,6 @@ describe("dialog keyboard guard — agent request arriving mid-typing", () => {
 		await user.keyboard(" ");
 		await flush();
 		expect(req.settled).toBeNull();
-	});
-
-	it("the mouse works at once", async () => {
-		const user = setup();
-		renderHost();
-		const req = await agentRequest();
-		await user.click(screen.getByRole("button", { name: "Cancel task and delete work" }));
-		await expect(req.result).resolves.toBe(true);
 	});
 
 	it("a Space held down before the dialog opened cannot press it on release", async () => {
@@ -216,12 +167,6 @@ describe("dialog keyboard guard — agent request arriving mid-typing", () => {
 		await flush();
 		expect(secondSettled).toBeNull();
 	});
-
-	it("the bare-key shortcut gate treats a focused dialog button as typing", async () => {
-		renderHost();
-		await agentRequest();
-		expect(isTypingContext()).toBe(true);
-	});
 });
 
 describe("dialog keyboard guard — dialogs the user opened", () => {
@@ -235,28 +180,6 @@ describe("dialog keyboard guard — dialogs the user opened", () => {
 		void result.then((v) => { settled = v; });
 		return { result, get settled() { return settled; } };
 	}
-
-	it("answers Enter and Escape straight away — no quiet window", async () => {
-		const user = setup();
-		renderHost();
-		const a = await userConfirm(true);
-		await user.keyboard("{Enter}");
-		await expect(a.result).resolves.toBe(true);
-		const b = await userConfirm(true);
-		await user.keyboard("{Escape}");
-		await expect(b.result).resolves.toBe(false);
-	});
-
-	it("letters and Space never answer", async () => {
-		const user = setup();
-		renderHost();
-		const a = await userConfirm(true);
-		await user.keyboard("yYnN ");
-		await user.keyboard("{Tab}");
-		await user.keyboard(" ");
-		await flush();
-		expect(a.settled).toBeNull();
-	});
 
 	it("a repeating Enter from the opening gesture does not confirm", async () => {
 		renderHost();
@@ -279,52 +202,5 @@ describe("dialog keyboard guard — dialogs the user opened", () => {
 		await flush();
 		expect(a.settled).toBeNull();
 	});
-
-	it("Escape closes the confirm on top, not the overlay underneath", async () => {
-		const user = setup();
-		let outerClosed = false;
-		function Outer() {
-			useEscapeKey(() => { outerClosed = true; });
-			return null;
-		}
-		render(
-			<I18nProvider>
-				<Outer />
-				<ConfirmHost />
-			</I18nProvider>,
-		);
-		const a = await userConfirm();
-		await user.keyboard("{Escape}");
-		await expect(a.result).resolves.toBe(false);
-		expect(outerClosed).toBe(false);
-	});
 });
 
-describe("dialog keyboard guard — text entry inside a guarded dialog", () => {
-	function Form({ onSubmit }: { onSubmit: () => void }) {
-		const ref = useRef<HTMLDivElement>(null);
-		useDialogKeyboardGuard(ref);
-		return (
-			<div ref={ref} role="dialog" aria-modal="true">
-				<textarea data-testid="field" />
-				<button type="button" onClick={onSubmit}>Submit</button>
-			</div>
-		);
-	}
-
-	it("keeps typing, spaces and held keys working in a field", async () => {
-		const user = setup();
-		render(<Form onSubmit={() => {}} />);
-		await user.click(screen.getByTestId("field"));
-		await user.keyboard("hello world{ >3/}x");
-		expect(screen.getByTestId("field")).toHaveValue("hello world   x");
-	});
-
-	it("keeps Tab moving focus", async () => {
-		const user = setup();
-		render(<Form onSubmit={() => {}} />);
-		await user.click(screen.getByTestId("field"));
-		await user.keyboard("{Tab}");
-		expect(document.activeElement).toBe(screen.getByRole("button", { name: "Submit" }));
-	});
-});

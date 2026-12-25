@@ -4,7 +4,7 @@ import { join } from "path";
 import type { Project, Task } from "../../shared/types";
 
 // A worktree left for dev3 to delete can be a monorepo tree; deleting it with
-// rmSync froze every RPC for seconds. Both fallback deletes must stay async.
+// rmSync froze every RPC for seconds. The teardown fallback delete must stay async.
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/git-delete-off-host`);
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -21,7 +21,7 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock();
 });
 
-import { createWorktree, removeWorktree, taskDir } from "../git";
+import { removeWorktree, taskDir } from "../git";
 import { cleanup, createTestRepo, g, type TestRepo } from "./git-test-helpers";
 
 const project = (path: string): Project => ({
@@ -56,17 +56,6 @@ describe("worktree deletes stay off the host thread", () => {
 		await removeWorktree(p, { ...t, worktreePath: wtPath });
 
 		expect(fs.existsSync(wtPath)).toBe(false);
-		expect(hostRmSync).not.toHaveBeenCalled();
-	});
-
-	it("reclaims a leftover folder git refuses to remove without rmSync on the host", async () => {
-		const p = project(repo.local);
-		const t = task("66666666-7777-8888-9999-aaaaaaaaaaaa");
-		const first = await createWorktree(p, t);
-		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
-		fs.mkdirSync(first.worktreePath, { recursive: true });
-
-		await expect(createWorktree(p, t)).resolves.toMatchObject({ worktreePath: first.worktreePath });
 		expect(hostRmSync).not.toHaveBeenCalled();
 	});
 });

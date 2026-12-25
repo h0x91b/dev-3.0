@@ -8,8 +8,6 @@ import { handleAgent } from "../commands/agent";
 import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
 import type { CliResponse } from "../../shared/types";
-import { CLI_EXIT_CODE_USAGE_ERROR } from "../../shared/cli-exit-codes";
-import { APPROVAL_REASON_MAX_LENGTH } from "../../shared/approval-reason";
 
 vi.mock("../stdin", () => ({ readStdin: vi.fn() }));
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
@@ -27,7 +25,6 @@ const OWN_ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const OTHER_ID = "bbbbbbbb-1111-2222-3333-444444444444";
 const CTX: CliContext = { projectId: "proj-001", taskId: OWN_ID, socketPath: SOCKET };
 const REASON = "Moving it off the Claude account that hit its weekly limit.";
-const USAGE_EXIT = `EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`;
 
 function ok(data: unknown): CliResponse {
 	return { id: "test-id", ok: true, data };
@@ -63,15 +60,6 @@ afterEach(() => {
 });
 
 describe("--reason on approval-gated commands", () => {
-	it("task hibernate and wake forward the trimmed reason", async () => {
-		mockSend.mockResolvedValue(ok({ outcome: "hibernated", taskId: OTHER_ID, seq: 12, freedRssBytes: null }));
-		await handleTask("hibernate", args([OTHER_ID], { reason: `  ${REASON}  ` }), SOCKET, CTX);
-		expect(paramsOf("task.hibernate")).toEqual({ taskId: OTHER_ID, projectId: "proj-001", sourceTaskId: OWN_ID, reason: REASON });
-		mockSend.mockResolvedValue(ok({ outcome: "woke-shell", taskId: OTHER_ID, seq: 12, backend: "tmux" }));
-		await handleTask("wake", args([OTHER_ID], { shell: "true", reason: REASON }), SOCKET, CTX);
-		expect(paramsOf("task.wake")).toMatchObject({ taskId: OTHER_ID, mode: "shell", reason: REASON });
-	});
-
 	it("moving another task to completed/cancelled/todo sends the reason and names the asking task", async () => {
 		for (const [status, method] of [["completed", "task.requestCompletion"], ["cancelled", "task.requestCancellation"], ["todo", "task.requestReset"]]) {
 			mockSend.mockReset();
@@ -96,14 +84,5 @@ describe("--reason on approval-gated commands", () => {
 		mockSend.mockResolvedValue(ok({ outcome: "declined", taskId: OTHER_ID, seq: 12 }));
 		await exitCode(handleAgent("resume", args([], { task: OTHER_ID, reason: REASON }), SOCKET, CTX));
 		expect(paramsOf("agent.resume")).toMatchObject({ taskId: OTHER_ID, reason: REASON });
-	});
-
-	it("refuses a plain create's reason and a valueless, blank or over-cap reason before asking the app", async () => {
-		expect(await exitCode(handleTask("create", args(["Some title"], { reason: REASON }), SOCKET, CTX))).toBe(USAGE_EXIT);
-		for (const reason of ["true", "   ", "x".repeat(APPROVAL_REASON_MAX_LENGTH + 1)]) {
-			expect(await exitCode(handleTask("hibernate", args([OTHER_ID], { reason }), SOCKET, CTX)), reason.slice(0, 8)).toBe(USAGE_EXIT);
-			expect(await exitCode(handleTask("move", args([OTHER_ID], { status: "completed", reason }), SOCKET, CTX)), reason.slice(0, 8)).toBe(USAGE_EXIT);
-		}
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 });

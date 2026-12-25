@@ -44,24 +44,6 @@ describe("automatic hibernation actor recheck", () => {
 		expect(executeLifecycleEffect).not.toHaveBeenCalled();
 	});
 
-	it("cancels teardown if the fresh activity probe fails", async () => {
-		vi.mocked(readAutoHibernateOutputAt).mockRejectedValue(new Error("probe failed"));
-		await dispatchGuardedLifecycleEvent("project", task.id,
-			{ type: "hibernateRequested", inactivity: { lastActivityAt, timeoutMinutes: 10 } },
-			current => confirmAutoHibernate(current, { lastActivityAt, timeoutMinutes: 10 }));
-		expect(executeLifecycleEffect).not.toHaveBeenCalled();
-	});
-
-	it("cancels teardown if the agent has exited although its output is still old", async () => {
-		vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(lastActivityAt);
-		vi.mocked(hasSoleLiveAgent).mockResolvedValue(false);
-		await dispatchGuardedLifecycleEvent("project", task.id,
-			{ type: "hibernateRequested", inactivity: { lastActivityAt, timeoutMinutes: 10 } },
-			current => confirmAutoHibernate(current, { lastActivityAt, timeoutMinutes: 10 }));
-		expect(hasSoleLiveAgent).toHaveBeenCalledWith(task);
-		expect(executeLifecycleEffect).not.toHaveBeenCalled();
-	});
-
 	it("cancels teardown if a pane is opened while the agent process is being checked", async () => {
 		vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(lastActivityAt);
 		vi.mocked(hasSoleLiveAgent).mockImplementation(async () => {

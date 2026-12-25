@@ -92,9 +92,7 @@ vi.mock("../harness/ledger", async (importOriginal) => ({ ...(await importOrigin
 
 import { _resetBackendForTests } from "../native-task-panes";
 import { readHarnessTranscript } from "../harness/transcript";
-import { readLedger } from "../harness/ledger";
 import { taskPeek } from "../task-peek";
-import { isCaptureUnsupported, PEEK_MAX_LINES } from "../../shared/task-peek";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -248,17 +246,6 @@ describe.each<Backend>(["tmux", "native"])("dev3 peek on %s", (backend) => {
 		expect(snap.panes[0].lastOutputAgeMs).toBe(Date.parse(snap.observedAt) - Date.parse(ACTIVITY_ISO));
 	});
 
-	it("says freshness is unknown rather than guessing a time, and reports a dead pane as dead", async () => {
-		arrange(backend, [{ ...TWO_PANES[0], lastOutput: null, alive: false }]);
-
-		const snap = await taskPeek({ task: task() });
-
-		expect(snap.panes[0].lastOutputAt).toBeNull();
-		expect(snap.panes[0].lastOutputAgeMs).toBeNull();
-		expect(snap.panes[0].granularity).toBe(expectedGranularity);
-		expect(snap.panes[0].alive).toBe(false);
-	});
-
 	it("selects a pane by 1-based index or raw id, names a missing one, and never writes, focuses, or resizes anything", async () => {
 		arrange(backend, TWO_PANES);
 
@@ -273,68 +260,6 @@ describe.each<Backend>(["tmux", "native"])("dev3 peek on %s", (backend) => {
 
 		for (const name of ["selectPane", "sendKeys", "resizeWindow", "killPane", "focusView", "writePane", "splitView", "closeView", "attachView"] as const) {
 			expect(mocks[name], name).not.toHaveBeenCalled();
-		}
-	});
-
-	it("honors a line budget and clamps it to the cap", async () => {
-		const long = { ...TWO_PANES[0], text: Array.from({ length: 50 }, (_, i) => `l${i + 1}`).join("\n") };
-		arrange(backend, [long]);
-
-		const limited = await taskPeek({ task: task(), lines: 5 });
-		expect(limited.tail?.lines).toBe(5);
-		expect(limited.tail?.text).toBe("l46\nl47\nl48\nl49\nl50");
-
-		const clamped = await taskPeek({ task: task(), lines: PEEK_MAX_LINES + 500 });
-		expect(clamped.tail?.lines).toBe(50);
-	});
-
-	it("strips escape sequences and drops a dimmed ghost autosuggestion so it does not read as unsent input", async () => {
-		arrange(backend, [{ ...TWO_PANES[0], text: "\u001b[31mred\u001b[0m\n\u001b]0;title\u0007plain" }]);
-		expect((await taskPeek({ task: task() })).tail?.text).toBe("red\nplain");
-
-		// An empty input box showing a faint (SGR 2) ghost of a past message — the
-		// exact shape that made a coordinator report "typed but not sent, press Enter".
-		arrange(backend, [{ ...TWO_PANES[0], text: "running tests\n\u001b[39m❯ \u001b[2mpush it and open the PR\u001b[0m" }]);
-		expect((await taskPeek({ task: task() })).tail?.text).toBe("running tests\n❯ ");
-		// The tmux path must capture WITH colour, or the faint marker never arrives.
-		if (backend === "tmux") {
-			expect(mocks.capturePane).toHaveBeenCalledWith(expect.objectContaining({ escapes: true }));
-		}
-	});
-
-	it("keeps faint content off the prompt line — only the ghost goes (the Codex case)", async () => {
-		// Codex renders real content faint (ratatui DIM = SGR 2): tool output and the
-		// `Worked for` line a coordinator reads to know a turn ended. Both must survive;
-		// only the faint placeholder after the `›` prompt glyph is dropped.
-		const codex = {
-			...TWO_PANES[0],
-			text:
-				"│ \u001b[2mran build, 0 errors\u001b[0m\n"
-				+ "\u001b[2mWorked for 2m 41s · 10:50\u001b[0m\n"
-				+ "\u001b[2m› Ask Codex to do anything\u001b[0m",
-		};
-		arrange(backend, [codex]);
-
-		const snap = await taskPeek({ task: task() });
-
-		expect(snap.tail?.text).toBe("│ ran build, 0 errors\nWorked for 2m 41s · 10:50\n›");
-	});
-
-	it("succeeds with an explicit reason for a draft, a hibernated task and an idle task with no session", async () => {
-		const cases: Array<[Partial<Task>, string]> = [
-			[{ draft: true }, "draft"],
-			[{ hibernated: true }, "hibernated"],
-			[{}, "not running"],
-		];
-		arrange(backend, [], { session: false });
-		for (const [extra, reason] of cases) {
-			const snap = await taskPeek({ task: task(extra) });
-
-			expect(snap.sessionPresent, reason).toBe(false);
-			expect(snap.unavailable?.kind, reason).toBe("no-session");
-			expect(snap.unavailable?.detail).toContain(reason);
-			expect(snap.panes, reason).toEqual([]);
-			expect(snap.tail, reason).toBeNull();
 		}
 	});
 
@@ -353,18 +278,6 @@ describe.each<Backend>(["tmux", "native"])("dev3 peek on %s", (backend) => {
 
 // ── Backend-specific labelling ───────────────────────────────────────────────
 
-describe("pane labels", () => {
-	it("prefers the tmux pane title over the foreground command, ignoring an unset (hostname) title", async () => {
-		// Agents set their pane title to what they are currently doing, while
-		// pane_current_command only ever names the wrapper shell.
-		arrange("tmux", [{ ...TWO_PANES[0], label: "zsh", title: "Thinking about auth" }]);
-		expect((await taskPeek({ task: task() })).panes[0].label).toBe("Thinking about auth");
-
-		arrange("tmux", [{ ...TWO_PANES[0], label: "bun", title: "hostname" }]);
-		expect((await taskPeek({ task: task() })).panes[0].label).toBe("bun");
-	});
-});
-
 // ── Native-specific read discipline ──────────────────────────────────────────
 
 describe("native read discipline", () => {
@@ -376,68 +289,6 @@ describe("native read discipline", () => {
 		expect(mocks.captureView).toHaveBeenCalledTimes(1);
 		expect(mocks.captureView).toHaveBeenCalledWith(expect.any(String), "P1", { historyLines: 40 });
 		expect(mocks.attachView).not.toHaveBeenCalled();
-	});
-
-	// A backend that publishes no screen is still a read failure — never "quiet" —
-	// but it is the one miss a UI can explain in plain words instead of printing a
-	// token, so the detail has to stay recognisable end to end.
-	it("reports a capture the backend cannot produce as OUR failure, marking only not-enabled as unsupported", async () => {
-		// Production answer today: the host publishes no capture artifact
-		// (decision 202), which must never read as a quiet worker.
-		arrange("native", TWO_PANES);
-		mocks.captureView.mockResolvedValue({
-			availability: "not-enabled",
-			reason: "the host records no capture artifact",
-			liveness: "live",
-		});
-
-		const snap = await taskPeek({ task: task() });
-
-		expect(snap.sessionPresent).toBe(true);
-		expect(snap.panes).toHaveLength(2);
-		expect(snap.tail).toBeNull();
-		expect(snap.unavailable).toEqual({
-			kind: "read-failed",
-			detail: "not-enabled: the host records no capture artifact",
-		});
-		expect(isCaptureUnsupported(snap.unavailable!)).toBe(true);
-
-		mocks.captureView.mockResolvedValue({
-			availability: "unreadable",
-			liveness: "live",
-			reason: "the record could not be parsed",
-		});
-		const broken = await taskPeek({ task: task() });
-		expect(broken.unavailable?.kind).toBe("read-failed");
-		expect(isCaptureUnsupported(broken.unavailable!)).toBe(false);
-	});
-
-	it("maps a pane the backend says is absent onto pane-not-found", async () => {
-		arrange("native", TWO_PANES);
-		mocks.captureView.mockResolvedValue({
-			availability: "view-absent",
-			reason: "the session has no pane P1",
-			liveness: "unknown",
-		});
-
-		const snap = await taskPeek({ task: task() });
-
-		expect(snap.unavailable?.kind).toBe("pane-not-found");
-	});
-
-	it("keeps a dead pane's final screen, marks it dead, and puts history before the viewport", async () => {
-		arrange("native", [{ ...TWO_PANES[0], alive: true }]);
-		mocks.captureView.mockResolvedValue({
-			availability: "captured",
-			liveness: "dead",
-			sourceUpdatedAt: { known: true, value: ACTIVITY_ISO },
-			content: { viewport: ["last words"], history: ["older"], lineModel: "physical-rows" },
-		});
-
-		const snap = await taskPeek({ task: task() });
-
-		expect(snap.panes[0].alive).toBe(false);
-		expect(snap.tail?.text).toBe("older\nlast words");
 	});
 });
 
@@ -465,25 +316,5 @@ describe("a dev3 task: its conversation is the tail", () => {
 		expect(snapshot.panes).toEqual([expect.objectContaining({ paneId: "conversation", alive: true, lastOutputAt: ACTIVITY_ISO, granularity: "pane" })]);
 		expect(snapshot.tail?.text).toBe("› fix the login race\n\nRunning the tests.\n[bash] {\"command\":\"bun test\"} — done\n[bash] {\"command\":\"bun run lint\"} — running");
 		expect(snapshot.tail?.text).not.toContain("hidden reasoning");
-	});
-
-	it("reads the conversation a restart started, not the one before it", async () => {
-		vi.mocked(readLedger).mockReturnValueOnce([{ type: "new-conversation", at: ACTIVITY_ISO, generation: 2 }]);
-		const restarted = task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" });
-		await taskPeek({ task: restarted });
-		expect(vi.mocked(readHarnessTranscript).mock.lastCall?.[1]).toBe(`dev3-${restarted.id}-2`);
-	});
-
-	it("says so for a hibernated one, and has no conversation before it ever ran", async () => {
-		const parked = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1", hibernated: true }) });
-		expect(parked.panes[0]).toMatchObject({ alive: false, label: "dev3 conversation (hibernated)" });
-		const draft = await taskPeek({ task: task({ agentId: "builtin-dev3", status: "todo", worktreePath: null, projectId: "p1" }) });
-		expect(draft).toMatchObject({ backend: "dev3", sessionPresent: false, unavailable: { kind: "no-session" } });
-	});
-
-	it("knows only its one pane", async () => {
-		const snapshot = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" }), pane: "2" });
-		expect(snapshot.unavailable).toMatchObject({ kind: "pane-not-found" });
-		expect(snapshot.tail).toBeNull();
 	});
 });

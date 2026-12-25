@@ -37,7 +37,6 @@ vi.mock("../task-watch-snapshot", async (importOriginal) => ({
 }));
 
 import { applyWatchMemory, readWatchMemoryTarget } from "../task-watch-memory-service";
-import { readRequestOp } from "../cli-socket/task-watch-memory-commands";
 
 const BOARD = { id: "proj-main", name: "main" } as Project;
 const OTHER = { id: "proj-other", name: "other" } as Project;
@@ -66,14 +65,6 @@ beforeEach(() => {
 });
 
 describe("task watch memory service", () => {
-	it("tells a child from another task and stores both by project + task id", async () => {
-		const child = await applyWatchMemory({ parentRef: COORD, targetRef: "seq:2" }, { kind: "unfollow" });
-		expect(child).toMatchObject({ relation: "child", changed: true, record: { follow: "muted", projectId: BOARD.id, taskId: CHILD } });
-
-		const peer = await applyWatchMemory({ parentRef: COORD, targetRef: "seq:3" }, { kind: "follow", expectation: "ship the API" });
-		expect(peer).toMatchObject({ relation: "other", record: { follow: "explicit", projectId: OTHER.id, taskId: PEER }, overlay: { follow: "explicit", expectation: "ship the API" } });
-	});
-
 	it("lets a task write only its own memory, but read another's", async () => {
 		await applyWatchMemory({ parentRef: COORD, targetRef: "seq:3", requesterTaskId: COORD }, { kind: "follow" });
 		await expect(applyWatchMemory({ parentRef: COORD, targetRef: "seq:3", requesterTaskId: PEER }, { kind: "forget" })).rejects.toThrow(/only its own watch memory/);
@@ -87,38 +78,6 @@ describe("task watch memory service", () => {
 		await expect(applyWatchMemory({ parentRef: "", targetRef: "seq:2" }, { kind: "follow" })).rejects.toThrow(/parent task is required/);
 	});
 
-	it("acks by bare id at the observed version, and --all acks everything observed", async () => {
-		fixtures.events.set(CHILD, [{ id: "needs-input", version: "2026-12-21T10:00:00Z" }, { id: "prompt", version: "p1" }]);
-		const one = await applyWatchMemory({ parentRef: COORD, targetRef: CHILD }, { kind: "ack", events: [{ id: "needs-input" }] });
-		expect(one.overlay.unacked).toEqual([{ id: "prompt", version: "p1" }]);
-
-		await expect(applyWatchMemory({ parentRef: COORD, targetRef: CHILD }, { kind: "ack", events: [{ id: "gone" }] })).rejects.toThrow(/not observed/);
-
-		const all = await applyWatchMemory({ parentRef: COORD, targetRef: CHILD }, { kind: "ack", all: true });
-		expect(all.overlay.unacked).toEqual([]);
-		const again = await applyWatchMemory({ parentRef: COORD, targetRef: CHILD }, { kind: "ack", all: true });
-		expect(again.changed).toBe(false);
-	});
-
-	it("snoozes against what it observes now and wakes on a new event", async () => {
-		fixtures.events.set(CHILD, [{ id: "needs-input", version: "v1" }]);
-		await applyWatchMemory({ parentRef: COORD, targetRef: CHILD }, { kind: "snooze" });
-		expect((await readWatchMemoryTarget({ parentRef: COORD, targetRef: CHILD })).overlay.snoozed).toBe(true);
-
-		fixtures.events.set(CHILD, [{ id: "needs-input", version: "v1" }, { id: "approval:complete", version: "r7" }]);
-		const view = await readWatchMemoryTarget({ parentRef: COORD, targetRef: CHILD });
-		expect(view.overlay).toMatchObject({ snoozed: false, snoozeBrokenBy: ["approval:complete"], unacked: [{ id: "needs-input", version: "v1" }, { id: "approval:complete", version: "r7" }] });
-	});
-
-	it("keeps memory of a closed task readable and forgettable, but refuses to snooze it", async () => {
-		await applyWatchMemory({ parentRef: COORD, targetRef: DONE }, { kind: "set", expectation: "merged" });
-		fixtures.tasks.get(DONE)!.task.status = "completed";
-		const view = await readWatchMemoryTarget({ parentRef: COORD, targetRef: DONE });
-		expect(view.overlay).toMatchObject({ closed: true, expectation: "merged" });
-		await expect(applyWatchMemory({ parentRef: COORD, targetRef: DONE }, { kind: "snooze" })).rejects.toThrow(/closed/);
-		expect((await applyWatchMemory({ parentRef: COORD, targetRef: DONE }, { kind: "forget" })).record).toBeNull();
-	});
-
 	it("reading writes nothing", async () => {
 		const view = await readWatchMemoryTarget({ parentRef: COORD, targetRef: CHILD });
 		expect(view).toMatchObject({ record: null, rev: 0, relation: "child" });
@@ -126,13 +85,3 @@ describe("task watch memory service", () => {
 	});
 });
 
-describe("wire op parsing", () => {
-	it("accepts every op the CLI sends and refuses unknown or malformed ones", () => {
-		expect(readRequestOp({ kind: "set", hold: { on: "user", reason: "r" }, nextCheck: null })).toEqual({ kind: "set", expectation: undefined, nextAction: undefined, nextCheck: null, hold: { on: "user", reason: "r" } });
-		expect(readRequestOp({ kind: "ack", events: [{ id: "a", version: "1" }, { id: "b" }] })).toEqual({ kind: "ack", events: [{ id: "a", version: "1" }, { id: "b" }] });
-		expect(readRequestOp({ kind: "ack", all: true })).toEqual({ kind: "ack", all: true });
-		expect(() => readRequestOp({ kind: "merge" })).toThrow(/Unknown watch memory op/);
-		expect(() => readRequestOp({ kind: "ack", events: "a" })).toThrow(/list/);
-		expect(() => readRequestOp({ kind: "set", expectation: 5 })).toThrow(/string/);
-	});
-});

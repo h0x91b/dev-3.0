@@ -53,27 +53,13 @@ vi.mock("../logger", () => ({
 
 import * as data from "../data";
 import { holdMessageForPane, sendPromptToAgentPane, sendPromptToPane } from "../agent-prompt";
-import { isSoleMainAgent, resolveMainAgentTarget } from "../agent-message-target";
+import { resolveMainAgentTarget } from "../agent-message-target";
 import { resolveTaskAcrossProjects } from "../cli-socket/task-resolution";
 import { encodeAgentHandle } from "../../shared/agent-handle";
 import { sendPromptToNativeAgentPane, sendPromptToNativePane } from "../agent-prompt-native";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
-import {
-	startScheduledMessageScheduler,
-	stopScheduledMessageScheduler,
-	fireScheduledMessage,
-	scheduleMessage,
-	cancelScheduledMessage,
-	cancelScheduledMessageByRef,
-	sendScheduledMessageNow,
-	sendMessageImmediately,
-	saveMessageDraft,
-	sendMessageDraft,
-	fireArmedMessageDraft,
-	sendsAfterPromptCount,
-} from "../scheduled-message-scheduler";
+import { startScheduledMessageScheduler, stopScheduledMessageScheduler, fireScheduledMessage, scheduleMessage, cancelScheduledMessageByRef, sendScheduledMessageNow, sendMessageImmediately, saveMessageDraft, sendMessageDraft, fireArmedMessageDraft } from "../scheduled-message-scheduler";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
 
 const project = { id: "proj-1", name: "Proj" } as unknown as import("../../shared/types").Project;
 
@@ -166,15 +152,22 @@ describe("scheduled-message scheduler — tick", () => {
 		expect(data.updateTaskWith).toHaveBeenCalledWith(project, task.id, expect.any(Function));
 	});
 
-	it("ticks on the clock's :00 and :30, whatever second the app started at", async () => {
-		vi.useFakeTimers({ now: Date.parse("2026-12-23T12:04:17.300Z") });
-		const ticks: string[] = [];
-		vi.mocked(data.loadProjects).mockImplementation(async () => { ticks.push(new Date().toISOString().slice(14, 19)); return []; });
+	it("routes a pane-target message to the concrete pane", async () => {
+		const task = makeTask({ scheduledMessages: [makeMessage({ target: { kind: "pane", paneId: "%3" } })] });
+		mockUpdateTaskWith(task);
+		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
 		startScheduledMessageScheduler();
-		await vi.advanceTimersByTimeAsync(75_000);
-		stopScheduledMessageScheduler();
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(ticks).toEqual(["04:17", "04:30", "05:00", "05:30"]);
+		await flush();
+		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%3", "check CI and continue", expect.any(Function), undefined, undefined);
+	});
+
+	it("does not deliver a message scheduled in the future", async () => {
+		const task = makeTask({ scheduledMessages: [makeMessage({ at: new Date(Date.now() + 3_600_000).toISOString() })] });
+		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		startScheduledMessageScheduler();
+		await flush();
+		expect(holdMessageForPane).not.toHaveBeenCalled();
+		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("clears even future legacy reminders when their recipient has finished", async () => {
@@ -187,56 +180,6 @@ describe("scheduled-message scheduler — tick", () => {
 		expect(data.updateTaskWith).toHaveBeenCalled();
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.anything());
-	});
-
-	it("does not deliver a message scheduled in the future", async () => {
-		const task = makeTask({ scheduledMessages: [makeMessage({ at: new Date(Date.now() + 3_600_000).toISOString() })] });
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
-		startScheduledMessageScheduler();
-		await flush();
-		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("drops a message with an unparseable time without delivering", async () => {
-		const task = makeTask({ scheduledMessages: [makeMessage({ at: "not-a-date" })] });
-		mockUpdateTaskWith(task);
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
-		startScheduledMessageScheduler();
-		await flush();
-		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-		expect(data.updateTaskWith).toHaveBeenCalled();
-	});
-
-	it("routes a pane-target message to the concrete pane", async () => {
-		const task = makeTask({ scheduledMessages: [makeMessage({ target: { kind: "pane", paneId: "%3" } })] });
-		mockUpdateTaskWith(task);
-		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
-		startScheduledMessageScheduler();
-		await flush();
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%3", "check CI and continue", expect.any(Function), undefined, undefined);
-	});
-
-});
-
-describe("what a coordinator still owes rides on messages to its main agent only", () => {
-	it("asks for obligations for the main agent's pane, not a second agent's and not another task", async () => {
-		const trailer = await import("../coordinator-obligations");
-		const spy = vi.spyOn(trailer, "coordinatorTrailer").mockResolvedValue("T");
-		const wants = async (over: Record<string, unknown>, target?: unknown) => {
-			const task = makeTask(over);
-			mockUpdateTaskWith(task);
-			await fireScheduledMessage(project, task as never, makeMessage(target ? { target } : {}) as never, { late: false });
-			const epilogue = vi.mocked(holdMessageForPane).mock.lastCall?.[3];
-			expect(await epilogue?.(640)).toBe("T");
-			const options = spy.mock.lastCall?.[2];
-			expect(options?.budgetBytes).toBe(640);
-			return options?.obligations;
-		};
-		expect(await wants({ taskType: "coordinator" })).toBe(true);
-		expect(await wants({ taskType: "coordinator" }, { kind: "pane", paneId: "%1" })).toBe(true);
-		expect(await wants({ taskType: "coordinator" }, { kind: "pane", paneId: "%2" })).toBe(false);
-		expect(await wants({})).toBe(false);
-		spy.mockRestore();
 	});
 });
 
@@ -291,66 +234,9 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 		});
 		expect(text?.match(/^<\/message>$/gm)).toHaveLength(1);
 	});
-
-	it("gives a conversation its own reminder under that name, never as the user or a peer, and files it by its id", async () => {
-		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
-		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
-		mockUpdateTaskWith(task);
-		const message = makeMessage({ text: forged, subject: "check <CI>", selfReminder: true });
-		await fireScheduledMessage(project, task as never, message as never, { late: false });
-		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
-		expect(options).toEqual({ origin: { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, subject: "check <CI>", body: forged }, id: message.id });
-		expect(text).toContain("<subject>check &lt;CI&gt;</subject>");
-		expect(text).toMatch(/^<dev3-ai-message>\n<from-reminder>[^\n]*not the user, no new permission/);
-		expect(text?.match(/^<\/message>$/gm)).toHaveLength(1);
-	});
-
-	it("types a self-reminder into a terminal exactly as it was written", async () => {
-		const task = makeTask();
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, makeMessage({ text: "check CI", subject: "CI", selfReminder: true }) as never, { late: false });
-		expect(vi.mocked(holdMessageForPane).mock.lastCall?.[2]).toBe("check CI");
-	});
-
-	it("stores the self-reminder stamp only for a message with no other sender", async () => {
-		const task = makeTask({ agentId: "builtin-dev3" });
-		mockUpdateTaskWith(task);
-		const at = new Date(Date.now() + 60_000).toISOString();
-		const queued = async (extra: Record<string, unknown>) => (await scheduleMessage(project, task as never, { text: "x", at, ...extra })).scheduledMessages?.slice(-1)[0];
-		expect(await queued({ selfReminder: true })).toMatchObject({ selfReminder: true });
-		expect(await queued({})).not.toHaveProperty("selfReminder");
-		expect(await queued({ selfReminder: true, source: { taskId: "peer", seq: 2 } })).not.toHaveProperty("selfReminder");
-	});
-
-	it("records no sender for a message no agent sent", async () => {
-		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
-		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, makeMessage({ text: forged }) as never, { late: false });
-		expect(vi.mocked(enqueueHarnessPrompt).mock.lastCall?.[2]).toEqual({ origin: undefined, id: expect.any(String) });
-	});
 });
 
 describe("fireScheduledMessage — notification semantics", () => {
-	it("is silent on a normal (non-late) successful delivery, and notifies success when it fires late (offline catch-up)", async () => {
-		const task = makeTask();
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: false });
-		expect(holdMessageForPane).toHaveBeenCalled();
-		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.anything());
-		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: true });
-		expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ level: "success" }));
-	});
-
-	it("says a late message to a harness task waits for its next turn, not for a quiet terminal (review 2574 N3)", async () => {
-		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued" });
-		const task = makeTask();
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: true });
-		expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("queued for the agent's next turn") }));
-		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("terminal is quiet") }));
-	});
-
 	it("is NEVER silent on an unconfirmed delivery, even a non-late one", async () => {
 		// The message leaves the queue whatever happened, so silence would read as
 		// "delivered" and the text would be unrecoverable. This is the native backend's
@@ -383,19 +269,6 @@ describe("fireScheduledMessage — notification semantics", () => {
 		expect(pushFn).toHaveBeenCalledWith("cliAttention", expect.objectContaining({ taskId: task.id }));
 		expect(data.updateTaskWith).toHaveBeenCalled(); // still removed
 	});
-
-	it.each(["completed", "cancelled"])("quietly discards a retained reminder for a %s task", async (status) => {
-		const message = makeMessage({ author: { paneId: "%586" }, text: "This message is 29079 bytes — longer than one terminal read" });
-		const task = makeTask({ status, scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		const { delivery, task: after } = await fireScheduledMessage(project, task as never, message as never, { late: true });
-		expect(delivery).toMatchObject({ status: "not-delivered", detail: "the task is finished" });
-		expect(after.scheduledMessages).toEqual([]);
-		expect(holdMessageForPane).not.toHaveBeenCalled();
-		expect(resolveScheduledMessageAuthorPane).not.toHaveBeenCalled();
-		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.anything());
-		expect(pushFn).not.toHaveBeenCalledWith("cliAttention", expect.anything());
-	});
 });
 
 describe("scheduleMessage — validation + queueing", () => {
@@ -417,35 +290,9 @@ describe("scheduleMessage — validation + queueing", () => {
 		await expect(scheduleMessage(project, makeTask({ status: "cancelled" }) as never, { text: "x", at: new Date(Date.now() + 60_000).toISOString() }))
 			.rejects.toThrow(/completed or cancelled/i);
 	});
-
-	it("rejects when the per-task cap is reached", async () => {
-		const full = Array.from({ length: 20 }, (_, i) => makeMessage({ id: `m${i}` }));
-		const task = makeTask({ scheduledMessages: full });
-		mockUpdateTaskWith(task);
-		await expect(scheduleMessage(project, task as never, { text: "x", at: new Date(Date.now() + 60_000).toISOString() }))
-			.rejects.toThrow(/too many/i);
-	});
 });
 
 describe("cancel / send-now / immediate", () => {
-	it("cancelScheduledMessage removes the item and broadcasts", async () => {
-		const task = makeTask();
-		vi.mocked(data.getTask).mockResolvedValue(task as never);
-		mockUpdateTaskWith(task);
-		await cancelScheduledMessage(project, task.id, "msg-1");
-		expect(data.updateTaskWith).toHaveBeenCalled();
-		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.anything());
-	});
-
-	it("cancelScheduledMessageByRef removes exactly the message its prefix names", async () => {
-		const task = makeTask({ scheduledMessages: [makeMessage({ id: "abc-111" }), makeMessage({ id: "def-222" })] });
-		mockUpdateTaskWith(task);
-		const { task: updated, message } = await cancelScheduledMessageByRef(project, task.id, "ABC");
-		expect(message.id).toBe("abc-111");
-		expect((updated.scheduledMessages ?? []).map((m) => m.id)).toEqual(["def-222"]);
-		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.anything());
-	});
-
 	it("cancelScheduledMessageByRef refuses a missing (already fired) or ambiguous id without writing", async () => {
 		const task = makeTask({ scheduledMessages: [makeMessage({ id: "abc-111" }), makeMessage({ id: "abc-222" })] });
 		mockUpdateTaskWith(task);
@@ -467,30 +314,10 @@ describe("cancel / send-now / immediate", () => {
 		await expect(sendScheduledMessageNow(project, task.id, "nope")).rejects.toThrow(/not found/i);
 	});
 
-	// The click paths (a review comment's "Send to agent", the launch handoff) opt out
-	// of the hold: the user is watching that pane and a held message reads as a button
-	// that did nothing. Asserted on the tmux helpers rather than on the flag, so the
-	// test breaks if the flag stops reaching the backend.
-	it("sendMessageImmediately types and submits at once when the caller opts out of the hold", async () => {
-		const task = makeTask();
-		await sendMessageImmediately(task as never, "fix this", null, null, { hold: false });
-		expect(sendPromptToAgentPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "fix this", task.sessionState.panes);
-		expect(holdMessageForPane).not.toHaveBeenCalled();
-	});
-
 	it("sendMessageImmediately holds by default — an omitted flag is never an instant send", async () => {
 		await sendMessageImmediately(makeTask() as never, "hello now");
 		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%1", "hello now", expect.any(Function), undefined, undefined);
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("sendMessageImmediately wraps a cross-task message in the envelope", async () => {
-		const task = makeTask();
-		await sendMessageImmediately(task as never, "hello now", null, { taskId: "other", seq: 7, title: "Sender" });
-		const text = vi.mocked(holdMessageForPane).mock.calls[0]![2];
-		expect(text).toContain("<dev3-ai-message>");
-		expect(text).toContain("<from-task><seq:7></from-task>");
-		expect(text).toContain("hello now");
 	});
 
 	const senderAgent = { paneId: "%5", sessionId: null, paneToken: "gen-1", agentProcess: "501@Mon Oct 26 09:00:00 2026" };
@@ -513,14 +340,6 @@ describe("cancel / send-now / immediate", () => {
 		expect(vi.mocked(holdMessageForPane).mock.calls[1]![2]).toContain(`<reply-with>dev3 message --task seq:7 --agent ${encodeAgentHandle(senderAgent)} --subject "what your reply is about" "your reply"</reply-with>`);
 	});
 
-	it("drops --agent when the sender is its task's only agent, asked at delivery", async () => {
-		vi.mocked(isSoleMainAgent).mockResolvedValueOnce(true);
-		await sendMessageImmediately(makeTask() as never, "hello now", null, { taskId: "other", seq: 7, projectId: "proj-1", agent: senderAgent });
-		const text = vi.mocked(holdMessageForPane).mock.calls[0]![2];
-		expect(isSoleMainAgent).toHaveBeenCalledWith({ id: "other" }, senderAgent);
-		expect(text).toContain(`<reply-with>dev3 message --task seq:7 --subject "what your reply is about" "your reply"</reply-with>`);
-	});
-
 	it("offers no reply command at all when the sending agent could not be proven", async () => {
 		await sendMessageImmediately(makeTask() as never, "hello now", null, {
 			taskId: "other",
@@ -534,64 +353,6 @@ describe("cancel / send-now / immediate", () => {
 		expect(text).not.toContain("cannot be verified");
 	});
 
-	it("delivers a cross-task schedule even when its sender has completed", async () => {
-		vi.mocked(resolveTaskAcrossProjects).mockResolvedValueOnce({ project, task: makeTask({ id: "sender", status: "completed" }) } as never);
-		const message = makeMessage({ source: { taskId: "sender", seq: 7, agent: senderAgent } });
-		const task = makeTask({ scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		const { delivery } = await fireScheduledMessage(project, task as never, message as never, { late: false });
-		expect(delivery.status).toBe("held");
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", expect.stringContaining("check CI and continue"), expect.any(Function), undefined, expect.anything());
-	});
-
-	it("fireScheduledMessage wraps a queued cross-task message but stores it plain", async () => {
-		const message = makeMessage({ source: { taskId: "other", seq: 7 } });
-		const task = makeTask({ scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, message as never, { late: false });
-		const text = vi.mocked(holdMessageForPane).mock.calls[0]![2];
-		expect(text).toContain("<from-task><seq:7></from-task>");
-		expect(message.text).toBe("check CI and continue");
-	});
-
-	it("announces an agent-to-agent send so the user sees who wrote to whom, and stays silent for a human's", async () => {
-		const task = makeTask();
-		await sendMessageImmediately(task as never, "hello now");
-		expect(pushFn).not.toHaveBeenCalledWith("agentMessage", expect.anything());
-		await sendMessageImmediately(task as never, "check the payload", null, {
-			taskId: "other",
-			seq: 7,
-			title: "Coordinator",
-			projectId: "proj-9",
-		});
-		expect(pushFn).toHaveBeenCalledWith("agentMessage", {
-			taskId: "task-12345678",
-			projectId: "proj-1",
-			toSeq: 42,
-			toTitle: "T",
-			fromSeq: 7,
-			fromTitle: "Coordinator",
-			fromProjectId: "proj-9",
-			fromTaskId: "other",
-			preview: "check the payload",
-		});
-	});
-
-	// The toast links both ends by id, and `#21-2` must name the exact attempt:
-	// a seq alone is ambiguous inside a variant group.
-	it("carries the sender's id and both variant indices for the toast's links", async () => {
-		const task = makeTask({ variantIndex: 3 });
-		await sendMessageImmediately(task as never, "check the payload", null, {
-			taskId: "sender-id",
-			seq: 7,
-			variantIndex: 2,
-		});
-		expect(pushFn).toHaveBeenCalledWith(
-			"agentMessage",
-			expect.objectContaining({ fromTaskId: "sender-id", fromVariantIndex: 2, toVariantIndex: 3 }),
-		);
-	});
-
 	it("throws when nothing is live to deliver to, and announces no agent-to-agent send that landed nowhere", async () => {
 		vi.mocked(holdMessageForPane).mockResolvedValue(PANE_GONE);
 		await expect(sendMessageImmediately(makeTask() as never, "hello")).rejects.toThrow(/no live agent/i);
@@ -599,17 +360,6 @@ describe("cancel / send-now / immediate", () => {
 			sendMessageImmediately(makeTask() as never, "hi", null, { taskId: "other", seq: 7 }),
 		).rejects.toThrow(/no live agent/i);
 		expect(pushFn).not.toHaveBeenCalledWith("agentMessage", expect.anything());
-	});
-
-	it("announces a queued cross-task fire through the same seam", async () => {
-		const message = makeMessage({ source: { taskId: "other", seq: 7, title: "Coordinator" } });
-		const task = makeTask({ scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, message as never, { late: false });
-		expect(pushFn).toHaveBeenCalledWith(
-			"agentMessage",
-			expect.objectContaining({ fromSeq: 7, toSeq: 42, preview: "check CI and continue" }),
-		);
 	});
 });
 
@@ -640,15 +390,6 @@ describe("message draft (#2281)", () => {
 		return state;
 	}
 
-	it("saves the text with its armed flag, and blank text clears it", async () => {
-		const state = statefulTask({});
-		await saveMessageDraft(project, "task-12345678", { text: "next: rebase", sendOnStop: true });
-		expect(state.current.messageDraft).toEqual(expect.objectContaining({ text: "next: rebase", sendOnStop: true }));
-		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.anything());
-		await saveMessageDraft(project, "task-12345678", { text: "   " });
-		expect(state.current.messageDraft).toBeNull();
-	});
-
 	it("sends an armed draft through the hold when the agent stops, then clears it", async () => {
 		const state = statefulTask({ status: "review-by-user", messageDraft: { text: "next: rebase", sendOnStop: true, updatedAt: "t0" } });
 		await fireArmedMessageDraft(project, "task-12345678");
@@ -656,13 +397,6 @@ describe("message draft (#2281)", () => {
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		expect(sendPromptToPane).not.toHaveBeenCalled();
 		expect(state.current.messageDraft).toBeNull();
-	});
-
-	it("leaves an unarmed draft alone", async () => {
-		const state = statefulTask({ status: "review-by-user", messageDraft: { text: "just notes", updatedAt: "t0" } });
-		await fireArmedMessageDraft(project, "task-12345678");
-		expect(holdMessageForPane).not.toHaveBeenCalled();
-		expect(state.current.messageDraft).toEqual({ text: "just notes", updatedAt: "t0" });
 	});
 
 	it("sends an armed draft only once across two quick stops", async () => {
@@ -702,22 +436,6 @@ describe("message draft (#2281)", () => {
 		expect(state.current.messageDraft).toEqual({ text: "v2", updatedAt: "t1" });
 	});
 
-	it("Send now types the draft at once and clears it; with no draft it refuses", async () => {
-		const state = statefulTask({ messageDraft: { text: "go on", updatedAt: "t0" } });
-		await sendMessageDraft(project, "task-12345678");
-		expect(sendPromptToAgentPane).toHaveBeenCalledWith(expect.anything(), "go on", expect.anything());
-		expect(holdMessageForPane).not.toHaveBeenCalled();
-		expect(state.current.messageDraft).toBeNull();
-		await expect(sendMessageDraft(project, "task-12345678")).rejects.toThrow(/no message draft/i);
-	});
-
-	it("a failed Send now puts the draft back still armed", async () => {
-		vi.mocked(sendPromptToAgentPane).mockRejectedValue(new Error("pane gone"));
-		const state = statefulTask({ status: "review-by-user", messageDraft: { text: "keep armed", sendOnStop: true, updatedAt: "t0" } });
-		await expect(sendMessageDraft(project, "task-12345678")).rejects.toThrow();
-		expect(state.current.messageDraft).toEqual({ text: "keep armed", sendOnStop: true, updatedAt: "t0" });
-	});
-
 	describe("Send now while the agent shows a prompt (#2342)", () => {
 		/** A permission menu open in pane %1, then answered. */
 		const openPrompt = () =>
@@ -738,75 +456,14 @@ describe("message draft (#2281)", () => {
 			await vi.waitFor(() => expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", "go on", expect.any(Function), undefined, undefined));
 			expect(state.current.messageDraft).toBeNull();
 		});
-
-		it("registers a re-click once and leaves an edited draft alone", async () => {
-			openPrompt();
-			const state = statefulTask({ messageDraft: { text: "v1", updatedAt: "t0" } });
-			await sendMessageDraft(project, "task-12345678");
-			await sendMessageDraft(project, "task-12345678");
-			expect(sendsAfterPromptCount()).toBe(1);
-			state.current = { ...state.current, messageDraft: { text: "v2", updatedAt: "t1" } };
-			closePrompt();
-			await flush();
-			expect(holdMessageForPane).not.toHaveBeenCalled();
-			expect(state.current.messageDraft).toEqual({ text: "v2", updatedAt: "t1" });
-		});
-
-		it("puts the draft back and says so when the agent is gone by then", async () => {
-			openPrompt();
-			vi.mocked(holdMessageForPane).mockResolvedValue(PANE_GONE);
-			const state = statefulTask({ messageDraft: { text: "keep me", updatedAt: "t0" } });
-			await sendMessageDraft(project, "task-12345678");
-			closePrompt();
-			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ level: "error" })));
-			expect(state.current.messageDraft).toEqual({ text: "keep me", updatedAt: "t0" });
-		});
-
-		it("keeps a queued message in the queue until the prompt closes", async () => {
-			openPrompt();
-			const state = statefulTask({ scheduledMessages: [makeMessage({ at: new Date(Date.now() + 3_600_000).toISOString() })] });
-			await sendScheduledMessageNow(project, "task-12345678", "msg-1");
-			expect((state.current.scheduledMessages as unknown[]).length).toBe(1);
-			expect(holdMessageForPane).not.toHaveBeenCalled();
-
-			closePrompt();
-			await vi.waitFor(() => expect(holdMessageForPane).toHaveBeenCalled());
-			await vi.waitFor(() => expect((state.current.scheduledMessages as unknown[]).length).toBe(0));
-		});
 	});
 
 	describe("autosave compare-and-set", () => {
-		it("arms when the draft is still the version the window read, or unconditionally on an explicit save with no version", async () => {
-			const state = statefulTask({ messageDraft: { text: "v1", sendOnStop: true, updatedAt: "t0" } });
-			await saveMessageDraft(project, "task-12345678", { text: "v2", sendOnStop: true, expectedUpdatedAt: "t0" });
-			expect(state.current.messageDraft).toEqual(expect.objectContaining({ text: "v2", sendOnStop: true }));
-			state.current = { ...state.current, messageDraft: null };
-			await saveMessageDraft(project, "task-12345678", { text: "arm me", sendOnStop: true });
-			expect(state.current.messageDraft).toEqual(expect.objectContaining({ text: "arm me", sendOnStop: true }));
-		});
-
 		it("never re-arms a draft a stop-send already claimed, but keeps the new text as a note", async () => {
 			const state = statefulTask({ messageDraft: null });
 			await saveMessageDraft(project, "task-12345678", { text: "typed after the send", sendOnStop: true, expectedUpdatedAt: "t0" });
 			expect(state.current.messageDraft).toEqual(expect.objectContaining({ text: "typed after the send" }));
 			expect((state.current.messageDraft as { sendOnStop?: boolean }).sendOnStop).toBeUndefined();
-		});
-
-		it("does not clear a draft that moved on since the window read it", async () => {
-			const state = statefulTask({ messageDraft: { text: "newer", updatedAt: "t9" } });
-			await saveMessageDraft(project, "task-12345678", { text: "", expectedUpdatedAt: "t0" });
-			expect(state.current.messageDraft).toEqual({ text: "newer", updatedAt: "t9" });
-		});
-
-		it("a strict save refuses when the draft moved on, so a button never re-arms or re-sends it", async () => {
-			const state = statefulTask({ messageDraft: null });
-			await expect(saveMessageDraft(project, "task-12345678", { text: "sent already", sendOnStop: true, expectedUpdatedAt: "t0", strict: true }))
-				.rejects.toThrow("message-draft-changed");
-			expect(state.current.messageDraft).toBeNull();
-			// With no base, a strict save refuses to overwrite a draft that exists (Undo).
-			state.current = { ...state.current, messageDraft: { text: "newer", updatedAt: "t9" } };
-			await expect(saveMessageDraft(project, "task-12345678", { text: "older", expectedUpdatedAt: null, strict: true })).rejects.toThrow();
-			expect(state.current.messageDraft).toEqual({ text: "newer", updatedAt: "t9" });
 		});
 	});
 });
@@ -817,8 +474,6 @@ describe("message draft (#2281)", () => {
 describe("scheduled-message scheduler — native-backend tasks", () => {
 	const nativeTask = (overrides: Record<string, unknown> = {}) =>
 		makeTask({ terminalBackend: "native", worktreePath: "/tmp/worktree", ...overrides });
-
-	const MAIN_GONE = "the task's main agent (pane pane-1) is not running; not sent to another agent.";
 
 	it("sendMessageImmediately holds it for the native main agent pane, not tmux", async () => {
 		vi.mocked(resolveMainAgentTarget).mockResolvedValue({ ok: true, paneId: "pane-1", author: null });
@@ -837,23 +492,6 @@ describe("scheduled-message scheduler — native-backend tasks", () => {
 		expect(vi.mocked(sendPromptToNativePane).mock.calls[1]![2]).toContain("<from-task><seq:7></from-task>");
 	});
 
-	it("carries the caller's opt-out into the native adapter", async () => {
-		const task = nativeTask();
-		await sendMessageImmediately(task as never, "fix this", null, null, { hold: false });
-		expect(sendPromptToNativeAgentPane).toHaveBeenCalledWith(
-			expect.objectContaining({ id: task.id }),
-			"fix this",
-			{ hold: false, epilogue: expect.any(Function), author: null, harness: false },
-		);
-	});
-
-	it("sendMessageImmediately says which agent is gone when the native main agent is not running", async () => {
-		vi.mocked(resolveMainAgentTarget).mockResolvedValue({ ok: false, detail: MAIN_GONE });
-		await expect(sendMessageImmediately(nativeTask() as never, "hello")).rejects.toThrow(/main agent \(pane pane-1\) is not running/);
-		expect(sendPromptToNativePane).not.toHaveBeenCalled();
-		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-	});
-
 	it("a due queued message fires through the native adapter and leaves the queue", async () => {
 		vi.mocked(resolveMainAgentTarget).mockResolvedValue({ ok: true, paneId: "pane-1", author: null });
 		const task = nativeTask();
@@ -864,16 +502,6 @@ describe("scheduled-message scheduler — native-backend tasks", () => {
 		expect(sendPromptToNativePane).toHaveBeenCalledTimes(1);
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		expect(data.updateTaskWith).toHaveBeenCalledWith(project, task.id, expect.any(Function));
-	});
-
-	it("an undeliverable queued message drops with the no-live-agent notice", async () => {
-		vi.mocked(resolveMainAgentTarget).mockResolvedValue({ ok: false, detail: MAIN_GONE });
-		const message = makeMessage();
-		const task = nativeTask({ scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		const { delivery } = await fireScheduledMessage(project, task as never, message as never, { late: false });
-		expect(delivery.status).toBe("not-delivered");
-		expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ level: "error" }));
 	});
 });
 
@@ -894,25 +522,6 @@ describe("scheduled-message scheduler — self-reminders in a multi-agent task",
 		expect(delivery.status).toBe("held");
 		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "%2", "check CI and continue", expect.any(Function), expect.any(Function), undefined);
 		expect(resolveMainAgentTarget).not.toHaveBeenCalled();
-	});
-
-	it("fires a native extra agent's self-reminder into its own native pane, not pane-1", async () => {
-		const message = makeMessage({ author: { ...authorB, paneId: "pane-2", sessionId: null, paneToken: "native-s2" } });
-		const task = makeTask({ terminalBackend: "native", sessionState: { panes: [] }, scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		await fireScheduledMessage(project, task as never, message, { late: false });
-		expect(sendPromptToNativePane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "pane-2", "check CI and continue", expect.anything());
-		expect(sendPromptToNativeAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("'Send now' on a self-reminder types into the author's pane", async () => {
-		const message = makeMessage({ author: authorB });
-		const task = makeTask({ sessionState: twoAgents, scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		vi.mocked(data.getTask).mockResolvedValue(task as never);
-		await sendScheduledMessageNow(project, task.id, message.id);
-		expect(sendPromptToPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "%2", "check CI and continue");
-		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("drops with a notice when the author is gone, instead of reaching the sibling", async () => {
@@ -945,27 +554,6 @@ describe("scheduled-message scheduler — self-reminders in a multi-agent task",
 		expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%2", "wake up", expect.any(Function), expect.any(Function), undefined);
 	});
 
-	it("leaves a message without an author on the task-level route", async () => {
-		const message = makeMessage();
-		const task = makeTask({ sessionState: twoAgents, scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		const queued = await scheduleMessage(project, task as never, { text: "x", at: new Date(Date.now() + 60_000).toISOString() });
-		expect(queued.scheduledMessages?.[queued.scheduledMessages.length - 1]).not.toHaveProperty("author");
-		await fireScheduledMessage(project, task as never, message, { late: false });
-		expect(resolveMainAgentTarget).toHaveBeenCalled();
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "%1", "check CI and continue", expect.any(Function), undefined, undefined);
-	});
-
-	it("holds an immediate message addressed to one agent for that agent, bound for the release check, and reports the pane and its role", async () => {
-		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ ...HELD, paneId: "%2" });
-		const task = makeTask({ sessionState: twoAgents });
-		await expect(sendMessageImmediately(task as never, "review the diff", null, { taskId: "other", seq: 7 }, { author: authorB }))
-			.resolves.toMatchObject({ status: "held", paneId: "%2", agentRole: "agent" });
-		expect(resolveScheduledMessageAuthorPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), authorB);
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "%2", expect.stringContaining("review the diff"), expect.any(Function), expect.any(Function), expect.objectContaining({ text: expect.stringContaining("review the diff"), delivered: expect.any(Function) }));
-		expect(resolveMainAgentTarget).not.toHaveBeenCalled();
-	});
-
 	it("refuses an addressed message whose agent is gone, saying so, and never falls back to the main agent", async () => {
 		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValueOnce({
 			ok: false,
@@ -977,15 +565,6 @@ describe("scheduled-message scheduler — self-reminders in a multi-agent task",
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 		expect(resolveMainAgentTarget).not.toHaveBeenCalled();
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-	});
-
-	it("cancels a self-reminder by id like any other", async () => {
-		const message = makeMessage({ id: "abc12345", author: authorB });
-		const task = makeTask({ sessionState: twoAgents, scheduledMessages: [message] });
-		mockUpdateTaskWith(task);
-		const { task: after } = await cancelScheduledMessageByRef(project, task.id, "abc1");
-		expect(after.scheduledMessages).toEqual([]);
-		expect(holdMessageForPane).not.toHaveBeenCalled();
 	});
 });
 

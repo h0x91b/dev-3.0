@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
-import { coordinatorDev3Default } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, withoutDev3Agent } from "../../shared/dev3-agent";
+import { dev3SwitchStart } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import { hibernateTerminalNote } from "../utils/hibernateConfirm";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import AgentConfigPicker from "./AgentConfigPicker";
 import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeAccountPicker";
@@ -37,7 +38,7 @@ function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): Launch
 	// A dev3 default applies only where dev3 is offered (a task launch with Own harness on); a spawn gets the terminal one.
 	const fallback = agents.some((a) => a.id === DEV3_AGENT_ID)
 		? launchDefault(settings, true)
-		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
+		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId, accountId: undefined };
 	let agentId: string | null = fallback.agentId ?? null;
 	let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 	if (!agent && agents.length > 0) {
@@ -51,6 +52,7 @@ function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): Launch
 	return {
 		agentId,
 		configId: globalConfig ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null,
+		...(agentId === DEV3_AGENT_ID && fallback.accountId ? { accountId: fallback.accountId } : {}),
 	};
 }
 
@@ -278,7 +280,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	/** Another variant of a coordinator starts where the first one was proposed: on the Coordinator agent setting. */
 	function addedVariant(settings: GlobalSettings): LaunchVariant {
 		const { coordinator, suggested } = request;
-		return coordinator && suggested && agents.some((agent) => agent.id === suggested.agentId) ? { agentId: suggested.agentId, configId: suggested.configId } : defaultVariant(agents, settings);
+		return coordinator && suggested && agents.some((agent) => agent.id === suggested.agentId) ? { agentId: suggested.agentId, configId: suggested.configId, ...(suggested.accountId ? { accountId: suggested.accountId } : {}) } : defaultVariant(agents, settings);
 	}
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
@@ -290,6 +292,14 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// A resume restores the saved harnesses and a session action starts none, so
 	// neither offers a choice and there is nothing to vet here.
 	const sessionAction = request.sessionAction;
+	const asksDev3Hibernate = sessionAction?.kind === "hibernate" && sessionAction.dev3 === true;
+	const [terminalNote, setTerminalNote] = useState<string | null>(null);
+	useEffect(() => {
+		if (!asksDev3Hibernate) return;
+		let live = true;
+		void hibernateTerminalNote({ taskId: request.taskId, projectId: request.projectId }, t).then((note) => { if (live) setTerminalNote(note); });
+		return () => { live = false; };
+	}, [asksDev3Hibernate, request.taskId, request.projectId, t]);
 	const noAgentChoice = request.resume != null || sessionAction != null;
 	// Only a launch decides the priority a task starts on. An extra agent, a resume or a
 	// session action acts on a task that already runs, so its badge edits that task now.
@@ -452,7 +462,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								: sessionAction.kind === "make-main"
 								? t("agentLaunch.makeMainNote", { agent: sessionAction.agentLabel, pane: sessionAction.paneId })
 								: sessionAction.dev3
-								? t("task.hibernateConfirmBodyDev3")
+								? [t("task.hibernateConfirmBodyDev3"), ...(terminalNote ? [terminalNote] : [])].join("\n\n")
 								: sessionAction.paneCount > 1
 									? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(sessionAction.paneCount) })}`
 									: t("task.hibernateConfirmBody")}
@@ -519,7 +529,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agents={agents}
 										agentId={variant.agentId}
 										configId={variant.configId}
-										dev3StartConfigId={request.coordinator ? coordinatorDev3Default(globalSettings, request.foreignCode) : request.foreignCode ? savedDev3Config(globalSettings) : undefined}
+										dev3Start={dev3SwitchStart(globalSettings, { coordinator: !!request.coordinator, foreignCode: request.foreignCode })}
 										agentAvailability={agentAvailability}
 										onChange={(next) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, ...next } : v)),

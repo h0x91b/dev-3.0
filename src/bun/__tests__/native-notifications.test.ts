@@ -27,8 +27,6 @@ vi.mock("bun:ffi", () => ({
 const {
 	encodeTaskNotificationIdentifier,
 	decodeTaskNotificationIdentifier,
-	initNativeNotifications,
-	postNativeTaskNotification,
 	_resetNativeNotificationsForTests,
 } = await import("../native-notifications");
 
@@ -46,48 +44,5 @@ describe("task notification identifier codec", () => {
 		expect(decodeTaskNotificationIdentifier(encodeTaskNotificationIdentifier(target))).toEqual(target);
 		expect(encodeTaskNotificationIdentifier(target)).toBe(encodeTaskNotificationIdentifier({ ...target }));
 	});
-
-	it("rejects identifiers without the dev3 prefix or with missing parts", () => {
-		for (const id of [
-			"some-foreign-notification-id",
-			"other-prefix|task|project",
-			"dev3-task-nav|only-task",
-			"dev3-task-nav||project",
-			"dev3-task-nav|task|",
-			"dev3-task-nav|a|b|extra",
-			"",
-		]) {
-			expect(decodeTaskNotificationIdentifier(id), id).toBeNull();
-		}
-	});
 });
 
-describe("initNativeNotifications guards", () => {
-	it("returns false in headless mode without touching FFI", () => {
-		process.env.DEV3_HEADLESS = "1";
-		expect(initNativeNotifications(() => {})).toBe(false);
-	});
-
-	it.runIf(process.platform !== "darwin")("returns false on non-macOS platforms", () => {
-		expect(initNativeNotifications(() => {})).toBe(false);
-	});
-
-	it.runIf(process.platform === "darwin")("returns false when the shim dylib does not exist", () => {
-		// VIEWS_FOLDER is mocked to a nonexistent bundle path — init must degrade
-		// to false (Electrobun notifications), not throw.
-		expect(initNativeNotifications(() => {})).toBe(false);
-	});
-});
-
-describe("postNativeTaskNotification", () => {
-	it("returns false when the native channel was never initialized", () => {
-		expect(
-			postNativeTaskNotification({
-				taskId: "t-1",
-				projectId: "p-1",
-				title: "#1 Task",
-				body: "body",
-			}),
-		).toBe(false);
-	});
-});

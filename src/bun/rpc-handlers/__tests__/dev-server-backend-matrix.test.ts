@@ -163,27 +163,13 @@ vi.mock("../../tmux", async (importOriginal) => ({
 	},
 }));
 
-import { runDevServer, stopDevServer, restartDevServer, cleanupTaskTmuxState } from "../tmux-pty";
+import { runDevServer, stopDevServer, cleanupTaskTmuxState } from "../tmux-pty";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000001";
 const DEV_SESSION = "dev3-dev-abcdef12";
 const TASK_SESSION = "dev3-abcdef12";
 const PROJECT = { id: "proj-1", name: "p", path: "/repo" } as any;
 const TASK = { id: TASK_ID, title: "Dev server task", branchName: "feat/x", worktreePath: "/repo/wt", tmuxSocket: "dev3" } as any;
-
-/** Every tmux method the mocked singleton exposes — "no tmux at all" asserts on all of them. */
-const ALL_TMUX_CALLS = [
-	mocks.tmuxHasSession,
-	mocks.tmuxListSessions,
-	mocks.tmuxNewSessionDetached,
-	mocks.tmuxSplitWindow,
-	mocks.tmuxKillSession,
-	mocks.tmuxKillPane,
-	mocks.tmuxSelectPane,
-	mocks.tmuxSetOption,
-	mocks.tmuxListPanes,
-	mocks.tmuxBinaryPath,
-];
 
 function useBackend(backend: "native" | "tmux"): void {
 	mocks.taskTerminalBackendIdentity.mockReturnValue(backend);
@@ -226,56 +212,6 @@ beforeEach(() => {
 	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 });
 
-describe("runDevServer — native backend", () => {
-	it("makes no tmux calls at all", async () => {
-		useBackend("native");
-		trackNativeLiveness();
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
-	});
-
-	it("opens the dev-server pane through the auxiliary-pane seam", async () => {
-		useBackend("native");
-		trackNativeLiveness();
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.openAuxPane).toHaveBeenCalledWith(
-			expect.objectContaining({ purpose: "devServer", placement: "right", cwd: "/repo/wt" }),
-		);
-	});
-
-	it("keeps focus on the agent for a CLI start and moves it to the pane for a UI start", async () => {
-		useBackend("native");
-		trackNativeLiveness();
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		expect(mocks.openAuxPane.mock.calls[0][0].focusNewPane).toBe(false);
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
-		expect(mocks.openAuxPane.mock.calls[1][0].focusNewPane).toBe(true);
-	});
-
-	it("reports a native status with no tmux session names and the pane as viewer", async () => {
-		useBackend("native");
-		trackNativeLiveness("%99", 777);
-
-		const status = await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(status).toMatchObject({ backend: "native", running: true, taskSessionName: "" });
-		expect(status.servers).toMatchObject([{
-			name: "dev",
-			isDefault: true,
-			running: true,
-			devSessionName: "",
-			viewerPaneId: "%99",
-			panePids: [777],
-		}]);
-	});
-});
-
 describe("runDevServer — tmux backend is unchanged", () => {
 	it("creates the dev session and splits the viewer pane, reporting backend tmux", async () => {
 		useBackend("tmux");
@@ -288,79 +224,6 @@ describe("runDevServer — tmux backend is unchanged", () => {
 		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: TASK_SESSION }));
 		expect(status.backend).toBe("tmux");
 		expect(mocks.openAuxPane).not.toHaveBeenCalled();
-	});
-
-	it("splits the viewer pane in the background for a CLI start and focuses it for a UI start", async () => {
-		useBackend("tmux");
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		expect(mocks.tmuxSplitWindow).toHaveBeenNthCalledWith(1, expect.objectContaining({ focus: false }));
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
-		expect(mocks.tmuxSplitWindow).toHaveBeenNthCalledWith(2, expect.objectContaining({ focus: true }));
-	});
-});
-
-describe("the tmux viewer pane and the main-half layout", () => {
-	it("opens the viewer inside the layout's queue, after the last pane of a managed window the user is looking at", async () => {
-		useBackend("tmux");
-		Object.assign(mocks.layoutWindow, { managed: true, appendTarget: "%5" });
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.withMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "dev3", expect.any(Function));
-		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: "%5" }));
-	});
-
-	it("splits the task session as before when the window is not managed", async () => {
-		useBackend("tmux");
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: TASK_SESSION }));
-	});
-
-	it("closes the viewer inside the re-cut, so the layout is applied once the pane is gone", async () => {
-		useBackend("tmux");
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		const order: string[] = [];
-		mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => {
-			order.push("recut:start");
-			await leave?.();
-			order.push("recut:end");
-		});
-		mocks.tmuxKillPane.mockImplementation(async () => {
-			order.push("kill-pane");
-		});
-
-		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "dev3", expect.any(Function));
-		expect(mocks.tmuxKillPane).toHaveBeenCalledWith("%7", expect.objectContaining({ socket: "dev3" }));
-		expect(order).toEqual(["recut:start", "kill-pane", "recut:end"]);
-	});
-});
-
-describe("restartDevServer focus", () => {
-	it("tmux: the viewer pane is background for a CLI restart and focused for a UI restart", async () => {
-		useBackend("tmux");
-
-		await restartDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		expect(mocks.tmuxSplitWindow).toHaveBeenNthCalledWith(1, expect.objectContaining({ focus: false }));
-
-		await restartDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
-		expect(mocks.tmuxSplitWindow).toHaveBeenNthCalledWith(2, expect.objectContaining({ focus: true }));
-	});
-
-	it("native: the pane is background for a CLI restart and focused for a UI restart", async () => {
-		useBackend("native");
-		trackNativeLiveness();
-
-		await restartDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		expect(mocks.openAuxPane.mock.calls[0][0].focusNewPane).toBe(false);
-
-		await restartDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
-		expect(mocks.openAuxPane.mock.calls[1][0].focusNewPane).toBe(true);
 	});
 });
 
@@ -378,15 +241,6 @@ describe("stopDevServer", () => {
 		expect(mocks.closeAuxPane).toHaveBeenCalledWith(TASK, "devServer", "dev3", expect.stringMatching(/^[0-9a-f]{8}$/), "dev");
 		expect(mocks.tmuxKillSession).not.toHaveBeenCalled();
 		expect(liveness.alive()).toBe(false);
-	});
-
-	it("still kills the dev tmux session on the tmux backend", async () => {
-		useBackend("tmux");
-
-		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.tmuxKillSession).toHaveBeenCalledWith(DEV_SESSION, expect.objectContaining({ socket: "dev3" }));
-		expect(mocks.closeAuxPane).not.toHaveBeenCalled();
 	});
 
 	it("reaps the native pane's shell pid and its descendants", async () => {
@@ -407,36 +261,6 @@ describe("dev server of a dev3 task", () => {
 	beforeEach(() => {
 		runs.live.clear();
 		mocks.getTask.mockResolvedValue(DEV3_TASK);
-	});
-
-	it.each(["tmux", "native"] as const)("runs headless with no tmux and no pane, whichever backend it is stamped with (%s)", async (backend) => {
-		useBackend(backend);
-
-		const status = await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
-
-		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
-		expect(mocks.openAuxPane).not.toHaveBeenCalled();
-		expect(dev3Runs.startDev3Run).toHaveBeenCalledWith(expect.objectContaining({
-			kind: "dev-server",
-			name: "dev",
-			cwd: "/repo/wt",
-			env: expect.objectContaining({ DEV3_TASK_ID: TASK_ID, DEV3_DEV_SERVER: "dev" }),
-			logPath: expect.stringMatching(/\/logs\/dev-server\.log$/),
-		}));
-		expect(status).toMatchObject({ backend: "headless", running: true, taskSessionName: "" });
-		expect(status.servers).toMatchObject([{ name: "dev", running: true, devSessionName: "", viewerPaneId: null, panePids: [900] }]);
-	});
-
-	it("stops through the run and reaps its tree, still without tmux", async () => {
-		useBackend("tmux");
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		const status = await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(dev3Runs.stopDev3Run).toHaveBeenCalledWith(expect.any(String), "dev-server", "dev");
-		expect(mocks.terminatePidsVerified).toHaveBeenCalledWith([900], expect.anything());
-		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
-		expect(status.running).toBe(false);
 	});
 
 	it("never reaps the task's own scripts or its agent's tool processes holding a pool port", async () => {

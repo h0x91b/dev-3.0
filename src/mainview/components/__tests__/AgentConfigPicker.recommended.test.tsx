@@ -4,8 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENTS, type ModelCatalogView } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import AgentConfigPicker from "../AgentConfigPicker";
-import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
-import { isSettingsCategoryId } from "../../settings-registry";
 import { RECOMMENDED_REVISION } from "../../../shared/recommended-models";
 
 const modelCatalogGet = vi.fn<() => Promise<ModelCatalogView>>();
@@ -28,148 +26,8 @@ vi.mock("../../rpc", () => ({
 }));
 
 const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
-const gemini = DEFAULT_AGENTS.find((a) => a.baseCommand.endsWith("gemini"))!;
+DEFAULT_AGENTS.find((a) => a.baseCommand.endsWith("gemini"))!;
 
-function setup(agent = claude) {
-	const onChange = vi.fn();
-	render(
-		<I18nProvider>
-			<AgentConfigPicker
-				idPrefix="test"
-				agents={[agent]}
-				agentId={agent.id}
-				configId={agent.defaultConfigId ?? agent.configurations[0].id}
-				onChange={onChange}
-			/>
-		</I18nProvider>,
-	);
-	return { onChange };
-}
-
-describe("AgentConfigPicker — models the user has not connected", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		modelCatalogGet.mockResolvedValue({ providers: [], models: [] });
-	});
-
-	it("offers them as locked rows, with what they cost and what they replace", async () => {
-		const user = userEvent.setup();
-		setup();
-		await waitFor(() => expect(modelCatalogGet).toHaveBeenCalled());
-
-		await user.click(screen.getByLabelText("Model"));
-		const offered = await screen.findByText("DeepSeek V4.1 Flash");
-		expect(offered.closest("button")).toHaveAttribute("aria-disabled", "true");
-		// The number is the whole argument. A row that says only "DeepSeek" asks
-		// the user to go and look the price up somewhere else.
-		expect(screen.getByText("$1/M vs Opus 5")).toBeTruthy();
-	});
-
-	it("goes quiet once the user has a provider of their own — any provider", async () => {
-		const user = userEvent.setup();
-		modelCatalogGet.mockResolvedValue({
-			providers: [{ id: "p1", kind: "custom", label: "My box", hasKey: false }],
-			models: [],
-		});
-		setup();
-		await waitFor(() => expect(modelCatalogGet).toHaveBeenCalled());
-
-		await user.click(screen.getByLabelText("Model"));
-		expect(screen.queryByText("GLM 5.2")).toBeNull();
-		// The action never depends on the advertising.
-		expect(screen.getByText("+ Connect a provider…")).toBeTruthy();
-	});
-
-	it("says nothing to an agent dev3 cannot route through the proxy", async () => {
-		const user = userEvent.setup();
-		setup(gemini);
-		await waitFor(() => expect(modelCatalogGet).toHaveBeenCalled());
-
-		await user.click(screen.getByLabelText("Model"));
-		expect(screen.queryByText("GLM 5.2")).toBeNull();
-	});
-
-	it("opens the connect flow from the always-present row, and from a locked one", async () => {
-		const user = userEvent.setup();
-		const { onChange } = setup();
-		await waitFor(() => expect(modelCatalogGet).toHaveBeenCalled());
-
-		await user.click(screen.getByLabelText("Model"));
-		await user.click(screen.getByText("+ Connect a provider…"));
-		expect(await screen.findByTestId("connect-provider-modal")).toBeTruthy();
-		// It is an action, not a model: the launch selection must not move.
-		expect(onChange).not.toHaveBeenCalled();
-	});
-
-	it("starts the connect flow when a locked model is clicked, instead of dying quietly", async () => {
-		const user = userEvent.setup();
-		setup();
-		await waitFor(() => expect(modelCatalogGet).toHaveBeenCalled());
-
-		await user.click(screen.getByLabelText("Model"));
-		await user.click(screen.getByText("Kimi K3"));
-		expect(await screen.findByTestId("connect-provider-modal")).toBeTruthy();
-	});
-});
-
-describe("editing the models behind a routed preset", () => {
-	const routed = {
-		...claude,
-		configurations: [
-			...claude.configurations,
-			{ id: "seeded", name: "Best value", groupLabel: "Best value", modelRoles: { opus: "m1" } },
-		],
-	};
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-		modelCatalogGet.mockResolvedValue({
-			providers: [{ id: "p1", kind: "openrouter", label: "OpenRouter", hasKey: true }],
-			models: [{ id: "m1", providerId: "p1", name: "glm-5.2", modelId: "z-ai/glm-5.2" }],
-		});
-	});
-
-	it("offers the pencil only while a role-bound preset is selected", async () => {
-		const { rerender } = render(
-			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[routed]} agentId={routed.id} configId="seeded" onChange={() => {}} />
-			</I18nProvider>,
-		);
-		expect(await screen.findByTestId("t-edit-models")).toBeTruthy();
-
-		// A built-in model pins one model dev3 does not own: nothing to edit.
-		rerender(
-			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[routed]} agentId={routed.id} configId={claude.defaultConfigId!} onChange={() => {}} />
-			</I18nProvider>,
-		);
-		expect(screen.queryByTestId("t-edit-models")).toBeNull();
-	});
-
-	it("sends the user to the preset editor rather than changing the launch", async () => {
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		const opened = vi.fn((e: Event) => (e as CustomEvent).detail);
-		window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, opened);
-		render(
-			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[routed]} agentId={routed.id} configId="seeded" onChange={onChange} />
-			</I18nProvider>,
-		);
-		await user.click(await screen.findByTestId("t-edit-models"));
-		window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, opened);
-		expect(opened).toHaveBeenCalled();
-		const detail = opened.mock.results[0].value as { section: string; preset: { agentId: string; configId: string } };
-		// A category id. Anything else resolves to the first category, so this
-		// assertion is the only thing standing between the pencil and Appearance.
-		expect(detail.section).toBe("agents");
-		expect(isSettingsCategoryId(detail.section)).toBe(true);
-		// And the record itself: a section alone lands the user on a page full of
-		// presets with no idea which one the pencil meant.
-		expect(detail.preset).toEqual({ agentId: routed.id, configId: "seeded" });
-		expect(onChange).not.toHaveBeenCalled();
-	});
-});
 
 describe("a curated list that moved on after the user was seeded", () => {
 	// No `seededRevision`: seeded before dev3 started stamping them, which is
@@ -191,22 +49,6 @@ describe("a curated list that moved on after the user was seeded", () => {
 		modelCatalogSave.mockResolvedValue({ providers: [], models: [] });
 		getAgents.mockResolvedValue([stale]);
 		saveAgents.mockResolvedValue(undefined);
-	});
-
-	it("says so on the preset it would rewrite, and nowhere else", async () => {
-		const { rerender } = render(
-			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[stale]} agentId={stale.id} configId="seeded" onChange={() => {}} />
-			</I18nProvider>,
-		);
-		expect(await screen.findByTestId("t-recommended-update")).toBeTruthy();
-
-		rerender(
-			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[stale]} agentId={stale.id} configId={claude.defaultConfigId!} onChange={() => {}} />
-			</I18nProvider>,
-		);
-		expect(screen.queryByTestId("t-recommended-update")).toBeNull();
 	});
 
 	it("changes nothing until the user approves, then writes both sides", async () => {

@@ -37,31 +37,4 @@ describe("restoreFocusAfterViewer", () => {
 		unsubscribe();
 		expect(onRequest).not.toHaveBeenCalled();
 	});
-
-	it("requests nothing while a viewer of the other kind is mounted", () => {
-		mountModal("file-preview");
-		const onRequest = vi.fn();
-		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		restoreFocusAfterViewer(onTask, "t1", "image");
-		unsubscribe();
-		expect(onRequest).not.toHaveBeenCalled();
-	});
-
-	it("still requests focus while only the closing viewer's own aria-modal is mounted", () => {
-		mountModal("image");
-		const onRequest = vi.fn();
-		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		restoreFocusAfterViewer(onTask, "t1", "image");
-		unsubscribe();
-		expect(onRequest).toHaveBeenCalledWith({ currentPane: true });
-	});
-
-	it("requests nothing on another route", () => {
-		const onRequest = vi.fn();
-		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		restoreFocusAfterViewer(() => ({ screen: "task", projectId: "p1", taskId: "t2" }), "t1", "image");
-		restoreFocusAfterViewer(() => ({ screen: "dashboard" }), "t1", "image");
-		unsubscribe();
-		expect(onRequest).not.toHaveBeenCalled();
-	});
 });

@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { accountOwnName } from "../../shared/harness-account-label";
 import { GENERATED_IMAGE_ID, type HarnessGeneratedImage, type HarnessImageGenAccount, type HarnessImageGenFailure, type HarnessImageGenSetting, type HarnessImageGenView, imageGenView, MAX_IMAGE_GEN_PROMPT_CHARS, MAX_IMAGE_GEN_SOURCES } from "../../shared/image-gen";
+import { removedChatImage } from "./chat-images";
 import { base64Bytes, imageDimensions } from "./image-size";
 import { IMAGE_MODEL, type ImageGenSignIn, type ImagesAnswer, imageServiceUrl, requestImage } from "./image-gen-api";
 import { appendImageGenJournal, generatedImagePath, type ImageGenRecord, isGeneratedImageType, mediaLibraryDir, readGeneratedImage, readImageGenJournal, sessionHasImage, storeGeneratedImage } from "./image-gen-store";
@@ -255,6 +256,8 @@ export class ImageGenService {
 			if (!own) throw new Refusal("invalid", `${name} was not generated in this conversation, or its file is gone`);
 			return readFile(own);
 		}
+		const removed = removedChatImage(turn.dir, name);
+		if (removed) throw new Refusal("invalid", removed);
 		const file = await worktreeFile(turn.worktreePath, name).catch(() => null);
 		if (!file) throw new Refusal("invalid", `“${name}” is not a file inside the worktree`);
 		if (file.size > MAX_SOURCE_BYTES) throw new Refusal("invalid", `“${name}” is over ${MAX_SOURCE_BYTES / 1024 / 1024} MB`);

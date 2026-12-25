@@ -137,7 +137,8 @@ import TaskImageViewer from "./components/TaskImageViewer";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
 import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
-import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
+import { artifactPopupCoversChat, isArtifactViewerShowing, setArtifactPopupPreference, setDev3ArtifactsDocked, showArtifactViewer } from "./task-panels/artifact-panel";
+import { ARTIFACT_POPUP_RETRY_MS, artifactPopupMayOpen } from "./artifact-popup-gate";
 import { setTerminalFullWidth } from "./terminal-width";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
@@ -151,6 +152,7 @@ import StatusDock from "./components/StatusDock";
 import TerminalImmersiveChrome from "./components/TerminalImmersiveChrome";
 import { useRpcStatus } from "./hooks/useDiagnostics";
 import { reconnectRpc } from "./rpc";
+import { FINISHED_DESCRIPTIONS_EVENT, type FinishedDescriptions } from "./finished-task-details";
 import { DIAGNOSTICS_OPEN_EVENT, RPC_STATUS_EVENT } from "./diagnostics";
 import { getAdjacentAliveVariant } from "./utils/variantGroups";
 import { isTaskTerminalRoute } from "./utils/terminalFullscreen";
@@ -214,6 +216,12 @@ function isRemoteTunnelActive(tunnelState?: string): boolean {
  * having to know the other exists (see the coupling this replaced in
  * agent-traffic-flag.ts).
  */
+type PublishedArtifact = AppRPCSchema["bun"]["messages"]["cliShowArtifact"];
+
+function windowInFront(): boolean {
+	return document.visibilityState === "visible" && document.hasFocus();
+}
+
 function isAgentTrafficVisible(): boolean {
 	return getAgentTrafficEnabled() && !isControlHidden("agent-traffic");
 }
@@ -635,10 +643,13 @@ function App() {
 	// snapshot hid presets seeded or renamed after the first New Task modal.
 	const agents = useAgents();
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettingsType>(DEFAULT_GLOBAL_SETTINGS);
-	// The artifact viewer lives in the task dock's artifact panel; it only needs the popup preference.
+	// The artifact viewer lives in the task dock's artifact panel; it only needs the presentation preferences.
 	useEffect(() => {
 		setArtifactPopupPreference(globalSettings.openArtifactsInPopup === true);
 	}, [globalSettings.openArtifactsInPopup]);
+	useEffect(() => {
+		setDev3ArtifactsDocked(globalSettings.dockDev3AgentArtifacts === true);
+	}, [globalSettings.dockDev3AgentArtifacts]);
 	useEffect(() => {
 		setTerminalFullWidth(globalSettings.terminalFullWidth === true);
 	}, [globalSettings.terminalFullWidth]);
@@ -1993,8 +2004,15 @@ function App() {
 			const { task } = (e as CustomEvent).detail;
 			dispatch({ type: "updateTask", task });
 		}
+		function onDescriptions(e: Event) {
+			dispatch({ type: "setFinishedDescriptions", ...(e as CustomEvent<FinishedDescriptions>).detail });
+		}
 		window.addEventListener("rpc:taskUpdated", onTaskUpdated);
-		return () => window.removeEventListener("rpc:taskUpdated", onTaskUpdated);
+		window.addEventListener(FINISHED_DESCRIPTIONS_EVENT, onDescriptions);
+		return () => {
+			window.removeEventListener("rpc:taskUpdated", onTaskUpdated);
+			window.removeEventListener(FINISHED_DESCRIPTIONS_EVENT, onDescriptions);
+		};
 	}, [dispatch]);
 
 	useEffect(() => {
@@ -2400,56 +2418,83 @@ function App() {
 		return () => window.removeEventListener("dev3:openImageViewer", onOpenViewer);
 	}, [openImageViewer]);
 
+	const openPublishedArtifact = useCallback(({ taskId, projectId, artifacts, dev3Agent }: PublishedArtifact) => {
+		markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
+		// A republish keeps the presentation the open viewer already had; a fresh one
+		// lands on the task the user is looking at, so it can dock.
+		showArtifactViewer((prev) => ({
+			taskId,
+			projectId,
+			artifacts,
+			index: artifacts.length - 1,
+			paneless: prev?.taskId === taskId ? prev.paneless : false,
+			dev3Agent,
+		}));
+	}, [markSharedItemsRead]);
+	const announceArtifact = useCallback(({ taskId, projectId, artifacts, dev3Agent, newCount, taskSeq, taskTitle, projectName }: PublishedArtifact) => {
+		toast.info(t.plural("showArtifact.toast", newCount ?? 1), {
+			background: true,
+			context: taskToastContext(taskSeq, projectName, taskTitle),
+			onClick: () => {
+				// The click navigates to the task first, so the viewer has its pane rather
+				// than opening as a popup over the board it came from.
+				openTaskFromNotification(taskId, projectId);
+				markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
+				showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false, dev3Agent }, { reveal: true });
+			},
+		});
+	}, [markSharedItemsRead, openTaskFromNotification, t]);
+	const stateRef = useRef(state);
+	stateRef.current = state;
+	/** Published in the dev3 Agent task on screen, and waiting until it may cover the chat. */
+	const [heldArtifact, setHeldArtifact] = useState<PublishedArtifact | null>(null);
+
 	useEffect(() => {
 		function onCliShowArtifact(e: Event) {
-			const { taskId, projectId, artifacts, newCount, taskSeq, taskTitle, projectName } = (e as CustomEvent).detail as {
-				taskId: string;
-				projectId: string;
-				artifacts: SharedArtifact[];
-				newCount: number;
-				taskSeq?: number;
-				taskTitle?: string;
-				projectName?: string;
-			};
+			const published = (e as CustomEvent<PublishedArtifact>).detail;
+			const { taskId, artifacts, newCount, dev3Agent } = published;
 			if (!taskId || !artifacts?.length) return;
 			dispatch({ type: "addBell", taskId, reason: t.plural("showArtifact.attention", newCount ?? 1) });
 			// The diff hides the dock, so a fresh artifact there would open hidden: the
 			// toast is the signal, and clicking it returns to the task's terminal.
-			const viewingThisTask = routeShowsTaskWorkspace(state.route, taskId);
-			const foreground = typeof document === "undefined" || (document.visibilityState === "visible" && document.hasFocus());
+			const watching = routeShowsTaskWorkspace(state.route, taskId) && windowInFront();
 			// A viewer waiting offscreen is not "already open" — republishing into it
 			// would update a panel nobody can see and swallow the toast that is the
 			// only signal left.
-			const alreadyOpenForTask = isArtifactViewerShowing(taskId);
-			if (alreadyOpenForTask || (viewingThisTask && foreground && !unsolicitedDialogOnScreen())) {
-				markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
-				// A republish keeps the presentation the open viewer already had; a
-				// fresh one lands on the task the user is looking at, so it can dock.
-				showArtifactViewer((prev) => ({
-					taskId,
-					projectId,
-					artifacts,
-					index: artifacts.length - 1,
-					paneless: prev?.taskId === taskId ? prev.paneless : false,
-				}));
-				return;
+			if (isArtifactViewerShowing(taskId)) {
+				openPublishedArtifact(published);
+			} else if (watching && artifactPopupCoversChat(taskId, dev3Agent)) {
+				if (artifactPopupMayOpen(taskId)) openPublishedArtifact(published);
+				else setHeldArtifact(published);
+			} else if (watching && !unsolicitedDialogOnScreen()) {
+				openPublishedArtifact(published);
+			} else {
+				announceArtifact(published);
 			}
-			const context = taskToastContext(taskSeq, projectName, taskTitle);
-			toast.info(t.plural("showArtifact.toast", newCount ?? 1), {
-				background: true,
-				context,
-				onClick: () => {
-					// The click navigates to the task first, so the viewer opens docked
-					// in its pane rather than as a popup over the board it came from.
-					openTaskFromNotification(taskId, projectId);
-					markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
-					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false }, { reveal: true });
-				},
-			});
 		}
 		window.addEventListener("rpc:cliShowArtifact", onCliShowArtifact);
 		return () => window.removeEventListener("rpc:cliShowArtifact", onCliShowArtifact);
-	}, [dispatch, markSharedItemsRead, openTaskFromNotification, state.route, t]);
+	}, [announceArtifact, dispatch, openPublishedArtifact, state.route, t]);
+
+	useEffect(() => {
+		if (!heldArtifact) return;
+		const { taskId, newCount } = heldArtifact;
+		const settle = () => {
+			if (!routeShowsTaskWorkspace(state.route, taskId) || !windowInFront()) {
+				// The user left before it could open: from here it is news about another task.
+				dispatch({ type: "addBell", taskId, reason: t.plural("showArtifact.attention", newCount ?? 1) });
+				announceArtifact(heldArtifact);
+			} else if (artifactPopupMayOpen(taskId)) {
+				openPublishedArtifact(heldArtifact);
+			} else {
+				return;
+			}
+			setHeldArtifact(null);
+		};
+		settle();
+		const timer = setInterval(settle, ARTIFACT_POPUP_RETRY_MS);
+		return () => clearInterval(timer);
+	}, [announceArtifact, dispatch, heldArtifact, openPublishedArtifact, state.route, t]);
 
 	useEffect(() => {
 		function onOpenArtifactViewer(e: Event) {
@@ -2464,11 +2509,13 @@ function App() {
 			};
 			if (!taskId || !projectId || (!artifacts?.length && !live)) return;
 			markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
+			// Opened by hand: a held arrival of the same task has nothing left to show.
+			setHeldArtifact((held) => (held?.taskId === taskId ? null : held));
 			// Opened for a task that is not on screen, or from over its diff? Then no
 			// pane offers a slot for it, so it lives as a popup — only a viewer that
 			// started docked may later hide itself when the route walks away from it.
 			const noPane = paneless === true || !routeShowsTaskWorkspace(routeRef.current, taskId);
-			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live }, { reveal: true });
+			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live, dev3Agent: isHarnessTaskIn(stateRef.current, taskId) }, { reveal: true });
 		}
 		window.addEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);

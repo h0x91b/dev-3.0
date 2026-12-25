@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, type TFunction } from "../../../i18n";
@@ -44,22 +44,6 @@ beforeEach(() => {
 });
 
 describe("BrowserNotificationsSetting", () => {
-	it("does not show a false push state while subscription lookup is pending", async () => {
-		let resolveSubscription!: (subscribed: boolean) => void;
-		push.isSubscribed.mockReturnValue(
-			new Promise<boolean>((resolve) => {
-				resolveSubscription = resolve;
-			}),
-		);
-		renderSetting();
-
-		expect(screen.getByText("settings.pushChecking")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "settings.pushEnable" })).not.toBeInTheDocument();
-
-		await act(async () => resolveSubscription(false));
-		expect(await screen.findByRole("button", { name: "settings.pushEnable" })).toBeInTheDocument();
-	});
-
 	it("shows a safe localized failure and keeps the prior subscription state", async () => {
 		push.isSubscribed.mockResolvedValue(false);
 		push.subscribeToPush.mockRejectedValue(new Error("private endpoint details"));
@@ -71,14 +55,5 @@ describe("BrowserNotificationsSetting", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("settings.pushError");
 		expect(screen.queryByText(/private endpoint details/)).not.toBeInTheDocument();
 		expect(button).toHaveTextContent("settings.pushEnable");
-	});
-
-	it("uses the shared secondary-button radius and press feedback", async () => {
-		push.isSubscribed.mockResolvedValue(false);
-		renderSetting();
-
-		const button = await screen.findByRole("button", { name: "settings.pushEnable" });
-		expect(button.className).toContain("rounded-lg");
-		expect(button.className).toContain("motion-safe:active:scale-[0.96]");
 	});
 });

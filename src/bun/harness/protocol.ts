@@ -8,6 +8,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
+import type { HarnessTerminalCall, HarnessTerminalReply } from "./terminal-tool";
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
@@ -140,7 +141,7 @@ export interface HarnessTurnRequest {
 	decision?: HarnessTurnDecision;
 	/** Set to 1 by the host once it ended the run itself: from then on the run stores nothing and starts no command. */
 	ended?: Int32Array;
-	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
+	/** Set on a subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
 	subagent?: HarnessSubagentRun;
 	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
 	taskWatch?: HarnessTaskWatchTurn;
@@ -148,6 +149,8 @@ export interface HarnessTurnRequest {
 	messageOffers?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
+	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */
+	terminal?: true;
 	/** What the subagents whose results `prompt` carries spent: kept in the session beside it. */
 	spend?: HarnessSpend[];
 }
@@ -177,6 +180,8 @@ export interface HarnessSubagentRun {
 	role: HarnessSubagentRole;
 	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
 	parentSession?: string;
+	/** It goes on in the session it already has: one that is gone fails the run, never starts empty. */
+	continues?: true;
 }
 
 /** A turn's token use and cost, as pi totals its session; `cost` is a plain USD total. */
@@ -334,6 +339,8 @@ export type HostToWorker =
 	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
 	/** The host's answer to the turn's `image-gen` call `callId`: never a credential. */
 	| { op: "image-gen-reply"; callId: string; reply: HarnessImageGenReply }
+	/** The host's answer to the turn's `terminal` call `callId`. */
+	| { op: "terminal-reply"; callId: string; reply: HarnessTerminalReply }
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
@@ -379,6 +386,15 @@ export interface HarnessWorkerStats {
 	liveObjects: number;
 }
 
+/** What opening a chat's stored session cost the worker's thread. Sizes only: never a name or a word of it. */
+export interface HarnessSessionCost {
+	bytes: number;
+	entries: number;
+	openMs: number;
+	/** The worker's JS heap right after, its other chats and garbage included. */
+	heapMb: number;
+}
+
 /** A process one of the worker's turns started; `exited` once it is gone itself, `closed` once nothing holds its output. */
 export interface HarnessCommandNote {
 	pid: number;
@@ -398,8 +414,9 @@ export type WorkerToHost =
 	| { type: "catalog-error"; reason: string }
 	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
 	| { type: "loading-code"; depth: number }
-	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
-	| { type: "heartbeat"; at: number }
+	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4) and its JS heap, garbage included. */
+	| { type: "heartbeat"; at: number; heapMb: number }
+	| ({ type: "session-opened"; runId: string } & HarnessSessionCost)
 	| { type: "stats"; stats: HarnessWorkerStats }
 	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string }
 	| { type: "sign-in-providers"; requestId: string; providers?: HarnessSignInProvider[]; error?: string }
@@ -421,6 +438,8 @@ export type WorkerToHost =
 	/** An `image_gen` call; the host answers with `image-gen-reply`. `image-gen-cancel` stops the one still open. */
 	| { type: "image-gen"; runId: string; callId: string; call: HarnessImageGenCall }
 	| { type: "image-gen-cancel"; runId: string; callId: string }
+	/** A `read_terminal` call; the host answers with `terminal-reply`. */
+	| { type: "terminal"; runId: string; callId: string; call: HarnessTerminalCall }
 	/** An `offer_task_message` or `show_permission_requests` call; the host answers with `message-offer-reply`. */
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessCardCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */

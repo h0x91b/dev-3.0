@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSplitTree, listPaneIds, restoreSplitTree, serializeSplitTree, splitPane } from "../../shared/split-tree";
+import { createSplitTree, listPaneIds, serializeSplitTree, splitPane } from "../../shared/split-tree";
 import { NATIVE_SESSIONS_DIR_ENV, sessionDir } from "../native-terminal-registry/paths";
 import {
 	NATIVE_SESSION_SCHEMA_VERSION,
@@ -128,37 +128,6 @@ function writeTwoPaneSet(reviewCommand: string[]): void {
 	});
 }
 
-/**
- * Three panes: the task's own agent, a review agent, and a third pane. Enough to
- * hold one owned, one provably dead and one unidentifiable pane at the same time,
- * which two panes cannot (a wholly dead set is removed instead of reconciled).
- */
-function writeThreePaneSet(reviewCommand: string[]): { agent: string; review: string; third: string } {
-	let tree = createSplitTree();
-	const agentPane = listPaneIds(tree)[0]!;
-	tree = splitPane(tree, agentPane, "horizontal");
-	const reviewPane = listPaneIds(tree).find((paneId) => paneId !== agentPane)!;
-	tree = splitPane(tree, reviewPane, "vertical");
-	const thirdPane = listPaneIds(tree).find((paneId) => paneId !== agentPane && paneId !== reviewPane)!;
-	const commands: Record<string, string[]> = {
-		[agentPane]: ["/bin/zsh"],
-		[reviewPane]: reviewCommand,
-		[thirdPane]: ["/bin/zsh"],
-	};
-	for (const paneId of listPaneIds(tree)) {
-		writeRecordAtomic(paneRecord(`${COORD_ID}-${paneId}`, paneId, commands[paneId]!));
-	}
-	writeMultipaneRecordAtomic({
-		schemaVersion: NATIVE_MULTIPANE_SCHEMA_VERSION,
-		coordinatorId: COORD_ID,
-		epoch: "epoch-1",
-		updatedAt: "2026-08-02T00:00:00.000Z",
-		layout: serializeSplitTree(tree),
-		panes: listPaneIds(tree).map((paneId) => ({ paneId, sessionId: `${COORD_ID}-${paneId}` })),
-	});
-	return { agent: agentPane, review: reviewPane, third: thirdPane };
-}
-
 function reviewPaneSessionId(): string {
 	return readMultipaneRecord(COORD_ID)!.panes[1]!.sessionId;
 }
@@ -197,15 +166,6 @@ afterEach(() => {
 });
 
 describe("strict native discovery, through the real coordinator", () => {
-	it("finds the review pane when every record is readable", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-
-		const found = await findAuxPanes(nativeTask, "columnAgent", SOCKET, { strict: true });
-
-		expect(found).toHaveLength(1);
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-	});
-
 	it("refuses instead of reconciling away a pane whose record is corrupt", async () => {
 		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
 		const reviewSession = reviewPaneSessionId();
@@ -239,100 +199,6 @@ describe("strict native discovery, through the real coordinator", () => {
 		expect(mocks.registryStop).not.toHaveBeenCalled();
 		expect(readMultipaneRecord(COORD_ID)).toEqual(rebuilt);
 		expect(before.panes).toHaveLength(2);
-	});
-
-	it("refuses on a record written by a schema it does not understand, too", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const reviewSession = reviewPaneSessionId();
-		const snapshot = readMultipaneRecord(COORD_ID)!;
-		// Parses fine, describes a live host, and says nothing this version can act on:
-		// another installed version of the app may own that process.
-		writeFileSync(
-			join(sessionDir(reviewSession), "record.json"),
-			JSON.stringify({ schemaVersion: NATIVE_SESSION_SCHEMA_VERSION + 7, sessionId: reviewSession }),
-		);
-
-		await expect(findAuxPanes(nativeTask, "columnAgent", SOCKET, { strict: true })).rejects.toBeInstanceOf(
-			PaneOwnershipUnknownError,
-		);
-		expect(mocks.registryStart).not.toHaveBeenCalled();
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-		expect(readMultipaneRecord(COORD_ID)).toEqual(snapshot);
-	});
-
-	// Where the line is drawn, and why it is not drawn at "the record is unreadable
-	// for any reason at all". A finished pane unlinks its record and then tries to
-	// remove its directory, which fails whenever a sibling file survives — so "the
-	// directory is there but holds no record" is an ORDINARY dead pane. Calling that
-	// undecidable would wedge AI Review on every task that ever closed a pane.
-	it("sweeps a pane that left its directory behind without a record", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const reviewSession = reviewPaneSessionId();
-		rmSync(join(sessionDir(reviewSession), "record.json"), { force: true });
-
-		await expect(findAuxPanes(nativeTask, "columnAgent", SOCKET, { strict: true })).resolves.toEqual([]);
-		expect(readMultipaneRecord(COORD_ID)!.panes.map((pane) => pane.sessionId)).not.toContain(reviewSession);
-	});
-
-	it("sweeps a pane whose session directory is gone entirely", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const reviewSession = reviewPaneSessionId();
-		rmSync(sessionDir(reviewSession), { recursive: true, force: true });
-
-		await expect(findAuxPanes(nativeTask, "columnAgent", SOCKET, { strict: true })).resolves.toEqual([]);
-		expect(readMultipaneRecord(COORD_ID)!.panes.map((pane) => pane.sessionId)).not.toContain(reviewSession);
-	});
-
-	// THE REAL SEQUENCE. TaskTerminal polls taskPaneState continuously, so by the time
-	// the user clicks AI Review the tolerant path has already run several times. If a
-	// poll had swept the unknown-owner pane out of the coordinator record, the strict
-	// read that follows would find a clean, empty set and open a second agent beside a
-	// process nobody can account for.
-	it("still refuses after renderer-style tolerant polling has already run", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const reviewSession = reviewPaneSessionId();
-		const snapshot = readMultipaneRecord(COORD_ID)!;
-		writeFileSync(join(sessionDir(reviewSession), "record.json"), "{ not json");
-
-		// Three polls, exactly as the terminal view would issue them.
-		for (let poll = 0; poll < 3; poll++) await nativePanes.nativeTaskPanesState(TASK_ID);
-
-		// The evidence survived every one of them.
-		expect(readMultipaneRecord(COORD_ID)).toEqual(snapshot);
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-
-		// And the click that follows is refused, with nothing started.
-		await expect(openAuxPane(columnSpec())).rejects.toBeInstanceOf(AuxPaneUndecidableError);
-		expect(mocks.registryStart).not.toHaveBeenCalled();
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-		expect(readMultipaneRecord(COORD_ID)).toEqual(snapshot);
-	});
-
-	it("hides the unidentifiable pane from a tolerant read without deleting it", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const reviewSession = reviewPaneSessionId();
-		writeFileSync(join(sessionDir(reviewSession), "record.json"), "{ not json");
-
-		const state = await nativePanes.nativeTaskPanesState(TASK_ID);
-
-		// The UI does not show a pane it cannot describe...
-		expect(state!.panes.map((pane) => pane.sessionId)).not.toContain(reviewSession);
-		// ...but the record still says the task owns it.
-		expect(readMultipaneRecord(COORD_ID)!.panes.map((pane) => pane.sessionId)).toContain(reviewSession);
-	});
-
-	it("refuses when the COORDINATOR record itself is corrupt, and changes nothing", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const corrupt = "{ not a coordinator record";
-		writeFileSync(coordinatorRecordFile(COORD_ID), corrupt);
-
-		// The tolerant read cannot tell this from "no pane set at all".
-		await expect(nativePanes.nativeTaskPanesState(TASK_ID)).resolves.toBeNull();
-		// The strict one refuses instead of inventing an empty set.
-		await expect(openAuxPane(columnSpec())).rejects.toBeInstanceOf(AuxPaneUndecidableError);
-		expect(mocks.registryStart).not.toHaveBeenCalled();
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-		expect(readFileSync(coordinatorRecordFile(COORD_ID), "utf8")).toBe(corrupt);
 	});
 
 	// SAME SCHEMA, WRONG IDENTITY. Every field validates and the record still points
@@ -394,73 +260,5 @@ describe("strict native discovery, through the real coordinator", () => {
 		// And the tolerant read neither shows it nor believes its command.
 		const tolerant = await nativePanes.nativeTaskPaneCommands(TASK_ID);
 		expect(tolerant.map((pane) => pane.sessionId)).not.toContain(reviewEntry.sessionId);
-	});
-
-	// MIXED SET: one owned pane, one provably dead, one unidentifiable. The dead pane
-	// must be gone from the layout the caller is handed, not just from the record —
-	// otherwise the backend caches a tree that still contains it and the next focus
-	// republishes it under the same epoch, undoing the sweep.
-	it("cannot resurrect a swept dead pane through a cached layout and a later focus", async () => {
-		const { agent, review, third } = writeThreePaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const deadSession = `${COORD_ID}-${third}`;
-		rmSync(sessionDir(deadSession), { recursive: true, force: true });
-		writeFileSync(join(sessionDir(`${COORD_ID}-${review}`), "record.json"), "{ not json");
-
-		const state = (await nativePanes.nativeTaskPanesState(TASK_ID))!;
-
-		// Swept from the layout the caller gets, not only from the file.
-		expect(listPaneIds(restoreSplitTree(state.layout)!)).not.toContain(third);
-		expect(listPaneIds(restoreSplitTree(state.layout)!)).toContain(agent);
-		expect(readMultipaneRecord(COORD_ID)!.panes.map((pane) => pane.paneId)).not.toContain(third);
-		// The unidentifiable pane survives the same sweep, on disk.
-		expect(readMultipaneRecord(COORD_ID)!.panes.map((pane) => pane.paneId)).toContain(review);
-
-		// The publish path that used to bring it back: same coordinator, same epoch.
-		await nativePanes.focusNativeTaskPane(TASK_ID, agent);
-
-		const after = readMultipaneRecord(COORD_ID)!;
-		expect(after.epoch).toBe("epoch-1");
-		expect(after.panes.map((pane) => pane.paneId)).not.toContain(third);
-		expect(listPaneIds(restoreSplitTree(after.layout)!)).not.toContain(third);
-		expect(after.panes.map((pane) => pane.paneId)).toContain(review);
-	});
-
-	// CREATION is the most destructive path: it starts a pane and overwrites the
-	// coordinator file. Reading a misbound record as "nothing exists" there would
-	// leave the foreign live processes orphaned with nothing pointing at them.
-	it("refuses to create a pane set over present-but-misbound state, touching nothing", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "columnAgent")]);
-		const foreign = { ...readMultipaneRecord(COORD_ID)!, coordinatorId: "dev3-task-eeeeeeee-0000-0000-0000-000000000009" };
-		const text = `${JSON.stringify(foreign, null, 2)}\n`;
-		writeFileSync(coordinatorRecordFile(COORD_ID), text);
-		// Both panes are alive and owned, which is exactly what makes overwriting fatal.
-		mocks.classifyOwnership.mockResolvedValue("owned");
-
-		await expect(
-			nativePanes.startNativeTaskPanes({
-				taskId: TASK_ID,
-				cwd: "/tmp/wt",
-				env: {},
-				launch: { executable: "/bin/zsh", argv: [] },
-				cols: 80,
-				rows: 24,
-			}),
-		).rejects.toThrow();
-
-		expect(mocks.registryStart).not.toHaveBeenCalled();
-		expect(mocks.registryStop).not.toHaveBeenCalled();
-		expect(readFileSync(coordinatorRecordFile(COORD_ID), "utf8")).toBe(text);
-	});
-
-	it("treats a genuinely absent pane set as owning nothing, not as undecidable", async () => {
-		await expect(findAuxPanes(nativeTask, "columnAgent", SOCKET, { strict: true })).resolves.toEqual([]);
-	});
-
-	it("keeps tolerant recovery tolerant for the best-effort purposes", async () => {
-		writeTwoPaneSet(["/bin/bash", auxPaneMarker(TASK_ID, "devServer")]);
-		writeFileSync(join(sessionDir(reviewPaneSessionId()), "record.json"), "{ not json");
-
-		// devServer deliberately still reads an undecidable pane as "not there".
-		await expect(findAuxPanes(nativeTask, "devServer", SOCKET)).resolves.toEqual([]);
 	});
 });

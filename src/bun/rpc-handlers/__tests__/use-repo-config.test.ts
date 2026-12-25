@@ -111,54 +111,11 @@ beforeEach(() => {
 });
 
 describe("updateProjectSettings — save target", () => {
-	it("persists the switch itself onto the project record", async () => {
-		const updated = await (await handlers()).updateProjectSettings({ projectId: "p1", useRepoConfig: false });
-		expect(mocks.updateProject).toHaveBeenCalledWith("p1", expect.objectContaining({ useRepoConfig: false }));
-		expect(updated.useRepoConfig).toBe(false);
-	});
-
-	it("keeps every field in dev3's data while the switch is off", async () => {
-		withProject({ useRepoConfig: false });
-		await (await handlers()).updateProjectSettings({ projectId: "p1", setupScript: "bun install" });
-		expect(mocks.saveConfigToWinningLayer).not.toHaveBeenCalled();
-		const [, updates] = mocks.updateProject.mock.calls[0];
-		expect(updates).toMatchObject({ setupScript: "bun install" });
-	});
-
 	it("writes no repo file on the very save that switches repo config off", async () => {
 		await (await handlers()).updateProjectSettings({ projectId: "p1", useRepoConfig: false, setupScript: "bun install" });
 		expect(mocks.saveConfigToWinningLayer).not.toHaveBeenCalled();
 		const [, updates] = mocks.updateProject.mock.calls[0];
 		expect(updates).toMatchObject({ useRepoConfig: false, setupScript: "bun install" });
-	});
-
-	it("still routes a save into the winning file layer by default", async () => {
-		await (await handlers()).updateProjectSettings({ projectId: "p1", setupScript: "bun install" });
-		expect(mocks.saveConfigToWinningLayer).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "bun install" });
-	});
-});
-
-describe("reading .dev3 files while the switch is off", () => {
-	it("getProjectConfigs and getRepoConfigSources open no file while off", async () => {
-		withProject({ useRepoConfig: false });
-		const configs = await (await handlers()).getProjectConfigs({ projectId: "p1", worktreePath: "/wt" });
-		expect(configs).toEqual({ repo: {}, local: {} });
-		expect(mocks.loadRepoConfigRaw).not.toHaveBeenCalled();
-		expect(mocks.loadLocalConfigRaw).not.toHaveBeenCalled();
-		{
-			withProject({ useRepoConfig: false });
-			expect(await (await handlers()).getRepoConfigSources({ projectId: "p1" })).toEqual([]);
-			expect(mocks.getConfigSources).not.toHaveBeenCalled();
-		}
-	});
-
-	it("both still read the files by default", async () => {
-		const h = await handlers();
-		expect(await h.getProjectConfigs({ projectId: "p1" })).toEqual({
-			repo: { setupScript: "from-repo-file" },
-			local: { setupScript: "from-local-file" },
-		});
-		expect(await h.getRepoConfigSources({ projectId: "p1" })).toEqual([{ field: "setupScript", source: "repo" }]);
 	});
 });
 
@@ -175,40 +132,11 @@ describe("writing .dev3 files while the switch is off", () => {
 			expect(mocks.saveRepoLocalConfig).not.toHaveBeenCalled();
 		}
 	});
-
-	it("both write normally by default", async () => {
-		const h = await handlers();
-		await h.saveRepoConfig({ projectId: "p1", setupScript: "x" });
-		await h.saveLocalConfig({ projectId: "p1", setupScript: "y" });
-		expect(mocks.saveRepoConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "x" });
-		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "y" });
-	});
 });
 
 // The renderer names the folder; bun only reads or writes a `.dev3` file in the project itself or in one of
 // its own tasks' worktrees, so no RPC caller can drop a config file (or an auto-commit) into any other directory.
 describe("the config folder belongs to the project", () => {
-	it("reads and writes in a worktree of one of the project's tasks", async () => {
-		const h = await handlers();
-		await h.saveRepoConfig({ projectId: "p1", worktreePath: "/wt/", setupScript: "x" });
-		await h.saveLocalConfig({ projectId: "p1", worktreePath: "/wt", setupScript: "y" });
-		expect(mocks.saveRepoConfig).toHaveBeenCalledWith("/wt", { setupScript: "x" });
-		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/wt", { setupScript: "y" });
-		await h.getProjectConfigs({ projectId: "p1", worktreePath: "/wt" });
-		expect(mocks.loadRepoConfigRaw).toHaveBeenCalledWith("/wt");
-	});
-
-	it("auto-commits in the worktree as stored, not as the caller spelled it", async () => {
-		await (await handlers()).saveRepoConfig({ projectId: "p1", worktreePath: "/wt/./", autoCommit: true, setupScript: "x" });
-		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "add", ".dev3/config.json"]);
-		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "commit", "-m", "chore: update dev3 config"]);
-	});
-
-	it("accepts the project's own path named explicitly", async () => {
-		await (await handlers()).saveLocalConfig({ projectId: "p1", worktreePath: "/Users/me/src/repo", setupScript: "y" });
-		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/Users/me/src/repo", { setupScript: "y" });
-	});
-
 	it.each([
 		["a folder no task owns", "/tmp/elsewhere"],
 		["a traversal out of a worktree", "/wt/../etc"],

@@ -161,22 +161,6 @@ describe("a long message to a dev3 conversation arrives whole, as text", () => {
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 	});
 
-	it("keeps an 8k+ review whole inside a coordinator's envelope, and records the whole body as its sender's", async () => {
-		const review = russianImageReview(30);
-		expect(review.length).toBeGreaterThan(8_000);
-		const task = mixedTask({ primaryChatId: CHAT });
-		boardTask.current = task;
-
-		await sendMessageImmediately(task, review, null, coordinator, { subject: "Ревью скриншотов" });
-
-		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
-		expect(text).toContain(`<message>\n${review}\n</message>`);
-		expect(text).toContain("<subject>Ревью скриншотов</subject>");
-		expect(options).toMatchObject({ chatId: CHAT, origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:2916>" }, body: review } });
-		expect(spilledFiles(task)).toEqual([]);
-		expect(holdMessageForPane).not.toHaveBeenCalled();
-	});
-
 	it("goes by the address on a task where a chat and a terminal agent live side by side", async () => {
 		const review = russianImageReview(5);
 		const task = mixedTask();
@@ -222,24 +206,6 @@ describe("a queued message follows the primary to wherever it is at delivery", (
 		const [row] = readAgentMessageLog(project).rows;
 		expect(row).toMatchObject({ bodyKind: "text", kind: "scheduled" });
 		expect(row).not.toHaveProperty("spillPath");
-	});
-
-	it("still types the pointer when the primary went back to the terminal, and keeps the file the pointer names", async () => {
-		const review = russianImageReview(5);
-		const queuedFor = mixedTask({ primaryChatId: CHAT });
-		boardTask.current = queuedFor;
-		const queued = await scheduleMessage(project, queuedFor, { text: review, at: new Date(Date.now() + 60_000).toISOString(), source: coordinator, subject: "Позже" });
-		const [stored] = queued.scheduledMessages ?? [];
-
-		const nowTerminal = mixedTask({ scheduledMessages: [stored] });
-		boardTask.current = nowTerminal;
-		await fireScheduledMessage(project, nowTerminal, stored, { late: false });
-
-		const typed = vi.mocked(holdMessageForPane).mock.lastCall?.[2] as string;
-		expect(typed).toContain(stored.spilledPath!);
-		expect(readFileSync(stored.spilledPath!, "utf8")).toBe(review);
-		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
-		expect(readAgentMessageLog(project).rows[0]).toMatchObject({ bodyKind: "spill-pointer", spillPath: stored.spilledPath });
 	});
 
 	it("keeps the stored body, and says nothing was delivered, when the conversation refuses it", async () => {

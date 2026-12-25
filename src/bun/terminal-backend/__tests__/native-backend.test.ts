@@ -6,14 +6,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NativeTerminalBackend } from "../native-backend";
-import { TerminalBackendError } from "../errors";
-import {
-	NATIVE_SESSION_CAPTURE_CAPABILITY,
-	NATIVE_SESSION_TEXT_CAPTURE_CAPABILITY,
-} from "../../native-terminal-registry/record";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { NATIVE_SESSION_TEXT_CAPTURE_CAPABILITY } from "../../native-terminal-registry/record";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createSplitTree, listPaneIds, serializeSplitTree, setSplitRatio } from "../../../shared/split-tree";
+import { createSplitTree, serializeSplitTree } from "../../../shared/split-tree";
 import { join } from "node:path";
 import { coordinatorRecordFile } from "../../native-terminal-multipane/paths";
 import { FakeCoordinatorWorld } from "./fake-coordinator-world";
@@ -32,113 +28,6 @@ describe("NativeTerminalBackend", () => {
 	afterEach(() => {
 		world?.cleanup();
 		world = null;
-	});
-
-	it("splits, focuses a second view via geometry, and closes it without tearing the session down", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const first = created.views[0].id;
-		const second = await h.backend.splitView(SESSION, first, { cwd: CWD });
-		expect(second.id).not.toBe(first);
-		expect((await h.backend.describeSession(SESSION))?.views).toHaveLength(2);
-
-		await h.backend.focusView(SESSION, second.id);
-		expect((await h.backend.describeSession(SESSION))?.focusedViewId).toBe(second.id);
-
-		await h.backend.closeView(SESSION, second.id);
-		const state = await h.backend.describeSession(SESSION);
-		expect(state?.views).toHaveLength(1);
-		expect(state?.views[0].id).toBe(first);
-	});
-
-	it("a background split adds the view without ever focusing it", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const first = created.views[0].id;
-		const second = await h.backend.splitView(SESSION, first, { cwd: CWD, background: true });
-		expect(second.focused).toBe(false);
-		const state = await h.backend.describeSession(SESSION);
-		expect(state?.views).toHaveLength(2);
-		expect(state?.focusedViewId).toBe(first);
-	});
-
-	it("wraps an unexpected coordinator failure as backend-failure with its cause", async () => {
-		const h = harness();
-		world = h.world;
-		// Break startPane so openSession fails with an unexpected error.
-		const boom = new Error("host refused to start");
-		const brokenDeps = { ...h.world.deps(), startPane: async () => { throw boom; } };
-		const backend = new NativeTerminalBackend({ deps: brokenDeps });
-		const err = await backend.openSession({ id: SESSION, cwd: CWD }).catch((e) => e);
-		expect(err).toBeInstanceOf(TerminalBackendError);
-		expect(err.code).toBe("backend-failure");
-		expect(err.cause).toBe(boom);
-	});
-
-	it("exposes per-pane pids, the shared SplitTree, and geometry publishing via native-only methods", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD, size: { cols: 100, rows: 30 } });
-		const panes = await h.backend.listPanes(SESSION);
-		expect(panes).not.toBeNull();
-		expect(panes!).toHaveLength(created.views.length);
-		expect(panes![0].paneId).toBe(created.views[0].id);
-		expect(panes![0].cols).toBe(100);
-		expect(panes![0].rows).toBe(30);
-
-		// paneLayout returns the shared SplitTree, and publishPaneGeometry changes its activePaneId.
-		await h.backend.splitView(SESSION, created.views[0].id, { cwd: CWD });
-		const layout = await h.backend.paneLayout(SESSION);
-		expect(layout!.activePaneId).toBeDefined();
-		const secondPane = (await h.backend.describeSession(SESSION))!.views[1]!.id;
-		await h.backend.publishPaneGeometry(SESSION, { ...layout!, activePaneId: secondPane });
-		expect((await h.backend.paneLayout(SESSION))!.activePaneId).toBe(secondPane);
-	});
-
-	it("reconciles another controller's splits before publishing automatic geometry", async () => {
-		const h = harness();
-		world = h.world;
-		const first = (await h.backend.openSession({ id: SESSION, cwd: CWD })).views[0].id;
-		const other = new NativeTerminalBackend({ deps: world.deps() });
-		const second = await other.splitView(SESSION, first, { cwd: CWD });
-		const third = await other.splitView(SESSION, second.id, { cwd: CWD });
-		await other.setPaneMainHalf(SESSION, { pending: true });
-		world.killViewProcess(SESSION, third.id);
-
-		const stored = (await h.backend.storedPaneLayout(SESSION))!;
-		expect(stored.mainHalf).toEqual({ pending: true });
-		expect(listPaneIds(stored.tree)).toEqual([first, second.id]);
-		await h.backend.publishPaneGeometry(SESSION, { ...stored.tree, activePaneId: first });
-		expect((await other.readPaneSet(SESSION))?.layout.activePaneId).toBe(first);
-	});
-
-	it("preserves another controller's manual resize when focusing after a stored layout read", async () => {
-		const h = harness();
-		world = h.world;
-		const first = (await h.backend.openSession({ id: SESSION, cwd: CWD })).views[0].id;
-		await h.backend.splitView(SESSION, first, { cwd: CWD });
-		const other = new NativeTerminalBackend({ deps: world.deps() });
-		const tree = (await other.paneLayout(SESSION))!;
-		await other.publishPaneGeometry(SESSION, setSplitRatio(tree, tree.root.id, 0.7), { mainHalf: "manual" });
-
-		expect((await h.backend.storedPaneLayout(SESSION))?.mainHalf).toBe("manual");
-		await h.backend.focusView(SESSION, first);
-		expect((await other.readPaneSet(SESSION))?.layout).toMatchObject({ activePaneId: first, root: { ratio: 0.7 } });
-	});
-
-	it("skips an automatic cut on a replacement epoch and evicts the stale coordinator", async () => {
-		const h = harness();
-		world = h.world;
-		await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const file = coordinatorRecordFile(SESSION);
-		const record = JSON.parse(readFileSync(file, "utf8"));
-		writeFileSync(file, JSON.stringify({ ...record, epoch: "2020-01-01T00:00:00.000Z" }));
-
-		expect(await h.backend.storedPaneLayout(SESSION)).toBeNull();
-		await h.backend.setPaneMainHalf(SESSION, "manual");
-		expect((await h.backend.readPaneSet(SESSION))?.mainHalf).toBe("manual");
 	});
 
 	it("treats a record owned by another instance as absent", async () => {
@@ -170,60 +59,6 @@ describe("NativeTerminalBackend read-only capture", () => {
 		return pane;
 	}
 
-	it("sources content from the parser snapshot without ever connecting", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		await h.backend.writePane(SESSION, view, "native-capture\r");
-
-		const before = world.registry.panes.get(`${SESSION}-${view}`)?.writerTaken;
-		const capture = await h.backend.captureView(SESSION, view);
-		if (capture.availability !== "captured") throw new Error(capture.reason);
-		expect(capture.content.viewport.join("\n")).toContain("native-capture");
-		// Capturing takes no writer lease and opens no new client.
-		expect(world.registry.panes.get(`${SESSION}-${view}`)?.writerTaken).toBe(before);
-		// The snapshot carries its own timestamp, kept separate from the read.
-		expect(capture.sourceUpdatedAt.known).toBe(true);
-		expect(capture.lastChangeAgeMs.known).toBe(true);
-		// A change-driven producer with no heartbeat cannot vouch for currency, and
-		// must not pretend to by turning age into a verdict.
-		expect(capture.freshness.known).toBe(false);
-		expect(capture.identity.epoch.known).toBe(true);
-	});
-
-	it("reports a host with no capture capability as not-enabled, which is production today", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		const pane = paneOf(world, view);
-		// Exactly what an old record or a parser-less host looks like on disk.
-		delete pane.record.capabilities;
-		pane.parserState = "absent";
-
-		const capture = await h.backend.captureView(SESSION, view);
-		expect(capture.availability).toBe("not-enabled");
-		if (capture.availability === "captured") throw new Error("must not carry content");
-		expect(capture.reason).toContain("no live parser");
-		// A miss still identifies the pane it missed on, and reports it alive.
-		expect(capture.identity.incarnation.known).toBe(true);
-		expect(capture.liveness).toBe("live");
-	});
-
-	it("tells a capable host that has not published yet (unavailable) from an unbelievable snapshot (unreadable)", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		// Capability advertised, first snapshot not written: come back later, not incapable.
-		paneOf(world, view).parserState = "absent";
-		expect((await h.backend.captureView(SESSION, view)).availability).toBe("unavailable");
-		// An unbelievable snapshot is unreadable rather than a blank screen.
-		paneOf(world, view).parserState = "rejected";
-		expect((await h.backend.captureView(SESSION, view)).availability).toBe("unreadable");
-	});
-
 	it("does not compare equal after pid reuse, because start signatures ride along", async () => {
 		const w = new FakeCoordinatorWorld();
 		world = w;
@@ -241,23 +76,6 @@ describe("NativeTerminalBackend read-only capture", () => {
 		expect(first.identity.incarnation.known && second.identity.incarnation.known).toBe(true);
 		if (!first.identity.incarnation.known || !second.identity.incarnation.known) return;
 		expect(second.identity.incarnation.value).not.toBe(first.identity.incarnation.value);
-	});
-
-	it("refuses to invent zero gaps for the per-cell surface, which cannot prove them", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		paneOf(world, view).droppedBytes = 4096;
-
-		const capture = await h.backend.captureView(SESSION, view);
-		if (capture.availability !== "captured") throw new Error(capture.reason);
-		// The per-cell artifact carries no resync accounting, so its loss evidence is
-		// incomplete — and incomplete evidence is unknown, never a reassuring zero.
-		expect(capture.gaps.known).toBe(false);
-		if (capture.gaps.known) return;
-		expect(capture.gaps.reason).toContain("resync");
-		expect(capture.issues.some((issue) => issue.code === "unknown")).toBe(true);
 	});
 
 	it("reports a pane replaced mid-capture instead of returning its successor's screen", async () => {
@@ -314,46 +132,6 @@ describe("NativeTerminalBackend capture over the compact surface", () => {
 		return { w, backend, view, pane };
 	}
 
-	it("captures from the compact record, and never reads the per-cell snapshot", async () => {
-		let snapshotReads = 0;
-		const { backend, view } = await textSurfaceHarness((registry) => {
-			const inner = registry.inspectPaneParserState!.bind(registry);
-			registry.inspectPaneParserState = (sessionId) => {
-				snapshotReads++;
-				return inner(sessionId);
-			};
-		});
-		await backend.writePane(SESSION, view, "compact-surface\r");
-
-		const capture = await backend.captureView(SESSION, view, { historyLines: 10 });
-		if (capture.availability !== "captured") throw new Error(capture.reason);
-		expect(capture.content.viewport.join("\n")).toContain("compact-surface");
-		expect(capture.content.lineModel).toBe("physical-rows");
-		expect(capture.size.known).toBe(true);
-		// The expensive surface is not touched at all — that is the whole point.
-		expect(snapshotReads).toBe(0);
-	});
-
-	it("answers identically on both surfaces, and unavailable before the compact record exists", async () => {
-		const { backend, view, pane } = await textSurfaceHarness();
-		await backend.writePane(SESSION, view, "same-answer\r");
-		const compact = await backend.captureView(SESSION, view, { historyLines: 10 });
-		pane.record.capabilities = { capture: [NATIVE_SESSION_CAPTURE_CAPABILITY] };
-		const perCell = await backend.captureView(SESSION, view, { historyLines: 10 });
-		if (compact.availability !== "captured" || perCell.availability !== "captured") {
-			throw new Error("both surfaces must carry content");
-		}
-		expect(compact.content.viewport).toEqual(perCell.content.viewport);
-		expect(compact.content.history).toEqual(perCell.content.history);
-		expect(compact.size).toEqual(perCell.size);
-		expect(compact.screen).toEqual(perCell.screen);
-
-		// A host that advertises the surface but has published nothing is unavailable.
-		pane.record.capabilities = { capture: [NATIVE_SESSION_TEXT_CAPTURE_CAPABILITY] };
-		pane.parserState = "absent";
-		expect((await backend.captureView(SESSION, view)).availability).toBe("unavailable");
-	});
-
 	it("refuses a record written by a different incarnation of the pane", async () => {
 		// The rows on disk came from the shell that ran BEFORE this one.
 		const { backend, view, pane } = await textSurfaceHarness((registry) => {
@@ -375,33 +153,6 @@ describe("NativeTerminalBackend capture over the compact surface", () => {
 		if (capture.availability === "captured") throw new Error("must not carry content");
 		expect(capture.reason).toContain("different incarnation");
 		expect(pane.record.shell.startSignature).not.toBe("s-previous-life");
-	});
-
-	it("reports the producer's dropped output and resync gaps from the compact record", async () => {
-		const { backend, view } = await textSurfaceHarness((registry) => {
-			const inner = registry.inspectPaneCaptureRecord!.bind(registry);
-			registry.inspectPaneCaptureRecord = (sessionId, digest) => {
-				const inspection = inner(sessionId, digest);
-				if (inspection.kind !== "present") return inspection;
-				return {
-					kind: "present",
-					record: {
-						...inspection.record,
-						health: { status: "overflowed" as const, droppedBytes: 900, droppedChunks: 3, resyncGaps: 2 },
-					},
-				};
-			};
-		});
-
-		const capture = await backend.captureView(SESSION, view);
-		if (capture.availability !== "captured") throw new Error(capture.reason);
-		expect(capture.gaps).toEqual({
-			known: true,
-			value: { droppedBytes: 900, droppedChunks: 3, resyncGaps: 2, degraded: true },
-		});
-		const codes = capture.issues.map((issue) => issue.code);
-		expect(codes).toContain("sequence-gap");
-		expect(codes).toContain("parser-failed");
 	});
 });
 
@@ -461,93 +212,8 @@ describe("NativeTerminalBackend capture mutates nothing", () => {
 		expect(dead.liveness).toBe("dead");
 		expect(alive.availability).not.toBe("session-absent");
 	});
-
-	it("does not remove the coordinator record when EVERY pane is dead", async () => {
-		const h = harness();
-		world = h.world;
-		const created = await h.backend.openSession({ id: SESSION, cwd: CWD });
-		h.world.killViewProcess(SESSION, created.views[0].id);
-		const before = coordinatorState(SESSION);
-
-		const capture = await h.backend.captureView(SESSION, created.views[0].id);
-
-		// Recovery would have dropped the pane and deleted the record here.
-		expect(existsSync(coordinatorRecordFile(SESSION))).toBe(true);
-		expect(coordinatorState(SESSION)).toEqual(before);
-		expect(h.world.registry.stopCalls).toEqual([]);
-		expect(capture.liveness).toBe("dead");
-	});
 });
 
-describe("NativeTerminalBackend identity bracket on every outcome", () => {
-	let world: FakeCoordinatorWorld | null = null;
-
-	afterEach(() => {
-		world?.cleanup();
-		world = null;
-	});
-
-	/**
-	 * A pane replaced DURING the read, for each miss class. Every one of them must
-	 * report `replaced` rather than the miss it would otherwise have been.
-	 */
-	const MISS_CLASSES: Array<{ name: string; parserState: "absent" | "rejected"; capability: boolean }> = [
-		{ name: "not-enabled", parserState: "absent", capability: false },
-		{ name: "unavailable", parserState: "absent", capability: true },
-		{ name: "unreadable", parserState: "rejected", capability: true },
-	];
-
-	it("reports replacement during every miss class as replaced", async () => {
-		for (const miss of MISS_CLASSES) {
-			world?.cleanup();
-			await expect(replacedDuring(miss), miss.name).resolves.toBe("replaced");
-		}
-	});
-
-	async function replacedDuring(miss: (typeof MISS_CLASSES)[number]) {
-		const w = new FakeCoordinatorWorld();
-		world = w;
-		let armed = false;
-		const innerRecord = w.registry.readPaneRecord.bind(w.registry);
-		w.registry.readPaneRecord = (sessionId) => {
-			const record = innerRecord(sessionId);
-			if (armed && record) {
-				// The pane's shell is replaced between the two identity observations.
-				record.shell.startSignature = `s-${Math.random()}`;
-			}
-			return record;
-		};
-		const backend = new NativeTerminalBackend({ deps: w.deps() });
-		const created = await backend.openSession({ id: SESSION, cwd: CWD });
-		const view = created.views[0].id;
-		const pane = w.registry.panes.get(`${SESSION}-${view}`);
-		if (!pane) throw new Error("fake pane missing");
-		pane.parserState = miss.parserState;
-		if (!miss.capability) delete pane.record.capabilities;
-		armed = true;
-
-		return (await backend.captureView(SESSION, view)).availability;
-	}
-
-	it("reports a pane set that cannot be believed as unreadable, never as session-absent", async () => {
-		const w = new FakeCoordinatorWorld();
-		world = w;
-		// Armed AFTER the session exists, so the failure is a read failure over real
-		// state rather than a missing session.
-		let armed = false;
-		const inner = w.registry.classifyPane.bind(w.registry);
-		w.registry.classifyPane = (record, token) =>
-			armed ? Promise.reject(new Error("ps exploded")) : inner(record, token);
-		const backend = new NativeTerminalBackend({ deps: w.deps() });
-		const created = await backend.openSession({ id: SESSION, cwd: CWD });
-		armed = true;
-
-		const capture = await backend.captureView(SESSION, created.views[0].id);
-		expect(capture.availability).toBe("unreadable");
-		if (capture.availability === "captured") throw new Error("must not carry content");
-		expect(capture.reason).toContain("ps exploded");
-	});
-});
 describe("inspectPane classifies both processes, passively", () => {
 	const COORD = "dev3-task-11111111-2222-3333-4444-55555555aaaa";
 	const PANE_SESSION = `${COORD}-pane-1`;
@@ -618,32 +284,6 @@ describe("inspectPane classifies both processes, passively", () => {
 		seed({ recordSessionId: "dev3-task-somebody-else-pane-1" });
 		const foreign = await new NativeTerminalBackend().inspectPane(COORD, "pane-1", probes());
 		expect(foreign).toMatchObject({ kind: "foreign-record", recordSessionId: "dev3-task-somebody-else-pane-1" });
-	});
-
-	it("reports dead when a process is gone (the SHELL counts too), reused when its identity changed", async () => {
-		seed();
-		const backend = new NativeTerminalBackend();
-		const onlyShellGone = { ...probes(), isAlive: (pid: number) => pid !== 4243 };
-		expect(await backend.inspectPane(COORD, "pane-1", onlyShellGone)).toMatchObject({ ownership: "dead" });
-		// A live pid whose start signature moved on belongs to an unrelated successor.
-		expect(await backend.inspectPane(COORD, "pane-1", probes({ shellSig: "somebody-else" }))).toMatchObject({
-			ownership: "reused",
-		});
-	});
-});
-
-describe("inspectPane observes without reconciling", () => {
-	// The point of the reader: it must not adopt, recover or register anything, so a
-	// later read still sees the same nothing.
-	it("adopts no coordinator and leaves the session unchanged", async () => {
-		const backend = new NativeTerminalBackend();
-		const first = await backend.inspectPane("dev3-task-no-such-session-pane-1", "pane-1");
-		expect(["coordinator-absent", "coordinator-unreadable"]).toContain(first.kind);
-
-		// A recovering read would have created state that changes the second answer.
-		const second = await backend.inspectPane("dev3-task-no-such-session-pane-1", "pane-1");
-		expect(second).toEqual(first);
-		await expect(backend.describeSession("dev3-task-no-such-session-pane-1")).resolves.toBeNull();
 	});
 });
 

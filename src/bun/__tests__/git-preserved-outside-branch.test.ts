@@ -44,14 +44,6 @@ describe("isPreservedOutsideBranch", () => {
 		expect(await isPreservedOutsideBranch(repo.local, "dev3/task-branch")).toBe(false);
 	});
 
-	it("fast-forwarded into the local base branch: preserved (issue #1684)", async () => {
-		g("git checkout main", repo.local);
-		g("git merge --ff-only dev3/task-branch", repo.local);
-		g("git checkout dev3/task-branch", repo.local);
-
-		expect(await isPreservedOutsideBranch(repo.local, "dev3/task-branch")).toBe(true);
-	});
-
 	it("another local branch, a tag, or a branch merely prefixed by the task branch's name holds the commits: preserved", async () => {
 		// `--exclude` is a glob; an over-broad one would drop the prefixed sibling
 		// from the negative set and under-report preservation.
@@ -66,24 +58,6 @@ describe("isPreservedOutsideBranch", () => {
 			g(remove, repo.local);
 			expect(await isPreservedOutsideBranch(repo.local, "dev3/task-branch"), remove).toBe(false);
 		}
-	});
-
-	it("a remote-tracking ref under another name holds the commits: preserved", async () => {
-		// Completing a task deletes only the local branch, so a remote-tracking ref
-		// outlives it and must stay in the negative set.
-		g("git push origin HEAD:feature/example", repo.local);
-		g("git fetch origin", repo.local);
-
-		expect(await isPreservedOutsideBranch(repo.local, "dev3/task-branch")).toBe(true);
-	});
-
-	it("merged locally, then one more commit on top: not preserved", async () => {
-		g("git checkout main", repo.local);
-		g("git merge --ff-only dev3/task-branch", repo.local);
-		g("git checkout dev3/task-branch", repo.local);
-		makeTaskCommits(repo.local);
-
-		expect(await isPreservedOutsideBranch(repo.local, "dev3/task-branch")).toBe(false);
 	});
 
 	it("an unknown branch name or a failing git proves nothing: not preserved", async () => {

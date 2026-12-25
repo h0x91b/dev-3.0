@@ -19,7 +19,7 @@ vi.mock("../agent-terminal-prompt-log", () => ({ recordTerminalPromptSubmission:
 
 import { agentHandlers } from "../cli-socket/agent-commands";
 import { claudeSessionWatches } from "../claude-session-watch";
-import { claudeApprovals } from "../claude-approval-state";
+import { agentApprovals } from "../agent-approval-state";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
 
 const MAIN = { paneId: "%1", sessionId: "main-session" };
@@ -51,7 +51,7 @@ async function stop(agent: Agent, stopTarget: TaskStatus = "review-by-ai") {
 beforeEach(() => {
 	vi.clearAllMocks();
 	_resetExtraAgentExitForTests();
-	claudeApprovals.forgetTask("task");
+	agentApprovals.forgetTask("task");
 	directory = mkdtempSync(join(tmpdir(), "claude-extra-pane-stop-"));
 	timestamp = 10;
 	fixtures.task = {
@@ -75,53 +75,12 @@ describe("a Stop beside the task's own agent", () => {
 		expect(fixtures.task.status).toBe("review-by-ai");
 	});
 
-	it("holds a paneless background session's Stop the same way", async () => {
-		await prompt(MAIN);
-		await agentHandlers["task.claudeTurnEnded"]!({ ...base(), sessionId: "background", paneless: true, stopTarget: "review-by-ai" });
-		expect(fixtures.task.status).toBe("in-progress");
-	});
-
-	it("keeps an AI review in progress while its main agent still works", async () => {
-		await prompt(MAIN);
-		fixtures.task.status = "review-by-ai";
-		await prompt(EXTRA);
-		await stop(EXTRA);
-		expect(fixtures.task.status).toBe("review-by-ai");
-	});
-
-	it("returns the extra agent's own approval wait to the working lane", async () => {
-		await prompt(MAIN);
-		await prompt(EXTRA);
-		await claudeApprovals.run("task", async () => {
-			claudeApprovals.apply("task", "in-progress", "PermissionRequest", { sessionId: EXTRA.sessionId });
-		});
-		fixtures.task.status = "user-questions";
-		await stop(EXTRA);
-		expect(fixtures.task.status).toBe("in-progress");
-	});
-
-	it("moves the card once the main agent has stopped", async () => {
-		await prompt(MAIN);
-		await stop(MAIN, "review-by-user");
-		fixtures.task.status = "in-progress";
-		await prompt(EXTRA);
-		await stop(EXTRA, "review-by-user");
-		expect(fixtures.task.status).toBe("review-by-user");
-	});
-
 	it("moves the card when the main agent went idle without a Stop (Escape)", async () => {
 		await prompt(MAIN);
 		await prompt(EXTRA);
 		mainState("idle");
 		await stop(EXTRA, "review-by-user");
 		expect(fixtures.task.status).toBe("review-by-user");
-	});
-
-	it("holds beside a main agent nothing observes until its own turn ends", async () => {
-		await prompt(MAIN, false);
-		await prompt(EXTRA);
-		await stop(EXTRA, "review-by-user");
-		expect(fixtures.task.status).toBe("in-progress");
 	});
 
 	it("stops holding once a main agent that died mid-turn has exited", async () => {

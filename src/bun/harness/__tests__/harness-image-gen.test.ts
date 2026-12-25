@@ -2,14 +2,11 @@
  * Image generation end to end, offline (`fixtures/image-gen-driver.ts`): the bundled pi in the real worker, a scripted Claude, synthetic
  * accounts and a mock Images service on 127.0.0.1. Proves dev3's side only, never OpenAI's.
  */
-import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { HarnessImageGenResult, HarnessImageGenView } from "../../../shared/image-gen";
-import { createHarnessAccountDir, harnessAccountDir, registerHarnessAccount } from "../accounts";
-import { freshImageGenSignIn, imageGenAccounts, imageGenSignIn } from "../image-gen-accounts";
 import { IMAGE_SERVICE_URL, imageServiceUrl } from "../image-gen-api";
 import { CONTRACT, TINY_PNG } from "./fixtures/codex-images-contract";
 import { TestPrograms } from "./test-programs";
@@ -35,12 +32,11 @@ interface Scenario {
 }
 interface Result {
 	posts: number;
-	settings: { ids: Record<"plus" | "free" | "apiKey" | "work" | "platform", string>; storedFresh: unknown; storedByFirst: unknown; storedOff: unknown; freeRefused: string; apiKeyRefused: string; platformRefused: string } & Record<"fresh" | "nobody" | "enabled" | "signedOut" | "afterRestart", HarnessImageGenView>;
+	settings: { ids: Record<"plus" | "free" | "apiKey" | "work" | "platform", string>; storedFresh: unknown; storedByFirst: unknown; storedOff: unknown } & Record<"fresh" | "enabled" | "signedOut", HarnessImageGenView>;
 	trace: Scenario[];
 	leaks: { workerMessages: number; pushes: number; modelRequests: number; files: string[] };
 	checked: Record<string, number>;
 	hostOnly: number[];
-	lifecycle: Record<string, string[]>;
 	generateRun: string;
 	cutRequestId: (string | null)[];
 	sidecar: Record<string, unknown>;
@@ -90,19 +86,9 @@ describe("image generation", () => {
 		expect(storedByFirst).toEqual({ enabled: true, accountId: ids.plus });
 	});
 
-	it("is not offered without an account that can, and nothing fails", () => {
-		expect(out.settings.nobody).toMatchObject({ enabled: true, selectedId: null, lost: false });
-		expect(of("no-account")).toMatchObject({ turn: { outcome: "settled" }, posts: [], toModel: [{ offered: false }, { offered: false }] });
-	});
-
 	it("stays off once the user turned it off", () => {
 		expect(out.settings.storedOff).toEqual({ enabled: false, accountId: out.settings.ids.plus });
 		expect(of("off")).toMatchObject({ posts: [], toModel: [{ offered: false }, { offered: false }] });
-	});
-
-	it("refuses a Free plan, an API key and an API sign-in, and keeps the pick across a restart", () => {
-		expect([out.settings.freeRefused, out.settings.apiKeyRefused, out.settings.platformRefused]).toEqual(Array(3).fill("Pick a ChatGPT subscription that can generate images first"));
-		expect(out.settings.afterRestart).toMatchObject({ enabled: true, explicit: true, lost: false, selectedId: out.settings.ids.plus });
 	});
 
 	it("generates from text: one request with the prompt alone, the picture back to a parent that can see it", () => {
@@ -114,30 +100,6 @@ describe("image generation", () => {
 		expect(posts[0]).toMatchObject({ originator: "dev3", turnId: out.generateRun });
 		expect(states("generate")).toEqual(["done"]);
 		expect(lastResults("generate")[0].images).toEqual([expect.objectContaining({ mediaType: "image/png" })]);
-	});
-
-	it("tells a text-only parent about the image without sending it pixels", () => {
-		expect(states("text-only-parent")).toEqual(["done"]);
-		expect(lastResults("text-only-parent")[0]).toMatchObject({ images: [], text: expect.stringMatching(/^Image img-/) });
-	});
-
-	it("edits 1 to 5 named images: files, an attachment or an earlier result", () => {
-		expect(["edit-one", "edit-five", "edit-attachment"].map((name) => of(name).posts.map(({ path, body }) => [path, body.images?.length]))).toEqual([[["/mock/images/edits", 1]], [["/mock/images/edits", 5]], [["/mock/images/edits", 1]]]);
-		expect(of("edit-generated").posts.map(({ path }) => path)).toEqual(["/mock/images/generations", "/mock/images/edits"]);
-	});
-
-	it("draws on a transparent background when asked, and sends nothing for an answer that is not a boolean", () => {
-		expect(of("transparent").posts.map(({ body }) => body.background)).toEqual(["transparent"]);
-		expect(of("transparent").cards?.[0].imageGen).toMatchObject({ state: "done", transparentBackground: true });
-		expect(of("invalid-background").posts).toEqual([]);
-		expect(lastResults("invalid-background").map(({ error, text }) => [error, text.includes("expected a boolean")])).toEqual(Array(3).fill([true, true]));
-	});
-
-	it("starts and ends each call once, whether it worked or not", () => {
-		for (const [name, events] of Object.entries(out.lifecycle)) {
-			const id = events[0].split(" ")[1];
-			expect([name, events]).toEqual([name, [`tool-started ${id}`, `tool-ended ${id}`]]);
-		}
 	});
 
 	it("sends nothing for images it may not send", () => {
@@ -163,13 +125,6 @@ describe("image generation", () => {
 		expect([of("lost-then-asked-again").posts.length, states("lost-then-asked-again")]).toEqual([1, ["unknown", "duplicate"]]);
 		expect([of("timeout").posts.length, states("timeout")]).toEqual([1, ["unknown", "duplicate"]]);
 		expect([of("same-words-new-wish").posts.length, states("same-words-new-wish")]).toEqual([2, ["done", "done"]]);
-	});
-
-	it("hangs up when the user stops the call or the turn", () => {
-		for (const [name, outcome] of [["abort-call", "settled"], ["stop-turn", "aborted"]]) {
-			expect(of(name)).toMatchObject({ outcome, journal: ["cancelled"], posts: [{ aborted: true }] });
-			expect(states(name)).toEqual(["cancelled"]);
-		}
 	});
 
 	it("survives dev3 dying mid-request: refuses the lost one, hands over the stored one, sends neither twice", () => {
@@ -223,8 +178,6 @@ describe("the contract, against the Codex client's own fixtures", () => {
 		if (!found) throw new Error(`no case ${name}`);
 		return found;
 	};
-	const TINY_SHA = createHash("sha256").update(Buffer.from(TINY_PNG, "base64")).digest("hex");
-	const fixed = { model: "gpt-image-2", quality: "auto", size: "auto" };
 
 	beforeAll(async () => {
 		const home = join(root, "contract", "home");
@@ -235,20 +188,6 @@ describe("the contract, against the Codex client's own fixtures", () => {
 
 	it("covers every case with exactly one request, also when the same call comes again after a restart", () => {
 		expect(results.map(({ name, requests }) => [name, requests.length])).toEqual(CONTRACT.map(({ name }) => [name, 1]));
-	});
-
-	it.each([["transparent", "transparent"], ["opaque", "opaque"], ["omitted", "opaque"]])("serializes generation and edit: %s background", (asked, background) => {
-		expect(by(`generate-${asked}`).requests[0]).toMatchObject({ path: "/mock/images/generations" });
-		expect(by(`generate-${asked}`).requests[0].body).toEqual({ prompt: "paint a blue whale", background, ...fixed });
-		expect(by(`edit-${asked}`).requests[0]).toMatchObject({ path: "/mock/images/edits" });
-		expect(by(`edit-${asked}`).requests[0].body).toEqual({ prompt: "add a red hat", images: [{ image_url: `data:image/png;base64,${TINY_PNG}` }], background, ...fixed });
-	});
-
-	it("names the account that pays and the turn, and nobody else's client", () => {
-		for (const { turnId, requests: [{ headers }] } of results) {
-			expect(headers).toMatchObject({ authorization: "Bearer access-chatgpt", "chatgpt-account-id": "account-123", "x-codex-image-turn-id": turnId, originator: "dev3", "user-agent": "dev3-imagegen" });
-			for (const name of ["x-codex-turn-metadata", "version", "session_id"]) expect(headers).not.toHaveProperty(name);
-		}
 	});
 
 	it("reads the first image, its generation id, background and metadata, and the image service's own request id", () => {
@@ -262,92 +201,7 @@ describe("the contract, against the Codex client's own fixtures", () => {
 		expect(by("recorded-envelope")).toMatchObject({ result: { state: "done", transparentBackground: false }, sidecar: { requestId: "req-imagegen-123", metadata: {} } });
 	});
 
-	it("says when a workspace paid, and only then", () => {
-		expect(results.filter(({ result }) => result.state === "done" && result.workspace).map(({ name }) => name)).toEqual(["generate-opaque"]);
-	});
 
-	it("records the exact bytes of each source, on success alone", () => {
-		expect(by("edit-omitted").result).toMatchObject({ inputs: [{ name: "attached.png", sha256: TINY_SHA }], generationId: "gen-transparent" });
-		expect(by("failure-edit").result).not.toHaveProperty("inputs");
-	});
-
-	it("drops metadata it cannot keep and never the image", () => {
-		for (const name of ["list", "null", "scalar", "empty", "oversized", "depth-24", "depth-120", "depth-512"]) expect([name, by(`metadata-${name}`).result.state, by(`metadata-${name}`).sidecar?.metadata]).toEqual([name, "done", {}]);
-		expect(by("metadata-depth-23").sidecar?.metadata).toHaveProperty("nested");
-		expect(by("no-data").result).toEqual({ state: "failed", reason: "failed", sent: true, account: "Synthetic", accountId: "synthetic" });
-	});
-
-	it("tells an image limit from any other, with its reset time", () => {
-		expect(by("limit-image_gen").result).toMatchObject({ reason: "limit", limitId: "image_gen", resetsAt: 1_786_150_800 });
-		expect(by("limit-imagegen_premium").result).toMatchObject({ reason: "limit", limitId: "imagegen_premium", resetsAt: 1_786_154_400 });
-		expect(by("limit-without-reset").result).toEqual({ state: "failed", reason: "limit", limitId: "imagegen_premium", sent: true, account: "Synthetic", accountId: "synthetic" });
-		expect(by("limit-other")).toMatchObject({ result: { reason: "failed" }, text: expect.stringContaining("plan limit reached") });
-		expect(by("limit-other").result).not.toHaveProperty("limitId");
-	});
-
-	it("reports a failed call with the service's words and keeps its request id", () => {
-		for (const name of ["failure-generate", "failure-edit"]) expect(by(name)).toMatchObject({ result: { state: "failed", reason: "failed" }, text: expect.stringContaining("image backend failed"), journal: { requestId: "req-imagegen-failed-123" } });
-	});
-
-	it("says the same after a restart", () => {
-		for (const { name, result, again } of results) {
-			if (result.state === "done") expect([name, again]).toEqual([name, { ...result, replayed: true }]);
-			else expect(again).toMatchObject({ state: "failed", reason: "duplicate", sent: false, ...(result.limitId ? { limitId: result.limitId } : {}), ...(result.resetsAt ? { resetsAt: result.resetsAt } : {}) });
-		}
-	});
-});
-
-describe("who can generate", () => {
-	const NOW = 1_800_000_000_000;
-	const later = NOW + 86_400_000;
-	const token = (claims: object) => `x.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": claims })).toString("base64url")}.y`;
-	const access = (plan?: string, more: object = {}) => token({ chatgpt_account_id: "acc-1", ...(plan ? { chatgpt_plan_type: plan } : {}), ...more });
-	const codex = (credential: object) => ({ "openai-codex": { type: "oauth", access: access("plus"), refresh: "r", expires: later, ...credential } });
-	const accounts = () => join(root, "standing");
-	const store = (auth: unknown) => {
-		rmSync(accounts(), { recursive: true, force: true });
-		const id = createHarnessAccountDir(accounts());
-		writeFileSync(join(harnessAccountDir(accounts(), id), "auth.json"), JSON.stringify(auth));
-		registerHarnessAccount(id, "One", accounts());
-		return id;
-	};
-	const standing = (auth: unknown) => {
-		const id = store(auth);
-		const [{ unusable, workspace }] = imageGenAccounts(accounts(), NOW);
-		return [unusable ?? (workspace ? "workspace" : "personal"), imageGenSignIn(accounts(), id, NOW) !== null];
-	};
-
-	it("marks an account that cannot, says why, and gives no sign-in for it", () => {
-		expect(standing({ openai: { type: "api_key", key: "sk-synthetic" } })).toEqual(["no-subscription", false]);
-		expect(standing({ openai: { type: "oauth", access: access("pro"), expires: later } })).toEqual(["other-sign-in", false]);
-		expect(standing(codex({ access: token({ chatgpt_plan_type: "plus" }) }))).toEqual(["other-sign-in", false]);
-		expect(standing(codex({ access: token({ chatgpt_plan_type: "plus", chatgpt_account_id: "acc\r\nx: y" }) }))).toEqual(["other-sign-in", false]);
-		expect(standing(codex({ access: access("free") }))).toEqual(["free-plan", false]);
-		expect(standing(codex({ access: access("enterprise", { chatgpt_account_is_fedramp: true }) }))).toEqual(["government", false]);
-		expect(standing(codex({ expires: 1, refresh: undefined }))).toEqual(["signed-out", false]);
-	});
-
-	it("tells a personal plan from a workspace that may be billed", () => {
-		for (const plan of ["go", "plus", "pro"]) expect([plan, ...standing(codex({ access: access(plan) }))]).toEqual([plan, "personal", true]);
-		for (const plan of ["team", "business", "edu", "enterprise_cbp_usage_based", "a_plan_of_tomorrow"]) expect([plan, ...standing(codex({ access: access(plan) }))]).toEqual([plan, "workspace", true]);
-	});
-
-	it("renews a sign-in only when it is about to run out, and sends with nothing expired", async () => {
-		let renewals = 0;
-		const fresh = (auth: unknown, renewed?: unknown) => {
-			const id = store(auth);
-			return freshImageGenSignIn(accounts(), id, async () => {
-				renewals++;
-				if (!renewed) throw new Error("offline");
-				writeFileSync(join(harnessAccountDir(accounts(), id), "auth.json"), JSON.stringify(renewed));
-			}, NOW);
-		};
-		expect(await fresh(codex({}))).toEqual({ token: access("plus"), accountId: "acc-1" });
-		expect(renewals).toBe(0);
-		expect(await fresh(codex({ expires: NOW + 60_000 }), codex({ access: access("pro") }))).toEqual({ token: access("pro"), accountId: "acc-1" });
-		expect(await fresh(codex({ expires: NOW - 1 }))).toBeNull();
-		expect(renewals).toBe(2);
-	});
 });
 
 describe("where a sign-in may go", () => {

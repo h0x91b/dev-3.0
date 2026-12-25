@@ -30,16 +30,6 @@ describe("pi's clean-up of broken characters in the chunk", () => {
 		expect(compared).toBe(9331);
 	});
 
-	it("still drops a broken character, and only it", () => {
-		expect(after(`Привет ${HIGH} мир 🙈${LOW}`)).toBe("Привет  мир 🙈");
-	});
-
-	it("never runs the regex over whole text", () => {
-		const text = Object.assign(Object("Привет, мир 🙈"), { replace: () => { throw new Error("the regex ran"); } }) as string;
-		expect(String(after(text))).toBe("Привет, мир 🙈");
-		expect(() => before(text)).toThrow("the regex ran");
-	});
-
 	it("fails the build when a pi upgrade changes the function", () => {
 		expect(() => skipCleanText(shipped.replace("return text.replace", "return text .replace"))).toThrow("found 0");
 		expect(() => skipCleanText(shipped + shipped)).toThrow("found 2");

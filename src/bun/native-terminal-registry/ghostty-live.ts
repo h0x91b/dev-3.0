@@ -279,6 +279,8 @@ export interface GhosttyLiveOptions {
 	cols: number;
 	rows: number;
 	scrollbackLimit: number;
+	/** Take the WASM embedded in the package's own bundle: a packaged app has no `node_modules` beside it. */
+	embedded?: boolean;
 }
 
 /** The narrow parser surface the pipeline needs — fakeable in unit tests. */
@@ -298,7 +300,7 @@ export class GhosttyLiveParser implements LiveParserCore {
 	private constructor(private readonly terminal: GhosttyTerminal) {}
 
 	static async create(options: GhosttyLiveOptions): Promise<GhosttyLiveParser> {
-		const ghostty = await loadGhostty();
+		const ghostty = options.embedded ? await Ghostty.load() : await loadGhostty();
 		return new GhosttyLiveParser(
 			ghostty.createTerminal(options.cols, options.rows, { scrollbackLimit: options.scrollbackLimit }),
 		);

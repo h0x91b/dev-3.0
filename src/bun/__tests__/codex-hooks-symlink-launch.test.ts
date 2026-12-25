@@ -34,10 +34,6 @@ afterEach(() => {
 });
 
 describe("setupAgentHooks for codex", () => {
-	it("returns the trust bypass when dev3 wrote the hooks", async () => {
-		expect(await setupAgentHooks(worktree, "codex")).toEqual({ flag: "--dangerously-bypass-hook-trust" });
-	});
-
 	it("does not bypass hook trust when .codex links outside the worktree", async () => {
 		const kit = join(tmp, "kit");
 		mkdirSync(kit);

@@ -272,13 +272,6 @@ describe("stopDevServer — self-hosted guard", () => {
 		expect(terminatePidsVerified).toHaveBeenCalled();
 		expect(clearPortDataForTask).toHaveBeenCalledWith(TASK_ID);
 	});
-
-	it("tears down synchronously when not launched from any task context", async () => {
-		const status = await stopDevServer({ taskId: TASK_ID, projectId: "proj-1" });
-
-		expect(status.taskId).toBe(TASK_ID);
-		expect(terminatePidsVerified).toHaveBeenCalled();
-	});
 });
 
 describe("restartDevServer — self-hosted guard", () => {

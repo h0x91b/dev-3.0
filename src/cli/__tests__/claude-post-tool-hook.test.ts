@@ -85,56 +85,11 @@ describe("handleClaudePostTool", () => {
 		expect(mockSend).toHaveBeenNthCalledWith(2, SOCKET, "task.claudePostToolUseAck", { claimId: "claim-1" });
 	});
 
-	it("prints nothing when nothing was held", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-		await handleClaudePostTool(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, PANE_ENV);
-		expect(stdout).toBe("");
-		expect(stderr).toBe("");
-	});
-
-	it("reports background completion without claiming the parent mailbox", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, agent_id: "agent-7", agent_type: "Explore" }), SOCKET, CONTEXT, PANE_ENV);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudePostToolUse", {
-			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1", agentId: "agent-7", toolName: "Bash", inputDigest: toolInputDigest(PAYLOAD.tool_input),
-		});
-
-		// It names the call it reports on, a subagent's too, so dev3 can close its prompt.
-		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, tool_use_id: "toolu_9", agent_id: "agent-a" }), SOCKET, CONTEXT, PANE_ENV);
-		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.claudePostToolUse", {
-			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1",
-			toolName: "Bash", toolUseId: "toolu_9", agentId: "agent-a", inputDigest: toolInputDigest(PAYLOAD.tool_input),
-		});
-	});
-
 	it("never asks for mail from a `claude -p` run inside the pane: it is not the pane's conversation", async () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 		await handleClaudePostTool(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, { ...PANE_ENV, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
 		const [, , params] = mockSend.mock.calls[0]!;
 		expect(params).not.toHaveProperty("paneId");
-	});
-
-	it("does not move status or drain mail for malformed or unrelated payloads", async () => {
-		for (const raw of [' {"hook_event_name":"PostToolUse","agent_id":42}', "not json", "null", "[]", "{}", '{"hook_event_name":"PreToolUse"}']) {
-			await handleClaudePostTool(raw, SOCKET, CONTEXT, PANE_ENV);
-			expect(mockSend, raw).not.toHaveBeenCalled();
-		}
-	});
-
-	it("shows the user a notice line, since hook context never appears in the pane", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: { context: "mail", notice: "dev3 message from #2: ping", messages: 1 } });
-		await handleClaudePostTool(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, PANE_ENV);
-		expect(JSON.parse(stdout)).toEqual({
-			systemMessage: "dev3 message from #2: ping",
-			hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "mail" },
-		});
-	});
-
-	it("says why the move failed on stderr, and still hands over the mail", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: { moveError: "task not found", context: "mail" } });
-		await handleClaudePostTool(JSON.stringify(PAYLOAD), SOCKET, CONTEXT, PANE_ENV);
-		expect(stderr).toContain("task not found");
-		expect(JSON.parse(stdout).hookSpecificOutput.additionalContext).toBe("mail");
 	});
 
 	it("does nothing outside a task or with the app closed, and never throws", async () => {

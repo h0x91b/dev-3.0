@@ -19,6 +19,7 @@ export const TRANSCRIPT_READ_BUDGET_BYTES = 256 * 1024 * 1024;
 export const TRANSCRIPT_HEAD_SHARE = 0.2;
 
 const NEWLINE = 0x0a;
+const MIB = 1024 * 1024;
 
 export interface TranscriptWindow {
 	text: string;
@@ -87,7 +88,33 @@ export function readTranscriptWindow(
 	}
 }
 
-const MIB = 1024 * 1024;
+/**
+ * The whole transcript as text, in pieces of whole lines of about `pieceBytes`, so a
+ * long session is never in memory at once. A line longer than that comes in one piece.
+ */
+export function* transcriptPieces(path: string, pieceBytes: number = 8 * MIB): Generator<string> {
+	const fd = openSync(path, "r");
+	try {
+		let buffer = Buffer.allocUnsafe(Math.min(pieceBytes, fstatSync(fd).size + 1));
+		let held = 0;
+		for (;;) {
+			const read = readSync(fd, buffer, held, buffer.length - held, null);
+			const filled = held + read;
+			if (read === 0) {
+				if (filled > 0) yield buffer.toString("utf8", 0, filled);
+				return;
+			}
+			const end = buffer.subarray(0, filled).lastIndexOf(NEWLINE) + 1;
+			if (end > 0) yield buffer.toString("utf8", 0, end);
+			buffer.copyWithin(0, end, filled);
+			held = filled - end;
+			if (held === buffer.length) buffer = Buffer.concat([buffer], buffer.length * 2);
+		}
+	} finally {
+		closeSync(fd);
+	}
+}
+
 
 function mib(bytes: number): string {
 	return `${Math.round(bytes / MIB)} MB`;

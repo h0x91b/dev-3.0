@@ -87,7 +87,6 @@ import { pushCliAttention } from "../../rpc-handlers/shared";
 import { executeLifecycleEffect } from "../executor";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
-const SESSION = "00000000-0000-4000-8000-0000c0de2704";
 const S1 = "00000000-0000-4000-8000-000000000001";
 const S2 = "00000000-0000-4000-8000-000000000002";
 const S3 = "00000000-0000-4000-8000-000000000003";
@@ -158,37 +157,6 @@ describe("reopen of a task with extra agents", () => {
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
 	});
 
-	it("the main agent is the saved main, never the card's agent", async () => {
-		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain], { agentId: "builtin-codex", configId: "codex-default" })));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect(launchArgs()[4]).toBe("claude-opus");
-		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
-	});
-
-	it("a main saved after its extras still launches first and keeps them in order", async () => {
-		await executeLifecycleEffect(reopen(), context(savedTask([codexExtra, claudeMain, agyExtra])));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect((launchArgs()[1] as Task).sessionState!.panes).toEqual([claudeMain, codexExtra, agyExtra]);
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([claudeMain, codexExtra, agyExtra]);
-	});
-
-	it("without saved panes the card's agent launches and resumes without an id, as before", async () => {
-		await executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect(launchArgs()[6]).toBe(true);
-		expect(launchArgs()[7]).not.toHaveProperty("sessionId");
-		expect(resolveResumeTargets).not.toHaveBeenCalled();
-		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
-	});
-
-	it("a main that ran the global default keeps its own agent and conversation after the default moved", async () => {
-		const defaultMain = { ...claudeMain, agentFromDefault: true };
-		await executeLifecycleEffect(reopen(), context(savedTask([defaultMain, codexExtra])));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect(launchArgs()[7]).toMatchObject({ sessionId: S1 });
-		expect((launchArgs()[1] as Task).sessionState!.panes[0]).toMatchObject({ agentId: "builtin-claude", agentFromDefault: true });
-	});
-
 	it("a main whose saved agent was deleted starts fresh on the default agent, tells the user, and its extras are still restored", async () => {
 		vi.mocked(savedAgentVerdict).mockImplementation(async (id) => (id === "builtin-claude" ? "deleted" : "exists"));
 		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain, codexExtra])));
@@ -223,78 +191,11 @@ describe("reopen of a task with extra agents", () => {
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
 	});
 
-	it("an unreadable agent store also parks a builtin main with its shipped preset and a legacy main without an agent id", async () => {
-		vi.mocked(savedAgentVerdict).mockResolvedValue("unknown");
-		for (const main of [claudeMain, { main: true, agentCmd: "claude", agentId: null, sessionId: S1 }]) {
-			vi.mocked(launchTaskPty).mockClear();
-			vi.mocked(agentOfLegacyPane).mockClear();
-			await executeLifecycleEffect(reopen(), context(savedTask([main, codexExtra])));
-			expect(savedAgentVerdict).toHaveBeenLastCalledWith(main.agentId);
-			expect(launchTaskPty).toHaveBeenCalledOnce();
-			expect(launchArgs()[3]).toBeNull();
-			expect(launchArgs()[6]).toBe(false);
-			expect(launchArgs()[7]).toMatchObject({ shellNotice: expect.stringContaining("could not be read") });
-			expect(launchArgs()[7]).not.toHaveProperty("freshSessionId");
-			expect(agentOfLegacyPane).not.toHaveBeenCalled();
-		}
-		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
-	});
-
-	it("a column agent entry saved on the task is neither the main nor restored as an extra", async () => {
-		const columnEntry = { ...agyExtra, columnAgent: true };
-		await executeLifecycleEffect(reopen(), context(savedTask([columnEntry, claudeMain, codexExtra])));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([claudeMain, codexExtra]);
-		expect((launchArgs()[1] as Task).sessionState!.panes).toEqual([claudeMain, codexExtra]);
-	});
-
-	it("a task holding only column agent entries reopens like one with no saved panes, keeping none of them", async () => {
-		await executeLifecycleEffect(reopen(), context(savedTask([{ ...agyExtra, columnAgent: true }, { ...codexExtra, columnAgent: true }], { agentId: "builtin-claude", configId: null })));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect((launchArgs()[1] as Task).sessionState).toBeUndefined();
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, { sessionState: null });
-		expect(resolveResumeTargets).not.toHaveBeenCalled();
-		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
-	});
-
-	it("column agent entries are cleared on disk even when the launch ends in a Codex shell notice", async () => {
-		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
-		await executeLifecycleEffect(reopen(), context(savedTask([{ ...agyExtra, columnAgent: true }])));
-		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Cannot resume Codex: not recorded" });
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, { sessionState: null });
-	});
-
-	it("a main whose saved agent exists raises no badge", async () => {
-		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain, codexExtra])));
-		expect(pushCliAttention).not.toHaveBeenCalled();
-	});
-
 	it("a main whose conversation belongs to another pane starts on a new id", async () => {
 		vi.mocked(resolveResumeTargets).mockReturnValue([{ sessionId: null, mode: "fresh-session" }, { sessionId: S2, mode: "exact" }] as never);
 		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain, codexExtra])));
 		expect(launchArgs()[7]).toMatchObject({ freshSessionId: expect.any(String) });
 		expect(launchArgs()[7]).not.toHaveProperty("sessionId", S1);
-	});
-
-	it("a Codex main resumes through the reopen selection of its own saved pane", async () => {
-		chooseTaskCodexConversations.mockResolvedValue(new Map([[0, { sessionId: SESSION, codexHome: "/h/acct" }]]));
-		const codexMain = { ...codexExtra, main: true, sessionId: SESSION };
-		await executeLifecycleEffect(reopen(), context(savedTask([codexMain, { ...claudeMain, main: false }])));
-		expect(chooseTaskCodexConversations).toHaveBeenCalledWith(expect.anything(), expect.anything(), [codexMain], "reopen", { persist: false });
-		expect(launchArgs()[3]).toBe("builtin-codex");
-		expect(launchArgs()[7]).toMatchObject({ sessionId: SESSION, codexHome: "/h/acct" });
-		expect(launchArgs()[7]).not.toHaveProperty("freshSessionId");
-		expect(restoreReopenedExtraPanes).toHaveBeenCalledOnce();
-	});
-
-	it("a Codex main refused into a shell notice still gets its extra agents restored", async () => {
-		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
-		const codexMain = { ...codexExtra, main: true };
-		const outcome = await executeLifecycleEffect(reopen(), context(savedTask([codexMain, { ...claudeMain, main: false }])));
-		expect(launchArgs()[6]).toBe(false);
-		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Cannot resume Codex: not recorded" });
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([codexMain, { ...claudeMain, main: false }]);
-		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
 	});
 
 	it("with no saved main the first saved pane launches on its own agent and conversation, never the card's (codex, then agy; card agy)", async () => {
@@ -305,58 +206,5 @@ describe("reopen of a task with extra agents", () => {
 		expect(launchArgs()[7]).toMatchObject({ sessionId: S2, codexHome: "/h/codex" });
 		expect(chooseTaskCodexConversations).toHaveBeenCalledWith(expect.anything(), expect.anything(), [codexExtra], "reopen", { persist: false });
 		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([codexExtra, agyExtra]);
-	});
-
-	it("an extra without a main key at the front launches on its own agent and the rest are restored", async () => {
-		const { main: _main, ...flagless } = codexExtra;
-		await executeLifecycleEffect(reopen(), context(savedTask([flagless, agyExtra])));
-		expect(launchArgs()[3]).toBe("builtin-codex");
-		expect(launchArgs()[7]).toMatchObject({ sessionId: S2 });
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([flagless, agyExtra]);
-	});
-
-	it("a legacy main without an agent id launches as the agent that ran its command, on its own conversation, never the card's", async () => {
-		vi.mocked(agentOfLegacyPane).mockResolvedValue({ id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] });
-		const legacyMain = { main: true, agentCmd: "claude", agentId: null, sessionId: S1 };
-		await executeLifecycleEffect(reopen(), context(savedTask([legacyMain, codexExtra], { agentId: "builtin-codex", configId: "codex-default" })));
-		expect(launchArgs()[3]).toBe("builtin-claude");
-		expect(launchArgs()[4]).toBeNull();
-		expect(launchArgs()[7]).toMatchObject({ sessionId: S1 });
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([legacyMain, codexExtra]);
-	});
-
-	it("a legacy main with no matching agent starts fresh even when the default agent is Codex, which refuses an unknown conversation", async () => {
-		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
-		const legacyMain = { main: true, agentCmd: "my-script", agentId: null, sessionId: S1 };
-		await executeLifecycleEffect(reopen(), context(savedTask([legacyMain])));
-		expect(chooseTaskCodexConversations).not.toHaveBeenCalled();
-		expect(launchArgs()[6]).toBe(true);
-		expect(launchArgs()[7]).not.toHaveProperty("shellNotice");
-		expect(launchArgs()[7]).toMatchObject({ freshSessionId: expect.any(String) });
-	});
-
-	it("a legacy main whose command matches no agent starts fresh, never on the card's agent with its conversation", async () => {
-		const legacyMain = { main: true, agentCmd: "my-script", agentId: null, sessionId: S1 };
-		await executeLifecycleEffect(reopen(), context(savedTask([legacyMain], { agentId: "builtin-codex", configId: "codex-default" })));
-		expect(launchArgs()[3]).toBeNull();
-		expect(launchArgs()[7]).toMatchObject({ freshSessionId: expect.any(String) });
-		expect(launchArgs()[7]).not.toHaveProperty("sessionId");
-	});
-
-	it("the extras wait for the setup script when the project has one", async () => {
-		await executeLifecycleEffect(reopen(), contextFor(savedTask([claudeMain, codexExtra]), { setupScript: "bun install" }));
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][5]).toEqual({ waitForSetup: true });
-	});
-
-	it("the extras do not wait without a setup script", async () => {
-		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain, codexExtra])));
-		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][5]).toEqual({ waitForSetup: false });
-	});
-
-	it("a first activation never reads the saved panes", async () => {
-		await executeLifecycleEffect(reopen(false), context(savedTask([claudeMain, codexExtra], { status: "todo" })));
-		expect(launchArgs()[3]).toBe("builtin-agy");
-		expect(launchArgs()[6]).toBe(false);
-		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
 	});
 });

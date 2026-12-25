@@ -4,6 +4,7 @@ import { checkDevServer, getDevServerStatus, restartDevServer, runDevServer, sto
 import { restartTask, resumeTask, wakeTaskShell } from "./tmux-pty/resume";
 import { dismissCloneFailures, dismissSetupFailure, rerunSetupScript } from "./tmux-pty/setup-rerun";
 import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getProjectTerminalState, getPtyUrl, isProjectTerminalRunning, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
+import { openUserTerminal } from "./tmux-pty/dev3-terminal";
 import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, quoteTerminalSelection, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
 
 export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
@@ -43,6 +44,7 @@ export const tmuxPtyHandlers = {
 	tmuxSearchUpdate,
 	tmuxSearchStep,
 	tmuxSearchCancel,
+	openUserTerminal: (params: { projectId: string; taskId: string }) => openUserTerminal(params),
 	spawnAgentInTask,
 	previewTaskHandoff: previewTaskHandoffHandler,
 	getNativeTaskAgents,

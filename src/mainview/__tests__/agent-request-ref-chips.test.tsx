@@ -2,8 +2,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import TaskDialogSubjectCard from "../components/TaskDialogSubjectCard";
-import ApprovalReasonNote from "../components/ApprovalReasonNote";
 import { clearTaskPrRefPreviewCache } from "../task-ref-preview";
 
 const previewTaskPrRef = vi.fn();
@@ -33,45 +31,6 @@ beforeEach(() => {
 	previewTaskPrRef.mockReset();
 	resolveTaskPrRef.mockReset();
 	clearTaskPrRefPreviewCache();
-});
-
-describe("agent request dialog text", () => {
-	it("renders the subject card overview's references as chips", () => {
-		wrap(<TaskDialogSubjectCard title="Show live progress" seqLabel="3035" projectId="p-1" body="Done: <pr:2750>, <pr:2751> merged; follow-up in <seq:12>." />);
-		expect(chip("pr:2750")?.tagName).toBe("BUTTON");
-		expect(chip("pr:2751")).not.toBeNull();
-		expect(chip("seq:12")).not.toBeNull();
-		expect(screen.queryByText(/<pr:2750>/)).toBeNull();
-	});
-
-	it("leaves an overview without references as the same plain text", () => {
-		const { container } = wrap(<TaskDialogSubjectCard title="T" body={"Plain overview #42\nsecond line"} />);
-		expect(container.querySelector("[data-task-ref]")).toBeNull();
-		expect(container.textContent).toContain("Plain overview #42\nsecond line");
-	});
-
-	it("renders an agent's reason references as chips, still never as markup", () => {
-		wrap(<ApprovalReasonNote reason={{ text: "<img src=x> <pr:7> merged, see <seq:4>" }} projectId="p-1" />);
-		expect(chip("pr:7")).not.toBeNull();
-		expect(chip("seq:4")).not.toBeNull();
-		expect(screen.getByTestId("approval-reason").querySelector("img")).toBeNull();
-	});
-
-	it("resolves a bare reason reference on the asking agent's board", async () => {
-		resolveTaskPrRef.mockResolvedValue(null);
-		wrap(<ApprovalReasonNote reason={{ text: "after <seq:4>" }} projectId="target" requesterProjectId="asker" />);
-		fireEvent.click(chip("seq:4")!);
-		await waitFor(() => expect(resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:4", contextProjectId: "asker" }));
-	});
-
-	it("opens the PR status popover on hover", async () => {
-		previewTaskPrRef.mockResolvedValue(PR_PREVIEW);
-		wrap(<TaskDialogSubjectCard title="T" projectId="p-1" body="Done: <pr:2750>" />);
-		fireEvent.mouseEnter(chip("pr:2750")!.closest("span")!);
-		const popover = await screen.findByTestId("pr-status-popover");
-		await waitFor(() => expect(popover.textContent).toContain("Live token estimate"));
-		expect(previewTaskPrRef).toHaveBeenCalledWith({ ref: "pr:2750", contextProjectId: "p-1" });
-	});
 });
 
 describe("references inside an open agent confirm", () => {

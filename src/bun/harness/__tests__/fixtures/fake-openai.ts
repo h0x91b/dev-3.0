@@ -87,6 +87,8 @@ export interface FakeOpenAI {
 	count: (text: string) => number;
 	/** `fake-measured` answers one request with a 503: the first to come once this many script steps are left. */
 	failOnceAtStepsLeft: number | null;
+	/** Sends every answer still held back now. */
+	releaseHeld(): void;
 	stop(): void;
 }
 
@@ -179,6 +181,7 @@ export const FAKE_MODELS = [
 	"fake-afold",
 	"fake-mcp",
 	"fake-watch",
+	"fake-terminal",
 	"fake-abort-batch",
 	"fake-abort-child",
 	"fake-skill",
@@ -312,6 +315,7 @@ function messageText(message: ChatMessage | undefined): string {
 
 export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
+	const held: (() => void)[] = [];
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const skillScript: FakeOpenAI["skillScript"] = [];
@@ -574,6 +578,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				const args = messageText(messages[promptIndex]).match(/^watch (\{.*\})$/s)?.[1];
 				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
 				parts = !args ? text("watching") : tools.length === 0 ? toolCalls([{ name: "task_watch", args: JSON.parse(args) }]) : text(`watch got: ${messageText(tools[0])}`);
+			} else if (body.model === "fake-terminal") {
+				// The prompt `terminal <json>` calls read_terminal with those arguments once, then echoes its result.
+				const args = messageText(messages[promptIndex]).match(/^terminal (\{.*\})$/s)?.[1];
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				parts = !args ? text("no terminal asked") : tools.length === 0 ? toolCalls([{ name: "read_terminal", args: JSON.parse(args) }]) : text(`terminal got: ${messageText(tools[0])}`);
 			} else if (body.model === "fake-afold") {
 				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call;
 				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.
@@ -764,7 +773,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
-					if (delay) await Bun.sleep(delay);
+					if (delay) await Promise.race([Bun.sleep(delay), new Promise<void>((release) => held.push(release))]);
 					try {
 						if (options.streamBarrier) {
 							controller.enqueue(text("streaming")[0]);
@@ -795,6 +804,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		get failOnceAtStepsLeft() { return control.failOnceAtStepsLeft; },
 		set failOnceAtStepsLeft(left) { control.failOnceAtStepsLeft = left; },
 		requests,
+		releaseHeld: () => held.splice(0).forEach((release) => release()),
 		stop: () => server.stop(true),
 	};
 }

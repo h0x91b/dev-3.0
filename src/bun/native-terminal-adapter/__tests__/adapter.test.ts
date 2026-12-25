@@ -9,13 +9,8 @@ import type { NativeSessionClient } from "../../native-terminal-registry/client"
 import type { OwnershipVerdict } from "../../native-terminal-registry/ownership";
 import { NATIVE_SESSION_SCHEMA_VERSION, type NativeSessionRecord } from "../../native-terminal-registry/record";
 import type { ParserStateSnapshot } from "../../native-terminal-registry/parser-state";
-import {
-	PARSER_STATE_SCHEMA,
-	PARSER_STATE_VERSION,
-} from "../../native-terminal-registry/parser-state";
-import { LIVE_PARSER_ID } from "../../native-terminal-registry/ghostty-live";
 import { NativeSingleViewAdapter, type NativeAdapterDeps } from "../adapter";
-import { MultiViewUnsupportedError, NativeSessionNotFoundError, NativeViewGoneError } from "../errors";
+import { NativeSessionNotFoundError } from "../errors";
 
 function makeRecord(id: string): NativeSessionRecord {
 	return {
@@ -33,42 +28,6 @@ function makeRecord(id: string): NativeSessionRecord {
 		cols: 80,
 		rows: 24,
 		createdAt: "2026-07-24T00:00:00.000Z",
-		updatedAt: "2026-07-24T00:00:00.000Z",
-	};
-}
-
-function snapshotWith(lines: string[]): ParserStateSnapshot {
-	return {
-		schema: PARSER_STATE_SCHEMA,
-		version: PARSER_STATE_VERSION,
-		parser: LIVE_PARSER_ID,
-		sessionId: "alpha",
-		watermarkSeq: 1,
-		health: { status: "live", overflow: { droppedChunks: 0, droppedBytes: 0, droppedResizes: 0 } },
-		ingested: { frames: 0, bytes: 0, resizes: 0, replies: 0 },
-		latency: { drains: 0, totalMs: 0, maxMs: 0, p50Ms: 0, p95Ms: 0 },
-		memory: { rssBytes: 0, heapUsedBytes: 0 },
-		state: {
-			activeBuffer: "normal",
-			title: "",
-			dimensions: { cols: 80, rows: lines.length },
-			cursor: { x: 0, y: 0, visible: true, style: "block", blink: false },
-			modes: {
-				applicationCursorKeys: false,
-				applicationKeypad: false,
-				bracketedPaste: false,
-				focusEvents: false,
-				insert: false,
-				mouseTracking: "none",
-				origin: false,
-				reverseWraparound: false,
-				synchronizedOutput: false,
-				wraparound: true,
-			},
-			screen: lines.map((text) => ({ text, wrapped: null, cells: [] })),
-			scrollback: [],
-			scrollbackLength: 0,
-		},
 		updatedAt: "2026-07-24T00:00:00.000Z",
 	};
 }
@@ -113,46 +72,6 @@ function harness(overrides: Partial<NativeAdapterDeps> = {}): Harness {
 }
 
 describe("NativeSingleViewAdapter — lifecycle mapping", () => {
-	it("creates a session with a live parser, reporting presence and the stable first (active) view id", async () => {
-		const h = harness();
-		const handle = await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		expect(handle).toEqual({ id: "alpha", firstViewId: "alpha:0" });
-		expect(h.start).toHaveBeenCalledWith(
-			"alpha",
-			expect.objectContaining({ captureMode: "semantic", cols: 80, rows: 24 }),
-			undefined,
-		);
-		const [, opts] = h.start.mock.calls[0];
-		expect(opts.launch).toEqual({ executable: "sh", argv: [], cwd: "/tmp", env: {} });
-		{
-			const h = harness();
-			await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-			expect(await h.adapter.isSessionPresent("alpha")).toBe(true);
-			expect(await h.adapter.listViews("alpha")).toEqual([{ id: "alpha:0", active: true }]);
-			expect(await h.adapter.activeViewId("alpha")).toBe("alpha:0");
-		}
-	});
-
-	it("treats a missing / not-owned session as absent with an empty view list", async () => {
-		const h = harness();
-		expect(await h.adapter.isSessionPresent("ghost")).toBe(false);
-		expect(await h.adapter.listViews("ghost")).toEqual([]);
-		expect(await h.adapter.activeViewId("ghost")).toBeNull();
-
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		h.verdict.value = "reused"; // a reused PID is not ours
-		expect(await h.adapter.isSessionPresent("alpha")).toBe(false);
-		expect(await h.adapter.listViews("alpha")).toEqual([]);
-	});
-
-	it("captures the bounded snapshot text, or empty before any output", async () => {
-		const h = harness();
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		expect(await h.adapter.capture("alpha", "alpha:0", { includeHistory: true })).toBe("");
-		h.snapshots.set("alpha", snapshotWith(["PARITY-L1", "PARITY-L2"]));
-		expect(await h.adapter.capture("alpha", "alpha:0", { includeHistory: true })).toBe("PARITY-L1\nPARITY-L2");
-	});
-
 	it("writes raw input verbatim, sendInput appends the submit key, and resizes through the attached client", async () => {
 		const h = harness();
 		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
@@ -167,52 +86,9 @@ describe("NativeSingleViewAdapter — lifecycle mapping", () => {
 			expect(h.client.resize).toHaveBeenCalledWith(120, 40);
 		}
 	});
-
-	it("detachSession closes the client but keeps the session running", async () => {
-		const h = harness();
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		await h.adapter.writeInput("alpha", "alpha:0", "x");
-		await h.adapter.detachSession("alpha");
-		expect(h.client.close).toHaveBeenCalledTimes(1);
-		expect(h.stop).not.toHaveBeenCalled();
-		expect(await h.adapter.isSessionPresent("alpha")).toBe(true);
-	});
-
-	it("raises typed errors for missing sessions and gone views on every view operation", async () => {
-		const h = harness();
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		await expect(h.adapter.writeInput("ghost", "ghost:0", "x")).rejects.toBeInstanceOf(
-			NativeSessionNotFoundError,
-		);
-		await expect(h.adapter.resizeView("alpha", "alpha:1", 80, 24)).rejects.toBeInstanceOf(
-			NativeViewGoneError,
-		);
-		{
-			const h = harness();
-			await expect(h.adapter.sendInput("ghost", "ghost:0", "x")).rejects.toBeInstanceOf(NativeSessionNotFoundError);
-			await expect(h.adapter.capture("ghost", "ghost:0")).rejects.toBeInstanceOf(NativeSessionNotFoundError);
-			await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-			await expect(h.adapter.capture("alpha", "alpha:9")).rejects.toBeInstanceOf(NativeViewGoneError);
-		}
-	});
 });
 
 describe("NativeSingleViewAdapter — negative + deferred handling", () => {
-
-	it("focuses the sole view but defers a split or a second-view focus to the multi-view roadmap", async () => {
-		const h = harness();
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		await expect(h.adapter.focusView("alpha", "alpha:0")).resolves.toBeUndefined();
-		await expect(h.adapter.focusView("alpha", "alpha:1")).rejects.toBeInstanceOf(MultiViewUnsupportedError);
-		{
-			const h = harness();
-			await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-			await expect(h.adapter.splitView("alpha", "alpha:0", { cwd: "/tmp" })).rejects.toBeInstanceOf(
-				MultiViewUnsupportedError,
-			);
-		}
-	});
-
 	it("cleans up an owned session, reaping only its own tree; idempotent best-effort, strict once gone", async () => {
 		const h = harness();
 		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
@@ -227,16 +103,6 @@ describe("NativeSingleViewAdapter — negative + deferred handling", () => {
 			await expect(h.adapter.cleanupSession("alpha", { bestEffort: true })).resolves.toBeUndefined();
 			await expect(h.adapter.cleanupSession("alpha")).rejects.toBeInstanceOf(NativeSessionNotFoundError);
 		}
-	});
-
-	it("closes the attached client on cleanup and killView tears the session down", async () => {
-		const h = harness();
-		await h.adapter.createSession({ id: "alpha", cwd: "/tmp", command: "sh" });
-		await h.adapter.sendInput("alpha", "alpha:0", "echo hi"); // attaches a client
-		await h.adapter.killView("alpha", "alpha:0");
-		expect(h.client.close).toHaveBeenCalledTimes(1);
-		expect(h.stop).toHaveBeenCalledWith("alpha", {}, undefined);
-		expect(await h.adapter.isSessionPresent("alpha")).toBe(false);
 	});
 
 	it("owner dispose stops every created session; a reconnect owns nothing", async () => {

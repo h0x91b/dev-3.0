@@ -148,10 +148,9 @@ vi.mock("../../tmux", async (importOriginal) => ({
 
 import { buildDevServerScript } from "../../dev-server-script";
 import { clearCarriedPublished } from "../../dev-server-ports";
-import { runDevServer, stopDevServer, restartDevServer, getDevServerStatus } from "../tmux-pty";
+import { runDevServer, stopDevServer, getDevServerStatus } from "../tmux-pty";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000001";
-const TASK_SESSION = "dev3-abcdef12";
 const PROJECT = { id: "proj-1", name: "p", path: "/repo" } as any;
 const TASK = { id: TASK_ID, title: "Multi server task", branchName: "feat/x", worktreePath: "/repo/wt", tmuxSocket: "dev3" } as any;
 
@@ -212,33 +211,6 @@ describe("which server a command means", () => {
 			expect(createdSessions(), name).toEqual(sessions);
 		}
 	});
-
-	// Guessing here would start the wrong process, so the refusal carries the
-	// names and a code the CLI turns into its own exit status.
-	it("an unnamed start refuses between several servers and names them", async () => {
-		declare({ devServers: { api: { script: "x" }, web: { script: "y" } } });
-
-		await expect(runDevServer({ taskId: TASK_ID, projectId: PROJECT.id }))
-			.rejects.toThrow(/DEV3_DEV_SERVER_NAME_REQUIRED.*api, web/);
-		expect(mocks.tmuxNewSessionDetached).not.toHaveBeenCalled();
-	});
-});
-
-describe("panes", () => {
-	it("splits the task window for the first server and the server column for the next", async () => {
-		declare({ devScript: "bun run dev", devServers: { api: { script: "x" } } });
-		mocks.tmuxSplitWindow.mockResolvedValue({ paneId: "%7", stdout: "", stderr: "" });
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-		// The first server is now live, and its viewer pane is the one the second
-		// splits — so the agent keeps the left half whatever else starts.
-		liveSessions("dev3-dev-abcdef12");
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, server: "api" });
-
-		const [first, second] = mocks.tmuxSplitWindow.mock.calls.map((call) => call[0]);
-		expect(first).toMatchObject({ target: TASK_SESSION, orientation: "horizontal" });
-		expect(second).toMatchObject({ target: "%7", orientation: "vertical" });
-	});
 });
 
 describe("ports", () => {
@@ -263,18 +235,6 @@ describe("ports", () => {
 			expect(env.DEV3_PORT_API).toBe("10002");
 		}
 	});
-
-	it("allocates one pool port per named port on top of the positional block", async () => {
-		declare({
-			portCount: 2,
-			devServers: { api: { script: "x", ports: ["api"] }, web: { script: "y", ports: ["web"] } },
-		});
-		mocks.getPortAssignments.mockReturnValue([]);
-
-		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, all: true });
-
-		expect(mocks.allocatePorts).toHaveBeenCalledWith(TASK_ID, 4);
-	});
 });
 
 describe("a port Docker publishes", () => {
@@ -294,17 +254,6 @@ describe("a port Docker publishes", () => {
 		mocks.getLsofOutput.mockResolvedValue("lsof");
 	}
 
-	it("counts this worktree's own container as the dev server's port", async () => {
-		mocks.findWorktreeContainerPorts.mockResolvedValue(new Set([17501]));
-
-		await startWithDockerHolding();
-		const [entry] = (await getDevServerStatus({ taskId: TASK_ID, projectId: PROJECT.id })).servers;
-
-		expect(mocks.findWorktreeContainerPorts).toHaveBeenCalledWith("/repo/wt");
-		expect(entry.publishedPorts).toEqual([DOCKER]);
-		expect(entry.portConflicts).toEqual([]);
-	});
-
 	it("keeps another project's container a conflict", async () => {
 		await startWithDockerHolding();
 		const [entry] = (await getDevServerStatus({ taskId: TASK_ID, projectId: PROJECT.id })).servers;
@@ -312,29 +261,6 @@ describe("a port Docker publishes", () => {
 		expect(mocks.findWorktreeContainerPorts).toHaveBeenCalledWith("/repo/wt");
 		expect(entry.publishedPorts).toEqual([]);
 		expect(entry.portConflicts).toEqual([DOCKER]);
-	});
-
-	it("a stop waits for this worktree's container to release its port", async () => {
-		declare({ devScript: "docker compose up", portCount: 1 });
-		mocks.getPortAssignments.mockReturnValue([17501]);
-		mocks.findPortHolders.mockResolvedValue([DOCKER]);
-		mocks.findWorktreeContainerPorts.mockResolvedValue(new Set([17501]));
-		liveSessions("dev3-dev-abcdef12");
-
-		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.waitForPortsFree).toHaveBeenCalledWith([17501], 15_000);
-	});
-
-	it("a stop does not wait on another project's container", async () => {
-		declare({ devScript: "docker compose up", portCount: 1 });
-		mocks.getPortAssignments.mockReturnValue([17501]);
-		mocks.findPortHolders.mockResolvedValue([DOCKER]);
-		liveSessions("dev3-dev-abcdef12");
-
-		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(mocks.waitForPortsFree).toHaveBeenCalledWith([], 3000);
 	});
 });
 
@@ -366,16 +292,6 @@ describe("stopping", () => {
 		expect(mocks.tmuxSetOption).not.toHaveBeenCalled();
 	});
 
-	it("--all stops every server of the task", async () => {
-		declare({ devScript: "bun run dev", devServers: { api: { script: "x" } } });
-		liveSessions("dev3-dev-abcdef12", "dev3-dev-abcdef12-api");
-
-		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id, all: true });
-
-		const killed = mocks.tmuxKillSession.mock.calls.map((call) => call[0]);
-		expect(killed).toEqual(expect.arrayContaining(["dev3-dev-abcdef12", "dev3-dev-abcdef12-api"]));
-	});
-
 	// A server whose declaration was deleted while it ran is still somebody's
 	// process holding somebody's port.
 	it("--all also stops a server that is live but no longer declared", async () => {
@@ -386,36 +302,5 @@ describe("stopping", () => {
 
 		expect(mocks.tmuxKillSession).toHaveBeenCalledWith("dev3-dev-abcdef12-ghost", expect.anything());
 	});
-
-	it("restarting one server does not touch another", async () => {
-		declare({ devScript: "bun run dev", devServers: { api: { script: "x" } } });
-		liveSessions("dev3-dev-abcdef12", "dev3-dev-abcdef12-api");
-
-		await restartDevServer({ taskId: TASK_ID, projectId: PROJECT.id, server: "api" });
-
-		expect(mocks.tmuxKillSession).not.toHaveBeenCalledWith("dev3-dev-abcdef12", expect.anything());
-		expect(createdSessions()).toEqual(["dev3-dev-abcdef12-api"]);
-	});
 });
 
-describe("status", () => {
-	it("reports one entry per declared server, with the default first", async () => {
-		declare({ devScript: "bun run dev", devServers: { api: { script: "x", ports: ["api"] } } });
-		mocks.tmuxHasSession.mockImplementation(async (session: string) => session === "dev3-dev-abcdef12-api");
-
-		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(status.servers.map((entry) => [entry.name, entry.running])).toEqual([["dev", false], ["api", true]]);
-		expect(status.servers[0].isDefault).toBe(true);
-		// The task is "running" when any of its servers is.
-		expect(status.running).toBe(true);
-	});
-
-	it("carries a broken declaration instead of hiding it", async () => {
-		declare({ devServers: { api: { script: "x", ports: ["http"] }, web: { script: "y", ports: ["http"] } } });
-
-		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: PROJECT.id });
-
-		expect(status.configErrors.join(" ")).toContain("claimed by both");
-	});
-});

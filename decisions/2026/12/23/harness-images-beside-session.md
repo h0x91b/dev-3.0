@@ -1,5 +1,7 @@
 # A dev3 Agent chat's images live in files beside its session
 
+Superseded in part on 2026-12-25 by `decisions/2026/12/25/closed-chat-images-go-after-30-days.md`: image files of a closed task are deleted after 30 days, and its session may be converted by the daily job without a turn.
+
 ## Context
 
 pi stores images as base64 inside the session file. One coordinator's file reached 207 MB, 126 MB of it in 369 images, and every turn start reads the whole file. The user asked for images in files of their own, with existing chats converted on their own and nothing broken.

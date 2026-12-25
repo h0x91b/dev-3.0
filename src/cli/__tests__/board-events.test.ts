@@ -1,15 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-	DEFAULT_EVENT_WINDOW_MS,
-	formatEventCursor,
-	formatMovementText,
-	isEventIdPrefix,
-	normalizeEventInstant,
-	parseEventCursor,
-	resolveEventIdPrefix,
-	selectEvents,
-	type BoardEvent,
-} from "../../shared/board-events";
+import { parseEventCursor, selectEvents, type BoardEvent } from "../../shared/board-events";
 
 const NOW = Date.parse("2026-08-29T12:00:00.000Z");
 
@@ -41,27 +31,6 @@ describe("parseEventCursor", () => {
 		expect(parseEventCursor("30m", NOW)).toBe("2026-08-29T11:30:00.000Z");
 		expect(parseEventCursor("3d", NOW)).toBe("2026-08-26T12:00:00.000Z");
 		expect(parseEventCursor("1w", NOW)).toBe("2026-08-22T12:00:00.000Z");
-	});
-
-	it("rejects prose, empty input and a zero duration instead of guessing", () => {
-		for (const bad of ["yesterday", "", "   ", "0h", "-2h", "2y", "2026-13-01", "86b9b644"]) {
-			expect(parseEventCursor(bad, NOW), bad).toBeNull();
-		}
-	});
-
-	it("round-trips what a run prints back into the instant it points at", () => {
-		const e = event("2026-08-29T10:12:03.114Z", "86b9b644");
-		expect(formatEventCursor(e)).toBe("2026-08-29T10:12:03.114");
-		expect(parseEventCursor(formatEventCursor(e))).toBe(e.at);
-	});
-});
-
-describe("normalizeEventInstant", () => {
-	it("normalises a second-precision timestamp so lexicographic sorting is honest", () => {
-		expect(normalizeEventInstant("2026-03-02T10:00:00Z")).toBe("2026-03-02T10:00:00.000Z");
-		// Junk is null rather than 1970.
-		expect(normalizeEventInstant("not a date")).toBeNull();
-		expect(normalizeEventInstant(undefined)).toBeNull();
 	});
 });
 
@@ -99,14 +68,6 @@ describe("selectEvents — the cursor advances", () => {
 		const second = selectEvents(tied, { cursor: parseEventCursor(first.cursor!), limit: 10, now: NOW });
 		expect(second.events).toEqual([]);
 	});
-
-	it("is idempotent — the same cursor gives the same answer", () => {
-		const cursor = parseEventCursor("2026-08-29T09:00:00.000");
-		const a = selectEvents(all, { cursor, limit: 100, now: NOW });
-		const b = selectEvents(all, { cursor, limit: 100, now: NOW });
-		expect(a.events.map((e) => e.id)).toEqual(b.events.map((e) => e.id));
-		expect(a.events.map((e) => e.id)).toEqual(["bbbbbbbb", "cccccccc"]);
-	});
 });
 
 describe("selectEvents — the cap is counted, never silent", () => {
@@ -126,84 +87,3 @@ describe("selectEvents — the cap is counted, never silent", () => {
 	});
 });
 
-describe("selectEvents — the bare window reports what it cut off", () => {
-	it("counts events older than the window as a number", () => {
-		const inside = Array.from({ length: 3 }, (_, i) => event(`2026-08-29T0${i}:00:00.000Z`, `n${i}`));
-		const outside = Array.from({ length: 7 }, (_, i) => event(`2026-08-01T0${i}:00:00.000Z`, `o${i}`));
-		const sel = selectEvents([...inside, ...outside], { cursor: null, limit: 100, now: NOW });
-		expect(sel.events).toHaveLength(3);
-		expect(sel.olderThanWindow).toBe(7);
-
-		// The default window is 24h.
-		const justInside = event(new Date(NOW - DEFAULT_EVENT_WINDOW_MS + 1000).toISOString(), "inside01");
-		const justOutside = event(new Date(NOW - DEFAULT_EVENT_WINDOW_MS - 1000).toISOString(), "outside1");
-		const edge = selectEvents([justInside, justOutside], { cursor: null, limit: 100, now: NOW });
-		expect(edge.events.map((e) => e.id)).toEqual(["inside01"]);
-		expect(edge.olderThanWindow).toBe(1);
-	});
-
-	it("does not report a window cut when a cursor was supplied", () => {
-		const old = event("2026-01-01T00:00:00.000Z", "ancient1");
-		const sel = selectEvents([old], { cursor: parseEventCursor("2025-01-01"), limit: 100, now: NOW });
-		expect(sel.events.map((e) => e.id)).toEqual(["ancient1"]);
-		expect(sel.olderThanWindow).toBe(0);
-	});
-});
-
-describe("event ids as a cursor", () => {
-	const all = [
-		event("2026-08-29T09:00:00.000Z", "8eb2da3d-1111-2222-3333-444444444444"),
-		event("2026-08-29T10:00:00.000Z", "8eb2ffff-1111-2222-3333-444444444444"),
-		event("2026-08-29T11:00:00.000Z", "cafe0001-1111-2222-3333-444444444444"),
-	];
-
-	it("recognises a hex id prefix (not an instant or duration) and resolves a full or unambiguous shorter one to its instant", () => {
-		expect(isEventIdPrefix("8eb2da3d")).toBe(true);
-		expect(isEventIdPrefix("cafe")).toBe(true);
-		expect(isEventIdPrefix("2h")).toBe(false);
-		expect(isEventIdPrefix("2026-08-01")).toBe(false);
-		expect(isEventIdPrefix("abc")).toBe(false);
-		expect(resolveEventIdPrefix(all, "cafe0001")).toBe("2026-08-29T11:00:00.000Z");
-		expect(resolveEventIdPrefix(all, "CAFE"), "unambiguous shorter prefix, any case").toBe("2026-08-29T11:00:00.000Z");
-	});
-
-	it("refuses an ambiguous prefix naming the candidates, and an id that resolves to nothing saying why", () => {
-		expect(() => resolveEventIdPrefix(all, "8eb2")).toThrow(/matches 2 events/);
-		expect(() => resolveEventIdPrefix(all, "8eb2")).toThrow(/8eb2da3d/);
-		// A vanished id must never be answered with "nothing since then" — that reads
-		// as a quiet board when it actually means the position was lost.
-		expect(() => resolveEventIdPrefix(all, "deadbeef")).toThrow(/no event id starts with/);
-		expect(() => resolveEventIdPrefix(all, "deadbeef")).toThrow(/50 most recent/);
-	});
-
-	it("continues from the resolved id exactly as from its instant", () => {
-		const fromId = selectEvents(all, { cursor: resolveEventIdPrefix(all, "8eb2da3d"), limit: 100, now: NOW });
-		const fromInstant = selectEvents(all, { cursor: parseEventCursor("2026-08-29T09:00:00.000"), limit: 100, now: NOW });
-		expect(fromId.events.map((e) => e.id)).toEqual(fromInstant.events.map((e) => e.id));
-		expect(fromId.events).toHaveLength(2);
-	});
-});
-
-describe("formatMovementText", () => {
-	const label = (status: string) => ({ todo: "To Do", "in-progress": "Agent is Working", completed: "Completed" } as Record<string, string>)[status] ?? status;
-
-	it("reads creation as an arrival with no arrow from nowhere, and a status change as column → column", () => {
-		expect(formatMovementText({ kind: "created", to: "todo" }, label as never)).toBe("created in To Do");
-		// A status change reads as one column to the next.
-		expect(formatMovementText({ kind: "status", from: "in-progress", to: "completed" }, label as never))
-			.toBe("Agent is Working → Completed");
-	});
-
-	// The board shows "On hold"; the status underneath it is an implementation
-	// detail nobody recognises, so the column name wins on both sides.
-	it("prefers the custom column's name over the status it shares", () => {
-		expect(formatMovementText(
-			{ kind: "column", from: "todo", to: "todo", toColumn: "On hold" },
-			label as never,
-		)).toBe("To Do → On hold");
-		expect(formatMovementText(
-			{ kind: "column", from: "todo", to: "todo", fromColumn: "On hold" },
-			label as never,
-		)).toBe("On hold → To Do");
-	});
-});

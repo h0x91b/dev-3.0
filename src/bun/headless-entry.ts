@@ -56,6 +56,8 @@ import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { cardMovesSettled } from "./pending-card-moves";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
+import { scheduleBrokenUploadCleanup } from "./uploaded-files";
+import { startMemoryLog } from "./memory-log";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime } from "./harness/runner";
@@ -569,6 +571,8 @@ startSelfUpdateWatch((name, payload) => {
 });
 
 scheduleStartupHostImagePrune();
+scheduleBrokenUploadCleanup();
+startMemoryLog();
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──
 startRateLimitMonitor((name, payload) => {

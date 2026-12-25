@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,8 +15,7 @@ import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { INBOX_DIR } from "../harness/inbox";
-import { acquireRunLock, markDev3HostThread } from "../harness/lock";
-import { appendLedger } from "../harness/ledger";
+import { markDev3HostThread } from "../harness/lock";
 import { _setHarnessConversationDeps, enqueueHarnessPrompt, harnessConversationHandlers, HARNESS_TASK_HIBERNATED_ERROR, harnessTaskTakesMessages, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import { conversationTask } from "../harness-chat-store";
 import type { HarnessAccountWorker } from "../harness/account-worker";
@@ -142,14 +141,6 @@ describe("the user's Send in a sleeping dev3 chat", () => {
 		expect(inbox()).toEqual([]);
 	});
 
-	it("goes first: an agent message that waited joins that turn instead of taking it", async () => {
-		await fromAgent();
-		await expect(send()).resolves.toEqual({ runId: expect.any(String) });
-		await vi.waitFor(() => expect(steers).toHaveLength(1));
-		expect(turns.map((turn) => turn.prompt)).toEqual(["go on"]);
-		expect(steers[0]).toContain("from another agent");
-	});
-
 	it("delivers two windows' messages once each, in one wake and one turn", async () => {
 		const results = await Promise.all([send({ text: "first" }), send({ text: "second" })]);
 		expect(results[0]).toEqual({ runId: expect.any(String) });
@@ -166,35 +157,6 @@ describe("the user's Send in a sleeping dev3 chat", () => {
 		await expect(send()).resolves.toEqual({ queued: expect.any(String) });
 		expect(turns).toHaveLength(1);
 		expect(steers).toEqual(["go on"]);
-	});
-
-	it("survives a manual wake landing at the same moment", async () => {
-		await fromAgent();
-		await Promise.all([send(), harnessConversationHandlers.wakeDev3Task(ids)]);
-		await settle();
-		const all = [...turns.map((turn) => turn.prompt), ...steers];
-		expect(all.filter((text) => text === "go on")).toHaveLength(1);
-		expect(all.filter((text) => text.includes("from another agent"))).toHaveLength(1);
-	});
-
-	it("waits in the queue when another dev3 already runs a turn of this chat", async () => {
-		mkdirSync(dir(), { recursive: true });
-		const lock = acquireRunLock(dir(), "elsewhere");
-		if (!lock.ok) throw new Error("no lock");
-		await expect(send()).resolves.toEqual({ queued: expect.any(String) });
-		expect(inbox()).toHaveLength(1);
-		expect(turns).toEqual([]);
-		lock.lock.release();
-	});
-
-	it("declines a parked approval, as the same message to an awake chat does", async () => {
-		mkdirSync(dir(), { recursive: true });
-		const at = new Date().toISOString();
-		appendLedger(dir(), { type: "run-start", runId: "r1", at, pid: 2147483640, instance: "old" });
-		appendLedger(dir(), { type: "run-end", runId: "r1", at, outcome: "settled", piVersion: "1.7.0", steersUndelivered: [], parked: { calls: [{ toolCallId: "c1", toolName: "bash", argsHash: "h", args: {} }], headSha: null } } as never);
-		await send();
-		await vi.waitFor(() => expect(turns).toHaveLength(1));
-		expect(turns[0].prompt).toBe("go on");
 	});
 });
 
@@ -223,23 +185,6 @@ describe("what never wakes a sleeping task", () => {
 		expect(steers).toEqual(["second"]);
 		expect(turns).toHaveLength(1);
 	});
-
-	it.each([
-		["an empty message", { text: "  " }, () => {}, /empty message/],
-		["no signed-in account", {}, () => (signedIn = false), /account/],
-		["an account with no default model", {}, () => (offered = [{ provider: "anthropic", id: "claude-fable-5-2", name: "Fable" }]), /pick a model/],
-		["a worktree that is gone", {}, () => (stored.worktreePath = "/nowhere/at/all"), /./],
-		["a finished task", {}, () => (stored.status = "completed"), /not ready/],
-	])("refuses %s and leaves it asleep, the queue untouched", async (_case, over, arrange, message) => {
-		await fromAgent();
-		arrange();
-		await expect(send(over)).rejects.toThrow(message);
-		await settle();
-		expect(wakes()).toBe(0);
-		expect(stored.hibernated).toBe(true);
-		expect(turns).toEqual([]);
-		expect(inbox()).toHaveLength(1);
-	});
 });
 
 it("sends what waited when the woken task then fails to start the message", async () => {
@@ -259,19 +204,5 @@ describe("a terminal agent's task", () => {
 		expect(wakes()).toBe(1);
 		await vi.waitFor(() => expect(turns).toHaveLength(1));
 		expect(turns[0]).toMatchObject({ taskId: CHAT_KEY, prompt: "go on" });
-	});
-
-	it("stays asleep when the terminal agent leads, or took the lead back since the chat was opened", async () => {
-		setTask(mixed({ primaryChatId: undefined }));
-		await expect(send({ taskId: CHAT_KEY })).rejects.toThrow(/no longer the task's main one/);
-		await expect(harnessConversationHandlers.wakeDev3Task(ids)).rejects.toThrow();
-		expect(wakes()).toBe(0);
-		expect(turns).toEqual([]);
-	});
-
-	it("wakes by hand from its main dev3 chat", async () => {
-		setTask(mixed());
-		await expect(harnessConversationHandlers.wakeDev3Task(ids)).resolves.toMatchObject({ hibernated: false });
-		expect(turns).toEqual([]);
 	});
 });

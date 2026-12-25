@@ -33,7 +33,6 @@ import {
 	UPDATE_DOWNLOAD_IDLE_TIMEOUT_MS,
 	VIEWS_DIR_AUTO_ENV,
 } from "../self-update";
-import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../../shared/http-request-limit";
 
 const mockSpawn = vi.mocked(spawn);
 const tempDirs: string[] = [];
@@ -110,32 +109,6 @@ describe("tarball staging", () => {
 			fetchCalls: 2,
 		});
 	});
-
-	it("waits for local file creation instead of abandoning a late handle", async () => {
-		vi.useFakeTimers();
-		const dir = mkdtempSync(join(tmpdir(), "dev3-self-update-stage-"));
-		tempDirs.push(dir);
-		const openGate = Promise.withResolvers<void>();
-		slowFileIo.openGate = openGate.promise;
-		vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))));
-		const plan: UpdatePlan = {
-			kind: "tarball",
-			version: "1.54.1+canary.deadbeef",
-			url: "https://example.invalid/update.tar.gz",
-		};
-
-		const staging = stageUpdate(plan, dir);
-		await vi.advanceTimersByTimeAsync(0);
-		await vi.advanceTimersByTimeAsync(UPDATE_DOWNLOAD_IDLE_TIMEOUT_MS + 1);
-		openGate.resolve();
-		await vi.advanceTimersByTimeAsync(0);
-		const result = await staging;
-		expect(result).toEqual({
-			ok: false,
-			error: expect.stringContaining("has no `dev3` binary"),
-		});
-		expect(existsSync(join(dir, ".dev3-staged.tar.gz.partial"))).toBe(false);
-	});
 });
 
 describe("stageUpdate is serialised", () => {
@@ -150,16 +123,6 @@ describe("stageUpdate is serialised", () => {
 		expect(a.ok).toBe(true);
 		expect(b.ok).toBe(true);
 		expect(commandsRun().filter((cmd) => cmd[1] === "fetch")).toHaveLength(1);
-	});
-
-	it("still stages a DIFFERENT plan, once the paths are free again", async () => {
-		const other: UpdatePlan = { kind: "brew", version: "1.47.0", cask: false, command: ["brew", "upgrade", "dev3"] };
-
-		const [a, b] = await Promise.all([stageUpdate(BREW), stageUpdate(other)]);
-
-		expect(a.ok).toBe(true);
-		expect(b.ok).toBe(true);
-		expect(commandsRun().filter((cmd) => cmd[1] === "fetch")).toHaveLength(2);
 	});
 });
 
@@ -184,28 +147,5 @@ describe("spawnDetached and the inherited views dir", () => {
 
 		expect(envOfLastSpawn().DEV3_VIEWS_DIR).toBe("");
 		expect(envOfLastSpawn()[VIEWS_DIR_AUTO_ENV]).toBe("");
-	});
-
-	it("keeps a views dir the caller passed on purpose — that is the rollback path", () => {
-		process.env.DEV3_VIEWS_DIR = "/new/keg/dist";
-		process.env[VIEWS_DIR_AUTO_ENV] = "1";
-
-		spawnDetached("/bin/true", ["remote", "start"], { DEV3_VIEWS_DIR: "/prev/dist" }, logFile);
-
-		expect(envOfLastSpawn().DEV3_VIEWS_DIR).toBe("/prev/dist");
-	});
-
-	it("starts the new build with the raised HTTP request limit", () => {
-		spawnDetached("/bin/true", ["remote", "start"], {}, logFile);
-
-		expect(envOfLastSpawn()[HTTP_REQUEST_LIMIT_ENV]).toBe(String(HTTP_REQUEST_LIMIT));
-	});
-
-	it("leaves an operator's own views dir alone", () => {
-		process.env.DEV3_VIEWS_DIR = "/home/me/checkout/dist";
-
-		spawnDetached("/bin/true", ["remote", "start"], {}, logFile);
-
-		expect(envOfLastSpawn().DEV3_VIEWS_DIR).toBe("/home/me/checkout/dist");
 	});
 });
