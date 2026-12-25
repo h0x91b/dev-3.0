@@ -12,6 +12,7 @@ export default function NotificationSettingsSection({
 	onQuestionsSoundToggle,
 	onReviewSoundToggle,
 	onFocusModeToggle,
+	onAgentMessageToastsToggle,
 	onWatchByDefaultToggle,
 }: {
 	t: TFunction;
@@ -20,8 +21,11 @@ export default function NotificationSettingsSection({
 	onQuestionsSoundToggle: (enabled: boolean) => void;
 	onReviewSoundToggle: (enabled: boolean) => void;
 	onFocusModeToggle: (enabled: boolean) => void;
+	onAgentMessageToastsToggle: (enabled: boolean) => void;
 	onWatchByDefaultToggle: (enabled: boolean) => void;
 }) {
+	const agentMessageToastsOn = globalSettings.agentMessageToasts !== false;
+
 	return (
 		<SettingsSection
 			title={t("settings.categoryNotifications")}
@@ -39,6 +43,22 @@ export default function NotificationSettingsSection({
 						onLabel={t("settings.on")}
 						offLabel={t("settings.off")}
 						onToggle={() => onFocusModeToggle(globalSettings.focusMode !== true)}
+					/>
+				</div>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="agent-message-toasts">
+				<div>
+					<p className="block text-fg text-sm font-semibold mb-2">
+						{t("settings.agentMessageToasts")}
+					</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.agentMessageToastsDesc")}</p>
+					<SettingsToggle
+						checked={agentMessageToastsOn}
+						ariaLabel={t("settings.agentMessageToasts")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onAgentMessageToastsToggle(!agentMessageToastsOn)}
 					/>
 				</div>
 			</SettingsEntry>

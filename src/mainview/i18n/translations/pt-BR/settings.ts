@@ -380,6 +380,8 @@ const settings = {
 	"settings.addExternalApp": "Adicionar app",
 	"settings.focusMode": "Modo foco",
 	"settings.focusModeDesc": "Pausa os avisos de atenção dos agentes — enfileira toasts, selos, eventos do visualizador e notificações nativas até o Modo foco terminar.",
+	"settings.agentMessageToasts": "Avisos de mensagens entre agentes",
+	"settings.agentMessageToastsDesc": "Mostra um aviso quando um agente escreve para outro. Se desativar, as mensagens continuam chegando aos agentes.",
 	"settings.browserNotifications": "Notificações do navegador",
 	"settings.browserNotificationsDesc": "Mostra notificações da área de trabalho a partir desta aba do navegador (dev3 notify --desktop e atualizações de tarefas acompanhadas). Exige um contexto seguro (túnel HTTPS ou localhost).",
 	"settings.browserNotificationsEnable": "Ativar notificações do navegador",
