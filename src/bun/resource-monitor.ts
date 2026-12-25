@@ -5,6 +5,7 @@ import type { MemoryTaskConsumer, ResourceUsage, SystemLoadSnapshot, SystemMemor
 import { collectProcessInfo, collectDescendants, getAllSessionPanePids, listNativeTaskIds, nativeTaskPids } from "./port-scanner";
 import { DEFAULT_TMUX_SOCKET, devServerSessionForTaskSession, parseDev3SessionName, TASK_SESSION_PREFIX } from "./tmux";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { shutdownCaffeinate, startSleepInhibitWatch } from "./caffeinate";
 import { probeMemoryFacts } from "./system-memory-probe";
 import { classifyPressure, groupConsumers, isSwapping, median, type RawConsumer } from "./system-memory";
@@ -427,7 +428,7 @@ async function poll() {
 
 function schedulePoll(delayMs: number): void {
 	if (pollTimer) clearTimeout(pollTimer);
-	pollTimer = setTimeout(() => void poll(), delayMs);
+	pollTimer = setTimeout(() => void traceJob("resource poll", poll), delayMs);
 }
 
 /** Restart the loop if a tick is stuck or nothing is scheduled. Silent while healthy. */

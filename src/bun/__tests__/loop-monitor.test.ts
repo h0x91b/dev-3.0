@@ -7,6 +7,7 @@ const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() }) }));
 
 import { _stopLoopMonitorForTests, stallCause, startLoopMonitor } from "../loop-monitor";
+import { traceBlocking } from "../stall-breadcrumbs";
 import type { ThreadScheduling, ThreadState } from "../thread-scheduling";
 
 const normal = (cpuMs: number): ThreadState => ({ cpuMs, priority: 47, maxPriority: 63 });
@@ -37,7 +38,7 @@ describe("stallCause", () => {
 
 describe("startLoopMonitor", () => {
 	let state = normal(0);
-	const scheduling: ThreadScheduling = { raise: () => true, thread: () => ({ ...state }), footprintMb: () => 463 };
+	const scheduling: ThreadScheduling = { threadId: "7", raise: () => true, thread: () => ({ ...state }), footprintMb: () => 463 };
 	const probe = vi.fn(async () => "starved" as "starved" | "slept");
 
 	beforeEach(() => {
@@ -64,6 +65,17 @@ describe("startLoopMonitor", () => {
 		await stall(1_000);
 		expect(warn).toHaveBeenCalledExactlyOnceWith("Event loop stall detected", { stallMs: 1_000, tickMs: 250, cause: "busy", threadCpuMs: 900, priority: 47, maxPriority: 63, load: 75, footprintMb: 463 });
 		expect(probe, "a short stall costs no process").not.toHaveBeenCalled();
+	});
+
+	it("names the work of the stall and not what ran before it", async () => {
+		startLoopMonitor(scheduling, probe);
+		traceBlocking("sync tmux", () => vi.setSystemTime(Date.now() + 100));
+		await vi.advanceTimersByTimeAsync(250);
+		const work = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(700);
+		traceBlocking("sync git status", () => {});
+		work.mockRestore();
+		await stall(700);
+		expect(warn).toHaveBeenCalledExactlyOnceWith("Event loop stall detected", expect.objectContaining({ blocking: [{ name: "sync git status", ms: 700 }] }));
 	});
 
 	it("names sleep for a long gap only when the machine slept in it", async () => {

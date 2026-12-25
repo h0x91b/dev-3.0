@@ -62,6 +62,7 @@ import {
 // module ↔ barrel import cycle is resolved safely at call time.
 import { getPushMessage, pushAgentMessage, pushCliAttention, pushCliToast } from "./rpc-handlers";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { restartGate } from "./restart-gate";
 import { withdrawCompletionRequest } from "./agent-requests";
 import { noteLastWord } from "./task-last-word";
@@ -1230,7 +1231,7 @@ const TICK_MARGIN_MS = 50;
 function scheduleNextTick(): void {
 	timer = setTimeout(() => {
 		scheduleNextTick();
-		void runScheduledMessageTick();
+		void traceJob("message tick", runScheduledMessageTick);
 	}, TICK_INTERVAL_MS - ((Date.now() - TICK_MARGIN_MS) % TICK_INTERVAL_MS));
 }
 

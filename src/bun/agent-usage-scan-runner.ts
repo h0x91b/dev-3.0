@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { executeAgentUsageScan, type AgentUsageScanJob, type AgentUsageScanResult } from "./agent-usage-scan";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 
 const log = createLogger("agent-usage");
 
@@ -42,7 +43,8 @@ function runInWorker(path: string, job: AgentUsageScanJob): Promise<AgentUsageSc
 /** One scan at a time: a second one would read the same files and hold a second share of memory. */
 export function runAgentUsageScan(job: AgentUsageScanJob): Promise<AgentUsageScanResult> {
 	const scan = lastScan.then(() => {
-		if (workerPath && existsSync(workerPath)) return runInWorker(workerPath, job);
+		const path = workerPath;
+		if (path && existsSync(path)) return traceJob("usage scan", () => runInWorker(path, job));
 		if (workerPath && !warnedMissing) {
 			warnedMissing = true;
 			log.warn("Usage worker missing; scanning on the host thread");

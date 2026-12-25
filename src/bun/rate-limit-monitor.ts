@@ -55,10 +55,13 @@ import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeA
 import { withClaudeMeasurements } from "../shared/claude-usage-evidence";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
+import { traceBlocking, traceJob } from "./stall-breadcrumbs";
 import { loadSettings } from "./settings";
 
 const log = createLogger("rate-limit-monitor");
 const POLL_INTERVAL_MS = 30_000;
+/** The poll's synchronous reads, as the stall log names them. */
+const CRUMB = "rate-limit files";
 /** Avoid spawning app-server and hitting the account endpoint every poll. */
 const CODEX_LIVE_REFRESH_MS = 5 * 60_000;
 /** One usage request per Kimi provider per interval, success or not. */
@@ -617,7 +620,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
-	readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds).forEach(addSnapshot);
+	traceBlocking(CRUMB, () => readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds)).forEach(addSnapshot);
 
 	for (const name of listJsonFiles(AGY_RATE_LIMITS_DIR)) addSnapshot(readAgySnapshot(join(AGY_RATE_LIMITS_DIR, name)));
 
@@ -625,7 +628,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	// with a rollout written in the activity window; querying app-server itself
 	// must not make an idle account look active.
 	for (const root of codexSessionRoots()) {
-		const latestRollout = findLatestCodexRollout(root.sessions);
+		const latestRollout = traceBlocking(CRUMB, () => findLatestCodexRollout(root.sessions));
 		if (!latestRollout) continue;
 		let rolloutMtime = 0;
 		try {
@@ -634,7 +637,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 			continue;
 		}
 		if (rolloutMtime < now - RATE_LIMIT_ACTIVITY_WINDOW_MS) continue;
-		const rollout = readCodexSnapshot(root.sessions, root.accountId);
+		const rollout = traceBlocking(CRUMB, () => readCodexSnapshot(root.sessions, root.accountId));
 		const live = await readCodexLiveSnapshot(root, now);
 		const combined = mergeCodexRateLimitSnapshots(rollout, live);
 		if (combined) {
@@ -660,7 +663,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	const snapshots = [...byAccount.values()].sort(
 		(a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a),
 	);
-	const sessions = await attachTaskIdentity(readClaudeSessionDumps(CLAUDE_SESSION_STATS_DIR, now));
+	const sessions = await attachTaskIdentity(traceBlocking(CRUMB, () => readClaudeSessionDumps(CLAUDE_SESSION_STATS_DIR, now)));
 	const report: AgentRateLimitsReport = {
 		snapshots,
 		sessions,
@@ -712,6 +715,8 @@ function reportKey(report: AgentRateLimitsReport): string {
 		);
 }
 
+const tracedPoll = () => traceJob("rate-limit poll", poll);
+
 async function poll() {
 	try {
 		if (!pushMessageFn) return;
@@ -724,14 +729,14 @@ async function poll() {
 	} catch (err) {
 		log.error("Rate-limit poll cycle failed", { error: String(err) });
 	} finally {
-		pollTimer = setTimeout(poll, POLL_INTERVAL_MS);
+		pollTimer = setTimeout(tracedPoll, POLL_INTERVAL_MS);
 	}
 }
 
 export function startRateLimitMonitor(push: PushMessageFn): void {
 	pushMessageFn = push;
 	log.info("Rate-limit monitor started", { intervalMs: POLL_INTERVAL_MS });
-	pollTimer = setTimeout(poll, 3_000); // first read shortly after startup
+	pollTimer = setTimeout(tracedPoll, 3_000); // first read shortly after startup
 }
 
 export function stopRateLimitMonitor(): void {

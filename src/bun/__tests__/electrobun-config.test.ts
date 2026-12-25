@@ -54,6 +54,7 @@ describe("electrobun bundled resources", () => {
 			["clipboard-image-worker", ["../index.ts"], "cause: Linux clipboard reads fell back to the host thread in packaged builds. fix: configureClipboardImageWorker with the workers/ path"],
 			["background-commands-worker", ["../index.ts"], "cause: a background command's output is read on the host thread in packaged builds. fix: configureCommandThread with the workers/ path"],
 			["agent-usage-worker", ["../index.ts"], "cause: usage scans run on the host thread in packaged builds. fix: configureAgentUsageWorker with the workers/ path"],
+			["stall-watch-worker", ["../index.ts"], "cause: stalls are logged without a stack in packaged builds. fix: startStallWatch with the workers/ path"],
 		];
 		for (const [worker, entries, hint] of workers) {
 			expect(workerSources).toContain(`${worker}.ts`);

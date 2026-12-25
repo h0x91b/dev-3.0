@@ -57,6 +57,7 @@ import { hasMergeOfferHold, mergeOfferHeld, runPrWatches } from "../pr-watch-run
 import { completionAskAbsorbsMergeOffer, endDeclineSettling } from "../agent-requests";
 import { branchPrWatches, pinnedPrNumbers } from "../../shared/pr-watch";
 import { forgetEarlierPrRefreshExcept, refreshEarlierPullRequests } from "./earlier-pr-refresh";
+import { traceJob } from "../stall-breadcrumbs";
 
 // Bound PR reads so a slow GitHub connection cannot stall status updates.
 export const PR_DETECTION_TIMEOUT_MS = 15_000;
@@ -291,7 +292,7 @@ export function startMergeDetectionPoller(): void {
 		if (mergeTickRunning) return;
 		mergeTickRunning = true;
 		try {
-			await checkMergedBranches();
+			await traceJob("merge poll", checkMergedBranches);
 		} catch (err) {
 			log.error("Merge detection poller error", { error: String(err) });
 		} finally {
@@ -524,7 +525,7 @@ export function startPRDetectionPoller(): void {
 	stopPRDetectionPoller();
 	const POLL_INTERVAL = PR_POLL_INTERVAL_MS;
 
-	prPollerInterval = setInterval(() => void runPRDetectionTick(), POLL_INTERVAL);
+	prPollerInterval = setInterval(() => void traceJob("PR poll", runPRDetectionTick), POLL_INTERVAL);
 
 	log.info("PR detection poller started", { intervalMs: POLL_INTERVAL });
 }

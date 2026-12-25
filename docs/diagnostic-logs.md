@@ -20,7 +20,7 @@ Turn on **Settings → System → Advanced Experience → Record app freezes (ma
 
 The change applies immediately, in both directions: turning it on starts the collector in the running app, and turning it off stops it before the next second's heartbeat. Files already written are not deleted — they stay until the five-session rotation below drops them. Turning it off and on again starts a fresh session, which also resets the per-run sample budget.
 
-This switch is opt-in on every channel, including canary. It starts a macOS-only worker outside the host JavaScript loop; on Linux and Windows the row says so and the switch does nothing. In remote/browser mode the row still describes the **host** machine, because that is the one that freezes. The daily app log confirms activation with `[freeze-diagnostics] Local freeze diagnostics enabled`. Without the switch there is no worker, process inspection, or stack sampling. The switch does not enable general debug logging or send anything to a telemetry service.
+This switch is opt-in on every channel, including canary. It starts a macOS-only worker outside the host JavaScript loop; on Linux and Windows the row says so and the switch does nothing. In remote/browser mode the row still describes the **host** machine, because that is the one that freezes. The daily app log confirms activation with `[freeze-diagnostics] Local freeze diagnostics enabled`. Without the switch this collector does not run; the stall log below is separate and always on. The switch does not enable general debug logging or send anything to a telemetry service.
 
 Records are under `~/.dev3.0/logs/freeze/` (or `DEV3_LOG_DIR/freeze`):
 
@@ -42,6 +42,28 @@ bun src/bun/__tests__/freeze-diagnostics.bun-e2e.ts
 ```
 
 The fixture copies the packaged worker resources into a temporary directory, blocks its own host loop for nine seconds, and requires a detection timestamp inside that interval plus a real native stack sample.
+
+## Event loop stalls
+
+One thread serves every click, terminal byte and CLI call of the desktop app. When it is stuck for half a second or more, the daily log gets a `[loop] Event loop stall detected` line, written once the thread moves again. Two of its fields say what dev3 was doing:
+
+- `blocking`: synchronous work that held the thread, with its total time in the stall and how often it ran. `start git status` is the time macOS took to start that process, `sync tmux` a call that waited for a process, `log write` appending to this log, `board parse` / `board encode` the JSON of `tasks.json`.
+- `inFlight`: asynchronous jobs open during the stall, such as `worktree clone`, `board write`, `git worktree` or `rate-limit poll`, with how long the longest had been going. They ran beside the stall; that alone does not make them its cause.
+
+Names are fixed words from the code. A program that is not on a short list is `other`, and no path, argument, project or title is written.
+
+On macOS a worker also saves the native stack of the stuck thread. It watches a counter the thread increments four times a second; after 750 ms without a change it runs `/usr/bin/sample` on dev3's own process for one second. That gives one stack per stall and at most one every two minutes, in `~/.dev3.0/logs/stalls/` (or `DEV3_LOG_DIR/stalls`): the newest 30 files, at most 1 MiB each. `[stall-watch] Saved the stack of an event loop stall` in the daily log names the file.
+
+The file starts with the thread that runs dev3's JavaScript. Bun is stripped, so its frames and the JavaScript show as `???`; the last named frame is the system call or lock the thread waits in, and the log line of the same moment names the work. The files stay on this machine and dev3 sends them nowhere. They can contain paths of loaded libraries, so look one over before sharing it.
+
+A stall shorter than about a second is over before `sample` is attached and gets only the log line. Linux and Windows get the log line only, and `dev3 remote` has neither.
+
+Verification blocks a disposable process, never the running app. The second form runs it under another Bun binary, such as a copy of the signed one from a release:
+
+```sh
+bun src/bun/__tests__/stall-watch.bun-e2e.ts
+bun src/bun/__tests__/stall-watch.bun-e2e.ts /tmp/copy-of/bun
+```
 
 ## Page memory log (macOS)
 

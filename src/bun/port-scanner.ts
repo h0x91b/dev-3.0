@@ -4,6 +4,7 @@ import { tmux, TASK_SESSION_PREFIX, DEV_SERVER_SESSION_PREFIX, devServerSessionF
 import { getPortAssignments } from "./port-pool";
 import { resolveOperationalProjectConfig } from "./repo-config";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { runProbeText } from "./probe-spawn";
 import { LISTEN_SCAN_TIMEOUT_MS, runLsof } from "./lsof-scan";
 import { cleanupTaskTunnels } from "./port-tunnels";
@@ -682,7 +683,7 @@ function nextPollDelayMs(): number {
 function armPoll(delayMs: number): void {
 	if (pollTimer) clearTimeout(pollTimer);
 	const generation = pollGeneration;
-	pollTimer = setTimeout(() => void poll(generation), delayMs);
+	pollTimer = setTimeout(() => void traceJob("port scan", () => poll(generation)), delayMs);
 }
 
 async function poll(generation: number) {

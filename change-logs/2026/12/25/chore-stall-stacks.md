@@ -1,0 +1,1 @@
+When the app freezes for half a second or more, its local log now names the work that was running, and on macOS a separate thread saves the stack of the stuck one. The files stay on your machine, in the `stalls` folder of the dev3 logs.
