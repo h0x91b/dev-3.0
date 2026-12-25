@@ -11,6 +11,7 @@ import { timeoutText } from "./ask-user";
 import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
+import { ledgerCursor } from "./ledger-cursor";
 
 /** Open at once in one conversation: past it the agent is told to work with what it has. */
 export const MAX_OPEN_QUESTIONS = 8;
@@ -54,6 +55,15 @@ interface Entry extends OpenQuestion {
 	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; fromChat?: true };
 }
 
+/** What the records say, before it is shown. */
+interface QuestionFold {
+	entries: Map<string, Entry>;
+	told: Set<string>;
+	dropped: Set<string>;
+}
+
+const foldRecords = ledgerCursor(foldQuestions);
+
 /** The last state of each records array: a reader hands out the same one until the ledger changes. */
 const states = new WeakMap<readonly LedgerRecord[], QuestionState>();
 
@@ -63,21 +73,29 @@ export function questionState(records: readonly LedgerRecord[]): QuestionState {
 	return state;
 }
 
-function buildState(records: readonly LedgerRecord[]): QuestionState {
-	const current = currentConversation(records);
-	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
-	const entries = new Map<string, Entry>();
-	const told = new Set(inboxLedgerState(current).taken);
-	const dropped = new Set<string>();
-	for (const legacy of legacySettledQuestions(current)) {
+/** `records` after `base`, which stays as it is: an entry of it is copied before it changes. */
+function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord[]): QuestionFold {
+	const unreached = new Set(records.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
+	const entries = new Map<string, Entry>(base?.entries);
+	const inBase = new Set(base?.entries.values());
+	const writable = (entry: Entry): Entry => {
+		if (!inBase.has(entry)) return entry;
+		const copy = { ...entry };
+		entries.set(copy.id, copy);
+		return copy;
+	};
+	const told = new Set(base?.told);
+	for (const notice of inboxLedgerState(records).taken) told.add(notice);
+	const dropped = new Set(base?.dropped);
+	for (const legacy of legacySettledQuestions(records)) {
 		entries.set(legacy.toolCallId, {
 			id: legacy.toolCallId, toolCallId: legacy.toolCallId, question: legacy.question, options: [], waited: false,
 			settled: { outcome: legacy.outcome, at: legacy.at, reason: legacy.reason, notice: legacy.notice },
 		});
 	}
-	const pending = legacyQuestion(current);
+	const pending = legacyQuestion(records);
 	if (pending && !entries.has(pending.toolCallId)) entries.set(pending.toolCallId, { ...pending, id: pending.toolCallId, waited: false });
-	for (const record of current) {
+	for (const record of records) {
 		if (record.type === "question-told") told.add(record.notice);
 		else if (record.type === "run-start" && !unreached.has(record.runId)) {
 			for (const notice of record.told ?? []) told.add(notice);
@@ -87,12 +105,12 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}) });
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
-			if (entry?.settled?.notice) entry.settled.notice = record.notice;
+			if (entry?.settled?.notice) writable(entry).settled = { ...entry.settled, notice: record.notice };
 		} else if (record.type === "question-answered" || record.type === "question-timeout" || record.type === "question-closed" || record.type === "question-wait-over") {
-			const entry = entries.get(record.id);
-			if (!entry || entry.settled) continue;
+			const found = entries.get(record.id);
+			if (!found || found.settled || (record.type === "question-timeout" && !found.deadline)) continue;
+			const entry = writable(found);
 			if (record.type === "question-timeout") {
-				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
 			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.fromChat ? { fromChat: true as const } : {}) };
@@ -100,15 +118,20 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			delete entry.deadline;
 		}
 	}
+	return { entries, told, dropped };
+}
+
+function buildState(records: readonly LedgerRecord[]): QuestionState {
+	const { entries, told, dropped } = foldRecords(currentConversation(records));
 	const state = { open: [] as OpenQuestion[], settled: [] as HarnessSettledQuestion[], notices: [] as QuestionNotice[] };
 	const topicOf = topicResolver(records);
 	for (const entry of entries.values()) {
 		if (dropped.has(entry.id)) continue;
-		if (entry.topicId) entry.topicId = topicOf(entry.topicId);
+		const topicId = entry.topicId && topicOf(entry.topicId);
 		const { recorded: _recorded, waited, timeout, settled, ...question } = entry;
 		const about = { id: entry.id, toolCallId: entry.toolCallId, question: entry.question, waited };
 		if (!settled) {
-			state.open.push(question);
+			state.open.push(topicId ? { ...question, topicId } : question);
 			if (timeout && !told.has(timeout.notice)) state.notices.push({ ...about, notice: timeout.notice, kind: "timeout" });
 			continue;
 		}
@@ -120,7 +143,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(entry.items ? { items: entry.items } : {}),
 			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
 			...(settled.picks ? { picks: settled.picks } : {}),
-			...(entry.topicId ? { topicId: entry.topicId, question: entry.question, ...(settled.fromChat ? { fromChat: true as const } : {}) } : {}),
+			...(topicId ? { topicId, question: entry.question, ...(settled.fromChat ? { fromChat: true as const } : {}) } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
 		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}) });
