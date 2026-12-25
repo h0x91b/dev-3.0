@@ -50,6 +50,11 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		expect(runsOnlyInItsTurn("reply_in_discussion", "<inline:dev3-discussions>")).toBe(true);
 	});
 
+	it("lets only dev3's own terminal reader run without an approval", () => {
+		expect(isGatedTool("read_terminal", "<inline:dev3-terminal>")).toBe(false);
+		expect(isGatedTool("read_terminal", "/some/extension.ts")).toBe(true);
+	});
+
 	it("hashes arguments independent of key order, and apart from any change", () => {
 		expect(argsHash({ b: 1, a: { d: 2, c: [3, { f: 4, e: 5 }] } })).toBe(argsHash({ a: { c: [3, { e: 5, f: 4 }], d: 2 }, b: 1 }));
 		expect(argsHash({ command: "ls" })).not.toBe(argsHash({ command: "ls -a" }));

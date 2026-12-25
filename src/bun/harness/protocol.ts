@@ -8,6 +8,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
+import type { HarnessTerminalCall, HarnessTerminalReply } from "./terminal-tool";
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
@@ -148,6 +149,8 @@ export interface HarnessTurnRequest {
 	messageOffers?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
+	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */
+	terminal?: true;
 	/** What the subagents whose results `prompt` carries spent: kept in the session beside it. */
 	spend?: HarnessSpend[];
 }
@@ -334,6 +337,8 @@ export type HostToWorker =
 	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
 	/** The host's answer to the turn's `image-gen` call `callId`: never a credential. */
 	| { op: "image-gen-reply"; callId: string; reply: HarnessImageGenReply }
+	/** The host's answer to the turn's `terminal` call `callId`. */
+	| { op: "terminal-reply"; callId: string; reply: HarnessTerminalReply }
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
@@ -431,6 +436,8 @@ export type WorkerToHost =
 	/** An `image_gen` call; the host answers with `image-gen-reply`. `image-gen-cancel` stops the one still open. */
 	| { type: "image-gen"; runId: string; callId: string; call: HarnessImageGenCall }
 	| { type: "image-gen-cancel"; runId: string; callId: string }
+	/** A `read_terminal` call; the host answers with `terminal-reply`. */
+	| { type: "terminal"; runId: string; callId: string; call: HarnessTerminalCall }
 	/** An `offer_task_message` or `show_permission_requests` call; the host answers with `message-offer-reply`. */
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessCardCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */

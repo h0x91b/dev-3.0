@@ -135,7 +135,10 @@ function NewTerminalItem() {
 				className={`${SHEET_ROW_CLASS} disabled:opacity-50`}
 			>
 				<NewTerminalIcon className="h-5 w-5 shrink-0 text-accent-emphasis" />
-				<span className="flex-1 text-sm font-medium">{t("userTerminal.new")}</span>
+				<span className="flex-1">
+					<span className="block text-sm font-medium">{t("userTerminal.new")}</span>
+					<span className="block text-xs text-fg-2">{t("userTerminal.newHint")}</span>
+				</span>
 			</button>
 		);
 	}

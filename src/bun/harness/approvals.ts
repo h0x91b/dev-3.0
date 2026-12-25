@@ -23,6 +23,8 @@ export const TASK_WATCH_EXTENSION = "dev3-task-watch";
 export const SKILLS_EXTENSION = "dev3-skills";
 export const OFFER_EXTENSION = "dev3-message-offer";
 export const DISCUSSION_EXTENSION = "dev3-discussions";
+export const TERMINAL_EXTENSION = "dev3-terminal";
+export const READ_TERMINAL_TOOL = "read_terminal";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins and the tools
@@ -60,6 +62,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["offer_task_message", `<inline:${OFFER_EXTENSION}>`],
 	// Shows the user other agents' permission requests; only their click answers one.
 	["show_permission_requests", `<inline:${OFFER_EXTENSION}>`],
+	// Reads the task's own terminal tabs and can type nothing there.
+	[READ_TERMINAL_TOOL, `<inline:${TERMINAL_EXTENSION}>`],
 	// Words for the user in a thread they opened, and nothing else.
 	["reply_in_discussion", `<inline:${DISCUSSION_EXTENSION}>`],
 ]);

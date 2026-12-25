@@ -16,6 +16,7 @@ import type { HarnessAccountWorker } from "./account-worker";
 import { answers, type LiveApproval, liveApproval } from "./approval-view";
 import { visibleSummary } from "./approvals";
 import type { HarnessImageGenCall, HarnessImageGenHost } from "./image-gen-tool";
+import type { HarnessTerminalHost } from "./terminal-tool";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
@@ -85,6 +86,8 @@ export interface SubagentChat {
 	ended: () => Promise<void>;
 	/** Image generation for the chat's workers, on the user's own setting; absent: none. */
 	imageGen?: HarnessImageGenHost;
+	/** The task's terminal, for the chat's workers; absent: none. */
+	terminal?: HarnessTerminalHost;
 	/** The task's worktree, where a worker's source images are. */
 	worktreePath?: string;
 	/** Whether the chat's account pays the provider by subscription: for a child from before roles had accounts. */
@@ -383,7 +386,7 @@ export class SubagentDesk {
 				const { worker } = opened;
 				child.worker = worker;
 				if (attempt === 1) started();
-				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child));
+				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child), undefined, child.request.terminal ? child.chat.terminal?.call : undefined);
 			} catch (error) {
 				return unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error));
 			}

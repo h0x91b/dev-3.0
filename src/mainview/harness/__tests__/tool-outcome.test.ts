@@ -9,6 +9,7 @@ describe("toolSummary for pi's search tools", () => {
 		expect(toolSummary("ls", { path: "src/bun" })).toBe("src/bun");
 		expect(toolSummary("ls", {})).toBe(".");
 	});
+
 });
 
 const ok = (text: string, extra = {}) => ({ text, isError: false, ...extra });

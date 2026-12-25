@@ -38,6 +38,7 @@ import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harn
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
 import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
+import { type HarnessTerminalCall, TerminalCalls } from "../harness/terminal-tool";
 import { type HarnessCardCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
@@ -50,6 +51,7 @@ import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
+const terminalCalls = new TerminalCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
 /** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
 const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
@@ -352,6 +354,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		imageGenCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "terminal-reply") {
+		terminalCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "discussion-reply") {
 		discussionCalls.reply(request.callId, request.reply);
 		return;
@@ -460,6 +466,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(request.request.messageOffers ? { callOffer: (call: HarnessCardCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
 			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
+			...(request.request.terminal ? { readTerminal: (call: HarnessTerminalCall) => terminalCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError, auth: catalogAuth(pi, runtime, authState) });
 				applyAnthropicFloor(runtime);
@@ -475,6 +482,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	askCalls.endRun(runId);
 	offerCalls.endRun(runId);
 	imageGenCalls.endRun(runId);
+	terminalCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
 	commandCalls.endRun(runId);
