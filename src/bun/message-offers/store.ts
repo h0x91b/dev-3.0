@@ -4,7 +4,7 @@
  * A claim with no result means nobody knows whether the text went, so it is never sent again.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OfferNotSentReason, OfferSentMode } from "../../shared/message-offers";
 import type { ScheduledMessageAuthor, TaskStatus } from "../../shared/types";
@@ -77,6 +77,26 @@ export function readOffer(dir: string, id: string): StoredOffer | null {
 	const offer = readJson<StoredOffer>(`${base(dir, id)}.json`);
 	return offer?.version === 1 && offer.id === id ? offer : null;
 }
+
+/** The offers made since `since`, by id. An offer's file is written once. */
+export function recentOffers(dir: string, since: number): StoredOffer[] {
+	const folder = join(dir, "message-offers");
+	if (!existsSync(folder)) return [];
+	return readdirSync(folder).flatMap((name) => {
+		const id = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
+		if (!isOfferId(id) || (statSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) return [];
+		return readOffer(dir, id) ?? [];
+	});
+}
+
+const awayPath = (dir: string, id: string) => `${base(dir, id)}.away`;
+
+/** The user does not want to be reminded of it. */
+export function putAway(dir: string, id: string): void {
+	writeFileSync(awayPath(dir, id), "");
+}
+
+export const isPutAway = (dir: string, id: string): boolean => existsSync(awayPath(dir, id));
 
 /** The newest click on the offer, or null. A dead process's unfinished send reads as unknown. */
 export function lastAttempt(dir: string, id: string, alive: (pid: number) => boolean = pidAlive): Attempt | null {

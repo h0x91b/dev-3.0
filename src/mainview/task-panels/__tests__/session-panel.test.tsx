@@ -4,6 +4,8 @@ import type { Context } from "cordis";
 import type { ReactNode } from "react";
 import type { BranchStatus, Project, Task } from "../../../shared/types";
 import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../../../shared/harness-conversation";
+import type { WaitingCard } from "../../../shared/waiting-cards";
+import { registerCardReveal } from "../../harness/waiting-cards";
 import { I18nProvider } from "../../i18n";
 import { ApprovalCard } from "../../harness/HarnessApproval";
 import { QuestionCard, QuestionRecord } from "../../components/HarnessConversationView";
@@ -25,6 +27,7 @@ const { request } = vi.hoisted(() => ({
 		getBranchStatus: vi.fn(),
 		getHarnessUsage: vi.fn(),
 		listHarnessModels: vi.fn(),
+		getWaitingCards: vi.fn(),
 	},
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -194,6 +197,25 @@ describe("Session panel", () => {
 		expect(coveredAtFocus).toBe(false);
 		sessionStorage.clear();
 		_resetHarnessChatSelectionForTests();
+	});
+
+	it("lists the chat's waiting cards around its question, counts them, and takes the reader to one", async () => {
+		const card = (kind: "permission" | "offer", seq: number): WaitingCard => ({ kind, key: `${kind}:${seq}`, cardId: `c${seq}`, entryId: "e", since: "", ask: "command", task: { projectId: "p1", taskId: `t${seq}`, seq, variantIndex: null, title: `Task ${seq}` } }) as WaitingCard;
+		request.getWaitingCards.mockImplementation(async ({ kind }: { kind: "permission" | "offer" }) => [card(kind, kind === "permission" ? 7 : 8)]);
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [{ id: "q", toolCallId: "q", question: "Which fix?", options: [] }], settled: [] } }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		const reveal = vi.fn();
+		const stop = registerCardReveal("t1", reveal);
+		renderPanel();
+		await waitFor(() => expect(screen.getAllByTestId("session-waiting-card")).toHaveLength(2));
+		const section = screen.getByTestId("session-waiting");
+		expect([...section.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["#7 asks for permission · Task 7", "Answer: Which fix?", "Message to #8 not sent · Task 8"]);
+		expect(within(section).getByRole("heading")).toHaveTextContent("Waiting on you · 3");
+		await waitFor(() => expect(decisionCount("t1")).toBe(3));
+		fireEvent.click(screen.getAllByTestId("session-waiting-card")[1]);
+		expect(reveal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: "offer:8" }));
+		stop();
+		request.getWaitingCards.mockReset();
 	});
 
 	it("opens a reference in the waiting question apart from the row", async () => {

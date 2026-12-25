@@ -72,7 +72,7 @@ it("no CLI socket method reaches the click: an agent cannot press it", async () 
 	const bun = join(import.meta.dirname, "../..");
 	const sources = [join(bun, "cli-socket-server.ts"), ...readdirSync(join(bun, "cli-socket")).filter((name) => name.endsWith(".ts")).map((name) => join(bun, "cli-socket", name))];
 	const text = sources.map((path) => readFileSync(path, "utf8")).join("\n");
-	expect(Object.keys(messageOfferHandlers)).toEqual(["getMessageOffer", "sendMessageOffer"]);
+	expect(Object.keys(messageOfferHandlers)).toEqual(["getMessageOffer", "sendMessageOffer", "putAwayMessageOffer"]);
 	expect(text).not.toMatch(/message-offers|MessageOffer|sendOffer/);
 	expect(Object.keys(permissionRequestHandlers)).toEqual(["getPermissionCard", "answerPermission", "releasePermission", "showNextPermission"]);
 	expect(text).not.toMatch(/permission-requests\/service|answerPermission|permissionRegistry\.(answer|release)/);

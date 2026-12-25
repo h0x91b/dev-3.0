@@ -18,6 +18,9 @@ import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
+import { WaitingLine, waitingCardText } from "../harness/WaitingLine";
+import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/waiting-cards";
+import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
@@ -1025,8 +1028,16 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		onFailed: (side) => toast.error(t(side === "previous" ? "harness.olderFailed" : "harness.newerFailed")),
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
 	});
-	jumpMoved.current = onJumpMove;
 	const chatSession = state.status === "ready" ? state.conversation.sessionId : undefined;
+	const { reveal: showWaitingCard, onMove: onRevealMove } = useWaitingCardReveal({ projectId, taskId, sessionId: chatSession, paging, view, onFailed: () => toast.error(t("waitingCards.showFailed")) });
+	jumpMoved.current = () => {
+		onJumpMove();
+		onRevealMove();
+	};
+	const waitingCards = useWaitingCards(projectId, taskId);
+	const seenCards = useSeenCards();
+	const awayCards = useMemo(() => waitingCards.filter(({ key }) => !seenCards.has(key)), [waitingCards, seenCards]);
+	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
 	const revealAnchor = useCallback(async (anchor: HarnessDiscussionAnchor) => {
 		if (!chatSession) return;
 		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
@@ -1246,6 +1257,15 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		for (const question of fresh) announced.current.add(question.id);
 		setAnnouncement(fresh.map((question) => t("harness.questionAnnounce", { question: plainRefs(question.question) })).join(" "));
 	}, [openQuestions, t]);
+	const announcedCards = useRef(new Set<string>());
+	const [newestCard, setNewestCard] = useState<string | null>(null);
+	useEffect(() => {
+		const fresh = waitingCards.filter(({ key }) => !announcedCards.current.has(key));
+		if (fresh.length === 0) return;
+		for (const { key } of fresh) announcedCards.current.add(key);
+		setNewestCard(fresh[fresh.length - 1].key);
+		setAnnouncement(fresh.map((card) => `${waitingCardText(t, card)}: ${card.task.title}`).join(". "));
+	}, [waitingCards, t]);
 	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
 	// A live confirm's calls may still run under their own ids; only a parked or decided batch is held.
 	const heldIds = useMemo(() => {
@@ -1709,7 +1729,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				{announcement}
 			</p>
 			{replyComments.dock}
-			<DecisionDock taskId={taskId} decisions={decisions} onEmpty={focusComposer} />
+			<DecisionDock
+				taskId={taskId}
+				decisions={decisions}
+				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
+				onEmpty={focusComposer}
+			/>
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}

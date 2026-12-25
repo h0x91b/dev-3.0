@@ -9,6 +9,7 @@ import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOffe
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
+import { offerCardKey, type WaitingCard } from "../../shared/waiting-cards";
 import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, parseSeqRef, withQualifiedTaskRef } from "../cli-socket/task-resolution";
@@ -22,7 +23,7 @@ import { liveStorage } from "../project-storage-live";
 import { deliverHarnessOffer } from "../rpc-handlers/harness-conversation";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock, terminalRoute } from "./recipient";
-import { type AttemptResult, claimAttempt, isOfferId, lastAttempt, type OfferTarget, readOffer, type StoredOffer, writeOffer, writeResult } from "./store";
+import { type AttemptResult, claimAttempt, isOfferId, isPutAway, lastAttempt, type OfferTarget, putAway, readOffer, recentOffers, type StoredOffer, writeOffer, writeResult } from "./store";
 import { awaitSubmission } from "./submissions";
 import { canTypeIntoTerminals, typeIntoTerminal } from "./terminal";
 
@@ -114,6 +115,7 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 		text, ...(answers ? { answers } : {}), target,
 	};
 	writeOffer(await offersDir(source), offer);
+	announce(source, offer.id);
 	const route = target.kind === "terminal" ? terminalRoute(task) : null;
 	if (route === "manual") {
 		return { ok: true, offerId: offer.id, text: `${name} runs its agent in a terminal dev3 cannot send to on this system. The user now sees this text with a button that only copies it: they open that task, paste and send it themselves. You will not hear whether they do.` };
@@ -185,6 +187,25 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 		...(now?.working && now.verdict.kind === "ready" ? { working: true as const } : {}),
 		...(last?.kind === "not-sent" ? { notSent: { reason: last.reason, ...(last.detail ? { detail: visibleApprovalText(last.detail) } : {}) } } : {}),
 	};
+}
+
+/** The offers the user could still send and did not put away, with when each was made. */
+export async function waitingOffers(source: OfferSource): Promise<{ card: WaitingCard; at: string }[]> {
+	const dir = await offersDir(source);
+	const open = recentOffers(dir, Date.now() - OFFER_MAX_AGE_MS).filter(({ id }) => !isPutAway(dir, id));
+	const found = await Promise.all(open.map(async ({ id, at }) => {
+		const { state, recipient } = await viewOffer(source, id);
+		if (state.kind !== "ready") return [];
+		const { projectId, taskId, seq, variantIndex, title } = recipient;
+		return [{ at, card: { kind: "offer" as const, key: offerCardKey(id), entryId: null, cardId: id, since: at, task: { projectId, taskId, seq, variantIndex, title } } }];
+	}));
+	return found.flat();
+}
+
+export async function putAwayOffer(source: OfferSource, offerId: string): Promise<void> {
+	const { dir, offer } = await load(source, offerId);
+	putAway(dir, offer.id);
+	announce(source, offer.id);
 }
 
 /**

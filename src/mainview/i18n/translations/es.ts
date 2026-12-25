@@ -26,6 +26,7 @@ import harness from "./es/harness";
 import imageGen from "./es/imageGen";
 import messageOffer from "./es/messageOffer";
 import permissionCard from "./es/permissionCard";
+import waitingCards from "./es/waitingCards";
 import subagentKinds from "./es/subagentKinds";
 import userProfile from "./es/userProfile";
 
@@ -57,6 +58,7 @@ const es: TranslationRecord & Record<string, string> = {
 	...imageGen,
 	...messageOffer,
 	...permissionCard,
+	...waitingCards,
 	...subagentKinds,
 	...userProfile,
 };

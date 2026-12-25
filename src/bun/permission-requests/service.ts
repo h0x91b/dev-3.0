@@ -4,13 +4,14 @@
  * whether a request still waits is always asked of the registry.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { MAX_PERMISSIONS_PER_CARD, PERMISSION_HARNESSES, PERMISSION_RECONNECT_MS, type PermissionCardView, type PermissionDecision, type PermissionItemView, type PermissionOutcome, type PermissionState } from "../../shared/permission-requests";
+import { MAX_PERMISSIONS_PER_CARD, PERMISSION_HARNESSES, PERMISSION_RECONNECT_MS, type PermissionCardView, type PermissionDecision, type PermissionItemView, type PermissionOutcome, type PermissionState, VISIBLE_MENU_RECONNECT_MS, VISIBLE_MENU_WAIT_MS } from "../../shared/permission-requests";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import { getTaskTitle, type Project, type Task } from "../../shared/types";
+import { permissionCardKey, type WaitingCard } from "../../shared/waiting-cards";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { atomicWriteFile } from "../atomic-write";
@@ -153,6 +154,7 @@ export async function createPermissionCard(source: PermissionCardSource, call: H
 	const card: StoredCard = { version: 1, id: randomUUID(), at: new Date().toISOString(), source: { projectId: source.projectId, taskId: source.taskId }, items: shown.map(storedItem) };
 	await atomicWriteFile(await cardPath(source, card.id), JSON.stringify(card));
 	for (const request of shown) link(request.id, card.source, card.id);
+	announce(card.source, card.id);
 	const list = shown.map((request) => `${names.get(request.taskId)} (${request.toolName})`).join(", ");
 	const left = requests.size - shown.length;
 	return {
@@ -166,6 +168,9 @@ export async function createPermissionCard(source: PermissionCardSource, call: H
 		].join(" "),
 	};
 }
+
+/** "Yes" in the terminal does not end the hook. With no menu on screen now, one that was there was answered there. */
+const answeredInTerminal = (request: PermissionRequest): boolean => request.menuSeen && !request.menuHidden;
 
 async function readScreen(request: PermissionRequest, task: Task): Promise<PromptScreen> {
 	// Whatever menu a Codex terminal shows now is not this request's: that one comes once the hook is gone.
@@ -191,17 +196,26 @@ async function itemState(item: StoredItem, task: Task | null): Promise<Permissio
 
 const SETTLED = new Set<PermissionState["kind"]>(["allowed", "denied", "answered-elsewhere", "gone", "lost"]);
 
-async function itemView(card: StoredCard, item: StoredItem): Promise<PermissionItemView> {
+/** The waiting task as the board has it now, and as a card names it. */
+async function itemTask(item: StoredItem): Promise<{ stored: Task | null; task: PermissionItemView["task"] }> {
 	const project = await data.getProject(item.projectId).catch(() => null);
-	const task = project ? await data.getTask(project, item.taskId).catch(() => null) : null;
-	const state = await itemState(item, task);
+	const stored = project ? await data.getTask(project, item.taskId).catch(() => null) : null;
+	return {
+		stored,
+		task: {
+			projectId: item.projectId, projectName: visibleApprovalText(project?.name ?? ""), taskId: item.taskId, seq: stored?.seq ?? 0, variantIndex: stored?.variantIndex ?? null,
+			title: visibleApprovalText(stored ? getTaskTitle(stored) : "").replace(/\s+/g, " "),
+		},
+	};
+}
+
+async function itemView(card: StoredCard, item: StoredItem): Promise<PermissionItemView> {
+	const { task, stored } = await itemTask(item);
+	const state = await itemState(item, stored);
 	const shown = new Set(card.items.map(({ requestId }) => requestId));
 	return {
 		id: item.requestId,
-		task: {
-			projectId: item.projectId, projectName: visibleApprovalText(project?.name ?? ""), taskId: item.taskId, seq: task?.seq ?? 0, variantIndex: task?.variantIndex ?? null,
-			title: visibleApprovalText(task ? getTaskTitle(task) : "").replace(/\s+/g, " "),
-		},
+		task,
 		agent: item.agent, subagent: item.subagent, denyStops: item.denyStops !== false, since: item.since, ask: item.ask, body: item.body, reason: item.reason, state,
 		...(SETTLED.has(state.kind) && permissionRegistry.open(item.taskId).some(({ id }) => !shown.has(id)) ? { hasNext: true as const } : {}),
 	};
@@ -211,6 +225,36 @@ export async function viewPermissionCard(source: PermissionCardSource, cardId: s
 	const card = await readCard(source, cardId);
 	for (const item of card.items) if (!item.outcome || item.outcome.kind === "moved") link(item.requestId, card.source, cardId);
 	return { id: card.id, items: await Promise.all(card.items.map((item) => itemView(card, item))) };
+}
+
+/** No request outlives its hook, and a card is written again whenever one on it is settled. */
+const CARD_MAX_AGE_MS = VISIBLE_MENU_WAIT_MS + VISIBLE_MENU_RECONNECT_MS;
+
+/** The requests of this chat's cards that can be answered now, each once, with when its newest card was made. */
+export async function waitingPermissions(source: PermissionCardSource): Promise<{ card: WaitingCard; at: string }[]> {
+	const dir = dirname(await cardPath(source, "x"));
+	const recent = readdirSync(dir).filter((name) => name.endsWith(".json") && (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.now() - CARD_MAX_AGE_MS);
+	const cards = await Promise.all(recent.map((name) => readCard(source, name.slice(0, -".json".length)).catch(() => null)));
+	const newest = new Map<string, { card: StoredCard; item: StoredItem }>();
+	for (const card of cards.filter((entry) => entry !== null).sort((a, b) => a.at.localeCompare(b.at))) {
+		for (const item of card.items) {
+			if (item.outcome && item.outcome.kind !== "moved") continue;
+			// Also one that lost dev3 for a moment: its hook coming back is heard of through this.
+			link(item.requestId, card.source, card.id);
+			newest.set(item.requestId, { card, item });
+		}
+	}
+	const found = await Promise.all([...newest.values()].map(async ({ card, item }) => {
+		const request = permissionRegistry.get(item.requestId);
+		if (!request || request.outcome) return [];
+		const { task, stored } = await itemTask(item);
+		const screen = stored ? await readScreen(request, stored) : null;
+		if (screen?.kind === "menu") permissionRegistry.noteMenuSeen(request.id);
+		if (request.outcome || (screen?.kind === "none" && answeredInTerminal(request))) return [];
+		const { projectId, taskId, seq, variantIndex, title } = task;
+		return [{ at: card.at, card: { kind: "permission" as const, key: permissionCardKey(request.id), entryId: null, cardId: card.id, ask: item.ask, since: item.since, ...(request.menuHidden ? { until: new Date(request.until).toISOString() } : {}), task: { projectId, taskId, seq, variantIndex, title } } }];
+	}));
+	return found.flat();
 }
 
 function requireItem(card: StoredCard, itemId: string): StoredItem {
@@ -241,8 +285,7 @@ export async function answerPermission(source: PermissionCardSource, cardId: str
 	const item = requireItem(await readCard(source, cardId), itemId);
 	const request = permissionRegistry.get(item.requestId);
 	if (request && !request.outcome) {
-		// "Yes" in the terminal does not end the hook: a menu that was there and is gone was answered there.
-		if (request.menuSeen && !request.menuHidden) {
+		if (answeredInTerminal(request)) {
 			const task = await data.getProject(item.projectId).then((project) => data.getTask(project, item.taskId)).catch(() => null);
 			if (task && (await readScreen(request, task)).kind === "none") permissionRegistry.release(request.id, { kind: "answered-elsewhere" });
 		}
