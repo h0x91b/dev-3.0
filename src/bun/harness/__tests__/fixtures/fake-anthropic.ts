@@ -56,14 +56,18 @@ export function startFakeAnthropic(): FakeAnthropic {
 		port: 0,
 		hostname: "127.0.0.1",
 		idleTimeout: 60,
-		async fetch(req) {
+		async fetch(req, self) {
 			const path = new URL(req.url).pathname;
 			const bearer = req.headers.get("authorization")?.replace(/^Bearer /, "");
 			const from = { credential: bearer ?? req.headers.get("x-api-key") ?? "", bearer: bearer !== undefined };
 			if (req.method === "GET" && path === "/v1/models") {
 				fake.listed.push(from);
 				const list = fake.lists[from.credential] ?? { status: 401 };
-				if (list === "hang") await new Promise((resolve) => setTimeout(resolve, 20_000));
+				if (list === "hang") {
+					// In memory the caller's time limit passes at once.
+					(self as { hang?(): void }).hang?.();
+					await new Promise((resolve) => setTimeout(resolve, 20_000));
+				}
 				if (list === "malformed") return Response.json({ models: "none" });
 				if (!Array.isArray(list)) return Response.json({ type: "error" }, { status: typeof list === "object" ? list.status : 504 });
 				return Response.json({ data: list.map((id) => ({ type: "model", id })), has_more: false });
