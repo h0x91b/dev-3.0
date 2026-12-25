@@ -454,6 +454,9 @@ function BoardHost(props: BoardHostProps) {
 				trailing={options}
 				gutterClassName={active?.def.id === TREE_VIEW_ID ? READABLE_GUTTER : undefined}
 			/>
+			{filter.descriptionsLoading && (
+				<div role="status" className="px-6 pb-1 text-xs text-fg-3">{t("task.descriptionsLoading")}</div>
+			)}
 			<LineageFilterNotice
 				searchQuery={filter.query}
 				lineage={filter.lineage}

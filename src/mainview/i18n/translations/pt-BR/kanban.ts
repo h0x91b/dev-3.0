@@ -148,6 +148,7 @@ const kanban = {
 	"task.detailGone": "Essa tarefa não está mais neste quadro.",
 	"task.detailsLoading": "Carregando os detalhes da tarefa…",
 	"task.detailsLoadFailed": "Não foi possível carregar os detalhes da tarefa — feche e abra de novo. ({error})",
+	"task.descriptionsLoading": "Carregando as descrições das tarefas concluídas. Podem aparecer mais resultados.",
 	"task.descriptionsLoadFailed": "Não foi possível carregar o texto completo das tarefas concluídas, por isso faltam algumas neste resultado. ({error})",
 	"task.hibernatedHint": "Em espera — agente, terminal e dev server parados. O worktree e suas alterações sem commit ficam intactos. Abra a tarefa para acordá-la.",
 	"task.hiddenFromSidebar": "Oculta na barra lateral",

@@ -49,6 +49,8 @@ export interface BoardFilter {
 	/** False while the shown choice is a placeholder: a click on it must still count as the user's pick. */
 	visibilityConfirmed: boolean;
 	displayTasks: readonly Task[];
+	/** Descriptions of finished tasks are still on their way, so a text search may find more. */
+	descriptionsLoading: boolean;
 	matches: (task: Task, query: string) => boolean;
 	labels: Label[];
 	filterGroups: FilterFunnelGroup[];
@@ -152,7 +154,7 @@ export function useBoardFilter({ project, space, memberProjects, tasks, agents, 
 		(task: Task, q: string) => !q.trim() || matchesTaskQuery(task, q, taskQueryContext(task, resolver)),
 		[resolver],
 	);
-	useFinishedDescriptions(tasks, parseTaskQuery(query).freeText.trim() !== "");
+	const descriptionsLoading = useFinishedDescriptions(tasks, parseTaskQuery(query).freeText.trim() !== "");
 	// An explicit `status:` token wins over the switch, so "Completed" in the funnel still shows them.
 	const hidesFinished = visibility === "active" && statusFilterValues(query).length === 0;
 	const visibleTasks = useMemo(
@@ -221,6 +223,7 @@ export function useBoardFilter({ project, space, memberProjects, tasks, agents, 
 		visibilityReady,
 		visibilityConfirmed,
 		displayTasks,
+		descriptionsLoading,
 		matches,
 		labels,
 		filterGroups,

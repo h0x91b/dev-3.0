@@ -66,16 +66,29 @@ export function useWholeTask(task: Task | undefined): boolean {
 	return partial;
 }
 
-/** A text search also reads descriptions, so the first one on a board of cards fetches those of its finished tasks. */
-export function useFinishedDescriptions(tasks: readonly Task[], needed: boolean): void {
+/** On a fast link the descriptions arrive sooner than a notice about them could be read. */
+const SHOW_LOADING_AFTER_MS = 400;
+
+/**
+ * A text search also reads descriptions, so the first one on a board of cards fetches those of its finished tasks.
+ * True while that takes long enough to mention: until then the result may lack matches.
+ */
+export function useFinishedDescriptions(tasks: readonly Task[], needed: boolean): boolean {
 	const t = useT();
 	const reconnects = useReconnects();
+	const [slow, setSlow] = useState(false);
 	const missing = needed ? [...new Set(tasks.filter((task) => task.cardOnly === "bare").map((task) => task.projectId))].sort().join() : "";
 	useEffect(() => {
 		if (!missing) return;
+		const timer = setTimeout(() => setSlow(true), SHOW_LOADING_AFTER_MS);
+		const settle = () => { clearTimeout(timer); setSlow(false); };
+		let current = true;
 		Promise.all(missing.split(",").map(loadDescriptions))
-			.catch((err) => toast.error(t("task.descriptionsLoadFailed", { error: String(err) })));
+			.catch((err) => toast.error(t("task.descriptionsLoadFailed", { error: String(err) })))
+			.finally(() => { if (current) settle(); });
+		return () => { current = false; settle(); };
 	}, [missing, reconnects]);
+	return slow;
 }
 
 /** An extension's board view reads any field of any task (`ctx.board`), so it gets the board without the cards. */

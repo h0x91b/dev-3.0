@@ -148,6 +148,7 @@ const kanban = {
 	"task.detailGone": "That task is no longer on this board.",
 	"task.detailsLoading": "Loading task details…",
 	"task.detailsLoadFailed": "Couldn’t load the task’s details — close it and open it again. ({error})",
+	"task.descriptionsLoading": "Loading descriptions of finished tasks. More matches may appear.",
 	"task.descriptionsLoadFailed": "Couldn’t load the full text of finished tasks, so some are missing from this result. ({error})",
 	"task.hibernatedHint": "Parked — agent, terminal and dev server stopped. The worktree and your uncommitted changes are untouched. Open the task to wake it.",
 	"task.hiddenFromSidebar": "Hidden from sidebar",
