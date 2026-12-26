@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
+import { DeliveryUnknownError } from "./send-delivery";
 
 /** What a question card sends: indexes into the host's record of the question, never the options' text. */
 export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
@@ -54,7 +55,7 @@ export function useQuestionActions(questionId: string, onAnswer: (questionId: st
 		try {
 			if (await run()) onDone();
 		} catch (err) {
-			setError(t(failed, { error: String((err as Error)?.message ?? err) }));
+			setError(t(err instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((err as Error)?.message ?? err) }));
 		} finally {
 			inFlight.current = false;
 			setSending(false);
