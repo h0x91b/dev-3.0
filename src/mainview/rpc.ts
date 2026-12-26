@@ -250,6 +250,12 @@ function enrichRequest(rawRequest: RequestProxy): RequestProxy {
 	});
 }
 
+/**
+ * A board is mostly history, and a whole large one holds the app's main thread for longer than a frame to pack, so
+ * finished tasks come as cards and `useWholeTask` loads one on demand.
+ */
+const askForCards = (params: BunRequests["getTasks"]["params"]) => ({ finishedTasks: "card" as const, ...params });
+
 // ── Electrobun transport ────────────────────────────────────────────
 // Only executed inside WKWebView where electrobun/view is the real module.
 // In browser mode, the import resolves to a stub (via Vite alias) but this
@@ -446,7 +452,12 @@ function initElectrobunApi(): ApiShape {
 		}
 		electroview.initSocketToBun();
 	};
-	return { ...rawApi, request: enrichRequest(rawApi.request as any) } as any;
+	const request = enrichRequest(rawApi.request as any);
+	const getTasks = (params: BunRequests["getTasks"]["params"]) => (request as unknown as ApiShape["request"]).getTasks(askForCards(params));
+	return {
+		...rawApi,
+		request: new Proxy(request, { get: (target, prop, receiver) => (prop === "getTasks" ? getTasks : Reflect.get(target, prop, receiver)) }),
+	} as any;
 }
 
 // ── Browser WebSocket transport ─────────────────────────────────────
@@ -709,8 +720,7 @@ function initBrowserApi(): ApiShape {
 
 	// ── Browser-side overrides for native-only methods ──────────────
 	const browserOverrides: Record<string, (params: any) => Promise<any>> = {
-		// A board is mostly history: over a network link finished tasks come as cards, and `useWholeTask` loads one on demand.
-		getTasks: (params: BunRequests["getTasks"]["params"]) => rpcRequest("getTasks", { finishedTasks: "card", ...params }),
+		getTasks: (params: BunRequests["getTasks"]["params"]) => rpcRequest("getTasks", askForCards(params)),
 
 		uploadImageBase64: ({ projectId, base64, filename, mimeType }: BunRequests["uploadImageBase64"]["params"]) =>
 			uploadFile(projectId, new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], filename ?? "", { type: mimeType })),

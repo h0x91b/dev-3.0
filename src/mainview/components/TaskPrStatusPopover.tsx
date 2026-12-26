@@ -482,7 +482,7 @@ export default function TaskPrStatusPopover({ prInfo, projectId, taskId, onRefre
 			<div className="mt-3">
 				<div className="mb-1.5 font-medium text-fg-2">{t("task.prChecks")}</div>
 				{checks.length === 0 ? (
-					<div className="text-fg-muted">{t(loaded ? "task.prNoChecks" : "task.prNotLoaded")}</div>
+					<div className="text-fg-muted">{t(loaded && prInfo.checks ? "task.prNoChecks" : "task.prNotLoaded")}</div>
 				) : (
 					<ul
 						data-testid="pr-check-list"

@@ -153,7 +153,7 @@ import StatusDock from "./components/StatusDock";
 import TerminalImmersiveChrome from "./components/TerminalImmersiveChrome";
 import { useRpcStatus } from "./hooks/useDiagnostics";
 import { reconnectRpc } from "./rpc";
-import { FINISHED_DESCRIPTIONS_EVENT, type FinishedDescriptions } from "./finished-task-details";
+import { FINISHED_DESCRIPTIONS_EVENT, useWholeTask, type FinishedDescriptions } from "./finished-task-details";
 import { DIAGNOSTICS_OPEN_EVENT, RPC_STATUS_EVENT } from "./diagnostics";
 import { getAdjacentAliveVariant } from "./utils/variantGroups";
 import { isTaskTerminalRoute } from "./utils/terminalFullscreen";
@@ -586,6 +586,8 @@ function App() {
 	// vanish on the same tick. It only ever grows while the viewer stays open.
 	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[]; from?: OpenedFromChat } | null>(null);
 	const imageViewerTrigger = useRef<HTMLElement | null>(null);
+	const imageTask = imageViewer ? state.currentProjectTasks.find((candidate) => candidate.id === imageViewer.taskId) : undefined;
+	useWholeTask(imageTask);
 	const [filePreview, setFilePreview] = useState<OpenFilePreviewDetail | null>(null);
 	const markSharedItemsRead = useCallback((
 		projectId: string,
@@ -4353,7 +4355,7 @@ function App() {
 				<TaskImageViewer
 					taskId={imageViewer.taskId}
 					projectId={imageViewer.projectId}
-					task={state.currentProjectTasks.find((candidate) => candidate.id === imageViewer.taskId)}
+					task={imageTask}
 					images={imageViewer.images}
 					initialIndex={imageViewer.index}
 					newIds={imageViewer.newIds}

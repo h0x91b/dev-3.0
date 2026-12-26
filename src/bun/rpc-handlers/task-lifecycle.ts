@@ -6,7 +6,6 @@ import type { TerminalBackendIdentity } from "../../shared/terminal-backend-iden
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { cardsForFinishedTasks, isFinishedTask, type FinishedTaskDetail } from "../../shared/finished-task-cards";
-import { isRemoteRpcCall } from "../rpc-origin";
 import { terminalIsSecondary } from "../harness-sender";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
@@ -180,12 +179,14 @@ export async function handleBellAutoStatus(taskId: string): Promise<void> {
 	}
 }
 
-async function getTasks(params: { projectId: string; finishedTasks?: FinishedTaskDetail }): Promise<Task[]> {
-	log.info("→ getTasks", params);
+async function getTasks(params: { projectId: string; finishedTasks?: FinishedTaskDetail; taskIds?: string[] }): Promise<Task[]> {
+	const { taskIds, ...asked } = params;
+	log.info("→ getTasks", { ...asked, ...(taskIds ? { asked: taskIds.length } : {}) });
 	const project = await data.getProject(params.projectId);
-	const tasks = await data.loadTasks(project);
+	const wanted = taskIds && new Set(taskIds);
+	const tasks = (await data.loadTasks(project)).filter((task) => !wanted || wanted.has(task.id));
 	log.info(`← getTasks: ${tasks.length} task(s)`);
-	return isRemoteRpcCall() ? cardsForFinishedTasks(tasks, params.finishedTasks ?? "whole") : tasks;
+	return cardsForFinishedTasks(tasks, params.finishedTasks ?? "whole");
 }
 
 async function getTaskDetails(params: { projectId: string; taskId: string }): Promise<Task | null> {

@@ -1,5 +1,8 @@
 # The parsed board stays in memory between task changes
 
+> The bytes are held per task since `decisions/2026/12/26/board-kept-as-one-piece-per-task.md`, which also parses a large
+> board in parts. The rest stands.
+
 ## Context
 
 Every task change read, parsed and rewrote the whole `tasks.json` under one lock. On a 31 MB board (3,409 tasks,

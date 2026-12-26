@@ -28,7 +28,7 @@ vi.mock("node:fs/promises", async (original) => {
 			disk.clones++;
 			disk.afterClone?.(to);
 		},
-		writeFile: (path: string, data: string) => { disk.wholeWrites++; return actual.writeFile(path, data); },
+		open: (path: string, flags: string) => { if (flags === "w") disk.wholeWrites++; return actual.open(path, flags); },
 		rename: (from: string, to: string) => (disk.diesBeforeRename ? new Promise(disk.diesBeforeRename) : actual.rename(from, to)),
 	};
 });

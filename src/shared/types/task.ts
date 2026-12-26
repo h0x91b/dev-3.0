@@ -319,7 +319,7 @@ export interface Task {
 	 */
 	shuttingDown?: boolean;
 	/**
-	 * Only on a finished task sent to a browser (`cardsForFinishedTasks`), never persisted: its long texts and histories
+	 * Only on a finished task sent to the UI (`cardsForFinishedTasks`), never persisted: its long texts and histories
 	 * were left out and `description` is "" until `described`. A `getTaskDetails` answer replaces it with the whole task.
 	 */
 	cardOnly?: "bare" | "described";

@@ -1,7 +1,7 @@
-import { TERMINAL_STATUSES, type Task } from "./types";
+import { getTaskTitle, TERMINAL_STATUSES, type Task } from "./types";
 
 /**
- * How much of a completed or cancelled task `getTasks` sends to a browser. History is 98% of a large board's bytes
+ * How much of a completed or cancelled task `getTasks` sends to the UI. History is 98% of a large board's bytes
  * and the board draws only its cards. Absent means `whole`: that is what a page opened before this existed asks for.
  */
 export type FinishedTaskDetail = "card" | "card-and-moves" | "whole";
@@ -18,7 +18,8 @@ function toCard(task: Task, detail: FinishedTaskDetail): Task {
 	} = task;
 	return {
 		...card,
-		description: "",
+		// A card offers to show a description only when it says more than the title.
+		description: task.description === getTaskTitle(task) ? task.description : "",
 		cardOnly: "bare",
 		...(prStatusCache ? { prStatusCache: { ...prStatusCache, checks: [] } } : {}),
 		...(detail === "card-and-moves" && movements ? { movements } : {}),
@@ -31,7 +32,7 @@ export function cardsForFinishedTasks(tasks: Task[], detail: FinishedTaskDetail)
 
 /**
  * A fresh list of cards must not take back what this page already loaded: a task that did not change since keeps its
- * whole record or its description. Returns `incoming` itself when it holds no cards (always so in the desktop app).
+ * whole record or its description. Returns `incoming` itself when it holds no cards.
  */
 export function keepLoadedDetails(known: readonly Task[] | undefined, incoming: Task[]): Task[] {
 	if (!known || !incoming.some((task) => task.cardOnly === "bare")) return incoming;

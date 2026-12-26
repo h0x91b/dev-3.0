@@ -1,51 +1,67 @@
 import { copyFile, open } from "node:fs/promises";
-import { constants } from "node:fs";
+import { type BigIntStats, constants, fstatSync } from "node:fs";
 import { createLogger } from "./logger";
 
 const log = createLogger("clone-draft");
 
-const BLOCK = 64 * 1024;
 /** Below this a whole write costs next to nothing, and it is the simpler one. */
 const WORTH_CLONING = 1024 * 1024;
 
-/** How many leading bytes of `next` are those of `old`, in whole blocks. Compared, not deduced from what changed. */
-function sharedStart(old: Uint8Array, next: Uint8Array): number {
-	const end = Math.min(old.length, next.length);
-	let at = 0;
-	while (at + BLOCK <= end && Buffer.compare(old.subarray(at, at + BLOCK), next.subarray(at, at + BLOCK)) === 0) at += BLOCK;
-	return at;
+/** A file's content from offset `at` to its end, in pieces made one by one as they are written. */
+export interface Tail {
+	at: number;
+	/** Length of the finished file. */
+	size: number;
+	/** Each is valid only until the next is asked for. */
+	pieces: Iterable<Uint8Array>;
+}
+
+/** Writes `tail` into the existing or new `file` and cuts off whatever stood behind its end. Answers the finished file, or null when
+ * it was not `before` long. */
+export async function writeTail(path: string, flags: "r+" | "w", { at, size, pieces }: Tail, before = 0): Promise<BigIntStats | null> {
+	const file = await open(path, flags);
+	try {
+		// Asking an open file for its size is instant.
+		if (flags === "r+" && fstatSync(file.fd).size !== before) return null;
+		let end = at;
+		for (const piece of pieces) {
+			for (let done = 0; done < piece.length; ) {
+				const { bytesWritten } = await file.write(piece, done, piece.length - done, end);
+				if (bytesWritten === 0) throw new Error("The disk took none of the bytes");
+				done += bytesWritten;
+				end += bytesWritten;
+			}
+		}
+		if (before > size) await file.truncate(size);
+		const written = fstatSync(file.fd, { bigint: true });
+		if (end !== size || Number(written.size) !== size) throw new Error("The file did not come out as long as its content");
+		return written;
+	} finally {
+		// A clone is on a local APFS volume, where nothing is left to go wrong here, and waiting would cost a turn of a busy
+		// main thread. Synchronously it is the most expensive call of all: 0.1-6 ms.
+		const closed = file.close();
+		if (flags === "w") await closed;
+		else closed.catch((error) => log.warn("A finished file did not close", { error: String(error) }));
+	}
 }
 
 let refusalLogged = false;
 
 /**
- * Fills `draft` with `next` by cloning `source`, which shares its blocks instead of writing them, and writing only from
- * the first difference on. `old` is the content the caller holds of `source`; `unchanged` proves that `source` still is
- * that very file, and it is asked both before the clone and after it. False means `draft` must not be used: write it whole.
+ * Fills `draft` by cloning `source`, which shares its blocks instead of writing them, and writing only `tail`. The
+ * caller vouches that the bytes of `source` before `tail.at` are those of the new content; `unchanged` proves that
+ * `source` is the very file the caller holds, `sourceSize` long; it is asked after the clone, and as an identity never
+ * comes back, that covers the time before it. Null means `draft` must not be used: write it whole.
  */
-export async function draftFromClone(source: string, draft: string, old: Uint8Array, next: Uint8Array, unchanged: () => boolean): Promise<boolean> {
-	const kept = sharedStart(old, next);
-	if (kept < WORTH_CLONING || !unchanged()) return false;
+export async function draftFromClone(source: string, draft: string, sourceSize: number, tail: Tail, unchanged: () => boolean): Promise<BigIntStats | null> {
+	if (tail.at < WORTH_CLONING || tail.at > sourceSize) return null;
 	try {
 		// Forced: a plain copy here would write more than the whole file.
 		await copyFile(source, draft, constants.COPYFILE_FICLONE_FORCE);
-		if (!unchanged()) return false;
-		const file = await open(draft, "r+");
-		try {
-			if ((await file.stat()).size !== old.length) return false;
-			for (let at = kept; at < next.length; ) {
-				const { bytesWritten } = await file.write(next, at, next.length - at, at);
-				if (bytesWritten === 0) return false;
-				at += bytesWritten;
-			}
-			if (next.length < old.length) await file.truncate(next.length);
-			return (await file.stat()).size === next.length;
-		} finally {
-			await file.close();
-		}
+		return unchanged() ? await writeTail(draft, "r+", tail, sourceSize) : null;
 	} catch (error) {
 		if (!refusalLogged) log.warn("A file could not be cloned: it is written whole", { error: String(error) });
 		refusalLogged = true;
-		return false;
+		return null;
 	}
 }

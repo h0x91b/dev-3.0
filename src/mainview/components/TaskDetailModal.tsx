@@ -106,6 +106,8 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	}, [isEditing]);
 
 	function handleStartEdit() {
+		// A finished task just put back in To Do may still lack its description: saving would replace the real one.
+		if (task.cardOnly) return;
 		setEditValue(task.description);
 		setIsEditing(true);
 	}

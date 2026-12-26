@@ -5,6 +5,7 @@ import { ATTENTION_VIEW_ID, KANBAN_VIEW_ID, type BoardFormFactor, type BoardRef 
 import { getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type AppAction, type OpenSettingsSectionDetail, type Route } from "../state";
 import { api } from "../rpc";
 import { useWholeBoard } from "../finished-task-details";
+import { extensionsRun, getPluginsSnapshot, subscribePlugins } from "../plugins/runtime";
 import { isBuiltinItem } from "../plugins/slot-registry";
 import { trackEvent } from "../analytics";
 import { boardViewTelemetryId } from "../../shared/extensions";
@@ -387,22 +388,6 @@ function BoardHost(props: BoardHostProps) {
 	if (!sourceRef.current) sourceRef.current = { current: model };
 	sourceRef.current.current = model;
 
-	// `ctx.board` exists while the host is mounted. A layout effect, so the
-	// provision lands before the first paint and the view never renders without it.
-	const root = getAppRoot();
-	const [provided, setProvided] = useState(false);
-	useLayoutEffect(() => {
-		const dispose = root.provide("board", new BoardService(sourceRef.current!, BoardTaskCard));
-		setProvided(true);
-		return () => {
-			setProvided(false);
-			void dispose();
-		};
-	}, [root]);
-	useEffect(() => {
-		if (provided) root.emit("board/changed");
-	}, [root, provided, model]);
-
 	const registered = useRegisteredBoardViews();
 	const offered = useMemo(
 		() => registered.filter((view) => formFactor === "wide" || view.def.supportsNarrow),
@@ -411,7 +396,32 @@ function BoardHost(props: BoardHostProps) {
 	const active = offered.find((view) => view.def.id === viewState.viewType)
 		?? offered.find((view) => view.def.id === KANBAN_VIEW_ID);
 	const setWholeTasks = useCallback((projectId: string, whole: Task[]) => dispatch({ type: "setTasks", projectId, tasks: whole }), [dispatch]);
-	useWholeBoard(tasks, !!active && !isBuiltinItem(active.def.id), setWholeTasks);
+	// A palette command or a panel of an extension reads the board too, whichever view is on screen.
+	const readByExtension = extensionsRun(useSyncExternalStore(subscribePlugins, getPluginsSnapshot)) || (!!active && !isBuiltinItem(active.def.id));
+	const holdsCards = useWholeBoard(tasks, readByExtension, setWholeTasks);
+	// An extension may read the board once, when it starts, so its first look at each board waits for the long texts.
+	const shownWhole = useRef("");
+	const boardKey = `${boardRef.kind}:${boardRef.id}`;
+	if (readByExtension && !holdsCards) shownWhole.current = boardKey;
+	const waitsForTexts = readByExtension && shownWhole.current !== boardKey;
+
+	// `ctx.board` exists while the host is mounted and has the texts an extension may ask for. A layout effect, so the
+	// provision lands before the first paint and the view never renders without it.
+	const root = getAppRoot();
+	const [provided, setProvided] = useState(false);
+	useLayoutEffect(() => {
+		if (waitsForTexts) return;
+		const dispose = root.provide("board", new BoardService(sourceRef.current!, BoardTaskCard));
+		setProvided(true);
+		return () => {
+			setProvided(false);
+			void dispose();
+		};
+	}, [root, waitsForTexts]);
+	useEffect(() => {
+		if (provided) root.emit("board/changed");
+	}, [root, provided, model]);
+
 	const kanbanFallback = <SlotComponent ctx={root} component={KanbanView} />;
 
 	const { setViewType, clearApplied } = viewState;

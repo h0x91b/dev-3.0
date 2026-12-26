@@ -16,7 +16,7 @@ import { VISIBILITY_READ_TIMEOUT_MS, resetTaskVisibilityForTests } from "../useT
 import { defaultBoardViewState, withViewType } from "../../../shared/board-view-state";
 import { resetBoardViewCommandsForTests } from "../view-commands";
 import { resetPreviousBoardViewsForTests } from "../BoardHost";
-import { resetPluginsForTests } from "../../plugins/runtime";
+import { resetPluginsForTests, setExtensionLoadForTests } from "../../plugins/runtime";
 import { forgetRememberedFiltersInMemoryForTests, rememberedFilterStorageKey } from "../../hooks/useRememberedFilter";
 
 vi.mock("../../rpc", () => ({
@@ -215,6 +215,22 @@ describe("BoardHost", () => {
 			rerenderWith([tasks[0]!, { ...card, description: "needle", cardOnly: "described" }]);
 			expect(screen.getByTestId("kanban")).toHaveAttribute("data-shown", "t2");
 			expect(api.request.getFinishedTaskDescriptions).toHaveBeenCalledTimes(1);
+		});
+
+		it("shows the board to an extension only once it holds their texts", async () => {
+			setExtensionLoadForTests("theirs", { state: "loaded" });
+			const whole = { ...card, description: "all of it", cardOnly: undefined };
+			vi.mocked(api.request.getTasks).mockClear().mockResolvedValue([whole]);
+			const dispatch = vi.fn();
+			const { rerenderWith } = renderHost({ tasks: [tasks[0]!, card], dispatch });
+			expect(screen.queryByTestId("kanban")).toBeNull();
+			await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "setTasks", projectId: "p1", tasks: [tasks[0], whole] }));
+			expect(api.request.getTasks).toHaveBeenCalledWith({ projectId: "p1", finishedTasks: "whole", taskIds: ["t2"] });
+			rerenderWith([tasks[0]!, whole]);
+			await screen.findByTestId("kanban");
+			// A card that comes later does not take the board away again.
+			rerenderWith([tasks[0]!, whole, { ...card, id: "t3" }]);
+			expect(screen.getByTestId("kanban")).toBeInTheDocument();
 		});
 	});
 
