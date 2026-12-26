@@ -1,11 +1,14 @@
 import type { HarnessRunAccount, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 
+/** A reply that failed before its first word is not drawn, and a line put on it would be lost. */
+const drawn = (message: HarnessTranscriptMessage): message is Extract<HarnessTranscriptMessage, { role: "assistant" }> => message.role === "assistant" && message.blocks.length > 0;
+
 /** The assistant messages written on another model than the one before them, by index, with that model. */
 export function modelDividers(messages: readonly HarnessTranscriptMessage[]): Map<number, string> {
 	const dividers = new Map<number, string>();
 	let previous: string | undefined;
 	messages.forEach((message, index) => {
-		if (message.role !== "assistant" || !message.model) return;
+		if (!drawn(message) || !message.model) return;
 		if (previous && message.model !== previous) dividers.set(index, message.model);
 		previous = message.model;
 	});
@@ -23,7 +26,7 @@ export function accountDividers(messages: readonly HarnessTranscriptMessage[], s
 	const ordered = [...starts.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
 	let previous: string | undefined;
 	messages.forEach((message, index) => {
-		if (message.role !== "assistant") return;
+		if (!drawn(message)) return;
 		let runId: string | undefined;
 		for (const [id, at] of ordered) if (at <= message.at) runId = id;
 		const account = runId ? accounts[runId] : undefined;
