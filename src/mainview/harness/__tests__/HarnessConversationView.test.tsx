@@ -756,6 +756,45 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 	});
 
+	it("goes back to the model just left in the region the chat is in, and checks a model whose region no list has", async () => {
+		const at = (geo: string, version: string) => ({ provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-${version}`, name: `Claude Opus ${version} (${geo === "us" ? "US" : "Global"})` });
+		request.listHarnessModels.mockResolvedValue([{ ...at("global", "5-5"), isDefault: true }, at("us", "5-5"), at("global", "5-1"), at("us", "5-1")]);
+		const on = (geo: string, version: string) => ({ account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" as const }, choice: { ...choice, model: { provider: "amazon-bedrock", id: at(geo, version).id } } });
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, composer: on("us", "5-1") }));
+		request.setHarnessModel.mockImplementation(async ({ model }: { model: { id: string } }) => on(model.id.slice(0, 2), model.id.slice(-3)));
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: /5-1.*settings/ }));
+		fireEvent.click(await screen.findByRole("radio", { name: /Opus 5-5/ }));
+		await waitFor(() => expect(screen.getByRole("radio", { name: /Opus 5-5/ })).toBeChecked());
+		fireEvent.click(screen.getByRole("radio", { name: /Opus 5-1/ }));
+		await waitFor(() => expect(request.setHarnessModel.mock.calls.map(([{ model }]) => model.id)).toEqual([at("us", "5-5").id, at("us", "5-1").id]));
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, composer: on("jp", "5-5") }));
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: /5-5.*settings/ }));
+		expect(await screen.findByRole("radio", { name: /5-5/ })).toBeChecked();
+	});
+
+	it("moves the failed run's own model to another region, not the model the message box is on", async () => {
+		const at = (geo: string) => ({ provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-5-5` });
+		request.listHarnessModels.mockResolvedValue([{ ...at("us"), name: "Claude Opus 5.5 (US)", isDefault: true }, { ...at("global"), name: "Claude Opus 5.5 (Global)" }]);
+		const failure = { kind: "access", provider: "amazon-bedrock", phase: "before-reply" } as const;
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "auth", action: "retry", retries: 0, failure, ranOn: { accountId: "acc-1", model: at("us") } } } as Partial<HarnessConversation>));
+		request.retryHarnessTurn.mockResolvedValue({ retried: true });
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: /Global/ }));
+		await waitFor(() => expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old", model: at("global") }));
+		expect(request.setHarnessModel).not.toHaveBeenCalled();
+		cleanup();
+		// On the account's default the next message would go back to the refused region.
+		const held = await request.getHarnessConversation();
+		request.getHarnessConversation.mockResolvedValue({ ...held, composer: { ...held.composer, choice: { ...choice, model: null } } });
+		request.setHarnessModel.mockResolvedValue(held.composer);
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: /Global/ }));
+		await waitFor(() => expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: at("global") }));
+	});
+
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 3 } }));
 		let finish!: (result: { retried: boolean }) => void;

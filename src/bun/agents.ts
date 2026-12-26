@@ -7,12 +7,12 @@ import { withAbsolutePaths } from "./path-refs-agent";
 import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
-import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
+import { DEFAULT_AGENTS, remapRetiredConfigId } from "../shared/types";
 import { isUneditedPreset } from "../shared/shipped-preset";
 import { DEV3_AGENT_ID, withDev3Agent } from "../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 export { skillInvocationPrefix } from "../shared/types";
-import { bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile } from "../shared/llm-provider";
+import { agentAwsProvider, bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile, withBedrockGeo } from "../shared/llm-provider";
 import { createLogger } from "./logger";
 import { backupUnparsableCodexConfig, joinLike as joinLikeHome, detectCodexProfileLaunchFlag, detectCodexVersion, resetCodexVersionProbe, resetCodexHelpProbe, ensureCodexConfig, ensureCodexProfileFiles, getCodexSyntaxForVersion, resolveCodexInstallRoots, type CodexProfileLaunchFlag } from "./codex-config";
 import { syncCodexDev3Rules } from "./codex-rules";
@@ -207,8 +207,9 @@ export function mergeWithDefaults(stored: CodingAgent[]): CodingAgent[] {
 		if (def) {
 			result.push(mergeAgentWithDefault(existing, def));
 		} else {
-			// User-created agent — keep as-is.
-			result.push(existing);
+			// User-created agent: kept as is, but for new presets of the built-in it follows.
+			const followed = existing.presetsFrom ? defAgentById.get(existing.presetsFrom) : undefined;
+			result.push(followed ? { ...mergeAgentWithDefault(existing, followed), isDefault: false } : existing);
 		}
 	}
 
@@ -559,6 +560,18 @@ export async function saveAllAgents(agents: CodingAgent[]): Promise<void> {
 	await withAgentsFileLock(async () => {
 		await ensureUnreadableFileBackedUp();
 		await saveAgents(agents);
+	});
+}
+
+/** Changes one stored agent on what the file holds right now, so two writers at once both land. Undefined from `change` saves nothing. */
+export async function updateStoredAgent(agentId: string, change: (agent: CodingAgent) => CodingAgent | undefined): Promise<void> {
+	await withAgentsFileLock(async () => {
+		const { agents } = await resolveAgents();
+		const agent = agents.find((a) => a.id === agentId);
+		const updated = agent && change(agent);
+		if (!updated) return;
+		await ensureUnreadableFileBackedUp();
+		await saveAgents(agents.map((a) => (a.id === agentId ? updated : a)));
 	});
 }
 
@@ -976,8 +989,8 @@ export function findConfig(
 	if (exact) return exact;
 	// A removed preset id (e.g. "claude-bypass-sonnet") must land on its documented
 	// successor, never on whatever happens to sit first in the list.
-	const remapped = DEPRECATED_DEFAULT_CONFIG_REMAP[configId];
-	return (remapped && agent.configurations.find((c) => c.id === remapped)) || fallback();
+	const remapped = remapRetiredConfigId(configId);
+	return (remapped && findAgentConfig(agent, remapped)) || fallback();
 }
 
 /** Default env vars injected for Claude-based agents. */
@@ -1150,6 +1163,8 @@ async function resolveLaunchAccount(
 	logsLaunch = true,
 	/** The preset's model: Auto picks the agy limit windows by it. */
 	model?: string,
+	/** AWS pays: a subscription's limits must neither pick nor refuse this launch. */
+	paidByAws = false,
 ): Promise<LaunchAccount> {
 	const kind: AgentAccountKind | null = isClaudeCommand(baseCmd, family)
 		? "claude"
@@ -1193,7 +1208,7 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
+	if (paidByAws || !routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
 	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
@@ -1484,7 +1499,7 @@ export async function resolveCommandForAgent(
 	const config = findConfig(agent, configId);
 
 	const settings = await loadSettings();
-	const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
+	const agentWithPath = withBedrockGeo(applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings)), config?.bedrockGeo);
 	notifyStaleCustomPath(agent, settings);
 
 	// Resolve the session env BEFORE building the command: an active API
@@ -1501,7 +1516,7 @@ export async function resolveCommandForAgent(
 		Object.assign(extraEnv, config.envVars, presetModelSlotEnv(agentProvider(agentWithPath, config), config.model, config.envVars));
 	}
 	const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath, true, config?.model);
+	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath, true, config?.model, !!agentAwsProvider(agentWithPath, config?.baseCommandOverride));
 	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
@@ -1614,8 +1629,8 @@ export function applyBedrockProfileEnv(
 	options: CommandOptions | undefined,
 ): { resolvedBedrockProfile?: string | null; bedrockProfileMissing?: string } {
 	const provider = agentProvider(agent, config);
-	if (bedrockProfilesFor(provider, agent.providerConfig).length === 0) return {};
 	const { profile, missing } = resolveBedrockProfile(provider, agent.providerConfig, options?.bedrockProfile);
+	if (!missing && bedrockProfilesFor(provider, agent.providerConfig).length === 0) return {};
 	if (missing) {
 		// Keep the name: persisting null would pin the task to the project env's
 		// account for good, even after the profile is renamed back.
@@ -1659,10 +1674,9 @@ export async function resolveCommandForProject(
 	const agent = allAgents.find((a) => a.id === settings.defaultAgentId);
 
 	if (agent) {
-		const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
+		const config = findConfig(agent, configId ?? settings.defaultConfigId);
+		const agentWithPath = withBedrockGeo(applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings)), config?.bedrockGeo);
 		notifyStaleCustomPath(agent, settings);
-		const resolvedConfigId = configId ?? settings.defaultConfigId;
-		const config = findConfig(agent, resolvedConfigId);
 		// Env before command — see resolveCommandForAgent (API profile model override).
 		const baseCmd = config?.baseCommandOverride || agentWithPath.baseCommand;
 		// Order: agent-type defaults → provider env (Bedrock) → config envVars
@@ -1676,7 +1690,7 @@ export async function resolveCommandForProject(
 			...presetModelSlotEnv(agentProvider(agentWithPath, config), config?.model, config?.envVars),
 		};
 		const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath, true, config?.model);
+		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath, true, config?.model, !!agentAwsProvider(agentWithPath, config?.baseCommandOverride));
 		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);

@@ -5,6 +5,7 @@ import type {
 	AgentConfiguration,
 	AgentFamily,
 	BedrockGeo,
+	BedrockProfile,
 	CodingAgent,
 	EffortLevel,
 	GlobalSettings,
@@ -14,6 +15,7 @@ import type {
 	ProviderSettings,
 } from "../../../shared/types";
 import { LLM_PROVIDER } from "../../../shared/types";
+import { parseGeoConfigId } from "../../../shared/agent-live-models";
 import { ownHarnessOn } from "../../../shared/own-harness";
 import { coordinatorFallbackName, coordinatorStartDefault } from "../../../shared/coordinator-launch";
 import { agentKey, autoAgentFamily, isKnownAgentCommand, SELECTABLE_AGENT_FAMILIES } from "../../../shared/agent-adapters/families";
@@ -23,10 +25,11 @@ import AgentConfigPicker from "../AgentConfigPicker";
 import Select, { type SelectOption } from "../Select";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
+import { agentAwsProvider, withAwsProfile } from "../../../shared/llm-provider";
 import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
 import type { TFunction, TranslationKey } from "../../i18n";
-import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, type PickerGroup } from "../../utils/agentPicker";
+import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, prettifyModel, type PickerGroup } from "../../utils/agentPicker";
 import type { OfferOptions } from "../../../shared/superseded-models";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
@@ -43,6 +46,7 @@ import {
 	normalizeBedrockGeo,
 	providersForAgent,
 } from "../../../shared/llm-provider";
+import { bedrockGeoLabel } from "../../utils/bedrock-geo";
 import { buildCommandPreview } from "./utils";
 import type { SettingsPresetTarget } from "../../state";
 
@@ -143,12 +147,17 @@ export default function AgentSettingsSection({
 		? activeAgent?.configurations.find((config) => config.id === selection.configId)
 		: undefined;
 	const favorites = globalSettings.favorites ?? [];
+	// The favorite a preset's star stands for: the plain combo, else the same one pinned to a model region.
+	const presetFavorite = (agentId: string, configId: string) => {
+		const own = favorites.filter((fav) => fav.agentId === agentId);
+		return own.find((fav) => fav.configId === configId) ?? own.find((fav) => parseGeoConfigId(fav.configId).baseId === configId);
+	};
 
 	const groups = useMemo(
 		() => filterPresetGroups(activeAgent, presetQuery, {
 			keepConfigIds: [
 				selection.kind === "preset" ? selection.configId : null,
-				...(globalSettings.favorites ?? []).filter((fav) => fav.agentId === activeAgent?.id).map((fav) => fav.configId),
+				...(globalSettings.favorites ?? []).filter((fav) => fav.agentId === activeAgent?.id).map((fav) => parseGeoConfigId(fav.configId).baseId),
 			],
 			pxpipeProxyEnabled: globalSettings.pxpipeProxyEnabled,
 		}),
@@ -212,6 +221,25 @@ export default function AgentSettingsSection({
 		Promise.resolve(onAgentsChange(updated)).catch(() =>
 			toast.error(t("settings.agentsSaveFailed"), { source: "settings" }),
 		);
+	}
+
+	/** The AWS profile a Bedrock agent starts on is the agent's own default, wherever that agent is picked here. */
+	function defaultAwsProfile(agentId: string | null | undefined) {
+		const agent = agents.find((item) => item.id === agentId);
+		const provider = agentAwsProvider(agent);
+		if (!agent || !provider) return {};
+		const settings = agent.providerConfig?.[provider];
+		const patch = (next: Pick<ProviderSettings, "profiles" | "defaultProfile" | "geo">) =>
+			persistAgents(agents.map((item) => (item.id === agent.id ? { ...item, providerConfig: { ...item.providerConfig, [provider]: { ...settings, ...next } } } : item)));
+		return {
+			bedrockProfile: settings?.defaultProfile ?? null,
+			onBedrockProfileChange: (name: string | null | undefined) => patch({ defaultProfile: name ?? undefined }),
+			onFoundAwsProfile: (found: BedrockProfile) => {
+				const { profiles, name } = withAwsProfile(settings?.profiles ?? [], found);
+				patch({ profiles, defaultProfile: name });
+			},
+			onBedrockGeoChange: (geo: BedrockGeo) => patch({ geo }),
+		};
 	}
 
 	function selectAgent(agentId: string) {
@@ -347,6 +375,7 @@ export default function AgentSettingsSection({
 					configId={shownDefault.configId}
 					accountId={shownDefault.accountId}
 					onDefaultAccountChange={onDefaultAccountChange}
+					{...defaultAwsProfile(shownDefault.agentId)}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {
@@ -404,6 +433,7 @@ export default function AgentSettingsSection({
 					configId={coordinatorDefault?.configId ?? null}
 					accountId={coordinatorDefault?.accountId}
 					onDefaultAccountChange={onCoordinatorAccountChange}
+					{...defaultAwsProfile(coordinatorDefault?.agentId)}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {
@@ -513,9 +543,7 @@ export default function AgentSettingsSection({
 										</p>
 										{group.configs.map((config) => {
 											const isSelected = selection.kind === "preset" && selection.configId === config.id;
-											const isFavorite = favorites.some(
-												(fav) => fav.agentId === activeAgent.id && fav.configId === config.id,
-											);
+											const isFavorite = !!presetFavorite(activeAgent.id, config.id);
 											return (
 												<button
 													key={config.id}
@@ -567,10 +595,11 @@ export default function AgentSettingsSection({
 									agent={activeAgent}
 									config={selectedPreset}
 									isDefault={activeAgent.defaultConfigId === selectedPreset.id}
-									isFavorite={favorites.some(
-										(fav) => fav.agentId === activeAgent.id && fav.configId === selectedPreset.id,
-									)}
-									onToggleFavorite={() => toggleFavorite(activeAgent.id, selectedPreset.id)}
+									isFavorite={!!presetFavorite(activeAgent.id, selectedPreset.id)}
+									onToggleFavorite={() => {
+										const saved = presetFavorite(activeAgent.id, selectedPreset.id);
+										void toggleFavorite(activeAgent.id, saved?.configId ?? selectedPreset.id, null, saved?.account);
+									}}
 									canDelete={activeAgent.configurations.length > 1}
 									onChange={(patch) => updateConfig(activeAgent.id, selectedPreset.id, patch)}
 									onDuplicate={() => addConfig(activeAgent.id, selectedPreset)}
@@ -673,62 +702,17 @@ function ConfigPreviewCard({
 	providerConfig?: ProviderConfig;
 	opencodeProtocol?: CodingAgent["opencodeProtocol"];
 }) {
-	const tags: { label: string; value: string }[] = [];
-	const isCodex = agentKey(config.baseCommandOverride || agentBaseCommand || "", agentFamily) === "codex";
-
-	if (config.model) {
-		tags.push({ label: t("settings.configModel"), value: config.model });
-	}
-	if (!isCodex && config.permissionMode && config.permissionMode !== "default") {
-		const modeLabels: Record<string, string> = {
-			plan: t("settings.permPlan"),
-			auto: t("settings.permAuto"),
-			acceptEdits: t("settings.permAcceptEdits"),
-			dontAsk: t("settings.permDontAsk"),
-			bypassPermissions: t("settings.permBypass"),
-		};
-		tags.push({
-			label: t("settings.configPermissionMode"),
-			value: modeLabels[config.permissionMode] ?? config.permissionMode,
-		});
-	}
-	if (!isCodex && config.effort) {
-		const effortLabels: Record<string, string> = {
-			low: t("settings.effortLow"),
-			medium: t("settings.effortMedium"),
-			high: t("settings.effortHigh"),
-		};
-		tags.push({
-			label: t("settings.configEffort"),
-			value: effortLabels[config.effort] ?? config.effort,
-		});
-	}
-	if (!isCodex && config.maxBudgetUsd != null && config.maxBudgetUsd > 0) {
-		tags.push({
-			label: t("settings.configMaxBudget"),
-			value: `$${config.maxBudgetUsd}`,
-		});
-	}
-
 	const { command, envLine } = buildCommandPreview(agentBaseCommand, config, llmProvider, providerConfig, agentFamily, undefined, opencodeProtocol);
 
 	return (
-		<div className="mt-3 bg-base border border-edge rounded-xl p-3 space-y-2">
-			{tags.length > 0 ? (
-				<div className="flex flex-wrap gap-2">
-					{tags.map((tag) => (
-						<span
-							key={tag.label}
-							className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-raised rounded-lg text-xs"
-						>
-							<span className="text-fg-3">{tag.label}:</span>
-							<span className="text-fg font-medium">{tag.value}</span>
-						</span>
-					))}
-				</div>
-			) : null}
-			<CommandPreview command={command} envLine={envLine} />
-		</div>
+		<details>
+			<summary className="text-fg-3 text-xs cursor-pointer hover:text-fg transition-colors select-none">
+				{t("settings.showLaunchCommand")}
+			</summary>
+			<div className="mt-2">
+				<CommandPreview command={command} envLine={envLine} />
+			</div>
+		</details>
 	);
 }
 
@@ -746,7 +730,9 @@ function CommandPreview({
 			{envLine ? (
 				<div className="text-fg-3 mb-1">
 					<span className="text-fg-muted">env: </span>
-					{envLine}
+					{envLine.split(/(AWS_(?:PROFILE|CONFIG_FILE|SHARED_CREDENTIALS_FILE)=.*?)(?=\s+[A-Z][A-Z0-9_]*=|$)/).map((part, index) => (
+						<span key={index} className={index % 2 ? "streamer-private" : undefined}>{part}</span>
+					))}
 				</div>
 			) : null}
 			<div className="text-fg-2">
@@ -1472,6 +1458,11 @@ function ProviderSelector({
 	const effectiveProvider = activeDef ? provider : LLM_PROVIDER.Native;
 	const settings = activeDef ? providerConfig?.[activeDef.id] : undefined;
 	const geo = normalizeBedrockGeo(settings?.geo);
+	const missingModels = activeDef
+		? defaultModelMap(models, activeDef.id, geo)
+			.filter(({ model }) => !settings?.modelOverrides?.[model]?.trim() && !bedrockModelServedInGeo(activeDef.id, model, geo))
+			.map(({ model }) => prettifyModel(model))
+		: [];
 
 	const patchProvider = (patch: Partial<ProviderSettings>) => {
 		if (!activeDef) return;
@@ -1521,7 +1512,7 @@ function ProviderSelector({
 					{activeDef.usesGeo ? (
 						<div>
 							<span className="block text-fg-2 text-xs mb-1">
-								{t("settings.providerBedrockGeo")}
+								{t("launch.modelRegion")}
 							</span>
 							<div className="inline-flex rounded-lg border border-edge bg-base p-0.5 gap-0.5">
 								{BEDROCK_GEOS.map((g) => {
@@ -1531,15 +1522,21 @@ function ProviderSelector({
 											key={g}
 											type="button"
 											onClick={() => patchProvider({ geo: g })}
-											className={`px-3 py-1 rounded-md text-xs font-mono transition-colors ${
+											aria-pressed={active}
+											className={`px-3 py-1 rounded-md text-xs transition-colors ${
 												active ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-elevated"
 											}`}
 										>
-											{g}
+											{bedrockGeoLabel(g)}
 										</button>
 									);
 								})}
 							</div>
+							{missingModels.length > 0 ? (
+								<p className="text-warning-strong text-xs mt-1.5">
+									{t("settings.modelRegionLacks", { region: bedrockGeoLabel(geo), models: missingModels.join(", ") })}
+								</p>
+							) : null}
 						</div>
 					) : null}
 					{activeDef.usesAwsProfiles ? (
@@ -1586,6 +1583,8 @@ function ModelOverrideTable({
 	onOverridesChange: (next: Record<string, string> | undefined) => void;
 }) {
 	const rows = defaultModelMap(models, provider, geo);
+	// Ids follow from the model and its region, so the table waits folded until one was mapped by hand.
+	const [startsOpen] = useState(() => Object.values(overrides ?? {}).some((id) => id.trim()));
 
 	const setOverride = (model: string, value: string) => {
 		onOverridesChange({ ...overrides, [model]: value });
@@ -1600,11 +1599,11 @@ function ModelOverrideTable({
 	if (rows.length === 0) return null;
 
 	return (
-		<div>
-			<div className="flex items-baseline justify-between mb-1">
-				<span className="block text-fg-2 text-xs">{t("settings.providerModelTable")}</span>
-				<span className="text-fg-muted text-xs">{t("settings.providerModelTableHint")}</span>
-			</div>
+		<details open={startsOpen}>
+			<summary className="mb-1 text-fg-3 text-xs cursor-pointer hover:text-fg transition-colors select-none">
+				{t("settings.providerModelTable")}
+			</summary>
+			<p className="mb-2 text-fg-muted text-xs">{t("settings.providerModelTableHint")}</p>
 			<div className="rounded-lg border border-edge overflow-hidden divide-y divide-edge">
 				{rows.map(({ model, defaultId }) => {
 					const overridden =
@@ -1657,7 +1656,7 @@ function ModelOverrideTable({
 					);
 				})}
 			</div>
-		</div>
+		</details>
 	);
 }
 

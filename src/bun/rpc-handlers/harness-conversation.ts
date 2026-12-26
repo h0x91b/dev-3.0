@@ -904,10 +904,10 @@ export const harnessConversationHandlers = {
 		const [failed] = catalog.unreadable;
 		return failed ? { scope, skills: null, error: failed.code } : { scope, skills: harnessSkillRows(catalog.skills) };
 	},
-	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
+	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string; model?: HarnessModelRef }) {
 		const { project, task } = await harnessTask(params);
 		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
-		return { retried: await conversations.retry(project, task, params.runId) };
+		return { retried: await conversations.retry(project, task, params.runId, false, undefined, params.model) };
 	},
 	async stopHarnessRetry(params: { projectId: string; taskId: string; runId: string }) {
 		const { project, task } = await harnessTask(params);

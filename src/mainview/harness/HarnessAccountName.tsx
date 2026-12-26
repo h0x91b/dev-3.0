@@ -1,13 +1,13 @@
 import { createContext, useContext } from "react";
 import { type AccountLabelWords, accountLabel, accountLabelText, type NamedAccount } from "../../shared/harness-account-label";
-import { type HarnessSignInKind, harnessSignInName } from "../../shared/harness-accounts";
+import { type HarnessSignIn, type HarnessSignInKind, harnessSignInName } from "../../shared/harness-accounts";
 import type { HarnessRunAccount } from "../../shared/harness-conversation";
 import { type TFunction, useT } from "../i18n";
 
-/** What one sign-in is: "ChatGPT (OpenAI)", or "OpenAI API key" for a key. */
-export function harnessSignInKindText(t: TFunction, signIn: HarnessSignInKind): string {
+/** What one sign-in is: "ChatGPT (OpenAI)", or "OpenAI API key" for a key. An AWS profile is no key, though it is stored as one. */
+export function harnessSignInKindText(t: TFunction, signIn: HarnessSignInKind & Pick<HarnessSignIn, "awsProfile">): string {
 	const name = harnessSignInName(signIn);
-	return signIn.type === "api_key" ? t("harnessAccounts.apiKeyOf", { provider: name }) : name;
+	return signIn.type === "api_key" && !signIn.awsProfile ? t("harnessAccounts.apiKeyOf", { provider: name }) : name;
 }
 
 export const accountLabelWords = (t: TFunction): AccountLabelWords => ({

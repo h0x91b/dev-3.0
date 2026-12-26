@@ -9,12 +9,11 @@ import {
 	harnessSignInDetail,
 	harnessSignInLabel,
 } from "../../../shared/harness-accounts";
-import type { AwsProfileList } from "../../../shared/aws-profiles";
-import { openFilePicker } from "../../folder-picker";
 import HarnessAccountName from "../../harness/HarnessAccountName";
 import type { NamedAccount } from "../../../shared/harness-account-label";
 import { HarnessIcon, type HarnessIconName } from "../../harness/HarnessIcon";
-import Select from "../Select";
+import AwsProfileForm from "./AwsProfileForm";
+import { errorText, PRIMARY, SMALL_ACTION } from "./sign-in-form";
 import SignInChoiceButton from "./SignInChoiceButton";
 import { SignInProviderMark } from "./SignInProviderMark";
 import type { TFunction, TranslationKey } from "../../i18n";
@@ -24,13 +23,10 @@ import { useFocusTrap } from "../../utils/useFocusTrap";
 import { registerOverlayLayer } from "../../utils/overlay-layers";
 
 /** The dialog's controls are UI kit controls: the panel carries `.dev3-ui`. */
-const PRIMARY = "primary px-3.5 text-sm";
 const SECONDARY = "ghost px-3.5 text-sm";
 /** A link that reads as the primary button: the kit's anchor button. */
 const PRIMARY_LINK = "button primary px-3.5 text-sm";
 
-/** A small action next to a field or a code: raised like the choices, so it does not read as another field. */
-const SMALL_ACTION = "raised-action inline-flex items-center gap-1.5 px-2.5 py-1 text-xs";
 
 /** Icons for the method ids the bundled runtime asks with; any other method shows a key. */
 const METHOD_ICONS: Record<string, HarnessIconName> = {
@@ -41,10 +37,6 @@ const METHOD_ICONS: Record<string, HarnessIconName> = {
 	"credential-chain": "badge-check",
 	adc: "badge-check",
 };
-
-function errorText(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
 
 function CopyButton({ value, label, t }: { value: string; label: string; t: TFunction }) {
 	const [copied, setCopied] = useState(false);
@@ -116,140 +108,6 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 					className="min-w-0 flex-1 text-sm streamer-private"
 				/>
 				<button type="submit" disabled={!value.trim()} className={PRIMARY}>
-					{t("harnessSignIn.submit")}
-				</button>
-			</div>
-		</form>
-	);
-}
-
-/**
- * Bedrock's "AWS profile" step: the profiles in the AWS files as a searchable list (any name may be
- * typed), the region the profile sets, and a way to read another config file. The profile name is
- * the answer; region and file travel beside it and are stored with the sign-in.
- */
-function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record<string, string>) => void; t: TFunction }) {
-	const [configFile, setConfigFile] = useState<string | null>(null);
-	const [list, setList] = useState<AwsProfileList | null>(null);
-	const [profile, setProfile] = useState("");
-	const [region, setRegion] = useState("");
-	useEffect(() => {
-		let live = true;
-		// A profile from the other files is not one this file names: start the pick over.
-		setList(null);
-		setProfile("");
-		setRegion("");
-		api.request.listAwsProfiles({ configFile }).then(
-			(next) => live && setList(next),
-			(err) => live && setList({ profiles: [], source: { kind: "default" }, error: errorText(err) }),
-		);
-		return () => {
-			live = false;
-		};
-	}, [configFile]);
-
-	const profiles = list?.profiles ?? [];
-	const pick = (name: string) => {
-		setProfile(name);
-		const known = profiles.find((p) => p.name === name);
-		if (known) setRegion(known.region ?? "");
-	};
-	const chooseFile = () =>
-		void openFilePicker({ title: t("harnessSignIn.awsFilePickerTitle"), initialPath: configFile, showHidden: true }).then((path) => {
-			if (path) setConfigFile(path);
-		});
-	const source = list?.source;
-	const [sourceBefore, sourceAfter] = t("harnessSignIn.awsSourceFile", { path: "\u0000" }).split("\u0000");
-
-	return (
-		<form
-			className="space-y-3"
-			data-testid="harness-sign-in-aws-profile"
-			onSubmit={(event) => {
-				event.preventDefault();
-				const name = profile.trim();
-				if (!name) return;
-				const env: Record<string, string> = {};
-				if (region.trim()) env.AWS_REGION = region.trim();
-				if (source?.kind === "file") env[source.envKey] = source.path;
-				onAnswer(name, env);
-			}}
-		>
-			<div className="space-y-1.5">
-				<label htmlFor="harness-aws-profile" className="block text-fg text-sm">
-					{t("harnessSignIn.awsProfile")}
-				</label>
-				<Select
-					id="harness-aws-profile"
-					value={profile}
-					options={profiles.map((p) => ({ value: p.name, label: p.name }))}
-					onChange={pick}
-					triggerClassName="!bg-base"
-					allowCustom
-					preferPrefixMatch
-					privateValues
-					placeholder={list ? t("harnessSignIn.awsProfileChoose") : t("harnessSignIn.awsProfilesLoading")}
-					searchPlaceholder={t("harnessSignIn.awsProfileSearch")}
-					searchLabel={t("harnessSignIn.awsProfile")}
-					customOptionLabel={(name) => t("harnessSignIn.awsProfileUseTyped", { name })}
-					emptyLabel={t("harnessSignIn.awsProfileNone")}
-					renderOption={(option, where) => {
-						const r = profiles.find((p) => p.name === option.value)?.region;
-						return (
-							<span className="flex w-full min-w-0 items-baseline gap-2">
-								<span className="truncate">{option.label}</span>
-								{r && where === "row" ? <span className="ml-auto shrink-0 text-fg-3 text-xs tabular-nums">{r}</span> : null}
-							</span>
-						);
-					}}
-				/>
-				<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg-3 text-xs">
-					<span className="min-w-0 break-all" data-testid="harness-aws-profile-source">
-						{source?.kind === "file" ? (
-							<>
-								{sourceBefore}
-								<span className="streamer-private">{source.path}</span>
-								{sourceAfter}
-							</>
-						) : (
-							t("harnessSignIn.awsSourceDefault")
-						)}
-					</span>
-					<button type="button" onClick={chooseFile} className={SMALL_ACTION} data-testid="harness-aws-choose-file">
-						{t("harnessSignIn.awsChooseFile")}
-					</button>
-					{configFile ? (
-						<button type="button" onClick={() => setConfigFile(null)} className={SMALL_ACTION} data-testid="harness-aws-use-default">
-							{t("harnessSignIn.awsUseDefault")}
-						</button>
-					) : null}
-				</div>
-				{list?.error ? (
-					<p role="alert" className="text-danger text-xs break-words streamer-private">
-						{list.error}
-					</p>
-				) : null}
-			</div>
-			<div className="space-y-1.5">
-				<label htmlFor="harness-aws-region" className="block text-fg text-sm">
-					{t("harnessSignIn.awsRegion")}
-				</label>
-				<input
-					id="harness-aws-region"
-					type="text"
-					value={region}
-					autoComplete="off"
-					spellCheck={false}
-					aria-describedby="harness-aws-region-hint"
-					onChange={(event) => setRegion(event.target.value)}
-					className="w-full text-sm"
-				/>
-				<p id="harness-aws-region-hint" className="text-fg-3 text-xs">
-					{t("harnessSignIn.awsRegionHint")}
-				</p>
-			</div>
-			<div className="flex justify-end">
-				<button type="submit" disabled={!profile.trim()} className={PRIMARY} data-testid="harness-aws-submit">
 					{t("harnessSignIn.submit")}
 				</button>
 			</div>

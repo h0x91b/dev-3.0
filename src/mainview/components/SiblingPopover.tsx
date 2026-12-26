@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { configNameWithGeo } from "../utils/bedrock-geo";
 import { createPortal } from "react-dom";
 import type { CodingAgent, Task } from "../../shared/types";
 import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
@@ -149,7 +150,7 @@ function SiblingPopover({ variants, currentTaskId, agents, navigate, onClose, an
 										<span className="truncate">
 											{variantLabel}
 											{agent ? ` · ${agent.name}` : ""}
-											{config?.name ? ` (${config.name})` : ""}
+											{config?.name ? ` (${configNameWithGeo(config)})` : ""}
 										</span>
 										{isCurrent && (
 											<span className="flex-shrink-0 rounded bg-accent/15 px-1 py-0.5 text-nano font-semibold uppercase tracking-wide text-accent">

@@ -5,7 +5,7 @@ import type { TFunction } from "../i18n";
 export function providerFailureTitle(t: TFunction, failure: HarnessProviderFailure): string {
 	const provider = failedProviderName(failure);
 	switch (failure.kind) {
-		case "sign-in": return failure.credential === "api_key" ? t("harness.failureKey", { provider }) : t("harness.failureSignIn", { provider });
+		case "sign-in": return failure.provider === "amazon-bedrock" ? t("harness.failureAwsKeys") : failure.credential === "api_key" ? t("harness.failureKey", { provider }) : t("harness.failureSignIn", { provider });
 		case "renewal": return t("harness.failureRenewal", { provider });
 		case "account-changed": return t("harness.failureChanged");
 		case "access": return t("harness.failureAccess", { provider });
@@ -23,10 +23,10 @@ export function providerFailureHint(t: TFunction, locale: string, failure: Harne
 		return t("harness.failureRetryAt", { time: new Intl.DateTimeFormat(locale, { ...day, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at) });
 	}
 	switch (failure.kind) {
-		case "sign-in": return failure.credential === "api_key" ? t("harness.failureKeyHint") : t("harness.failureSignInHint");
+		case "sign-in": return failure.provider === "amazon-bedrock" ? t("harness.failureAwsKeysHint") : failure.credential === "api_key" ? t("harness.failureKeyHint") : t("harness.failureSignInHint");
 		case "renewal": return t("harness.failureRenewalHint");
 		case "account-changed": return t("harness.failureChangedHint");
-		case "access": return t("harness.failureAccessHint");
+		case "access": return failure.provider === "amazon-bedrock" ? t("harness.failureBedrockAccessHint") : t("harness.failureAccessHint");
 		case "rate-limit": return t("harness.failureRateHint");
 		case "usage-limit": return t("harness.failureUsageHint", { provider });
 	}

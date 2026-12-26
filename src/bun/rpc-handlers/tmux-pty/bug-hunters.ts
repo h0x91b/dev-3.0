@@ -87,6 +87,7 @@ async function spawnSingleBugHunterPane(opts: {
 	agentId: string | null;
 	configId: string | null;
 	accountId?: string | null;
+	bedrockProfile?: string | null;
 	split: { placement: AuxPanePlacement; size: string; tmuxTarget?: string; nativeAnchor?: string };
 }): Promise<{ handle: AuxPaneHandle; baseCmd: string; agentFamily: AgentFamily | undefined }> {
 	assertTaskWorkspacePresent(opts.project, opts.worktreePath, opts.task);
@@ -107,8 +108,8 @@ async function spawnSingleBugHunterPane(opts: {
 		projectEnv,
 		foreignCode: opts.task.foreignCode,
 		setupPending: opts.task.foreignCode && isSetupPending(opts.task.id),
-		// Hunters audit the task's own work, so they run on its AWS account.
-		bedrockProfile: opts.task.bedrockProfile,
+		// Hunters audit the task's own work, so they run on its AWS account unless the user picked another.
+		bedrockProfile: opts.bedrockProfile !== undefined ? opts.bedrockProfile : opts.task.bedrockProfile,
 		autoRouting: await autoRoutingContext(opts.project, `${opts.task.id}:hunter:${freshSessionId}`, projectEnv),
 		protocolMode: taskProtocolMode(opts.project, opts.task),
 		artifactsOff: isArtifactsOffEnv(artifactTemplateEnv),
@@ -222,6 +223,7 @@ async function spawnSingleBugHunterPane(opts: {
 				accountId: launchAccountId,
 				agentFamily: resolvedAgentFamily,
 				hunter: true,
+				...(opts.bedrockProfile !== undefined ? { bedrockProfile: opts.bedrockProfile } : {}),
 			};
 			try {
 				const freshTask = await data.getTask(opts.project, opts.task.id);
@@ -327,7 +329,7 @@ async function equalizeHunterColumn(taskId: string, anchors: string[]): Promise<
 	await setNativeTaskPaneLayout(taskId, tree);
 }
 
-export async function spawnBugHuntersInTask(params: { taskId: string; projectId: string; agentId: string | null; configId: string | null; count: number; accountId?: string | null }): Promise<{ spawned: number }> {
+export async function spawnBugHuntersInTask(params: { taskId: string; projectId: string; agentId: string | null; configId: string | null; count: number; accountId?: string | null; bedrockProfile?: string | null }): Promise<{ spawned: number }> {
 	log.info("→ spawnBugHuntersInTask", { taskId: params.taskId.slice(0, 8), count: params.count, agentId: params.agentId });
 
 	const requestedCount = Math.max(1, Math.min(6, Math.floor(params.count)));
@@ -359,6 +361,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		agentId: params.agentId,
 		configId: params.configId,
 		accountId: params.accountId,
+		bedrockProfile: params.bedrockProfile,
 		split: { placement: "right", size: "50%" },
 	});
 	if (first.handle.paneId) handles.push(first.handle);
@@ -382,6 +385,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 				agentId: params.agentId,
 				configId: params.configId,
 				accountId: params.accountId,
+				bedrockProfile: params.bedrockProfile,
 				split: { placement: "below", size: `${percent}%`, tmuxTarget: previous.paneId, nativeAnchor: previous.paneId },
 			});
 			if (handle.paneId) {
@@ -475,7 +479,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 
 	// Bump favorite usage — one per hunter actually spawned (all share the combo). Best-effort.
 	void recordFavoriteUsages(
-		Array.from({ length: handles.length }, () => ({ agentId: params.agentId, configId: params.configId })),
+		Array.from({ length: handles.length }, () => ({ agentId: params.agentId, configId: params.configId, bedrockProfile: params.bedrockProfile !== undefined ? params.bedrockProfile : task.bedrockProfile })),
 	);
 
 	log.info("← spawnBugHuntersInTask done", { taskId: params.taskId.slice(0, 8), spawned: handles.length, native });

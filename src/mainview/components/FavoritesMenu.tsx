@@ -15,6 +15,10 @@ interface FavoritesMenuProps {
 	activeConfigId: string | null;
 	/** dev3's Effort row value; a row is active only when its saved effort matches too. */
 	activeEffort?: HarnessThinkingLevel | null;
+	/** The current pick's account; a favorite that names none is active on any. */
+	activeAccount?: string | null;
+	/** What the user calls a favorite's account. */
+	accountName?: (chip: FavoriteChip) => string | null;
 	/** Whether the current combo is itself a favorite (drives the top toggle row). */
 	currentIsFavorite: boolean;
 	/** Whether the current selection can be saved (a provider + mode are chosen). */
@@ -61,6 +65,8 @@ function FavoritesMenu({
 	activeAgentId,
 	activeConfigId,
 	activeEffort = null,
+	activeAccount = null,
+	accountName,
 	currentIsFavorite,
 	canSaveCurrent,
 	onToggleCurrent,
@@ -162,12 +168,13 @@ function FavoritesMenu({
 			{chips.length > 0 && <div className="my-1 border-t border-edge" />}
 
 			{chips.map((chip) => {
-				const isOn = chip.agentId === activeAgentId && chip.configId === activeConfigId && (chip.harnessThinkingLevel ?? null) === activeEffort;
+				const isOn = chip.agentId === activeAgentId && chip.configId === activeConfigId && (chip.harnessThinkingLevel ?? null) === activeEffort && (!chip.account || chip.account === activeAccount);
+				const account = chip.account ? (accountName?.(chip) ?? chip.account) : null;
 				const effort = chip.harnessThinkingLevel ? t(effortLabelKey(chip.harnessThinkingLevel)) : null;
-				const label = effort ? `${chip.label} · ${effort}` : chip.label;
+				const label = [chip.label, effort].filter(Boolean).join(" · ");
 				return (
 					<div
-						key={`${chip.agentId} ${chip.storedConfigId} ${chip.harnessThinkingLevel ?? ""}`}
+						key={`${chip.agentId} ${chip.storedConfigId} ${chip.harnessThinkingLevel ?? ""} ${chip.account ?? ""}`}
 						className={`group flex items-center transition-colors ${isOn ? "bg-accent/15" : "hover:bg-overlay-hover"}`}
 					>
 						<button
@@ -177,7 +184,7 @@ function FavoritesMenu({
 							onClick={() => onApply(chip)}
 							className="flex-1 min-w-0 text-left pl-3 pr-2 py-1.5 flex items-center gap-2 outline-none focus:bg-overlay-hover"
 							title={label}
-							aria-label={label}
+							aria-label={[label, account].filter(Boolean).join(" · ")}
 						>
 							{/* The effort sits outside the truncated part, so a long label never hides High vs Low. */}
 							<span className={`flex-1 min-w-0 flex items-center gap-1 text-xs ${isOn ? "text-accent" : "text-fg-2 group-hover:text-fg"}`}>
@@ -186,6 +193,12 @@ function FavoritesMenu({
 									<>
 										<span aria-hidden="true" className="flex-shrink-0">·</span>
 										<span className="flex-shrink-0">{effort}</span>
+									</>
+								)}
+								{account && (
+									<>
+										<span aria-hidden="true" className="flex-shrink-0">·</span>
+										<span className="max-w-[40%] flex-shrink-0 truncate streamer-private">{account}</span>
 									</>
 								)}
 							</span>

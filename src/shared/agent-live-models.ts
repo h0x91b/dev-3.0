@@ -5,10 +5,13 @@
  * A pick is stored in the ordinary `configId` as `<presetId>|model=<selector>`,
  * so tasks, panes, resume, restart and scheduled launches carry it unchanged;
  * `findAgentConfig` turns it back into the preset with that model.
+ *
+ * A Bedrock launch in another geography than its agent's own is stored the same
+ * way, as `<presetId>|geo=<geo>`, so favorites carry it too.
  */
-import { BEDROCK_GEOS } from "./llm-provider";
+import { BEDROCK_GEOS, getProviderDefinition } from "./llm-provider";
 import { MODEL_RELEASE_DATES } from "./model-release-dates";
-import type { AgentConfiguration, CodingAgent } from "./types";
+import type { AgentConfiguration, BedrockGeo, CodingAgent } from "./types";
 
 export interface LiveModel {
 	/** What the CLI's `--model` takes, e.g. `openai-codex/gpt-6.1-sol`. */
@@ -35,6 +38,21 @@ export function parseLiveModelConfigId(configId: string): { presetId: string; se
 	if (at <= 0) return null;
 	const selector = configId.slice(at + LIVE_MODEL_MARKER.length);
 	return selector ? { presetId: configId.slice(0, at), selector } : null;
+}
+
+const GEO_MARKER = "|geo=";
+
+/** `configId` pinned to a Bedrock geography; null leaves the agent's own in charge. */
+export function geoConfigId(configId: string, geo: BedrockGeo | null): string {
+	const { baseId } = parseGeoConfigId(configId);
+	return geo ? `${baseId}${GEO_MARKER}${geo}` : baseId;
+}
+
+/** A stored `configId` without its geography, and the geography it names. */
+export function parseGeoConfigId(configId: string): { baseId: string; geo: BedrockGeo | null } {
+	const at = configId.lastIndexOf(GEO_MARKER);
+	const geo = BEDROCK_GEOS.find((known) => known === configId.slice(at + GEO_MARKER.length));
+	return at > 0 && geo ? { baseId: configId.slice(0, at), geo } : { baseId: configId, geo: null };
 }
 
 /** A live selector's provider and id: the provider ends at the first "/" (a model id may contain more). */
@@ -66,6 +84,12 @@ export function findAgentConfig(agent: CodingAgent, configId: string | null | un
 	if (!configId) return undefined;
 	const exact = agent.configurations.find((config) => config.id === configId);
 	if (exact) return exact;
+	const { baseId, geo } = parseGeoConfigId(configId);
+	if (geo) {
+		const base = findAgentConfig(agent, baseId);
+		// An agent that left Bedrock runs its plain preset: the region means nothing there.
+		return base && (getProviderDefinition(agent.llmProvider)?.usesGeo ? { ...base, id: configId, bedrockGeo: geo } : base);
+	}
 	const live = parseLiveModelConfigId(configId);
 	if (!live) return undefined;
 	const preset = agent.configurations.find((config) => config.id === live.presetId);
@@ -177,11 +201,37 @@ function bedrockParts(model: LiveModel): { base: string; geo: string | null } {
 	return match ? { base: match[2], geo: match[1] ?? null } : { base: model.id, geo: null };
 }
 
+/** A Bedrock model apart from its region: one `base` in every region it is listed for. Null for another provider's model. */
+export function bedrockModelRegion(model: { provider: string; id: string }): { base: string; geo: string | null } | null {
+	return model.provider === BEDROCK_PROVIDER ? bedrockParts({ ...model, name: model.id, selector: model.id }) : null;
+}
+
+/** Whether both are one Bedrock model, in whatever regions. */
+export function sameBedrockModel(a: { provider: string; id: string }, b: { provider: string; id: string }): boolean {
+	const base = bedrockModelRegion(a)?.base;
+	return base !== undefined && base === bedrockModelRegion(b)?.base;
+}
+
+/** pi names a Bedrock model with its region at the end, and two of them as "AU Anthropic Claude …". */
+export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|CA|Canada|India|APAC)\)$/, "").replace(/^AU Anthropic /, "");
+
+/** A Claude id without its release date and Bedrock version: `claude-haiku-4-5-20251001-v1:0` is `claude-haiku-4-5`. */
+function undated(id: string): string {
+	return id.replace(/-v\d+(:\d+)?$/, "").replace(/-\d{8}$/, "");
+}
+
+/** How a Bedrock account lists a model another provider serves, by dev3's geo order; null when it lacks it. */
+export function bedrockTwin<T extends { provider: string; id: string }>(model: { id: string }, listed: readonly T[]): T | null {
+	const parts = (option: T) => bedrockParts({ ...option, name: option.id, selector: option.id });
+	const twins = listed.filter((option) => option.provider === BEDROCK_PROVIDER && undated(parts(option).base) === undated(model.id));
+	return twins.sort((a, b) => bedrockGeoRank(parts(a).geo) - bedrockGeoRank(parts(b).geo))[0] ?? null;
+}
+
 /**
  * dev3's geo order first (`global` leads), then any other geo, then the bare foundation-model id: current Claude
  * models refuse on-demand calls without an inference profile, and an SCP may allow only one geo.
  */
-function bedrockGeoRank(geo: string | null): number {
+export function bedrockGeoRank(geo: string | null): number {
 	if (geo === null) return BEDROCK_GEOS.length + 1;
 	const at = (BEDROCK_GEOS as readonly string[]).indexOf(geo);
 	return at >= 0 ? at : BEDROCK_GEOS.length;

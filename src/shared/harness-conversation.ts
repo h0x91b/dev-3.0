@@ -947,6 +947,8 @@ export interface HarnessRecovery {
 	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
 	retries: number;
 	failure?: HarnessProviderFailure;
+	/** What the failed run was sent on, and a retry runs on, wherever the message box points now. Absent for a run without a stored route. */
+	ranOn?: { accountId: string; model: HarnessModelRef };
 	/** No part of a reply arrived and no tool started, so there is nothing to check. Absent when dev3 cannot tell. */
 	nothingRan?: true;
 	/** The message never reached the conversation: dev3 holds it, and it goes with the user's next one. */

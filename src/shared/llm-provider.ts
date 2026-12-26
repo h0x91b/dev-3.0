@@ -76,7 +76,7 @@ export const DEFAULT_BEDROCK_GEO: BedrockGeo = "global";
  *  dropped on 2026-09-09: no current-generation model has an `apac.` profile,
  *  Bedrock serves that geography as `jp.` (only the 4.x generation, see
  *  `BEDROCK_GEO_GAPS`). */
-export const BEDROCK_GEOS: BedrockGeo[] = ["global", "us", "eu", "jp"];
+export const BEDROCK_GEOS: BedrockGeo[] = ["global", "us", "eu", "jp", "au", "ca"];
 
 /** A stored geo dev3 no longer offers (`apac`, saved before it was dropped)
  *  reads as the default — the settings file is rewritten in place, never moved. */
@@ -91,30 +91,31 @@ const BEDROCK_ANTHROPIC_IDS: Record<string, string> = {
 	"claude-opus-4-6": "claude-opus-4-6-v1",
 };
 
+const FABLE = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"];
+/** `global.` and `us.` only (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21). */
+const CLAUDE_5_6 = ["claude-opus-5-6", "claude-sonnet-5-6"];
 /**
- * Families a geo does NOT serve, per provider — a snapshot of
- * `aws bedrock list-inference-profiles` on 2026-09-09. Advisory only: it marks
- * a row in Settings and never blocks a launch, but it also keeps a family out of
- * the alias-slot pinning below. A family absent from the table counts as served;
- * `global` and `us` carry every current model.
+ * Families a geo does NOT serve, per provider, or with `only` the ones it does. Advisory: it marks a row and never
+ * blocks a launch, but it also keeps a family out of the alias-slot pinning below. A family absent from the table counts
+ * as served. `bedrock-geo-table.test.ts` holds it to the model list dev3 Agent ships.
  */
-const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all">>>> = {
+const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all" | { only: string[] }>>>> = {
 	[LLM_PROVIDER.BedrockClaude]: {
-		// Fable 5.2 was not in that snapshot; it mirrors its family's gaps until re-listed.
-		// Opus 5.6 / Sonnet 5.6 have `global.` and `us.` profiles but none in the EU or Japan
-		// (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21).
-		eu: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"],
-		jp: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-sonnet-5", "claude-opus-5-6", "claude-sonnet-5-6"],
+		eu: [...FABLE, ...CLAUDE_5_6],
+		jp: [...FABLE, ...CLAUDE_5_6, "claude-opus-4-6", "claude-opus-5", "claude-sonnet-5", "claude-sonnet-5-5"],
+		au: [...FABLE, ...CLAUDE_5_6],
+		ca: { only: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
 	},
-	[LLM_PROVIDER.BedrockCodex]: { eu: "all", jp: "all" },
+	[LLM_PROVIDER.BedrockCodex]: { eu: "all", jp: "all", au: "all", ca: "all" },
 };
 
 /** Whether the derived id for this alias is known to exist in the geo.
  *  True whenever dev3 has no data saying otherwise. */
 export function bedrockModelServedInGeo(provider: LlmProvider | undefined, model: string, geo: BedrockGeo): boolean {
 	const gaps = provider ? BEDROCK_GEO_GAPS[provider]?.[geo] : undefined;
-	if (!gaps) return true;
-	return gaps === "all" ? false : !gaps.includes(resolveFamily(model));
+	if (!gaps || gaps === "all") return !gaps;
+	const family = resolveFamily(model);
+	return Array.isArray(gaps) ? !gaps.includes(family) : gaps.only.includes(family);
 }
 
 /**
@@ -438,9 +439,11 @@ export function resolveBedrockProfile(
 	selection: string | null | undefined,
 ): { profile: BedrockProfile | null; missing?: string } {
 	const profiles = bedrockProfilesFor(provider, providerConfig);
-	if (profiles.length === 0 || selection === null) return { profile: null };
 	const def = getProviderDefinition(provider);
-	const name = selection ?? (def ? providerConfig?.[def.id]?.defaultProfile : undefined);
+	if (selection === null || !def?.usesAwsProfiles) return { profile: null };
+	// An agent without profiles still has to say that it cannot follow a name it was given.
+	if (profiles.length === 0) return selection ? { profile: null, missing: selection } : { profile: null };
+	const name = selection ?? providerConfig?.[def.id]?.defaultProfile;
 	if (!name) return { profile: null };
 	const profile = profiles.find((p) => p.name === name) ?? null;
 	return profile ? { profile } : { profile: null, missing: name };
@@ -452,7 +455,37 @@ export function bedrockProfileEnv(profile: BedrockProfile | null): Record<string
 	const env: Record<string, string> = { AWS_PROFILE: profile.awsProfile.trim() };
 	const region = profile.region?.trim();
 	if (region) env.AWS_REGION = region;
-	return env;
+	return { ...env, ...profile.awsFiles };
+}
+
+/** The Bedrock backend an agent record runs its command on, whose bill is the AWS account's: its Claude or Codex login pays nothing. */
+export function agentAwsProvider(
+	agent: { baseCommand: string; agentFamily?: AgentFamily; llmProvider?: LlmProvider } | undefined,
+	baseCommandOverride?: string,
+): LlmProvider | undefined {
+	const def = getProviderDefinition(agent?.llmProvider);
+	return agent && def?.usesAwsProfiles && def.agentCommand === agentKey(baseCommandOverride || agent.baseCommand, agent.agentFamily) ? def.id : undefined;
+}
+
+/** AWS regions offered as a pick-list. Suggestions only: any other region can be typed. */
+export const AWS_REGION_SUGGESTIONS = [
+	"us-east-1", "us-east-2", "us-west-2", "ca-central-1",
+	"eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3",
+	"ap-northeast-1", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2",
+];
+
+/** Whether AWS takes a `<geo>.` model id from this AWS region: every profile but `global.` is called from inside its
+ *  own geography, `global.` from anywhere. An unknown region counts as fine. */
+export function awsRegionFitsGeo(region: string | undefined, geo: BedrockGeo): boolean {
+	const own: Partial<Record<BedrockGeo, RegExp>> = { us: /^(us-(east|west)|ca)-/, eu: /^eu-/, jp: /^ap-northeast-[13]$/, au: /^ap-southeast-[24]$/, ca: /^ca-/ };
+	return !region?.trim() || (own[geo]?.test(region.trim()) ?? true);
+}
+
+/** The agent with this launch's geography in place of its own; unchanged when the launch names none. */
+export function withBedrockGeo<A extends { llmProvider?: LlmProvider; providerConfig?: ProviderConfig }>(agent: A, geo: BedrockGeo | null | undefined): A {
+	const provider = agent.llmProvider;
+	if (!geo || !provider || !getProviderDefinition(provider)?.usesGeo) return agent;
+	return { ...agent, providerConfig: { ...agent.providerConfig, [provider]: { ...agent.providerConfig?.[provider], geo } } };
 }
 
 /** The AWS profiles an agent record offers, honouring the same "provider must
@@ -461,9 +494,36 @@ export function agentBedrockProfiles(
 	agent: { baseCommand: string; agentFamily?: AgentFamily; llmProvider?: LlmProvider; providerConfig?: ProviderConfig } | undefined,
 	baseCommandOverride?: string,
 ): BedrockProfile[] {
-	const def = getProviderDefinition(agent?.llmProvider);
-	if (!agent || !def || def.agentCommand !== agentKey(baseCommandOverride || agent.baseCommand, agent.agentFamily)) return [];
-	return bedrockProfilesFor(def.id, agent.providerConfig);
+	const provider = agentAwsProvider(agent, baseCommandOverride);
+	return provider ? bedrockProfilesFor(provider, agent?.providerConfig) : [];
+}
+
+/** `name`, or the same with a number when another entry has it. */
+export function freeProfileName(profiles: readonly BedrockProfile[], name: string): string {
+	const taken = new Set(profiles.map((entry) => entry.name.trim()));
+	let free = name;
+	for (let n = 2; taken.has(free); n++) free = `${name} (${n})`;
+	return free;
+}
+
+/** Whether an entry stands for this profile: another file's profile of that name is another account, and a set region is kept. */
+export function sameAwsProfile(a: Omit<BedrockProfile, "name">, b: Omit<BedrockProfile, "name">): boolean {
+	const [regionA, regionB] = [a.region?.trim(), b.region?.trim()];
+	return a.awsProfile.trim() === b.awsProfile.trim() && (!regionA || !regionB || regionA === regionB) && a.awsFiles?.AWS_CONFIG_FILE === b.awsFiles?.AWS_CONFIG_FILE && a.awsFiles?.AWS_SHARED_CREDENTIALS_FILE === b.awsFiles?.AWS_SHARED_CREDENTIALS_FILE;
+}
+
+/** `profiles` with a profile from the AWS files offered too, and the name to pick it by. One already listed is kept, and no listed name moves to another account. */
+export function withAwsProfile(profiles: BedrockProfile[], found: BedrockProfile): { profiles: BedrockProfile[]; name: string } {
+	// Of entries sharing a name only the first can be picked: a later one would run on the first one's account.
+	const seen = new Set<string>();
+	const listed = profiles.find((entry) => {
+		if (!entry.name.trim() || !entry.awsProfile.trim() || seen.has(entry.name)) return false;
+		seen.add(entry.name);
+		return sameAwsProfile(entry, found);
+	});
+	if (listed) return { profiles, name: listed.name };
+	const name = freeProfileName(profiles, found.name);
+	return { profiles: [...profiles, { ...found, name }], name };
 }
 
 /**

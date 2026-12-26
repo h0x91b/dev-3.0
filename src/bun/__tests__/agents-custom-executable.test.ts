@@ -34,7 +34,8 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 });
 
 import { claudeAccountDir, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, setAgentAccountEnvText, type AccountPaths } from "../agent-accounts";
-import { resolveCommandForAgent, resolveCommandForProject } from "../agents";
+import { getAllAgents, resolveCommandForAgent, resolveCommandForProject, saveAllAgents } from "../agents";
+import { requireTestSandbox } from "../../../test-isolation";
 import type { Project } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { DEV3_HOME } from "../paths";
@@ -187,5 +188,21 @@ describe("a resume that has no saved account", () => {
 		await twoAccounts();
 		vi.mocked(pickAutoAccount).mockRejectedValueOnce(new Error("nothing eligible"));
 		await expect(resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing })).rejects.toThrow("nothing eligible");
+	});
+
+	it("starts what AWS pays for though Auto has nothing eligible", async () => {
+		await twoAccounts();
+		vi.mocked(pickAutoAccount).mockRejectedValue(new Error("nothing eligible"));
+		const agentsFile = join(DEV3_HOME, "agents.json");
+		requireTestSandbox();
+		const claude = (await getAllAgents()).find(({ id }) => id === "builtin-claude")!;
+		try {
+			await saveAllAgents([{ ...claude, llmProvider: "bedrock" }]);
+			const launched = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: "auto", autoRouting: routing });
+			expect(launched.extraEnv.CLAUDE_CODE_USE_BEDROCK).toBe("1");
+		} finally {
+			rmSync(agentsFile, { force: true });
+			vi.mocked(pickAutoAccount).mockReset();
+		}
 	});
 });

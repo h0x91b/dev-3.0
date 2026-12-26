@@ -7,16 +7,18 @@ export function useHarnessAccounts(enabled: boolean): HarnessAccountsState | nul
 	const [state, setState] = useState<HarnessAccountsState | null>(null);
 	useEffect(() => {
 		if (!enabled) return;
-		let alive = true;
+		// Only the newest read counts: an older answer would bring back a removed account.
+		let newest = 0;
 		const load = () => {
+			const mine = ++newest;
 			Promise.resolve()
 				.then(() => api.request.listHarnessAccounts({}))
-				.then((next) => alive && setState(next), () => {});
+				.then((next) => mine === newest && setState(next), (error) => console.warn("[harness-accounts] Could not list the accounts", error));
 		};
 		load();
 		window.addEventListener("rpc:harnessAccountsChanged", load);
 		return () => {
-			alive = false;
+			newest = -1;
 			window.removeEventListener("rpc:harnessAccountsChanged", load);
 		};
 	}, [enabled]);

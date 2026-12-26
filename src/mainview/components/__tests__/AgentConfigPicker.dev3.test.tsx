@@ -47,7 +47,7 @@ const accounts = {
 	defaultId: "acct-home",
 };
 
-function Harness({ initial, accountId, onChange, onAccountChange }: { initial: AgentConfigSelection; accountId?: string | null; onChange?: (n: AgentConfigSelection) => void; onAccountChange?: (id: string | null | undefined) => void }) {
+function Harness({ initial, accountId, onChange, onAccountChange, favorites }: { favorites?: FavoriteAgentConfig[]; initial: AgentConfigSelection; accountId?: string | null; onChange?: (n: AgentConfigSelection) => void; onAccountChange?: (id: string | null | undefined) => void }) {
 	const [sel, setSel] = useState(initial);
 	return (
 		<I18nProvider>
@@ -58,6 +58,8 @@ function Harness({ initial, accountId, onChange, onAccountChange }: { initial: A
 				configId={sel.configId}
 				accountId={accountId}
 				onAccountChange={onAccountChange ?? (() => {})}
+				showFavorites={!!favorites}
+				favorites={favorites}
 				onChange={(next) => {
 					setSel(next);
 					onChange?.(next);
@@ -93,6 +95,30 @@ describe("AgentConfigPicker — dev3", () => {
 		await user.click(await screen.findByText("Gemini"));
 
 		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+	});
+
+	it("keeps a favorite on its own account when only another account serves its model", async () => {
+		const user = userEvent.setup();
+		listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [accountId === "acct-home" ? { provider: "openai-codex", id: "gpt-6", name: "GPT 6" } : { provider: "anthropic", id: "fable-5", name: "Fable 5" }]);
+		const onAccountChange = vi.fn();
+		const favorite = { agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6", uses: 0, lastUsedAt: 1, account: "acct-work" };
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} accountId="acct-work" onAccountChange={onAccountChange} favorites={[favorite]} />);
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /GPT 6/ }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(onAccountChange.mock.calls.map(([id]) => id)).toEqual(["acct-work"]);
+	});
+
+	it("keeps the sign-in a favorite's own account pays with, not the one of the account the dialog is on", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "sub", label: "Sub", signIns: [{ provider: "openai-codex", type: "oauth" }], createdAt: 1 }, { id: "key", label: "Key", signIns: [{ provider: "openai", type: "api_key" }], createdAt: 2 }], defaultId: "sub" });
+		listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ provider: accountId === "sub" ? "openai-codex" : "openai", id: "gpt-6", name: "GPT 6" }]);
+		const onChange = vi.fn();
+		const configId = "dev3-never-ask|model=openai/gpt-6";
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6" }} accountId="sub" onChange={onChange} favorites={[{ agentId: DEV3_AGENT.id, configId, uses: 0, lastUsedAt: 1, account: "key" }]} />);
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /GPT 6/ }));
+		expect(onChange).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, configId });
 	});
 
 	describe("Effort (H8 item 4)", () => {
@@ -164,7 +190,7 @@ describe("AgentConfigPicker — dev3", () => {
 			expect(await screen.findByLabelText("Effort")).toHaveTextContent("High");
 			await user.click(screen.getByRole("button", { name: "Favorites" }));
 			await user.click(await screen.findByRole("menuitem", { name: /Save as favorite/ }));
-			expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high");
+			expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high", "acct-work");
 			const saved = screen.getByRole("menuitemradio", { name: /Fable 5 · Never ask · Low/ });
 			expect(saved).toHaveAttribute("aria-checked", "false");
 			await user.click(saved);

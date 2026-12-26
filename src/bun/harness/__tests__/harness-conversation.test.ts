@@ -1518,6 +1518,27 @@ describe("switching a conversation's account", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("sends a retry to the region the user moved it to, and to no other model", async () => {
+		vi.useFakeTimers();
+		try {
+			const bedrock = (id: string) => ({ provider: "amazon-bedrock", id });
+			const [us, global, other] = ["us.anthropic.claude-opus-5-5", "global.anthropic.claude-opus-5-5", "global.anthropic.claude-haiku-5-5"].map(bedrock);
+			const conversations = routed(accounts, { models: () => [us, global, other].map((model) => ({ ...model, name: model.id })), deltas: [], result: { outcome: "error", error: "AccessDeniedException: no access" } });
+			const chat = { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, us) };
+			liveTask = chat;
+			const { runId } = await conversations.send(project, chat, "first");
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+			await expect(conversations.retry(project, chat, runId, false, undefined, other)).rejects.toThrow("another region of the model");
+			expect(await conversations.retry(project, chat, runId, false, undefined, global)).toBe(true);
+			expect(requests.map((request) => request.model)).toEqual([us, global]);
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("a chat Auto put on a subscription", () => {

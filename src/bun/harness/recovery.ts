@@ -163,7 +163,7 @@ export function recoveryFor(dir: string, records: readonly LedgerRecord[], messa
 	const returned = !!start.inbox?.length && (end?.promptSent === false || returnedSteers(records, runId).some((id) => start.inbox?.includes(id)));
 	const kept = returned || (!!unsentInput && action === "review");
 	const hungTwice = action === "retry" && !answered && hungEarly(end) && hungBefore(records, start);
-	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}), ...(hungTwice ? { hungTwice: true as const } : {}) };
+	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(start.route?.model ? { ranOn: { accountId: start.route.accountId, model: start.route.model } } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}), ...(hungTwice ? { hungTwice: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;

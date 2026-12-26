@@ -1,13 +1,16 @@
+import { AWS_REGION_SUGGESTIONS, freeProfileName } from "../../../shared/llm-provider";
 import type { BedrockProfile } from "../../../shared/types";
 import type { TFunction } from "../../i18n";
+import { useAwsFileProfiles } from "../AwsProfileField";
+import Select from "../Select";
 
 const INPUT_CLASS =
-	"min-w-0 px-2 py-1 bg-raised border border-edge rounded text-fg text-xs font-mono outline-none focus:border-accent/40 transition-colors";
+	"min-w-0 px-2 py-1 bg-raised border border-edge rounded text-fg text-xs outline-none focus:border-accent/40 transition-colors";
 
 /**
- * The named AWS profiles a Bedrock agent offers in the launch dialog. Each row
- * is a picker label plus the AWS_PROFILE / AWS_REGION values it injects; the
- * radio marks the entry a launch uses when nobody picked one.
+ * The named AWS profiles a Bedrock agent offers in the launch dialog. The profile
+ * and region come from lists (typing one works too) and set AWS_PROFILE / AWS_REGION;
+ * the radio marks the entry a launch uses when nobody picked one.
  */
 export default function AwsProfilesEditor({
 	t,
@@ -21,6 +24,8 @@ export default function AwsProfilesEditor({
 	onChange: (patch: { profiles?: BedrockProfile[]; defaultProfile?: string }) => void;
 }) {
 	const rows = profiles ?? [];
+	const files = useAwsFileProfiles(true);
+	const useTyped = (value: string) => t("settings.useTypedValue", { value });
 	const defaultIndex = defaultProfile ? rows.findIndex((row) => row.name === defaultProfile) : -1;
 	const nameCount = new Map<string, number>();
 	for (const row of rows) nameCount.set(row.name.trim(), (nameCount.get(row.name.trim()) ?? 0) + 1);
@@ -37,6 +42,22 @@ export default function AwsProfilesEditor({
 		// A renamed default stays the default; a blank name is no default at all.
 		const renamedDefault = patch.name !== undefined && index === defaultIndex;
 		onChange({ profiles: next, ...(renamedDefault ? { defaultProfile: patch.name?.trim() ? patch.name : undefined } : {}) });
+	}
+
+	/** A picked profile brings its own region from the AWS files, and its name unless the user wrote one. */
+	function pickProfile(index: number, picked: string) {
+		const row = rows[index];
+		const awsProfile = picked.trim();
+		if (!awsProfile || awsProfile === row.awsProfile) return;
+		const others = rows.filter((_, i) => i !== index);
+		const named = row.name.trim() && row.name.replace(/ \(\d+\)$/, "") !== row.awsProfile;
+		updateRow(index, {
+			awsProfile,
+			// Never the previous profile's: it belongs to another account.
+			region: files.find((file) => file.name === awsProfile)?.region,
+			awsFiles: undefined,
+			...(named ? {} : { name: freeProfileName(others, awsProfile) }),
+		});
 	}
 
 	/** Names and values are matched exactly at launch, so stray spaces go on blur. */
@@ -62,17 +83,17 @@ export default function AwsProfilesEditor({
 			<p className="text-fg-3 text-xs mb-2">{t("settings.awsProfilesHint")}</p>
 			{rows.length > 0 ? (
 				<div className="rounded-lg border border-edge overflow-hidden divide-y divide-edge">
-					<div className="grid grid-cols-[3.5rem_1fr_1.4fr_1fr_1.5rem] gap-2 px-3 py-1.5 bg-raised text-fg-3 text-micro">
+					<div className="grid grid-cols-[3.5rem_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_1.5rem] gap-2 px-3 py-1.5 bg-raised text-fg-3 text-micro">
 						<span>{t("settings.awsProfileDefault")}</span>
+						<span>{t("launch.awsProfile")}</span>
+						<span>{t("settings.awsRegion")}</span>
 						<span>{t("settings.awsProfileName")}</span>
-						<span className="font-mono">AWS_PROFILE</span>
-						<span className="font-mono">AWS_REGION</span>
 						<span />
 					</div>
 					{rows.map((row, index) => {
 						const problem = rowProblem(row);
 						return (
-						<div key={index} onBlur={() => trimRow(index)} className="grid grid-cols-[3.5rem_1fr_1.4fr_1fr_1.5rem] gap-2 items-center px-3 py-2 bg-base">
+						<div key={index} className="grid grid-cols-[3.5rem_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_1.5rem] gap-2 items-center px-3 py-2 bg-base">
 							<input
 								type="radio"
 								name="aws-profile-default"
@@ -85,26 +106,39 @@ export default function AwsProfilesEditor({
 								}}
 								className="accent-accent justify-self-start"
 							/>
+							<Select
+								ariaLabel={t("launch.awsProfile")}
+								value={row.awsProfile}
+								options={files.map(({ name }) => ({ value: name, label: name }))}
+								onChange={(picked) => pickProfile(index, picked)}
+								allowCustom
+								preferPrefixMatch
+								privateValues
+								growList
+								placeholder={t("settings.awsProfileChoose")}
+								searchPlaceholder={t("settings.selectFilterHint")}
+								searchLabel={t("launch.awsProfile")}
+								customOptionLabel={useTyped}
+							/>
+							<Select
+								ariaLabel={t("settings.awsRegion")}
+								value={row.region ?? ""}
+								options={["", ...AWS_REGION_SUGGESTIONS].map((region) => ({ value: region, label: region || t("settings.awsProfileRegionOptional") }))}
+								onChange={(region) => updateRow(index, { region: region.trim() || undefined })}
+								allowCustom
+								preferPrefixMatch
+								growList
+								searchPlaceholder={t("settings.selectFilterHint")}
+								searchLabel={t("settings.awsRegion")}
+								customOptionLabel={useTyped}
+							/>
 							<input
-								className={INPUT_CLASS}
+								className={`${INPUT_CLASS} h-[34px] streamer-private`}
 								value={row.name}
 								aria-label={t("settings.awsProfileName")}
 								placeholder="dev"
 								onChange={(e) => updateRow(index, { name: e.target.value })}
-							/>
-							<input
-								className={INPUT_CLASS}
-								value={row.awsProfile}
-								aria-label="AWS_PROFILE"
-								placeholder="my-bedrock-profile"
-								onChange={(e) => updateRow(index, { awsProfile: e.target.value })}
-							/>
-							<input
-								className={INPUT_CLASS}
-								value={row.region ?? ""}
-								aria-label="AWS_REGION"
-								placeholder={t("settings.awsProfileRegionOptional")}
-								onChange={(e) => updateRow(index, { region: e.target.value || undefined })}
+								onBlur={() => trimRow(index)}
 							/>
 							<button
 								type="button"

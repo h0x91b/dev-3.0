@@ -1,5 +1,5 @@
 import type { AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
-import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../../shared/types";
+import { DEFAULT_AGENTS, remapRetiredConfigId } from "../../shared/types";
 import { isFavorite, orderFavorites } from "../../shared/favorites";
 import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model-catalog";
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
@@ -10,6 +10,7 @@ import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { modelKey } from "../harness/model-routes";
 import { sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { translate } from "../i18n";
+import { bedrockGeoLabel } from "./bedrock-geo";
 
 /**
  * Presentation helpers for the Provider → Model → Mode launch picker.
@@ -419,6 +420,8 @@ export interface FavoriteChip {
 	label: string;
 	/** dev3's own harness: the effort saved with the combo (the menu names it). */
 	harnessThinkingLevel?: HarnessThinkingLevel;
+	/** The account saved with the combo, as stored. Personal: the menu masks it. */
+	account?: string;
 }
 
 /**
@@ -441,14 +444,15 @@ export function resolveFavoriteChips(
 	for (const fav of ordered) {
 		const agent = agents.find((a) => a.id === fav.agentId);
 		if (!agent) continue;
-		const remapped = DEPRECATED_DEFAULT_CONFIG_REMAP[fav.configId] ?? fav.configId;
+		const remapped = remapRetiredConfigId(fav.configId) ?? fav.configId;
 		const relisted = listedLiveConfigId(agent, remapped);
 		// The favorite saved under the listed key is the one its launches count toward, so it is the row shown.
-		if (relisted && isFavorite(favorites, agent.id, relisted, fav.harnessThinkingLevel)) continue;
-		const resolvedConfigId = relisted ?? remapped;
-		const config = findAgentConfig(agent, resolvedConfigId);
+		if (relisted && isFavorite(favorites, agent.id, relisted, fav.harnessThinkingLevel, fav.account)) continue;
+		const config = findAgentConfig(agent, relisted ?? remapped);
 		if (!config) continue;
-		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""}`;
+		// The config's own id: a region pinned before the agent left Bedrock is gone from it.
+		const resolvedConfigId = config.id;
+		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""} ${fav.account ?? ""}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		chips.push({
@@ -457,13 +461,14 @@ export function resolveFavoriteChips(
 			storedConfigId: fav.configId,
 			label: "",
 			modelLabel: getModelGroupLabel(config),
-			modeLabel: getModeLeafLabel(config),
+			modeLabel: [getModeLeafLabel(config), config.bedrockGeo && bedrockGeoLabel(config.bedrockGeo)].filter(Boolean).join(" · "),
 			provider: liveSelectorRef(parseLiveModelConfigId(resolvedConfigId)?.selector)?.provider ?? null,
 			...(fav.harnessThinkingLevel ? { harnessThinkingLevel: fav.harnessThinkingLevel } : {}),
+			...(fav.account ? { account: fav.account } : {}),
 		});
 	}
 	// Two rows that would read the same (one model id under two provider keys, neither listed) name their provider.
-	const plain = (chip: (typeof chips)[number]) => `${chip.agentId} ${chip.modelLabel} ${chip.modeLabel} ${chip.harnessThinkingLevel ?? ""}`;
+	const plain = (chip: (typeof chips)[number]) => `${chip.agentId} ${chip.modelLabel} ${chip.modeLabel} ${chip.harnessThinkingLevel ?? ""} ${chip.account ?? ""}`;
 	const counts = new Map<string, number>();
 	for (const chip of chips) counts.set(plain(chip), (counts.get(plain(chip)) ?? 0) + 1);
 	return chips.map((entry) => {

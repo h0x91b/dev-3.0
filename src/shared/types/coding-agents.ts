@@ -19,6 +19,8 @@ export interface AgentConfiguration {
 	additionalArgs?: string[];
 	envVars?: Record<string, string>;
 	baseCommandOverride?: string;
+	/** Never stored on a preset: `findAgentConfig` sets it from a `|geo=` configId. Wins over the agent's own geo. */
+	bedrockGeo?: import("./model-routing").BedrockGeo;
 	/** Presentation-only override for the picker's 2nd field ("Model" group).
 	 *  When set, this preset groups under `groupLabel` instead of the label
 	 *  derived from `model` — used where the meaningful primary axis is not the
@@ -67,6 +69,8 @@ export interface CodingAgent {
 	name: string;
 	baseCommand: string;
 	isDefault?: boolean;
+	/** A built-in agent whose presets this one follows, so new models reach it too. */
+	presetsFrom?: string;
 	configurations: AgentConfiguration[];
 	defaultConfigId?: string;
 	installCommand?: string;
@@ -747,6 +751,15 @@ export const DEPRECATED_DEFAULT_CONFIG_REMAP: Record<string, string> = {
 	"codex-6.3-astra-medium-bypass": "codex-default",
 };
 
+/** The successor of a retired preset id, keeping what a launch added after its first `|`. Undefined for any other id, or none: a hand-written project config may name only the agent. */
+export function remapRetiredConfigId(configId: string | undefined): string | undefined {
+	if (!configId) return undefined;
+	const at = configId.indexOf("|");
+	const presetId = at === -1 ? configId : configId.slice(0, at);
+	const mapped = DEPRECATED_DEFAULT_CONFIG_REMAP[presetId];
+	return mapped === undefined ? undefined : mapped + configId.slice(presetId.length);
+}
+
 /**
  * Rewrite column-agent presets whose id was removed from DEFAULT_AGENTS. Without
  * this a stored `claude-bypass-sonnet` matches no option (the select renders
@@ -764,7 +777,7 @@ export function remapColumnAgents(
 		// every save, so it marks "never chosen" rather than a preference. An empty id
 		// says so: readers fill in the current default (`defaultReviewConfigId`).
 		const wasStampedDefault = config.agentId === DEFAULT_REVIEW_AGENT_ID && config.configId === "claude-bypass-sonnet";
-		const mapped = wasStampedDefault ? "" : DEPRECATED_DEFAULT_CONFIG_REMAP[config.configId];
+		const mapped = wasStampedDefault ? "" : remapRetiredConfigId(config.configId);
 		if (mapped !== undefined) changed = true;
 		out[column] = mapped !== undefined ? { ...config, configId: mapped } : config;
 	}
@@ -787,4 +800,6 @@ export interface FavoriteAgentConfig {
 	lastUsedAt: number;
 	/** dev3's own harness only: the effort saved with the combo. Absent = Default. Part of the identity. */
 	harnessThinkingLevel?: HarnessThinkingLevel;
+	/** The account it runs on: a Bedrock agent's AWS profile entry by name, or a dev3 account's id. Absent = the launch's own. Part of the identity. */
+	account?: string;
 }

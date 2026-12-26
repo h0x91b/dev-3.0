@@ -24,6 +24,8 @@ vi.mock("../../../rpc", () => ({
 			toggleFavoriteAgent: vi.fn(() => Promise.resolve({})),
 			// The preset editor asks for the model catalog; an empty one keeps the
 			// roles block hidden, which is this suite's subject.
+			listBedrockAccounts: vi.fn(async () => []),
+			listAwsProfiles: vi.fn(() => Promise.resolve({ profiles: [], source: { kind: "default" } })),
 			modelCatalogGet: vi.fn(() => Promise.resolve({ providers: [], models: [] })),
 		},
 	},
@@ -125,6 +127,14 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 		await expandAgent(user, "Claude");
 		expect(screen.getByPlaceholderText("global.anthropic.claude-opus-4-8[1m]")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "apac" })).toBeNull();
+	});
+
+	it("writes nothing just because a Bedrock agent is the default, with no profiles or with a default that is gone", async () => {
+		const onAgentsChange = renderSection({ llmProvider: "bedrock", providerConfig: { bedrock: { profiles: [{ name: "og", awsProfile: "og" }], defaultProfile: "gone" } } });
+		await screen.findAllByText("gone");
+		renderSection({ llmProvider: "bedrock" }, onAgentsChange);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onAgentsChange).not.toHaveBeenCalled();
 	});
 });
 
