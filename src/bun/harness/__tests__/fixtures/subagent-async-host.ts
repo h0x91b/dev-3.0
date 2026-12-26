@@ -369,7 +369,7 @@ const live: Record<string, () => Promise<unknown>> = {
 		await it.send();
 		await until("the child was stopped", () => it.records().some((record) => record.type === "subagent-ended"));
 		await it.idle(2);
-		return { closed, atOnce: read[1]?.includes("is waiting for the user to choose an account, not started (its account is at its limit)"), woken: read.some((text) => text.includes("still waiting for the user to choose an account, not started")), childCalls: calls.filter((call) => call.scenario === "choosing" && call.who !== "parent").length };
+		return { closed, atOnce: read[1]?.includes("is waiting for an account, not started (its account is at its limit)"), woken: read.some((text) => text.includes("still waiting for an account, not started")), childCalls: calls.filter((call) => call.scenario === "choosing" && call.who !== "parent").length };
 	},
 
 	/** A message to a child that waits for the user's permission approves nothing; unanswered, the child stops there and goes on with it. */

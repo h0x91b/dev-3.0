@@ -1171,7 +1171,7 @@ export type AppRPCSchema = {
 				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
-			/** The account every subagent on one provider's models runs on (`providerFamily`), in every chat. */
+			/** The one account every subagent on one provider's models keeps to (`providerFamily`), in every chat; "auto" for the roomiest subscription. */
 			setHarnessSubagentAccount: {
 				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };

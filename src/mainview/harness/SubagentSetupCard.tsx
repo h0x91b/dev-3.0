@@ -1,15 +1,13 @@
-import { type ReactNode, useId, useRef, useState } from "react";
-import { harnessProviderName, providerFamily } from "../../shared/harness-accounts";
+import { type ButtonHTMLAttributes, type ReactNode, useId, useRef, useState } from "react";
+import { harnessProviderName } from "../../shared/harness-accounts";
 import type { RouteProblem, SubagentAccountQuestion, SubagentProvider, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { TaskRefText } from "../components/TaskRefText";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, SUBAGENT_SETUP_DECISION } from "./DecisionDock";
-import { StoredAccountName } from "./HarnessAccountName";
-import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { ROLE_BUTTON } from "./role-buttons";
-import { SubagentAccountName, SubagentAccountSelect } from "./SubagentAccountSelect";
+import { SubagentAccountFacts, SubagentAccountSelect } from "./SubagentAccountSelect";
 import { ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { SubagentRolePicker, suggestedPick } from "./SubagentRolePicker";
 import { TOUCH_TARGET } from "./touch-target";
@@ -18,18 +16,11 @@ import { useDev3Launch } from "./use-dev3-launch";
 const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 const ITEM = "flex min-w-0 flex-col gap-2 border-t border-edge pt-3 first:border-t-0 first:pt-0";
 
-/** What ends by itself, and the wait with it. */
-const PASSES: ReadonlySet<string> = new Set(["limit", "refused", "signed-out"]);
-
 const NO_PROVIDERS: SubagentProvider[] = [];
-
-/** A provider whose account is still to choose, for one of the picked models. */
-const openProvider = (providers: readonly SubagentProvider[], pick: SubagentRolePick | null | undefined) =>
-	pick ? providers.find((each) => each.chosen === null && each.provider === providerFamily(pick.model.provider)) : undefined;
 
 /**
  * Subagents that cannot start until the user decides: what does their role, one choice per role however many wait on
- * it, or which account of a provider runs them. Cancel ends the wait of that item's subagents and nothing else. A
+ * it, or which account may run them when Auto has none left. Cancel ends the wait of that item's subagents and nothing else. A
  * replacement for a failed subagent is asked for here too, and is never saved.
  */
 export function SubagentSetupCard({ projectId, taskId, items }: { projectId: string; taskId: string; items: SubagentSetupItem[] }) {
@@ -39,7 +30,6 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const launch = useDev3Launch(true, { configId: null });
 	const providers = settings && settings !== "failed" ? settings.providers : NO_PROVIDERS;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
-	const [accounts, setAccounts] = useState<Record<string, string>>({});
 	const [problems, setProblems] = useState<Record<string, RouteProblem>>({});
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -48,7 +38,6 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const roles = items.filter((item) => !item.account);
 	const saves = roles.some((item) => !item.replaces);
 	const pickOf = (item: SubagentSetupItem) => (item.key in picks ? picks[item.key] : (item.replaces?.current ?? suggestedPick(item.role, launch)));
-	const open = [...new Set(roles.flatMap((item) => openProvider(providers, pickOf(item)) ?? []))];
 	const ready = settings !== null && roles.every(pickOf);
 
 	const send = async (answers: SubagentSetupAnswer[]) => {
@@ -66,11 +55,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			setSending(false);
 		}
 	};
-	const start = () => void send(roles.map((item) => {
-		const pick = pickOf(item) as SubagentRolePick;
-		const provider = openProvider(providers, pick);
-		return { key: item.key, pick, ...(provider ? { accountId: accounts[provider.provider] ?? provider.suggested } : {}) };
-	}));
+	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick })));
 	const jobs = (item: SubagentSetupItem) => (
 		<p className="break-words text-xs text-fg-2" data-testid="subagent-setup-jobs"><TaskRefText text={t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 	);
@@ -94,7 +79,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			<ul className="mt-1 flex flex-col gap-4">
 				{items.map((item) => item.account && (
 					<li key={item.key} className={ITEM} aria-labelledby={`${id}-${item.key}`} data-testid="subagent-setup-item" data-key={item.key}>
-						<AccountQuestion id={`${id}-${item.key}`} question={item.account} busy={sending} jobs={jobs(item)} cancel={cancel(item)} onPick={(accountId, once) => void send([{ key: item.key, accountId, ...(once ? { once } : {}) }])} />
+						<AccountQuestion id={`${id}-${item.key}`} question={item.account} busy={sending} count={item.jobs.length} jobs={jobs(item)} onCancel={() => void send([{ key: item.key }])} onPick={(accountId, once) => void send([{ key: item.key, accountId, ...(once ? { once } : {}) }])} />
 						{problem(item)}
 					</li>
 				))}
@@ -131,24 +116,6 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 									{problem(item)}
 								</li>
 							))}
-							{open.map(({ provider, options, suggested }) => (
-								<li key={provider} className={ITEM} data-testid="subagent-setup-account">
-									<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-										<div className="min-w-0 flex-1 basis-56">
-											<h5 className="text-sm font-semibold text-fg">{t("subagentRoles.accountOf", { provider: harnessProviderName(provider) })}</h5>
-											<p className="text-xs text-fg-2 text-pretty">{t("subagentRoles.accountOnce", { provider: harnessProviderName(provider) })}</p>
-										</div>
-										<SubagentAccountSelect
-											id={`${id}-account-${provider}`}
-											ariaLabel={t("subagentRoles.accountOf", { provider: harnessProviderName(provider) })}
-											provider={provider}
-											options={options}
-											value={accounts[provider] ?? suggested}
-											onChange={(accountId) => setAccounts((current) => ({ ...current, [provider]: accountId }))}
-										/>
-									</div>
-								</li>
-							))}
 						</ul>
 					</li>
 				)}
@@ -172,32 +139,50 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	);
 }
 
-/** Subagents whose provider's account is missing or cannot work now: one button moves them, for good or for this start. */
-function AccountQuestion({ id, question, busy, jobs, cancel, onPick }: { id: string; question: SubagentAccountQuestion; busy: boolean; jobs: ReactNode; cancel: ReactNode; onPick: (accountId: string, once: boolean) => void }) {
+/** A choice and, under it, what it does. */
+function Choice({ label, effect, primary, ...button }: { label: string; effect: string; primary?: boolean } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, "disabled" | "onClick" | "aria-describedby"> & { "data-testid": string }) {
+	return (
+		<button type="button" {...button} className={primary ? `primary ${CONTROL}` : ROLE_BUTTON}>
+			<span className="flex w-full min-w-0 flex-col text-left">
+				<span className="font-semibold">{label}</span>
+				<span className={`text-xs font-normal text-pretty ${primary ? "" : "text-fg-2"}`}>{effect}</span>
+			</span>
+		</button>
+	);
+}
+
+/** Subagents no account may run by itself now: what they wait for, and who may do it instead, for this start or from now on. */
+function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: { id: string; question: SubagentAccountQuestion; busy: boolean; count: number; jobs: ReactNode; onCancel: () => void; onPick: (accountId: string, once: boolean) => void }) {
 	const t = useT();
-	const { provider, why, options, suggested } = question;
-	const [picked, setPicked] = useState(suggested);
+	const { provider, why, options, waits } = question;
+	const [picked, setPicked] = useState<string | null>(null);
 	const option = options.find((each) => each.accountId === picked) ?? options[0];
 	const providerName = harnessProviderName(provider);
-	const byKey = option.payment === "api";
-	const title = why.code === "choose" || why.code === "differs" ? t("subagentRoles.askChoose", { provider: providerName })
-		: why.code === "key" ? t("subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />;
+	const byKey = option?.payment === "api";
+	// Nothing to wait for: the choice itself comes first, the reason after it.
+	const asks = !waits && why.code !== "key";
 	return (
 		<>
-			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{title}</h4>
-			{why.code === "differs" && <p className="text-xs text-fg-2 text-pretty">{withAccount(t("subagentRoles.askDiffers", { account: ACCOUNT_SLOT }), <StoredAccountName accountId={why.accountId} stored={why.account} provider={why.provider} />)}</p>}
+			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t("subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
+			<p className="text-xs text-fg-2 text-pretty">{t.plural("subagentRoles.askIntro", count)} {asks && <RouteProblemText problem={why} />}{waits && t.plural(option ? "subagentRoles.askWaitsOrChoose" : "subagentRoles.askWaits", count)}</p>
 			{jobs}
-			{options.length > 1 && <SubagentAccountSelect id={`${id}-select`} ariaLabel={t("subagentRoles.accountOf", { provider: providerName })} provider={provider} options={options} value={option.accountId} onChange={setPicked} />}
-			<div className="flex flex-wrap items-center gap-2">
-				{/* No main button where the answer costs money. */}
-				<button type="button" disabled={busy} onClick={() => onPick(option.accountId, false)} className={byKey ? ROLE_BUTTON : `primary ${CONTROL}`} aria-describedby={`${id}-note`} data-testid="subagent-account-use">
-					{/* One flex item: as several, the spaces around the account's name are lost. */}
-					<span>{withAccount(t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount", { account: ACCOUNT_SLOT }), <SubagentAccountName provider={provider} option={option} />)}</span>
-				</button>
-				<button type="button" disabled={busy} onClick={() => onPick(option.accountId, true)} className={ROLE_BUTTON} aria-describedby={`${id}-note`} data-testid="subagent-account-once">{t("subagentRoles.justOnce")}</button>
-				{cancel}
+			{option && (
+				<div className="flex min-w-0 flex-col gap-1">
+					<p className="text-xs font-semibold text-fg">{t("subagentRoles.accountPays")}</p>
+					{options.length > 1
+						? <div className="flex min-w-0"><SubagentAccountSelect id={`${id}-select`} ariaLabel={t("subagentRoles.accountPays")} provider={provider} options={options} value={option.accountId} onChange={setPicked} /></div>
+						: <SubagentAccountFacts provider={provider} option={option} />}
+					<p id={`${id}-note`} className="text-xs text-fg-2 text-pretty">{t(byKey ? "subagentRoles.noteKey" : "subagentRoles.noteSubscription", { provider: providerName })}</p>
+				</div>
+			)}
+			<div className={option ? "mt-1 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]" : "mt-1 flex"}>
+				{option && <>
+					{/* No main button where the answer costs money. */}
+					<Choice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.onceKey" : "subagentRoles.justOnce")} effect={t(byKey ? "subagentRoles.onceKeyEffect" : "subagentRoles.onceEffect")} data-testid="subagent-account-once" />
+					<Choice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
+				</>}
+				<Choice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />
 			</div>
-			<p id={`${id}-note`} className="text-xs text-fg-3 text-pretty">{t(byKey ? "subagentRoles.noteKey" : "subagentRoles.noteSubscription", { provider: providerName })}{PASSES.has(why.code) && ` ${t("subagentRoles.noteRecheck")}`}</p>
 		</>
 	);
 }

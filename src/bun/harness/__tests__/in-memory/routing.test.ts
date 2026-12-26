@@ -49,7 +49,7 @@ describe("a model picked together with its account", () => {
 
 describe("Auto, from a launch to the wire", () => {
 	type Launch = [string[] | string, string[]];
-	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; childSaid: unknown[]; removed: string; stored: string[] }>("account-auto");
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; byAge: Record<"old" | "reset" | "weekFull" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; childSaid: unknown[]; removed: string; stored: string[] }>("account-auto");
 	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
 
 	it("sends a picked account's turn on that account, an API key included, and keeps only a subscription's numbers", () => {
@@ -63,9 +63,12 @@ describe("Auto, from a launch to the wire", () => {
 		expect(auto().lowest).toEqual([["two"], [TWO]]);
 	});
 
-	it("sends nothing on usage that is old, reset since or not kept, while a pinned account still runs", () => {
-		const { old, reset, untracked, pinnedUnmeasured } = auto().unreliable;
-		for (const refused of [old, reset, untracked]) expect(refused).toEqual([expect.stringMatching(/no recent usage.*does not guess/), []]);
+	it("starts a subscription on old usage and past a reset, and sends nothing on a week still full or usage never kept, while a pinned account runs", () => {
+		const { old, reset, weekFull, untracked, pinnedUnmeasured } = auto().byAge;
+		expect(old).toEqual([["two"], [TWO]]);
+		expect([[["one"], [ONE]], [["two"], [TWO]]]).toContainEqual(reset);
+		expect(weekFull).toEqual([expect.stringMatching(/at its limit until/), []]);
+		expect(untracked).toEqual([expect.stringMatching(/never measured.*does not guess/), []]);
 		expect(pinnedUnmeasured).toEqual([["two"], [TWO]]);
 	});
 

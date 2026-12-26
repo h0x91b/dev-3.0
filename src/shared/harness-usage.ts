@@ -19,9 +19,6 @@ export interface HarnessUsageReading {
 	windows: HarnessUsageWindow[];
 }
 
-/** An older reading says nothing about the current short window (5 hours on both providers), so Auto ignores it. */
-export const HARNESS_READING_FRESH_MS = 5 * 60 * 60_000;
-
 type Headers = Readonly<Record<string, string | undefined>>;
 
 const FIVE_HOURS = 5 * 60;
@@ -131,9 +128,9 @@ export function currentWindows(reading: HarnessUsageReading, now: number): Harne
 	return reading.windows.filter((window) => window.resetsAt === null || window.resetsAt > now);
 }
 
-export function isReadingFresh(reading: HarnessUsageReading, now: number): boolean {
-	const measured = lastMeasuredAt(reading, now);
-	return measured !== null && now - measured < HARNESS_READING_FRESH_MS;
+/** A window that came without its reset opens again a full length after it was measured, at the latest. */
+export function withKnownResets(reading: HarnessUsageReading): HarnessUsageWindow[] {
+	return reading.windows.map((window) => (window.resetsAt === null && window.windowMinutes ? { ...window, resetsAt: (window.measuredAt ?? reading.capturedAt) + window.windowMinutes * 60_000 } : window));
 }
 
 /** The spent window that opens last: until it does, the account is known to refuse. It counts at any age. */
@@ -142,7 +139,7 @@ export function spentUntil(reading: HarnessUsageReading, now: number): number | 
 	return resets.length ? Math.max(...resets) : null;
 }
 
-/** `room`: Auto may choose it. `full`: at or near its limit. `unread`: no fresh reading, so Auto does not guess. */
+/** `room`: Auto may choose it. `full`: at or near its limit. `unread`: never measured, so Auto does not guess. */
 export type HarnessAutoState = "room" | "full" | "unread";
 
 /** A subscription Auto weighed for one model, with what was measured on it and when. */
@@ -165,6 +162,8 @@ export type HarnessAutoPick =
 export interface HarnessAutoRequest {
 	model: HarnessModelRef;
 	thinkingLevel?: string | null;
+	/** Takes a model list the provider could not confirm just now at its word: for work nobody is there to answer for. */
+	takeUnconfirmed?: true;
 }
 
 export type HarnessAutoPreview = HarnessAutoPick & { accounts: HarnessAutoAccount[] };

@@ -1,0 +1,3 @@
+Short: Subagents pick the freest subscription
+
+dev3 Agent subagents now choose their account by themselves: the subscription with the most room, never an API key or paid extra usage without asking. One at its limit is skipped, and when all are, subagents wait, say until when and start by themselves. The list names the account each one runs on, and Settings → Agents can still keep a provider's subagents to one account; an account chosen before now reads as Auto. The question that remains no longer has a large empty gap and says under every button what it does. Auto at launch also no longer asks after a night without use: each limit counts until its own reset.

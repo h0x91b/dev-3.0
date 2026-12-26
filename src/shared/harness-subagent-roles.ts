@@ -44,12 +44,17 @@ export interface SubagentRoleChoice extends SubagentRolePick {
 	byProvider?: true;
 }
 
-/** The account that runs every subagent on one provider's models, and how it paid when the user chose it. */
+/**
+ * What the user said of the account for subagents on one provider's models. Only `pinned` keeps to it: saved without the
+ * mark it is from before Auto, when nothing else could be chosen, and reads as Auto. A key they agreed to pay stays.
+ * `accountId` is "auto" once Auto was chosen by hand.
+ */
 export interface SubagentAccount {
 	accountId: string;
 	/** Names the account once it is removed. */
 	accountLabel?: string;
 	payment: RoutePayment;
+	pinned?: true;
 }
 /** By provider family (`providerFamily`): ChatGPT's two keys are one choice. */
 export type SubagentAccounts = Record<string, SubagentAccount>;
@@ -64,10 +69,10 @@ export interface SubagentAccountOption {
 export interface SubagentProvider {
 	provider: string;
 	options: SubagentAccountOption[];
-	/** Null: not chosen yet, or it must be confirmed. */
+	/** The one account subagents keep to; null: Auto. Empty: it is gone or pays another way now, so dev3 asks. */
 	chosen: string | null;
-	/** What a choice starts on. */
-	suggested: string;
+	/** The account chosen before there was Auto, which no longer holds. */
+	before?: { accountId: string; label: string };
 }
 
 export type SubagentRoleChoices = Partial<Record<HarnessSubagentRole, SubagentRoleChoice>>;
@@ -94,7 +99,7 @@ export interface SubagentRoute {
 	modelLabel: string | null;
 	thinkingLevel: HarnessThinkingLevel | null;
 	payment: RoutePayment;
-	/** An older dev3's Auto chose the account. */
+	/** Auto chose the account. */
 	auto?: true;
 	/** Which choice it came from; `own`: the model of the user's own subagent; `call`: the model its parent named; `attempt`: the user's pick for this start only. */
 	from: SubagentRoleScope | "own" | "call" | "attempt";
@@ -127,12 +132,11 @@ export type RouteProblem =
 	| ({ code: "refused" | "limit"; until?: number | null } & ProblemAccount)
 	| ({ code: "model" | "api-key"; model: string } & ProblemAccount)
 	| ({ code: "effort"; model: string; effort: HarnessThinkingLevel } & ProblemAccount)
-	/** The `auto-*` ones are an older dev3's, in stored results. */
 	| { code: "images" | "auto-none" | "auto-no-data"; model: string }
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 
-/** Why the user is asked for an account: nobody chose one, an earlier choice names another one, only a key would pay, or the chosen one cannot work. */
-export type AccountAsk = RouteProblem | { code: "choose" } | ({ code: "differs" } & ProblemAccount) | ({ code: "key" } & ProblemAccount);
+/** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. */
+export type AccountAsk = RouteProblem | ({ code: "key" } & ProblemAccount);
 
 /** Subagents that wait for the user: for who does their role, for a provider's account, or for who replaces a failed one. */
 export interface SubagentSetupItem {
@@ -152,15 +156,17 @@ export interface SubagentSetupItem {
 export interface SubagentAccountQuestion {
 	provider: string;
 	why: AccountAsk;
+	/** Empty while there is nothing but to wait for a limit's reset. */
 	options: SubagentAccountOption[];
-	suggested: string;
+	/** The subagent starts by itself once a subscription can do it. */
+	waits: boolean;
 }
 
 /** One answer of the sheet; with neither a pick nor an account it cancels that item's jobs only. */
 export interface SubagentSetupAnswer {
 	key: string;
 	pick?: SubagentRolePick;
-	/** For an account item, or the account of the pick's provider where that is not chosen yet. */
+	/** For an account item. */
 	accountId?: string;
 	/** The account is for these jobs alone and is saved nowhere. */
 	once?: true;
@@ -197,9 +203,9 @@ function parseRoleChoice(value: unknown): SubagentRoleChoice | null {
 /** Stored accounts by provider; a damaged one reads as not chosen. */
 export function parseSubagentAccounts(value: unknown): SubagentAccounts {
 	return Object.fromEntries(Object.entries(value && typeof value === "object" ? value : {}).flatMap(([provider, stored]) => {
-		const { accountId, accountLabel, payment } = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
+		const { accountId, accountLabel, payment, pinned } = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
 		if (typeof accountId !== "string" || !accountId || !isPayment(payment)) return [];
-		return [[provider, { accountId, payment, ...(typeof accountLabel === "string" ? { accountLabel } : {}) }]];
+		return [[provider, { accountId, payment, ...(typeof accountLabel === "string" ? { accountLabel } : {}), ...(pinned === true ? { pinned } : {}) }]];
 	}));
 }
 

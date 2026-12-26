@@ -470,7 +470,7 @@ const kanban = {
 	"launch.dev3AutoNoAccount": "O Auto precisa de uma assinatura que ofereça este modelo. Escolha outro modelo ou outra conta.",
 	"launch.dev3AutoLimits": "Suas assinaturas para este modelo estão no limite ou perto dele. A primeira reinicia em {time}. Escolha uma conta ou outro modelo.",
 	"launch.dev3AutoLimitsNoReset": "Suas assinaturas para este modelo estão no limite ou perto dele. Escolha uma conta ou outro modelo.",
-	"launch.dev3AutoNoReading": "O dev3 não tem dados de uso recentes para comparar suas assinaturas. Escolha uma conta.",
+	"launch.dev3AutoNoReading": "O dev3 não conhece nenhuma assinatura com folga: cada uma está quase cheia ou nunca foi medida. Escolha uma conta.",
 	"launch.dev3AutoUnreadModels": "O dev3 não conseguiu verificar quais assinaturas oferecem este modelo. Escolha uma conta.",
 	"launch.dev3AutoNeedsModel": "Escolha um modelo primeiro. O Auto compara só as assinaturas que o oferecem.",
 	"launch.dev3AccountRemoved": "Esta conta foi removida. Escolha outra.",

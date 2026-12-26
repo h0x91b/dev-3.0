@@ -125,6 +125,10 @@ export function usageSink(accountId: string, deps: UsageSinkDeps): (event: Harne
 			if (windows.length && deps.tracking()) {
 				const readings = readUsageReadings(accountId, root);
 				writeUsageReadings(accountId, root, { ...readings, [provider]: mergeUsageWindows(readings[provider], windows, Date.now()) });
+			} else {
+				// Nothing is kept with tracking off, but an account past its plan still takes no new work by itself.
+				const spent = spentUntil({ capturedAt: Date.now(), windows }, Date.now());
+				if (spent) noteHarnessAccountRefused(accountId, provider, spent, typeof event.at === "number" ? { at: event.at } : {});
 			}
 			deps.changed();
 		} catch (error) {

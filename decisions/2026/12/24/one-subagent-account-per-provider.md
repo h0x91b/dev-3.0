@@ -1,3 +1,5 @@
+**Superseded in part on 2026-12-26 by `decisions/2026/12/26/subagents-take-auto-by-default.md`:** the account is Auto's by default and moves at a limit without a question. "One account per provider", "ask at a limit" and the table of old settings hold only for an account the user keeps to. Models on request and "a key is never taken unasked" stand.
+
 Partially superseded on 2026-12-25 by `decisions/2026/12/25/subagents-say-when-they-wait-for-an-account.md`: a subagent no longer waits overnight for an answer. It starts by itself once the chosen account works again, and its parent is told that it waits.
 
 # Subagents: a model on request, one account per provider

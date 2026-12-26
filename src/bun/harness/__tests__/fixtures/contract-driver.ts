@@ -44,7 +44,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused } from "../../auto-account";
+import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
@@ -1510,8 +1510,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
 			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
 			const lowest = [await launch([variant("auto")]), wire()];
-			// Usage it cannot rely on: six hours old, every window reset since, then none kept at all.
-			const rewrite = (change: (reading: { capturedAt: number; windows: { resetsAt: number | null }[] }) => void) => {
+			// Six hours old, every window reset since, a week still full, then nothing kept at all.
+			const rewrite = (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
 				for (const id of [one, two]) {
 					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
 					const reading = JSON.parse(readFileSync(file, "utf8"));
@@ -1527,6 +1527,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
 			});
 			const reset = [await launch([variant("auto")]), wire()];
+			rewrite((reading) => {
+				reading.capturedAt = Date.now() - 20 * HOUR;
+				reading.windows = [{ id: "five_hour", usedPercent: 5, resetsAt: Date.now() - HOUR, windowMinutes: 300 }, { id: "seven_day", usedPercent: 100, resetsAt: Date.now() + 48 * HOUR, windowMinutes: 10_080 }];
+			});
+			const weekFull = [await launch([variant("auto")]), wire()];
 			for (const id of [one, two]) forgetUsageReadings(id);
 			tracking = false;
 			await launch([variant(one), variant(two)]);
@@ -1577,7 +1582,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, childSaid, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, byAge: { old, reset, weekFull, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, childSaid, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();
@@ -1672,7 +1677,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				worker: async (id) => worker({ id, agentDir: harnessAccountDir(root, id) }),
 				shared: () => roles, saveShared: async () => {},
 				chosenAccounts: () => ({}), saveAccounts: async () => {},
-					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, roomiest: async () => null },
+					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })), release: releaseHarnessAutoReservation },
 			});
 			routing = own;
 			const restartGate = new RestartGate();
@@ -1682,7 +1687,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
-						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+						const chat = { id: taskId, account: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
 							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end), check: (route, role) => own.check(route, role),

@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-26 by `decisions/2026/12/26/subagents-take-auto-by-default.md`: at a limit a subagent moves to another subscription by itself, and waits only when none has room. "Never on another account" now holds only for an account the user keeps to.
+
 # A subagent that waits for the user's choice says so, and the wait can end by itself
 
 ## Context

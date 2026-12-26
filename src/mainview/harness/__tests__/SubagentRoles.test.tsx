@@ -28,11 +28,11 @@ const account = (id: string, label: string, provider: string) => ({ id, label, e
 const model = (provider: string, id: string, name: string, images = true) => ({ provider, id, name, thinkingLevels: ["low", "high"], isDefault: true, images });
 const OPUS = { model: { provider: "anthropic", id: "opus" }, thinkingLevel: null };
 const terra: SubagentRoleChoice = { accountId: "a3", accountLabel: "Work", model: { provider: "openai", id: "terra" }, modelLabel: "Terra", thinkingLevel: "high", payment: "subscription" };
-const openai: SubagentProvider = { provider: "openai", chosen: null, suggested: "a3", options: [{ accountId: "a2", label: "Work", payment: "subscription" }, { accountId: "a3", label: "Work", payment: "subscription" }] };
+const openai: SubagentProvider = { provider: "openai", chosen: null, options: [{ accountId: "a2", label: "Work", payment: "subscription" }, { accountId: "a3", label: "Work", payment: "subscription" }] };
 const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], ...over });
 const accountItem = (question: Partial<SubagentAccountQuestion> = {}): SubagentSetupItem => ({
 	key: "account:openai", role: "worker", jobs: [{ id: "c1", label: "Fix the parser" }],
-	account: { provider: "openai", why: { code: "limit", account: "Work", until: null }, options: [openai.options[0]], suggested: "a2", ...question },
+	account: { provider: "openai", why: { code: "limit", account: "Work", until: null }, options: [openai.options[0]], waits: true, ...question },
 });
 const items: SubagentSetupItem[] = [
 	{ key: "role:worker", role: "worker", jobs: [{ id: "c1", label: "Fix the parser" }, { id: "c2", label: "Add export" }, { id: "c3", label: "Rename a key" }] },
@@ -79,11 +79,19 @@ describe("SubagentSetupCard", () => {
 
 	it("says that a key costs money, and gives it no main button", () => {
 		card([accountItem({ why: { code: "key", account: "Work" }, options: [{ accountId: "a2", label: "Work", payment: "api" }] })]);
-		expect(screen.getByTestId("subagent-account-why")).toHaveTextContent("Only an API key can run this on OpenAI. Pay for it by use?");
-		expect(screen.getByTestId("subagent-account-use")).not.toHaveClass("primary");
-		// The button is a flex box: text beside the account's name would lose the space between them.
-		expect(screen.getByTestId("subagent-account-use").childNodes).toHaveLength(1);
-		expect(screen.getByText(/charges this API key for every request/)).toBeInTheDocument();
+		expect(screen.getByTestId("subagent-account-why")).toHaveTextContent("Only an API key can run this on OpenAI. Pay for each request?");
+		for (const button of ["subagent-account-once", "subagent-account-use"]) expect(screen.getByTestId(button)).not.toHaveClass("primary");
+	});
+
+	it("keeps an account only when told to, and has nothing to choose while it can only wait", async () => {
+		const { unmount } = card([accountItem()]);
+		await userEvent.click(screen.getByTestId("subagent-account-once"));
+		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "account:openai", accountId: "a2", once: true }] });
+		unmount();
+		card([accountItem({ options: [] })]);
+		expect(screen.queryByTestId("subagent-account-use")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByTestId("subagent-setup-cancel"));
+		expect(request.answerHarnessSubagentSetup.mock.calls[1][0].answers).toEqual([{ key: "account:openai" }]);
 	});
 });
 
