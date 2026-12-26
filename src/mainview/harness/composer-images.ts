@@ -30,7 +30,7 @@ export function base64Bytes(data: string): number {
 }
 
 /** A picture the model takes goes into the tray; any other file, a bigger picture too, is uploaded and its path typed into the message. */
-export const isPicture = (file: { type: string; size: number }): boolean => PICTURE_TYPES.has(file.type) && file.size <= MAX_PROMPT_IMAGE_BYTES;
+export const isPromptImage = (file: { type: string; size: number }): boolean => PICTURE_TYPES.has(file.type) && file.size <= MAX_PROMPT_IMAGE_BYTES;
 
 /** Which pictures fit after what the tray already holds, in order, and why each other one did not. */
 export function admitImages(current: readonly { bytes: number }[], files: readonly { size: number }[]): { admitted: number[]; refused: TrayRefusal[] } {

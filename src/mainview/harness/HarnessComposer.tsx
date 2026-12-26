@@ -26,7 +26,7 @@ import { useComposerMenuRequest } from "./open-composer-menu";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import { type CarriedEffort, carriedEffort } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
-import { admitImages, base64Bytes, hasFiles, filesOf, isPicture, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import { admitImages, base64Bytes, hasFiles, filesOf, isPromptImage, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
@@ -635,8 +635,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setRefused([]);
 		// Decided now: the box may hold another message by the time an upload lands. A send in flight already left.
 		const place = sending ? null : boxPlace();
-		const pictures = files.filter(isPicture);
-		const others = files.filter((file) => !isPicture(file));
+		const pictures = files.filter(isPromptImage);
+		const others = files.filter((file) => !isPromptImage(file));
 		const readPictures = async () => {
 			const { images: added, refused: why } = await readImageFiles(imagesRef.current, pictures);
 			updateImages([...imagesRef.current, ...added]);

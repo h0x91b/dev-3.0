@@ -2,7 +2,7 @@
 
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-attachment-preview-popup.md`: thumbnails open in a centred popup on every row, live and queued included, no longer as a dock tab.
 
-Superseded in part on 2026-12-25 by `decisions/2026/12/25/harness-files-as-paths.md`: a dropped, picked or pasted file that is not a picture is now uploaded to the worktree uploads folder, so "Drops never reach ... the worktree upload" holds for pictures only.
+Superseded in part on 2026-12-25 by `decisions/2026/12/25/harness-files-as-paths.md`: a dropped, picked or pasted file that is not a picture of at most 4 MB is now uploaded to the worktree uploads folder. "Drops never reach ... the worktree upload" holds only for the pictures in the tray, and the composer refuses pictures by count and total size, no longer by the size of one.
 
 Superseded in part on 2026-12-23 by `decisions/2026/12/23/harness-images-beside-session.md`: images no longer stay in the session file as base64.
 
