@@ -50,6 +50,8 @@ export type TaskWatchAgentState =
 export interface TaskWatchTurn {
 	state: "busy" | "idle" | "unknown";
 	since: string | null;
+	/** Busy with no turn running: subagents or background commands are at work, and their end wakes the agent. */
+	background?: true;
 	/** `hooks` = the main pane's last prompt/stop hook; `harness` = a live run lock of any of the dev3 Agent's chats. */
 	source: "hooks" | "harness" | null;
 }
@@ -180,8 +182,8 @@ export interface WatchObservation {
 	prNumber: number | null;
 	/** The main pane's last hook-reported turn event, when one arrived in this process. */
 	mainTurn: { event: "Stop" | "UserPromptSubmit"; at: number } | null;
-	/** dev3 Agent task: whether a live dev3 holds the run lock of any of its chats; null = not read. */
-	harnessRunning: boolean | null;
+	/** dev3 Agent task: what any of its chats does now, `background` with no turn running; null = not read. */
+	harnessWork: "turn" | "background" | "none" | null;
 	/** A terminal task migrated to dev3: its primary is this dev3 chat, so the terminal is not its agent. */
 	primaryChatId: string | null;
 }
@@ -284,11 +286,11 @@ function lastUpdateOf(task: Task, report: TaskWatchReport | null, pr: TaskWatchP
 	]) ?? (task.createdAt ? { kind: "created", at: task.createdAt } : null);
 }
 
-function turnOf(agent: TaskWatchAgentState, mainTurn: WatchObservation["mainTurn"], harnessRunning: boolean | null): TaskWatchTurn {
+function turnOf(agent: TaskWatchAgentState, mainTurn: WatchObservation["mainTurn"], harnessWork: WatchObservation["harnessWork"]): TaskWatchTurn {
 	if (agent.state === "harness") {
 		// The card is no proof: it lags a crash, and only the primary chat moves it. The run lock is.
-		if (harnessRunning === null) return { state: "unknown", since: null, source: null };
-		return { state: harnessRunning ? "busy" : "idle", since: null, source: "harness" };
+		if (harnessWork === null) return { state: "unknown", since: null, source: null };
+		return { state: harnessWork === "none" ? "idle" : "busy", ...(harnessWork === "background" ? { background: true as const } : {}), since: null, source: "harness" };
 	}
 	if (agent.state !== "running" || !mainTurn) return { state: "unknown", since: null, source: null };
 	return { state: mainTurn.event === "UserPromptSubmit" ? "busy" : "idle", since: iso(mainTurn.at), source: "hooks" };
@@ -421,7 +423,7 @@ export function deriveWatchItem(obs: WatchObservation, processStartedAt: number 
 		taskType: task.taskType ?? null,
 		column,
 		agent,
-		turn: turnOf(agent, obs.mainTurn, obs.harnessRunning),
+		turn: turnOf(agent, obs.mainTurn, obs.harnessWork),
 		lastActivityAt: iso(obs.lastActivityMs),
 		lastUpdate: lastUpdateOf(task, obs.lastReport, pr),
 		lastReport: obs.lastReport,
@@ -533,7 +535,7 @@ function memorySummary(memory: WatchMemoryOverlay, nowMs: number): string {
 export function formatWatchLine(item: TaskWatchItem, nowMs: number): string {
 	const mark = needsAttention(item) ? "!" : " ";
 	const ref = item.variantIndex !== null ? `<${item.ref}-${item.variantIndex}>` : `<${item.ref}>`;
-	const agentLabel = item.turn.state === "unknown" ? AGENT_LABEL[item.agent.state] : `agent ${item.turn.state}`;
+	const agentLabel = item.turn.state === "unknown" ? AGENT_LABEL[item.agent.state] : item.turn.background ? "in the background" : `agent ${item.turn.state}`;
 	const where = `${clip(item.column.label, 16)} · ${agentLabel}`;
 	const first = item.conditions.find((c) => c.actionable);
 	let what: string;

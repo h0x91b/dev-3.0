@@ -7,14 +7,24 @@ beforeAll(async () => {
 }, IN_MEMORY_LIMIT_MS);
 
 describe("bash with background: true", () => {
-	it("goes on after the turn, without the card, and wakes the agent with its exit code and output", () => {
+	it("goes on after the turn, keeps the card working until its result is read, and wakes the agent with its exit code and output", () => {
 		const { after } = out;
 		expect(after.handed).toMatch(/^Running in the background as cmd-\w{8}\. /);
-		expect(after.beside).toMatchObject({ active: ["serve:running"], card: { kind: "idle" }, working: 1 });
+		expect(after.beside).toMatchObject({ active: ["serve:running"], card: { kind: "ended", beside: true }, working: 1 });
+		// Nothing between the two turns: the card never leaves Agent is Working for a moment.
+		expect(after.moves.slice(0, 4)).toEqual(["started", "ended+", "started", "ended"]);
 		expect(after.soFar).toBe("so far\n");
 		expect(after.told).toMatch(/ended: exit code 3 after 1 s\.\nCommand: serve\n[\s\S]*\noutput of serve\n<\/command-output>\nLog: /);
 		expect(after).toMatchObject({ runs: 2, stored: ["serve: exit code 3"], active: [], results: [], working: 0, gone: null, parts: [{ command: "serve", exitCode: 3 }] });
 		expect(after.spec).toMatchObject({ command: "serve", inWorktree: true, home: true });
+	});
+});
+
+it("never holds the card for a service, for one silent too long, or for one the user stopped", () => {
+	expect(out.waits).toEqual({
+		served: ["started", "ended"], servedStill: ["dev:running"],
+		held: ["started", "ended+"], silent: ["started", "ended+", "idle"], silentStill: ["quiet:running"], silentShown: "released",
+		stopped: ["started", "ended+", "idle"], runs: 1,
 	});
 });
 

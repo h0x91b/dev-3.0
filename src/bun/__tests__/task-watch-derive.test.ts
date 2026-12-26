@@ -46,7 +46,7 @@ function obs(t: Task, overrides: Partial<WatchObservation> = {}): WatchObservati
 		prMerged: false,
 		prNumber: null,
 		mainTurn: null,
-		harnessRunning: null,
+		harnessWork: null,
 		primaryChatId: null,
 		...overrides,
 	};
@@ -90,7 +90,7 @@ describe("deriveWatchItem", () => {
 
 	it("reads a terminal task migrated to a primary dev3 chat as harness-run, not as an exited agent", () => {
 		const migrated = task({ agentExitedAt: ago(30), runtimeState: { runtime: "idle", updatedAt: NOW }, sessionState: { panes: [] } });
-		const busy = derive(obs(migrated, { primaryChatId: "c1", harnessRunning: true }));
+		const busy = derive(obs(migrated, { primaryChatId: "c1", harnessWork: "turn" }));
 		expect(busy.agent).toEqual({ state: "harness" });
 		expect(busy.turn).toEqual({ state: "busy", since: null, source: "harness" });
 		expect(busy.conditions.filter((c) => c.actionable)).toEqual([]);
@@ -99,7 +99,13 @@ describe("deriveWatchItem", () => {
 		expect(derive(obs(migrated)).agent.state).toBe("disconnected");
 		const shellOnly = { ...migrated, runtimeState: { runtime: "running" as const, updatedAt: NOW } };
 		expect(derive(obs(shellOnly)).conditions[0]!.kind).toBe("agent-exited");
-		expect(derive(obs(shellOnly, { primaryChatId: "c1", harnessRunning: true })).events).toEqual([]);
+		expect(derive(obs(shellOnly, { primaryChatId: "c1", harnessWork: "turn" })).events).toEqual([]);
+	});
+
+	it("reads work beside the turns as busy in the background, with nothing for a coordinator to wake for", () => {
+		const waits = derive(obs(task({ status: "in-progress" }), { primaryChatId: "c1", harnessWork: "background" }));
+		expect(waits.turn).toMatchObject({ state: "busy", background: true });
+		expect(waits.events).toEqual([]);
 	});
 });
 

@@ -5,7 +5,7 @@
  * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessActiveCommand } from "../../shared/harness-conversation";
@@ -14,7 +14,7 @@ import { createLogger } from "../logger";
 import type { Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, loggedOutput } from "./command-process";
-import { COMMAND_TEXT_CHARS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
+import { COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
@@ -49,6 +49,8 @@ export interface CommandChat {
 	changed: () => void;
 	/** An end is recorded: it goes to the agent, or waits for a later turn. */
 	ended: () => Promise<void>;
+	/** The card waits for a running command no longer. */
+	released?: () => void;
 	/** The user's own message waits for the agent's next step. */
 	userWaits?: () => boolean;
 	/** A subagent's own: it is woken by nobody, and hears of an end as its turn ends (`next`). */
@@ -62,6 +64,8 @@ export interface CommandDeskDeps {
 	updateWaitMs?: number;
 	foregroundLimitMs?: number;
 	userWaitMs?: number;
+	/** Without any output, the card waits for a command this long. */
+	silenceMs?: number;
 }
 
 interface LiveCommand {
@@ -74,6 +78,11 @@ interface LiveCommand {
 	log: string;
 	startedAt: string;
 	lease: Lease | null;
+	timeoutMs?: number;
+	/** It never ends by itself: the card does not wait for it. */
+	service?: true;
+	/** Looks at it again when the card may have waited long enough. */
+	patience?: ReturnType<typeof setTimeout>;
 	/** Its result is with the agent, so the agent knows it runs. */
 	known: boolean;
 	/** An answer to the agent brings its end: no message does. */
@@ -147,10 +156,10 @@ export class CommandDesk {
 		// Stopped while it was starting: the thread did not know it yet.
 		if (command.stop) this.runner.stop(id);
 		chat.changed();
-		return { ok: true, text: `Running in the background as ${handle}. Its exit code and output will come in a [dev3] message: go on with other work, or end your turn if none is left.\nLog: ${command.log}` };
+		return { ok: true, text: `Running in the background as ${handle}. Its exit code and output will come in a [dev3] message: go on with other work, or end your turn if none is left.${call.service ? " As a service it does not keep your task in progress." : ""}\nLog: ${command.log}` };
 	}
 
-	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string }): { command: LiveCommand; recorded: () => void } {
+	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
 		const handle = `cmd-${id.slice(0, 8)}`;
 		const done = Promise.withResolvers<void>();
 		const recorded = Promise.withResolvers<void>();
@@ -159,13 +168,48 @@ export class CommandDesk {
 			command: {
 				chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
 				command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
+				...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}), ...(call.service ? { service: true } : {}),
 				recorded: recorded.promise, done: done.promise, settle: done.resolve,
 			},
 		};
 	}
 
-	private record({ chat, startedAt: at, id, runId, toolCallId, handle, command, log }: LiveCommand): void {
-		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE });
+	private record(live: LiveCommand): void {
+		const { chat, startedAt: at, id, runId, toolCallId, handle, command, log, service, timeoutMs } = live;
+		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+		this.watchPatience(live);
+	}
+
+	/** One the agent never called a service, and which has no time limit, holds the card only so long: silent, or in all. */
+	private watchPatience(command: LiveCommand): void {
+		clearTimeout(command.patience);
+		if (command.chat.subagent || command.service || command.timeoutMs) return;
+		const started = Date.parse(command.startedAt);
+		let wrote = started;
+		try {
+			wrote = Math.max(started, statSync(command.log).mtimeMs);
+		} catch {
+			// No log: no output that anybody could see.
+		}
+		const left = Math.min(started + COMMAND_WAIT_MS, wrote + (this.deps.silenceMs ?? COMMAND_SILENCE_MS)) - this.deps.now();
+		if (left <= 0) return this.asService(command, "dev3");
+		command.patience = setTimeout(() => this.watchPatience(command), left);
+		command.patience.unref?.();
+	}
+
+	private asService(command: LiveCommand, by: "agent" | "dev3"): void {
+		if (command.service) return;
+		clearTimeout(command.patience);
+		try {
+			appendLedger(command.chat.dir, { type: "command-service", at: this.at(), id: command.id, by });
+		} catch (error) {
+			// The card still lets go of it at the end of its longest wait (`awaitedCommands`).
+			log.warn("A background command could not be marked as a service", { chat: command.chat.key.slice(0, 8), error: String(error) });
+			return;
+		}
+		command.service = true;
+		command.chat.changed();
+		command.chat.released?.();
 	}
 
 	/** Runs a command its call waits for: answered with its end, or once it has moved to the background. `stays`: it never does. */
@@ -240,7 +284,7 @@ export class CommandDesk {
 			chat.changed();
 			const after = chat.subagent
 				? "or end your turn to wait for it: you then get its exit code and output and go on, and your answer is handed in only after that. Stop it if you no longer need it"
-				: "or end your turn: its exit code and output come in a [dev3] message and wake you";
+				: "or end your turn: its exit code and output come in a [dev3] message and wake you, and your task stays in progress until then. If it is a server or a watcher, tell dev3 with background_command and service: true";
 			call.answer({
 				ok: true,
 				text: `Still running after ${spokenDuration(performance.now() - call.since)}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(handle, output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
@@ -291,6 +335,7 @@ export class CommandDesk {
 		const left = this.of(chat.key).filter((each) => each !== command);
 		if (left.length) this.chats.set(chat.key, left);
 		else this.chats.delete(chat.key);
+		clearTimeout(command.patience);
 		command.settle();
 	}
 
@@ -336,6 +381,10 @@ export class CommandDesk {
 			command.awaited = false;
 			return this.past(chat, call.handle);
 		}
+		if (call.service) {
+			this.asService(command, "agent");
+			return { ok: true, text: `${this.line(command)}\nYour task does not wait for its end. You still hear of it.` };
+		}
 		const output = await this.runner.read(command.id);
 		// It ended while it was asked.
 		if (!output) {
@@ -346,8 +395,8 @@ export class CommandDesk {
 		return { ok: true, text: `${this.line(command)}\nIts end comes by itself: do not poll for it.\n\n${outputBlock(command.handle, output.text, output.bytes, command.log)}` };
 	}
 
-	private line({ handle, command, startedAt, stop }: LiveCommand): string {
-		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far: ${shortCommand(command)}`;
+	private line({ handle, command, startedAt, stop, service }: LiveCommand): string {
+		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far${service ? ", a service" : ""}: ${shortCommand(command)}`;
 	}
 
 	/** One that has ended, as its message would say it: the agent reads it here, so no message follows. */

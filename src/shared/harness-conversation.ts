@@ -142,6 +142,18 @@ export interface HarnessActiveCommand {
 	elsewhere?: true;
 }
 
+/** What a chat with no turn running waits for: work whose end wakes the agent, so the task is not done. */
+export interface HarnessBackgroundWork {
+	subagents: number;
+	commands: number;
+	/** The card waited for these commands as long as it does: they run on, and it says so where it went. */
+	released?: true;
+	/** The one that has run longest, clipped and made visible. */
+	command?: string;
+	/** How long it had run when this was sent. */
+	elapsedMs?: number;
+}
+
 /** The conversation's background commands: those running in launch order, and ended ones the agent has not read yet. */
 export interface HarnessCommands {
 	active: HarnessActiveCommand[];

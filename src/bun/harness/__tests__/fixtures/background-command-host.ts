@@ -61,6 +61,7 @@ const model = { provider: "fake", id: "fake-bash" };
 const background = (...commands: string[]): Reply => ({ calls: commands.map((command) => ({ name: "bash", args: { command, background: true } })) });
 const opening = /\[dev3\] Background command (cmd-\w+) ended: ([^.\n]*)[\s\S]*?Command: ([^\n]*)/g;
 /** The ended commands a message list holds, in the order they came. */
+const service = (command: string): Reply => ({ calls: [{ name: "bash", args: { command, background: true, service: true } }] });
 const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(opening)].map((match) => `${match[3]}: ${match[2].replace(/ after .*/, "")}`) : []));
 const lastTool = (messages: Message[]) => messages.filter((message) => message.role === "tool").pop()?.text ?? "";
 
@@ -117,18 +118,20 @@ interface Options {
 	ask?: true;
 	running?: number;
 	updateWaitMs?: number;
+	silenceMs?: number;
 	runner?: ScriptedRunner;
 	workers?: Workers;
 	/** How long a call waits for its command, and while the user's message waits. */
 	limits?: { foregroundLimitMs: number; userWaitMs: number };
 }
 
-function chat(id: string, script: Script, { ask, running, updateWaitMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
+function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
 	scripts.set(id, script);
 	const task = { id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model) };
 	const gate = new RestartGate();
 	const events: HarnessConversationEvent[] = [];
 	const board: HarnessTurnChange[] = [];
+	let shown: string | null = null;
 	const dir = harnessTaskDataDir(dev3Home, project, id);
 	const deps: ConversationDeps = {
 		restartGate: gate, dev3Home,
@@ -139,6 +142,7 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, runner =
 		push: (event) => void events.push(event),
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async (_, change) => void board.push(change),
+		workBeside: (_, work) => void (shown = work?.released ? "released" : work ? "waits" : null),
 		reconcile: async () => {
 			const idle = harnessIdleState(dir);
 			if (idle) board.push(idle);
@@ -146,7 +150,7 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, runner =
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
 		subagentRoutes: { chat: () => fixedRoutes(async () => own.place({ chat: id })), userSpoke: () => {} },
-		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}) },
+		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}), ...(silenceMs !== undefined ? { silenceMs } : {}) },
 	};
 	const conversations = new HarnessConversations(deps);
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
@@ -155,6 +159,9 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, runner =
 	const it = {
 		conversations, task, gate, events, runner, records, count, ends, dir, deps,
 		card: () => board[board.length - 1],
+		shown: () => shown,
+		/** Every change the card heard of, `+` for a turn that ended with work beside it. */
+		moves: () => board.map((change) => `${change.kind}${change.kind === "ended" && change.beside ? "+" : ""}`),
 		send: (text = `P:${id}`) => conversations.send(project, task, text),
 		view: () => conversations.conversation(project, task),
 		stored: () => {
@@ -195,10 +202,29 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const view = await it.view();
 		return {
 			beside, soFar, handed, told, runs: it.ends(), stored: it.stored(), active: await it.active(), results: await it.results(), working: it.gate.working(),
-			gone: await it.conversations.commandOutput(it.task, commandId),
+			moves: it.moves(), gone: await it.conversations.commandOutput(it.task, commandId),
 			parts: view.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "command" ? [{ command: part.command, exitCode: part.exitCode, output: part.output }] : [])) : [])),
 			spec: (({ command, cwd, env, shell }) => ({ command, inWorktree: cwd === worktree, home: env.HOME === process.env.HOME, shell: shell.args }))(it.runner.specs[0]),
 		};
+	},
+
+	/** What the card waits for: a finite command, never a service, nothing silent for ever, and nothing the user stopped. */
+	async waits() {
+		const served = chat("served", (step) => (step === 0 ? service("dev") : { text: "ok" }));
+		await served.send();
+		await served.quiet(1);
+		const silent = chat("silent", (step) => (step === 0 ? background("quiet") : { text: "ok" }), { silenceMs: 700 });
+		await silent.send();
+		await silent.quiet(1);
+		const held = silent.moves();
+		await until("dev3 gave up on it", () => silent.count("command-service") === 1);
+		await settle();
+		const stopped = chat("stopped", (step) => (step === 0 ? background("serve") : { text: "ok" }));
+		await stopped.send();
+		await stopped.quiet(1);
+		stopped.conversations.stopCommands(stopped.task);
+		await settle();
+		return { served: served.moves(), servedStill: await served.active(), held, silent: silent.moves(), silentStill: await silent.active(), silentShown: silent.shown(), stopped: stopped.moves(), runs: stopped.ends() };
 	},
 
 	/** The user's Stop of the turn leaves commands alone, and their end wakes nobody until the user speaks. */

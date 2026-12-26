@@ -8,6 +8,9 @@ import type { Project, Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { deliverStatus, readCard, readWhenPossible, waitingStatus } from "./card-delivery";
 import { waitABit } from "./pending-card-moves";
+import { getAgentRequestState } from "./agent-requests";
+import { resultsDue } from "./harness/beside";
+import { readLedger } from "./harness/ledger";
 import { closedReasons, harnessBoardMove, harnessIdleState, turnNewerThanCard, type HarnessTurnChange } from "./harness/board";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -58,8 +61,12 @@ function noteAutomationRun(project: Project, task: Task, change: HarnessTurnChan
 		.catch((error) => log.warn("Could not note an automation run's outcome", { taskId: task.id.slice(0, 8), error: String(error) }));
 }
 
+/** The agent asked the user to close the task: that is the user's to answer, whatever still runs beside it. */
+const asksToClose = (task: Task) => (["complete", "cancel"] as const).some((kind) => getAgentRequestState(kind, task.id).state === "pending");
+
 /** Tells the user at once and asks for the card's move; the inner promise is that move's first try. */
-async function applyChange(key: string, project: Project, task: Task, change: HarnessTurnChange): Promise<{ tried: Promise<void> }> {
+async function applyChange(key: string, project: Project, task: Task, told: HarnessTurnChange): Promise<{ tried: Promise<void> }> {
+	const change = told.kind === "ended" && told.beside && asksToClose(task) ? { ...told, beside: undefined } : told;
 	if (change.kind !== "idle") recordTaskActivity(task.id);
 	// The badge a closed question raised goes down with it, whatever the card does next.
 	for (const reason of closedReasons(change)) withdrawTurnAttention(task, reason);
@@ -101,6 +108,8 @@ function idleChange(dir: string, task: Task, boot: boolean): HarnessTurnChange |
 	const missed = boot && task.status !== "in-progress" && turnNewerThanCard(dir, task.movedAt);
 	if ((waitingStatus(task)?.status ?? task.status) !== "in-progress" && !missed) return null;
 	const idle = harnessIdleState(dir);
+	// What its work brought starts the next turn in a moment: `recoverHarnessTask` looks again after that.
+	if (boot && !missed && idle?.everRan && !idle.failed && !idle.interrupted && !idle.open && !idle.approval && resultsDue(readLedger(dir), dir)) return null;
 	return idle && missed ? { ...idle, missed } : idle;
 }
 
@@ -131,7 +140,11 @@ export async function reconcileHarnessTask(ids: { projectId: string; taskId: str
  */
 export async function recoverHarnessTask(ids: { projectId: string; taskId: string }, dev3Home = DEV3_HOME): Promise<void> {
 	await waitABit(takeIdle(ids, dev3Home, true));
-	void import("./rpc-handlers/harness-conversation")
+	const sent = import("./rpc-handlers/harness-conversation")
 		.then(({ drainHarnessInbox }) => drainHarnessInbox(ids, true))
 		.catch((error) => log.warn("Could not send a harness task's queued messages", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
+	void Promise.race([sent, new Promise<void>((resolve) => void setTimeout(resolve, BOOT_RESULTS_MS).unref())]).then(() => reconcileHarnessTask(ids, dev3Home));
 }
+
+/** A card kept in Agent is Working at boot for results on their way waits no longer than this for their turn. */
+const BOOT_RESULTS_MS = 60_000;
