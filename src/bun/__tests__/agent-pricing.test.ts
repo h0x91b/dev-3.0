@@ -32,5 +32,14 @@ describe("computeTokenCostUsd", () => {
 		expect(priced3, "returns priced=false and zero cost for an unknown model").toBe(false);
 		expect(costUsd3, "returns priced=false and zero cost for an unknown model").toBe(0);
 	});
+
+	it("charges a Haiku 5.5 request over 100k prompt tokens five times as much, never a sum of requests", () => {
+		const cost = (cacheReadInputTokens: number, oneRequest: boolean) => computeTokenCostUsd("claude-haiku-5-5", {
+			inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens,
+		}, undefined, oneRequest).costUsd;
+		expect(cost(100_000, true)).toBeCloseTo(0.001, 9);
+		expect(cost(200_000, true)).toBeCloseTo(0.01, 9);
+		expect(cost(200_000, false)).toBeCloseTo(0.002, 9);
+	});
 });
 
