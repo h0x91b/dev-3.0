@@ -73,7 +73,7 @@ import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSIO
 import { type HarnessTerminalCall, type HarnessTerminalReply, terminalExtension } from "./terminal-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
-import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, withBackground } from "./background-bash";
+import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -409,7 +409,7 @@ export interface HarnessTurnHooks {
 	readTerminal?: (call: HarnessTerminalCall) => Promise<HarnessTerminalReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
-	/** Runs background commands on the host; without it, or in a subagent's own turn, `bash` has no such flag. */
+	/** Runs what `bash` asks for on the host; without it, pi runs it inside the turn. */
 	runCommand?: HarnessCommandHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
 	launchSubagent?: HarnessSubagentHost;
@@ -526,8 +526,9 @@ export function startHarnessTurn(
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
-	// Nobody could wake a subagent for a command that outlives it.
-	const commands = request.subagent || request.compact ? undefined : runCommand;
+	const commands = request.compact ? undefined : runCommand;
+	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
+	let readNow: ((steer: HarnessSteer) => void) | undefined;
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -1013,7 +1014,7 @@ export function startHarnessTurn(
 							},
 						]
 					: []),
-				...(commands ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
+				...(commands && !(request.subagent && READ_ONLY_ROLES.has(request.subagent.role)) ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
@@ -1082,7 +1083,7 @@ export function startHarnessTurn(
 			return;
 		}
 		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: bashEnv(context.env, request) }) };
-		const bash = commands ? withBackground(pi, request.cwd, bashOptions, commands) : pi.createBashTool(request.cwd, bashOptions);
+		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent }) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
@@ -1470,11 +1471,38 @@ export function startHarnessTurn(
 			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
 			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		}
+		if (request.subagent && commands) await hearOwnCommands(session, commands);
 		// A prompt an extension command answered made no list, and changed nothing to report unless a click took effect.
 		if (skillsSent || request.compact || choicesApplied) sendSkills(session);
 		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};
+
+	/**
+	 * A subagent's last message is its result, and nobody can wake it: while a command of its own still runs, its turn
+	 * waits, and goes on with the end.
+	 */
+	async function hearOwnCommands(live: AgentSession, host: HarnessCommandHost): Promise<void> {
+		const stop = new Promise<null>((resolve) => cancel.signal.addEventListener("abort", () => resolve(null), { once: true }));
+		let next: Promise<string | null> | undefined;
+		while (!aborted && !parked && !providerError) {
+			next ??= host({ action: "next" }).then((reply) => (reply.ok ? reply.text : ""));
+			const message = new Promise<HarnessSteer>((resolve) => (readNow = resolve));
+			// Its silence is no hang: only its time limit runs.
+			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+			const came = await Promise.race([next, message, stop]);
+			readNow = undefined;
+			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false });
+			if (!came || aborted) return;
+			if (typeof came === "string") {
+				next = undefined;
+				await live.prompt(came);
+			} else {
+				onEvent({ type: STEER_DELIVERED, steerId: came.id });
+				await live.prompt(came.text);
+			}
+		}
+	}
 
 	/** What the subagents whose results `message` carries spent, as the session's own `usage` entries. */
 	function keepSpend(live: AgentSession, message: object): void {
@@ -1631,7 +1659,8 @@ export function startHarnessTurn(
 				if (waitsForUser) return false;
 				agentSteers.add(steer.id);
 			}
-			if (!promptSent || !session) early.push(steer);
+			if (readNow) readNow(steer);
+			else if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);
 			return true;
 		},

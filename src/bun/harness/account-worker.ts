@@ -490,7 +490,7 @@ export class HarnessAccountWorker {
 			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
-			this.send({ op: "turn", request: { ...request, ended } });
+			this.send({ op: "turn", request: { ...request, ended, ...(onCommand ? { hostCommands: true as const } : {}) } });
 		});
 	}
 
@@ -575,7 +575,7 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** A turn's background command: answered as it has started, never as it ends. A turn without a handler is refused. */
+	/** A turn's `bash` or `background_command`; a turn without a handler is refused. */
 	private answerCommand(runId: string, callId: string, call: HarnessCommandCall): void {
 		const handler = this.live.get(runId)?.onCommand;
 		const reply = handler
@@ -604,6 +604,7 @@ export class HarnessAccountWorker {
 		this.report("chat-stopped", [[runId, turn]]);
 		const commands = await this.commands.end(runId);
 		if (commands) this.report("commands-ended", [[runId, turn]], commands);
+		await turn.onCommand?.({ action: "end" }).catch(() => {});
 		if (this.exited || this.live.get(runId) !== turn) return;
 		// Its remains are still in the thread: the worker goes once idle.
 		this.tainted = true;
@@ -803,6 +804,7 @@ export class HarnessAccountWorker {
 			const commands = await this.commands.end();
 			if (commands) this.report("commands-ended", chats, commands);
 		}
+		await Promise.all(chats.map(([, turn]) => turn.onCommand?.({ action: "end" }).catch(() => {})));
 		for (const [runId, turn] of chats) this.settle(runId, interruptedResult(runId, this.exitReason, turn.stopCause ?? this.exitCause));
 		this.gone.resolve();
 	}

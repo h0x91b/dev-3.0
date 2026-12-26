@@ -5,14 +5,14 @@
 import "./exit-with-parent";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { CommandEnd } from "../../command-process";
+import type { CommandEnd, CommandFeed, CommandOutput } from "../../command-process";
 import { CommandThread } from "../../command-thread";
 
 const [workDir, phase] = process.argv.slice(2);
 const at = (name: string) => join(workDir, name);
 const thread = new CommandThread(() => resolve(import.meta.dirname, "../../../workers/background-commands-worker.ts"));
 
-async function started(id: string, command: string, over: { timeoutMs?: number; cwd?: string } = {}): Promise<{ ended: Promise<CommandEnd> }> {
+async function started(id: string, command: string, over: { timeoutMs?: number; cwd?: string; feed?: CommandFeed } = {}): Promise<{ ended: Promise<CommandEnd> }> {
 	const { promise, resolve: end } = Promise.withResolvers<CommandEnd>();
 	await thread.start({ id, command, cwd: workDir, env: { PATH: process.env.PATH ?? "", ONLY: "this" }, shell: { shell: "/bin/bash", args: ["-c"] }, log: at(`logs/${id}.log`), ...over }, end);
 	return { ended: promise };
@@ -54,6 +54,23 @@ thread.stop("stop");
 const stop = await running.ended;
 await until("its child is gone", () => !alive("stop.child"));
 out.stop = { sofar: sofar.text, cause: stop.cause, code: stop.exitCode, alive: alive("stop.pid"), after: await thread.read("stop") };
+
+// A call waits for it, then it goes on alone: the same process, all of its output, the limit it started with.
+const feed = { channel: `dev3-command-test-${process.pid}`, unread: new Int32Array(new SharedArrayBuffer(4)) };
+const fed: Uint8Array[] = [];
+const channel = new BroadcastChannel(feed.channel);
+channel.onmessage = ({ data }) => void fed.push(data);
+let ends = 0;
+const moves = await started("moves", "echo $$; echo one; until [ -e go ]; do sleep 0.05; done; echo two; echo $$; sleep 60", { feed, timeoutMs: 3_000 });
+void moves.ended.then(() => ends++);
+const heard = () => Buffer.concat(fed).toString();
+await until("the call reads its output", () => heard().includes("one"));
+const before = await new Promise<CommandOutput>((moved) => thread.detach("moves", moved));
+writeFileSync(at("go"), "");
+const moved = await moves.ended;
+const lines = moved.output.text.trim().split("\n");
+out.moves = { before: before.text === heard(), same: lines[0] === lines[3], lines: lines.slice(1, 3), cause: moved.cause, sinceStart: moved.durationMs < 4_500, ends, log: readFileSync(at("logs/moves.log"), "utf8") === moved.output.text };
+channel.close();
 
 const late = await (await started("late", "trap '' TERM; echo up; while :; do sleep 0.1; done", { timeoutMs: 2_000 })).ended;
 out.late = { cause: late.cause, forced: late.durationMs >= 4_500 };

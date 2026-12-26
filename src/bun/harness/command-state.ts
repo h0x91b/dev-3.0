@@ -164,7 +164,7 @@ export const shortCommand = (command: string): string => {
 };
 
 /** What the agent reads of a command that ended, in a message of its own or as the answer of `background_command`. */
-export function commandNotice(command: EndedCommand, output: string, running: readonly CommandRecord[]): string {
+export function commandNotice(command: EndedCommand, output: string, running: readonly Pick<CommandRecord, "handle" | "command">[]): string {
 	const { handle, end, log } = command;
 	return [
 		`${commandOpening(handle)}: ${howItEnded(end.details)}.\nCommand: ${shortCommand(command.command)}`,

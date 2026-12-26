@@ -53,6 +53,7 @@
 		"test:dev-server-pane-e2e": "bun src/bun/__tests__/dev-server-pane.bun-e2e.ts",
 		"test:agent-launch-args-e2e": "bun src/bun/__tests__/agent-launch-args.bun-e2e.ts",
 		"test:windows-update-e2e": "bun src/bun/windows-update/__tests__/swap.win-e2e.ts",
+		"test:agent-commands-e2e": "bun src/bun/harness/__tests__/agent-commands.bun-e2e.ts",
 		"test:native-shell-launch": "bunx vitest run --config vitest.config.bun.ts src/bun/native-terminal-registry/__tests__/shell-launch.test.ts src/bun/native-terminal-registry/__tests__/shell-probe.test.ts src/bun/native-terminal-registry/__tests__/protocol.test.ts src/bun/native-terminal-registry/__tests__/registry.test.ts src/bun/native-terminal-registry/__tests__/recovery.test.ts src/bun/native-terminal-registry/__tests__/client.test.ts src/bun/native-terminal-registry/__tests__/isolation.test.ts",
 		"test:native-live-parser-e2e": "bun src/bun/native-terminal-registry/__tests__/live-parser.bun-e2e.ts",
 		"test:native-host-images-e2e": "bun src/bun/native-terminal-registry/host-images/__tests__/lifecycle.bun-e2e.ts",

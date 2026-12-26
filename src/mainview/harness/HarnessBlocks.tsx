@@ -197,7 +197,7 @@ function useToolOutcomeWord(state: ToolState): string | null {
 export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "name" | "args" | "result" | "state">) {
 	const t = useT();
 	const [locale] = useLocale();
-	const inBackground = name === "bash" && args.background === true;
+	const inBackground = name === "bash" && (args.background === true || result?.background === true);
 	const stateWord = useToolOutcomeWord(state);
 	// A background command may be stopped by dev3 too, not only by the user.
 	const word = inBackground && state === "aborted" ? t("harnessCommand.outcomeStopped") : stateWord;

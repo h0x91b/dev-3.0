@@ -19,6 +19,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import { findHarnessSessionFile } from "../../transcript";
+import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { pooledWorkers } from "./pooled-workers";
 
@@ -92,11 +93,20 @@ class ScriptedRunner implements CommandRunner {
 	async read(id: string) {
 		return this.live.has(id) ? { text: "so far\n", bytes: 7, dropped: 0 } : null;
 	}
+	readonly moved: string[] = [];
+	detach(id: string, moved: (output: { text: string; bytes: number; dropped: number }) => void): void {
+		setImmediate(() => {
+			const command = this.live.get(id)?.spec.command;
+			if (command === undefined) return;
+			this.moved.push(command);
+			moved({ text: "so far\n", bytes: 7, dropped: 0 });
+		});
+	}
 	end(command: string, over: Partial<CommandEnd> = {}): void {
 		const found = [...this.live.values()].find((each) => each.spec.command === command);
 		if (!found) return;
 		this.live.delete(found.spec.id);
-		found.onEnd({ cause: "exited", exitCode: 0, durationMs: 1_000, output: { text: `output of ${command}\n`, bytes: 20, dropped: 0 }, ...over });
+		found.onEnd({ cause: "exited", exitCode: 0, durationMs: 1_000, output: found.spec.feed && !this.moved.includes(command) ? { text: "", bytes: 0, dropped: 0 } : { text: `output of ${command}\n`, bytes: 20, dropped: 0 }, ...over });
 	}
 	get running(): string[] {
 		return [...this.live.values()].map(({ spec }) => spec.command);
@@ -109,9 +119,11 @@ interface Options {
 	updateWaitMs?: number;
 	runner?: ScriptedRunner;
 	workers?: Workers;
+	/** How long a call waits for its command, and while the user's message waits. */
+	limits?: { foregroundLimitMs: number; userWaitMs: number };
 }
 
-function chat(id: string, script: Script, { ask, running, updateWaitMs, runner = new ScriptedRunner(), workers: own = workers }: Options = {}) {
+function chat(id: string, script: Script, { ask, running, updateWaitMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
 	scripts.set(id, script);
 	const task = { id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model) };
 	const gate = new RestartGate();
@@ -133,7 +145,8 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, runner =
 		},
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
-		commands: { runner, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}) },
+		subagentRoutes: { chat: () => fixedRoutes(async () => own.place({ chat: id })), userSpoke: () => {} },
+		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}) },
 	};
 	const conversations = new HarnessConversations(deps);
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
@@ -236,6 +249,61 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await until("the turn ended", () => it.ends() >= 1 && it.gate.chats().length <= 1);
 		await settle();
 		return { before: first.before, summary: first.summary, atSecond: second.before, ran: it.runner.specs.map((spec) => spec.command) };
+	},
+
+	/** A call that takes long moves; its sibling ends in the call, and the agent goes on with both. The end comes once, by itself. */
+	async moves() {
+		let seen: string[] = [];
+		const it = chat("moves", (step, messages) => {
+			if (step === 0) return { calls: ["long", "short"].map((command) => ({ name: "bash", args: { command } })) };
+			if (step === 1) seen = messages.filter((message) => message.role === "tool").map((message) => message.text);
+			return { text: `have ${heard(messages).length}` };
+		}, { limits: { foregroundLimitMs: 300, userWaitMs: 300 } });
+		await it.send();
+		await until("both run", () => it.runner.running.length === 2);
+		it.runner.end("short");
+		await it.quiet(1);
+		const beside = { active: await it.active(), stopped: [...it.runner.stopped] };
+		it.runner.end("long", { exitCode: 7 });
+		await it.quiet(2);
+		await settle();
+		return { long: seen.find((text) => text.startsWith("Still running")), others: seen.filter((text) => !text.startsWith("Still running")).length, beside, started: it.runner.specs.length, stored: it.stored(), runs: it.ends(), active: await it.active() };
+	},
+
+	/** The user's message does not wait for a long call; another agent's does. */
+	async speaks() {
+		let read = "";
+		const it = chat("speaks", (step, messages) => {
+			if (step === 0) return { calls: [{ name: "bash", args: { command: "long" } }] };
+			read ||= messages.filter((message) => message.role === "user").map((message) => message.text).join("|");
+			return { text: "ok" };
+		}, { limits: { foregroundLimitMs: 60_000, userWaitMs: 200 } });
+		await it.send();
+		await until("it runs", () => it.runner.running.length === 1);
+		it.conversations.enqueue(project, it.task, "from an agent", { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:12>" }, body: "from an agent" } });
+		await Bun.sleep(400);
+		const afterAgent = [...it.runner.moved];
+		await it.conversations.steer(project, it.task, "from the user");
+		await it.quiet(1);
+		return { afterAgent, moved: it.runner.moved, stopped: it.runner.stopped, heard: read.includes("from the user"), active: await it.active() };
+	},
+
+	/** A subagent's result waits for its own moved command, and what the parent hears comes after it. */
+	async child() {
+		let answered = "";
+		chat("child-own", (step, messages) => (step === 0 ? { calls: [{ name: "bash", args: { command: "tests" } }] } : { text: `child heard ${heard(messages).join()}` }));
+		scripts.set("child", (step, messages) => {
+			answered = messages.find((message) => message.role === "user" && message.text.includes("[dev3] Subagent"))?.text ?? "";
+			return step === 0 ? { calls: [{ name: "subagent", args: { task: "P:child-own", label: "tests", role: "worker" } }] } : { text: "ok" };
+		});
+		const it = chat("child", scripts.get("child")!, { limits: { foregroundLimitMs: 200, userWaitMs: 200 } });
+		await it.send();
+		await until("its command moved", () => it.runner.moved.length === 1);
+		await settle();
+		const early = it.count("subagent-ended");
+		it.runner.end("tests", { exitCode: 5 });
+		await it.quiet(2);
+		return { early, answered: /child heard .*/.exec(answered)?.[0], started: it.runner.specs.length, ownNotices: it.count("command-started") };
 	},
 
 	/** An edit of the message that started it: it stops, and the new branch never hears of it. */

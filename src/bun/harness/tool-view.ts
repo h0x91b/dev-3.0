@@ -163,7 +163,8 @@ function timing(value: unknown): number | undefined {
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; status?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; status?: unknown; offerId?: unknown; imageGen?: unknown; background?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const background = toolName === "bash" && details?.background === true;
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -173,7 +174,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;
 	const imageGen = toolName === IMAGE_GEN_TOOL ? parseImageGenResult(details?.imageGen) : undefined;
 	const durationMs = notRun ? undefined : timing(source.durationMs);
-	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
+	const exitCode = toolName === "bash" && !notRun && !background ? bashExitCode(text, isError) : undefined;
 	return {
 		text: isSubagent ? visibleClip(text, TOOL_TEXT_LIMIT) : clipMiddle(text, TOOL_TEXT_LIMIT),
 		isError,
@@ -184,6 +185,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId, ...(details.status === "answered" ? { answered: true as const } : {}) } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
+		...(background ? { background: true as const } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
 		...(imageGen ? { imageGen } : {}),
 		...((toolName === OFFER_TOOL || toolName === PERMISSION_TOOL) && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),

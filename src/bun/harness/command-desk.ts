@@ -1,9 +1,11 @@
 /**
- * The host's side of a chat's background commands: starts what the agent's `bash` asks for, holds what runs, and records
- * how each one ended. A command belongs to dev3, not to the worker or the turn that asked for it, so either may go.
- * decisions/2026/12/24/background-bash-commands.md
+ * The host's side of the commands of a chat's `bash`: starts what the agent asks for, holds what runs, and records how
+ * each background one ended. A command belongs to dev3, not to the worker or the turn that asked for it, so either may
+ * go; one a call waits for is ended with its turn, unless it became a background command first.
+ * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md
  */
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessActiveCommand } from "../../shared/harness-conversation";
@@ -26,8 +28,16 @@ export const MAX_RUNNING_COMMANDS = 8;
  * is a short one: enough for a test run about to end. A restart a person asked for does not wait for them at all.
  */
 export const COMMAND_UPDATE_WAIT_MS = 2 * 60_000;
+/** A call waits this long for its command, then the command goes on in the background. */
+export const FOREGROUND_LIMIT_MS = 2 * 60_000;
+/** The same while the user's message waits for the call. */
+export const FOREGROUND_USER_WAIT_MS = 10_000;
+/** How much of the output so far the agent gets with a command that moved: it can ask for more, and the end comes. */
+const MOVED_OUTPUT_CHARS = 2_000;
 /** An answer to the agent that stops a command waits this long for its end. */
 const STOP_ANSWER_MS = 8_000;
+/** The end of a turn waits this long for the commands it held. */
+const TURN_END_MS = 3_000;
 
 export interface CommandChat {
 	projectId: string;
@@ -39,6 +49,10 @@ export interface CommandChat {
 	changed: () => void;
 	/** An end is recorded: it goes to the agent, or waits for a later turn. */
 	ended: () => Promise<void>;
+	/** The user's own message waits for the agent's next step. */
+	userWaits?: () => boolean;
+	/** A subagent's own: it is woken by nobody, and hears of an end as its turn ends (`next`). */
+	subagent?: true;
 }
 
 export interface CommandDeskDeps {
@@ -46,6 +60,8 @@ export interface CommandDeskDeps {
 	runner?: CommandRunner;
 	running?: number;
 	updateWaitMs?: number;
+	foregroundLimitMs?: number;
+	userWaitMs?: number;
 }
 
 interface LiveCommand {
@@ -63,16 +79,26 @@ interface LiveCommand {
 	/** An answer to the agent brings its end: no message does. */
 	awaited?: boolean;
 	stop?: { by: NonNullable<CommandEndDetails["by"]>; quiet: boolean };
+	/** Set while a call waits for it: it is no background command, and on no record. */
+	call?: { answer: (reply: HarnessCommandReply) => void; since: number; stays: boolean; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
 	/** Its start is on record: an end that came first waits for this. */
 	recorded: Promise<void>;
 	done: Promise<void>;
 	settle: () => void;
 }
 
+async function within(work: Promise<unknown>, ms: number): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+	clearTimeout(timer);
+}
+
 const logFolder = () => join(tmpdir(), `dev3-commands-${process.getuid?.() ?? "user"}`);
 
 export class CommandDesk {
 	private readonly chats = new Map<string, LiveCommand[]>();
+	/** Commands a call waits for, by id. */
+	private readonly foreground = new Map<string, LiveCommand>();
 	private restart: "none" | "waits" | "now" = "none";
 	private updateTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -98,20 +124,13 @@ export class CommandDesk {
 		const live = this.of(chat.key);
 		const most = this.deps.running ?? MAX_RUNNING_COMMANDS;
 		if (live.length >= most) return { ok: false, error: `not started: ${live.length} background commands already run in this chat (${live.map((each) => `${each.handle} ${shortCommand(each.command)}`).join("; ")}). Stop one you no longer need first` };
-		const id = randomUUID();
-		const handle = `cmd-${id.slice(0, 8)}`;
-		const done = Promise.withResolvers<void>();
-		const recorded = Promise.withResolvers<void>();
-		const command: LiveCommand = {
-			chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
-			command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
-			recorded: recorded.promise, done: done.promise, settle: done.resolve,
-		};
+		const { command, recorded } = this.fresh(chat, runId, randomUUID(), call);
+		const { id, handle } = command;
 		// Before the first await: two calls of one batch must not both take the last place.
 		this.chats.set(chat.key, [...live, command]);
 		try {
 			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => void command.recorded.then(() => this.finish(command, end)));
-			appendLedger(chat.dir, { type: "command-started", at: command.startedAt, id, runId, toolCallId: call.toolCallId, handle, command: command.command, log: command.log, pid: process.pid, instance: DEV3_INSTANCE });
+			this.record(command);
 		} catch (error) {
 			// Started, but not on record: nobody could ever be told of it.
 			this.runner.stop(id);
@@ -119,11 +138,147 @@ export class CommandDesk {
 			return { ok: false, error: `not started: ${String((error as Error)?.message ?? error)}` };
 		}
 		if (this.restart === "none") command.lease = chat.lease();
-		recorded.resolve();
+		recorded();
 		// Stopped while it was starting: the thread did not know it yet.
 		if (command.stop) this.runner.stop(id);
 		chat.changed();
 		return { ok: true, text: `Running in the background as ${handle}. Its exit code and output will come in a [dev3] message: go on with other work, or end your turn if none is left.\nLog: ${command.log}` };
+	}
+
+	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string }): { command: LiveCommand; recorded: () => void } {
+		const handle = `cmd-${id.slice(0, 8)}`;
+		const done = Promise.withResolvers<void>();
+		const recorded = Promise.withResolvers<void>();
+		return {
+			recorded: recorded.resolve,
+			command: {
+				chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
+				command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
+				recorded: recorded.promise, done: done.promise, settle: done.resolve,
+			},
+		};
+	}
+
+	private record({ chat, startedAt: at, id, runId, toolCallId, handle, command, log }: LiveCommand): void {
+		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE });
+	}
+
+	/** Runs a command its call waits for: answered with its end, or once it has moved to the background. `stays`: it never does. */
+	async run(chat: CommandChat, runId: string, call: Extract<HarnessCommandCall, { action: "run" }>, stays = false): Promise<HarnessCommandReply> {
+		const { id } = call;
+		const { command, recorded } = this.fresh(chat, runId, id, call);
+		const answer = Promise.withResolvers<HarnessCommandReply>();
+		command.call = { answer: answer.resolve, since: performance.now(), stays, recorded };
+		this.foreground.set(id, command);
+		try {
+			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
+				if (command.call) this.answerEnd(command, end);
+				else void command.recorded.then(() => this.finish(command, end));
+			});
+		} catch (error) {
+			this.foreground.delete(id);
+			command.settle();
+			return { ok: false, error: String((error as Error)?.message ?? error) };
+		}
+		// Stopped while it was starting: the thread did not know it yet.
+		if (command.stop) this.runner.stop(id);
+		else this.watch(command);
+		return answer.promise;
+	}
+
+	private answerEnd(command: LiveCommand, { cause, exitCode, output }: CommandEnd): void {
+		clearTimeout(command.call?.timer);
+		this.foreground.delete(command.id);
+		command.settle();
+		command.call?.answer({ ok: true, text: "", end: { cause, exitCode, bytes: output.bytes } });
+	}
+
+	/** Looks at a waiting call again when its command may be due to move. */
+	private watch(command: LiveCommand): void {
+		const { call, chat } = command;
+		if (!call || call.stays) return;
+		clearTimeout(call.timer);
+		const { foregroundLimitMs = FOREGROUND_LIMIT_MS, userWaitMs = FOREGROUND_USER_WAIT_MS } = this.deps;
+		const limit = () => (chat.userWaits?.() ? Math.min(userWaitMs, foregroundLimitMs) : foregroundLimitMs);
+		const left = () => limit() - (performance.now() - call.since);
+		call.timer = setTimeout(() => (left() > 0 ? this.watch(command) : this.move(command)), Math.max(0, left()));
+		call.timer.unref?.();
+	}
+
+	/** The user's message arrived: a call that holds the chat's turn waits for its command no longer than this. */
+	userSpoke(key: string): void {
+		for (const command of this.foreground.values()) if (command.chat.key === key) this.watch(command);
+	}
+
+	/** The same process goes on as a background command. One that ended first is a call's ordinary end. */
+	private move(command: LiveCommand): void {
+		const { chat, id, call, handle } = command;
+		// A restart a person asked for waits for the call, not for a background command: moving it now would kill it.
+		if (!call || call.moving || command.stop || this.restart === "now") return;
+		call.moving = true;
+		this.runner.detach(id, (output) => {
+			command.call = undefined;
+			this.foreground.delete(id);
+			this.chats.set(chat.key, [...this.of(chat.key), command]);
+			try {
+				mkdirSync(chat.dir, { recursive: true });
+				this.record(command);
+			} catch (error) {
+				// Nobody could ever be told of its end.
+				this.runner.stop(id);
+				this.drop(command);
+				call.answer({ ok: false, error: `dev3 stopped it: its record could not be kept (${String((error as Error)?.message ?? error)})` });
+				return;
+			}
+			if (this.restart === "none") command.lease = chat.lease();
+			call.recorded();
+			chat.changed();
+			const after = chat.subagent
+				? "or end your turn to wait for it: you then get its exit code and output and go on, and your answer is handed in only after that. Stop it if you no longer need it"
+				: "or end your turn: its exit code and output come in a [dev3] message and wake you";
+			call.answer({
+				ok: true,
+				text: `Still running after ${spokenDuration(performance.now() - call.since)}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(handle, output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
+			});
+		});
+	}
+
+	/** The call's own signal: the user aborted it, or the turn ends. */
+	abort(id: string): void {
+		const command = this.foreground.get(id);
+		if (!command) return;
+		command.stop ??= { by: "user", quiet: true };
+		this.runner.stop(id);
+	}
+
+	/** Ends what the chat's turn still waits for: the turn is over. */
+	async endForeground(key: string): Promise<void> {
+		const held = [...this.foreground.values()].filter((command) => command.chat.key === key);
+		if (!held.length) return;
+		for (const { id } of held) this.abort(id);
+		await within(Promise.all(held.map(({ done }) => done)), TURN_END_MS);
+	}
+
+	/** A subagent's turn is about to end: the next end it has not heard of, or nothing once none of its commands runs. */
+	async next(chat: CommandChat): Promise<HarnessCommandReply> {
+		for (;;) {
+			const { notices } = commandState(readLedger(chat.dir));
+			if (notices.length) {
+				const running = this.of(chat.key);
+				for (const { id } of notices) appendLedger(chat.dir, { type: "command-told", at: this.at(), id });
+				return { ok: true, text: notices.map((each) => commandNotice(each, readCommandOutput(chat.dir, each.id), each === notices[notices.length - 1] ? running : [])).join("\n\n") };
+			}
+			const live = this.of(chat.key);
+			if (!live.length) return { ok: true, text: "" };
+			await Promise.race(live.map(({ done }) => done));
+		}
+	}
+
+	/** A subagent ended: nothing of it goes on, and nobody is told. */
+	async endAll(key: string): Promise<void> {
+		const ended = Promise.all([this.endForeground(key), this.settled(key)]);
+		if (this.stop(key, "dev3", { quiet: true })) await within(ended, STOP_ANSWER_MS);
+		else await ended;
 	}
 
 	private drop(command: LiveCommand): void {
@@ -171,9 +326,7 @@ export class CommandDesk {
 			command.stop ??= { by: "agent", quiet: false };
 			command.awaited = true;
 			this.runner.stop(command.id);
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([command.done, new Promise((resolve) => (timer = setTimeout(resolve, STOP_ANSWER_MS)))]);
-			clearTimeout(timer);
+			await within(command.done, STOP_ANSWER_MS);
 			command.awaited = false;
 			return this.past(chat, call.handle);
 		}
@@ -250,6 +403,7 @@ export class CommandDesk {
 		if (this.updateTimer) clearTimeout(this.updateTimer);
 		this.updateTimer = null;
 		const all = [...this.chats.values()].flat();
+		if (state !== "now") for (const each of this.foreground.values()) this.watch(each);
 		if (state === "none") for (const each of all) each.lease ??= each.chat.lease();
 		else if (state === "now") this.letGo(all);
 		else {

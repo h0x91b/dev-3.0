@@ -1,10 +1,10 @@
 /**
- * Runs a chat's background commands: starts each one, reads its output into a bounded tail and a bounded log, and stops
+ * Runs the commands of a chat's `bash`, in the background or with a call waiting for them: starts each one, reads its output into a bounded tail and a bounded log, and stops
  * it with everything it started. Lives in a thread of its own (`workers/background-commands-worker.ts`), so a command's
  * output never reaches dev3's main thread. decisions/2026/12/24/background-bash-commands.md
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, ftruncateSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +30,14 @@ export interface CommandSpec {
 	shell: CommandShell;
 	log: string;
 	timeoutMs?: number;
+	/** A call waits for it and reads its output here, until `detach` makes it a background command. */
+	feed?: CommandFeed;
+}
+
+/** The output of a command a call waits for, straight from this thread to the call's own: a channel, and the bytes on it not yet read. */
+export interface CommandFeed {
+	channel: string;
+	unread: Int32Array;
 }
 
 export interface CommandOutput {
@@ -68,14 +76,26 @@ export interface CommandEngineLimits {
 export const DEFAULT_ENGINE_LIMITS: CommandEngineLimits = { tailBytes: 64 * 1024, logBytes: 8 * 1024 * 1024, folderBytes: 256 * 1024 * 1024, stopGraceMs: 3_000, drainMs: 3_000, floodPauseMs: 50 };
 
 /**
- * Leads the command's process group and leaves a watchdog in it, waiting on dev3's end of a pipe. When dev3 dies in any
- * way, or closes the pipe because the command ended, the whole group goes: politely, then for good. The watchdog also
- * keeps the group's id from being reused while anyone may still signal it.
+ * Leads the command's process group and leaves a watchdog in it, waiting on dev3's end of a pipe, which closes when dev3
+ * dies in any way and when the command ends. Then the whole group goes: politely, then for good. Only what a command
+ * left running that a call waited for stays, as it does with pi's own bash: `own` on the pipe says it is a background
+ * one. The watchdog also keeps the group's id from being reused while anyone may still signal it.
+ * The command's text comes in a variable, never as an argument here: the watchdog keeps these arguments, and a
+ * `while pgrep -f name` in the command would find it for ever.
  */
 const POSIX_LAUNCHER = `exec 3<&0 </dev/null 2>&1
-( { trap '' TERM INT HUP; read -r _ <&3; kill -TERM -$$; sleep 2; kill -KILL -$$; } >/dev/null 2>&1 & )
+( { trap '' TERM INT HUP; read -r word <&3 && read -r _ <&3; [ "$word" = own ] || kill -0 $$ || exit; kill -TERM -$$; sleep 2; kill -KILL -$$; } >/dev/null 2>&1 & )
 exec 3<&-
+set -- "$@" "$DEV3_COMMAND_TEXT"
+unset DEV3_COMMAND_TEXT
 exec "$@"`;
+
+/** Output is quiet this long after a command a call waited for: what it left running may hold the pipe, and need not end. As pi's own bash. */
+const LEFT_QUIET_MS = 100;
+/** A call's thread this far behind slows the command down, instead of filling memory. */
+const FEED_UNREAD_BYTES = 16 * 1024 * 1024;
+
+const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export const NO_OUTPUT: CommandOutput = { text: "", bytes: 0, dropped: 0 };
 
@@ -98,22 +118,40 @@ class OutputLog {
 	private readonly recent: Buffer;
 	private recentEnd = 0;
 	private half: Buffer | null = null;
-	private file: number | null;
+	/** Undefined until there is a reason for a file. */
+	private file: number | null | undefined;
 	private size = 0;
 	private bytes = 0;
 	private dropped = 0;
 	private droppedAt = 0;
 
-	constructor(path: string, private readonly limits: CommandEngineLimits) {
+	get total(): number {
+		return this.bytes;
+	}
+
+	constructor(private readonly path: string, private readonly limits: CommandEngineLimits) {
 		this.recent = Buffer.alloc(limits.tailBytes * 2);
-		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-		this.file = openSync(path, "w+", 0o600);
+	}
+
+	/** Writes the file from here on, with all output so far: until then the tail holds it whole. */
+	open(): void {
+		if (this.file !== undefined) return;
+		mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+		this.file = openSync(this.path, "w+", 0o600);
+		this.size = writeSync(this.file, this.recent, 0, this.recentEnd, 0);
 	}
 
 	append(chunk: Uint8Array): void {
+		if (this.file === undefined && this.recentEnd + chunk.length > this.limits.tailBytes) {
+			try {
+				this.open();
+			} catch {
+				this.file = null;
+			}
+		}
 		this.bytes += chunk.length;
 		this.keepTail(chunk);
-		if (this.file === null) return;
+		if (typeof this.file !== "number") return;
 		try {
 			writeSync(this.file, chunk, 0, chunk.length, this.size);
 			this.size += chunk.length;
@@ -146,7 +184,7 @@ class OutputLog {
 		writeSync(file, kept, 0, kept.length, note.length);
 		this.size = note.length + kept.length;
 		const early = this.droppedAt + this.limits.floodPauseMs - performance.now();
-		if (early > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, early);
+		if (early > 0) pause(early);
 		this.droppedAt = performance.now();
 	}
 
@@ -158,7 +196,33 @@ class OutputLog {
 		const { file } = this;
 		this.file = null;
 		this.half = null;
-		if (file !== null) closeSync(file);
+		if (typeof file === "number") closeSync(file);
+	}
+
+	/** Nobody will look for it. */
+	discard(): void {
+		const written = typeof this.file === "number";
+		this.close();
+		if (written) rmSync(this.path, { force: true });
+	}
+}
+
+class Feed {
+	private readonly channel: BroadcastChannel;
+
+	constructor(private readonly feed: CommandFeed) {
+		this.channel = new BroadcastChannel(feed.channel);
+	}
+
+	send(chunk: Uint8Array): void {
+		const unread = Atomics.add(this.feed.unread, 0, chunk.length) + chunk.length;
+		// A view is cloned with the whole buffer behind it.
+		this.channel.postMessage(chunk.byteLength === chunk.buffer.byteLength ? chunk : chunk.slice());
+		if (unread > FEED_UNREAD_BYTES) pause(50);
+	}
+
+	close(): void {
+		this.channel.close();
 	}
 }
 
@@ -166,22 +230,32 @@ interface Running {
 	pid: number;
 	log: OutputLog;
 	path: string;
+	/** A call waits for it. */
+	feed?: Feed;
+	/** The last output, on this thread's clock. */
+	wroteAt: number;
+	/** Ends the wait for the output of what an ended command left running. */
+	drained?: () => void;
 	/** Set once someone, or its time limit, ended it before it exited. */
 	cause?: "stopped" | "timed-out";
 	exited: boolean;
+	own: () => void;
 	end: () => void;
 	kill: () => void;
 	timers: ReturnType<typeof setTimeout>[];
 }
 
-/** The child, a way to end it with all it started, politely (`end`) and for good (`kill`), and what to do once it has exited. */
+/**
+ * The child, a way to end it with all it started, politely (`end`) and for good (`kill`), what makes it a background
+ * command (`own`), and what to do once it has exited: only an own one takes what it left running along.
+ */
 async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 	const { shell, args, commandTransport } = spec.shell;
 	// `spawn` adds dev3's own environment: each variable the command must not see is taken out by name.
 	const unset = Object.fromEntries(Object.keys(process.env).filter((name) => !(name in spec.env)).map((name) => [name, ENV_UNSET]));
 	const env = { ...unset, ...spec.env };
 	if (platform !== "win32") {
-		const child = spawn(["/bin/sh", "-c", POSIX_LAUNCHER, "dev3-command", shell, ...args, spec.command], { cwd: spec.cwd, env, detached: true, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+		const child = spawn(["/bin/sh", "-c", POSIX_LAUNCHER, "dev3-command", shell, ...args], { cwd: spec.cwd, env: { ...env, DEV3_COMMAND_TEXT: spec.command }, detached: true, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
 		const signal = (name: NodeJS.Signals) => {
 			try {
 				process.kill(-child.pid, name);
@@ -190,7 +264,11 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 			}
 		};
 		const guard = child.stdin as unknown as FileSink;
-		return { child, end: () => signal("SIGTERM"), kill: () => signal("SIGKILL"), ended: () => void guard.end() };
+		const own = () => {
+			guard.write("own\n");
+			void guard.flush?.();
+		};
+		return { child, end: () => signal("SIGTERM"), kill: () => signal("SIGKILL"), own, ended: () => void guard.end() };
 	}
 	// Loaded first: what the command starts before it is in the job escapes it.
 	const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");
@@ -206,7 +284,8 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 	const kill = () => {
 		if (!job?.closeForTreeTermination()) void killProcessTree(child.pid);
 	};
-	return { child, end: kill, kill, ended: () => void job?.closeForTreeTermination() };
+	let owned = false;
+	return { child, end: kill, kill, own: () => void (owned = true), ended: () => void (owned ? job?.closeForTreeTermination() : job?.release()) };
 }
 
 export class CommandEngine {
@@ -221,34 +300,50 @@ export class CommandEngine {
 	async start(spec: CommandSpec): Promise<{ pid: number }> {
 		if (!(await stat(spec.cwd).catch(() => null))?.isDirectory()) throw new Error(`Working directory does not exist: ${spec.cwd}`);
 		const log = new OutputLog(spec.log, this.limits);
+		if (!spec.feed) log.open();
 		const began = performance.now();
-		const { child, end, kill, ended } = await launch(spec, this.platform).catch((error) => {
+		const { child, end, kill, own, ended } = await launch(spec, this.platform).catch((error) => {
 			log.close();
 			throw error;
 		});
-		const command: Running = { pid: child.pid, log, path: spec.log, exited: false, end, kill, timers: [] };
+		const command: Running = { pid: child.pid, log, path: spec.log, ...(spec.feed ? { feed: new Feed(spec.feed) } : {}), wroteAt: began, exited: false, end, kill, own, timers: [] };
+		if (!spec.feed) own();
 		this.running.set(spec.id, command);
 		const readers = [child.stdout, child.stderr].flatMap((stream) => (stream instanceof ReadableStream ? [stream.getReader()] : []));
 		const pumps = readers.map(async (reader) => {
-			for (let next = await reader.read(); !next.done; next = await reader.read()) log.append(next.value);
+			for (let next = await reader.read(); !next.done; next = await reader.read()) {
+				command.wroteAt = performance.now();
+				log.append(next.value);
+				command.feed?.send(next.value);
+			}
 		});
 		if (spec.timeoutMs) command.timers.push(setTimeout(() => this.endEarly(command, "timed-out"), spec.timeoutMs));
 		void child.exited.then(async (code) => {
 			command.exited = true;
 			const durationMs = Math.round(performance.now() - began);
 			for (const timer of command.timers) clearTimeout(timer);
-			// What it left behind goes with it, and with that the last holders of its output.
+			const { feed } = command;
+			// What a background command left behind goes with it, and with that the last holders of its output.
 			ended();
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([Promise.allSettled(pumps), new Promise((resolve) => (timer = setTimeout(resolve, this.limits.drainMs)))]);
+			const over = new Promise<void>((resolve) => {
+				command.drained = resolve;
+				if (!feed) timer = setTimeout(resolve, this.limits.drainMs);
+				else timer = setInterval(() => performance.now() - Math.max(command.wroteAt, began + durationMs) >= LEFT_QUIET_MS && resolve(), LEFT_QUIET_MS / 4);
+			});
+			await Promise.race([Promise.allSettled(pumps), over]);
 			clearTimeout(timer);
 			for (const reader of readers) void reader.cancel().catch(() => {});
-			const output = log.read();
-			log.close();
+			// The call that waited has read the output already.
+			const output = feed ? { ...NO_OUTPUT, bytes: log.total } : log.read();
+			if (feed) {
+				log.discard();
+				feed.close();
+			} else log.close();
 			this.running.delete(spec.id);
 			const signal = child.signalCode ? (constants.signals[child.signalCode as NodeJS.Signals] ?? 0) : null;
 			this.onEnd(spec.id, { cause: command.cause ?? "exited", exitCode: command.cause ? null : signal === null ? code : 128 + signal, durationMs, output });
-			await this.prune(dirname(spec.log));
+			if (!feed) await this.prune(dirname(spec.log));
 		});
 		return { pid: child.pid };
 	}
@@ -256,6 +351,8 @@ export class CommandEngine {
 	private endEarly(command: Running, cause: "stopped" | "timed-out"): void {
 		if (command.exited || command.cause) return;
 		command.cause = cause;
+		// The agent's turn stands still for it.
+		if (command.feed) return command.kill();
 		command.end();
 		command.timers.push(setTimeout(() => !command.exited && command.kill(), this.limits.stopGraceMs));
 	}
@@ -264,6 +361,26 @@ export class CommandEngine {
 	stop(id: string): void {
 		const command = this.running.get(id);
 		if (command) this.endEarly(command, "stopped");
+	}
+
+	/** Nobody waits for it any more: from here on it is a background command, the same process. Null when it is over already, and its end comes. */
+	detach(id: string): CommandOutput | null {
+		const command = this.running.get(id);
+		if (!command?.feed) return null;
+		if (command.exited || command.cause) {
+			// Only what it left running still writes.
+			command.drained?.();
+			return null;
+		}
+		try {
+			command.log.open();
+		} catch {
+			// A full disk, say: it goes on, and its tail stays.
+		}
+		command.feed.close();
+		command.feed = undefined;
+		command.own();
+		return command.log.read();
 	}
 
 	read(id: string): CommandOutput | null {

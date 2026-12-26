@@ -1,5 +1,7 @@
 # dev3 Agent's background commands belong to dev3, not to the turn
 
+> Superseded in part by [long-commands-move-to-the-background](../26/long-commands-move-to-the-background.md): a call that takes long does move by itself now, a subagent's too, and every `bash` call runs in this thread.
+
 ## Context
 The `bash` tool of dev3 Agent was synchronous. Agents worked around it with `nohup` and `&`: dev3 did not know about such a command, could not wake the agent when it ended, showed nothing in the chat and left the process behind.
 
@@ -19,7 +21,7 @@ The `bash` tool of dev3 Agent was synchronous. Agents worked around it with `noh
 ## Risks
 - A process that starts a session of its own (`setsid`) escapes the group.
 - A flood slows the other background commands' output, since they share the thread.
-- The Windows path has no test on a real machine.
+- The Windows path was untested until `agent-commands.bun-e2e.ts` ran it on a Windows runner (2026-12-26).
 
 ## Alternatives considered
 - **The chat's worker owns the command:** it stops when idle, and its watchdog ends what it runs.

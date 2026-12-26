@@ -151,6 +151,8 @@ export interface HarnessTurnRequest {
 	imageGen?: true;
 	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */
 	terminal?: true;
+	/** The host runs what `bash` asks for (`command-desk.ts`); set by the worker's host side. Omitted: pi runs it, inside the turn. */
+	hostCommands?: true;
 	/** What the subagents whose results `prompt` carries spent: kept in the session beside it. */
 	spend?: HarnessSpend[];
 }

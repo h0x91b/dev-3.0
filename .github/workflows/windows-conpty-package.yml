@@ -63,6 +63,11 @@ jobs:
       - name: Generate build info
         run: bun scripts/generate-build-info.ts
 
+      # Every bash call of dev3 Agent: output, exit code, timeout, stop, and the move to the background, on the
+      # machine's own shell. Windows ends a command's children through a job object, which only this leg can see.
+      - name: dev3 Agent commands
+        run: bun run test:agent-commands-e2e
+
       - name: Native shell launch pure tests
         run: bun run test:native-shell-launch
 
