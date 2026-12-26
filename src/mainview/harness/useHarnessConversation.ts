@@ -223,6 +223,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
 	const newest = useRef(0);
+	/** The run that goes on for a dead one, until it says something. */
+	const resumed = useRef<string | null>(null);
 	const retire = (runId: string) => {
 		const ids = retired.current;
 		ids.add(runId);
@@ -382,8 +384,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);
 				if (active.current === event.runId || at < newest.current) return;
-				if (active.current) retire(active.current);
+				const follows = active.current;
+				if (follows) retire(follows);
 				active.current = event.runId;
+				// It goes on for a run whose worker died: what that one streamed is only in the stored history now.
+				resumed.current = follows && !event.prompt ? event.runId : null;
+				if (resumed.current) void reload();
 				if (at) newest.current = at;
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
@@ -446,6 +452,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			if (event.kind === "tool-started") setTools((current) => (current[event.toolCallId] ? current : { ...current, [event.toolCallId]: { startedAt: performance.now() } }));
+			// Its first word comes after the note that dev3 asked it to go on, which only the history has.
+			if (resumed.current === event.runId) {
+				resumed.current = null;
+				void reload();
+			}
 			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
 				finished.current = 0;
 				void reload();

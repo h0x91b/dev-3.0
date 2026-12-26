@@ -23,12 +23,14 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "images-small", "images-large", "images-stopped"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
+/** The worker dies in a dev3 that goes on. */
+const lostWorker = (scenario: Scenario) => scenario.startsWith("worker-lost");
 const hasReminder = (scenario: Scenario) => scenario.startsWith("reminder");
 /** A message handed over inside the first tool call, before the model can take it; `lateHost` drives these. */
-const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasReminder(scenario) || scenario === "worker-lost";
+const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasReminder(scenario) || lostWorker(scenario);
 /** A peer's message and the user's own with two images in one turn; pi notes the resize of the large one. `imageHost` drives these. */
 const hasImages = (scenario: Scenario) => scenario.startsWith("images-");
 const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
@@ -104,7 +106,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.equal(said(), 1);
 			assert.equal(await queued(), 0);
 		};
-		const total = 2;
+		const total = scenario === "worker-lost-twice" ? 3 : 2;
 		if (phase === "send") {
 			await conversations.send(project, task, sent);
 			while (!existsSync(join(dir, "worktree/counter"))) await Bun.sleep(5);
@@ -115,18 +117,25 @@ async function host(root: string, scenario: Scenario, phase: string) {
 				conversations.enqueue(project, task, reminder, { origin: { kind: "agent-message", from, body: reminder } });
 			}
 			assert.equal(latestRun(readLedger(data))?.steers.length, 1);
-			if (scenario === "worker-lost") {
+			if (lostWorker(scenario)) {
 				await worker.terminate();
+				const twice = scenario === "worker-lost-twice";
+				if (twice) {
+					// Inside the resumed run's own tool call.
+					while (!existsSync(join(dir, "worktree/resumed"))) await Bun.sleep(5);
+					await worker.terminate();
+				}
 				await ended.promise;
-				const end = latestRun(readLedger(data))?.end;
-				assert.equal(end?.outcome, "interrupted");
-				assert.equal(end?.steersUndelivered?.length, 1);
-				assert.equal(await queued(), 1);
-				// Longer than the first retry delay: dev3 waits for the user.
+				// The dead run never took the message; the one that goes on for it does.
+				assert.equal(readLedger(data).find(r => r.type === "run-end")?.steersUndelivered?.length, 1);
+				assert.equal(starts(), 2);
+				assert.ok(latestRun(readLedger(data))?.start.continuation);
+				if (!twice) return settled(2);
+				// Longer than the first retry delay: a second loss waits for the user, never a third try.
 				await Bun.sleep(4_000);
-				assert.equal(starts(), 1);
-				assert.equal(said(), 0);
-				await goOn(2);
+				assert.equal(starts(), 2);
+				assert.equal((await conversations.conversation(project, task)).recovery?.action, "review");
+				await goOn(3);
 				return;
 			}
 			if (scenario === "stopped-pending") {
@@ -137,7 +146,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			await new Promise(() => {});
 		}
 		const stopped = scenario === "stopped-pending";
-		assert.equal(await conversations.recoverAtBoot(project, task), phase === "recover" && !stopped && scenario !== "worker-lost");
+		assert.equal(await conversations.recoverAtBoot(project, task), phase === "recover" && !stopped && !lostWorker(scenario));
 		if (stopped && phase === "recover") {
 			await conversations.drain(project, task, { respectHold: true });
 			assert.equal(starts(), 1);
@@ -323,6 +332,7 @@ async function prove(root: string, scenario: Scenario) {
 	const fake = startFakeOpenAI({ async bashReply(n) {
 		if (n === 1) return "echo ran >> counter; echo incremented" + (scenario === "reminder-taken" ? "; sleep 1" : "") + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
 		if (steered(scenario) && n === 2) return "echo steered";
+		if (scenario === "worker-lost-twice" && n === 2) return "touch resumed; exec sleep 20";
 		if ((recheck && n === 2) || ((ambiguous || recheck) && n === beforeCrash + 1)) return "echo checked:$(wc -l < counter | tr -d ' ')";
 		if (n === beforeCrash || (n === 3 && scenario === "second-crash")) {
 			blocked.resolve();
@@ -375,7 +385,7 @@ async function prove(root: string, scenario: Scenario) {
 				const code = await proc.exited;
 				clearTimeout(timer);
 				release.resolve();
-				if (phase === "send" && scenario !== "worker-lost") assert.equal(proc.signalCode, "SIGKILL");
+				if (phase === "send" && !lostWorker(scenario)) assert.equal(proc.signalCode, "SIGKILL");
 				else assert.equal(code, 0, `${scenario}: ${phase} failed`);
 				assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
 			}
