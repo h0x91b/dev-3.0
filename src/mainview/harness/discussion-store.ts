@@ -38,15 +38,15 @@ export function subscribeReplyDrafts(onChange: () => void): () => void {
 	draftReaders.add(onChange);
 	return () => draftReaders.delete(onChange);
 }
-export const replySending = (taskId: string, discussionId: string): boolean => sendingDrafts.has(replyKey(taskId, discussionId));
-export function setReplySending(taskId: string, discussionId: string, sending: boolean): void {
+export const cardBusy = (taskId: string, discussionId: string): boolean => sendingDrafts.has(replyKey(taskId, discussionId));
+export function setCardBusy(taskId: string, discussionId: string, sending: boolean): void {
 	if (sending) sendingDrafts.add(replyKey(taskId, discussionId));
 	else sendingDrafts.delete(replyKey(taskId, discussionId));
 	draftsChanged();
 }
 
-export const replyFailure = (taskId: string, discussionId: string): string | null => draftFailures.get(replyKey(taskId, discussionId)) ?? null;
-export function setReplyFailure(taskId: string, discussionId: string, failure: string | null): void {
+export const cardFailure = (taskId: string, discussionId: string): string | null => draftFailures.get(replyKey(taskId, discussionId)) ?? null;
+export function setCardFailure(taskId: string, discussionId: string, failure: string | null): void {
 	if (failure === null) draftFailures.delete(replyKey(taskId, discussionId));
 	else draftFailures.set(replyKey(taskId, discussionId), failure);
 	draftsChanged();
@@ -56,8 +56,9 @@ export const replyDraftOf = (taskId: string, discussionId: string) => replies.ge
 /** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyKey(taskId, discussionId);
-	if (!text) replies.delete(key);
-	else if (replies.get(key)?.text !== text) replies.set(key, { text, messageId: crypto.randomUUID() });
+	const before = replies.get(key);
+	if (text) replies.set(key, { text, messageId: before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID() });
+	else replies.delete(key);
 	draftsChanged();
 }
 
@@ -123,23 +124,25 @@ export function forgetDiscussion(taskId: string, discussionId: string): void {
 
 /** Whether words of this thread, or of one merged into it, are on their way out: until they settle no draft moves. */
 export const mergedSending = (taskId: string, discussion: HarnessDiscussion): boolean =>
-	[discussion.id, ...(discussion.absorbed ?? [])].some((id) => replySending(taskId, id) || replySending(taskId, id + TOPICS_DRAFT));
+	[discussion.id, ...(discussion.absorbed ?? [])].some((id) => cardBusy(taskId, id) || cardBusy(taskId, id + TOPICS_DRAFT));
 
 /** Moves the unsent words of the topics merged into this one below its own. */
 export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): void {
 	const into = replyKey(taskId, topicDraftKey(discussion.id, discussion));
 	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
-		const draft = replyDraftOf(taskId, from);
-		if (!draft) continue;
-		const own = replies.get(into)?.text;
-		const failure = draftFailures.get(replyKey(taskId, from));
-		if (failure) draftFailures.set(into, failure);
-		draftFailures.delete(replyKey(taskId, from));
-		replies.delete(replyKey(taskId, from));
-		// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
-		replies.set(into, own ? { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() } : draft);
-		draftsChanged();
+		const old = replyKey(taskId, from);
+		// Both warnings stay: either may say that words have already arrived.
+		const failures = [draftFailures.get(into), draftFailures.get(old)].filter((each) => each !== undefined);
+		if (draftFailures.delete(old)) draftFailures.set(into, failures.join("\n"));
+		const draft = replies.get(old);
+		if (draft) {
+			const own = replies.get(into)?.text;
+			replies.delete(old);
+			// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
+			replies.set(into, own ? { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() } : draft);
+		}
 	}
+	draftsChanged();
 }
 
 /** A merge can move the host's mark back, so what this window read before one counts no longer. */

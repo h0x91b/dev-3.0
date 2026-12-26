@@ -9,7 +9,7 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedSending, replyDraftOf, replyFailure, replySending, setReplyFailure, setReplySending, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedSending, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
@@ -181,9 +181,9 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const owner = harnessOwnerTaskId(taskId);
 	const draftKey = topicDraftKey(key, discussion);
 	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
-	const sending = useSyncExternalStore(subscribeReplyDrafts, () => replySending(taskId, draftKey));
-	const error = useSyncExternalStore(subscribeReplyDrafts, () => replyFailure(taskId, draftKey));
-	const setError = (failure: string | null) => setReplyFailure(taskId, draftKey, failure);
+	const sending = useSyncExternalStore(subscribeReplyDrafts, () => cardBusy(taskId, draftKey));
+	const error = useSyncExternalStore(subscribeReplyDrafts, () => cardFailure(taskId, draftKey));
+	const setError = (failure: string | null) => setCardFailure(taskId, draftKey, failure);
 	const [confirming, setConfirming] = useState(false);
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
@@ -236,15 +236,15 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	}, [text]);
 
 	const run = async (action: () => Promise<void>, failed: "harness.sendFailed" | "harness.discussionActionFailed" = "harness.discussionActionFailed") => {
-		if (replySending(taskId, draftKey)) return;
-		setReplySending(taskId, draftKey, true);
+		if (cardBusy(taskId, draftKey)) return;
+		setCardBusy(taskId, draftKey, true);
 		setError(null);
 		try {
 			await action();
 		} catch (cause) {
 			setError(t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) }));
 		} finally {
-			setReplySending(taskId, draftKey, false);
+			setCardBusy(taskId, draftKey, false);
 		}
 	};
 	/** Acting on a card reads it, so an older answer above the view does not make it new again. */
@@ -498,7 +498,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							</button>
 						</div>
 					)}
-					{error && <p role="alert" className="text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
+					{error && <p role="alert" className="whitespace-pre-line text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
 				</div>
 			</section>
 		</TaskRefScopeContext.Provider>
