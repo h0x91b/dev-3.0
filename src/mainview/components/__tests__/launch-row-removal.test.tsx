@@ -23,6 +23,7 @@ vi.mock("../../rpc", () => ({
 			getAgentRateLimits: vi.fn().mockResolvedValue(null),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
 			updateAgentLaunchChoice: vi.fn().mockResolvedValue(undefined),
+			holdAgentLaunchAutoApprove: vi.fn().mockResolvedValue(undefined),
 			markAgentRequestShown: vi.fn().mockResolvedValue({ autoApproveAt: null }),
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
 			listAgentAccounts: vi.fn().mockResolvedValue({

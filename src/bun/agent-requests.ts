@@ -204,7 +204,7 @@ export function createAgentRequest(
 		if (existing) {
 			log.info("Joining existing agent request", { kind, taskId: taskId.slice(0, 8), requestId: existingId });
 			if (existing.callers) addCaller(existing.callers);
-			// A retry joins the original deadline instead of extending it — otherwise
+			// A retry joins a running deadline instead of extending it — otherwise
 			// an agent that re-asks every few minutes would postpone the launch forever.
 			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt };
 		}
@@ -335,12 +335,7 @@ export function recordHeldAgentRequests(clientId: unknown, ids: unknown, at: num
 	}
 }
 
-/** The page said goodbye: it holds nothing any more. */
-export function forgetHeldAgentRequests(clientId: unknown): void {
-	if (typeof clientId === "string") heldByClient.delete(clientId);
-}
-
-/** Drop holds from pages that died without saying goodbye. */
+/** Drop holds of pages that closed, reloaded or died: the lease outlives the page on purpose. */
 function pruneLapsedHolds(now: number): void {
 	for (const [clientId, { at }] of heldByClient) {
 		if (now - at > AGENT_REQUEST_HOLD_LEASE_MS) heldByClient.delete(clientId);
@@ -533,11 +528,16 @@ export function addCaller(callers: LaunchCallers): void {
 	if (callers.request) clearTimeout(callers.request.withdrawTimer);
 	if (!signal) {
 		callers.unwatched = true;
+		resumeAutoApprove(callers.request);
 		return;
 	}
 	callers.signals.add(signal);
-	if (signal.aborted) withdrawIfAbandoned(callers);
-	else signal.addEventListener("abort", () => withdrawIfAbandoned(callers), { once: true });
+	if (signal.aborted) {
+		withdrawIfAbandoned(callers);
+		return;
+	}
+	signal.addEventListener("abort", () => withdrawIfAbandoned(callers), { once: true });
+	resumeAutoApprove(callers.request);
 }
 
 /** The request is created: it belongs to the operation's callers, or to the current call alone. */
@@ -553,24 +553,37 @@ function unseen(request: PendingAgentRequest): boolean {
 	return request.shownAt === undefined && !request.heldByUser;
 }
 
-/** A shown dialog nobody waits for stays for an explicit answer, like a touched one: its countdown stops, the clients are told. */
+/** A shown dialog nobody waits for stays for an explicit answer: its countdown stops until a caller joins, the clients are told. */
 function disarmAutoApprove(request: PendingAgentRequest): void {
 	if (!request.autoApproveTimer) return;
 	clearTimeout(request.autoApproveTimer);
 	request.autoApproveTimer = undefined;
 	request.autoApproveAt = null;
 	log.info("Auto-approval stopped — every CLI waiting on the shown dialog has gone", { requestId: request.requestId });
-	getPushMessage()?.("agentLaunchAutoApproveHeld", { requestId: request.requestId });
+	getPushMessage()?.("agentLaunchCountdownChanged", { requestId: request.requestId, autoApproveAt: null });
 }
 
-/** A shown request stops counting down at once; an unseen one is withdrawn after a grace for a CLI that re-attaches. */
+/** A caller joined a dialog whose countdown {@link disarmAutoApprove} stopped: it starts again in full, unless a user touched it. */
+function resumeAutoApprove(request: PendingAgentRequest | undefined): void {
+	if (!request || !pendingByRequestId.has(request.requestId)) return;
+	if (request.heldByUser || request.autoApproveTimer || request.autoApproveMs <= 0) return;
+	request.heldSinceArm = false;
+	request.deadlineDeferred = false;
+	request.autoApproveAt = Date.now() + request.autoApproveMs;
+	scheduleAutoApproveCheck(request, request.autoApproveMs);
+	log.info("Countdown restarted — a new caller joined the dialog", { requestId: request.requestId, autoApproveAt: request.autoApproveAt });
+	getPushMessage()?.("agentLaunchCountdownChanged", { requestId: request.requestId, autoApproveAt: request.autoApproveAt });
+}
+
 function abandoned({ signals, unwatched }: LaunchCallers): boolean {
 	return !unwatched && [...signals].every((signal) => signal.aborted);
 }
 
+/** A shown request stops counting down at once; an unseen one is withdrawn after a grace for a CLI that re-attaches. */
 function withdrawIfAbandoned(callers: LaunchCallers): void {
 	const { request } = callers;
-	if (!request || !abandoned(callers)) return;
+	// An answered request's CLI closes its socket too: nothing is left to withdraw or stop.
+	if (!request || !pendingByRequestId.has(request.requestId) || !abandoned(callers)) return;
 	if (!unseen(request)) {
 		disarmAutoApprove(request);
 		return;

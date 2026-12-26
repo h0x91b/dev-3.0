@@ -132,6 +132,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	agentLaunchRequested: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentLaunchRequested", { detail: payload })),
 	agentRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentRequestResolved", { detail: payload })),
 	agentLaunchAutoApproveHeld: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentLaunchAutoApproveHeld", { detail: payload })),
+	agentLaunchCountdownChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentLaunchCountdownChanged", { detail: payload })),
 	updateAvailable: (payload) => window.dispatchEvent(new CustomEvent("rpc:updateAvailable", { detail: payload })),
 	portsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:portsUpdated", { detail: payload })),
 	devServerUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:devServerUpdated", { detail: payload })),

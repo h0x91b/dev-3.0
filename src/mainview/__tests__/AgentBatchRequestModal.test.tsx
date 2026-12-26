@@ -148,7 +148,25 @@ describe("AgentBatchRequestModal", () => {
 		expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
 	});
 
-	it("holds every row on the host and drops the countdown when the host stops counting down for one row, and still lets the user answer", async () => {
+	it("never reports rows as touched when their CLI left, so a retry can start the countdown again", async () => {
+		vi.mocked(api.request.holdAgentLaunchAutoApprove).mockClear();
+		renderHost();
+		act(() => { for (const i of [0, 1]) addBatchRow(row(i, 2, "launch", {
+			launch: { requestId: `req-${i}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,
+		})); });
+		await waitFor(() => expect(screen.getByTestId("agent-batch-countdown")).toBeInTheDocument());
+		const change = (autoApproveAt: number | null) => act(() => {
+			for (const requestId of ["req-0", "req-1"]) window.dispatchEvent(new CustomEvent("rpc:agentLaunchCountdownChanged", { detail: { requestId, autoApproveAt } }));
+		});
+
+		change(null);
+		expect(screen.queryByTestId("agent-batch-countdown")).toBeNull();
+		expect(api.request.holdAgentLaunchAutoApprove).not.toHaveBeenCalled();
+		change(Date.now() + 60_000);
+		expect(screen.getByTestId("agent-batch-countdown")).toBeInTheDocument();
+	});
+
+	it("holds every row on the host and drops the countdown when a user takes one row over elsewhere, and still lets the user answer", async () => {
 		const { answer } = renderHost();
 		const hibernate = (i: number) => row(i, 2, "launch", {
 			launch: { requestId: `req-${i}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,

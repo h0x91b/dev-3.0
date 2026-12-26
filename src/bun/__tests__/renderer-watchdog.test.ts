@@ -5,7 +5,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => logged,
 }));
 
-import { LOST_MS, forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog, startRendererWatchdog, type FreezeEvidence, type RendererBeat } from "../renderer-watchdog";
+import { CLIENT_GONE_GRACE_MS, LOST_MS, forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog, startRendererWatchdog, type FreezeEvidence, type RendererBeat } from "../renderer-watchdog";
 
 /**
  * The freeze this exists for (2026-08-19 ~14:17) left no cause in the log — only a
@@ -86,15 +86,18 @@ describe("renderer watchdog", () => {
 		expect(logged.warn).toHaveBeenCalledTimes(1);
 	});
 
-	it("counts a client only while its window beats: none before the first beat, after a goodbye or once it is lost", () => {
+	it("counts a client only while its window beats: none before the first beat, 10 s after a goodbye or once it is lost", () => {
 		expect(hasRendererClient()).toBe(false);
 		recordRendererHeartbeat(beat());
 		expect(hasRendererClient()).toBe(true);
 		forgetRendererClient("win-a");
+		advanceTo(CLIENT_GONE_GRACE_MS - 1);
+		expect(hasRendererClient()).toBe(true);
+		advanceTo(CLIENT_GONE_GRACE_MS);
 		expect(hasRendererClient()).toBe(false);
 
 		recordRendererHeartbeat(beat());
-		advanceTo(LOST_MS);
+		for (let quiet = CHECK_MS; quiet <= LOST_MS; quiet += CHECK_MS) advanceTo(CLIENT_GONE_GRACE_MS + quiet);
 		expect(hasRendererClient()).toBe(false);
 	});
 });

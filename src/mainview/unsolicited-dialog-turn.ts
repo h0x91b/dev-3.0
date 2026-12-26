@@ -102,10 +102,9 @@ export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids:
  * Only while the user is active and either nothing is on screen (the input gate keeps
  * them off) or a stack of agent requests is, which the user is answering one by one.
  * Answering that stack counts as being active here, though it opens no turn.
- * A request waiting behind another dialog — one the user may have walked away from —
- * keeps its deadline, so an absent user's launches still approve themselves.
- * A queued request that was never shown is held whatever its age, and the host never
- * auto-approves a launch that was never shown: it is withdrawn once its callers give up.
+ * A request waiting behind another dialog — one the user may have walked away from — is
+ * not held here. The host still never auto-approves a launch no client has drawn while one
+ * is connected (`bun/agent-requests.ts`): it waits for the display, or is withdrawn once its callers give up.
  */
 export function agentRequestsHeldForInput(now: number = Date.now()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];

@@ -136,7 +136,11 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 
 	// Hibernate rows count down on the server; the dialog mirrors the earliest deadline.
 	const launchRows = useMemo(() => batch.rows.filter((r) => r.kind === "launch"), [batch.rows]);
-	const [autoApproveAt, setAutoApproveAt] = useState<number | null>(null);
+	const [deadlines, setDeadlines] = useState<Record<string, number | null>>({});
+	const autoApproveAt = launchRows.reduce<number | null>((earliest, { requestId }) => {
+		const at = deadlines[requestId] ?? null;
+		return at === null ? earliest : Math.min(earliest ?? at, at);
+	}, null);
 	const heldRef = useRef(false);
 	const shownRef = useRef(new Set<string>());
 	useEffect(() => {
@@ -149,7 +153,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 			}
 			api.request.markAgentRequestShown({ requestId: row.requestId })
 				.then(({ autoApproveAt: at }) => {
-					if (at !== null && !heldRef.current) setAutoApproveAt((prev) => (prev === null ? at : Math.min(prev, at)));
+					if (!heldRef.current) setDeadlines((prev) => ({ ...prev, [row.requestId]: at }));
 				})
 				.catch(() => {});
 		}
@@ -161,23 +165,33 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		return () => clearInterval(timer);
 	}, [autoApproveAt]);
 
-	// The host stopped counting down for one row: hold the others too, or they could still approve themselves.
+	// A user took one row over elsewhere: hold the others too, or they could still approve themselves.
 	useEffect(() => {
 		const onHeld = (e: Event) => {
 			if (heldRef.current || !launchRows.some((row) => row.requestId === (e as CustomEvent<{ requestId: string }>).detail?.requestId)) return;
 			heldRef.current = true;
-			setAutoApproveAt(null);
+			setDeadlines({});
 			for (const row of launchRows) api.request.holdAgentLaunchAutoApprove({ requestId: row.requestId }).catch(() => {});
 		};
+		// Nobody touched it: that row's CLI left or came back, and the other rows keep their own countdown.
+		const onCountdownChanged = (e: Event) => {
+			const change = (e as CustomEvent<{ requestId: string; autoApproveAt: number | null }>).detail;
+			if (heldRef.current || !launchRows.some((row) => row.requestId === change?.requestId)) return;
+			setDeadlines((prev) => ({ ...prev, [change.requestId]: change.autoApproveAt }));
+		};
 		window.addEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
-		return () => window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+		window.addEventListener("rpc:agentLaunchCountdownChanged", onCountdownChanged);
+		return () => {
+			window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+			window.removeEventListener("rpc:agentLaunchCountdownChanged", onCountdownChanged);
+		};
 	}, [launchRows]);
 
 	/** Someone is reading: no row in this batch may approve itself behind their back. */
 	function takeOver() {
 		if (heldRef.current || launchRows.length === 0) return;
 		heldRef.current = true;
-		setAutoApproveAt(null);
+		setDeadlines({});
 		for (const row of launchRows) api.request.holdAgentLaunchAutoApprove({ requestId: row.requestId }).catch(() => {});
 	}
 
