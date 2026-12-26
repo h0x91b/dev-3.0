@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { withAbsolutePaths } from "../path-refs";
 import { formatPrRef, formatTaskRef, formatTaskRefFor } from "../../shared/task-refs";
 import { resolve } from "node:path";
-import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
+import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskPriority, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
 import { STATUS_LABELS, ACTIVE_STATUSES, ALL_STATUSES, DEFAULT_PRIORITY, DRAFT_TASK_ACTIVATION_ERROR, TASK_REF_UNRESOLVED_PREFIX, TASK_TYPES, getTaskTitle, getTaskOverview, normalizePriority, normalizeTaskType, taskAgentSessionLooksLive, taskCompletesManually, taskProtocolMode } from "../../shared/types";
 import { CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PENDING, CLI_EXIT_CODE_CANCELLATION_DECLINED, CLI_EXIT_CODE_COMPLETION_DECLINED, CLI_EXIT_CODE_COMPLETION_TOO_EARLY, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_LAUNCH_PREPARATION_FAILED, CLI_EXIT_CODE_RESET_DECLINED, CLI_EXIT_CODE_TASK_IS_DRAFT, CLI_EXIT_CODE_TASK_NOT_HIBERNATED, CLI_EXIT_CODE_TASK_REF_UNRESOLVED, CLI_EXIT_CODE_WORKTREE_HALF_REMOVED } from "../../shared/cli-exit-codes";
 import { CODEX_STOP_HOOK_FLAG, CODEX_STOP_HOOK_SUCCESS_JSON, TOLERATE_APP_OFFLINE_FLAG } from "../../shared/agent-hooks";
@@ -10,7 +10,7 @@ import { allPullRequests } from "../../shared/task-pull-requests";
 import { sendRequest } from "../socket-client";
 import { callerGitHubLoginParams } from "../gh-login";
 import { senderAgentParams } from "../sender-agent";
-import { DESTRUCTIVE_APPROVAL_TARGET, isAgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
+import { DESTRUCTIVE_APPROVAL_TARGET, isAgentApprovalNotAttached, isAgentApprovalPending, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import { printDetail, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, readProjectDirect, readTaskDirect, resolveProjectId, type CliContext } from "../context";
@@ -360,9 +360,20 @@ function readSelfCompletionFlag(args: ParsedArgs): boolean | undefined {
 	return value === "on";
 }
 
+function readPriorityFlag(args: ParsedArgs): TaskPriority | undefined {
+	const raw = args.flags.priority;
+	if (raw === undefined) return undefined;
+	const priority = normalizePriority(raw);
+	if (!priority) exitUsage(`--priority must be one of P0, P1, P2, P3, P4 (got "${raw}")`);
+	return priority;
+}
+
 async function createTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	args = withBooleanFlags(args, ["no-epic"]);
-	rejectUnknownFlags(args, ["project", "title", "description", "type", "scratch", "run", "pr", "branch", "worktree", "handoff-file", "agent", "config", "epic", "no-epic", "start-after", "until", "reason", "depends-on", "self-completion"]);
+	rejectUnknownFlags(args, ["project", "title", "description", "type", "scratch", "run", "pr", "branch", "worktree", "handoff-file", "agent", "config", "epic", "no-epic", "start-after", "until", "reason", "depends-on", "self-completion", "priority", "json"]);
+	if (args.flags.json !== undefined && args.flags.json !== "true") exitUsage(`--json takes no value (got "${args.flags.json}").`);
+	const json = args.flags.json !== undefined;
+	const priority = readPriorityFlag(args);
 	const epic = epicParams(args);
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (!projectId) {
@@ -378,6 +389,7 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 		);
 	}
 	if (scratch) {
+		if (json || priority) exitUsage("--json and --priority do not apply to --scratch --run: the user picks the priority in the launch dialog.");
 		if (args.flags["start-after"] !== undefined || args.flags.until !== undefined) {
 			exitUsage("--start-after does not apply to --scratch --run, which starts right away.");
 		}
@@ -443,6 +455,7 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (startAfter.startAfter !== undefined) Object.assign(params, senderAgentParams(context));
 	if (description) params.description = description;
 	if (taskType) params.taskType = taskType;
+	if (priority) params.priority = priority;
 	if (prFlag) Object.assign(params, { pr: prFlag }, callerGitHubLoginParams());
 	if (branchFlag) params.branch = branchFlag;
 	if (ownWorktree) params.ownWorktree = true;
@@ -467,7 +480,8 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	}
 
 	const task = resp.data as Task;
-	process.stdout.write(`Created task ${task.id.slice(0, 8)} (${formatTaskRefFor(task.seq, task.projectId, context?.projectId)}): ${getTaskTitle(task)}\n`);
+	if (json) process.stdout.write(`${JSON.stringify(buildTaskShowJson(task), null, 2)}\n`);
+	else process.stdout.write(`Created task ${task.id.slice(0, 8)} (${formatTaskRefFor(task.seq, task.projectId, context?.projectId)}): ${getTaskTitle(task)}\n`);
 	if (task.epicId) process.stderr.write(`Epic: ${task.epicId.slice(0, 8)}${epic.epic ? "" : " (inherited from the creating task)"}\n`);
 	// The type is only real once the role brief is in the description the agent
 	// will read, so name it rather than leaving the caller to check the card.
@@ -544,12 +558,8 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 		const description = rawDesc === "-" ? await readStdin() : rawDesc;
 		params.description = description.trim();
 	}
-	const rawPriority = args.flags.priority;
-	if (rawPriority !== undefined) {
-		const normalized = normalizePriority(rawPriority);
-		if (!normalized) exitUsage(`--priority must be one of P0, P1, P2, P3, P4 (got "${rawPriority}")`);
-		params.priority = normalized;
-	}
+	const priority = readPriorityFlag(args);
+	if (priority) params.priority = priority;
 	const rawManualCompletion = args.flags["manual-completion"];
 	if (rawManualCompletion !== undefined) {
 		const normalized = rawManualCompletion.trim().toLowerCase();
@@ -954,6 +964,10 @@ function reportApprovalStatus(
 	);
 }
 
+function isDev3Conversation(sender: ReturnType<typeof senderAgentParams>): boolean {
+	return !!(sender.sourceDev3Proof || sender.sourceChatProof);
+}
+
 /**
  * `dev3 task move --status completed|cancelled`: ask the user, block on the
  * dialog, and report exactly what the app knows. Two kinds with their own exit
@@ -975,10 +989,22 @@ async function requestDestructiveApproval(
 	if (context?.taskId) params.sourceTaskId = context.taskId;
 	const spec = approvalSpecFor(baseSpec, projectId, taskId);
 	const ownSession = targetsOwnSession(taskId, args, context);
+	// A dev3 conversation is woken by the answer, so it does not wait; an app too old to know this still makes it.
+	const sender = senderAgentParams(context);
+	const detach = isDev3Conversation(sender);
+	if (detach) Object.assign(params, sender, { detach: true });
 
-	process.stderr.write(`${spec.intro}\nWaiting for the user to respond in the dev-3.0 app (up to 10 minutes)...\n`);
+	if (!detach) process.stderr.write(`${spec.intro}\nWaiting for the user to respond in the dev-3.0 app (up to 10 minutes)...\n`);
 
-	const wait = await withWaitHeartbeat(waitForDestructiveApproval(spec, params, socketPath));
+	const answer = waitForDestructiveApproval(spec, params, socketPath);
+	const wait = await (detach ? answer : withWaitHeartbeat(answer));
+	if (wait.kind === "response" && wait.resp.ok && isAgentApprovalPending(wait.resp.data)) {
+		process.stdout.write(
+			`Asked the user to approve moving ${ownSession ? "this task" : "that task"} to ${spec.label}. Do not wait or ask again: `
+			+ `the answer comes as a message${ownSession ? ", and approval ends this conversation" : ""}. New work for the task withdraws the request.\n`,
+		);
+		return;
+	}
 	if (wait.kind === "status") return reportApprovalStatus(spec, wait.status, wait.timedOut, ownSession, codexStopHook);
 	if (wait.kind === "unreachable") {
 		if (wait.timedOut) {
@@ -1612,6 +1638,8 @@ async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: str
 		approval: force ? undefined : status in BULK_MOVE_ASKS ? "batch" : startsAgents ? "one-by-one" : undefined,
 		approvalNotice: startsAgents
 			? ONE_BY_ONE_NOTICE("start", refs.length)
+			: isDev3Conversation(senderAgentParams(context))
+			? `Asking the user about ${refs.length} tasks in one dialog. Each task still gets its own checks, below; the answers come in one message.`
 			: `Asking the user about ${refs.length} tasks in one dialog in the dev-3.0 app (up to 10 minutes). Each task still gets its own checks; the results print when every task is settled.`,
 		run: (rowArgs) => moveTask(rowArgs, socketPath, context),
 		resolve: dryRunResolver(socketPath, args, context),

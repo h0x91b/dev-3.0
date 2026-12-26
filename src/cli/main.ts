@@ -101,7 +101,7 @@ Commands:
   dev3 task hibernate [<id>|--task <id>] [--json]  Park a task: stop agent, terminal, dev server; keep the worktree
   dev3 task wake [<id>|--task <id>] --resume|--shell [--json]  Wake a hibernated task (resume the agent, or a plain shell)
   dev3 task update [--task <id>] --title "..." [--description "..." | --description -] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>...]] [--start-after <id> [--until completed|merged] | --no-start-after] [--branch <ref> | --no-branch]  Update task fields
-  dev3 task create --title "..." [--description "..." | --description -] [--pr <n> | --branch <ref>] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--start-after <id> [--until completed|merged]]  Create a new task (To Do)
+  dev3 task create --title "..." [--description "..." | --description -] [--pr <n> | --branch <ref>] [--priority P0..P4] [--json] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--start-after <id> [--until completed|merged]]  Create a new task (To Do)
                                          (--pr <n> starts the worktree on that pull request's branch and implies --type pr-review)
   dev3 note add "..." [--content "..."] [--task <id>] [--source user]  Add note to a task
   dev3 note list [--task <id>]          List notes
@@ -109,8 +109,8 @@ Commands:
   dev3 note recent [--task <task>]      The 5 newest notes, size-bounded (what new sessions get)
   dev3 note delete <id> [--task <task>] Delete note (8-char prefix works)
   dev3 review list [--unresolved] [--json] [--task <id>]  The user's review comments on your diff and artifacts
-  dev3 review resolve <id> [--reply "..."] [--task <id>]  Close a comment you handled (8-char prefix works)
-  dev3 review reply <id> "..." [--task <id>]  Answer a comment without closing it
+  dev3 review resolve <id> ["..."|--reply "..."] [--task <id>]  Close a comment you handled (8-char prefix works)
+  dev3 review reply <id> "..."|--reply "..." [--task <id>]  Answer a comment without closing it
   dev3 review reopen <id> [--task <id>]  Reopen a resolved comment
   dev3 vents "name" "markdown"          File anonymous dev3-platform feedback
   dev3 events [--from <id|cursor|duration>] [--project <ref>|all] [--json]  Cross-task feed of notes and column moves

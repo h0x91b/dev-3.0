@@ -43,10 +43,14 @@ export interface PrWatch {
 	/** The subscribing dev3 conversation on a task that also has a terminal. */
 	chatId?: string;
 	/**
-	 * `--pr <N>` naming a PR that is not this task's own branch PR (a review target, a PR a
-	 * coordinator follows): polled by number, judged on GitHub's head, never the task's PR.
+	 * Polled by number and judged on GitHub's head: a PR named with `--pr <N>`, or an own PR
+	 * the branch has moved on from since.
 	 */
 	pinned?: true;
+	/** The PR was a draft at the last look; leaving draft is told once. */
+	draft?: true;
+	/** The current merge conflict was told; cleared once GitHub calls the PR mergeable again. */
+	conflictNotified?: true;
 }
 
 /** Distinct pinned PRs one task may follow: each costs a GitHub read every poll. */
@@ -80,5 +84,6 @@ export type PrStatusNotice =
 	| { kind: "ci-failed"; sha: string; failedCount: number; totalChecks: number }
 	| { kind: "merged" }
 	| { kind: "closed" }
-	/** `until` is the label of the watch that ended, for the hint to re-subscribe. */
-	| { kind: "replaced"; oldNumber: number; until: PrWatchRequest };
+	| { kind: "conflict" }
+	| { kind: "ready" }
+	| { kind: "new-commits"; sha: string };

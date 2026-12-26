@@ -30,7 +30,7 @@ export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's 
  * replaced rather than softened.
  */
 export function skillPrLinkInstruction(platform: NodeJS.Platform = process.platform): string {
-	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, merge or close; \`--until ci\` only if green needs a turn.`;
+	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, conflict, new commits, merge or close; \`--until ci\` only if green needs a turn.`;
 
 	if (!deepLinkSchemeRegistered(platform)) {
 		return `${command} **It adds no origin-task footer here — and nor do you:** \`dev3://\` opens the app on macOS only, so it would be a dead link in a public PR.`;
@@ -136,7 +136,7 @@ Labels, same session-start pass: \`dev3 label list\` first and reuse existing on
 
 ## Task priority
 
-\`P0\` (highest) … \`P4\` (lowest), default \`P3\`; the board sorts by it. \`dev3 task update --priority P0..P4\` sets it for this task only.
+\`P0\` (highest) … \`P4\` (lowest), default \`P3\`; the board sorts by it. \`dev3 task update --priority P0..P4\` sets it for this task only (\`task create\` takes it too).
 
 **Do NOT set or change a priority on your own initiative** — only when the user explicitly asks. Same protected class as user-edited titles.
 
@@ -201,16 +201,19 @@ const HARNESS_COMPLETION_APPROVED: Record<ProtocolMode, string> = {
 	"shared-folder": "your conversation ends. The folder keeps every file.",
 };
 
+const COMPLETION_WAITS = "and **blocks up to 10 minutes**";
+const HARNESS_COMPLETION_ANSWER = "and returns at once; never wait or poll, the answer comes as a message";
+
 function skillCompletionRequest(mode: ProtocolMode, harness = false): string {
 	const { approved, rest } = SKILL_COMPLETION_BY_MODE[mode];
 	return `
 ### Completing a task
 
-\`dev3 task move --status completed\` asks the user to approve and **blocks up to 10 minutes**:
+\`dev3 task move --status completed\` asks the user to approve ${harness ? HARNESS_COMPLETION_ANSWER : COMPLETION_WAITS}:
 
 - **Approved** → ${harness ? HARNESS_COMPLETION_APPROVED[mode] : `your CLI quits first (exit hooks run, 30 s bound), ${approved}`}
-- **Declined** → exit code 6, session alive: keep working or ask what to change.
-- **Timeout** → a later approval still completes it; new work withdraws the request.
+- **Declined** → ${harness ? "" : "exit code 6, session alive: "}keep working or ask what to change.
+- ${harness ? "**New work** withdraws the request: do it, then ask again." : "**Timeout** → a later approval still completes it; new work withdraws the request."}
 
 ${rest()}
 `;

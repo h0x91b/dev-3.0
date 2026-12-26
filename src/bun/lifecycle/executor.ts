@@ -230,6 +230,7 @@ function resetTaskUpdates(): Partial<Task> {
 		// deferred start (`scheduledLaunch`) is the card's own and stays.
 		scheduledMessages: null,
 		prWatches: null,
+		awaitedApprovals: null,
 		lifecycleStartedAt: undefined,
 	};
 }

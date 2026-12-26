@@ -1,12 +1,13 @@
 import { taskCompletesManually, type Project, type Task } from "../shared/types";
 import { branchPrWatches, prWatchLabel, type PrWatch } from "../shared/pr-watch";
+import { isOwnPullRequest, otherOpenPullRequests } from "../shared/task-pull-requests";
 import { prStatusSubject, wrapPrStatusMessage, type PrMergedCompletion } from "../shared/agent-message-envelope";
 import { submissionMatchesTypedText } from "../shared/agent-terminal-prompt";
 import * as data from "./data";
 import * as git from "./git";
 import { loadSettings } from "./settings";
 import { getPushMessage, log } from "./rpc-handlers/shared-pure";
-import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
+import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchGit, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
 import { chatAgentHandle } from "../shared/agent-handle";
 import { hasChat, primaryChat } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -191,7 +192,8 @@ async function runPrWatchesOnce(
 	if (watches.length === 0 || !worktree || isTerminal(task)) return;
 	if (pinnedPr !== undefined && sample.number !== pinnedPr) return;
 
-	const outcome = await evaluatePrWatches(watches, sample, pinnedPr === undefined ? await branchWatchGit(taskId, worktree) : PINNED_PR_WATCH_GIT, checkedAt);
+	const isOwnCommit = (sha: string) => git.wasCheckedOut(worktree, sha);
+	const outcome = await evaluatePrWatches(watches, sample, { ...(pinnedPr === undefined ? await branchWatchGit(taskId, worktree) : PINNED_PR_WATCH_GIT), isOwnCommit }, checkedAt);
 	const firedIds = new Set(outcome.fired.map(({ watch }) => watch.id));
 	const quietPatches = Object.fromEntries(Object.entries(outcome.patches).filter(([id]) => !firedIds.has(id)));
 	if (Object.keys(quietPatches).length > 0) {
@@ -219,7 +221,7 @@ function oneDeliveryAtATime(taskId: string, deliver: () => Promise<void>): Promi
 }
 
 /** The branch's remote tips, which decide whether a sampled head of its own PR is fresh. */
-async function branchWatchGit(taskId: string, worktree: string): Promise<Parameters<typeof evaluatePrWatches>[2]> {
+async function branchWatchGit(taskId: string, worktree: string): Promise<Omit<PrWatchGit, "isOwnCommit">> {
 	const branch = await git.getCurrentBranch(worktree);
 	const remote = branch ? await git.getRemoteBranchTips(worktree, branch) : { tips: [], ambiguous: false };
 	if (!remote.ambiguous) ambiguousWarned.delete(taskId);
@@ -243,6 +245,19 @@ function subscriberKey(watch: PrWatch): string {
 }
 
 type Fired = PrWatchOutcome["fired"];
+
+/** What a merge means for completing the task, from what is known of the PR and of the task's other ones. */
+function mergedCompletion(
+	task: Task, prNumber: number,
+	facts: { byNumber: boolean; noOffer: boolean; mergeCoversHead: boolean; handedOver: boolean; otherOpen: boolean },
+): PrMergedCompletion {
+	if (facts.byNumber && !isOwnPullRequest(task, prNumber)) return "pinned";
+	if (facts.noOffer) return "not-offered";
+	if (facts.otherOpen) return "others-open";
+	if (facts.byNumber) return prNumber === task.prNumber ? "agent-decides" : "earlier";
+	if (!facts.mergeCoversHead) return "after-local-work";
+	return facts.handedOver ? "agent-decides" : "offered";
+}
 
 /**
  * Type one message per target pane. A subscriber's own pane when it still runs; else
@@ -320,7 +335,12 @@ async function deliverFired(
 			],
 			patches: Object.fromEntries(Object.entries(outcome.patches).filter(([id]) => ids.has(id))),
 		});
-		const remaining = [...new Set(settle(fresh.prWatches ?? []).filter((watch) => watch.prNumber === prNumber && keys.includes(subscriberKey(watch))).map(prWatchLabel))];
+		const left = settle(fresh.prWatches ?? []);
+		const mine = left.filter((watch) => keys.includes(subscriberKey(watch)));
+		const remaining = [...new Set(mine.filter((watch) => watch.prNumber === prNumber).map(prWatchLabel))];
+		const otherWatched = [...new Set(mine.map((watch) => watch.prNumber))].filter((number) => number !== prNumber);
+		const otherOpen = otherOpenPullRequests(fresh, prNumber);
+		const unwatched = otherOpen.filter((number) => !left.some((watch) => watch.prNumber === number));
 		const notices = live.map(({ notice }) => notice);
 		let text: string;
 		let handover: MergeCompletionFingerprint | null = null;
@@ -335,8 +355,8 @@ async function deliverFired(
 				deliveredHead ??= headFingerprint(fresh).catch(() => null);
 				handover = await deliveredHead;
 			}
-			const completion: PrMergedCompletion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : !mergeCoversHead ? "after-local-work" : handover ? "agent-decides" : "offered";
-			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion });
+			const completion = mergedCompletion(fresh, prNumber, { byNumber: pinnedPr !== undefined, noOffer, mergeCoversHead, handedOver: !!handover, otherOpen: otherOpen.length > 0 });
+			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, otherWatched, unwatched, byNumber: pinnedPr !== undefined, completion });
 			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
 			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
 			log.info("PR watch delivered", {

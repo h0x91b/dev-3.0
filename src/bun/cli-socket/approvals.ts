@@ -10,7 +10,7 @@ import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
-import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
+import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalPending, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
 import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -21,6 +21,7 @@ import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-lef
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
 import { type ApprovalReason, approvalReasonFromParams, normalizeApprovalReason, withUserWords } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
+import { answerLater, detachedAsker } from "./approval-answers";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import type { ResolvedDependency } from "../../shared/task-dependencies";
@@ -103,6 +104,13 @@ async function unparkAfterDecline(project: Project, task: Task, askerWaiting: bo
 	}
 }
 
+/** A dev3 conversation that did not wait may still be in the turn it asked in. */
+async function dev3TurnRuns(project: Project, task: Task): Promise<boolean> {
+	if (!isDev3Variant(task) && !task.primaryChatId) return false;
+	const { harnessWakeState } = await import("../task-watch-wake-live");
+	return harnessWakeState(project, task) === "busy";
+}
+
 /** Declines whose merge check already started: every waiter of one request runs this path. */
 const declineChecksStarted = new Set<string>();
 
@@ -180,7 +188,7 @@ export async function requestDestructiveApproval(
 	kind: DestructiveApprovalKind,
 	params: Record<string, unknown>,
 	signal?: AbortSignal,
-): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached> {
+): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached | AgentApprovalPending> {
 	const { project, task } = await resolveTaskFromParams(params);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
@@ -252,7 +260,8 @@ export async function requestDestructiveApproval(
 		await voidIfRunEndedMeanwhile(kind, project, task);
 	}
 	const stillAsking = isPendingRequest(kind, task.id, request.requestId);
-	if (stillAsking) addWaiter(request.requestId, request.decision, signal);
+	const asker = stillAsking && params.attachOnly !== true ? await detachedAsker(params) : null;
+	if (stillAsking && !asker) addWaiter(request.requestId, request.decision, signal);
 
 	// Pushed on EVERY attempt, joined retries and re-attaches included. A retry
 	// used to push nothing, so once a client lost the original dialog the request
@@ -268,11 +277,27 @@ export async function requestDestructiveApproval(
 	const ownAgentAsks = params.sourceTaskId === task.id;
 	const parked = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
 
+	const settle = () => settleDestructiveRequest({ kind, params, project, task, request, parked });
+	if (!asker) return settle();
+	await answerLater({ asker, kind, target: { project, task }, requestId: request.requestId, ...approvalBatchField(params), settle });
+	return { pending: true };
+}
+
+/** Waits for the user's answer and carries it out. */
+async function settleDestructiveRequest({ kind, params, project, task, request, parked }: {
+	kind: DestructiveApprovalKind;
+	params: Record<string, unknown>;
+	project: Project;
+	task: Task;
+	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
+	parked: boolean;
+}): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
+	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
 	const { approved, stale, newWork, attachedRepo } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
+		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets

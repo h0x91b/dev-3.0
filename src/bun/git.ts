@@ -2240,6 +2240,15 @@ export async function getHeadSha(worktreePath: string): Promise<string | null> {
 	return result.stdout.trim() || null;
 }
 
+/**
+ * Was `sha` ever checked out here? The HEAD reflog is per worktree, so another worktree's or
+ * another person's push, fetched or not, answers false.
+ */
+export async function wasCheckedOut(worktreePath: string, sha: string): Promise<boolean> {
+	const result = await run(["git", "log", "-g", "--format=%H", "HEAD"], worktreePath);
+	return result.ok && result.stdout.split("\n").includes(sha);
+}
+
 /** Is `sha` a commit this repository has? A foreign push is not, until somebody fetches. */
 export async function commitExists(worktreePath: string, sha: string): Promise<boolean> {
 	return (await run(["git", "cat-file", "-e", `${sha}^{commit}`], worktreePath)).ok;

@@ -111,6 +111,17 @@ export function allPullRequests(task: Pick<Task, "prNumber" | "prUrl" | "prStatu
 	}];
 }
 
+/** Is this PR the task's own work? A review task's ledger holds somebody else's. */
+export function isOwnPullRequest(task: Parameters<typeof allPullRequests>[0] & Pick<Task, "foreignCode">, number: number): boolean {
+	return !task.foreignCode && allPullRequests(task).some((pr) => pr.number === number);
+}
+
+/** The task's own PRs last seen open, except `number`. */
+export function otherOpenPullRequests(task: Parameters<typeof isOwnPullRequest>[0], number: number): number[] {
+	if (task.foreignCode) return [];
+	return allPullRequests(task).filter((pr) => pr.number !== number && pr.state === "OPEN").map((pr) => pr.number);
+}
+
 /** MERGED is immutable, so the saved state is proof without a network read. */
 export function savedPrMergedFromBranch(
 	task: Pick<Task, "prNumber" | "prStatusCache">,

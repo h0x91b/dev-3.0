@@ -288,7 +288,7 @@ export function applyWatchMemoryOp(
 			delete next.snooze;
 			break;
 		case "ack": {
-			if (op.events.length === 0) throw new WatchMemoryError("Nothing to acknowledge.");
+			if (op.events.length === 0) break;
 			const acked = { ...(next.acked ?? {}) };
 			for (const event of op.events.map(validateWatchEvent)) {
 				if (acked[event.id]?.version === event.version) continue;

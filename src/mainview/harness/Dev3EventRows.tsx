@@ -125,6 +125,9 @@ const NOTICE_TONE: Record<PrNoticeView["kind"], string> = {
 	"ci-passed": "text-success",
 	"ci-failed": "text-danger",
 	closed: "text-danger",
+	conflict: "text-danger",
+	ready: "text-success",
+	"new-commits": "text-fg-3",
 	replaced: "text-fg-3",
 	other: "text-fg-3",
 };
@@ -141,6 +144,12 @@ function useNoticeText() {
 				return t.plural("harness.event.prCiPassed", notice.total);
 			case "ci-failed":
 				return t("harness.event.prCiFailed", { failed: String(notice.failed), total: String(notice.total) });
+			case "conflict":
+				return t("harness.event.prConflict");
+			case "ready":
+				return t("harness.event.prReady");
+			case "new-commits":
+				return t("harness.event.prNewCommits");
 			case "replaced":
 				return t("harness.event.prReplaced");
 			case "other":
@@ -156,11 +165,12 @@ function useWatchText() {
 	const [locale] = useLocale();
 	return (watch: PrStatusEvent["watch"]): string | null => {
 		if (!watch) return null;
-		if (watch.remaining.length === 0) return t("harness.event.watchEnded");
+		if (watch.remaining.length === 0 && watch.otherPrs.length === 0) return t("harness.event.watchEnded");
 		// A `ci,merged` watch waits for both, so it reads as CI and the merge.
 		const kinds = [...new Set(watch.remaining.flatMap((each) => each.split(",")))];
 		const names = kinds.map((each) => (WATCH_KEYS[each] ? t(WATCH_KEYS[each]) : each));
-		return t("harness.event.watchActive", { watches: new Intl.ListFormat(locale, { type: "conjunction" }).format(names) });
+		const others = watch.otherPrs.map((ref) => `PR #${/(\d+)>$/.exec(ref)?.[1] ?? ref}`);
+		return t("harness.event.watchActive", { watches: new Intl.ListFormat(locale, { type: "conjunction" }).format([...names, ...others]) });
 	};
 }
 
@@ -201,7 +211,7 @@ function PrStatusCard({ event, projectId, taskId }: { event: PrStatusEvent } & S
 								{notice.kind === "other" ? <Refs text={notice.text} projectId={projectId} taskId={taskId} /> : noticeText(notice)}
 							</span>
 						)}
-						{(notice.kind === "ci-passed" || notice.kind === "ci-failed") && <span className="text-xs text-fg-3">{t("harness.event.prCommit", { sha: notice.sha })}</span>}
+						{"sha" in notice && <span className="text-xs text-fg-3">{t("harness.event.prCommit", { sha: notice.sha })}</span>}
 						{"guidance" in notice && notice.guidance && (
 							<p className="text-xs text-fg-3 text-pretty first:mt-0 mt-0.5">
 								<span className="font-medium">{t("harness.event.toAgent")}</span> <Refs text={notice.guidance} projectId={projectId} taskId={taskId} />

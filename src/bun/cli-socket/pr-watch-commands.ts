@@ -15,7 +15,8 @@ import * as git from "../git";
 import * as github from "../github";
 import { GitHubTimeoutError, PullRequestMissingError, RepositoryAccessError } from "../github-read-errors";
 import { addPrWatch, clearPrWatches } from "../pr-watch-runner";
-import { sendingChatId } from "../harness-sender";
+import { provenDev3Agent, sendingChatId } from "../harness-sender";
+import { isOwnPullRequest } from "../../shared/task-pull-requests";
 import { captureSenderAgent } from "../scheduled-message-author";
 import { senderEvidenceOf } from "../sender-evidence";
 import { githubLoginParam, type Handler } from "./shared";
@@ -45,17 +46,17 @@ function readOptions(githubLogin: string | undefined) {
  * poller samples. A recorded PR that is no longer open is never a fallback: the agent
  * would be told about a finished PR while it waits for the new one.
  */
-async function resolveBranchPr(project: Project, task: Task, worktree: string, githubLogin?: string): Promise<{ number: number; url: string }> {
+async function resolveBranchPr(project: Project, task: Task, worktree: string, githubLogin?: string): Promise<{ number: number; url: string; isDraft?: boolean }> {
 	const branch = (await git.getCurrentBranch(worktree)) ?? task.branchName ?? "";
 	// Forced: the poller's cached "no PR" for this branch outlives a `dev3 pr create` run seconds ago.
-	const { pr } = await github.findOpenPullRequest(project, worktree, branch, readOptions(githubLogin)).catch((error) => { throw readFailure(error); });
+	const { pr, status } = await github.findOpenPullRequest(project, worktree, branch, readOptions(githubLogin)).catch((error) => { throw readFailure(error); });
 	if (!pr) {
 		throw noPr(`No open pull request found for ${branch || "this task"}. Open it with \`dev3 pr create\`, try again, or name any open PR of the repository with --pr <N>.`);
 	}
-	return { number: pr.number, url: pr.url };
+	return { number: pr.number, url: pr.url, isDraft: status?.isDraft === true };
 }
 
-type ResolvedPr = { number: number; url: string; pinned: false } | { number: number; url: string; pinned: true; headSha: string };
+type ResolvedPr = { number: number; url: string; isDraft?: boolean } & ({ pinned: false } | { pinned: true; headSha: string });
 
 /**
  * `--pr N` is read by number, so any open PR of the project's repository works, fork
@@ -80,13 +81,16 @@ async function resolveNamedPr(project: Project, task: Task, worktree: string, pr
 		if (own?.number === prNumber) return { ...own, pinned: false };
 	}
 	if (typeof pr.headRefOid !== "string" || !pr.headRefOid) throw new Error(`GitHub returned no head commit for pull request ${formatPrRef(prNumber)}.`);
-	return { number: prNumber, url: pr.url, pinned: true, headSha: pr.headRefOid };
+	return { number: prNumber, url: pr.url, isDraft: pr.isDraft === true, pinned: true, headSha: pr.headRefOid };
 }
 
-function watchListing(watch: PrWatch) {
+/** Somebody else's PR, followed by number; an own earlier PR is followed by number too. */
+const isFollowed = (task: Task, watch: { pinned?: boolean; number: number }) => watch.pinned === true && !isOwnPullRequest(task, watch.number);
+
+function watchListing(task: Task, watch: PrWatch) {
 	return {
 		until: prWatchLabel(watch), prNumber: watch.prNumber, headSha: watch.headSha.slice(0, 7), createdAt: watch.createdAt,
-		...(watch.pinned ? { pinned: true } : {}),
+		...(isFollowed(task, { pinned: watch.pinned, number: watch.prNumber }) ? { pinned: true } : {}),
 	};
 }
 
@@ -133,7 +137,9 @@ export const prWatchHandlers: Record<string, Handler> = {
 		if (!pr.pinned && pr.url) await persistTaskPrIdentity(project, task, pr.number, pr.url);
 		// Only the agent that ran the command hears back, and only for its own task.
 		const chatId = params.sourceTaskId === task.id ? sendingChatId(task, params) : undefined;
-		const identity = !chatId && params.sourceTaskId === task.id
+		// A dev3 task's own conversation has no pane or chat id: the task's inbox is its address.
+		const ownConversation = params.sourceTaskId === task.id && provenDev3Agent(task, params);
+		const identity = !chatId && !ownConversation && params.sourceTaskId === task.id
 			? await captureSenderAgent(
 				task,
 				typeof params.sourcePaneId === "string" ? params.sourcePaneId : null,
@@ -150,6 +156,7 @@ export const prWatchHandlers: Record<string, Handler> = {
 			prNumber: pr.number,
 			headSha,
 			createdAt: new Date().toISOString(),
+			...(pr.isDraft ? { draft: true as const } : {}),
 			...(pr.pinned ? { pinned: true } : { tipsAtSubscribe: await branchTips(worktree) }),
 			...(author ? { author } : {}),
 			...(chatId ? { chatId } : {}),
@@ -158,7 +165,7 @@ export const prWatchHandlers: Record<string, Handler> = {
 		delete lifecycleActorRuntime(task.id).prNextDue;
 		// Windows has no identity to prove, so saying so on every call would be noise.
 		const failed = identity?.ok === false ? identity : null;
-		const unidentified = chatId || author || failed?.reason === "unsupported"
+		const unidentified = chatId || ownConversation || author || failed?.reason === "unsupported"
 			? null
 			: failed?.detail ?? "dev3 was not run by an agent of this task";
 		return {
@@ -166,14 +173,14 @@ export const prWatchHandlers: Record<string, Handler> = {
 			projectId: project.id,
 			until,
 			prNumber: pr.number,
-			...(pr.pinned ? { pinned: true } : {}),
+			...(isFollowed(task, pr) ? { pinned: true } : {}),
 			...(unidentified ? { unidentifiedSubscriber: unidentified } : {}),
 		};
 	},
 
 	"pr.watch.list": async (params) => {
 		const { project, task } = await resolveTaskFromParams(params);
-		return { taskId: task.id, projectId: project.id, watches: (task.prWatches ?? []).map(watchListing) };
+		return { taskId: task.id, projectId: project.id, watches: (task.prWatches ?? []).map((watch) => watchListing(task, watch)) };
 	},
 
 	"pr.watch.off": async (params) => {

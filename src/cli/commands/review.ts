@@ -6,6 +6,7 @@ import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { readStdin } from "../stdin";
+import { singleTextInput } from "../text-input";
 
 function truncate(text: string, maxLen: number): string {
 	const oneLine = text.replace(/\n/g, " ").trim();
@@ -62,14 +63,21 @@ async function listReview(args: ParsedArgs, socketPath: string, context: CliCont
 	}
 }
 
-async function resolveComment(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
+/** The comment id and the text of `resolve` and `reply`: the second argument or `--reply`, `-` reads stdin. */
+async function commentAndText(args: ParsedArgs, usage: string): Promise<{ ref: string; text: string | undefined }> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", "reply"]);
-	const ref = args.positional[0];
-	if (!ref) exitUsage("Usage: dev3 review resolve <comment-id> [--reply \"what you did\"] [--task <id>]");
+	const [ref, ...texts] = args.positional;
+	if (!ref) exitUsage(usage);
+	const raw = singleTextInput({ ...args, positional: texts }, "reply");
+	return { ref, text: (raw === "-" ? await readStdin() : raw)?.trim() || undefined };
+}
+
+async function resolveComment(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
+	const { ref, text } = await commentAndText(args, "Usage: dev3 review resolve <comment-id> [\"what you did\" | --reply \"...\"] [--task <id>]  (use - for stdin)");
 	const { params } = requireTask(args, context, "--task <id> is required (or run from inside a worktree)");
 	params.commentId = ref;
 	params.by = "agent";
-	if (args.flags.reply) params.reply = args.flags.reply === "-" ? await readStdin() : args.flags.reply;
+	if (text) params.reply = text;
 	const resp = await sendRequest(socketPath, "review.resolve", params);
 	if (!resp.ok) exitError(resp.error || "Failed to resolve review comment");
 	const result = resp.data as { commentId: string; task: Task };
@@ -89,12 +97,9 @@ async function reopenComment(args: ParsedArgs, socketPath: string, context: CliC
 }
 
 async function replyComment(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["task", "task-id", "project"]);
-	const ref = args.positional[0];
-	const rawBody = args.positional[1] || "";
-	if (!ref || !rawBody) exitUsage("Usage: dev3 review reply <comment-id> \"text\" [--task <id>]  (use - for stdin)");
-	const body = (rawBody === "-" ? await readStdin() : rawBody).trim();
-	if (!body) exitUsage("Reply text is required");
+	const usage = "Usage: dev3 review reply <comment-id> \"text\" | --reply \"text\" [--task <id>]  (use - for stdin)";
+	const { ref, text: body } = await commentAndText(args, usage);
+	if (!body) exitUsage(usage);
 	const { params } = requireTask(args, context, "--task <id> is required (or run from inside a worktree)");
 	params.commentId = ref;
 	params.body = body;

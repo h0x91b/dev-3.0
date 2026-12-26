@@ -205,13 +205,19 @@ export function wrapArtifactMessage(
 	].join("\n");
 }
 
-export type PrMergedCompletion = "agent-decides" | "offered" | "not-offered" | "after-local-work" | "pinned";
+/** `others-open`: this task has another open PR. `earlier`: the merged one is its own, but not the current one. */
+export type PrMergedCompletion = "agent-decides" | "offered" | "not-offered" | "after-local-work" | "others-open" | "earlier" | "pinned";
+
+/** The one wording for who asks to complete a task, as in the start message: its own agent. */
+const REQUEST_WHEN_DONE = "If work remains (rollout, deploy checks, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion yourself with `dev3 task move --status completed`.";
 
 const PR_MERGED_SENTENCE: Record<PrMergedCompletion, (prNumber: number) => string> = {
-	"agent-decides": (n) => `${formatPrRef(n)} merged. dev3 leaves completing this task to you: if work remains after the merge (rollout, deploy checks, monitoring, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion with \`dev3 task move --status completed\`.`,
-	offered: (n) => `${formatPrRef(n)} merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.`,
+	"agent-decides": (n) => `${formatPrRef(n)} merged. ${REQUEST_WHEN_DONE}`,
+	offered: (n) => `${formatPrRef(n)} merged. ${REQUEST_WHEN_DONE} If you do not, dev3 offers it to the user after your turn.`,
 	"not-offered": (n) => `${formatPrRef(n)} merged. dev3 does not offer completion for this task; continue per your task rules.`,
 	"after-local-work": (n) => `${formatPrRef(n)} merged, but this worktree has uncommitted changes or commits the PR does not include; dev3 offers completion only once they are merged or dropped.`,
+	"others-open": (n) => `${formatPrRef(n)} merged. This task has another open PR, so it is not done: request completion only once that one is finished too.`,
+	earlier: (n) => `${formatPrRef(n)} merged. dev3 offers no completion for this task's earlier PRs. ${REQUEST_WHEN_DONE}`,
 	pinned: (n) => `${formatPrRef(n)} merged. It is not this task's own PR, so dev3 offers no completion for it.`,
 };
 
@@ -219,8 +225,12 @@ function prNoticeSentence(prNumber: number, notice: PrStatusNotice, completion: 
 	switch (notice.kind) {
 		case "merged":
 			return PR_MERGED_SENTENCE[completion](prNumber);
-		case "replaced":
-			return `${formatPrRef(notice.oldNumber)} is no longer this branch's open PR; watch ended.`;
+		case "conflict":
+			return `${formatPrRef(prNumber)} has merge conflicts with its base branch: it cannot merge, and its CI may not start until they are resolved.`;
+		case "ready":
+			return `${formatPrRef(prNumber)} left draft and is ready for review.`;
+		case "new-commits":
+			return `${formatPrRef(prNumber)} has new commits; its head is now ${notice.sha.slice(0, 7)}.`;
 		case "closed":
 			return `${formatPrRef(prNumber)} closed without merge.`;
 		case "ci-passed":
@@ -236,7 +246,9 @@ const PR_NOTICE_SUBJECT: Record<PrStatusNotice["kind"], string> = {
 	"ci-failed": "CI failed",
 	merged: "merged",
 	closed: "closed without merge",
-	replaced: "watch ended",
+	conflict: "merge conflict",
+	ready: "left draft",
+	"new-commits": "new commits",
 };
 
 /** Only the exact `https://<host>/<owner>/<repo>/pull/<N>` shape of this PR goes into the message. */
@@ -248,7 +260,6 @@ function isPlainPullRequestUrl(url: string, prNumber: number): boolean {
 /** The agent-traffic-log subject for a PR status message. */
 export function prStatusSubject(prNumber: number, notices: readonly PrStatusNotice[]): string {
 	const first = notices[0];
-	if (first?.kind === "replaced") return `${formatPrRef(first.oldNumber)}: ${PR_NOTICE_SUBJECT.replaced}`;
 	return `${formatPrRef(prNumber)}: ${first ? PR_NOTICE_SUBJECT[first.kind] : "status"}`;
 }
 
@@ -268,13 +279,17 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	if (has("ci-passed") && !coversMerge) {
 		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
 	}
-	if (!coversMerge && notices.length > 0 && notices.every((notice) => notice.kind === "replaced")) {
-		const labels = new Set(notices.flatMap((notice) => (notice.kind === "replaced" ? [notice.until] : [])));
-		// Different labels collapse into one watch that covers both.
-		const until = labels.size === 1 ? [...labels][0] : "ci,merged";
-		return `Run \`dev3 pr watch --until ${until}\` again if you still need it.`;
-	}
 	return null;
+}
+
+/** Every watch the agent still has, whatever its PR, and an open PR of the task that has none. */
+function watchesLeft(remaining: readonly PrWatchRequest[], otherWatched: readonly number[], unwatched: readonly number[]): string {
+	const parts: string[] = [];
+	if (remaining.length > 0) parts.push(`Watch until ${remaining.join(" and ")} stays active.`);
+	if (otherWatched.length > 0) parts.push(`Still watching ${otherWatched.map((n) => formatPrRef(n)).join(", ")}.`);
+	if (parts.length === 0) parts.push("No watch is left.");
+	if (unwatched.length > 0) parts.push(`Open without a watch: ${unwatched.map((n) => formatPrRef(n)).join(", ")}.`);
+	return parts.join(" ");
 }
 
 /**
@@ -290,8 +305,14 @@ export function wrapPrStatusMessage(input: {
 	prNumber: number;
 	url: string;
 	notices: readonly PrStatusNotice[];
-	/** Kinds of watch that remain on the task after this message. */
+	/** Kinds of watch that remain on this PR after this message. */
 	remaining: readonly PrWatchRequest[];
+	/** The task's other PRs this agent still watches. */
+	otherWatched?: readonly number[];
+	/** The task's own open PRs that nothing watches. */
+	unwatched?: readonly number[];
+	/** The watch follows this PR by number, not as the branch's own. */
+	byNumber?: boolean;
 	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
@@ -299,11 +320,11 @@ export function wrapPrStatusMessage(input: {
 	const lines = ["<dev3-pr-status>", ...sentences];
 	if (isPlainPullRequestUrl(input.url, input.prNumber)) lines.push(input.url);
 	// A pinned watch's next command must name its PR.
-	const flag = input.completion === "pinned" ? ` --pr ${input.prNumber}` : "";
+	const flag = input.byNumber ? ` --pr ${input.prNumber}` : "";
 	const nextStep = prNextStepSentence(input.notices, input.remaining, flag);
 	if (nextStep) lines.push(nextStep);
 	lines.push(
-		`${input.remaining.length > 0 ? `Watch until ${input.remaining.join(" and ")} stays active.` : "No watch is left."} Act per your task rules.`,
+		`${watchesLeft(input.remaining, input.otherWatched ?? [], input.unwatched ?? [])} Act per your task rules.`,
 		"</dev3-pr-status>",
 	);
 	return lines.join("\n");

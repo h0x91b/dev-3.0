@@ -51,6 +51,28 @@ export interface AgentApprovalStatus {
 	resetNeeded?: boolean;
 }
 
+/** A request a dev3 conversation asked for without waiting: on disk, so a restart can tell it the request is gone. */
+export interface AwaitedApproval {
+	requestId: string;
+	kind: DestructiveApprovalKind;
+	/** The target as the asker names it. */
+	ref: string;
+	/** The asker's own task. */
+	own: boolean;
+	/** The dev3 process that holds the request. */
+	pid: number;
+	chatId?: string;
+}
+
+/** The user was asked; the answer comes to the asking dev3 conversation as a message. */
+export interface AgentApprovalPending {
+	pending: true;
+}
+
+export function isAgentApprovalPending(data: unknown): data is AgentApprovalPending {
+	return typeof data === "object" && data !== null && (data as { pending?: unknown }).pending === true;
+}
+
 /** Wire shape of an attach-only request that had no live request to join. */
 export interface AgentApprovalNotAttached {
 	attached: false;

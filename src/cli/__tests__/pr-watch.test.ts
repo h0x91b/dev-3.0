@@ -100,7 +100,7 @@ describe("dev3 pr watch", () => {
 			{ taskId: "task-1", projectId: "proj-1", until: "ci", sourceTaskId: "task-1" },
 			{ timeoutMs: 45_000 },
 		);
-		expect(stdout).toBe("Watching <pr:2041> until CI finishes — dev3 will message this agent. No need to poll gh.\n");
+		expect(stdout).toBe("Watching <pr:2041> until CI finishes — dev3 will message this agent, also when it leaves draft, gets new commits or a merge conflict. No need to poll gh.\n");
 	});
 
 	it("sends this agent's pane, pid and wrapper evidence so the message comes back to it", async () => {

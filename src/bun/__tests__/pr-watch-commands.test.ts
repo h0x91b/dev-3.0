@@ -16,6 +16,7 @@ import * as git from "../git";
 import * as github from "../github";
 import { persistTaskPrIdentity } from "../lifecycle/activities";
 import { addPrWatch } from "../pr-watch-runner";
+import { dev3AgentProofEnv } from "../harness-sender";
 import { captureSenderAgent } from "../scheduled-message-author";
 import { PR_WATCH_GH_TIMEOUT_MS, prWatchHandlers } from "../cli-socket/pr-watch-commands";
 
@@ -114,10 +115,18 @@ describe("pr.watch.add", () => {
 		expect(vi.mocked(addPrWatch).mock.calls[0][2]).toMatchObject({ author });
 		expect(own).not.toHaveProperty("unidentifiedSubscriber");
 
+		// A dev3 Agent chat has no pane: its proof is enough, and the task's inbox is the address.
+		vi.mocked(captureSenderAgent).mockClear();
+		const plain = task;
+		task = { ...task, agentId: "builtin-dev3" } as Task;
+		expect(await add({ sourceTaskId: "t1", sourceDev3Proof: dev3AgentProofEnv("t1").DEV3_AGENT_PROOF })).not.toHaveProperty("unidentifiedSubscriber");
+		expect(captureSenderAgent).not.toHaveBeenCalled();
+		task = plain;
+
 		// A command from outside the task is not checked, and says so.
 		const outside = await add({ sourceTaskId: "someone-else", sourcePaneId: "%3", sourcePid: 99 });
-		expect(captureSenderAgent).toHaveBeenCalledTimes(1);
-		expect(vi.mocked(addPrWatch).mock.calls[1][2]).not.toHaveProperty("author");
+		expect(captureSenderAgent).not.toHaveBeenCalled();
+		expect(vi.mocked(addPrWatch).mock.calls[2][2]).not.toHaveProperty("author");
 		expect(outside).toHaveProperty("unidentifiedSubscriber");
 	});
 });

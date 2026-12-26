@@ -136,6 +136,10 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 		for (const task of tasks) {
 			// No tmux run to lose (design W7): only a card still saying a turn runs is put right.
 			const dev3 = isDev3Variant(task);
+			if (task.awaitedApprovals?.length) {
+				void import("../cli-socket/approval-answers").then(({ announceLostApprovals }) => announceLostApprovals(project, task))
+					.catch((error) => log.warn("Could not say that an approval request was lost", { taskId: task.id.slice(0, 8), error: String(error) }));
+			}
 			const recoverChats = async () => {
 				if (!task.harnessChats?.length || task.hibernated || !task.worktreePath) return;
 				await (await import("../rpc-handlers/harness-chats")).recoverAddedChats(project, task)

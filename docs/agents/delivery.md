@@ -41,7 +41,7 @@ Permission, scope and holds: `AGENTS.md`, "Shipping authorized work". Reasoning 
 
 - **It stays armed across pushes**, so clear it before pushing anything the permission did not cover.
 - **No required checks, or auto-merge refused:** do not work around the gate. Under the same permission wait for the full suite green on the exact head, then `gh pr merge <N> --squash --match-head-commit <sha>`. Never `--admin`. No CI run on that head means no merge: tell the user.
-- **Waiting:** `dev3 pr create` arms `dev3 pr watch --until merged`, which wakes you for a red run, a merge or a close, not for green. Use `--until ci` only when green itself has a next step, such as the guarded merge above.
+- **Waiting:** `dev3 pr create` arms `dev3 pr watch --until merged`, which wakes you for a red run, a merge conflict, somebody's new commits, a merge or a close, not for green. Use `--until ci` only when green itself has a next step, such as the guarded merge above.
 
 ## The coordinator speaks for the user
 
