@@ -24,6 +24,25 @@ export function gptClassOf(option: Pick<HarnessModelOption, "id" | "name">): Gpt
 	return null;
 }
 
+// `claude-opus-5-6`, Bedrock's `global.anthropic.claude-opus-5-5`; a dated snapshot's date is no version part.
+const CLAUDE_MODEL = /(?:^|[./])claude-([a-z]+)-(\d+(?:[-.]\d{1,2}(?!\d))?)/;
+
+/** The models in their order, a Claude family (Opus, Sonnet, …) only by its newest version; `keep` stays whatever its age. */
+export function newestPerClaudeFamily<T extends Pick<HarnessModelOption, "id">>(models: readonly T[], keep: (model: T) => boolean): T[] {
+	const parsed = models.map((model) => {
+		const match = model.id.match(CLAUDE_MODEL);
+		return match && { family: match[1], version: match[2].split(/[-.]/).map(Number) };
+	});
+	return models.filter((model, at) => {
+		const mine = parsed[at];
+		return !mine || keep(model) || !parsed.some((other, i) => {
+			if (other?.family !== mine.family) return false;
+			const diff = compareVersions(other.version, mine.version);
+			return diff > 0 || (diff === 0 && i < at);
+		});
+	});
+}
+
 /** Numeric, part by part: 6.10 is newer than 6.9, and an unversioned minor counts as .0. */
 export function compareVersions(a: readonly number[], b: readonly number[]): number {
 	for (let i = 0; i < Math.max(a.length, b.length); i++) {
