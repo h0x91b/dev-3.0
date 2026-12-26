@@ -116,9 +116,11 @@ export interface SystemMemorySnapshot {
 	swapping: boolean;
 	/** Heaviest consumers OUTSIDE dev3 — the comparison that ends the argument. */
 	topConsumers: MemoryConsumerGroup[];
-	/** The dev3 application process tree itself, separate from its agents. */
+	/** dev3's own processes alone: its main process, window, terminal servers and helpers, without `engineRss`. */
 	appRss: number;
-	/** Tasks with a live tmux session. */
+	/** The JS heaps of the dev3 Agent workers, threads of the main process. Null while none runs. */
+	engineRss: number | null;
+	/** Tasks with a live process. */
 	activeTaskCount: number;
 	/**
 	 * UPPER BOUND on task memory: shared pages (runtimes, shared libraries) are
@@ -129,6 +131,10 @@ export interface SystemMemorySnapshot {
 	topTasks: MemoryTaskConsumer[];
 	/** Median task RSS, or null with no active tasks — never a guessed stand-in. */
 	medianTaskRss: number | null;
+	/** Started from dev3, for no task it can name. */
+	unknownRss: number;
+	/** The heaviest programs behind `unknownRss`. */
+	unknownNames: string[];
 }
 
 /** One application's CPU share, grouped like `MemoryConsumerGroup`. */
@@ -155,9 +161,19 @@ export interface SystemLoadSnapshot {
 	/** 1/5/15-minute load average; all zeros on Windows, which has none. */
 	loadAvg: [number, number, number];
 	topCpuConsumers: CpuConsumerGroup[];
-	/** The dev3 application process tree itself, `ps` %cpu. */
+	/** dev3's own processes alone, `ps` %cpu, without `engineCpu`. */
 	appCpu: number;
+	/** The dev3 Agent worker threads of the main process. Null while none runs, or when they cannot be told apart. */
+	engineCpu: number | null;
+	/** The engine runs and is inside `appCpu`, because this platform does not tell its threads apart. */
+	appIncludesEngine: boolean;
+	/** Tasks using any CPU, and what all of them use. */
+	busyTaskCount: number;
+	tasksCpu: number;
 	topCpuTasks: CpuTaskConsumer[];
+	/** Started from dev3, for no task it can name. */
+	unknownCpu: number;
+	unknownNames: string[];
 	/** Volume holding the dev3 data dir (and default worktrees); null if unreadable. */
 	disk: { free: number; total: number; pressure: MemoryPressure } | null;
 }

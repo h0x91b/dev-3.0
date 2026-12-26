@@ -308,7 +308,9 @@ async function memory(args: ParsedArgs, socketPath: string): Promise<void> {
 	out(`Headroom:  ${gb(snapshot.headroom)} of ${gb(snapshot.total)} (used ${gb(snapshot.used)}, cached ${gb(snapshot.cached)})`);
 	out(`Swap:      ${gb(snapshot.swapUsed)} of ${gb(snapshot.swapTotal)}${snapshot.swapping ? ", swapping now" : ""}`);
 	out(`dev3 app:  ${gb(snapshot.appRss)}`);
+	if (snapshot.engineRss !== null) out(`Engine:    ~${gb(snapshot.engineRss)} (dev3 Agent)`);
 	out(`Tasks:     ${snapshot.activeTaskCount} live, ~${gb(snapshot.tasksRssApprox)} (upper bound)`);
+	if (snapshot.unknownRss > 0) out(`No task:   ${gb(snapshot.unknownRss)} started from dev3, task unknown (${snapshot.unknownNames.join(", ")})`);
 	if (snapshot.topTasks.length > 0) {
 		out("");
 		printTable(["TASK", "RSS", "TITLE"], snapshot.topTasks.map((t) => [t.shortId, gb(t.rss), truncate(t.title || "-", 60)]));

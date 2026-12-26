@@ -60,7 +60,7 @@ import { scheduleBrokenUploadCleanup } from "./uploaded-files";
 import { startMemoryLog } from "./memory-log";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
-import { configureHarnessRuntime } from "./harness/runner";
+import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner";
 
 const log = createLogger("headless");
 
@@ -560,7 +560,7 @@ startPortScanPoller(
 
 startResourceMonitor((name, payload) => {
 	pushToBrowserClients(name, payload);
-});
+}, harnessWorkerHeapsMb);
 
 // ── Self-update watch ──
 // A headless box is the one place where "there is an update, press restart" never

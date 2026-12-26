@@ -13,6 +13,7 @@ import { openTaskBySeq } from "../task-ref-open";
 import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
+import { useCores } from "../utils/useCores";
 import { isKnownPreparationFailure, preparationBannerText } from "../utils/preparationFailureMessage";
 import { classifyPreparationFailure } from "../../shared/preparation-failure";
 import { formatCountdown } from "../../shared/duration";
@@ -120,6 +121,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	const { byId: epicsById } = useEpics();
 	const epic = task.epicId ? epicsById.get(task.epicId) : undefined;
 	const t = useT();
+	const cores = useCores();
 	const statusColors = useStatusColors();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const isMobile = useMobile();
@@ -676,16 +678,16 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 							? "text-yellow-400 bg-yellow-500/10"
 							: "text-fg-3 bg-fg/5"
 				}`}
-				title={t("resources.details", { cpu: resourceUsage.cpu.toFixed(1), memory: formatBytes(resourceUsage.rss) })}
+				title={t("resources.details", { cpu: cores(resourceUsage.cpu), memory: formatBytes(resourceUsage.rss) })}
 			>
 				<span className="text-micro leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
 					{"\u{F035B}"}
 				</span>
 				{formatBytes(resourceUsage.rss)}
-				{resourceUsage.cpu >= 1 && (
+				{resourceUsage.cpu >= 5 && (
 					<>
 						<span className="text-fg-muted">·</span>
-						{resourceUsage.cpu.toFixed(0)}%
+						{cores(resourceUsage.cpu)}
 					</>
 				)}
 			</span>,

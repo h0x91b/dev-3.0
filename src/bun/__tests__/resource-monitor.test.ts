@@ -55,14 +55,17 @@ vi.mock("node:os", async (importActual) => {
 
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({ resourceLevels: { cpuBusyWarnPercent: 50 } })) }));
 
+vi.mock("../process-facts", () => ({
+	bindProcessFacts: async () => ({ taskEnv: () => null, group: () => null, cwd: () => null, responsible: () => null, threads: () => [] }),
+}));
+
 const nativeRecords = vi.hoisted(() => ({
 	listTaskIds: vi.fn((): string[] => []),
 	readPanes: vi.fn((_taskId: string): Array<{ hostPid: number; shellPid: number; command: string[] }> => []),
 }));
 
-// Partial mock: stub only getAllSessionPanePids; let collectProcessInfo and
-// collectDescendants run through their real implementations (which go through
-// the already-mocked spawn above).
+// Partial mock: stub only getAllSessionPanePids; let collectProcessInfo run through its real
+// implementation (which goes through the already-mocked spawn above).
 vi.mock("../port-scanner", async (importActual) => {
 	const actual = await importActual<typeof import("../port-scanner")>();
 	return {
@@ -178,6 +181,7 @@ describe("resource-monitor poller", () => {
 
 		// Second poll: session gone — push zero usage
 		mockGetAllSessionPanePids.mockResolvedValueOnce(paneMap({}));
+		mockSpawn.mockReturnValueOnce(makeProc("  300     1   102400   5.0\n"));
 		await vi.advanceTimersByTimeAsync(10_000);
 
 		expect(getResourceUsage("gone0000-full-id")).toBeUndefined();

@@ -892,6 +892,8 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			return { ...state, taskPorts };
 		}
 		case "setResourceUsage": {
+			// Zero memory: nothing of the task runs.
+			if (action.usage.rss === 0) return { ...state, taskResourceUsage: withoutKey(state.taskResourceUsage, action.taskId) };
 			const taskResourceUsage = new Map(state.taskResourceUsage);
 			taskResourceUsage.set(action.taskId, action.usage);
 			return { ...state, taskResourceUsage };

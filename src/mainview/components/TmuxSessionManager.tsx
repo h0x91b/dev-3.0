@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import HelpSpot from "./HelpSpot";
 import { formatBytes } from "../utils/formatBytes";
+import { useCores } from "../utils/useCores";
 import { startVisibilityAwarePoll } from "../utils/poll";
 import { computeMenuFlyoutPosition, MENU_FLYOUT_CLOSE_MS, MENU_FLYOUT_HOVER_MS } from "../utils/menuFlyout";
 import Tooltip from "./Tooltip";
@@ -59,6 +60,7 @@ function sortSessions(sessions: TmuxSessionInfo[], key: SortKey): TmuxSessionInf
 
 function TmuxSessionManager({ navigate, variant = "bar" }: TmuxSessionManagerProps) {
 	const t = useT();
+	const cores = useCores();
 	const privacy = useProjectPrivacy();
 
 	const [sessions, setSessions] = useState<TmuxSessionInfo[]>([]);
@@ -574,7 +576,7 @@ function TmuxSessionManager({ navigate, variant = "bar" }: TmuxSessionManagerPro
 													<span style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F035B}"}</span>
 													<span>{formatBytes(session.resourceUsage.rss)}</span>
 													<span className="text-fg-muted">·</span>
-													<span>{session.resourceUsage.cpu.toFixed(1)}% CPU</span>
+													<span>{cores(session.resourceUsage.cpu)}</span>
 												</div>
 											)}
 

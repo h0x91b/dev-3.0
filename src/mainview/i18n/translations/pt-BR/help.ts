@@ -255,7 +255,7 @@ const help = {
 	"help.traffic.log.title": "Explore o tráfego de agentes ao vivo",
 	"help.traffic.log.body": "Escolha uma apresentação à esquerda: o Experimento 2 desenha cartões de tarefa ligados a quem eles enviaram mensagens, o Experimento 1 leva você a voar por uma órbita 3D. Selecione uma tarefa ou mensagem para inspecionar o status de entrega; dê duplo clique em uma tarefa para abri-la. A linha do tempo filtra mensagens; as colunas de tarefas continuam atuais.",
 	"help.header.memory.title": "O indicador de memória mostra o que SOBROU",
-	"help.header.memory.body": "O número é a memória livre, não a usada — passe o mouse para ver quem realmente levou o resto. O próprio dev-3.0 usa algumas centenas de megabytes; os gigabytes são dos agentes que você iniciou e de tudo o mais que está rodando.",
+	"help.header.memory.body": "O número é a memória livre, não a usada — passe o mouse para ver quem realmente levou o resto. O próprio app, o motor do dev3 Agent e cada tarefa têm uma linha própria, ao lado de tudo o mais que está rodando.",
 	"help.header.systemLoad.title": "Os indicadores de CPU e disco significam que está ficando apertado",
 	"help.header.systemLoad.body": "Eles só aparecem enquanto a carga da CPU ou o espaço livre em disco ultrapassa os seus limites (Configurações → Sistema) e depois somem. Passe o mouse em um para ver quem o está usando.",
 	"help.header.connectionQuality.title": "Quão lenta está esta conexão",

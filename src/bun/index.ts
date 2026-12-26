@@ -34,7 +34,7 @@ import {
 import { loadSettings, loadSettingsSync } from "./settings";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
-import { configureHarnessRuntime } from "./harness/runner";
+import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -775,7 +775,7 @@ startResourceMonitor((name, payload) => {
 	} catch (err) {
 		log.error("Failed to push resource usage update", { error: String(err) });
 	}
-});
+}, harnessWorkerHeapsMb);
 
 // Bring the model-catalog proxy up before anything asks for it, so an agent
 // launched right after boot does not wait on a cold start. Detached and delayed

@@ -2,13 +2,17 @@ import { ACTIVE_STATUSES, getTaskTitle } from "../shared/types";
 import { cpus, loadavg } from "node:os";
 import { resolveResourceLevels } from "../shared/types";
 import type { MemoryTaskConsumer, ResourceUsage, SystemLoadSnapshot, SystemMemorySnapshot, TaskStatus } from "../shared/types";
-import { collectProcessInfo, collectDescendants, getAllSessionPanePids, listNativeTaskIds, nativeTaskPids } from "./port-scanner";
+import { collectProcessInfo, getAllSessionPanePids, listNativeTaskIds, nativeTaskPaneRoots } from "./port-scanner";
+import { EngineShare } from "./engine-usage";
+import { bindProcessFacts, type ProcessFacts } from "./process-facts";
+import { type OwnedUsage, ProcessOwners, usageByOwner } from "./process-owners";
+import { startedProcesses } from "./started-processes";
 import { DEFAULT_TMUX_SOCKET, devServerSessionForTaskSession, parseDev3SessionName, TASK_SESSION_PREFIX } from "./tmux";
 import { createLogger } from "./logger";
 import { traceJob } from "./stall-breadcrumbs";
 import { shutdownCaffeinate, startSleepInhibitWatch } from "./caffeinate";
 import { probeMemoryFacts } from "./system-memory-probe";
-import { classifyPressure, groupConsumers, isSwapping, median, type RawConsumer } from "./system-memory";
+import { classifyPressure, groupConsumers, isSwapping, median } from "./system-memory";
 import { classifyCpu, classifyDisk, cpuBusyRatio, groupCpuConsumers, loadSnapshotWorthPushing, readDiskFacts, sumCpuTimes, type CpuTimes } from "./system-load";
 import { loadSettings } from "./settings";
 import { DEV3_HOME } from "./paths";
@@ -32,7 +36,9 @@ const BOOST_TTL_MS = 15_000;
 /** How many grouped non-dev3 consumers the breakdown shows. */
 const TOP_CONSUMERS = 5;
 /** How many heaviest tasks the dev3 section shows. */
-const TOP_TASKS = 3;
+const TOP_TASKS = 5;
+/** How many programs the "no known task" line names. */
+const TOP_UNKNOWN = 3;
 /** Headroom must move by at least this much to justify a re-render. */
 const HEADROOM_PUSH_THRESHOLD = 256 * 1024 * 1024;
 
@@ -67,61 +73,64 @@ let previousSwapOutCount: number | null = null;
 let loadSnapshot: SystemLoadSnapshot | null = null;
 /** Cumulative core times at the previous tick — busy % is a delta, like swap. */
 let previousCpuTimes: CpuTimes | null = null;
+const processOwners = new ProcessOwners();
+const engineShare = new EngineShare();
+let processFacts: Promise<ProcessFacts> | null = null;
+/** The JS heap of each dev3 Agent worker, in MB. */
+let engineHeapsMb: () => readonly number[] = () => [];
 
-/**
- * Aggregate resource usage for a set of PIDs from pre-collected data.
- */
-export function aggregateResources(
-	pids: Set<number>,
-	resources: Map<number, { rss: number; cpu: number }>,
-): ResourceUsage {
-	let totalRss = 0;
-	let totalCpu = 0;
+/** Aggregate resource usage for a set of PIDs from pre-collected data. */
+export function aggregateResources(pids: Iterable<number>, resources: ReadonlyMap<number, ResourceUsage>): ResourceUsage {
+	const sum = { rss: 0, cpu: 0 };
 	for (const pid of pids) {
 		const info = resources.get(pid);
-		if (info) {
-			totalRss += info.rss;
-			totalCpu += info.cpu;
-		}
+		if (!info) continue;
+		sum.rss += info.rss;
+		sum.cpu += info.cpu;
 	}
-	return { rss: totalRss, cpu: totalCpu };
+	return sum;
 }
 
-/**
- * Resolve short task ids to a title + project, for the breakdown's clickable
- * rows. Loads are inode+mtime cached in data.ts, and this only runs when we
- * have already decided to push, so it is a stat per project per change.
- */
-export async function resolveTaskConsumers(
-	entries: Array<{ shortId: string; rss: number }>,
-): Promise<MemoryTaskConsumer[]> {
-	const wanted = new Map(entries.map((e) => [e.shortId, e.rss]));
-	const resolved: MemoryTaskConsumer[] = [];
+type TaskIndex = ReadonlyMap<string, Omit<MemoryTaskConsumer, "rss">>;
+
+/** Every task on this machine's boards by short id; null when they cannot be read. Loads are inode+mtime cached in data.ts. */
+async function indexTasks(): Promise<TaskIndex | null> {
+	const index = new Map<string, Omit<MemoryTaskConsumer, "rss">>();
 	try {
 		const { loadProjects, loadVirtualProjects, loadTasksUnfiltered } = await import("./data");
-		const projects = [...(await loadProjects()), ...(await loadVirtualProjects())];
-		for (const project of projects) {
-			if (wanted.size === 0) break;
+		for (const project of [...(await loadProjects()), ...(await loadVirtualProjects())]) {
 			for (const task of await loadTasksUnfiltered(project)) {
 				const shortId = task.id.slice(0, 8);
-				const rss = wanted.get(shortId);
-				if (rss === undefined) continue;
-				wanted.delete(shortId);
 				// getTaskTitle, not task.title: a user-renamed task must show the name
 				// the user gave it, and auto-generated titles are raw description text.
-				resolved.push({ shortId, taskId: task.id, title: getTaskTitle(task), projectId: project.id, rss });
+				index.set(shortId, { shortId, taskId: task.id, title: getTaskTitle(task), projectId: project.id });
 			}
 		}
+		return index;
 	} catch (err) {
-		log.warn("Could not resolve task titles for the memory breakdown", { error: String(err) });
+		log.warn("Could not read the tasks behind the resource breakdown", { error: String(err) });
+		return null;
 	}
-	// Anything unresolved still deserves a row — the number is real even when the
-	// name is not. Sorting stays owned by the caller's rss ordering.
-	for (const [shortId, rss] of wanted) {
-		resolved.push({ shortId, taskId: null, title: "", projectId: "", rss });
-	}
-	return resolved.sort((a, b) => b.rss - a.rss);
 }
+
+/** Names short task ids for a list of clickable rows, heaviest first. One without a board entry keeps its row. */
+export async function resolveTaskConsumers(entries: Array<{ shortId: string; rss: number }>): Promise<MemoryTaskConsumer[]> {
+	const index = await indexTasks();
+	return entries.map(({ shortId, rss }) => ({ ...taskNamed(shortId, index), rss })).sort((a, b) => b.rss - a.rss);
+}
+
+const taskNamed = (shortId: string, index: TaskIndex | null) => index?.get(shortId) ?? { shortId, taskId: null, title: "", projectId: "" };
+
+/** The heaviest tasks by `key`. */
+function heaviestTasks(tasks: ReadonlyMap<string, ResourceUsage>, key: "cpu" | "rss", index: TaskIndex | null) {
+	return [...tasks]
+		.filter(([, usage]) => usage[key] > 0)
+		.sort(([, a], [, b]) => b[key] - a[key])
+		.slice(0, TOP_TASKS)
+		.map(([shortId, usage]) => ({ ...taskNamed(shortId, index), value: usage[key] }));
+}
+
+const total = (tasks: ReadonlyMap<string, ResourceUsage>, key: "cpu" | "rss") => [...tasks.values()].reduce((sum, usage) => sum + usage[key], 0);
 
 /**
  * Task short ids that must never be offered for a process kill: a live terminal
@@ -166,8 +175,24 @@ function snapshotWorthPushing(prev: SystemMemorySnapshot | null, next: SystemMem
 	const names = (s: SystemMemorySnapshot) => s.topConsumers.map((c) => c.name).join("\0");
 	if (names(prev) !== names(next)) return true;
 	const taskIds = (s: SystemMemorySnapshot) => s.topTasks.map((t) => t.taskId).join("\0");
-	return taskIds(prev) !== taskIds(next);
+	if (taskIds(prev) !== taskIds(next)) return true;
+	return (["appRss", "engineRss", "tasksRssApprox", "unknownRss"] as const).some((key) => Math.abs((next[key] ?? 0) - (prev[key] ?? 0)) >= HEADROOM_PUSH_THRESHOLD);
 }
+
+/** One process table, with every process charged to its owner. */
+interface Sample {
+	resources: ReadonlyMap<number, ResourceUsage>;
+	cmdlines: ReadonlyMap<number, string>;
+	usage: OwnedUsage;
+	tasks: TaskIndex | null;
+}
+
+/** `pids` with their figures and command lines, ready to group by program. */
+const processesOf = ({ resources, cmdlines }: Sample, pids: number[]) =>
+	pids.flatMap((pid) => {
+		const cmdline = cmdlines.get(pid);
+		return cmdline ? [{ pid, cmdline, ...(resources.get(pid) ?? { cpu: 0, rss: 0 }) }] : [];
+	});
 
 /**
  * Build and (if it moved) push the system-memory snapshot.
@@ -176,13 +201,7 @@ function snapshotWorthPushing(prev: SystemMemorySnapshot | null, next: SystemMem
  * total come from the SAME `ps` sample, so the popover can never show two
  * figures taken at different moments.
  */
-async function collectSystemMemory(
-	resources: Map<number, { rss: number; cpu: number }>,
-	cmdlines: Map<number, string>,
-	tree: Map<number, number[]>,
-	taskUsage: Array<{ shortId: string; rss: number; cpu: number }>,
-	taskPids: Set<number>,
-): Promise<void> {
+async function collectSystemMemory(sample: Sample): Promise<void> {
 	const facts = await probeMemoryFacts();
 	if (!facts) return;
 
@@ -190,27 +209,9 @@ async function collectSystemMemory(
 	previousSwapOutCount = facts.swapOutCount;
 	const { pressure, estimated } = classifyPressure(facts, { swapping });
 
-	// The dev3 app's own tree — reported separately so nobody has to guess which
-	// share is ours and which we merely enabled the user to spend.
-	const appPids = new Set<number>([process.pid, ...collectDescendants(process.pid, tree)]);
-	let appRss = 0;
-	for (const pid of appPids) appRss += resources.get(pid)?.rss ?? 0;
-
-	// Everything the user launched through us is excluded from the system list,
-	// so Docker and Chrome cannot be crowded out by fourteen of our own tasks.
-	const ours = new Set<number>(appPids);
-	for (const pid of taskPids) ours.add(pid);
-
-	const outsiders: RawConsumer[] = [];
-	for (const [pid, info] of resources) {
-		if (ours.has(pid)) continue;
-		const cmdline = cmdlines.get(pid);
-		if (!cmdline) continue;
-		outsiders.push({ pid, rss: info.rss, cmdline });
-	}
-
-	const ranked = [...taskUsage].sort((a, b) => b.rss - a.rss);
-	const topTasks = await resolveTaskConsumers(ranked.slice(0, TOP_TASKS));
+	const { usage, resources } = sample;
+	const heapsMb = engineHeapsMb();
+	const engineRss = heapsMb.length ? Math.min(usage.app.rss, heapsMb.reduce((sum, mb) => sum + mb, 0) * 1024 * 1024) : null;
 
 	const next: SystemMemorySnapshot = {
 		headroom: facts.headroom,
@@ -222,12 +223,15 @@ async function collectSystemMemory(
 		swapUsed: facts.swapUsed,
 		swapTotal: facts.swapTotal,
 		swapping,
-		topConsumers: groupConsumers(outsiders, TOP_CONSUMERS),
-		appRss,
-		activeTaskCount: taskUsage.length,
-		tasksRssApprox: taskUsage.reduce((sum, t) => sum + t.rss, 0),
-		topTasks,
-		medianTaskRss: median(taskUsage.map((t) => t.rss)),
+		topConsumers: groupConsumers(processesOf(sample, usage.outsidePids), TOP_CONSUMERS),
+		appRss: usage.app.rss - (engineRss ?? 0),
+		engineRss,
+		activeTaskCount: usage.tasks.size,
+		tasksRssApprox: total(usage.tasks, "rss"),
+		topTasks: heaviestTasks(usage.tasks, "rss", sample.tasks).map(({ value, ...task }) => ({ ...task, rss: value })),
+		medianTaskRss: median([...usage.tasks.values()].map(({ rss }) => rss)),
+		unknownRss: aggregateResources(usage.unknownPids, resources).rss,
+		unknownNames: groupConsumers(processesOf(sample, usage.unknownPids), TOP_UNKNOWN).map(({ name }) => name),
 	};
 
 	const worth = snapshotWorthPushing(memorySnapshot, next);
@@ -240,31 +244,17 @@ async function collectSystemMemory(
  * Busy % comes from cumulative core times rather than summing `ps` %cpu, which
  * on macOS is a decaying average and overshoots after a burst.
  */
-async function collectSystemLoad(
-	resources: Map<number, { rss: number; cpu: number }>,
-	cmdlines: Map<number, string>,
-	tree: Map<number, number[]>,
-	taskUsage: Array<{ shortId: string; rss: number; cpu: number }>,
-	taskPids: Set<number>,
-): Promise<void> {
+async function collectSystemLoad(sample: Sample, facts: ProcessFacts): Promise<void> {
+	const share = engineShare.read(facts);
 	const times = sumCpuTimes(cpus());
 	const busy = cpuBusyRatio(previousCpuTimes, times);
 	previousCpuTimes = times;
 	if (busy === null) return;
 
-	const appPids = new Set<number>([process.pid, ...collectDescendants(process.pid, tree)]);
-	let appCpu = 0;
-	for (const pid of appPids) appCpu += resources.get(pid)?.cpu ?? 0;
-
-	const outsiders: Array<{ pid: number; cpu: number; cmdline: string }> = [];
-	for (const [pid, info] of resources) {
-		if (appPids.has(pid) || taskPids.has(pid)) continue;
-		const cmdline = cmdlines.get(pid);
-		if (cmdline) outsiders.push({ pid, cpu: info.cpu, cmdline });
-	}
-
-	const ranked = taskUsage.filter((t) => t.cpu > 0).sort((a, b) => b.cpu - a.cpu).slice(0, TOP_TASKS);
-	const resolved = await resolveTaskConsumers(ranked.map((t) => ({ shortId: t.shortId, rss: t.cpu })));
+	const { usage, resources } = sample;
+	const engineRuns = engineHeapsMb().length > 0;
+	const engineCpu = engineRuns && share !== null ? share * (resources.get(process.pid)?.cpu ?? 0) : null;
+	const busyTasks = [...usage.tasks.values()].filter(({ cpu }) => cpu > 0).length;
 	const [one, five, fifteen] = loadavg();
 	const cores = cpus().length;
 	// Read every tick so a changed level shows within one poll, no restart.
@@ -276,9 +266,15 @@ async function collectSystemLoad(
 		cpuPressure: classifyCpu(busy, levels),
 		cores,
 		loadAvg: [one, five, fifteen],
-		topCpuConsumers: groupCpuConsumers(outsiders, TOP_CONSUMERS),
-		appCpu,
-		topCpuTasks: resolved.map(({ rss, ...task }) => ({ ...task, cpu: rss })),
+		topCpuConsumers: groupCpuConsumers(processesOf(sample, usage.outsidePids), TOP_CONSUMERS),
+		appCpu: usage.app.cpu - (engineCpu ?? 0),
+		engineCpu,
+		appIncludesEngine: engineRuns && engineCpu === null,
+		busyTaskCount: busyTasks,
+		tasksCpu: total(usage.tasks, "cpu"),
+		topCpuTasks: heaviestTasks(usage.tasks, "cpu", sample.tasks).map(({ value, ...task }) => ({ ...task, cpu: value })),
+		unknownCpu: aggregateResources(usage.unknownPids, resources).cpu,
+		unknownNames: groupCpuConsumers(processesOf(sample, usage.unknownPids), TOP_UNKNOWN).map(({ name }) => name),
 		disk: disk && { ...disk, pressure: classifyDisk(disk.free, levels) },
 	};
 
@@ -295,6 +291,32 @@ function filterTaskSessions(paneMap: Map<string, number[]>): string[] {
 	return [...paneMap.keys()].filter((name) => parseDev3SessionName(name)?.kind === "task");
 }
 
+/** The shells of every task's terminals, dev servers included, and the servers that hold them. */
+function taskTerminals(
+	paneMap: Map<string, number[]>,
+	sessionNames: string[],
+	tree: Map<number, number[]>,
+	cmdlines: Map<number, string>,
+): { panes: Map<number, string>; terminalServers: Set<number> } {
+	const panes = new Map<number, string>();
+	const terminalServers = new Set<number>();
+	for (const name of sessionNames) {
+		const shells = [...(paneMap.get(name) ?? []), ...(paneMap.get(devServerSessionForTaskSession(name)) ?? [])];
+		for (const pid of shells) panes.set(pid, name.slice(TASK_SESSION_PREFIX.length));
+	}
+	for (const taskId of listNativeTaskIds()) {
+		for (const { hostPid, shellPid } of nativeTaskPaneRoots(taskId, tree)) {
+			terminalServers.add(hostPid);
+			panes.set(shellPid, taskId.slice(0, 8));
+		}
+	}
+	const allPanes = new Set([...paneMap.values()].flat());
+	for (const [parent, children] of tree) {
+		if (/(^|\/)tmux(\s|$)/.test(cmdlines.get(parent) ?? "") && children.some((pid) => allPanes.has(pid))) terminalServers.add(parent);
+	}
+	return { panes, terminalServers };
+}
+
 async function poll() {
 	pollTimer = null;
 	const run: PollRun = { startedAt: Date.now(), stage: "tmux" };
@@ -307,23 +329,6 @@ async function poll() {
 		// synchronously, which stalled the main loop under load.
 		const paneMap = await getAllSessionPanePids(DEFAULT_TMUX_SOCKET);
 		const sessionNames = filterTaskSessions(paneMap);
-		const nativeTaskIds = listNativeTaskIds();
-		const activeShortIds = new Set([
-			...sessionNames.map((n) => n.slice(TASK_SESSION_PREFIX.length)),
-			...nativeTaskIds.map((id) => id.slice(0, 8)),
-		]);
-
-		// Clean up stale cache and notify renderer
-		for (const shortId of usageData.keys()) {
-			if (!activeShortIds.has(shortId)) {
-				usageData.delete(shortId);
-				pushMessageFn("resourceUsageUpdated", {
-					taskId: shortId,
-					usage: { cpu: 0, rss: 0 },
-				});
-			}
-		}
-
 		// Shared process info — TTL-cached in port-scanner, so port-scanner poller
 		// firing in the same cycle reuses this result without a second ps spawn.
 		// Collected even with zero sessions: the memory widget must still show
@@ -339,77 +344,44 @@ async function poll() {
 		// task going idle — keep the last figures instead.
 		if (resources.size === 0) return;
 
-		// Accumulated for the memory snapshot below, from the same ps sample.
-		const taskUsage: Array<{ shortId: string; rss: number; cpu: number }> = [];
-		const allTaskPids = new Set<number>();
+		run.stage = "process-owners";
+		const facts = await (processFacts ??= bindProcessFacts());
+		const tasks = await indexTasks();
+		const terminals = taskTerminals(paneMap, sessionNames, tree, cmdlines);
+		const owners = processOwners.attribute({
+			table: { tree, cmdlines, resources },
+			appPid: process.pid,
+			...terminals,
+			started: startedProcesses(),
+			isKnownTask: (shortId) => tasks?.has(shortId) ?? true,
+			facts,
+		});
+		const sample: Sample = { resources, cmdlines, usage: usageByOwner(owners, resources), tasks };
 
-		const recordUsage = (shortId: string, allPids: Set<number>) => {
-			// Aggregate resources from pre-collected data (no extra spawns)
-			const usage = aggregateResources(allPids, resources);
-
-			taskUsage.push({ shortId, rss: usage.rss, cpu: usage.cpu });
-			for (const pid of allPids) allTaskPids.add(pid);
-
+		for (const [shortId, usage] of sample.usage.tasks) {
 			const prev = usageData.get(shortId);
-			const cpuChanged = !prev || Math.abs(usage.cpu - prev.cpu) > 1;
-			const rssChanged = !prev || Math.abs(usage.rss - prev.rss) > 1024 * 1024;
-
-			if (cpuChanged || rssChanged) {
-				usageData.set(shortId, usage);
-				pushMessageFn?.("resourceUsageUpdated", { taskId: shortId, usage });
-			}
-		};
-
-		for (const sessionName of sessionNames) {
-			const shortId = sessionName.slice(TASK_SESSION_PREFIX.length);
-			try {
-				// Pane PIDs from the shared map (main session + dev server session)
-				const panePids = [...(paneMap.get(sessionName) ?? [])];
-				panePids.push(...(paneMap.get(devServerSessionForTaskSession(sessionName)) ?? []));
-
-				if (panePids.length === 0) continue;
-
-				// Build full PID set using collectDescendants (in-memory BFS, no extra spawns)
-				const allPids = new Set<number>(panePids);
-				for (const pid of panePids) {
-					for (const d of collectDescendants(pid, tree)) {
-						allPids.add(d);
-					}
-				}
-				recordUsage(shortId, allPids);
-			} catch (err) {
-				log.warn("Resource usage scan failed", { session: sessionName, error: String(err) });
-			}
+			if (prev && Math.abs(usage.cpu - prev.cpu) <= 1 && Math.abs(usage.rss - prev.rss) <= 1024 * 1024) continue;
+			usageData.set(shortId, usage);
+			pushMessageFn?.("resourceUsageUpdated", { taskId: shortId, usage });
 		}
-
-		const tmuxShortIds = new Set(sessionNames.map((n) => n.slice(TASK_SESSION_PREFIX.length)));
-		for (const taskId of nativeTaskIds) {
-			const shortId = taskId.slice(0, 8);
-			// A leftover record of a task now on tmux must not overwrite its real usage.
-			if (tmuxShortIds.has(shortId)) continue;
-			try {
-				const allPids = nativeTaskPids(taskId, tree);
-				if (allPids.size > 0) recordUsage(shortId, allPids);
-				else if (usageData.delete(shortId)) {
-					// A leftover coordinator record with no live pane must not freeze the last figures.
-					pushMessageFn?.("resourceUsageUpdated", { taskId: shortId, usage: { cpu: 0, rss: 0 } });
-				}
-			} catch (err) {
-				log.warn("Resource usage scan failed", { session: taskId.slice(0, 8), error: String(err) });
-			}
+		// Nothing of the task runs any more: its last figures must not stay on the card.
+		for (const shortId of usageData.keys()) {
+			if (sample.usage.tasks.has(shortId)) continue;
+			usageData.delete(shortId);
+			pushMessageFn?.("resourceUsageUpdated", { taskId: shortId, usage: { cpu: 0, rss: 0 } });
 		}
 
 		// A failing platform probe must cost the snapshot, not the whole tick —
 		// per-task usage above has already been pushed.
 		run.stage = "system-memory";
 		try {
-			await collectSystemMemory(resources, cmdlines, tree, taskUsage, allTaskPids);
+			await collectSystemMemory(sample);
 		} catch (err) {
 			log.warn("System memory snapshot failed", { error: String(err) });
 		}
 		run.stage = "system-load";
 		try {
-			await collectSystemLoad(resources, cmdlines, tree, taskUsage, allTaskPids);
+			await collectSystemLoad(sample, facts);
 		} catch (err) {
 			log.warn("System load snapshot failed", { error: String(err) });
 		}
@@ -482,8 +454,9 @@ export function isResourceMonitorBoosted(): boolean {
 	return isBoosted();
 }
 
-export function startResourceMonitor(push: PushMessageFn): void {
+export function startResourceMonitor(push: PushMessageFn, engineHeaps: () => readonly number[] = () => []): void {
 	pushMessageFn = push;
+	engineHeapsMb = engineHeaps;
 	previousCpuTimes = sumCpuTimes(cpus());
 	log.info("Resource monitor started", { intervalMs: POLL_INTERVAL_MS });
 	// Keep the machine awake while the app runs (per setting) or while remote
@@ -509,6 +482,7 @@ export function stopResourceMonitor(): void {
 	currentPoll = null;
 	abandonedPolls.clear();
 	usageData.clear();
+	processOwners.clear();
 	memorySnapshot = null;
 	previousSwapOutCount = null;
 	loadSnapshot = null;

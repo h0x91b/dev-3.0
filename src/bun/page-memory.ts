@@ -107,6 +107,7 @@ export async function createMacProcessProbe(): Promise<ProcessProbe | null> {
 			proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
 			proc_listallpids: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
 			proc_name: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+			proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
 			responsibility_get_pid_responsible_for_pid: { args: [FFIType.i32], returns: FFIType.i32 },
 		});
 		const sym = lib.symbols;
@@ -115,6 +116,9 @@ export async function createMacProcessProbe(): Promise<ProcessProbe | null> {
 		const usage = new Uint8Array(RUSAGE_V4_SIZE);
 		const usageView = new DataView(usage.buffer);
 		const name = new Uint8Array(64);
+		const path = new Uint8Array(4096);
+		// macOS holds us responsible for a task's Playwright too, whose WebKit is its own copy.
+		const isSystemCopy = (pid: number) => decoder.decode(path.subarray(0, Math.max(0, sym.proc_pidpath(pid, ptr(path), path.byteLength)))).startsWith("/System/");
 		const decoder = new TextDecoder();
 		let pids = new Int32Array(4096);
 		return {
@@ -133,7 +137,7 @@ export async function createMacProcessProbe(): Promise<ProcessProbe | null> {
 					const processName = decoder.decode(name.subarray(0, length));
 					const kind = processName === "com.apple.WebKit.WebContent" ? "page"
 						: processName === "com.apple.WebKit.GPU" ? "gpu" : null;
-					if (kind && sym.responsibility_get_pid_responsible_for_pid(pid) === self) found.push({ pid, kind });
+					if (kind && sym.responsibility_get_pid_responsible_for_pid(pid) === self && isSystemCopy(pid)) found.push({ pid, kind });
 				}
 				return found;
 			},
