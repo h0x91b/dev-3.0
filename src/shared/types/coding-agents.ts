@@ -749,8 +749,9 @@ export const DEPRECATED_DEFAULT_CONFIG_REMAP: Record<string, string> = {
 	"codex-6.3-astra-medium-bypass": "codex-default",
 };
 
-/** The successor of a retired preset id, keeping what a launch added after its first `|`. Undefined for any other id. */
-export function remapRetiredConfigId(configId: string): string | undefined {
+/** The successor of a retired preset id, keeping what a launch added after its first `|`. Undefined for any other id, or none: a hand-written project config may name only the agent. */
+export function remapRetiredConfigId(configId: string | undefined): string | undefined {
+	if (!configId) return undefined;
 	const at = configId.indexOf("|");
 	const presetId = at === -1 ? configId : configId.slice(0, at);
 	const mapped = DEPRECATED_DEFAULT_CONFIG_REMAP[presetId];
