@@ -14,6 +14,11 @@ import { onFlag } from "./shared-flag";
 const log = createLogger("harness-process");
 /** Ended before it ran anything this often in a row: it cannot run on this machine, and the threads run in dev3 again. */
 const MAX_FAILED_STARTS = 2;
+/**
+ * A crash names no thread, and ends the chats of all. For this long after one, each new worker gets a process of its
+ * own, so a chat that crashes again as it goes on takes no other chat's one automatic try with it.
+ */
+const APART_MS = 10 * 60_000;
 
 export interface HarnessProcessPaths {
 	linkPath: string;
@@ -64,11 +69,20 @@ class RemoteThread extends EventEmitter implements HarnessThread {
 	}
 }
 
+/** One link thread with its process, and the worker threads that run there. */
+interface Link {
+	worker: Worker;
+	threads: Map<number, RemoteThread>;
+	/** For one worker thread: it ends with it. */
+	alone: boolean;
+	pid: number;
+}
+
 export class HarnessProcess {
-	private link: Worker | null = null;
-	private readonly threads = new Map<number, RemoteThread>();
+	private shared: Link | null = null;
 	private lastThread = 0;
 	private failedStarts = 0;
+	private crashedAt = -Infinity;
 
 	constructor(private readonly paths: () => HarnessProcessPaths | null) {}
 
@@ -80,59 +94,73 @@ export class HarnessProcess {
 
 	start(path: string, options: HarnessThreadOptions): HarnessThread {
 		const id = ++this.lastThread;
-		const thread = new RemoteThread(id, (message) => this.link?.postMessage(message));
-		this.threads.set(id, thread);
-		this.link ??= this.open(this.paths() as HarnessProcessPaths);
+		const alone = performance.now() - this.crashedAt < APART_MS;
+		const link = alone ? this.open(true) : (this.shared ??= this.open(false));
+		const thread = new RemoteThread(id, (message) => link.worker.postMessage(message));
+		link.threads.set(id, thread);
 		// A process with nothing else to do ends, unless a worker is left; as with a `Worker` of its own.
-		this.link.ref();
-		this.link.postMessage({ thread: id, op: "spawn", path, options } satisfies HostToLink);
+		link.worker.ref();
+		link.worker.postMessage({ thread: id, op: "spawn", path, options } satisfies HostToLink);
 		return thread;
 	}
 
-	private open({ linkPath, processPath }: HarnessProcessPaths): Worker {
-		const link = new Worker(linkPath, { name: "dev3-harness-link", workerData: { processPath } });
-		link.on("message", (batch: LinkToHost[]) => {
+	private open(alone: boolean): Link {
+		const { linkPath, processPath } = this.paths() as HarnessProcessPaths;
+		const worker = new Worker(linkPath, { name: "dev3-harness-link", workerData: { processPath } });
+		const link: Link = { worker, threads: new Map(), alone, pid: 0 };
+		let gone = false;
+		worker.on("message", (batch: LinkToHost[]) => {
 			try {
-				for (const message of batch) this.heard(message);
+				for (const message of batch) this.heard(link, message);
 			} finally {
-				link.postMessage({ op: "heard" } satisfies HostToLink);
+				worker.postMessage({ op: "heard" } satisfies HostToLink);
 			}
 		});
 		const died = (reason: string) => {
-			if (this.link !== link) return;
-			this.link = null;
+			if (gone) return;
+			gone = true;
+			if (this.shared === link) this.shared = null;
+			if (link.pid) forgetEngineProcess(link.pid);
+			// The end of one that was asked to go.
+			if (link.threads.size === 0 && alone) return;
 			this.failedStarts += 1;
 			log.error("The harness link thread stopped", { reason });
-			for (const id of [...this.threads.keys()]) this.over(id, `the harness link stopped (${reason})`);
+			for (const [id, thread] of [...link.threads]) {
+				link.threads.delete(id);
+				thread.hear("error", new Error(`the harness link stopped (${reason})`));
+				thread.hear("exit", undefined);
+			}
 		};
-		link.on("error", (error) => died(String(error)));
-		link.on("exit", (code) => died(`exit ${code}`));
+		worker.on("error", (error) => died(String(error)));
+		worker.on("exit", (code) => died(`exit ${code}`));
 		return link;
 	}
 
-	private over(id: number, reason: string): void {
-		const thread = this.threads.get(id);
-		if (!thread) return;
-		this.threads.delete(id);
-		thread.hear("error", new Error(reason));
-		thread.hear("exit", undefined);
-	}
-
-	private heard(message: LinkToHost): void {
+	private heard(link: Link, message: LinkToHost): void {
 		if (message.type === "thread") {
-			const thread = this.threads.get(message.thread);
-			if (message.event === "exit") this.threads.delete(message.thread);
-			if (this.threads.size === 0) this.link?.unref();
+			const thread = link.threads.get(message.thread);
+			if (message.event === "exit") {
+				link.threads.delete(message.thread);
+				if (link.threads.size === 0) {
+					link.worker.unref();
+					if (link.alone) link.worker.postMessage({ op: "end" } satisfies HostToLink);
+				}
+			}
 			thread?.hear(message.event, message.value);
 			return;
 		}
 		if (message.state === "started") {
+			link.pid = message.pid;
 			noteEngineProcess(message.pid);
-			log.info("Started the harness process", { pid: message.pid });
+			log.info("Started the harness process", { pid: message.pid, alone: link.alone });
 			return;
 		}
 		forgetEngineProcess(message.pid);
+		link.pid = 0;
 		this.failedStarts = message.failed ? this.failedStarts + 1 : 0;
 		if (this.failedStarts >= MAX_FAILED_STARTS) log.error("The harness process does not start: dev3 runs its harness itself until it restarts", { reason: message.reason });
+		if (message.failed || link.threads.size === 0) return;
+		this.crashedAt = performance.now();
+		log.warn("The harness process ended with workers in it: the next ones run in a process each for a while", { reason: message.reason, workers: link.threads.size });
 	}
 }

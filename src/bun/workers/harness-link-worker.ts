@@ -9,6 +9,7 @@ const { processPath } = workerData as { processPath: string };
 
 const relay = new HarnessRelay({
 	tell: (batch) => parentPort?.postMessage(batch),
+	close: () => process.exit(0),
 	launch: ({ message, exit }) => {
 		const child = spawn([process.execPath, processPath], {
 			argv0: "dev3-harness",

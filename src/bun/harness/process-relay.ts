@@ -24,6 +24,8 @@ export interface RelayDeps {
 	launch(on: { message: (message: ProcessToLink) => void; exit: (reason: string) => void }): ProcessHandle;
 	/** One batch at a time: the next one goes once dev3 says `heard`. */
 	tell(batch: LinkToHost[]): void;
+	/** The link thread's own end. */
+	close(): void;
 }
 
 interface Child {
@@ -44,6 +46,7 @@ interface OpenFeed {
 
 export class HarnessRelay {
 	private child: Child | null = null;
+	private closing = false;
 	private readonly feeds = new Map<string, OpenFeed>();
 
 	private readonly out: Outbox;
@@ -55,6 +58,14 @@ export class HarnessRelay {
 	/** From dev3's main thread. */
 	down(message: HostToLink): void {
 		if (message.op === "heard") return this.out.answered();
+		if (message.op === "end") {
+			if (!this.child) this.deps.close();
+			else {
+				this.closing = true;
+				this.child.handle.kill();
+			}
+			return;
+		}
 		if (message.op === "flag") return this.child?.handle.send(message);
 		if (message.op === "spawn") {
 			const child = this.running();
@@ -145,6 +156,7 @@ export class HarnessRelay {
 	private ended(child: Child, how: string): void {
 		if (this.child !== child) return;
 		this.child = null;
+		if (this.closing) this.deps.close();
 		clearInterval(child.watch);
 		clearTimeout(child.idle);
 		for (const { channel, unread } of this.feeds.values()) {

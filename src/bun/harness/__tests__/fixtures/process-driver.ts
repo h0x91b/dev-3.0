@@ -57,6 +57,21 @@ const reasons = await lost;
 
 const third = start();
 const nextPid = await ping(third);
+// The one that crashed comes back, and crashes again.
+const again = start();
+const againPid = await ping(again);
+const lostAgain = new Promise<void>((done) => void again.on("exit", () => done()));
+ask(again, { op: "die" });
+await lostAgain;
+const spared = againPid !== nextPid && (await ping(third)) === nextPid;
+const short = start();
+const shortPid = await ping(short);
+const shortOver = new Promise<void>((done) => void short.on("exit", () => done()));
+void short.terminate();
+await shortOver;
+const left = Date.now() + 10_000;
+while ((alive(shortPid) || engineProcesses().has(shortPid)) && Date.now() < left) await Bun.sleep(20);
+const ends = !alive(shortPid) && !engineProcesses().has(shortPid);
 const ended = newFlag();
 const blocked = heard(third, "blocked");
 const result = heard<{ runId: string }>(third, "result");
@@ -79,5 +94,5 @@ const orphan = Number((await new Response(killed.stdout).text()).split("\n").fin
 const deadline = Date.now() + 10_000;
 while (alive(orphan) && Date.now() < deadline) await Bun.sleep(50);
 
-writeFileSync(join(workDir, "result.json"), JSON.stringify({ shared, reasons, restarted: nextPid !== pid && alive(nextPid) && !alive(pid), stopped, bytes, mostUnread, wanted, orphan, orphanAlive: alive(orphan) }));
+writeFileSync(join(workDir, "result.json"), JSON.stringify({ shared, spared, ends, reasons, restarted: nextPid !== pid && alive(nextPid) && !alive(pid), stopped, bytes, mostUnread, wanted, orphan, orphanAlive: alive(orphan) }));
 process.exit(0);
