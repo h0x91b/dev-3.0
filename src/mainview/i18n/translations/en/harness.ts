@@ -180,6 +180,7 @@ const harness = {
 	"harness.accountOwnName": "“{name}”",
 	"harness.accountAwsProfile": "AWS profile {profile}",
 	"harness.withoutSignIn": "No {provider} sign-in",
+	"harness.accountOffersOnBedrock": "Has it as {model} on Amazon Bedrock",
 	"harness.withoutModel": "{model} isn't in its model list. Pick another model to use this account.",
 	"harness.routesNone": "No account you can use offers this model right now.",
 	"harness.routeCatalogOnly": "Access to this model isn't confirmed",

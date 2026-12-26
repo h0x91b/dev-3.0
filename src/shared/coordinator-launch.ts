@@ -1,4 +1,5 @@
 import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
+import { findAgentConfig } from "./agent-live-models";
 import { dev3FallbackAccount } from "./harness-accounts";
 import { type HarnessComposerAccount, type HarnessModelOption, modelOnAccount } from "./harness-conversation";
 import type { CodingAgent, GlobalSettings, LaunchVariant, Task } from "./types";
@@ -18,7 +19,7 @@ export function coordinatorLaunchDefault(
 	const agent = agents.find((a) => a.id === agentId);
 	if (!agent) return null;
 	const wanted = settings.coordinatorConfigId || DEFAULT_COORDINATOR_CONFIG_ID;
-	const configId = agent.configurations.some((c) => c.id === wanted)
+	const configId = findAgentConfig(agent, wanted)
 		? wanted
 		: agent.defaultConfigId ?? agent.configurations[0]?.id ?? null;
 	return { agentId, configId };
@@ -28,7 +29,7 @@ export function coordinatorLaunchDefault(
 export function coordinatorFallbackName(agents: readonly CodingAgent[], settings: CoordinatorSettings): string {
 	const { agentId, configId } = coordinatorLaunchDefault(agents, settings) ?? { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 	const agent = agents.find((item) => item.id === agentId);
-	return [agent?.name ?? agentId, agent?.configurations.find((config) => config.id === configId)?.name].filter(Boolean).join(" · ");
+	return [agent?.name ?? agentId, agent && findAgentConfig(agent, configId)?.name].filter(Boolean).join(" · ");
 }
 
 type CoordinatorSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "coordinatorLaunchAgentId" | "coordinatorLaunchConfigId" | "coordinatorLaunchAccountId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId">;

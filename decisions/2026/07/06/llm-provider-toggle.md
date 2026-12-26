@@ -101,3 +101,5 @@ settings UI, and the model table all read the registry.
 - **Live `aws bedrock list-inference-profiles` discovery** — always-current but
   adds an `aws` dependency, latency, and fuzzy matching. Deferred to a later
   phase (auto-discovery) on the same env plumbing.
+
+**Update 2026-12-26:** a launch can pick another Bedrock geography than its agent's: `decisions/2026/12/26/bedrock-model-region-in-the-config-id.md`.

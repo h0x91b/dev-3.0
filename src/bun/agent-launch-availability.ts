@@ -19,6 +19,7 @@ import { agentKey } from "../shared/agent-adapters/families";
 import { agentCommandExecutable } from "../shared/agent-command-executable";
 import { isRoutableAccountKind, type RoutableAccountKind } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, DEV3_LAUNCH_OFF_ERROR } from "../shared/dev3-agent";
+import { agentAwsProvider } from "../shared/llm-provider";
 import { isQaScope, assertQaScopeAgent } from "../shared/qa-scope";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 
@@ -176,14 +177,22 @@ export interface AutoLaunchRoute {
 	model: string | undefined;
 }
 
+/** Whether AWS pays for a launch choice, so that no subscription limit applies to it. */
+export async function launchPaidByAws(launch: { agentId?: string | null; configId?: string | null }): Promise<boolean> {
+	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
+	const launched = launchedAgent(allAgents, settings, launch.agentId, launch.configId);
+	return !!launched && !!agentAwsProvider(launched.agent, launched.config?.baseCommandOverride);
+}
+
 /** The harness a launch choice runs when Auto can balance its accounts, with the
- *  preset's model (agy Auto reads the limits of the model's family). */
+ *  preset's model (agy Auto reads the limits of the model's family). None when AWS pays:
+ *  a subscription without room must not hold that launch back. */
 export async function routableLaunch(
 	launch: { agentId?: string | null; configId?: string | null },
 ): Promise<AutoLaunchRoute | null> {
 	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
 	const launched = launchedAgent(allAgents, settings, launch.agentId, launch.configId);
-	if (!launched) return null;
+	if (!launched || agentAwsProvider(launched.agent, launched.config?.baseCommandOverride)) return null;
 	const key = agentKey(launched.baseCmd, launched.agent.agentFamily);
 	return isRoutableAccountKind(key) ? { kind: key, model: launched.config?.model } : null;
 }

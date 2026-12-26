@@ -39,6 +39,7 @@ vi.mock("../rpc-handlers/tmux-pty", () => ({
 // Liveness is the agent PROCESS, not the tmux session — mock it at that seam so a
 // test cannot pass by treating "session alive" (a leftover shell) as "agent alive".
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn(async () => "exited") }));
+vi.mock("../agent-launch-availability", () => ({ launchPaidByAws: vi.fn(async ({ agentId }: { agentId?: string }) => agentId === "on-aws") }));
 vi.mock("../rate-limit-monitor", () => ({ getCachedRateLimitsReport: vi.fn(() => null) }));
 vi.mock("../rpc-handlers", () => ({
 	getPushMessage: vi.fn(() => vi.fn()),
@@ -91,6 +92,16 @@ describe("evaluateTask", () => {
 		expect(resumeTaskSession).toHaveBeenCalledWith(task.id, { restart: "if-exited" });
 		expect(lastPatch()).toMatchObject({ status: "reviving", attempts: 1, lastVerdict: "revived" });
 		expect(lastPatch().nextAttemptAt).toBeGreaterThan(NOW);
+	});
+
+	it("waits out the login's limit, but revives at once what AWS pays for", async () => {
+		vi.mocked(getCachedRateLimitsReport).mockReturnValue({ snapshots: [{ source: "claude", accountId: null, capturedAt: NOW, windows: [{ usedPercent: 100, resetsAt: NOW + 3_600_000 }] }] } as never);
+		for (const [agentId, resumes] of [["native", 0], ["on-aws", 1]] as const) {
+			const task = makeTask({ enabled: true, status: "watching", attempts: 0 }, { sessionState: { panes: [{ agentId, agentFamily: "claude", accountId: null }] } } as Partial<Task>);
+			H.task = task;
+			await evaluateTask(project, task, NOW);
+			expect(resumeTaskSession, agentId).toHaveBeenCalledTimes(resumes);
+		}
 	});
 
 	it("never tears down a live terminal on a guess — a failed probe, Windows, a setup script", async () => {

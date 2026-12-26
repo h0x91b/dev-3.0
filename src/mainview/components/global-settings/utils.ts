@@ -11,7 +11,7 @@ import { DEFAULT_CLAUDE_CONFIG_ID } from "../../../shared/types";
 import { externalAppProblem, launchableExternalApps } from "../../../shared/external-apps";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import { hasOmpFlag, OMP_APPROVAL_MODE } from "../../../shared/agent-adapters/omp-flags";
-import { buildProviderEnv, getProviderDefinition, providerPinnedModel } from "../../../shared/llm-provider";
+import { bedrockProfileEnv, buildProviderEnv, getProviderDefinition, providerPinnedModel, resolveBedrockProfile } from "../../../shared/llm-provider";
 import { ENV_UNSET } from "../../../shared/agent-accounts";
 import { type ModelCatalog, resolveModelRoleLaunch, roleUnsetEnv } from "../../../shared/model-catalog";
 
@@ -271,11 +271,10 @@ export function buildCommandPreview(
 
 	// Mirror the launcher's env: provider env (Bedrock flag + pinned model)
 	// first, then config envVars (which win on conflict, as at launch time).
-	const providerEnv = providerDef
-		? buildProviderEnv(llmProvider, providerConfig, config.model)
-		: {};
+	const providerEnv = providerDef ? buildProviderEnv(llmProvider, providerConfig, config.model) : {};
+	const awsEnv = providerDef ? bedrockProfileEnv(resolveBedrockProfile(llmProvider, providerConfig, undefined).profile) : {};
 	const roleEnv = rolePlan ? { ...rolePlan.env, ...roleUnsetEnv(rolePlan) } : {};
-	const envPairs = Object.entries({ ...providerEnv, ...roleEnv, ...config.envVars }).filter(
+	const envPairs = Object.entries({ ...providerEnv, ...roleEnv, ...config.envVars, ...awsEnv }).filter(
 		// A cleared var is a removal, not an assignment — it has no place on a
 		// command line the user could paste.
 		([key, value]) => key && value !== ENV_UNSET,

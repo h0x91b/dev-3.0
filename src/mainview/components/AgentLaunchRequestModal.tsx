@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { configNameWithGeo } from "../utils/bedrock-geo";
 import { dev3SwitchStart } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
@@ -488,7 +489,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										<li key={index} className="flex items-baseline gap-3 px-3 py-2 rounded-lg bg-raised text-sm">
 											<span className="text-fg font-medium shrink-0">
 												{agent?.name ?? pane.agentId ?? "—"}
-												{config ? <span className="text-fg-3 font-normal"> · {config.name}</span> : null}
+												{config ? <span className="text-fg-3 font-normal"> · {configNameWithGeo(config)}</span> : null}
 											</span>
 											<span className="text-fg-3 text-xs font-mono truncate">
 												{pane.neverStarted ? t("agentLaunch.resumeStartAgain") : pane.sessionId ? t("agentLaunch.resumeConversation", { id: pane.sessionId.slice(0, 8) }) : t("agentLaunch.resumeLatest")}

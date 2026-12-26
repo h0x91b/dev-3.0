@@ -202,7 +202,7 @@ export async function notifyBedrockProfileMissing(task: Pick<Task, "id" | "proje
 		taskId: task.id,
 		projectId: task.projectId,
 		level: "info",
-		message: "This task's AWS profile is no longer listed on its agent, so it launched on the project env. Restore the profile name in Settings to switch back.",
+		message: "This agent does not have this task's AWS profile, so it launched on the project env. Add a profile with that name in Settings to use it.",
 		messageKey: "kanban.launchAwsProfileMissing",
 	});
 }
