@@ -89,6 +89,8 @@ export function blockEntryIds({ blocks, ends = [], entryIds = [] }: Pick<Harness
 
 /** What the pushes said about one tool call: its running output, then its result. */
 export interface HarnessToolLive {
+	/** When this view saw it start (`performance.now()`). */
+	startedAt?: number;
 	tail?: string;
 	result?: HarnessToolResult;
 }
@@ -443,6 +445,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				return;
 			}
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
+			if (event.kind === "tool-started") setTools((current) => (current[event.toolCallId] ? current : { ...current, [event.toolCallId]: { startedAt: performance.now() } }));
 			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
 				finished.current = 0;
 				void reload();

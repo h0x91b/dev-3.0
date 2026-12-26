@@ -1,0 +1,50 @@
+/* A step is one line of one height, whatever its call does. Beside the words stand the files, or what runs now. */
+.harness-step-line {
+	min-block-size: 1.75rem;
+}
+
+.harness-step-text {
+	display: flex;
+	align-items: baseline;
+}
+
+/* A fixed share that gives way first: with a max-width instead, a long command would cut the words. */
+.harness-step-about {
+	flex: 0 100 38%;
+	min-inline-size: min(9rem, 25%);
+	margin-inline-start: auto;
+	padding-inline-start: 1rem;
+	overflow: hidden;
+	text-align: end;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The gap between two rows, less the one inside a row. */
+.harness-words-after-run {
+	margin-block-start: calc(var(--row-gap) - 0.5rem);
+}
+
+/* Too narrow for both side by side: a second line, always there, so nothing below it moves. */
+@container (max-width: 40rem) {
+	.harness-step-line {
+		min-block-size: 44px;
+	}
+
+	.harness-step-text {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.harness-step-about {
+		flex: none;
+		min-block-size: 1lh;
+		margin: 0;
+		padding: 0;
+		text-align: start;
+	}
+
+	.harness-step-about > * {
+		justify-content: flex-start;
+	}
+}

@@ -1,3 +1,15 @@
+/* While a reply streams, each block sits in a wrapper of its own and keeps its own margins: spaced as it will be once
+   it is done, so the end of a turn moves nothing. The wide grid below spaces both itself. */
+@container harness-chat (max-width: 99.99rem) {
+	.dev3-reply-md > div > div[dir]:not([class]) > * {
+		margin-block: 0.625rem 0;
+	}
+
+	.dev3-reply-md > div > div[dir]:not([class]):first-child > :first-child {
+		margin-block-start: 0;
+	}
+}
+
 @container harness-chat (min-width: 100rem) {
 	/* The prose track keeps its measure when a list arrives. Code can use the middle track too. */
 	.dev3-reply-md[data-reply-quote] > div {

@@ -154,12 +154,12 @@ function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
  * `userWords`: the human wrote it, so the jumps between their messages stop here.
  * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
-export function StreamRow({ at, day = false, glyph, phase, entries, userWords = false, children }: { entries?: string; userWords?: boolean; phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
+export function StreamRow({ at, day = false, glyph, phase, entries, userWords = false, className = "", children }: { className?: string; entries?: string; userWords?: boolean; phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
 	const [locale] = useLocale();
 	const date = dateOf(at);
 	const mark = rowMark(glyph, phase);
 	return (
-		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-entry-id={entries} {...(userWords ? { [USER_WORDS_ATTR]: "" } : {})} data-testid="harness-stream-row">
+		<div className={`${ROW} ${className}`} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-entry-id={entries} {...(userWords ? { [USER_WORDS_ATTR]: "" } : {})} data-testid="harness-stream-row">
 			<div className={CONTENT}>{children}</div>
 			{date && <RowTimeLabel at={date} day={day} />}
 			{mark && (

@@ -1,4 +1,5 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
+import { _reloadOpenMemory } from "../open-memory";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel } from "../../../shared/harness-conversation";
@@ -669,9 +670,9 @@ describe("HarnessConversationView tools and thinking", () => {
 		push({ runId: "run-1", kind: "thinking-delta", delta: "Plan: " });
 		push({ runId: "run-1", kind: "thinking-delta", delta: "make." });
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Thinking…");
-		expect(screen.getByRole("button", { name: "Thinking…" })).toHaveAttribute("aria-expanded", "false");
+		// The step is named by the thought's first sentence, once it is whole.
+		expect(screen.getAllByTestId("harness-step-words").pop()).toHaveTextContent("Plan:");
 		push({ runId: "run-1", kind: "assistant-done" });
-		expect(screen.getByRole("button", { name: "Thought" })).toBeInTheDocument();
 
 		push({ runId: "run-1", kind: "tool-started", toolCallId: "b1", name: "bash", args: { command: "make" } });
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Running bash…");
@@ -681,16 +682,13 @@ describe("HarnessConversationView tools and thinking", () => {
 		// A new turn does not make an older turn's unfinished call look like it runs again.
 		expect(card("grep").dataset.state).toBe("unfinished");
 		const output = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
-		// One line under a folded row: the newest output line, blank lines skipped.
+		// A running call is folded: its output waits until the reader opens it.
 		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b1", tail: `${output}\n  \n` });
-		const tail = within(card("bash")).getByTestId("harness-tool-tail");
-		expect(tail.textContent).toBe("line 10");
-		expect(tail).toHaveClass("truncate");
-		expect(tail.closest("[aria-live]")).toBeNull();
+		expect(card("bash")).not.toBeVisible();
+		expect(card("bash")).not.toHaveTextContent("line 10");
 
 		push({ runId: "run-1", kind: "tool-ended", toolCallId: "b1", result: { text: `${output}\n`, isError: false } });
 		expect(card("bash").dataset.state).toBe("done");
-		expect(within(card("bash")).queryByTestId("harness-tool-tail")).toBeNull();
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
 		push({ runId: "run-1", kind: "assistant-delta", delta: "Built." });
 		expect(screen.getByText("Built.")).toBeInTheDocument();
@@ -698,8 +696,8 @@ describe("HarnessConversationView tools and thinking", () => {
 		// Order on screen is pi's order: thinking, the call, then the answer.
 		const messages = screen.getAllByTestId("harness-agent-message");
 		const live = messages[messages.length - 1];
-		expect([...live.querySelectorAll("[data-testid=harness-thinking], [data-testid=harness-tool-card], [data-testid=harness-reply-markdown]")].map((el) => el.getAttribute("data-testid"))).toEqual([
-			"harness-thinking",
+		expect([...live.querySelectorAll("[data-testid=harness-step-words], [data-testid=harness-tool-card], [data-testid=harness-reply-markdown]")].map((el) => el.getAttribute("data-testid"))).toEqual([
+			"harness-step-words",
 			"harness-tool-card",
 			"harness-reply-markdown",
 		]);
@@ -720,7 +718,7 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(within(row("long")).queryByTestId("harness-tool-abort")).toBeNull();
 		expect(row("quick").dataset.state).toBe("running");
 		expect(within(row("quick")).getByTestId("harness-tool-abort")).toBeInTheDocument();
-		expect(screen.getByTestId("harness-tool-group-toggle")).toHaveTextContent("2 tool calls · 1 running · 1 aborted");
+		expect(row("long")).toBeVisible();
 		// The composer's Stop is still the turn's own.
 		expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 		push({ runId: "run-1", kind: "tool-ended", toolCallId: "quick", result: { text: "ok", isError: false } });
@@ -1341,29 +1339,93 @@ describe("a chat an API key would now pay for", () => {
 	});
 });
 
-describe("stream rows and tool steps (slice 3b)", () => {
-	const tool = (id: string, name: string, result?: { text: string; isError: boolean }): HarnessBlock => ({ kind: "tool", id, name, args: { command: id }, ...(result ? { result } : {}) });
-	const ok = { text: "ok", isError: false };
-	const boom = { text: "\nboom: no such file\nmore", isError: true };
-	const said = (id: string, at: string, text = id) => ({ id, at, role: "user" as const, text });
-	const reply = (id: string, at: string, blocks: HarnessBlock[]) => ({ id, at, role: "assistant" as const, blocks });
-	const groups = () => screen.queryAllByTestId("harness-tool-group");
+describe("a run as a story", () => {
+	const ok = { text: "ok", isError: false, durationMs: 100 };
+	const tool = (id: string, over: Partial<Extract<HarnessBlock, { kind: "tool" }>> = {}): HarnessBlock => ({ kind: "tool", id, name: "bash", args: { command: id }, result: ok, ...over });
+	const thought = (text: string): HarnessBlock => ({ kind: "thinking", text });
+	const change = (id: string) => tool(id, { name: "edit", args: { path: "src/a.ts" }, result: { ...ok, patch: "@@\n-a\n+b\n+c" } });
+	const rounds = (...blocks: HarnessBlock[][]) => blocks.map((round, index) => ({ id: `a${index}`, at: "", role: "assistant" as const, blocks: round }));
+	const plain = (index: number) => [thought(`Step ${index} looks fine. More words.`), tool(`plain-${index}`)];
+	const card = (id: string) => document.querySelector(`[data-tool-call-id="${id}"]`) as HTMLElement;
+	const user = { id: "u1", at: "", role: "user" as const, text: "go" };
 
-	it("keeps a step open while a call failed and says how many, and never groups a lone call", async () => {
+	it("rolls earlier steps into a counter, and never a failure, a change, a held call or a question", async () => {
 		request.getHarnessConversation.mockResolvedValue(
-			conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "bash", boom), { kind: "text", text: "then" }, tool("t3", "read", ok)])] }),
+			conversation({
+				approval: { calls: [{ toolCallId: "held", name: "bash", args: {}, summary: "held", gated: true, detail: "held" }], parkedAt: "", expired: null, reviewable: true } as never,
+				messages: [
+					user,
+					...rounds(
+						[thought("I'm looking at **the** <b>store</b>. More."), tool("t0"), tool("broken", { result: { text: "boom: no such file", isError: true } })],
+						[thought(""), change("e1")],
+						[thought("It was cut short."), tool("stopped", { result: { text: "", isError: true, userAborted: true } }), tool("held", { result: { text: "", isError: true, notRun: true } })],
+						[thought("More to change."), change("e2")],
+						[thought("In the background."), tool("bg", { result: { ...ok, background: true } })],
+						...[5, 6, 7, 8, 9].map(plain),
+						[{ kind: "tool", id: "q1", name: "ask_user", args: { question: "Which one?" }, result: ok }],
+					),
+				],
+			}),
 		);
 		renderView();
-		const toggle = await screen.findByTestId("harness-tool-group-toggle");
-		expect(toggle).toHaveTextContent("2 tool calls · 1 failed");
-		expect(toggle).toHaveAttribute("aria-expanded", "true");
-		// The agent's words end the step: the call after them stands alone.
-		expect(groups()).toHaveLength(1);
-		expect(within(groups()[0]).getAllByTestId("harness-tool-card").map((card) => card.dataset.toolCallId)).toEqual(["t1", "t2"]);
-		// A failed row keeps one line of what went wrong.
-		const failed = screen.getAllByTestId("harness-tool-card").find((card) => card.dataset.toolCallId === "t2") as HTMLElement;
-		expect(failed).toHaveTextContent("boom: no such file");
-		expect(failed).not.toHaveTextContent("more");
+		const earlier = await screen.findByTestId("harness-earlier-steps");
+		expect(earlier).toHaveTextContent("5 earlier steps");
+		expect(earlier).toHaveTextContent("Edited 1 file");
+		for (const id of ["broken", "stopped", "held", "bg"]) expect(card(id), id).toBeVisible();
+		expect(card("broken")).toHaveTextContent("boom: no such file");
+		expect(card("held").dataset.state).toBe("waiting");
+		// Two changes of one file are one line, with both of them in it.
+		expect(screen.getByTestId("harness-file-sum")).toHaveTextContent("src/a.ts+4 −2");
+		expect(screen.getByText("Which one?")).toBeVisible();
+		for (const id of ["t0", "plain-9"]) expect(card(id), id).not.toBeVisible();
+		expect(screen.getAllByTestId("harness-step-words").filter((line) => line.closest("[hidden]") === null).map((line) => line.textContent)).toEqual([5, 6, 7, 8, 9].map((index) => `Step ${index} looks fine.`));
+		fireEvent.click(earlier);
+		const lines = screen.getAllByTestId("harness-step-words").map((line) => line.textContent);
+		// Plain text, never the thought's own markup; an empty thought says what was done.
+		expect(lines.slice(0, 2)).toEqual(["I'm looking at the <b>store</b>.", "Edited 1 file"]);
+	});
+
+	it("keeps an opened call open when it ends, when new steps arrive and once stored, and folds nothing it did not open", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [] }));
+		renderView();
+		await waitFor(() => expect(request.getHarnessConversation).toHaveBeenCalled());
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		const start = (index: number) => {
+			push({ runId: "run-1", kind: "thinking-delta", delta: `Step ${index} looks fine. ` });
+			push({ runId: "run-1", kind: "assistant-done" });
+			push({ runId: "run-1", kind: "tool-started", toolCallId: `plain-${index}`, name: "bash", args: { command: `plain-${index}` } });
+		};
+		const end = (index: number, result: object = { ...ok, text: `output of ${index}` }) => push({ runId: "run-1", kind: "tool-ended", toolCallId: `plain-${index}`, result: result as never });
+		start(0);
+		end(0);
+		start(1);
+		// Running or not, a call starts folded.
+		expect(card("plain-1")).not.toBeVisible();
+		fireEvent.click(screen.getAllByTestId("harness-step-toggle")[1]);
+		fireEvent.click(within(card("plain-1")).getAllByRole("button")[0]);
+		end(1);
+		for (let index = 2; index < 11; index++) {
+			start(index);
+			end(index);
+		}
+		const opened = () => {
+			expect(card("plain-1")).toHaveTextContent("output of 1");
+			expect(card("plain-1")).toBeVisible();
+			expect(card("plain-0")).not.toBeVisible();
+			expect(screen.getByTestId("harness-earlier-steps")).toHaveTextContent("5 earlier steps");
+		};
+		opened();
+		const stored = Array.from({ length: 11 }, (_, index): HarnessBlock[] => [thought(`Step ${index} looks fine. More words.`), tool(`plain-${index}`, { result: { ...ok, text: `output of ${index}` } })]);
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [user, ...rounds(...stored)], runStarts: { "run-1": "" } }));
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(document.querySelector('[data-entry-id~="a10"]')).not.toBeNull());
+		opened();
+		// Another task and back, or a restart: what was opened is read again.
+		cleanup();
+		_reloadOpenMemory();
+		renderView();
+		await waitFor(() => expect(document.querySelector('[data-entry-id~="a10"]')).not.toBeNull());
+		opened();
 	});
 });
 

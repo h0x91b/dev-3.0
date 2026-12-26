@@ -4,9 +4,7 @@ import { createContext, memo, type ReactNode, useContext, useEffect, useId, useR
 import { AbortToolButton, canAbortTool, ToolAbortRunContext, type ToolAbortTarget } from "./AbortToolButton";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
-import { HARNESS_MEASURE, HARNESS_NO_FIT } from "./column";
 import { ContextMarker } from "./ContextMarker";
-import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
@@ -35,8 +33,18 @@ export interface OpenTools {
 }
 export const OpenToolsContext = createContext<OpenTools | null>(null);
 
-/** Set by a tool step: its calls draw as flat rows inside the step's frame, not as cards of their own (direction C). */
+/** Set by a run's step: its calls draw as flat rows under it, not as cards of their own. */
 export const InToolStepContext = createContext(false);
+
+/** Set around a call that stays in sight while its step is folded: a quiet line that says why it is there. */
+export interface PinnedTool {
+	icon: Parameters<typeof HarnessIcon>[0]["name"] | null;
+	/** "Failed", "Failed, then fixed": in words, never by colour alone. */
+	label: string | null;
+	/** It failed, and a later call of its turn redid it. */
+	settled: boolean;
+}
+export const PinnedToolContext = createContext<PinnedTool | null>(null);
 
 /** The line `clipMiddle` puts where it cut: not content, and never a diff line. */
 const CLIP_MARKER = /^… \d+ characters not shown …$/;
@@ -54,6 +62,8 @@ export interface ToolCardProps {
 	dropped?: boolean;
 	projectId: string;
 	taskId: string;
+	/** When this view saw it start (`performance.now()`): its running time ticks from there. */
+	startedAt?: number;
 	/** Which live call this row's Abort stops, when it is not the running turn's own call `id` (a subagent's step). */
 	abortTarget?: ToolAbortTarget;
 }
@@ -193,8 +203,19 @@ function useToolOutcomeWord(state: ToolState): string | null {
 	return state === "running" ? t("harness.toolOutcomeRunning") : state === "failed" ? t("harness.toolOutcomeFailed") : state === "unfinished" ? t("harness.toolOutcomeNoResult") : state === "not-run" ? t("harness.toolOutcomeNotRun") : state === "waiting" ? t("harness.toolOutcomeWaiting") : state === "aborted" ? t("harness.toolOutcomeAborted") : null;
 }
 
+/** How long a call has run, ticking on its own; nothing in its first second. */
+export function Elapsed({ since }: { since: number }) {
+	const [locale] = useLocale();
+	const [now, setNow] = useState(() => performance.now());
+	useEffect(() => {
+		const timer = setInterval(() => setNow(performance.now()), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	return now - since < 1000 ? null : <span className="tabular-nums" data-testid="harness-tool-elapsed">{formatDuration(Math.floor((now - since) / 1000) * 1000, locale, { whole: true })}</span>;
+}
+
 /** A finished call's outcome and duration, right-aligned on its row: "184 lines · 0.1s", "exit 1 · 6.2s", "+12 −3 · 0.1s". */
-export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "name" | "args" | "result" | "state">) {
+export function ToolMeta({ name, args, result, state, startedAt }: Pick<ToolCardProps, "name" | "args" | "result" | "state" | "startedAt">) {
 	const t = useT();
 	const [locale] = useLocale();
 	const inBackground = name === "bash" && (args.background === true || result?.background === true);
@@ -229,6 +250,7 @@ export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "nam
 			) : (
 				outcome
 			)}
+			{state === "running" && startedAt !== undefined && <>{" "}<Elapsed since={startedAt} /></>}
 			{duration && (outcome || (stat && state === "done")) && " · "}
 			{duration}
 		</span>
@@ -236,7 +258,12 @@ export function ToolMeta({ name, args, result, state }: Pick<ToolCardProps, "nam
 }
 
 /** A tool call's glyph, tool chip, summary, and what it came to: a card's line and the item tab's heading (direction C). */
-export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<ToolCardProps, "name" | "args" | "result" | "state"> & { wrap?: boolean }) {
+/** Why a folded call failed, on its own line beside the command: the line never grows when the call ends. */
+function FailureReason({ text, settled }: { text: string; settled: boolean }) {
+	return <span className={`min-w-0 max-w-[60%] shrink-0 truncate font-mono text-xs ${settled ? "text-fg-3" : "text-danger-strong"}`} title={visibleBidi(text)} data-testid="harness-tool-failure">{visibleBidi(text)}</span>;
+}
+
+export function ToolHeadline({ name, args, result, state, startedAt, reason, wrap = false }: Pick<ToolCardProps, "name" | "args" | "result" | "state" | "startedAt"> & { wrap?: boolean; reason?: string }) {
 	const t = useT();
 	const word = useToolStateWord(state);
 	return (
@@ -248,12 +275,13 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 				{word && <span className="sr-only">{word}: </span>}
 				{toolSummary(name, args)}
 			</span>
+			{reason && <FailureReason text={reason} settled={false} />}
 			{result?.contextReplacement !== undefined && (
 				<span className="shrink-0 text-xs text-fg-3" data-testid="harness-summarized">
 					{t("harness.summarized")}
 				</span>
 			)}
-			<ToolMeta name={name} args={args} result={result} state={state} />
+			<ToolMeta name={name} args={args} result={result} state={state} startedAt={startedAt} />
 		</>
 	);
 }
@@ -390,10 +418,11 @@ function AgentView({ replacement, box }: { replacement: string; box: string }) {
  * call as a dock tab and stays selected while that tab is in front; elsewhere it opens below the header.
  */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
-	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, abortTarget } = props;
+	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, startedAt, abortTarget } = props;
 	const t = useT();
 	const word = useToolStateWord(state);
 	const flat = useContext(InToolStepContext);
+	const pinned = useContext(PinnedToolContext);
 	const runId = useContext(ToolAbortRunContext);
 	const rowRef = useRef<HTMLButtonElement>(null);
 	const target = abortTarget ?? (runId ? { runId, toolCallId: id } : null);
@@ -419,10 +448,10 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 		if (tabOpen) publishHarnessItem(panelId, { id: itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId });
 	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
-	// A folded row keeps one line of what matters: the newest output line while it runs, what failed once it failed.
-	const latestLine = state === "running" && !open && tail ? lines(tail).filter((line) => line.trim()).pop() : undefined;
+	// A folded row is one line whatever happens to its call: running, then done, or failed with the reason beside it.
 	const failure = state === "failed" && !open ? failureExcerpt(output, result?.exitCode) : null;
-	const failureLine = failure?.kind === "exit" ? t("harness.toolExit", { code: String(failure.code) }) : failure?.text;
+	// An exit code alone is in the row's outcome already.
+	const failureLine = failure?.kind === "line" ? failure.text : undefined;
 
 	const chevron = (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -448,15 +477,18 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 					aria-controls={asTab ? undefined : bodyId}
 					aria-current={selected || undefined}
 					onClick={onClick}
-					className={`group/row grid min-h-8 w-full min-w-0 grid-cols-[1rem_auto_minmax(0,1fr)_auto_0.875rem] items-center gap-2.5 rounded-md px-2 py-1 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] ${
-						selected ? "bg-accent/[0.12] shadow-[inset_2px_0_0_rgb(var(--accent))]" : state === "failed" ? "bg-danger/[0.06] hover:bg-danger/10" : "hover:bg-raised-hover"
+					className={`group/row grid w-full min-w-0 ${pinned ? "min-h-7 grid-cols-[1rem_minmax(0,1fr)_auto_0.875rem]" : "min-h-8 grid-cols-[1rem_auto_minmax(0,1fr)_auto_0.875rem]"} items-center gap-2.5 rounded-md px-2 py-1 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] ${
+						selected ? "bg-accent/[0.12] shadow-[inset_2px_0_0_rgb(var(--accent))]" : state === "failed" && !pinned?.settled ? "bg-danger/[0.06] hover:bg-danger/10" : "hover:bg-raised-hover"
 					}`}
 				>
-					<StatusGlyph state={state} />
-					<span className="rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
+					{pinned?.icon ? <HarnessIcon name={pinned.icon} className={`size-3.5 shrink-0 ${pinned.settled ? "text-fg-3" : "text-accent"}`} /> : <StatusGlyph state={state} />}
+					<span className={pinned ? "sr-only" : "rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2"}>{visibleApprovalText(name)}</span>
+					<span className="flex min-w-0 items-baseline gap-2">
 					<span className="min-w-0 truncate font-mono text-sm-plus text-fg">
-						{word && <span className="sr-only">{word}: </span>}
+						{pinned?.label ? <span className={`font-sans font-semibold ${pinned.settled ? "text-fg-2" : "text-danger-strong"}`}>{pinned.label} </span> : word && <span className="sr-only">{word}: </span>}
 						{toolSummary(name, args)}
+					</span>
+						{failureLine && <FailureReason text={failureLine} settled={pinned?.settled === true} />}
 					</span>
 					<span className="flex min-w-0 items-center gap-2">
 						{result?.contextReplacement !== undefined && (
@@ -464,7 +496,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 								{t("harness.summarized")}
 							</span>
 						)}
-						<ToolMeta name={name} args={args} result={result} state={state} />
+						<ToolMeta name={name} args={args} result={result} state={state} startedAt={startedAt} />
 					</span>
 					{asTab ? (
 						// The row opens a dock tab: the panel glyph says so, on hover and while that tab is in front.
@@ -478,8 +510,6 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				</button>
 				{abort}
 				</div>
-				{failureLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-				{latestLine && <p className={`${HARNESS_NO_FIT} truncate pb-1 pl-[2.125rem] pr-2 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 				{body}
 			</div>
 		);
@@ -504,62 +534,13 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 				onClick={onClick}
 				className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
-				<ToolHeadline name={name} args={args} result={result} state={state} />
+				<ToolHeadline name={name} args={args} result={result} state={state} startedAt={startedAt} reason={failureLine} />
 				{/* The chevron promises an inline body; a row that opens a tab has none. */}
 				{!asTab && chevron}
 			</button>
 			{abort}
 			</div>
-			{failureLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-danger`} data-testid="harness-tool-failure">{visibleBidi(failureLine)}</p>}
-			{latestLine && <p className={`${HARNESS_NO_FIT} truncate px-2.5 pb-1.5 font-mono text-sm-plus text-fg-3`} data-testid="harness-tool-tail">{visibleBidi(latestLine)}</p>}
 			{body}
-		</div>
-	);
-});
-
-/** The model's reasoning, collapsed to "Thought for 8s"; a redacted block only says that it was hidden. */
-interface ThinkingCardProps {
-	text: string;
-	projectId: string;
-	taskId: string;
-	redacted?: boolean;
-	shortened?: boolean;
-	streaming?: boolean;
-	/** How long it thought, when a dev3 watched it stream. */
-	durationMs?: number;
-}
-
-export const ThinkingCard = memo(function ThinkingCard({ text, projectId, taskId, redacted = false, shortened = false, streaming = false, durationMs }: ThinkingCardProps) {
-	const t = useT();
-	const [locale] = useLocale();
-	const bodyId = useId();
-	const [open, setOpen] = useState(false);
-	if (redacted) return <p className="text-sm-plus text-fg-muted" data-testid="harness-thinking-hidden">{t("harness.thinkingHidden")}</p>;
-	const label = streaming ? t("harness.thinking") : durationMs !== undefined ? t("harness.thoughtFor", { duration: formatDuration(durationMs, locale, { whole: true }) }) : t("harness.thought");
-	return (
-		<div className="min-w-0" data-testid="harness-thinking">
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-controls={bodyId}
-				onClick={() => setOpen((value) => !value)}
-				className={`group/think -mx-1 flex min-h-7 ${HARNESS_MEASURE} items-center gap-1.5 rounded-md px-1 text-sm-plus italic text-fg-3 transition-colors hover:text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}
-			>
-				<HarnessIcon name="sparkles" className={`size-3.5 shrink-0 ${streaming ? "motion-safe:animate-pulse" : ""}`} />
-				{label}
-				{/* The chevron says it opens; it stays faint until the line is hovered or open. */}
-				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 not-italic transition-[transform,opacity] duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover/think:opacity-100 group-focus-visible/think:opacity-100 [@media(hover:none)]:opacity-60"}`} fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M6 4l4 4-4 4" />
-				</svg>
-			</button>
-			<div id={bodyId} hidden={!open}>
-				{open && (
-					<div className="mt-1 border-l-2 border-edge pl-3">
-						{shortened && <p className="text-xs text-fg-muted">{t("harness.shortened")}</p>}
-						<HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} compact="thought" />
-					</div>
-				)}
-			</div>
 		</div>
 	);
 });

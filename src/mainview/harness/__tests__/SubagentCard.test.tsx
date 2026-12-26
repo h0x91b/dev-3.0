@@ -128,7 +128,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 			push({ kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "building" });
 		});
 		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "running");
-		expect(screen.getByTestId("harness-tool-tail")).toHaveTextContent("building");
+		expect(screen.getByTestId("harness-tool-card")).not.toHaveTextContent("building");
 		act(() => {
 			push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "ok", isError: false } });
 			push({ kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage, durationMs: 2400 });

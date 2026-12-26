@@ -3,10 +3,10 @@ import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics }
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
-import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
+import { CopyButton, type OpenTools, OpenToolsContext, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
@@ -34,7 +34,8 @@ import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
-import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
+import { useOpenMemory } from "../harness/open-memory";
+import { CHOICE_SUFFIX, FixedToolsContext, type RunStep, RunStory, type StepChoices, StepChoicesContext, type StoryPlace, StoryPlaceContext } from "../harness/RunStory";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefScopeContext, TaskRefText } from "./TaskRefText";
 import { plainRefs } from "../../shared/task-refs";
@@ -89,7 +90,7 @@ import { SubagentSetupCard } from "../harness/SubagentSetupCard";
 import { useSubagentSetup } from "../harness/subagent-roles";
 import { OptionButton } from "../harness/OptionText";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, questionHintId, useQuestionHint } from "../harness/QuestionFrame";
-import { ASK_USER_TOOL, askedQuestion, mergedToolSteps, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
+import { ASK_USER_TOOL, askedQuestion, endsInWork, leadingWork, mergedRuns, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
 interface HarnessConversationViewProps {
 	chat?: HarnessChat;
@@ -606,8 +607,9 @@ export interface AgentMessageProps {
 	heldIds?: ReadonlySet<string>;
 	/** Calls of the batch waiting for the user's Run or Don't run now. */
 	waitingIds?: ReadonlySet<string>;
-	/** Per block, when the blocks come from several messages (`mergedToolSteps`): its message's item scope and batch. */
+	/** Per block, when the blocks come from several messages (`mergedRuns`): its message's item scope. */
 	scopes?: readonly string[];
+	/** Per block: which of the row's messages it came in. Its calls ran side by side. */
 	batches?: readonly number[];
 	/** Per block of the running turn: the stored message it is part of already, so a discussion can hang on it. */
 	entryIds?: readonly (string | undefined)[];
@@ -674,29 +676,66 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	);
 }
 
+/** A running turn's messages count from here, past any number of stored ones in the same run. */
+const LIVE_BATCHES = 1e6;
+/** The text of the thoughts a running turn showed, by the id a step hangs on: how one is found once it is stored. */
+const liveThoughts = new Map<string, string>();
+const MAX_LIVE_THOUGHTS = 400;
+
+/** Where a thought opened in a running turn is stored now. */
+function storedThoughtIdOf(id: string, texts: ReadonlyMap<string, string>, messages: readonly HarnessTranscriptMessage[]): string | null {
+	const start = texts.get(id)?.slice(0, 200);
+	if (!start) return null;
+	for (let at = messages.length - 1; at >= 0; at--) {
+		const message = messages[at];
+		if (message.role !== "assistant") continue;
+		const nth = message.blocks.filter((block) => block.kind === "thinking").findIndex((block) => block.kind === "thinking" && block.text.startsWith(start));
+		if (nth >= 0) return `${scopedItemId(storedItemScope(message.id), "thought")}:${nth}`;
+	}
+	return null;
+}
+
 const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
 
 const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, answeredHere = false, at = null, day = false, glyph = null, turnStats, newestTurn = false, topics, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
-	// Consecutive calls of one step fold into a group; a question, a subagent or the agent's words end the step.
-	let step: ToolGroupCall[] = [];
-	const endStep = () => {
-		if (step.length) shown.push(<ToolStep key={`step:${step[0].id}`} calls={step} taskId={taskId} />);
-		step = [];
+	// All it thought and did between two things it said is one run; a question, a picture or its words end it.
+	let run: (RunStep & { batch: number | undefined })[] = [];
+	const thoughts = new Map<string, number>();
+	const endRun = (last = false) => {
+		if (run.length) shown.push(<RunStory key={`run:${shown.length}`} steps={run} live={last && toolsRun} projectId={projectId} taskId={taskId} />);
+		run = [];
 	};
 	blocks.forEach((block, index) => {
 		const open = streaming && index === blocks.length - 1;
 		if (block.kind === "text") {
 			if (!block.text) return;
-			endStep();
-			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || entryIds?.[index]} />);
+			// As far below the run as in the row of its own it gets once it is stored: the words never move then.
+			const words = <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || entryIds?.[index]} />;
+			const afterRun = run.length > 0;
+			endRun();
+			shown.push(afterRun ? <div key={index} className="harness-words-after-run min-w-0">{words}</div> : words);
 			return;
 		}
 		if (block.kind === "thinking") {
-			endStep();
-			shown.push(<ThinkingCard key={index} text={block.text} projectId={projectId} taskId={taskId} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} durationMs={block.durationMs} />);
+			const scope = scopes?.[index] ?? ownScope;
+			// A running turn's blocks are renumbered as it is stored; the message they came in keeps its number.
+			const place = scopedItemId(scope, messageIdOf(scope) ? "thought" : `thought:${batches?.[index] ?? 0}`);
+			const nth = thoughts.get(place) ?? 0;
+			thoughts.set(place, nth + 1);
+			run.push({
+				ids: [`${place}:${nth}`],
+				entryId: messageIdOf(scope),
+				thought: { text: block.text, redacted: block.redacted, shortened: "shortened" in block && block.shortened, writing: open && block.durationMs === undefined, durationMs: block.durationMs },
+				calls: [],
+				batch: undefined,
+			});
+			if (!messageIdOf(scope) && block.text) {
+				liveThoughts.set(`${place}:${nth}`, block.text);
+				if (liveThoughts.size > MAX_LIVE_THOUGHTS) liveThoughts.delete(liveThoughts.keys().next().value as string);
+			}
 			return;
 		}
 		const live = tools[block.id];
@@ -704,7 +743,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 		const unnamed = block.name === ASK_USER_TOOL && (!result || result.isError) ? questions.byCall.get(block.id) : undefined;
 		const asked = result?.isError && !unnamed ? null : askedQuestion({ ...block, result });
 		if (asked) {
-			endStep();
+			endRun();
 			const question = unnamed ? { ...asked, id: unnamed } : asked;
 			// An open question sits in the decision dock, and so will one the host is about to show.
 			if (questions.open.has(question.id) || (toolsRun && !result && !unnamed && !waitingIds?.has(block.id))) return;
@@ -714,29 +753,25 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 		}
 		const state = toolState(result, toolsRun, waitingIds?.has(block.id) === true);
 		const scope = scopes?.[index] ?? ownScope;
-		// Always under its own scope element: a message joining the step later must not remount the cards above.
-		const card = (
-			<ItemScopeContext.Provider key={scopedItemId(scope, block.id)} value={scope}>
-			<ToolCardChain
-				id={block.id}
-				name={block.name}
-				args={block.args}
-				result={result}
-				tail={live?.tail}
-				state={state}
-				shortened={"shortened" in block && block.shortened}
-				dropped={dropped}
-				projectId={projectId}
-				taskId={taskId}
-			/>
-			</ItemScopeContext.Provider>
-		);
-		if (block.name === SUBAGENT_TOOL || block.name === IMAGE_GEN_TOOL || result?.offerId) {
-			endStep();
-			shown.push(card);
-		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });
+		const call = { id: block.id, name: block.name, args: block.args, result, tail: live?.tail, startedAt: live?.startedAt, state, shortened: "shortened" in block && block.shortened, dropped, projectId, taskId };
+		if (block.name === IMAGE_GEN_TOOL || result?.offerId) {
+			endRun();
+			shown.push(
+				<ItemScopeContext.Provider key={scopedItemId(scope, block.id)} value={scope}>
+					<ToolCardChain {...call} />
+				</ItemScopeContext.Provider>,
+			);
+			return;
+		}
+		const batch = batches?.[index];
+		let step = run[run.length - 1];
+		// A round of calls with no thought of its own is not what the last thought was about; two such rounds are one line.
+		if (!step || (step.thought && step.calls.length > 0 && step.batch !== batch)) run.push((step = { ids: [], entryId: messageIdOf(scope), calls: [], batch }));
+		step.batch = batch;
+		step.ids.push(scopedItemId(scope, block.id));
+		step.calls.push({ ...call, scope });
 	});
-	endStep();
+	endRun(true);
 	const first = blocks.find((block) => block.kind !== "text" || block.text);
 	const phase = first?.kind === "text" ? "answer" : first && shown.length ? "actions" : undefined;
 	return (
@@ -993,13 +1028,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const clockFallback = useRef(performance.now()).current;
 	const [announcement, setAnnouncement] = useState("");
 
-	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
-	const [stepChoices, setStepChoices] = useState<ReadonlyMap<string, ToolStepChoice>>(() => new Map());
-	const stepChoiceOrder = useRef(0);
-	const chooseSteps = useCallback((itemIds: readonly string[], open: boolean) => {
-		const order = ++stepChoiceOrder.current;
-		setStepChoices((current) => new Map([...current, ...itemIds.map((id) => [id, { open, order }] as const)]));
-	}, []);
+	const { tools: openTools, steps: stepChoices, toggleTool, choose: chooseSteps, carry: carryOpened } = useOpenMemory(taskId);
 
 	// The running turn's own rows: its prompt, what the user steered into it, and each message not stored yet.
 	const liveRowCount = live ? (live.prompt || live.images || live.parts?.length ? 1 : 0) + (live.steers?.length ?? 0) + (live.ends?.length ?? 0) + 1 : 0;
@@ -1039,6 +1068,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		onPageMove(direction);
 	}, [onPageMove]);
 	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: onReaderMove });
+	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
+	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
+	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
 	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
 	const { onMove: onJumpMove, ...userJump } = useUserJump({
@@ -1133,7 +1165,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const accountSwitches = useMemo(() => accountDividers(messages, runStarts, runAccounts), [messages, runStarts, runAccounts]);
 	// A reply on another account or model starts its own step group, under its divider.
 	const switches = useMemo(() => new Set([...dividers.keys(), ...accountSwitches.keys()]), [dividers, accountSwitches]);
-	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
+	const { runs: merged, rest: restOf } = useMemo(() => mergedRuns(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
 		() => shownLive && { ...shownLive, blocks: withoutDiscussionCalls(shownLive.blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[shownLive, storedToolIds],
@@ -1144,10 +1176,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const ids = blockEntryIds(shownLive);
 		const mainBlocks = new Set(withoutDiscussionCalls(shownLive.blocks));
 		const unstored = (from: number, to?: number) => {
-			const own = shownLive.blocks.slice(from, to).map((block, index) => ({ block, id: ids[from + index] })).filter(({ block }) => mainBlocks.has(block) && (block.kind !== "tool" || !storedToolIds.has(block.id)));
-			return { blocks: own.map(({ block }) => block), entryIds: own.map(({ id }) => id) };
+			const own = shownLive.blocks.slice(from, to).map((block, index) => ({ block, id: ids[from + index], batch: LIVE_BATCHES + (shownLive.base ?? 0) + (shownLive.ends ?? []).filter((end) => end <= from + index).length })).filter(({ block }) => mainBlocks.has(block) && (block.kind !== "tool" || !storedToolIds.has(block.id)));
+			return { blocks: own.map(({ block }) => block), entryIds: own.map(({ id }) => id), batches: own.map(({ batch }) => batch) };
 		};
-		const segments: { blocks: HarnessLiveBlock[]; entryIds: (string | undefined)[]; steer?: HarnessLiveSteer }[] = [];
+		const segments: { blocks: HarnessLiveBlock[]; entryIds: (string | undefined)[]; batches: number[]; steer?: HarnessLiveSteer }[] = [];
 		let from = 0;
 		for (const steer of shownLive.steers ?? []) {
 			segments.push({ ...unstored(from, steer.after), steer });
@@ -1156,6 +1188,28 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		segments.push(unstored(from));
 		return segments;
 	}, [shownLive, storedToolIds]);
+
+	// A long turn is stored as it goes: what it does now goes on in the stored run, not in a second one under it.
+	const lastStored = messages[messages.length - 1];
+	const joinsStored = !!liveTurn && !quietLive && !hasNewer && !(livePrompt && !liveFolded) && lastStored?.role === "assistant" && !lastStored.error && !lastStored.stopped && !lastStored.dropped && !folded.has(messages.length - 1) && endsInWork(lastStored.blocks);
+	const firstSegment = liveSegments[0];
+	const joined = joinsStored && firstSegment ? leadingWork(firstSegment.blocks) : 0;
+	const liveRunScope = liveTurn ? liveItemScope(liveTurn.runId) : "";
+	const joinedRun = useMemo(() => {
+		if (joined === 0 || !firstSegment || lastStored?.role !== "assistant") return null;
+		const at = messages.length - 1;
+		const lead = [...merged].find(([, run]) => run.last === at)?.[0] ?? at;
+		const stored = merged.get(lead);
+		const own = restOf.get(at) ?? lastStored.blocks;
+		const base = stored ?? { blocks: own, scopes: own.map(() => storedItemScope(lastStored.id)), batches: own.map(() => 0) };
+		return {
+			lead,
+			last: at,
+			blocks: [...base.blocks, ...firstSegment.blocks.slice(0, joined)],
+			scopes: [...base.scopes, ...Array<string>(joined).fill(liveRunScope)],
+			batches: [...base.batches, ...firstSegment.batches.slice(0, joined)],
+		};
+	}, [joined, firstSegment, lastStored, messages.length, merged, restOf, liveRunScope]);
 
 	// The window's own copy of a sent run's images is only for the prompt row before the session stores it.
 	useEffect(() => {
@@ -1177,34 +1231,14 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		};
 		carryLiveItemTabs(taskId, storedMessageOf);
 		settleLiveItemTabs(taskId, latestRunId.current);
-		setOpenTools((current) => {
-			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
-			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
-		});
-		setStepChoices((current) => {
-			const carried = [...current].map(([key, choice]) => [storedItemIdOf(key, storedMessageOf) ?? key, choice] as const);
-			return carried.some(([key]) => !current.has(key)) ? new Map(carried) : current;
+		carryOpened((id) => {
+			const suffix = CHOICE_SUFFIX.exec(id)?.[0] ?? "";
+			const at = storedItemIdOf(id.slice(0, id.length - suffix.length), storedMessageOf) ?? storedThoughtIdOf(id, liveThoughts, tailMessages);
+			return at ? at + suffix : id;
 		});
 	}, [taskId, stored]);
-	const openToolsValue = useMemo<OpenTools>(
-		() => ({
-			open: openTools,
-			toggle: (id) =>
-				setOpenTools((current) => {
-					const next = new Set(current);
-					if (!next.delete(id)) next.add(id);
-					return next;
-				}),
-		}),
-		[openTools],
-	);
-	const stepChoicesValue = useMemo<ToolStepChoices>(
-		() => ({
-			choices: stepChoices,
-			choose: chooseSteps,
-		}),
-		[stepChoices, chooseSteps],
-	);
+	const openToolsValue = useMemo<OpenTools>(() => ({ open: openTools, toggle: toggleTool }), [openTools, toggleTool]);
+	const stepChoicesValue = useMemo<StepChoices>(() => ({ choices: stepChoices, choose: chooseSteps }), [stepChoices, chooseSteps]);
 	const quietTurn = useRef(quietLive);
 	quietTurn.current = quietLive;
 	useEffect(() => {
@@ -1552,9 +1586,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			speaker(null);
 			return <CompactionDivider key={key} entryId={message.id} tokensBefore={message.tokensBefore} />;
 		}
-		const run = merged.get(index);
+		const joinedHere = joinedRun?.lead === index ? joinedRun : null;
+		const run = joinedHere ?? merged.get(index);
 		if (run) joinedUntil = run.last;
-		const blocks = run?.blocks ?? message.blocks;
+		const blocks = run?.blocks ?? restOf.get(index) ?? message.blocks;
 		const waitsHere = pendingApproval && blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
 		return (
 			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
@@ -1577,6 +1612,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					blocks={blocks}
 					scopes={run?.scopes}
 					batches={run?.batches}
+					streaming={joinedHere !== null && !!liveTurn?.open && liveSegments.length === 1 && joined === firstSegment?.blocks.length}
 					tools={tools}
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
@@ -1612,11 +1648,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		? liveSegments.flatMap((segment, index) => {
 				const last = index === liveSegments.length - 1;
 				const rows: ReactNode[] = [];
-				if (segment.blocks.length > 0)
+				const from = index === 0 && joinedRun ? joined : 0;
+				if (segment.blocks.length > from)
 					rows.push(
 						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
 							<ToolAbortRunContext.Provider value={liveTurn.runId}>
-								<AgentMessage blocks={segment.blocks} entryIds={segment.entryIds} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+								<AgentMessage blocks={from ? segment.blocks.slice(from) : segment.blocks} entryIds={from ? segment.entryIds.slice(from) : segment.entryIds} batches={from ? segment.batches.slice(from) : segment.batches} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
 							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
@@ -1649,7 +1686,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
-					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
+					<StepChoicesContext.Provider value={stepChoicesValue}>
+					<StoryPlaceContext.Provider value={storyPlace}>
 					<AnswerActionsContext.Provider value={answerActions}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
@@ -1688,7 +1726,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 								</StreamRow>
 							))}
 							{activity && !liveApproval && (
-								<StreamRow>
+								// Exactly where the turn's figures will stand: its end moves nothing.
+								<StreamRow className="harness-turn-status">
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
 								</StreamRow>
 							)}
@@ -1713,7 +1752,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									/>
 								</StreamRow>
 							)}
-							{!hasNewer && !recovery && !live && !discussed.quietEnd && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+							{!hasNewer && !recovery && !live && !discussed.quietEnd && shownEnd && shownEnd.outcome !== "settled" && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
 								<StreamRow>
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
@@ -1722,7 +1761,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						</div>
 					)}
 					</AnswerActionsContext.Provider>
-					</ToolStepChoicesContext.Provider>
+					</StoryPlaceContext.Provider>
+					</StepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
 					</RestartedSubagentsContext.Provider>

@@ -93,7 +93,7 @@ export function TurnStatus({ label, stats, receivedAt }: TurnStatusProps) {
 	});
 	return (
 		<p
-			className={`flex ${HARNESS_FIT} items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-2 text-sm-plus tabular-nums`}
+			className={`flex ${HARNESS_FIT} min-h-7 items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3 py-1 text-sm-plus tabular-nums`}
 			data-testid="harness-working"
 			title={stats ? turnDetail(t, stats) : undefined}
 		>
