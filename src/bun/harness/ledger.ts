@@ -13,7 +13,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
 import type { SubagentDetails } from "./subagents";
@@ -108,6 +108,13 @@ export interface LedgerPicture {
 	sha256: string;
 }
 
+export interface RunDecision {
+	decision: HarnessApprovalDecision;
+	calls: HarnessParked["calls"];
+	at: string;
+	clicked?: true;
+}
+
 export type LedgerRecord =
 	| { type: "planned-restart"; runId: string; at: string; point: PlannedRestart }
 	| { type: "restart-resumed"; runId: string; at: string }
@@ -144,6 +151,8 @@ export type LedgerRecord =
 			droppedSubagents?: string[];
 			/** Background commands started from it, the same. */
 			droppedCommands?: string[];
+			/** What the run was to tell the agent about its parked batch, decided at `at`; `clicked` with the approval's own buttons. */
+			decided?: RunDecision;
 			/** Written by dev3 before questions had records of their own: the waiting question the run was sent beside. */
 			question?: LegacyQuestion;
 			/** Also from then: the dismissed question the prompt told the model about. */

@@ -3140,7 +3140,8 @@ export class HarnessConversations {
 		entry.retry = options.retry;
 		entry.goOn = options.goOn;
 		entry.planned = options.planned;
-		if (newMessage && !edit) entry.input = { text: typed, images, pastes };
+		// The click's own prompt is kept too: a crash must not make the user click again.
+		if ((newMessage && !edit) || approval) entry.input = { text: typed, images, pastes };
 		if (!compact && !options.planned && !options.goOn && !options.retry?.entryId && !options.retry?.continuation) {
 			entry.shown = { text: clipPrompt(pieces ? typed : prompt), at: new Date().toISOString(), ...(parts ? { parts: parts.map(clipPart) } : {}), ...(images.length ? { images: images.length } : {}), ...(edit ? { replaces: edit.entryId } : {}) };
 		}

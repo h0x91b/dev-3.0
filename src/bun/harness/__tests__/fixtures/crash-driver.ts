@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildHarnessChunk } from "../../../../../scripts/build-harness-chunk";
-import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
+import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { reviewRpc } from "./review-rpc";
@@ -23,7 +23,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped", "approved", "denied"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
 /** The worker dies in a dev3 that goes on. */
@@ -33,6 +33,8 @@ const hasReminder = (scenario: Scenario) => scenario.startsWith("reminder");
 const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasReminder(scenario) || lostWorker(scenario);
 /** A peer's message and the user's own with two images in one turn; pi notes the resize of the large one. `imageHost` drives these. */
 const hasImages = (scenario: Scenario) => scenario.startsWith("images-");
+/** dev3 dies after the user's Run, inside the approved call, or after Don't run, inside the model's reply. `decidedHost` drives these. */
+const isDecided = (scenario: Scenario) => scenario === "approved" || scenario === "denied";
 const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
 const steered = (scenario: Scenario) => scenario === "steer" || scenario === "reminder-taken";
 
@@ -56,7 +58,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	const task = {
 		id: harnessConversationKey("task", scenario === "secondary" || scenario === "text-review" ? "other" : undefined),
 		worktreePath: join(dir, "worktree"), foreignCode: false, projectTrusted: true,
-		accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, model),
+		accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(isDecided(scenario) ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model),
 	};
 	const review = ["annotation", "text-review", "review-missing", "second-crash", "mixed"].includes(scenario);
 	const sent = review ? buildReviewPrompt([{
@@ -81,6 +83,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: () => worker.isAlive ? worker : (worker = newWorker()),
+		...(isDecided(scenario) ? { liveConfirmMs: 1, headSha: async () => "head" } : {}),
 		push: (event) => {
 			if (event.kind === "turn-ended") ended.resolve(event.error ?? event.outcome);
 		},
@@ -212,10 +215,30 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.equal(after.length, large ? 2 : 1);
 		assert.equal(after.filter(line => line.includes(prompt)).length, 1);
 	};
+	const decidedHost = async (phase: string) => {
+		if (phase === "send") {
+			await conversations.send(project, task, prompt);
+			assert.equal(await ended.promise, "settled");
+			const { approval } = await conversations.conversation(project, task);
+			assert.ok(approval && approval.reviewable && !approval.expired, JSON.stringify(approval));
+			const binding = { parkedAt: approval.parkedAt, argsHashes: approval.calls.map(call => call.argsHash) };
+			assert.deepEqual(await conversations.decide(project, task, binding, scenario === "approved"), { decided: true });
+			// The parent kills this process inside the approved call or the next model call.
+			await new Promise(() => {});
+		}
+		assert.equal(await conversations.recoverAtBoot(project, task), phase === "recover");
+		if (phase === "recover") assert.equal(await ended.promise, "settled");
+		assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 3);
+		assert.equal((await conversations.conversation(project, task)).approval, null);
+	};
 	const rpc = scenario === "annotation" ? await reviewRpc(project, task, deps) : null;
 	try {
 		if (isLate(scenario)) {
 			await lateHost(phase);
+			return;
+		}
+		if (isDecided(scenario)) {
+			await decidedHost(phase);
 			return;
 		}
 		if (hasImages(scenario)) {
@@ -296,7 +319,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	}
 }
 
-const missingResult = (scenario: Scenario) => isLate(scenario) || scenario === "ambiguous" || scenario === "review-missing" || pendingReminder(scenario);
+const missingResult = (scenario: Scenario) => isLate(scenario) || scenario === "ambiguous" || scenario === "review-missing" || scenario === "approved" || pendingReminder(scenario);
 
 async function prove(root: string, scenario: Scenario) {
 	const { spawn } = await import("../../../spawn");
@@ -318,6 +341,7 @@ async function prove(root: string, scenario: Scenario) {
 		if (n === 1) return "echo ran >> counter; echo incremented" + (scenario === "reminder-taken" ? "; sleep 1" : "") + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
 		if (steered(scenario) && n === 2) return "echo steered";
 		if (scenario === "worker-lost-twice" && n === 2) return "touch resumed; exec sleep 20";
+		if (scenario === "approved") return null;
 		if ((recheck && n === 2) || ((ambiguous || recheck) && n === beforeCrash + 1)) return "echo checked:$(wc -l < counter | tr -d ' ')";
 		if (n === beforeCrash || (n === 3 && scenario === "second-crash")) {
 			blocked.resolve();
@@ -359,6 +383,29 @@ async function prove(root: string, scenario: Scenario) {
 			assert.equal(wire.join("").split(readFileSync(join(dir, "second.png")).toString("base64")).length, 2);
 			assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, scenario === "images-small" ? 1 : 0);
 			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, one side effect, the request and both images once`);
+			return;
+		}
+		if (isDecided(scenario)) {
+			for (const phase of ["send", "recover", "reopen"]) {
+				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
+					cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
+				});
+				const timer = setTimeout(() => proc.kill("SIGTERM"), 45_000);
+				if (phase === "send") {
+					await Promise.race([blocked.promise, proc.exited.then(code => assert.fail(`Host exited before barrier: ${code}`))]);
+					proc.kill("SIGKILL");
+				}
+				const code = await proc.exited;
+				clearTimeout(timer);
+				release.resolve();
+				if (phase !== "send") assert.equal(code, 0, `${scenario}: ${phase} failed`);
+				assert.equal(existsSync(join(dir, "worktree/counter")) ? readFileSync(join(dir, "worktree/counter"), "utf8") : "", scenario === "approved" ? "ran\n" : "");
+			}
+			const wire = fake.requests[fake.requests.length - 1].raw.join("");
+			const told = scenario === "approved" ? "any of them may have run" : "did not approve the calls";
+			assert.equal(wire.split(told).length, 2);
+			assert.equal(wire.split(scenario === "approved" ? "I approved those calls" : "I did not approve those calls").length, 2);
+			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, went on by itself, the approved call ran ${scenario === "approved" ? "once" : "never"}`);
 			return;
 		}
 		if (isLate(scenario)) {
