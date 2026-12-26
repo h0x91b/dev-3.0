@@ -1,5 +1,7 @@
 # Identify human work in interrupted inbox turns
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/user-reviews-steer-a-running-turn.md`: a review is now filed as the user's own message (`user`), not marked `human`.
+
 ## Context
 
 A human review reaches the harness through the same inbox as handoffs and peer traffic. The original crash continuation in `decisions/2026/12/21/harness-crash-continuation.md` required a checkpoint that only direct sends received.

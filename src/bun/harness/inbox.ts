@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, HarnessSubagentWaitsPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, HarnessSubagentWaitsPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
@@ -45,6 +45,8 @@ export interface InboxMessage {
 	pieces?: PromptPiece[];
 	/** The user sent it while a restart kept turns from starting: until a run takes it, a stopped or failed run does not hold it. */
 	sent?: true;
+	/** The user sent it (Enter, a review), not queued it with Tab: a running turn takes it as soon as it takes steers. */
+	now?: true;
 }
 
 /**
@@ -70,7 +72,7 @@ export interface InboxLogRecord {
 	subagentRestart?: HarnessSubagentRestartPart;
 	/** One that waits for the user to choose who runs it: never a row of the queue either. */
 	subagentWaits?: HarnessSubagentWaitsPart;
-	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
+	/** The user's own act in a notice; an older dev3 also marked their reviews so. */
 	human?: true;
 	pieces?: PromptPiece[];
 	/** How many images the user's own message carries; an older dev3 recorded none. */
@@ -119,13 +121,13 @@ export class HarnessInboxFullError extends Error {
 	}
 }
 
-function logRecord(message: InboxMessage, origin?: HarnessInboxOrigin): InboxLogRecord {
+function logRecord(message: InboxMessage, origin?: HarnessAgentMessagePart): InboxLogRecord {
 	const sent = message.text.trim();
 	return {
 		id: message.id,
 		chars: sent.length,
 		sha256: inboxTextHash(sent),
-		...(origin === "user" ? { human: true as const } : origin ? { origin } : {}),
+		...(origin ? { origin } : {}),
 		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}), ...(message.images?.length ? { images: message.images.length } : {}) } : {}),
 	};
 }
@@ -160,12 +162,13 @@ let lastStamp = 0;
 /**
  * Queues `text`; the name sorts by arrival, and an exclusive create never overwrites another message.
  * `first` puts it ahead of everything already waiting (a task's description, decision B). `user` files the user's own
- * message, under the composer's limits instead of the traffic bound. `id` is the sender's own, for a repeatable delivery.
+ * message, under the composer's limits instead of the traffic bound; `read` names those a running turn took already, which
+ * wait for nothing. `id` is the sender's own, for a repeatable delivery.
  */
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; sent?: boolean } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; sent?: boolean; now?: boolean; read?: ReadonlySet<string> } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -175,7 +178,8 @@ export function enqueueInbox(
 	let count = 0;
 	for (const name of files) {
 		// Each bound counts its own kind: the user's images never starve traffic, nor traffic the user.
-		if ((log.get(inboxFileId(name) ?? "")?.user === true) !== own) continue;
+		const filed = inboxFileId(name) ?? "";
+		if ((log.get(filed)?.user === true) !== own || options.user?.read?.has(filed)) continue;
 		count++;
 		try {
 			bytes += statSync(join(inboxPath(dir), name)).size;
@@ -189,7 +193,7 @@ export function enqueueInbox(
 		id: options.id ?? randomUUID(),
 		at: now.toISOString(),
 		text,
-		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.sent ? { sent: true as const } : {}) } : {}),
+		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.sent ? { sent: true as const } : {}), ...(options.user?.now ? { now: true as const } : {}) } : {}),
 	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.

@@ -76,6 +76,6 @@ it("records only a message the user sent as the user's own words, never one with
 	signedIn("api_key");
 	await sendMessageImmediately(task, "rebase finished", null, null);
 	await sendMessageImmediately(task, "look at the shard", null, null, { origin: "user" });
-	const log = readFileSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_LOG_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { human?: true });
-	expect(log.map(({ human }) => human ?? false)).toEqual([false, true]);
+	const log = readFileSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_LOG_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { user?: true });
+	expect(log.map(({ user }) => user ?? false)).toEqual([false, true]);
 });

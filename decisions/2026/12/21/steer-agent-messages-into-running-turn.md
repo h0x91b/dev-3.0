@@ -1,5 +1,7 @@
 # Other agents' messages steer a running harness turn
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/user-reviews-steer-a-running-turn.md`: the user's reviews, which arrived as traffic without a sender, now steer as the user's own messages.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/own-reminders-steer-a-running-turn.md`: the agent's own reminders now have a recorded sender and steer too, and a steer pi never stored before a hard crash goes back to the queue.
 
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: a run that asked goes on, so it takes agent steers like any other run.

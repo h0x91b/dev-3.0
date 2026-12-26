@@ -3,7 +3,7 @@ import { Utils } from "../electrobun-platform";
 import { onLiveStoreChange } from "../live-artifact-store";
 import { LiveOpError, runLiveOp } from "../live-artifact-ops";
 import { adoptLivePage } from "../live-artifact-handlers";
-import { findLiveTask as findTask, liveArtifactUrlFor, liveSendToAgent as sendToAgent } from "../live-artifact-url";
+import { findLiveTask as findTask, liveArtifactUrlFor, viewerSendToAgent as sendToAgent } from "../live-artifact-url";
 import { getPushMessage, log } from "./shared";
 
 /** Renderer-side routes of the Live Artifact: the viewer's frame transport, Make live, Open in browser. */

@@ -219,11 +219,12 @@ async function deliverToTarget(
 	sender?: ExternalSenderStamp,
 	releaseCheck?: AgentPromptReleaseCheck,
 	fromCli = false,
+	fromPage = false,
 ): Promise<TargetDelivery> {
 	const arrivedAt = Date.now();
 	const release = isPeerTraffic(message, sender, fromCli) ? await takePeerTurn(task.id) : null;
 	try {
-		const sent = await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release });
+		const sent = await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release }, fromPage);
 		if (sent.delivery.status !== "not-delivered") noteNewWork(task, message, !!sender || fromCli);
 		return sent;
 	} finally {
@@ -239,6 +240,7 @@ async function deliverInTurn(
 	sender: ExternalSenderStamp | undefined,
 	releaseCheck: AgentPromptReleaseCheck | undefined,
 	turn: { arrivedAt: number; release: () => void } | null,
+	fromPage: boolean,
 ): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote.
@@ -315,7 +317,7 @@ async function deliverInTurn(
 				.finally(() => lease.release());
 		}
 		: undefined;
-	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
+	const harnessOrigin = harness ? fromPage ? "user" : harnessMessageOrigin(task, message, sender) : undefined;
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
 		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
@@ -1010,6 +1012,8 @@ export async function sendMessageImmediately(
 		reminder?: ReplyReminderRequest | null;
 		/** Sent with `dev3 message`: agent traffic even when no sender could be identified. */
 		fromCli?: boolean;
+		/** Sent from a live page in a browser tab: a conversation takes it like the user's Enter, no record calls it theirs. */
+		fromPage?: boolean;
 	} = {},
 ): Promise<SentMessage> {
 	const { resolves, reminder } = opts;
@@ -1076,7 +1080,7 @@ async function sendNow(
 		...(startsReminder ? { startsReminder } : {}),
 		...(opts.resolves ? { resolves: opts.resolves.id } : {}),
 	};
-	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli, opts.fromPage);
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.

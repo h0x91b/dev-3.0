@@ -1,5 +1,7 @@
 # The agent's own reminders steer a running harness turn
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/user-reviews-steer-a-running-turn.md`: the user's "Send later" steers once it is due, and a message of theirs that a crash returned goes into the resumed run.
+
 ## Context
 
 A dev3 Agent that scheduled `dev3 message --in` to itself found the reminders under "Up next" as anonymous "Agent message"

@@ -6,8 +6,14 @@ import { ensureLiveServer, findTokenOnDisk, liveTokenFor } from "./live-artifact
 /** Wiring between the live server and the app's data. No Electrobun import, so the CLI socket server can use it. */
 
 // Loaded on first send: the scheduler pulls in the terminal stack, which a URL lookup never needs.
-export const liveSendToAgent: LiveAgentSender = async (task, text) =>
-	(await import("./scheduled-message-scheduler")).sendMessageImmediately(task, text, null, null, { hold: false });
+const send = async (...[task, text, opts]: [Task, string, { origin: "user" } | { fromPage: true }]) =>
+	(await import("./scheduled-message-scheduler")).sendMessageImmediately(task, text, null, null, { hold: false, ...opts });
+
+/** The user's click in dev3's own viewer. */
+export const viewerSendToAgent: LiveAgentSender = (task, text) => send(task, text, { origin: "user" });
+
+/** The page in a browser tab: any local process can call that server, so nothing here proves the user. */
+const tabSendToAgent: LiveAgentSender = (task, text) => send(task, text, { fromPage: true });
 
 async function allProjects(): Promise<Project[]> {
 	return [...await data.loadProjects(), ...await data.loadVirtualProjects()];
@@ -26,7 +32,7 @@ export async function findLiveTask(taskId: string, projectId?: string): Promise<
 /** `http://127.0.0.1:<port>/<token>/` — starts the loopback server on first use. */
 export function liveArtifactUrlFor(project: Project, task: Task): string {
 	const port = ensureLiveServer({
-		sendToAgent: liveSendToAgent,
+		sendToAgent: tabSendToAgent,
 		resolveToken: async (token) => {
 			const entry = findTokenOnDisk(token, await allProjects());
 			if (!entry) return null;

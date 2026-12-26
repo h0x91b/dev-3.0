@@ -234,7 +234,7 @@ async function sendAgentMessageNow(params: { taskId: string; projectId: string; 
 	const task = await data.getTask(project, params.taskId);
 	// `origin: "user"` is provable here and only here-and-alike: this handler exists
 	// solely to serve a click in the app's own UI. Nothing infers it from the null
-	// sender, which artifact submits and dev3 hand-offs also have.
+	// sender, which dev3 hand-offs also have.
 	return sentAgentMessage(await sendMessageImmediately(task, params.text, null, null, { hold: false, origin: "user" }));
 }
 
