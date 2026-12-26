@@ -4,7 +4,7 @@
  * output never reaches dev3's main thread. decisions/2026/12/24/background-bash-commands.md
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, writeSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
@@ -107,6 +107,22 @@ export function readableOutput(bytes: Uint8Array): string {
 		.replace(/\r+\n/g, "\n")
 		.replace(/[^\n]*\r(?=[^\n])/g, "")
 		.replace(/[\x00-\x08\x0b-\x1f\ufff9-\ufffb]/g, "");
+}
+
+/** What its log still holds of a command nobody watched to its end. A log that is gone says nothing. */
+export function loggedOutput(path: string): CommandOutput {
+	let file: number | undefined;
+	try {
+		file = openSync(path, "r");
+		const { size } = fstatSync(file);
+		const tail = Buffer.alloc(Math.min(size, DEFAULT_ENGINE_LIMITS.tailBytes));
+		const read = readSync(file, tail, 0, tail.length, size - tail.length);
+		return { text: readableOutput(tail.subarray(0, read)), bytes: size, dropped: 0 };
+	} catch {
+		return NO_OUTPUT;
+	} finally {
+		if (file !== undefined) closeSync(file);
+	}
 }
 
 /**

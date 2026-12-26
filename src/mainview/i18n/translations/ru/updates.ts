@@ -154,6 +154,7 @@ const updates = {
 	"update.waitingBody_few": "dev3 перезапустится сам, когда {count} чата dev3 Agent закончат ходы и 30 секунд никто не будет печатать. Ходы не обрываются.",
 	"update.waitingBody_many": "dev3 перезапустится сам, когда {count} чатов dev3 Agent закончат ходы и 30 секунд никто не будет печатать. Ходы не обрываются.",
 	"update.waitingBody_other": "dev3 перезапустится сам, когда {count} чатов dev3 Agent закончат ходы и 30 секунд никто не будет печатать. Ходы не обрываются.",
+	"update.waitingCommandsBody": "Обновление держат только фоновые команды чатов dev3 Agent. dev3 ждёт их не дольше 10 минут, потом перезапуск их остановит.",
 	"update.waitingTypingChip": "Ждём паузы в наборе",
 	"update.waitingTypingBody": "Чаты dev3 Agent закончили. dev3 перезапустится, когда 30 секунд никто не будет печатать.",
 	"launchLocation.waitingOther": "Копия на месте. dev3 сейчас откроется из неё.",

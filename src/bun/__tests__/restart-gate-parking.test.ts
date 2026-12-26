@@ -2,6 +2,9 @@
  * A restart a person asked for against chats at work, on a synthetic clock with the host's real heartbeat reading.
  * A chat is its loop only: a model request, then a tool batch that completes `everyMs` later and asks the gate to pause.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../logger", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -9,6 +12,8 @@ vi.mock("../data", () => ({ getProject: vi.fn(), addTaskFocusMs: vi.fn() }));
 vi.mock("../user-activity", () => ({ getUserIdleSeconds: vi.fn() }));
 
 import { msUntilClientsQuiet, pagesHoldingDrafts, recordClientBeat, resetClientBeats } from "../focus-tracker";
+import { CommandDesk } from "../harness/command-desk";
+import type { CommandEnd } from "../harness/command-process";
 import { type Lease, RESTART_TYPING_QUIET_MS, RestartGate } from "../restart-gate";
 import type { RestartSource } from "../../shared/restart-wait";
 
@@ -146,3 +151,58 @@ describe("a restart a person asked for pauses the agents and waits for the perso
 	});
 });
 
+
+describe("an automatic update waits for background commands, ten minutes at most", () => {
+	let dir: string;
+	beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "dev3-update-wait-"))));
+	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	/** One chat works through 20 s batches while a command of another one runs. */
+	async function building() {
+		const gate = hostGate();
+		const ends = new Map<string, (end: CommandEnd) => void>();
+		const stop = vi.fn();
+		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, detach: () => {} } });
+		gate.subscribe((state) => desk.restartChanged(gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits"));
+		const start = (command: string) => desk.start(
+			{ projectId: "p2", key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
+			"run", { action: "start", toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] } },
+		);
+		const end = (command: string) => ends.get(command)!({ cause: "exited", exitCode: 0, durationMs: 1, output: { text: "", bytes: 0, dropped: 0 } });
+		await start("build");
+		const works = chat(gate, "harness:p1:t1", 20_000);
+		const perform = restarted();
+		await wait(MIN);
+		gate.requestRestart({ source: "update-auto", perform });
+		return { gate, start, end, stop, works, perform };
+	}
+
+	it("the other chat works on, a later command adds no time, and past the ten minutes it pauses and dev3 restarts", async () => {
+		const { start, stop, works, perform } = await building();
+		await wait(9 * MIN);
+		await start("late");
+		await wait(MIN - 2_000);
+		expect(works).toMatchObject({ batches: 32, thaws: 0, parkedAt: null });
+		expect(perform).not.toHaveBeenCalled();
+		await wait(22_000);
+		expect(works).toMatchObject({ thaws: 0, commits: 1 });
+		expect(perform).toHaveBeenCalledOnce();
+		expect(stop).not.toHaveBeenCalled();
+	});
+
+	it("restarts at the next batch once the commands end, and lets a paused chat go on when another starts", async () => {
+		const { gate, start, end, works, perform } = await building();
+		const other = gate.hold("harness:p3:t3");
+		end("build");
+		await wait(20_000);
+		expect(works.parkedAt).not.toBeNull();
+		await start("again");
+		expect(works).toMatchObject({ thaws: 1, parkedAt: null });
+		other.release();
+		await wait(MIN);
+		expect(perform).not.toHaveBeenCalled();
+		end("again");
+		await wait(21_000);
+		expect(perform).toHaveBeenCalledOnce();
+	});
+});

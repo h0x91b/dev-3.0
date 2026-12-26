@@ -2272,7 +2272,7 @@ export class HarnessConversations {
 			projectId: project.id,
 			key: task.id,
 			dir: this.dir(project, task.id),
-			lease: () => this.gate.hold(this.workKey(project.id, task.id)),
+			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
 			ended: () => this.deliverNotices(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),

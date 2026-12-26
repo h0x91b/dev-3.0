@@ -137,6 +137,7 @@ const updates = {
 	"update.waitingOtherBody": "O dev3 está terminando uma tarefa curta própria, como entregar uma mensagem. Ele reinicia logo depois.",
 	"update.waitingBody_one": "O dev3 reinicia sozinho quando {count} chat do dev3 Agent terminar o turno e ninguém digitar por 30 segundos. O turno não é cortado.",
 	"update.waitingBody_other": "O dev3 reinicia sozinho quando {count} chats do dev3 Agent terminarem os turnos e ninguém digitar por 30 segundos. Os turnos não são cortados.",
+	"update.waitingCommandsBody": "Só comandos em segundo plano dos chats do dev3 Agent seguram a atualização. O dev3 espera por eles no máximo 10 minutos; depois, a reinicialização os interrompe.",
 	"update.waitingTypingChip": "Aguardando uma pausa",
 	"update.waitingTypingBody": "Os chats do dev3 Agent terminaram. O dev3 reinicia quando ninguém digitar por 30 segundos.",
 	"launchLocation.waitingOther": "A cópia já está no lugar. O dev3 abre por ela em um instante.",
