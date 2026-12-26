@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-26 by `decisions/2026/12/26/user-reviews-steer-a-running-turn.md`: a review is now filed as the user's own message (`user`), not marked `human`.
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/every-interrupted-turn-goes-on.md`: a turn no human wrote or steered goes on after a crash too. How a message's author is known stands.
+
 ## Context
 
 A human review reaches the harness through the same inbox as handoffs and peer traffic. The original crash continuation in `decisions/2026/12/21/harness-crash-continuation.md` required a checkpoint that only direct sends received.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { permanentFailure, transientFailure, TurnRetries, waitToRetry } from "../retry";
+import { MAX_HELD_WAIT_MS, permanentFailure, ResumeLane, transientFailure, TurnRetries, waitToRetry } from "../retry";
 
 afterEach(() => vi.useRealTimers());
 
@@ -33,4 +33,12 @@ describe("one automatic retry budget", () => {
 		await waiting;
 		expect(vi.getTimerCount()).toBe(0);
 	});
+});
+
+it("brings the chats of one crash back in batches, and all within the time a turn may wait", () => {
+	const lane = new ResumeLane();
+	const waits = Array.from({ length: 200 }, () => lane.next(1_000_000));
+	expect(waits.slice(0, 6)).toEqual([0, 0, 0, 0, 1_500, 1_500]);
+	expect(Math.max(...waits)).toBeLessThan(MAX_HELD_WAIT_MS - 15_000 + 1);
+	expect(lane.next(2_000_000)).toBe(0);
 });

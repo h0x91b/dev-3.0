@@ -662,9 +662,9 @@ describe("harness conversations", () => {
 			const { target, runId } = await interruptedStream([id]);
 			const { conversations } = service();
 			expect(await conversations.retry(project, target, runId)).toBe(false);
-			expect(await conversations.recoverAtBoot(project, target)).toBe(state === "human");
+			expect(await conversations.recoverAtBoot(project, target)).toBe(state !== "changed");
 			await tick(1000);
-			if (state === "human") {
+			if (state !== "changed") {
 				expect(requests[1]).toMatchObject({ prompt: "", continuation: { entryId: "u" } });
 				expect(requests[1].images).toBeUndefined();
 				release();

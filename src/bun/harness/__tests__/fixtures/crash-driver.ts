@@ -261,35 +261,20 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.ok(!latestRun(before)?.end);
 			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || steered(scenario) ? 2 : 1);
 		}
-		const expected = phase === "recover" && scenario !== "peer" && scenario !== "reminder-peer";
+		const expected = phase === "recover";
 		if (rpc) await rpc.drainHarnessInbox(ids, true);
 		else assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
-		if (scenario === "reminder-peer") {
-			// Nobody typed this run's prompt, so dev3 does not go on by itself: the reminder starts the next turn.
-			assert.equal((await conversations.conversation(project, task)).queued, phase === "recover" ? 1 : 0);
-			await conversations.drain(project, task, { respectHold: true });
-			if (phase === "recover") assert.equal(await ended.promise, "settled");
-			const said = entries().filter(e => e.message?.role === "user");
-			assert.equal(said.length, 2);
-			assert.ok(JSON.stringify(said[1].message.content).includes(reminder));
-			assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 2);
-			return;
-		}
 		const rows = entries();
 		if (!expected) assert.deepEqual(rows, original);
 		const users = rows.filter(e => e.message?.role === "user");
 		// The reminder pi never took before the crash is the only new user message, and it comes once.
-		const late = scenario === "reminder-pending" && phase === "recover";
+		const late = pendingReminder(scenario) && phase === "recover";
 		assert.deepEqual(late ? users.slice(0, 1) : users, original.filter(e => e.message?.role === "user"));
-		assert.equal(users.length, steered(scenario) || scenario === "reminder-pending" ? 2 : 1);
+		assert.equal(users.length, steered(scenario) || pendingReminder(scenario) ? 2 : 1);
 		if (hasReminder(scenario)) {
 			assert.equal(rows.filter(e => e.message?.role === "user" && JSON.stringify(e.message.content).includes(reminder)).length, 1);
 			assert.equal((await conversations.conversation(project, task)).queued, 0);
-		}
-		if (scenario === "peer") {
-			assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 1);
-			return;
 		}
 		const content = users[0].message.content;
 		assert.equal(typeof content === "string" ? content : content[0].text,
@@ -416,11 +401,11 @@ async function prove(root: string, scenario: Scenario) {
 				clearTimeout(timer);
 			}
 			assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
-			assert.equal(fake.requests.length, beforeCrash + (phase === "send" || scenario === "peer" ? 0 : ambiguous || recheck ? 2 : 1));
-			if (phase !== "send" && scenario !== "peer") {
+			assert.equal(fake.requests.length, beforeCrash + (phase === "send" ? 0 : ambiguous || recheck ? 2 : 1));
+			if (phase !== "send") {
 				const wire = fake.requests[beforeCrash].raw;
 				assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
-				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, scenario === "reminder-peer" ? 0 : 1);
+				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, 1);
 				if (scenario === "queued" || scenario === "steer") {
 					assert.equal(wire.join("").split(png).length, 2);
 					assert.equal(wire.join("").split("pasted context").length, 2);

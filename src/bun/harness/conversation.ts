@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { releasedWork, workBeside, type WorkBeside } from "./beside";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
-import { noAnswer } from "./retry";
+import { noAnswer, ResumeLane } from "./retry";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
@@ -714,6 +714,7 @@ const windowLimit = (model: string, contextWindow: number) =>
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
+	private readonly resumes = new ResumeLane();
 	/** The context list being written, by task. */
 	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
@@ -2971,7 +2972,9 @@ export class HarnessConversations {
 		// Transfer the in-process reservation straight to send (it claims synchronously). The disk lock arbitrates other hosts.
 		if (previous) this.turns.delete(task.id);
 		// A legacy user message is already in the session. The worker checks its entry id before continuing.
-		await this.send(project, live, input?.text ?? "", { ...input, retry: { ...target.plan, automatic } });
+		// A crash took many chats at once: they must not all come back in one moment.
+		const later = automatic && target.view.reason !== "provider" ? this.resumes.next() : 0;
+		await this.send(project, live, input?.text ?? "", { ...input, retry: { ...target.plan, automatic, ...(later && target.plan.due ? { due: target.plan.due + later } : {}) } });
 		return true;
 	}
 
