@@ -142,7 +142,7 @@ export function HarnessUnroutedNotes({ unrouted, accounts, model, onSignIn }: Un
 					</button>
 				</div>
 			))}
-			{model && without.map(({ account, reason }) => {
+			{model && without.map(({ account, reason, twin }) => {
 				const provider = harnessProviderName(providerFamily(model.provider));
 				const serving = reason === "no-model" ? signInOf(account.signIns, model.provider) : null;
 				return (
@@ -150,7 +150,7 @@ export function HarnessUnroutedNotes({ unrouted, accounts, model, onSignIn }: Un
 						<span className="flex min-w-0 flex-1 flex-col gap-0.5 opacity-80">
 							<HarnessAccountIdentity account={account} signIns={serving ? [serving] : (account.signIns ?? [])} ordinal={accountOrdinal(accounts, account, serving ? model.provider : null)} />
 							<span className="text-fg-2 text-pretty">
-								{reason === "signed-out" ? t("harness.accountRowSignedOut") : reason === "no-sign-in" ? t("harness.withoutSignIn", { provider }) : t("harness.withoutModel", { model: model.label })}
+								{reason === "signed-out" ? t("harness.accountRowSignedOut") : twin ? t("harness.accountOffersOnBedrock", { model: twin.name }) : reason === "no-sign-in" ? t("harness.withoutSignIn", { provider }) : t("harness.withoutModel", { model: model.label })}
 							</span>
 						</span>
 						{reason !== "no-model" && (

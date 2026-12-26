@@ -159,7 +159,7 @@ async function waitForLoad() {
 
 /** Wait for the agents category to finish rendering its library. */
 async function waitForAgentLibrary() {
-	await screen.findByText("Model:");
+	await screen.findByText("Show launch command");
 	await waitFor(() => {
 		expect(document.getElementById("agent-library-agent")).not.toBeNull();
 	});
@@ -294,7 +294,7 @@ describe("GlobalSettings", () => {
 			const user = userEvent.setup();
 			renderGlobalSettings("agents");
 			await waitForLoad();
-			await screen.findByText("Model:");
+			await screen.findByText("Show launch command");
 
 			// Provider picker starts on Claude (agent-1); switch to Codex (agent-2).
 			await pickFromSelect(user, "default-agent-harness", "Codex");

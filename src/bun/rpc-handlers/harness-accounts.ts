@@ -179,7 +179,6 @@ export const harnessAccountsHandlers = {
 		signIns.answer(params.sessionId, params.promptId, params.value, params.env);
 	},
 	async listAwsProfiles(params: { configFile?: string | null }): Promise<AwsProfileList> {
-		requireOn();
 		return listAwsProfiles(params.configFile);
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {

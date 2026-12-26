@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { findAgentConfig } from "../../shared/agent-live-models";
 import type { AgentCheckResult, CodingAgent } from "../../shared/types";
 import { useT } from "../i18n";
 
@@ -21,7 +22,7 @@ export function findMissingVariantAgent(
 	for (const variant of variants) {
 		const agent = agents.find((a) => a.id === variant.agentId);
 		if (!agent) continue;
-		const config = agent.configurations.find((c) => c.id === variant.configId);
+		const config = findAgentConfig(agent, variant.configId);
 		if (config?.baseCommandOverride) continue;
 		const check = availability.find((a) => a.agentId === agent.id);
 		if (check && !check.installed) return { agent, check };

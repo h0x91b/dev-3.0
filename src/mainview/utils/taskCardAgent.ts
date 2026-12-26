@@ -1,6 +1,7 @@
 import { findAgentConfig } from "../../shared/agent-live-models";
 import type { CodingAgent, Task } from "../../shared/types";
 import { resolveAgentLauncherIcon } from "../components/AgentLauncherBadge";
+import { configNameWithGeo } from "./bedrock-geo";
 import { taskShownAgentIds } from "../../shared/task-running-agent";
 import { DEV3_AGENT_ID, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
 
@@ -27,7 +28,7 @@ export function taskCardAgent(task: Pick<Task, "agentId" | "configId" | "worktre
 		? findAgentConfig(agent, configId)
 		: agent?.configurations.find((c) => c.id === agent.defaultConfigId) ?? agent?.configurations[0];
 	const configLabel = agentConfig
-		? (agentConfig.model ? `${agentConfig.name} · ${agentConfig.model}` : agentConfig.name)
+		? (agentConfig.model ? `${configNameWithGeo(agentConfig)} · ${agentConfig.model}` : configNameWithGeo(agentConfig))
 		: agent?.name ?? "";
 	return { agent, agentConfig: agentConfig ?? null, configLabel, hasLauncherIcon };
 }
