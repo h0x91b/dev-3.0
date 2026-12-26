@@ -22,14 +22,14 @@ function ProviderIcon({ provider }: { provider?: string | null }) {
 }
 
 /** Whose sign-in it is. What the provider did not say is said to be unknown, never left to be guessed. */
-function signInOwner(t: TFunction, { email, awsProfile, team }: HarnessSignIn): { name: AccountNamePart; organization: AccountNamePart | null } {
+function signInOwner(t: TFunction, { email, awsProfile, team, signInAgain }: HarnessSignIn): { name: AccountNamePart; organization: AccountNamePart | null } {
 	const known = email ?? (awsProfile ? t("harness.accountAwsProfile", { profile: awsProfile }) : null);
 	const organization = !team
 		? (email ? { text: t("harness.accountTeamUnknown"), isPrivate: false } : null)
 		: team.kind === "team" && team.name
 			? { text: team.name, isPrivate: true }
 			: { text: t(team.kind === "personal" ? "harness.accountPersonal" : "harness.accountUnnamedTeam"), isPrivate: false };
-	return { name: known ? { text: known, isPrivate: true } : { text: t(team ? "harness.accountEmailUnknown" : "harness.accountUnknown"), isPrivate: false }, organization };
+	return { name: known ? { text: known, isPrivate: true } : { text: t(signInAgain ? "harness.accountSignInAgain" : team ? "harness.accountEmailUnknown" : "harness.accountUnknown"), isPrivate: false }, organization };
 }
 
 interface IdentityProps {

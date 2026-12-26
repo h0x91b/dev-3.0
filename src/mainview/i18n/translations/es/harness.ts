@@ -176,6 +176,7 @@ const harness = {
 	"harness.accountTeam": "{team} (equipo)",
 	"harness.accountUnnamedTeam": "Espacio de trabajo de equipo",
 	"harness.accountUnknown": "sin correo ni equipo conocidos",
+	"harness.accountSignInAgain": "vuelve a iniciar sesión para ver el correo",
 	"harness.accountTeamUnknown": "equipo desconocido",
 	"harness.accountEmailUnknown": "correo desconocido",
 	"harness.accountOwnName": "«{name}»",

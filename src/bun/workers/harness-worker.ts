@@ -33,6 +33,7 @@ import { subscriptionProviders } from "../harness/meter";
 import { astraMost } from "../../shared/harness-context-budget";
 import { isChatgptAstra } from "../../shared/harness-context-limits";
 import { probeMcpServer } from "../harness/mcp-turn";
+import { watchIdTokens } from "../harness/profile-store";
 import { catalogAuth, guardProviderAuth, providerAuthState } from "../harness/provider-auth";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
@@ -92,6 +93,7 @@ const spawns = {
 	bun: typeof Bun === "undefined" ? undefined : Bun,
 };
 inheritWorkerEnvInSpawns(spawns, process.env, () => config.syncCommandLimitMs?.[codeLoads > 0 ? "loading" : "usual"]);
+watchIdTokens(config.agentDir);
 watchWorkerCommands(spawns, (note) => post({ type: "command", ...note }));
 
 function post(message: WorkerToHost): void {

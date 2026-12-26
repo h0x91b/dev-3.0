@@ -22,6 +22,8 @@ export interface AccountLabelWords {
 	unnamedTeam: string;
 	/** Said instead of a bare provider word. */
 	unknown: string;
+	/** The same, where signing in again would tell. */
+	signInAgain: string;
 	ownName: (name: string) => string;
 }
 
@@ -70,7 +72,7 @@ export function signInFacts(words: AccountLabelWords, signIn: HarnessSignIn): Ac
 		...(awsProfile ? [{ text: words.awsProfile(awsProfile), private: true as const }] : []),
 		...(team ? [team.kind === "personal" ? { text: words.personal } : team.name ? { text: words.team(team.name), private: true as const } : { text: words.unnamedTeam }] : []),
 	];
-	return [{ text: signIn.type === "api_key" && !awsProfile ? words.apiKey(name) : name }, ...(whose.length ? whose : [{ text: words.unknown }])];
+	return [{ text: signIn.type === "api_key" && !awsProfile ? words.apiKey(name) : name }, ...(whose.length ? whose : [{ text: signIn.signInAgain ? words.signInAgain : words.unknown }])];
 }
 
 /** The account as it serves `provider`; without one, everything it is signed in with. */
@@ -82,7 +84,7 @@ export function accountLabel(words: AccountLabelWords, account: NamedAccount, pr
 	if (!named.length && !provider) return { signIns: [[{ text: own ?? account.label, private: true }]], ownName: null };
 	const signIns: AccountLabelPart[][] = named.length ? named.map((signIn) => signInFacts(words, signIn)) : [[{ text: harnessProviderName(provider!) }, { text: words.unknown }]];
 	// People name an account by its email: beside it "no email known" would read as nonsense.
-	const facts = own?.includes("@") ? signIns.map((parts) => parts.filter((part) => part.text !== words.unknown)) : signIns;
+	const facts = own?.includes("@") ? signIns.map((parts) => parts.filter((part) => part.text !== words.unknown && part.text !== words.signInAgain)) : signIns;
 	return { signIns: facts, ownName: own && !named.some((signIn) => signIn.email === own) ? own : null };
 }
 

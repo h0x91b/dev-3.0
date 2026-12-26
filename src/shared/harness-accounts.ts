@@ -20,6 +20,8 @@ export interface HarnessSignIn {
 	planLabel?: string;
 	/** The AWS profile a Bedrock sign-in uses. Masked too: it often names a company. */
 	awsProfile?: string;
+	/** Signed in before dev3 kept whose it is: the next sign-in, or a token renewal, can tell. */
+	signInAgain?: true;
 }
 
 /** A sign-in without its email: enough to name what the account is signed in with. */
@@ -202,7 +204,7 @@ export function parseHarnessSignIns(json: unknown): HarnessSignIn[] {
 }
 
 /** Claims of a JWT, without checking it: only read for display. */
-function jwtClaims(token: unknown): Record<string, unknown> | null {
+export function jwtClaims(token: unknown): Record<string, unknown> | null {
 	if (typeof token !== "string") return null;
 	const payload = token.split(".")[1];
 	if (!payload) return null;
@@ -222,19 +224,31 @@ export function chatgptTeam(plan: unknown): SignInTeam | null {
 	return typeof plan !== "string" || !plan ? null : { kind: PERSONAL_CHATGPT_PLANS.has(plan) ? "personal" : "team" };
 }
 
-/**
- * Whose OAuth sign-in it is, from what it stores: an email pi kept, else the token's own claims (OpenAI keeps the email
- * and the plan under claims of its own); a Copilot sign-in on a company's GitHub names that company's domain.
- */
-function oauthOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "email" | "team" | "planLabel"> {
-	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
+type SignInOwner = Pick<HarnessSignIn, "email" | "team" | "planLabel">;
+
+/** Whose a token is, by its own claims (OpenAI keeps the email and the plan under claims of its own). */
+export function claimsOwner(claims: Record<string, unknown> | null): SignInOwner {
 	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
 	const plan = (claims?.["https://api.openai.com/auth"] as { chatgpt_plan_type?: unknown } | undefined)?.chatgpt_plan_type;
-	const email = [credential.email, profile?.email, claims?.email].find((value): value is string => typeof value === "string" && value.includes("@"));
-	const company = typeof credential.enterpriseUrl === "string" ? credential.enterpriseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
-	const team: SignInTeam | null = company ? { kind: "team", name: company } : chatgptTeam(plan);
+	const email = [profile?.email, claims?.email].find(isEmail);
+	const team = chatgptTeam(plan);
 	const planLabel = typeof plan === "string" ? codexPlanLabel(plan) : null;
 	return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...(planLabel ? { planLabel } : {}) };
+}
+
+const isEmail = (value: unknown): value is string => typeof value === "string" && value.includes("@");
+
+/**
+ * Whose OAuth sign-in it is, from what it stores: an email pi kept, else the token's own claims; a Copilot sign-in on a
+ * company's GitHub names that company's domain.
+ */
+function oauthOwner(credential: Record<string, unknown>): SignInOwner {
+	const company = typeof credential.enterpriseUrl === "string" ? credential.enterpriseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
+	return {
+		...claimsOwner(jwtClaims(credential.access) ?? jwtClaims(credential.idToken)),
+		...(isEmail(credential.email) ? { email: credential.email } : {}),
+		...(company ? { team: { kind: "team" as const, name: company } } : {}),
+	};
 }
 
 function keyOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "awsProfile"> {

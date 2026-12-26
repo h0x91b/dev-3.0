@@ -15,7 +15,7 @@ import { contextPoints, type HarnessContextLimitsSetting, type HarnessContextLim
 import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
-import { readProfiles } from "./account-profile";
+import { oauthAccessTokens, openaiProfile, readProfiles } from "./profile-store";
 import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
 
@@ -167,7 +167,10 @@ export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	const looked = readProfiles(dir);
 	return signIns.map((signIn) => {
 		if (signIn.type !== "oauth") return signIn;
-		const { email, team, planLabel } = looked[signIn.provider] ?? {};
+		const chatgpt = signIn.provider === "openai";
+		const profile = chatgpt ? openaiProfile(looked, oauthAccessTokens(dir).openai?.access) : looked[signIn.provider];
+		if (chatgpt && !profile && !signIn.email) return { ...signIn, signInAgain: true };
+		const { email, team, planLabel } = profile ?? {};
 		return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...(planLabel ? { planLabel } : {}), ...signIn };
 	});
 }

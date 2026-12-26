@@ -157,7 +157,7 @@ export function supersededKeys(rows: readonly ModelEntry[]): Set<string> {
 	return new Set(classed.filter((old) => classed.some((other) => other.gptClass === old.gptClass && compareVersions(other.version, old.version) > 0)).map(({ row }) => row.key));
 }
 
-const BARE_WORDS: AccountLabelWords = { apiKey: (provider) => `${provider} key`, awsProfile: String, personal: "", team: String, unnamedTeam: "", unknown: "", ownName: String };
+const BARE_WORDS: AccountLabelWords = { apiKey: (provider) => `${provider} key`, awsProfile: String, personal: "", team: String, unnamedTeam: "", unknown: "", signInAgain: "", ownName: String };
 
 /** What an account is signed in with and the user's own name for it, without whose sign-in it is. */
 function bareName(account: NamedAccount, provider: string | null): string {

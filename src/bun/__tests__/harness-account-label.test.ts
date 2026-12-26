@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type AccountLabelWords, accountLabel } from "../../shared/harness-account-label";
 import { chatgptTeam, type HarnessSignIn } from "../../shared/harness-accounts";
 
-const words: AccountLabelWords = { apiKey: (p) => `${p} API key`, awsProfile: (p) => `AWS profile ${p}`, personal: "Personal", team: (n) => `${n} (team)`, unnamedTeam: "Team workspace", unknown: "no email or team known", ownName: (n) => `“${n}”` };
+const words: AccountLabelWords = { apiKey: (p) => `${p} API key`, awsProfile: (p) => `AWS profile ${p}`, personal: "Personal", team: (n) => `${n} (team)`, unnamedTeam: "Team workspace", unknown: "no email or team known", signInAgain: "sign in again to show the email", ownName: (n) => `“${n}”` };
 
 const chatgpt: HarnessSignIn = { provider: "openai", type: "oauth", email: "gpt@home.test", team: { kind: "personal" } };
 const claude: HarnessSignIn = { provider: "anthropic", type: "oauth", email: "me@acme.test", team: { kind: "team", name: "Acme" } };

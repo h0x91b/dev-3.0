@@ -6,8 +6,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fillProfiles, forgetProfiles, readProfiles } from "../account-profile";
-import { createHarnessAccountDir, harnessAccountDir, registerHarnessAccount } from "../accounts";
+import { fillProfiles } from "../account-profile";
+import { createHarnessAccountDir, harnessAccountDir, readHarnessSignIns, registerHarnessAccount } from "../accounts";
+import { forgetProfiles, readProfiles, watchIdTokens } from "../profile-store";
 
 let tmp = "";
 let root = "";
@@ -65,5 +66,42 @@ describe("profile emails", () => {
 			await fillProfiles(id, dir, new Set(), answer({ name: "Acme", organization_type: "claude_team" }) as unknown as typeof fetch);
 			expect(JSON.parse(readFileSync(join(dir, "dev3-profile.json"), "utf8")).emails).toEqual({ anthropic: "me@acme.test" });
 		});
+	});
+
+	it("names a Sign in with ChatGPT account from its own token answers, and never by another person's", async () => {
+		const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+		const token = (sub: string, n = 0) => jwt({ sub, n });
+		const { id, dir } = account({ openai: { type: "oauth", access: token("mine") } });
+		const signedIn = (access: string) => writeFileSync(join(dir, "auth.json"), JSON.stringify({ openai: { type: "oauth", access } }));
+		const shown = () => readHarnessSignIns(root, id)[0];
+		let answer: Record<string, unknown> = {};
+		const real = globalThis.fetch;
+		globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(answer))) as unknown as typeof fetch;
+		try {
+			watchIdTokens(dir);
+			const ask = async (next: Record<string, unknown>, grant = "refresh_token", url = "https://auth.openai.com/api/accounts/oauth/token") => {
+				answer = next;
+				// pi reads the same answer after dev3 did.
+				expect(await (await fetch(url, { method: "POST", body: new URLSearchParams({ grant_type: grant }) })).json()).toEqual(next);
+			};
+			await ask({ access_token: token("mine"), id_token: jwt({ sub: "mine", email: "elsewhere@example.com" }) }, "refresh_token", "https://example.com/token");
+			await ask({ access_token: token("mine"), id_token: jwt({ sub: "other", email: "other@example.com" }) });
+			expect(shown()).toEqual({ provider: "openai", type: "oauth", signInAgain: true });
+
+			await ask({ access_token: token("mine", 1), id_token: jwt({ sub: "mine", email: "mine@example.com" }) });
+			await ask({ access_token: token("mine", 2) });
+			signedIn(token("mine", 2));
+			forgetProfiles(dir);
+			expect(shown()).toEqual({ provider: "openai", type: "oauth", email: "mine@example.com" });
+
+			signedIn(token("other"));
+			expect(shown()).toEqual({ provider: "openai", type: "oauth", signInAgain: true });
+			// Asked, and OpenAI named nobody: another sign-in would not help.
+			await ask({ access_token: token("other"), id_token: jwt({ sub: "other" }) }, "authorization_code");
+			forgetProfiles(dir);
+			expect(shown()).toEqual({ provider: "openai", type: "oauth" });
+		} finally {
+			globalThis.fetch = real;
+		}
 	});
 });

@@ -111,7 +111,7 @@ export function startFakeCodexAuth(): FakeCodexAuth {
 				fake.exchanges.delete(refresh);
 				fake.accepted.clear();
 				fake.accepted.add(next.access);
-				return Response.json({ access_token: next.access, refresh_token: next.refresh, id_token: "h.e30.s", scope: "openid chatgpt.tokens.use.direct", expires_in: 864_000 });
+				return Response.json({ access_token: next.access, refresh_token: next.refresh, id_token: `h.${Buffer.from(JSON.stringify({ sub: "user-1", email: "synthetic@example.com" })).toString("base64url")}.s`, scope: "openid chatgpt.tokens.use.direct", expires_in: 864_000 });
 			}
 			if (path.endsWith("/models")) {
 				return (fake.openLists ? null : refusal("models", token)) ?? Response.json({ models: ["gpt-6.3-astra", "gpt-6.2-sol"].map((slug) => ({ slug, display_name: slug, visibility: "list", context_window: 272_000, input_modalities: ["text"] })) });
