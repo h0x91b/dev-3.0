@@ -5,6 +5,7 @@ import type {
 	AgentConfiguration,
 	AgentFamily,
 	BedrockGeo,
+	BedrockProfile,
 	CodingAgent,
 	EffortLevel,
 	GlobalSettings,
@@ -24,7 +25,6 @@ import AgentConfigPicker from "../AgentConfigPicker";
 import Select, { type SelectOption } from "../Select";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
-import type { AwsProfile } from "../../../shared/aws-profiles";
 import { agentAwsProvider, withAwsProfile } from "../../../shared/llm-provider";
 import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
@@ -234,7 +234,7 @@ export default function AgentSettingsSection({
 		return {
 			bedrockProfile: settings?.defaultProfile ?? null,
 			onBedrockProfileChange: (name: string | null | undefined) => patch({ defaultProfile: name ?? undefined }),
-			onFoundAwsProfile: (found: AwsProfile) => {
+			onFoundAwsProfile: (found: BedrockProfile) => {
 				const { profiles, name } = withAwsProfile(settings?.profiles ?? [], found);
 				patch({ profiles, defaultProfile: name });
 			},

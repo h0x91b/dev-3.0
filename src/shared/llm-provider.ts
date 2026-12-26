@@ -454,7 +454,7 @@ export function bedrockProfileEnv(profile: BedrockProfile | null): Record<string
 	const env: Record<string, string> = { AWS_PROFILE: profile.awsProfile.trim() };
 	const region = profile.region?.trim();
 	if (region) env.AWS_REGION = region;
-	return env;
+	return { ...env, ...profile.awsFiles };
 }
 
 /** The Bedrock backend an agent record runs its command on, whose bill is the AWS account's: its Claude or Codex login pays nothing. */
@@ -505,18 +505,24 @@ export function freeProfileName(profiles: readonly BedrockProfile[], name: strin
 	return free;
 }
 
+/** Whether an entry stands for this profile: another file's profile of that name is another account, and a set region is kept. */
+export function sameAwsProfile(a: Omit<BedrockProfile, "name">, b: Omit<BedrockProfile, "name">): boolean {
+	const [regionA, regionB] = [a.region?.trim(), b.region?.trim()];
+	return a.awsProfile.trim() === b.awsProfile.trim() && (!regionA || !regionB || regionA === regionB) && a.awsFiles?.AWS_CONFIG_FILE === b.awsFiles?.AWS_CONFIG_FILE && a.awsFiles?.AWS_SHARED_CREDENTIALS_FILE === b.awsFiles?.AWS_SHARED_CREDENTIALS_FILE;
+}
+
 /** `profiles` with a profile from the AWS files offered too, and the name to pick it by. One already listed is kept, and no listed name moves to another account. */
-export function withAwsProfile(profiles: BedrockProfile[], found: { name: string; region?: string }): { profiles: BedrockProfile[]; name: string } {
+export function withAwsProfile(profiles: BedrockProfile[], found: BedrockProfile): { profiles: BedrockProfile[]; name: string } {
 	// Of entries sharing a name only the first can be picked: a later one would run on the first one's account.
 	const seen = new Set<string>();
 	const listed = profiles.find((entry) => {
 		if (!entry.name.trim() || !entry.awsProfile.trim() || seen.has(entry.name)) return false;
 		seen.add(entry.name);
-		return entry.awsProfile.trim() === found.name;
+		return sameAwsProfile(entry, found);
 	});
 	if (listed) return { profiles, name: listed.name };
 	const name = freeProfileName(profiles, found.name);
-	return { profiles: [...profiles, { name, awsProfile: found.name, ...(found.region ? { region: found.region } : {}) }], name };
+	return { profiles: [...profiles, { ...found, name }], name };
 }
 
 /**

@@ -153,6 +153,8 @@ export interface BedrockProfile {
 	awsProfile: string;
 	/** Value injected as AWS_REGION; omitted → the project env decides. */
 	region?: string;
+	/** Injected too when the profile is not in the default `~/.aws` files. */
+	awsFiles?: import("../bedrock-accounts").AwsFileEnv;
 }
 
 /**

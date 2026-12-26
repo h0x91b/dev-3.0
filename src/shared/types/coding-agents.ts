@@ -69,6 +69,8 @@ export interface CodingAgent {
 	name: string;
 	baseCommand: string;
 	isDefault?: boolean;
+	/** A built-in agent whose presets this one follows, so new models reach it too. */
+	presetsFrom?: string;
 	configurations: AgentConfiguration[];
 	defaultConfigId?: string;
 	installCommand?: string;
