@@ -12,7 +12,7 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
-2026-12-25 — A subagent waiting for an account reads "Waiting for you to choose an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
+2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
 2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
 
@@ -24,7 +24,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-24 — Own subagents: listed under the built-in ones in Settings, a form for the rest; one the agent proposes waits in the dock. Record `own-subagent-kinds`.
 
-2026-12-24 — Subagent accounts: one per provider under the roles, shown only with several; at its limit the dock asks, one button switches. Record `one-subagent-account-per-provider`.
+2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. Record `subagents-take-auto-by-default`.
 
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
 

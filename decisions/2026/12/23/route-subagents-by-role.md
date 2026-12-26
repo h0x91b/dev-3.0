@@ -8,6 +8,9 @@
 > **Added to** by [own-subagent-kinds](../24/own-subagent-kinds.md): `role` may also name one of the user's own
 > subagents. It runs as one of these three roles, so what a role may do still holds.
 
+> **Superseded in part** by [subagents-take-auto-by-default](../26/subagents-take-auto-by-default.md): Auto is back as the
+> default, for all roles of a provider. An account that refuses before any work hands over to the next subscription.
+
 ## Context
 
 A dev3 Agent parent could name a model for a child, but the child always ran on the parent's account. A person with several subscriptions could not put one model in charge and have another account's model do the work, and nothing stopped a parent from spending on a model the user never chose.

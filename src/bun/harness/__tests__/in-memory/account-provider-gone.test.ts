@@ -55,9 +55,9 @@ describe("a model whose provider the account no longer has", () => {
 	});
 
 	it.each([
-		["sameProviderKey", { outcome: "aborted", error: expect.stringContaining("The user cancelled") }, ["api-key: api"]],
-		["otherKey", { outcome: "error", error: expect.stringContaining("signed out of Claude") }, []],
-		["pinOtherKey", { outcome: "error", error: expect.stringContaining("signed out of Claude") }, []],
+		["sameProviderKey", { outcome: "aborted", error: expect.stringContaining("The user cancelled") }, ["key: api"]],
+		["otherKey", { outcome: "error", error: expect.stringContaining("no account is signed in to Claude") }, []],
+		["pinOtherKey", { outcome: "error", error: expect.stringContaining("no account is signed in to Claude") }, []],
 	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, second, payer) => {
 		expect(gone().children[left]).toEqual({
 			queued: ["first:running", "second:queued"], sent: [], second, question: null, payer, ran: false,

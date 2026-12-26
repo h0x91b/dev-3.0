@@ -14,7 +14,7 @@ import {
 	withRoleChoice,
 } from "../../shared/harness-subagent-roles";
 import { harnessTaskDataDir } from "../../shared/project-storage";
-import { harnessAccountOut, noteHarnessAccountRefused, previewHarnessAutoAccount } from "../harness/auto-account";
+import { harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, readLedger } from "../harness/ledger";
 import { readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
@@ -46,10 +46,8 @@ export const subagentRouting = new SubagentRouting({
 	limits: {
 		out: harnessAccountOut,
 		noteRefused: noteHarnessAccountRefused,
-		roomiest: async (model) => {
-			const preview = await previewHarnessAutoAccount({ model });
-			return preview.ok ? preview.accountId : null;
-		},
+		auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
+		release: releaseHarnessAutoReservation,
 	},
 });
 
@@ -68,6 +66,7 @@ export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (ask
 export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () => {}): RoutedChat {
 	return {
 		id: ids.taskId,
+		account: async () => (await harnessTask(ids)).task.accountId ?? null,
 		choices: async () => parseRoleChoices((await harnessTask(ids)).task.harnessSubagentRoles),
 		saveChoices: async (change) => {
 			await saveChatRoles(ids, (current) => ({ ...current, ...change }));
@@ -112,7 +111,7 @@ export const harnessSubagentRoleHandlers = {
 		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
 			const before = roleChoice(await settingsOf(ids), role)?.choice;
-			const choice = pick && await subagentRouting.choiceFrom(pick, role, before ? { before } : {});
+			const choice = pick && await subagentRouting.choiceFrom(pick, role, before);
 			if (scope === "shared") {
 				await subagentRouting.setSharedRole(role, choice);
 				return { settings: await settingsOf(ids) };

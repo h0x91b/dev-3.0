@@ -1,9 +1,11 @@
 import { useId, useRef, useState } from "react";
+import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import { type RouteProblem, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
-import { HarnessAccountsContext } from "./HarnessAccountName";
+import { HarnessAccountsContext, StoredAccountName } from "./HarnessAccountName";
+import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { ROLE_BUTTON } from "./role-buttons";
 import { OwnSubagents } from "./OwnSubagents";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
@@ -17,7 +19,7 @@ const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
 
 /**
  * Every role's model and effort: the ones all chats share, or with `ids` one chat's own over them. A pick is saved at
- * once. The shared list also holds the account of each provider that has several.
+ * once. The shared list also says, for a provider with several accounts, whether Auto takes one or which one they keep to.
  */
 export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	const t = useT();
@@ -58,7 +60,7 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 		</p>
 	);
 	const { shared, chat } = settings;
-	const several = ids ? [] : settings.providers.filter((each) => each.options.length > 1);
+	const several = ids ? [] : settings.providers;
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
 			<ul className="divide-y divide-edge rounded-xl border border-edge">
@@ -94,16 +96,24 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 					<h4 id={`${id}-accounts`} className="text-sm font-semibold text-fg">{t("subagentRoles.accountsTitle")}</h4>
 					<p className="mb-2 mt-0.5 text-sm text-fg-3 text-pretty">{t("subagentRoles.accountsDesc")}</p>
 					<ul className="divide-y divide-edge rounded-xl border border-edge">
-						{several.map(({ provider, options, chosen }) => (
+						{several.map(({ provider, options, chosen, before }) => (
 							<li key={provider} className={ROW}>
 								<div className={LINE}>
-									<p className="min-w-0 flex-1 basis-56 text-sm font-semibold text-fg">{harnessProviderName(provider)}</p>
+									<div className="min-w-0 flex-1 basis-56">
+										<p className="text-sm font-semibold text-fg">{harnessProviderName(provider)}</p>
+										{before && (
+											<p className="text-xs text-fg-3 text-pretty" data-testid={`subagent-account-before-${provider}`}>
+												<HarnessAccountsContext.Provider value={accounts}>{withAccount(t("subagentRoles.accountBefore", { account: ACCOUNT_SLOT }), <StoredAccountName accountId={before.accountId} stored={before.label} provider={provider} />)}</HarnessAccountsContext.Provider>
+											</p>
+										)}
+									</div>
 									<SubagentAccountSelect
 										id={`${id}-account-${provider}`}
 										ariaLabel={t("subagentRoles.accountOf", { provider: harnessProviderName(provider) })}
 										provider={provider}
 										options={options}
-										value={chosen}
+										auto
+										value={chosen ?? AUTO_ACCOUNT_ID}
 										onChange={(accountId) => void save(`account-${provider}`, () => api.request.setHarnessSubagentAccount({ provider, accountId }))}
 									/>
 								</div>

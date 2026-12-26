@@ -44,7 +44,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused } from "../../auto-account";
+import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
@@ -1672,7 +1672,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				worker: async (id) => worker({ id, agentDir: harnessAccountDir(root, id) }),
 				shared: () => roles, saveShared: async () => {},
 				chosenAccounts: () => ({}), saveAccounts: async () => {},
-					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, roomiest: async () => null },
+					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })), release: releaseHarnessAutoReservation },
 			});
 			routing = own;
 			const restartGate = new RestartGate();
@@ -1682,7 +1682,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
-						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+						const chat = { id: taskId, account: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
 							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end), check: (route, role) => own.check(route, role),

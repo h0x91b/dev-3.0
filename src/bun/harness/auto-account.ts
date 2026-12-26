@@ -1,12 +1,12 @@
 /**
  * "Auto" for dev3 accounts: which subscription runs a model, from the limits each account's own replies reported.
- * It never takes an API key, never another model or provider, and never an account whose usage it does not know while
- * there is a choice. Rules and why: decisions/2026/12/23/dev3-auto-account-by-usage.md.
+ * It never takes an API key, never another model or provider, and never an account that was never measured while there
+ * is a choice. A reading counts at any age: a window past its reset is free, one before it keeps its last value. Rules and why: decisions/2026/12/23/dev3-auto-account-by-usage.md.
  */
 import { type AccountPickReason, type AccountReservation, ROUTING_PARAMS, routeAccount } from "../../shared/account-routing";
 import { harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../shared/harness-conversation";
-import { currentWindows, type HarnessAutoAccount, type HarnessAutoPick, type HarnessAutoPreview, type HarnessAutoRefusal, type HarnessAutoRequest, type HarnessUsageReading, isReadingFresh, lastMeasuredAt, spentUntil } from "../../shared/harness-usage";
+import { currentWindows, type HarnessAutoAccount, type HarnessAutoPick, type HarnessAutoPreview, type HarnessAutoRefusal, type HarnessAutoRequest, type HarnessUsageReading, lastMeasuredAt, spentUntil, withKnownResets } from "../../shared/harness-usage";
 import { harnessComposerAccounts } from "./accounts";
 import { harnessAccountRefusedUntil, readUsageReadings } from "./usage-readings";
 
@@ -40,7 +40,7 @@ export function _setHarnessAutoDeps(overrides: Partial<HarnessAutoDeps>): void {
 type Candidates = { subscriptions: HarnessComposerAccount[]; candidates: HarnessComposerAccount[]; unread: number };
 
 const serves = (option: HarnessModelOption, request: HarnessAutoRequest) =>
-	option.provider === request.model.provider && option.id === request.model.id && !option.unlisted && !option.unconfirmed
+	option.provider === request.model.provider && option.id === request.model.id && !option.unlisted && (!option.unconfirmed || request.takeUnconfirmed)
 	&& (!request.thinkingLevel || (option.thinkingLevels ?? ["off"]).some((level) => level === request.thinkingLevel));
 
 async function candidatesFor(request: HarnessAutoRequest): Promise<Candidates> {
@@ -51,7 +51,7 @@ async function candidatesFor(request: HarnessAutoRequest): Promise<Candidates> {
 		subscriptions,
 		candidates: subscriptions.filter((_, i) => lists[i]?.some((option) => serves(option, request))),
 		// A list nobody could read, or could not confirm, is no answer either way.
-		unread: lists.filter((list) => list === null || list.some((option) => option.unconfirmed && option.provider === provider && option.id === request.model.id)).length,
+		unread: lists.filter((list) => list === null || list.some((option) => option.unconfirmed && !request.takeUnconfirmed && option.provider === provider && option.id === request.model.id)).length,
 	};
 }
 
@@ -59,7 +59,6 @@ interface Weighed {
 	account: HarnessComposerAccount;
 	reading: HarnessUsageReading | null;
 	outUntil: number | null;
-	fresh: boolean;
 }
 
 function weigh(account: HarnessComposerAccount, provider: string, now: number): Weighed {
@@ -67,7 +66,7 @@ function weigh(account: HarnessComposerAccount, provider: string, now: number): 
 	const spent = reading && spentUntil(reading, now);
 	const refused = harnessAccountRefusedUntil(account.id, provider, now);
 	const outUntil = spent || refused ? Math.max(spent ?? 0, refused ?? 0) : null;
-	return { account, reading, outUntil, fresh: !!reading && isReadingFresh(reading, now) };
+	return { account, reading, outUntil };
 }
 
 const shown = ({ account, reading, outUntil }: Weighed, state: HarnessAutoAccount["state"], resetsAt: number | null, now: number): HarnessAutoAccount => ({
@@ -85,7 +84,7 @@ function refusal(why: HarnessAutoRefusal, request: HarnessAutoRequest, earliestR
 	const messages: Record<HarnessAutoRefusal, string> = {
 		"no-account": `Auto found no ${name} that runs ${request.model.id} with these settings. Pick another account or model.`,
 		limits: `Every ${name} Auto may use for ${request.model.id} is at its limit${earliestResetAt ? ` until ${at(earliestResetAt)}` : ""}. Pick an account yourself or start later.`,
-		"no-reading": `Auto has no recent usage that shows a ${name} with room for ${request.model.id}, and it does not guess. Pick an account for this launch.`,
+		"no-reading": `Auto never measured a ${name} with room for ${request.model.id}, and it does not guess. Pick an account for this launch.`,
 		"unread-models": `Auto could not read which models your ${name} accounts serve. Try again or pick an account.`,
 	};
 	return { ok: false, why, earliestResetAt, message: messages[why] };
@@ -111,15 +110,15 @@ function decide(request: HarnessAutoRequest, { subscriptions, candidates, unread
 	// Nothing to choose between: the one account runs unless it is known to refuse.
 	if (weighed.length === 1 && !unread) {
 		const [only] = weighed;
-		const accounts = [shown(only, only.outUntil ? "full" : only.fresh ? "room" : "unread", null, now)];
+		const accounts = [shown(only, only.outUntil ? "full" : only.reading ? "room" : "unread", null, now)];
 		return only.outUntil ? { ...refusal("limits", request, only.outUntil), accounts } : pick(only.account, { code: "only", short: null }, "only", accounts);
 	}
 	reservations = reservations.filter((entry) => now - entry.at < ROUTING_PARAMS.reservationMs);
-	const known = weighed.filter((entry) => entry.fresh && !entry.outUntil);
+	const known = weighed.filter((entry) => entry.reading && !entry.outUntil);
 	const routed = routeAccount({
 		accounts: known.map(({ account, reading }) => ({
 			id: account.id, label: account.label, metered: false, excluded: false, dedupeKey: null,
-			snapshot: { source: provider === "anthropic" ? "claude" as const : "codex" as const, capturedAt: lastMeasuredAt(reading!, now)!, windows: reading!.windows, creditsBalance: null, monthlyCredits: null, planType: null },
+			snapshot: { source: provider === "anthropic" ? "claude" as const : "codex" as const, capturedAt: lastMeasuredAt(reading!, now) ?? reading!.capturedAt, windows: withKnownResets(reading!), creditsBalance: null, monthlyCredits: null, planType: null },
 		})),
 		reservations: reservations.filter((entry) => entry.provider === provider),
 		now,
@@ -144,9 +143,8 @@ function decide(request: HarnessAutoRequest, { subscriptions, candidates, unread
 }
 
 /** Chooses the account for one start and reserves its expected cost under `reservationKey`. */
-export async function pickHarnessAutoAccount(request: HarnessAutoRequest & { reservationKey: string }): Promise<HarnessAutoPick> {
-	const { accounts: _accounts, ...pick } = decide(request, await candidatesFor(request), request.reservationKey);
-	return pick;
+export async function pickHarnessAutoAccount(request: HarnessAutoRequest & { reservationKey: string }): Promise<HarnessAutoPreview> {
+	return decide(request, await candidatesFor(request), request.reservationKey);
 }
 
 /** What Auto would choose now, and what it knows of each account; reserves nothing. */

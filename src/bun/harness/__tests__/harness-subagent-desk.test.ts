@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,6 +191,25 @@ describe("SubagentDesk routes", () => {
 		expect(signal?.aborted).toBe(true);
 		expect(ends()).toHaveLength(1);
 		expect(subagentState(readLedger(dir)).waits).toEqual([]);
+	});
+
+	it("moves to another subscription when the first one turns it away before any work, and never once it has worked", async () => {
+		const host = setup();
+		const refused: Partial<HarnessTurnResult> = { outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider: "anthropic", credential: "oauth", phase: "before-reply" }, sessionFile: join(dir, "refused.jsonl") };
+		writeFileSync(join(dir, "refused.jsonl"), "{}");
+		const failed = vi.fn();
+		const queued: (string | undefined)[] = [];
+		host.launch("a", {}, { routes: { failed, prepare: async (spawn) => (queued.push(spawn.queued?.accountId), { ok: true, route: { ...FIXED_ROUTE, accountId: queued.length === 1 ? "full" : "free", payment: "subscription", auto: true }, images: [] }) } });
+		await host.tick();
+		host.turns[0].finish(refused);
+		await vi.waitFor(() => expect(host.turns).toHaveLength(2));
+		expect(queued).toEqual([undefined, "full"]);
+		expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ accountId: "full" }), expect.anything());
+		expect(existsSync(join(dir, "refused.jsonl"))).toBe(false);
+		host.turns[1].emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: {} });
+		host.turns[1].finish(refused);
+		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
+		expect(host.turns).toHaveLength(2);
 	});
 
 	it("ends only the child whose route the user cancelled, and tells its parent why", async () => {

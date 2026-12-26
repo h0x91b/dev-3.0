@@ -74,7 +74,7 @@ describe("who does a subagent role", () => {
 		}
 		afterEach(() => _setHarnessAutoDeps({}));
 
-		it("asks once the chosen one's reading says it is spent, and offers no key instead", async () => {
+		it("asks once the account kept to is spent, and offers no key beside a subscription", async () => {
 			await withUsage({ busy: 100, free: 10 });
 			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "busy" })).toMatchObject({ settings: { providers: [{ chosen: "busy" }] } });
 			const waiting = prepare();

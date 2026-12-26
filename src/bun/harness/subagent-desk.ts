@@ -5,7 +5,7 @@
  * decisions/2026/12/23/async-subagents.md
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { HarnessActiveSubagent, HarnessApproval, HarnessApprovalBinding, HarnessConversationEvent, HarnessSubagentState, HarnessThinkingLevel, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { ABORTABLE_TOOLS, agentMessages } from "../../shared/harness-conversation";
@@ -26,7 +26,7 @@ import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, read
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import type { SubagentKind } from "../../shared/harness-subagent-kinds";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
-import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } from "./subagent-routing";
+import { ACCOUNT_REFUSALS, type OpenedRoute, type PreparedSubagent, type SubagentFailedEnd, type SubagentSpawn } from "./subagent-routing";
 import { countToolFailure, flushFailureCounts } from "../failure-counts";
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, parentMessage, type SubagentDetails, type SubagentMessage, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, type SubagentParams, subagentRequest, subagentRoleName, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
@@ -147,7 +147,7 @@ interface LiveChild {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
-	/** Fixed before it waits for a slot; from then on only the user moves it, when its account fails before it begins. */
+	/** Fixed before it waits for a slot; from then on it moves only when its account fails before it begins. */
 	route?: SubagentRoute;
 	problem?: RouteProblem;
 	task: string;
@@ -167,6 +167,8 @@ interface LiveChild {
 	firstWord: () => void;
 	heard: Promise<void>;
 	tellAgain?: ReturnType<typeof setTimeout>;
+	/** Accounts that refused it before it had begun: it moves on from each once. */
+	refusedBy: string[];
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
 	noteUsage?: (event: HarnessEvent) => void;
@@ -409,13 +411,13 @@ export class SubagentDesk {
 		}
 	}
 
-	private child(facts: Omit<LiveChild, "state" | "sent" | "messages" | "routing" | "settingUp" | "asks" | "unanswered" | "firstWord" | "heard" | "tellAgain" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress">): LiveChild {
+	private child(facts: Omit<LiveChild, "state" | "refusedBy" | "sent" | "messages" | "routing" | "settingUp" | "asks" | "unanswered" | "firstWord" | "heard" | "tellAgain" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress">): LiveChild {
 		let settle: () => void = () => {};
 		const done = new Promise<void>((resolve) => (settle = resolve));
 		let firstWord: () => void = () => {};
 		const heard = new Promise<void>((resolve) => (firstWord = resolve));
 		const child: LiveChild = {
-			...facts, unanswered: false, firstWord, heard, state: facts.route ? "queued" : "setup", sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
+			...facts, unanswered: false, firstWord, heard, state: facts.route ? "queued" : "setup", refusedBy: [], sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
 			progress: new ToolProgress((toolCallId, tail) => this.push(child, { kind: "subagent-tool-progress", subagentId: child.id, toolCallId, tail })),
 		};
 		return child;
@@ -575,9 +577,7 @@ export class SubagentDesk {
 				if (child.stop) return unstarted(child.id, "aborted");
 				// One that goes on keeps its account, so there is nothing to choose.
 				if (!opened.ok && opened.routeAgain && attempt === 1 && !child.run) {
-					Object.assign(child, { state: "setup", routing: false, route: undefined, beganAt: undefined });
-					child.spawn = { ...child.spawn, queued: route };
-					child.chat.changed();
+					this.routeAgain(child, route);
 					return null;
 				}
 				if (!opened.ok) {
@@ -597,9 +597,29 @@ export class SubagentDesk {
 			} catch (error) {
 				return unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error));
 			}
+			if (this.refusedAtStart(child, route, result)) {
+				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
+				child.refusedBy.push(route.accountId);
+				// It holds only the request nobody answered; the next account writes it anew.
+				if (result.sessionFile) rmSync(result.sessionFile, { force: true });
+				this.routeAgain(child, route);
+				return null;
+			}
 			// Its worker was being recycled and never took it: a fresh one does.
 			if (attempt > 1 || child.stop || result.promptSent !== false || result.stopCause !== "worker-stopped") return result;
 		}
+	}
+
+	/** Its account failed before it did anything: back to finding one that can. */
+	private routeAgain(child: LiveChild, route: SubagentRoute): void {
+		Object.assign(child, { state: "setup", routing: false, route: undefined, beganAt: undefined, sent: false, worker: undefined });
+		child.spawn = { ...child.spawn, queued: route };
+		child.chat.changed();
+	}
+
+	/** The account Auto took turned away its very first request, so another subscription may do it from the start. */
+	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
+		return outcome === "error" && !!route.auto && !child.stop && !child.run && child.toolCalls === 0 && failure?.phase === "before-reply" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
 	}
 
 	private commands({ chat, id, request, running }: LiveChild) {

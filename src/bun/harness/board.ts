@@ -82,8 +82,6 @@ export function closedReasons(change: HarnessTurnChange): string[] {
 }
 
 const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
-	choose: (name) => `no ${name} account is chosen for them`,
-	differs: (name) => `this chat used another ${name} account`,
 	key: (name) => `only an API key could pay on ${name}`,
 	"api-key": (name) => `an API key would now pay on ${name}`,
 	limit: (name) => `the ${name} account they use is at its limit`,
@@ -102,7 +100,7 @@ const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 
 /** Why a card of the subagent sheet needs the user. */
 export function setupReason({ role, account, replaces }: SubagentSetupItem): string {
-	if (account) return `Subagents have not started. Choose their account: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
+	if (account) return `Subagents have not started${account.options.length ? ". Choose their account" : ", they start by themselves once a limit resets"}: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
 	return `Subagents have not started. Choose who runs ${replaces ? "the restarted" : "the"} ${role} subagents`;
 }
 

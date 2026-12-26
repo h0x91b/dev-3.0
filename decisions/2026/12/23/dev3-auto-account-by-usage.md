@@ -1,5 +1,8 @@
 # dev3 Agent launches pick a model first, and Auto picks a subscription by its own measured usage
 
+> **Superseded in part** by [subagents-take-auto-by-default](../26/subagents-take-auto-by-default.md): a reading no longer
+> becomes unknown after 5 hours. Each window counts until its own reset. Only an account never measured is unknown.
+
 ## Context
 
 A dev3 Agent launch chose an account in a small footer and a model from that account only. One account can hold several

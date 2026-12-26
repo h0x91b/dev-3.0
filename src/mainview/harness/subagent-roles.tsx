@@ -105,7 +105,7 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 	}
 }
 
-/** What runs a subagent, and that its parent was asked for it rather than its role. The account is in the details. */
+/** What runs a subagent, on whose account, and that its parent was asked for it rather than its role. */
 export function RouteSummary({ route, className }: { route: SubagentRoute; className: string }) {
 	const t = useT();
 	const { model, modelLabel, thinkingLevel, asked } = route;
@@ -114,6 +114,7 @@ export function RouteSummary({ route, className }: { route: SubagentRoute; class
 		<span className={className} title={asked?.length ? `${text} · ${t("subagentRoles.asked")}` : text} data-testid="subagent-route-summary">
 			{text}
 			{!!asked?.length && <span className="text-accent"> · {t("subagentRoles.asked")}</span>}
+			<span data-testid="subagent-route-account"> · <StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={model.provider} /></span>
 		</span>
 	);
 }

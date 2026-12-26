@@ -469,7 +469,7 @@ const kanban = {
 	"launch.dev3AutoNoAccount": "Auto necesita una suscripción que ofrezca este modelo. Elige otro modelo u otra cuenta.",
 	"launch.dev3AutoLimits": "Tus suscripciones para este modelo están en su límite o cerca de él. La primera se restablece en {time}. Elige una cuenta u otro modelo.",
 	"launch.dev3AutoLimitsNoReset": "Tus suscripciones para este modelo están en su límite o cerca de él. Elige una cuenta u otro modelo.",
-	"launch.dev3AutoNoReading": "dev3 no tiene datos de uso recientes para comparar tus suscripciones. Elige una cuenta.",
+	"launch.dev3AutoNoReading": "dev3 no conoce ninguna suscripción con margen: cada una está casi llena o nunca se ha medido. Elige una cuenta.",
 	"launch.dev3AutoUnreadModels": "dev3 no pudo comprobar qué suscripciones ofrecen este modelo. Elige una cuenta.",
 	"launch.dev3AutoNeedsModel": "Elige primero un modelo. Auto solo compara las suscripciones que lo ofrecen.",
 	"launch.dev3AccountRemoved": "Esta cuenta se eliminó. Elige otra.",
