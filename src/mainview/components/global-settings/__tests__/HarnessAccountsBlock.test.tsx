@@ -23,6 +23,7 @@ vi.mock("../../../rpc", () => ({
 			getHarnessContextLimits: vi.fn(),
 			setHarnessContextLimits: vi.fn(),
 			listHarnessModels: vi.fn(),
+			listBedrockAccounts: vi.fn(async () => []),
 			listAwsProfiles: vi.fn(),
 		},
 	},
