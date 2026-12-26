@@ -109,6 +109,18 @@ describe("AgentConfigPicker — dev3", () => {
 		expect(onAccountChange.mock.calls.map(([id]) => id)).toEqual(["acct-work"]);
 	});
 
+	it("keeps the sign-in a favorite's own account pays with, not the one of the account the dialog is on", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "sub", label: "Sub", signIns: [{ provider: "openai-codex", type: "oauth" }], createdAt: 1 }, { id: "key", label: "Key", signIns: [{ provider: "openai", type: "api_key" }], createdAt: 2 }], defaultId: "sub" });
+		listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ provider: accountId === "sub" ? "openai-codex" : "openai", id: "gpt-6", name: "GPT 6" }]);
+		const onChange = vi.fn();
+		const configId = "dev3-never-ask|model=openai/gpt-6";
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6" }} accountId="sub" onChange={onChange} favorites={[{ agentId: DEV3_AGENT.id, configId, uses: 0, lastUsedAt: 1, account: "key" }]} />);
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /GPT 6/ }));
+		expect(onChange).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, configId });
+	});
+
 	describe("Effort (H8 item 4)", () => {
 		const reasoning = { selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] };
 		const plain = { selector: "openai-codex/gpt-6", provider: "openai-codex", id: "gpt-6", name: "GPT 6" };

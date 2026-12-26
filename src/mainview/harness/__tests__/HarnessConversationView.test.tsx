@@ -758,7 +758,7 @@ describe("HarnessConversationView run states", () => {
 
 	it("moves the failed run's own model to another region, not the model the message box is on", async () => {
 		const at = (geo: string) => ({ provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-5-5` });
-		request.listHarnessModels.mockResolvedValue([{ ...at("us"), name: "Claude Opus 5.5 (US)" }, { ...at("global"), name: "Claude Opus 5.5 (Global)" }]);
+		request.listHarnessModels.mockResolvedValue([{ ...at("us"), name: "Claude Opus 5.5 (US)", isDefault: true }, { ...at("global"), name: "Claude Opus 5.5 (Global)" }]);
 		const failure = { kind: "access", provider: "amazon-bedrock", phase: "before-reply" } as const;
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "auth", action: "retry", retries: 0, failure, ranOn: { accountId: "acc-1", model: at("us") } } } as Partial<HarnessConversation>));
 		request.retryHarnessTurn.mockResolvedValue({ retried: true });

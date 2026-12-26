@@ -1,6 +1,6 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, UNPICKED_ACCOUNT_ID, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentCheckResult, AgentConfiguration, BedrockGeo, BedrockProfile, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
+import { type AgentCheckResult, type AgentConfiguration, type BedrockGeo, type BedrockProfile, type CodingAgent, type FavoriteAgentConfig, remapRetiredConfigId } from "../../shared/types";
 import { isFavorite, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import AwsProfileField, { useAwsProfiles } from "./AwsProfileField";
@@ -1064,8 +1064,9 @@ function AgentConfigPicker({
 						if (pick && wanted) {
 							modelPickedByHand.current = true;
 							appliedFavorite.current = null;
-							// Its own account runs it, or the launch says why not: no other account may take over.
-							if (chip.account && favoriteAccountKnown(chip)) emitSelection(chip.agentId, chip.configId);
+							// Its own account runs it, or the launch says why not: no other account may take over. The chip's id is keyed
+							// for the account the dialog is on now, so the saved one says how the favorite's own account pays.
+							if (chip.account && favoriteAccountKnown(chip)) emitSelection(chip.agentId, remapRetiredConfigId(chip.storedConfigId) ?? chip.storedConfigId);
 							else applyDev3Model(pick.presetId, wanted, chip.agentId);
 							onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
 							applyFavoriteAccount(chip);

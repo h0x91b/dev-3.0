@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "rea
 import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import type { AgentRateLimitsReport } from "../../shared/rate-limits";
+import { bedrockModelRegion } from "../../shared/agent-live-models";
 import { useT } from "../i18n";
 import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
@@ -50,9 +51,11 @@ function useSteadyRows(rows: readonly ModelEntry[], known: readonly ModelEntry[]
 	const seen = useRef<{ opens: number; keys: string[] }>({ opens: -1, keys: [] });
 	if (seen.current.opens !== opens) seen.current = { opens, keys: [] };
 	const { keys } = seen.current;
-	for (const row of rows) if (!keys.includes(row.key)) keys.push(row.key);
+	// A Bedrock model is one row in whatever region it stands: a new region changes the row in place.
+	const rowKey = (row: ModelEntry) => bedrockModelRegion(row.option)?.base ?? row.key;
+	for (const row of rows) if (!keys.includes(rowKey(row))) keys.push(rowKey(row));
 	const source = keep ? [...rows, ...known] : rows;
-	return keys.flatMap((key) => source.find((row) => row.key === key) ?? []);
+	return keys.flatMap((key) => source.find((row) => rowKey(row) === key) ?? []);
 }
 
 interface HarnessSettingsChipProps {
