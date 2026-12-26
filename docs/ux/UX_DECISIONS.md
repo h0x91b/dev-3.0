@@ -20,7 +20,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-24 — Background commands share the subagents' strip; the turn's Stop leaves them. `background-bash-commands`.
 
-2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
+2026-12-24 — News toasts wait under a popup (§5.7), then replay as ordinary toasts. Records `hold-background-toasts-under-popups`, `replay-held-toasts`.
 
 2026-12-24 — Own subagents: listed under the built-in ones in Settings, a form for the rest; one the agent proposes waits in the dock. Record `own-subagent-kinds`.
 

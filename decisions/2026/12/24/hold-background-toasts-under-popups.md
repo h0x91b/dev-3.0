@@ -1,5 +1,7 @@
 # Background toasts wait while a popup is open
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/replay-held-toasts.md`: there is no "N new notifications" card and no `×N` repeat count any more. When the last popup closes, what waited is replayed as ordinary toasts. The holding rules here are unchanged.
+
 ## Context
 The toast stack draws above every modal (`decisions/2026/12/01/toast-layer-above-modals.md`), so that a viewer's own feedback stays visible. The same corner also carried agent traffic: a user writing an inline comment in the media viewer had the field covered ten times in a row.
 
