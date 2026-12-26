@@ -29,6 +29,8 @@ export interface ModelEntry {
 	routes: ModelRoute[];
 	/** The user typed it: no list has it, so nothing but its own route is known. */
 	typed?: true;
+	/** One row for every region (`onePerRegionModel`), and the chat's account starts on one of them. */
+	startsHere?: true;
 }
 
 /** What a chat runs now: its account and the model its next message takes there. */
@@ -116,7 +118,8 @@ export function onePerRegionModel(entries: readonly ModelEntry[], current: Model
 		const regions = regionEntries(entries, entry);
 		if (regions.length === 0) return [entry];
 		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? regions.find((region) => region.geo === geo) : undefined) ?? regions.find((region) => startsOn(region.entry)) ?? regions[0];
-		return shown.entry.key === entry.key ? [{ ...entry, label: withoutRegionName(entry.label) }] : [];
+		if (shown.entry.key !== entry.key) return [];
+		return [{ ...entry, label: withoutRegionName(entry.label), ...(regions.some((region) => startsOn(region.entry)) ? { startsHere: true as const } : {}) }];
 	}));
 }
 
@@ -182,7 +185,7 @@ const SHORTLIST_MAX = 6;
 export function quickEntries(entries: readonly ModelEntry[], accountId: string | null): ModelEntry[] {
 	const classes = newestPerGptClass(entries.map((entry) => ({ id: entry.option.id, name: entry.option.name, entry }))).map(({ entry }) => entry);
 	const own = entries.filter((entry) => entry.routes.some((route) => route.account.id === accountId));
-	const isDefault = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	const isDefault = (entry: ModelEntry) => entry.startsHere || entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
 	const first = () => newestPerClaudeFamily((own.length > 0 ? own : entries).map((entry) => ({ id: entry.option.id, entry })), ({ entry }) => isDefault(entry)).map(({ entry }) => entry);
 	const lead = classes.length > 0 ? classes : first().slice(0, SHORTLIST_SIZE);
 	const rows = new Set([...lead, ...own.filter(isDefault)]);

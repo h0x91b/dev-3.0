@@ -38,8 +38,8 @@ interface Props {
 	/** The account the failed run was sent on. */
 	account?: HarnessRunAccount | null;
 	openAccounts: () => void;
-	/** The retry went to `model` in place of what the failed run ran on. */
-	onMoved?: (from: NonNullable<HarnessRecovery["ranOn"]>, model: HarnessModelRef) => Promise<void>;
+	/** The retry went to `model` in place of what the failed run ran on; `isDefault`: that was its account's default. */
+	onMoved?: (from: NonNullable<HarnessRecovery["ranOn"]> & { isDefault: boolean }, model: HarnessModelRef) => Promise<void>;
 }
 
 export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts, onMoved }: Props) {
@@ -90,7 +90,8 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		const answer: { retried: boolean; error?: unknown } = await api.request.retryHarnessTurn({ projectId, taskId, runId, ...(model ? { model } : {}) }).catch((error) => ({ retried: false, error }));
 		// Only a retry that started moves the next message: one that did not leaves everything as it was.
 		if (answer.retried && model && refusedRegion) {
-			await onMoved?.(refusedRegion, model).catch((error) => toast.error(t("harness.modelChangeFailed", { error: String((error as Error)?.message ?? error) })));
+			const isDefault = !!listed?.some((option) => option.isDefault && option.provider === refusedRegion.model.provider && option.id === refusedRegion.model.id);
+			await onMoved?.({ ...refusedRegion, isDefault }, model).catch((error) => toast.error(t("harness.modelChangeFailed", { error: String((error as Error)?.message ?? error) })));
 		}
 		if (mounted.current) {
 			if (!answer.retried) setFailure(isRestartHeld(answer.error) ? t("harness.restartHeld") : t("harness.retryUnavailable"));

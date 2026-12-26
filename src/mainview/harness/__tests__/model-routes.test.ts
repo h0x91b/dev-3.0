@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, onePerRegionModel, otherModelRegions, regionEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -84,6 +84,13 @@ describe("a Bedrock model in several regions", () => {
 		const lists = [list("claude", [oauth("anthropic")], [option("anthropic/claude-opus-5-6", "Claude Opus 5.6")]), list("aws", [key("amazon-bedrock")], [bedrock("global.anthropic.claude-opus-5-6", "Claude Opus 5.6 (Global)"), start])];
 		const rows = onePerRegionModel(modelEntries(lists, null), null, "aws");
 		expect(rows.map(({ option: { id }, hint }) => [id, hint])).toEqual([["claude-opus-5-6", expect.any(String)], ["us.anthropic.claude-opus-5-6", expect.any(String)]]);
+	});
+
+	it("keeps the account's default among the quick rows when the chat is in another region", () => {
+		const at = (geo: string, model: string, extra = {}) => option(`amazon-bedrock/${geo}.anthropic.${model}`, model, extra);
+		const entries = modelEntries([list("aws", [key("amazon-bedrock")], [at("global", "claude-opus-5-5"), at("us", "claude-opus-5-5"), at("global", "claude-opus-5-1", { isDefault: true }), at("us", "claude-opus-5-1")])], null);
+		const quick = quickEntries(onePerRegionModel(entries, find(entries, "us.anthropic.claude-opus-5-5"), "aws"), "aws");
+		expect(quick.map(({ option: { id } }) => id)).toContain("us.anthropic.claude-opus-5-1");
 	});
 
 	it("offers a refused model's other regions, never another model", () => {
