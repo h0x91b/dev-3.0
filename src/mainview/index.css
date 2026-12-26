@@ -363,6 +363,8 @@ html {
 		0 12px 24px -8px rgb(0 0 0 / 0.7),
 		0 32px 64px -24px rgb(0 0 0 / 0.75),
 		inset 0 1px 0 rgb(255 255 255 / 0.07);
+	/* What a popup over a dialog lays over that dialog. Both are --surface-overlay, so this is the step between them. */
+	--dim-under-popup: rgb(0 0 0 / 0.32);
 }
 
 [data-theme="light"] {
@@ -544,6 +546,7 @@ html {
 		0 2px 4px -1px rgb(80 100 140 / 0.14),
 		0 12px 24px -8px rgb(80 100 140 / 0.22),
 		0 32px 64px -24px rgb(80 100 140 / 0.26);
+	--dim-under-popup: rgb(80 100 140 / 0.18);
 }
 
 /* Beige: a warm-paper palette over the light theme (data-theme stays "light").
@@ -566,6 +569,7 @@ html {
 		0 2px 4px -1px rgb(60 50 30 / 0.12),
 		0 12px 24px -8px rgb(60 50 30 / 0.18),
 		0 32px 64px -24px rgb(60 50 30 / 0.22);
+	--dim-under-popup: rgb(60 50 30 / 0.15);
 }
 
 html {
@@ -632,6 +636,18 @@ body, #root {
 	background-color: var(--glass-float);
 	-webkit-backdrop-filter: var(--glass-blur-float);
 	backdrop-filter: var(--glass-blur-float);
+}
+
+/* A popup over a dialog (useLiftOverDialog), or inside its markup: a shadow lifts it, not a border. The dim is a shadow
+   too, so it needs no element and takes no clicks; one inside the dialog's scroller would be clipped and goes without. */
+.glass-float[data-over-dialog],
+[aria-modal="true"] .glass-float,
+[aria-modal="true"] .dev3-ui .popover {
+	border-color: transparent;
+	box-shadow: var(--shadow-popover);
+}
+.glass-float[data-over-dialog] {
+	box-shadow: var(--shadow-popover), 0 0 0 100vmax var(--dim-under-popup);
 }
 
 /* `backdrop-filter` makes its element the containing block of every `position: fixed` child

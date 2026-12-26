@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { registerOverlayLayer } from "./overlay-layers";
+import { useLiftOverDialog } from "./useLiftOverDialog";
 import { useInsideAgentRequestDialog } from "../components/AgentRequestDialogScope";
 import { AGENT_REQUEST_DIALOG_ATTR } from "../user-input-activity";
 
@@ -36,6 +37,7 @@ export function useOverlayLayer(
 	const dismissRef = useRef(onDismiss);
 	dismissRef.current = onDismiss;
 	const insideAgentRequest = useInsideAgentRequestDialog();
+	useLiftOverDialog(panelRef, () => triggerRef?.current);
 
 	useEffect(() => {
 		const panel = panelRef.current;

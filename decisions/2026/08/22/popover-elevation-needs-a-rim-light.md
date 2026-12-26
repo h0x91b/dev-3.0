@@ -1,5 +1,7 @@
 # Popover elevation on dark needs a rim light, not a bigger shadow
 
+> Extended by `decisions/2026/12/26/popup-over-a-dialog-dims-it.md`: a popup that opens from a modal dialog takes this shadow too, and dims the dialog.
+
 ## Context
 
 Tooltips read as glued to the surface under them — no sense of a floating layer. Every popover

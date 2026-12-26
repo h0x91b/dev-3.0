@@ -283,6 +283,8 @@ Four-level surface hierarchy: glass blur plus a **soft layered transparent shado
 | 2 — Elevated | `--surface-elevated` | medium | medium |
 | 3 — Overlay | `--surface-overlay` | `shadow-2xl` | `shadow-2xl` |
 
+**A popup that opens from a modal dialog** has the dialog's own surface, so it lifts by `--shadow-popover` and by `--dim-under-popup` over everything else, never by a border. `useOverlayLayer` does it; a portalled panel outside that stack calls `useLiftOverDialog`.
+
 **Column shadow:**
 
 | Theme | Value |

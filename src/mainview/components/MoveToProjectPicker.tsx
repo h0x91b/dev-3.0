@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import BottomSheet from "./BottomSheet";
+import { useLiftOverDialog } from "../utils/useLiftOverDialog";
 
 interface MoveToProjectPickerProps {
 	/** The task's current project — always excluded from the destination list. */
@@ -158,6 +159,7 @@ export default function MoveToProjectPicker({ currentProjectId, anchorEl, onSele
 	}, [anchorEl, narrow]);
 
 	useLayoutEffect(place, [place]);
+	useLiftOverDialog(popoverRef, () => anchorEl);
 
 	// Desktop: dismiss on click outside the popover and its anchor.
 	useEffect(() => {
