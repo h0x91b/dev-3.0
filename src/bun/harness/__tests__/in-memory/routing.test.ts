@@ -56,7 +56,8 @@ describe("Auto, from a launch to the wire", () => {
 		const { pins, readings, stored } = auto();
 		expect(pins).toEqual([["one", "two", "paid"], ["sk-ant-api03-paid claude-opus-5-6", ONE, TWO]]);
 		expect(readings).toEqual([["five_hour 80"], ["five_hour 10"], null]);
-		expect(stored).toEqual(["capturedAt", "windows"]);
+		// `silent`: this account's ChatGPT sign-in answered too, and named no limits.
+		expect(stored).toEqual(["capturedAt", "silent", "windows"]);
 	});
 
 	it("starts on the subscription with the most room, whatever the accounts are called", () => {
