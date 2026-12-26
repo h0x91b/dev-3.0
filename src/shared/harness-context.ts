@@ -12,8 +12,10 @@ export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "progress", "profil
 export type HarnessContextPart = (typeof HARNESS_CONTEXT_PARTS)[number];
 
 /** Files the loader leaves out on purpose; the tab explains these and shows any other reason (an I/O error) raw. */
-export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only", "claude-app-only"] as const;
+export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only"] as const;
 export type HarnessContextSkip = (typeof HARNESS_CONTEXT_SKIPS)[number];
+/** Lists older versions saved hold a row for each of the Claude app's own skills; they are dropped on read. */
+const CLAUDE_APP_SKILL_ROW = "claude-app-only";
 
 /** Whose an instruction file is: the user's own (every project), this project's, or a folder's above the task folder. */
 export type HarnessContextScope = "user" | "project" | "parent";
@@ -124,7 +126,7 @@ export function parseHarnessContextItems(value: unknown): HarnessContextItem[] {
 		const item = entry as Record<string, unknown>;
 		const section = HARNESS_CONTEXT_SECTIONS.find((known) => known === item.section);
 		const name = clipText(item.name, 300);
-		if (!section || !name) continue;
+		if (!section || !name || item.skipped === CLAUDE_APP_SKILL_ROW) continue;
 		const part = HARNESS_CONTEXT_PARTS.find((known) => known === item.part);
 		const path = clipText(item.path, 1_000);
 		const detail = clipText(item.detail, HARNESS_CONTEXT_DETAIL_CHARS);

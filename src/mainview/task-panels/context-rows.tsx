@@ -50,7 +50,6 @@ const SKIP_REASON: Record<HarnessContextSkip, TranslationKey> = {
 	"outside-checkout": "contextPanel.skip.outsideCheckout",
 	"user-global-link": "contextPanel.skip.userGlobalLink",
 	"dev3-block-only": "contextPanel.skip.dev3BlockOnly",
-	"claude-app-only": "contextPanel.skip.claudeAppOnly",
 };
 
 const knownSkip = (reason: string | undefined): reason is HarnessContextSkip => HARNESS_CONTEXT_SKIPS.some((known) => known === reason);

@@ -58,8 +58,6 @@ export interface HarnessSkillCatalog {
 	unreadable: { path: string; code: string }[];
 	/** SKILL.md files whose frontmatter is not valid YAML (often a bare `: ` in a description): pi cannot load them. */
 	invalid: string[];
-	/** Synced copies of {@link CLAUDE_APP_ONLY_SKILLS}, one per name: two Claude accounts sync the same ones. */
-	claudeAppOnly: { name: string; path: string }[];
 }
 
 export interface HarnessSkillPolicy {
@@ -229,7 +227,6 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 		if (!ABSENT_ERRORS.has(code)) unreadable.push({ path, code });
 	});
 	const checkout = policy.worktree ? rootOf(policy.worktree) : null;
-	const claudeAppOnly = new Map<string, string>();
 	// `~/.claude` too when another folder is pinned: `~/.agents/skills` may link into it.
 	const syncedDirs = [...new Set([join(home, ".claude"), ...(policy.claudeDir ? [policy.claudeDir] : [])])]
 		.map((dir) => join(dir, "skills", "synced"))
@@ -242,10 +239,7 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 		for (const root of roots) {
 			const scan: Scan = { within, unreadable, invalid, visited: new Set() };
 			for (const skill of scanDir(root, root, scan)) {
-				if (isClaudeAppOnly(skill)) {
-					if (!claudeAppOnly.has(skill.declaredName)) claudeAppOnly.set(skill.declaredName, skill.filePath);
-					continue;
-				}
+				if (isClaudeAppOnly(skill)) continue;
 				if (CLAIMED_SOURCE.test(skill.declaredName) || taken(skill.declaredName.toLowerCase()) || byName.has(skill.declaredName)) continue;
 				if (policy.foreignCode && checkout && isInsideDir(skill.realPath, checkout)) continue;
 				if (loaded.has(skill.realPath)) continue;
@@ -274,7 +268,7 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 		...entries(project, "project"),
 		...entries(global, "global", (name) => project.has(name)),
 	];
-	return { skills, unreadable, invalid, claudeAppOnly: [...claudeAppOnly].map(([name, path]) => ({ name, path })) };
+	return { skills, unreadable, invalid };
 }
 
 /** A skill as pi's loader holds it. */
@@ -326,10 +320,8 @@ export function turnSkills<T extends { name: string; disableModelInvocation?: bo
 	extra: readonly T[] = [],
 	home?: string,
 	claudeDir?: string,
-	onLeftOut?: (skills: HarnessSkillCatalog["claudeAppOnly"]) => void,
 ): (LoaderSkill | T)[] {
 	const catalog = harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode, claudeDir });
-	onLeftOut?.(catalog.claudeAppOnly);
 	const own = loaderSkills(catalog.skills);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
 	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
