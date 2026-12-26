@@ -86,7 +86,7 @@ export async function runRepeatedly(what: string, command: string, args: string[
 			}
 			// A stopped `--clobber` upload leaves the asset deleted, half-made or finished a moment late, and
 			// GitHub answers the next one 404 or 422. The one after that sees the settled state.
-			const retryCause = everHung && repeatHung ? last.stderr.split("\n").at(-1) || `exit ${last.code}` : undefined;
+			const retryCause = everHung && repeatHung ? last.stderr.split("\n").pop() || `exit ${last.code}` : undefined;
 			return { exitCode: last.code, output: last.hung ? "" : last.stderr, retryCause };
 		},
 		{ sleep, warn: (message) => log(ciWarning(message)), attempts: PATIENCE.length },
