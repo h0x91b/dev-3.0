@@ -26,11 +26,29 @@ export const topicDraftKey = (topicKey: string, discussion?: HarnessDiscussion) 
 /** Whether `id` names this thread: a topic merged into it answers to its old id. */
 export const isThread = (discussion: HarnessDiscussion, id: string) => discussion.id === id || !!discussion.absorbed?.includes(id);
 
+/** Drafts whose card action is under way: a card opened anew must not send the same words. */
+const sendingDrafts = new Set<string>();
+const draftReaders = new Set<() => void>();
+const draftsChanged = () => {
+	for (const reader of draftReaders) reader();
+};
+export function subscribeReplyDrafts(onChange: () => void): () => void {
+	draftReaders.add(onChange);
+	return () => draftReaders.delete(onChange);
+}
+export const replySending = (taskId: string, discussionId: string): boolean => sendingDrafts.has(replyKey(taskId, discussionId));
+export function setReplySending(taskId: string, discussionId: string, sending: boolean): void {
+	if (sending) sendingDrafts.add(replyKey(taskId, discussionId));
+	else sendingDrafts.delete(replyKey(taskId, discussionId));
+	draftsChanged();
+}
+
 export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyKey(taskId, discussionId));
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyKey(taskId, discussionId);
 	if (text) replies.set(key, { text, messageId: replies.get(key)?.messageId ?? crypto.randomUUID() });
 	else replies.delete(key);
+	draftsChanged();
 }
 
 interface Kept {
@@ -87,6 +105,7 @@ export function forgetDiscussion(taskId: string, discussionId: string): void {
 	const key = replyKey(taskId, discussionId);
 	replies.delete(key);
 	replies.delete(key + TOPICS_DRAFT);
+	draftsChanged();
 	if (all().delete(key)) store();
 }
 
@@ -96,12 +115,14 @@ export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion)
 	let moved = false;
 	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
 		const draft = replyDraftOf(taskId, from);
-		if (!draft) continue;
+		// Words on their way out stay under the id they were sent from: that send clears them.
+		if (!draft || replySending(taskId, from)) continue;
 		const own = replyDraftOf(taskId, into)?.text;
 		keepReplyDraft(taskId, into, own ? `${own}\n${draft.text}` : draft.text);
 		replies.delete(replyKey(taskId, from));
 		moved = true;
 	}
+	if (moved) draftsChanged();
 	return moved;
 }
 
@@ -159,6 +180,8 @@ function tellHost(projectId: string, taskId: string, discussion: HarnessDiscussi
 export function _resetDiscussionStore(): void {
 	opening.clear();
 	replies.clear();
+	sendingDrafts.clear();
+	draftsChanged();
 	readHere.clear();
 	told.clear();
 	kept = null;

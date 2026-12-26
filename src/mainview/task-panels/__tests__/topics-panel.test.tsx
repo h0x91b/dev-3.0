@@ -389,12 +389,23 @@ describe("the list", () => {
 		expect(decisionCount("t1")).toBe(0);
 	});
 
-	it("keeps unsent words while the tab is away", async () => {
+	it("keeps unsent words while the tab is away, and pending ones cannot be sent twice", async () => {
 		const user = userEvent.setup();
 		const first = await show([thread()]);
 		await user.type(screen.getByTestId("topic-field"), "half a thought");
 		first.unmount();
-		await show([thread()]);
+		const second = await show([thread()]);
 		expect(screen.getByTestId("topic-field")).toHaveValue("half a thought");
+
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockReturnValueOnce(new Promise((done) => (deliver = () => done({ ok: true }))));
+		await user.type(screen.getByTestId("topic-field"), "{Enter}");
+		second.unmount();
+		await show([thread()]);
+		await user.type(screen.getByTestId("topic-field"), "{Enter}");
+		expect(screen.getByTestId("topic-send")).toBeDisabled();
+		act(() => deliver());
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
 	});
 });

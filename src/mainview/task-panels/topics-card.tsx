@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -9,7 +9,7 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, replyDraftOf, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, replyDraftOf, replySending, setReplySending, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
@@ -180,9 +180,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const { key, discussion, open, settled } = topic;
 	const owner = harnessOwnerTaskId(taskId);
 	const draftKey = topicDraftKey(key, discussion);
-	const [text, setText] = useState(() => replyDraftOf(taskId, draftKey)?.text ?? "");
-	const [sending, setSending] = useState(false);
-	const inFlight = useRef(false);
+	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
+	const sending = useSyncExternalStore(subscribeReplyDrafts, () => replySending(taskId, draftKey));
 	const [error, setError] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState(false);
 	/** The newest message of the agent, when it is drawn. */
@@ -224,7 +223,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	// A topic merged into this one brings its unsent words along.
 	const merged = discussion?.absorbed?.join(" ");
 	useEffect(() => {
-		if (discussion && absorbReplyDrafts(taskId, discussion)) setText(replyDraftOf(taskId, draftKey)?.text ?? "");
+		if (discussion) absorbReplyDrafts(taskId, discussion);
 	}, [taskId, draftKey, merged]);
 
 	useLayoutEffect(() => {
@@ -235,17 +234,15 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	}, [text]);
 
 	const run = async (action: () => Promise<void>, failed: "harness.sendFailed" | "harness.discussionActionFailed" = "harness.discussionActionFailed") => {
-		if (inFlight.current) return;
-		inFlight.current = true;
-		setSending(true);
+		if (replySending(taskId, draftKey)) return;
+		setReplySending(taskId, draftKey, true);
 		setError(null);
 		try {
 			await action();
 		} catch (cause) {
 			setError(t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) }));
 		} finally {
-			inFlight.current = false;
-			setSending(false);
+			setReplySending(taskId, draftKey, false);
 		}
 	};
 	/** Acting on a card reads it, so an older answer above the view does not make it new again. */
@@ -280,10 +277,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		}
 		return answered;
 	};
-	const write = (value: string) => {
-		setText(value);
-		keepReplyDraft(taskId, draftKey, value);
-	};
+	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
 
 	// The reply row answers the question with a pick, or one that offers none; else it writes in the thread.
 	const plain = open.filter((question) => !question.items && !question.pictures);
