@@ -43,4 +43,16 @@ describe("dev3 Agent account limits", () => {
 			{ source: "codex", providerId: "openai-codex", accountId: chatgpt, windows: [{ usedPercent: 7 }] },
 		]);
 	});
+
+	it("keeps a measured reading when a later answer names no limits, and says so only where none was ever named", () => {
+		const id = account();
+		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "t" }, openai: { type: "oauth", access: "t" } }));
+		const sink = usageSink(id, { root, tracking: () => true, changed: () => {} });
+		sink({ type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [FIVE_HOUR], answered: true });
+		for (const provider of ["anthropic", "openai"]) sink({ type: USAGE_LIMITS_EVENT, provider, windows: [], answered: true });
+		expect(readAllAccountLimits(root).sort((a, b) => a.providerId!.localeCompare(b.providerId!))).toMatchObject([
+			{ providerId: "anthropic", windows: [FIVE_HOUR] },
+			{ providerId: "openai", windows: [] },
+		]);
+	});
 });

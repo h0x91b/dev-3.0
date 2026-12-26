@@ -9,6 +9,7 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useIsControlHidden } from "../hooks/useIsControlHidden";
 import type { Label, Project } from "../../shared/types";
 import { useT } from "../i18n";
+import { useLiftOverDialog } from "../utils/useLiftOverDialog";
 
 interface LabelPickerProps {
 	project: Project;
@@ -211,6 +212,7 @@ function LabelPicker({ project, onCreateLabel, onClose, anchorEl, selectedIds, o
 	}, [anchorEl]);
 
 	useEscapeKey(onClose);
+	useLiftOverDialog(pickerRef, () => anchorEl);
 	// Close on click outside
 	useEffect(() => {
 		function handleClick(e: MouseEvent) {

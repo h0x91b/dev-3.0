@@ -240,15 +240,15 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 			role="dialog"
 			aria-labelledby={titleId}
 			data-testid="dev3-account-panel"
-			className="fixed z-[10000] glass-float w-[27rem] max-w-[calc(100vw-1rem)] rounded-xl border border-edge-active pb-1.5 shadow-2xl shadow-black/40"
+			className="fixed z-[10000] flex flex-col glass-float w-[27rem] max-w-[calc(100vw-1rem)] rounded-xl border border-edge-active pb-1.5 shadow-2xl shadow-black/40"
 			style={position}
 			onClick={(e) => e.stopPropagation()}
 		>
-			<div className="border-b border-edge px-3 pb-2 pt-2.5">
+			<div className="shrink-0 border-b border-edge px-3 pb-2 pt-2.5">
 				<h3 id={titleId} className="text-sm font-semibold text-fg">{entry ? t("harness.routeChoose", { model: entry.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
 				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t(forDefault ? "launch.dev3AccountDefaultSubtitle" : "launch.dev3AccountForLaunchSubtitle")}</p>
 			</div>
-			<div className="max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
+			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
 				<div role="radiogroup" aria-labelledby={titleId} onKeyDownCapture={moveRadioFocus} className="space-y-1">
 					{offersAuto && (
 						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={focusKey === AUTO_ACCOUNT_ID} identity={<AutoIdentity />} onPick={() => onPick(AUTO_ACCOUNT_ID, autoModel(entry) ?? model)}>
@@ -279,7 +279,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 				{keys.length === 0 && launch.settled && <p className="px-3 py-1.5 text-xs text-fg-2">{t("harness.routesNone")}</p>}
 				<HarnessUnroutedNotes unrouted={unroutedAccounts(launch.lists, entry, null)} accounts={accounts} model={entry && { label: entry.label, provider: entry.option.provider }} onSignIn={onSignIn} />
 			</div>
-			<div className="border-t border-edge px-1.5 pt-1">
+			<div className="shrink-0 border-t border-edge px-1.5 pt-1">
 				<button
 					type="button"
 					data-testid="dev3-account-add"

@@ -315,12 +315,34 @@ export function claudePlanLabel(tier: string | null): string | null {
 	return stripped.split("_").map(titleCaseToken).join(" ");
 }
 
-/** "plus" → "Plus", "enterprise_cbp_usage_based" → "Enterprise". Enterprise plan
- *  ids carry billing-mode suffixes that are noise for a badge. */
+/** ChatGPT plan ids (codex-rs `KnownPlan`) by the name a person knows. How an organization is billed is noise on a badge. */
+const CHATGPT_PLAN_NAMES: Readonly<Record<string, string>> = {
+	free: "Free",
+	go: "Go",
+	plus: "Plus",
+	pro: "Pro",
+	prolite: "Pro Lite",
+	promax: "Pro Max",
+	team: "Team",
+	business: "Business",
+	self_serve_business_prolite: "Business Pro Lite",
+	self_serve_business_usage_based: "Business",
+	enterprise: "Enterprise",
+	enterprise_cbp_automation: "Enterprise",
+	enterprise_cbp_usage_based: "Enterprise",
+	ent26: "Enterprise",
+	hc: "Enterprise",
+	hc_consumption: "Enterprise",
+	edu: "Edu",
+	education: "Edu",
+	edu_plus: "Edu Plus",
+	edu_pro: "Edu Pro",
+};
+
+/** "prolite" → "Pro Lite"; a plan dev3 does not know shows as the provider wrote it. */
 export function codexPlanLabel(plan: string | null): string | null {
 	if (!plan) return null;
-	if (plan.startsWith("enterprise")) return "Enterprise";
-	return plan.split("_").map(titleCaseToken).join(" ");
+	return CHATGPT_PLAN_NAMES[plan] ?? (plan.startsWith("enterprise_") ? "Enterprise" : plan);
 }
 
 /** What a project's own env changes about Claude that a named login drops: the backend,

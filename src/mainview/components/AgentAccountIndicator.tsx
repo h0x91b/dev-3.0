@@ -415,17 +415,17 @@ function SwitcherPopover({
 			ref={menuRef}
 			role="menu"
 			aria-label={title}
-			className="fixed z-[10000] glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 w-[25rem] max-w-[calc(100vw-1rem)]"
+			className="fixed z-[10000] flex flex-col glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 w-[25rem] max-w-[calc(100vw-1rem)]"
 			style={position}
 			onClick={(e) => e.stopPropagation()}
 		>
-			<div className="px-3 pt-2 pb-2 mb-1 border-b border-edge">
+			<div className="shrink-0 px-3 pt-2 pb-2 mb-1 border-b border-edge">
 				<div className="text-fg-2 text-sm font-semibold uppercase tracking-wider">{title}</div>
 				<p className="text-fg-3 text-xs leading-snug mt-1">{subtitle}</p>
 			</div>
 			{/* Usage bars make a row 3 lines tall, so the list is the part that scrolls —
 			    the title block and the provenance hint stay pinned. */}
-			<div className="max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain">
+			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain">
 				{rows.map((row) => {
 					// Informational rows (codex "unmanaged") and a busy switch stay inert —
 					// via aria-disabled, so every row keeps its place in the Tab ring.
@@ -520,7 +520,7 @@ function SwitcherPopover({
 			    with several the action must not scroll out of reach. Settings owns the
 			    login flow — this is a link to it, never a second place to configure. */}
 			{onAddAccount ? (
-				<div className={`px-1.5 ${rows.length > 0 ? "border-t border-edge mt-1 pt-1" : ""}`}>
+				<div className={`shrink-0 px-1.5 ${rows.length > 0 ? "border-t border-edge mt-1 pt-1" : ""}`}>
 					<button
 						type="button"
 						role="menuitem"
@@ -536,7 +536,7 @@ function SwitcherPopover({
 					</button>
 				</div>
 			) : null}
-			<div className="border-t border-edge mt-1 pt-1.5 px-3 pb-1">
+			<div className="shrink-0 border-t border-edge mt-1 pt-1.5 px-3 pb-1">
 				<p className="text-fg-3 text-xs leading-snug">{hint}</p>
 			</div>
 		</div>,

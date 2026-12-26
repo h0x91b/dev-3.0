@@ -1,5 +1,7 @@
 # dev3 Agent's account pickers draw the usage list's card, with a plan the provider named
 
+> Extended by `decisions/2026/12/26/account-without-limits-says-so.md`: a sign-in that answers without limits says so instead of "No recent usage data", and a reading shows at any age.
+
 ## Context
 
 The header's usage list shows an account as a card: name, team, plan, a bar per limit. The dev3 Agent pickers ran the same facts together as one line of text, with "Subscription" for a plan. The two lists hold different accounts on purpose: the header reads the terminal agents' logins (`agent-accounts/`, `~/.claude`, `~/.codex`) and their status files, the pickers dev3 Agent's own sign-ins (`harness-accounts/`) and the limits their own replies reported.
