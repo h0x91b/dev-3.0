@@ -325,7 +325,7 @@ const settings = {
 	"settings.completionOfferStyleDialog": "Диалог",
 	"settings.completionOfferStyleDialogDesc": "Окно поверх приложения ждёт вашего ответа.",
 	"settings.completionOfferStyleInline": "На задаче",
-	"settings.completionOfferStyleInlineDesc": "Полоса в панели агента. Вы продолжаете работать, агент ждёт вашего ответа.",
+	"settings.completionOfferStyleInlineDesc": "Плавающие кнопки внизу задачи. Вы продолжаете работать, агент ждёт вашего ответа.",
 	"settings.autoHibernate": "Предлагать заморозку неактивных задач",
 	"settings.autoHibernateDesc": "Предлагать заморозку ожидающих задач без смены статуса, ввода в терминал, событий агента или вывода терминала. Просмотр не считается действием. Только сеансы агента с одной панелью; серверы разработки, другие экземпляры dev3, Keep alive и неизвестная активность исключают предложение. По умолчанию включено.",
 	"settings.autoHibernateAfter": "Предлагать после бездействия",

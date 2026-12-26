@@ -938,8 +938,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		);
 	}
 
-	// The completion offer floats over the live viewport, so the terminal keeps its size.
-	const completionOverlay = task && project ? <TaskCompletionStrip task={task} project={project} variant="overlay" /> : null;
+	// The completion offer floats over the live viewport, so the terminal keeps its size. Behind a chat tab, the chat shows it.
+	const completionOverlay = task && project && !background ? <TaskCompletionStrip task={task} project={project} variant="overlay" /> : null;
 
 	if (isPreparing && task && project) {
 		return (

@@ -70,6 +70,8 @@ import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harn
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting } from "../harness/TopicsWaiting";
+import { CHAT_STRIP_CLEARANCE, CHAT_STRIP_SLOT } from "./task-info-panel/TaskCompletionStrip";
+import { useTaskStripOffer } from "../completion-offers";
 import { rowsOf } from "../harness/chat-window-view";
 import { anchorRanges } from "../harness/discussion-anchor";
 import { discussionTranscript, onlyDiscussions, onShownReply, saysMore, withoutDiscussionCalls } from "../harness/discussion-turns";
@@ -101,6 +103,8 @@ import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, que
 import { ASK_USER_TOOL, askedQuestion, endsInWork, leadingWork, mergedRuns, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
 interface HarnessConversationViewProps {
+	/** The task's waiting completion offer, floated just above the composer. */
+	completion?: ReactNode;
 	chat?: HarnessChat;
 	projectId: string;
 	taskId: string;
@@ -1028,13 +1032,14 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	);
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
 	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	const subagentSetup = useSubagentSetup(projectId, taskId);
+	const completionWaits = useTaskStripOffer(harnessOwnerTaskId(taskId)) !== null;
 	const kindProposals = useKindProposals(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
@@ -1833,6 +1838,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 								</StreamRow>
 							)}
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
+							{completion && completionWaits && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
 						</div>
 					)}
 					</OpenableTopics.Provider>
@@ -1848,9 +1854,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
 			</div>
+			<div className={`${HARNESS_COLUMN} relative z-[5] flex shrink-0 items-center gap-3 [container-type:inline-size]`}>
+			{/* The completion offer floats over this row's free side, so it covers no text and moves nothing. */}
+			<div className={CHAT_STRIP_SLOT}>{completion}</div>
 			{!empty && !handoffAlone && (
-				// A row of its own under the transcript, always there: nothing floats over text, and nothing shifts when the pill shows.
-				<div className={`dev3-ui ${HARNESS_COLUMN} flex shrink-0 items-center justify-end gap-3 py-1`} data-testid="harness-jump-row">
+				// A row of its own under the transcript, always there: nothing shifts when the pill shows.
+				<div className="dev3-ui flex shrink-0 items-center justify-end gap-3 py-1" data-testid="harness-jump-row">
 					{((!stuck && !markerInView) || hasNewer) && (
 						<button type="button" onClick={showLatest} className={`rounded-full px-3 py-1 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
@@ -1859,6 +1868,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
 				</div>
 			)}
+			</div>
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>

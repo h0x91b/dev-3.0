@@ -48,8 +48,8 @@
 	background: repeating-linear-gradient(var(--rail-line) 0 0.25rem, transparent 0.25rem 0.5rem);
 }
 
-.harness-stream > .harness-row:last-child::before,
-.harness-stream > .harness-topic:last-child > div > .harness-row:last-child::before {
+.harness-stream > :is(:last-child, :has(+ .harness-clearance)).harness-row::before,
+.harness-stream > :is(:last-child, :has(+ .harness-clearance)).harness-topic > div > .harness-row:last-child::before {
 	inset-block-end: 0;
 	background: linear-gradient(var(--rail-line) 75%, transparent);
 }

@@ -483,8 +483,8 @@ export function registerCompletionStrip(taskId: string): () => void {
 }
 
 /**
- * A live terminal viewport hosts the offer as a floating bar, so the terminal
- * never resizes; the inline row under the inspector then stands down.
+ * A live terminal viewport or a dev3 chat hosts the offer where the agent waits;
+ * the fallback at the bottom of the task's view then stands down.
  */
 export function registerCompletionOverlayHost(taskId: string): () => void {
 	return counted(overlayHosts, taskId, emit);

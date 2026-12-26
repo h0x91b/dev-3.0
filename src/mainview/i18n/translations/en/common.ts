@@ -33,6 +33,7 @@ const common = {
 	"completionStrip.worktreeNote": "Completing removes the worktree and ends the terminal session.",
 	"completionStrip.sessionNote": "Completing ends the terminal session.",
 	"completionStrip.folderNote": "Completing ends the terminal session. The working folder and its files are kept.",
+	"completionStrip.details": "Details",
 	"completionStrip.keepOpen": "Keep open",
 	"completionStrip.completeAnyway": "Complete anyway",
 	"completionStrip.showAgent": "Show agent",

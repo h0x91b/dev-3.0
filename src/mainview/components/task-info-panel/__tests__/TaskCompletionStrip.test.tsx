@@ -8,14 +8,14 @@ vi.mock("../../../toast", () => ({ toast: { error: vi.fn() } }));
 
 import { api } from "../../../rpc";
 import { _resetCompletionOffersForTests, offerCompletion, setCompletionOfferStyle, type CompletionOfferAnswer } from "../../../completion-offers";
-import TaskCompletionStrip, { COMPLETION_STRIP_ARM_MS } from "../TaskCompletionStrip";
+import TaskCompletionStrip, { COMPLETION_STRIP_ARM_MS, CompletionViewCoveredContext } from "../TaskCompletionStrip";
 
 const project = { id: "p1", name: "Alpha", path: "/a" } as Project;
 const worktreeTask = { id: "t1", projectId: "p1", worktreePath: "/wt/t1", branchName: "feat/x", status: "review-by-user" } as Task;
 const clean: UnsavedWork = { insertions: 0, deletions: 0, unpushed: 0, ahead: 0 } as UnsavedWork;
 
 function renderStrip(task: Task = worktreeTask) {
-	return render(<I18nProvider><TaskCompletionStrip task={task} project={project} /></I18nProvider>);
+	return render(<I18nProvider><TaskCompletionStrip task={task} project={project} variant="chat" /></I18nProvider>);
 }
 
 async function offer(kind: "merge" | "agent"): Promise<{ answer: Promise<CompletionOfferAnswer | null> }> {
@@ -78,7 +78,7 @@ describe("TaskCompletionStrip", () => {
 
 		it("checks the repo the agent's request saw, says it goes, and reports it checked", async () => {
 			const onChecked = vi.fn();
-			render(<I18nProvider><TaskCompletionStrip task={inFolderTask} project={opsProject} /></I18nProvider>);
+			render(<I18nProvider><TaskCompletionStrip task={inFolderTask} project={opsProject} variant="chat" /></I18nProvider>);
 			await askWithCheck(onChecked);
 			await act(async () => {});
 			expect(api.request.getUnsavedWork).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", expectedAttachedRepo: REPO_A });
@@ -87,13 +87,16 @@ describe("TaskCompletionStrip", () => {
 		});
 	});
 
-	it("lets Complete through when the check fails, with a warning", async () => {
+	it("holds the first Complete click when the check failed", async () => {
 		vi.mocked(api.request.getUnsavedWork).mockRejectedValue(new Error("git gone"));
 		renderStrip();
-		await offer("merge");
-		await act(async () => {});
-		expect(screen.getByText("Could not check the branch for unsaved work.")).toBeInTheDocument();
-		expect(screen.getByTestId("task-completion-strip-complete")).toBeEnabled();
+		const { answer } = await offer("merge");
+		await arm();
+		const complete = screen.getByTestId("task-completion-strip-complete");
+		await act(async () => { fireEvent.click(complete); });
+		expect(complete).toHaveTextContent("Complete anyway");
+		await act(async () => { fireEvent.click(complete); });
+		await expect(answer).resolves.toBe(true);
 	});
 
 	it("re-checks on Complete and holds when new unsaved work appeared", async () => {
@@ -121,19 +124,26 @@ describe("TaskCompletionStrip", () => {
 		await act(async () => { fireEvent.click(screen.getByTestId("task-completion-strip-complete")); });
 		expect(screen.getByTestId("task-completion-strip")).toBeInTheDocument();
 		expect(details.className).not.toContain("hidden");
-		expect(screen.queryByTestId("task-completion-strip-more")).toBeNull();
 		expect(screen.getByTestId("task-completion-strip-alert")).not.toHaveTextContent(/3/);
 		expect(screen.getByTestId("task-completion-strip-complete")).toHaveTextContent("Complete anyway");
 		await act(async () => { fireEvent.click(screen.getByTestId("task-completion-strip-complete")); });
 		await expect(answer).resolves.toBe(true);
 	});
 
-	it("completes a clean task from the bar in one click and cues the hover panel", async () => {
-		render(<I18nProvider><TaskCompletionStrip task={worktreeTask} project={project} variant="overlay" /></I18nProvider>);
-		const { answer } = await offer("merge");
+	// Two on screen would be two Complete buttons, one of them where nobody looks.
+	it("asks in one place: the chat, or the fallback once something covers the chat", async () => {
+		const both = (covered: boolean) => (
+			<I18nProvider>
+				<CompletionViewCoveredContext.Provider value={covered}><TaskCompletionStrip task={worktreeTask} project={project} variant="chat" /></CompletionViewCoveredContext.Provider>
+				<TaskCompletionStrip task={worktreeTask} project={project} variant="fallback" />
+			</I18nProvider>
+		);
+		const { rerender } = render(both(false));
+		const { answer } = await offer("agent");
+		expect(screen.getByTestId("task-completion-strip-pane")).toHaveAttribute("data-variant", "chat");
+		rerender(both(true));
+		expect(screen.getByTestId("task-completion-strip-pane")).toHaveAttribute("data-variant", "fallback");
 		await arm();
-		expect(screen.getByTestId("task-completion-strip-details").className).toContain("[@media(hover:none)]:flex");
-		expect(screen.getByTestId("task-completion-strip-more")).toBeInTheDocument();
 		await act(async () => { fireEvent.click(screen.getByTestId("task-completion-strip-complete")); });
 		await expect(answer).resolves.toBe(true);
 	});

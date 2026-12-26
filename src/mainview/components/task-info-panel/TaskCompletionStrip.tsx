@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { isAttachedRepoInTaskFolder, taskUsesWorktree, type Project, type Task } from "../../../shared/types";
 import { useT, type TFunction } from "../../i18n";
 import { api } from "../../rpc";
@@ -9,7 +9,6 @@ import { MergeIcon } from "./GitIcons";
 import ApprovalReasonNote from "../ApprovalReasonNote";
 import { renderTaskLinks } from "../TaskSeqLink";
 import { requesterLink } from "../../utils/approvalRequester";
-import { toastClearanceRef } from "../../toast-clearance";
 import { completionCheck, unsavedWorkWarning } from "../../utils/confirmTaskCompletion";
 import { useTaskPaneState } from "../../hooks/useTaskPaneState";
 import { runPaneAction } from "../../pane-state-bus";
@@ -24,31 +23,52 @@ export const COMPLETION_BAR_HOVER_OPEN_MS = 150;
 
 type GitCheck = { state: "skipped" } | { state: "checking" } | { state: "done"; warning: string | null } | { state: "unknown" };
 
+/** Something (the inline diff) covers the task's own view: its hosts stand down and the `fallback` over it asks. */
+export const CompletionViewCoveredContext = createContext(false);
+
+/** Always the same wrapper, so splitting, zooming or switching windows never remounts the buttons. */
+const HOST = "pointer-events-none absolute flex items-end justify-end [&>*]:pointer-events-auto";
+
+/** The chat floats them over the row above its composer; without the room, over the end of the transcript, which `CHAT_STRIP_CLEARANCE` keeps free. */
+const CHAT_HOST = `${HOST} inset-x-4 bottom-full sm:inset-x-6 md:[@container(min-width:40rem)]:inset-x-0 md:[@container(min-width:40rem)]:bottom-0`;
+export const CHAT_STRIP_SLOT = "min-w-0 flex-1 self-stretch md:[@container(min-width:40rem)]:relative";
+export const CHAT_STRIP_CLEARANCE = "harness-clearance h-10 shrink-0 md:[@container(min-width:40rem)]:hidden";
+
 /**
- * The task's waiting merge or agent completion offer, when `completionOfferStyle`
- * is "inline". It takes focus only when the user handed the ask over from the dialog,
- * so an offer that lands while the user types cannot steal a keystroke, and it never covers the board. `overlay` floats
- * it as a one-line bar at the bottom-right of the agent's pane, next to its latest
- * output and prompt, so the terminal keeps its size. `inline` is the row under the
- * inspector, used only where no terminal viewport hosts the overlay.
+ * The task's waiting merge or agent completion offer: buttons floating at the bottom of
+ * the task, never a row that takes layout height. `overlay` sits in the agent's pane of a
+ * terminal, `chat` just above a dev3 chat's composer, and `fallback` at the bottom of the
+ * task's view while neither is on screen. It takes focus only when the user handed the
+ * ask over from the dialog, so an offer that lands while they type cannot steal a keystroke.
  */
-export default function TaskCompletionStrip({ task, project, variant = "inline" }: {
-	task: Task; project: Project; variant?: "inline" | "overlay";
+export default function TaskCompletionStrip({ task, project, variant }: {
+	task: Task; project: Project; variant: "overlay" | "chat" | "fallback";
 }) {
 	const offer = useTaskStripOffer(task.id);
 	const hosted = useCompletionOverlayHosted(task.id);
 	const paneState = useTaskPaneState(task.id);
+	const covered = useContext(CompletionViewCoveredContext);
+	const hosts = variant !== "fallback" && !covered;
 	useEffect(() => registerCompletionStrip(task.id), [task.id]);
-	useEffect(() => (variant === "overlay" ? registerCompletionOverlayHost(task.id) : undefined), [task.id, variant]);
-	if (!offer || (variant === "inline" && hosted)) return null;
-	if (variant === "inline") return <Strip key={offer.id} offer={offer} task={task} project={project} bar={false} />;
+	// Before paint, so the fallback never flashes under a host.
+	useLayoutEffect(() => (hosts ? registerCompletionOverlayHost(task.id) : undefined), [task.id, hosts]);
+	if (!offer || (variant === "fallback" ? hosted : covered)) return null;
+	if (variant !== "overlay") {
+		return (
+			<div className={variant === "chat" ? CHAT_HOST : `${HOST} inset-x-3 bottom-1 z-20`} data-testid="task-completion-strip-pane" data-variant={variant}>
+				<Strip key={offer.id} offer={offer} task={task} project={project} />
+			</div>
+		);
+	}
 	const placement = agentPanePlacement(paneState);
 	const revealPaneId = placement === "hidden" && offer.kind === "agent" ? paneState?.agentPaneId ?? undefined : undefined;
-	// Always the same wrapper, so splitting, zooming or switching windows never remounts the bar.
 	const insets = typeof placement === "string" ? { inset: 0 } : placement;
 	return (
-		<div className="pointer-events-none absolute z-20 [&>*]:pointer-events-auto" style={insets} data-testid="task-completion-strip-pane">
-			<Strip key={offer.id} offer={offer} task={task} project={project} bar revealPaneId={revealPaneId} />
+		<div className="pointer-events-none absolute z-20" style={insets} data-testid="task-completion-strip-pane" data-variant={variant}>
+			{/* On a wide pane the corner is far from the prompt, so the buttons stop within 72rem of its left edge. */}
+			<div className={`${HOST} inset-0 pb-1 pl-3 pr-[max(0.75rem,calc(100%-72rem))]`}>
+				<Strip key={offer.id} offer={offer} task={task} project={project} revealPaneId={revealPaneId} />
+			</div>
 		</div>
 	);
 }
@@ -97,7 +117,7 @@ export function focusAfterDialogCloses(target: () => HTMLElement | null, onDone:
 	}
 	const step = () => {
 		const el = target();
-		// Gone: a remount of the bar (inline row to overlay) picks the claim up.
+		// Gone: a remount of the bar (fallback to host) picks the claim up.
 		if (!el?.isConnected) return cancel();
 		if (Date.now() > until) return finish();
 		const active = document.activeElement;
@@ -121,12 +141,12 @@ export function completionOfferNote(task: Task, project: Project, t: TFunction):
 }
 
 /**
- * `bar` is the one-line overlay: no taller than the two hint rows under an agent's
- * input box. Its note, any unsaved-work warning and a merge's secondary controls open
- * upward on hover, focus, or a Complete click that would lose work; the answers stay put.
+ * One line: what happened and the two answers. The note, the agent's reason, any unsaved-work
+ * warning and a merge's secondary controls open upward on hover, from the chevron, or after a
+ * Complete click that would lose work; the answers stay put.
  */
-function Strip({ offer, task, project, bar, revealPaneId }: {
-	offer: CompletionOffer; task: Task; project: Project; bar: boolean; revealPaneId?: string;
+function Strip({ offer, task, project, revealPaneId }: {
+	offer: CompletionOffer; task: Task; project: Project; revealPaneId?: string;
 }) {
 	const t = useT();
 	const reveal = () => {
@@ -153,6 +173,8 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const [git, setGit] = useState<GitCheck>(skipGit ? { state: "skipped" } : { state: "checking" });
 	const [lossAcknowledged, setLossAcknowledged] = useState(false);
 	const [hoverOpen, setHoverOpen] = useState(false);
+	const [pinnedOpen, setPinnedOpen] = useState(false);
+	const panelId = useId();
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const cancelHoverOpen = () => {
 		if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
@@ -206,8 +228,9 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 		const fresh = next.state === "done" ? next.warning : null;
 		// The bar sits where a stray click lands, so losing work there always takes a second click,
 		// and so does a check that failed: its note waits in the panel.
-		if ((fresh && (fresh !== shown || (bar && !lossAcknowledged))) || (bar && next.state === "unknown" && !lossAcknowledged)) {
+		if ((fresh && (fresh !== shown || !lossAcknowledged)) || (next.state === "unknown" && !lossAcknowledged)) {
 			setLossAcknowledged(true);
+			setPinnedOpen(true);
 			return;
 		}
 		offer.answer(true);
@@ -220,14 +243,13 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const linkedTitle = renderTaskLinks(completionOfferTitle(offer, t, true), { from: fromLink });
 	const note = completionOfferNote(task, project, t);
 	const warning = git.state === "done" ? git.warning : null;
-	const buttonPad = bar ? "py-1" : "py-1.5";
 	const border = isAgent ? "border-accent/40" : "border-success/30";
 
 	const mark = isAgent ? (
 		// The bar keeps the badge's glyph and colour; its label moves to the tooltip.
-		<span className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-accent/15 text-accent" title={bar ? t("confirmDialog.agentBadge") : undefined}>
+		<span className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-accent/15 text-accent" title={t("confirmDialog.agentBadge")}>
 			<span aria-hidden className="text-sm leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F06A9}"}</span>
-			{bar ? <span className="sr-only">{t("confirmDialog.agentBadge")}</span> : t("confirmDialog.agentBadge")}
+			<span className="sr-only">{t("confirmDialog.agentBadge")}</span>
 		</span>
 	) : (
 		// Never a ✓, which is the quick-complete action.
@@ -247,7 +269,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 				}))}
 				aria-label={t("completionStrip.settings")}
 				title={t("completionStrip.settings")}
-				className={`grid ${bar ? "h-6 w-6" : "h-8 w-8"} max-md:h-11 max-md:w-11 place-items-center rounded-lg text-fg-3 hover:text-fg hover:bg-raised-hover transition-colors`}
+				className="grid h-6 w-6 max-md:h-11 max-md:w-11 place-items-center rounded-lg text-fg-3 hover:text-fg hover:bg-raised-hover transition-colors"
 			>
 				<WorktreeSettingsIcon className="w-4 h-4" />
 			</button>
@@ -255,7 +277,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 				type="button"
 				title={t("completionStrip.manualHint")}
 				onClick={() => answer("manual")}
-				className={`px-3 ${buttonPad} max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-raised-hover transition-colors`}
+				className="px-3 py-1 max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-raised-hover transition-colors"
 			>
 				{t("app.branchMergedManualCompletion")}
 			</button>
@@ -268,7 +290,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 				type="button"
 				title={t(isAgent ? "completionStrip.keepOpenAgentHint" : "completionStrip.keepOpenMergeHint")}
 				onClick={() => answer(false)}
-				className={`px-3 ${buttonPad} max-md:min-h-11 text-xs whitespace-nowrap rounded-lg border border-edge text-fg-2 hover:text-fg hover:bg-raised-hover transition-colors`}
+				className="px-3 py-1 max-md:min-h-11 text-xs whitespace-nowrap rounded-lg border border-edge text-fg-2 hover:text-fg hover:bg-raised-hover transition-colors"
 			>
 				{t("completionStrip.keepOpen")}
 			</button>
@@ -277,112 +299,86 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 				data-testid="task-completion-strip-complete"
 				// Not `disabled`: that drops keyboard focus mid-check; complete() ignores clicks while checking.
 				aria-disabled={checking}
+				aria-describedby={panelId}
 				onClick={() => void complete()}
-				className={`px-3 ${buttonPad} max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-white transition-colors ${
+				className={`px-3 py-1 max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-white transition-colors ${
 					checking ? "bg-fg-muted/40 cursor-not-allowed" : "bg-danger-fill hover:bg-danger-fill-hover"
 				}`}
 			>
-				{t(bar && lossAcknowledged && (warning || git.state === "unknown") ? "completionStrip.completeAnyway" : "app.branchMergedComplete")}
+				{t(lossAcknowledged && (warning || git.state === "unknown") ? "completionStrip.completeAnyway" : "app.branchMergedComplete")}
 			</button>
 		</>
 	);
 
-	if (bar) {
-		// The line holds what happened and the two answers; the question, the opt-out and the
-		// settings link wait in the panel, so no locale truncates the title.
-		const barTitle = isAgent ? linkedTitle : t("completionStrip.mergedBarTitle");
-		const alert = warning ? "text-danger" : git.state === "unknown" ? "text-warning-strong" : null;
-		// Opened at rest it would cover the input row, so the warning or the failed-check note opens on the first Complete click.
-		const detailsOpen = lossAcknowledged && (!!warning || git.state === "unknown");
-		const panelOpen = detailsOpen || hoverOpen;
-		return (
-			<div
-				role="region"
-				aria-label={title}
-				data-testid="task-completion-strip"
-				data-help-id="task.completion-strip"
-				data-layout="terminal"
-				onMouseEnter={() => {
-					cancelHoverOpen();
-					hoverTimerRef.current = setTimeout(() => setHoverOpen(true), COMPLETION_BAR_HOVER_OPEN_MS);
-				}}
-				onMouseLeave={() => { cancelHoverOpen(); setHoverOpen(false); }}
-				onAnimationEnd={endHighlight}
-				// On a wide terminal the corner is far from the prompt, so the bar stops within 72rem of the pane's left edge.
-				className={`group absolute bottom-1 right-[max(0.75rem,calc(100%-72rem))] z-20 flex max-w-[min(40rem,calc(100%-1.5rem))] flex-col items-end text-sm px-2 py-1 rounded-xl border glass-float shadow-lg ${border} ${highlightClass}`}
-			>
-				{liveRegion}
-				{/* Opens upward after a short hover, on focus, and after a Complete click that would lose work; a pointer without hover always sees it. */}
-				<div className={`w-full items-end gap-3 pb-1.5 ${panelOpen ? "flex" : "hidden group-focus-within:flex [@media(hover:none)]:flex"}`} data-testid="task-completion-strip-details">
-					<div className="flex min-w-0 flex-1 flex-col gap-1">
-						{noteLine}
-						{reasonLine}
-						{unknownLine}
-						{warningLine}
-					</div>
-					{mergeControls && <div className="flex shrink-0 items-center gap-2">{mergeControls}</div>}
-				</div>
-				<div className="flex w-full items-center gap-x-3">
-					<div className="flex min-w-0 flex-1 items-center gap-2">
-						{mark}
-						<div className="truncate font-medium text-fg" title={title}>{barTitle}</div>
-						{!panelOpen && (
-							// The cue that more opens above on hover.
-							<svg aria-hidden data-testid="task-completion-strip-more" viewBox="0 0 12 12" className="h-3 w-3 shrink-0 text-fg-3 group-focus-within:hidden [@media(hover:none)]:hidden" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M3 7.5 6 4.5 9 7.5" /></svg>
-						)}
-						{alert && (
-							<span className={`shrink-0 font-semibold ${alert}`} title={warning ?? t("task.branchStateUnknown")} data-testid="task-completion-strip-alert">
-								<span aria-hidden>!</span>
-								{!detailsOpen && <span className="sr-only">{warning ?? t("task.branchStateUnknown")}</span>}
-							</span>
-						)}
-					</div>
-					<div className="flex shrink-0 items-center gap-2">
-						{revealPaneId && (
-							<button
-								type="button"
-								onClick={reveal}
-								aria-label={t("completionStrip.showAgent")}
-								title={t("completionStrip.showAgentHint")}
-								data-testid="task-completion-strip-show-agent"
-								className="grid h-6 w-6 max-md:h-11 max-md:w-11 place-items-center rounded-lg text-fg-3 hover:text-fg hover:bg-raised-hover transition-colors"
-							>
-								<svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></svg>
-							</button>
-						)}
-						{answerButtons}
-					</div>
-				</div>
-			</div>
-		);
-	}
-
+	const barTitle = isAgent ? linkedTitle : t("completionStrip.mergedBarTitle");
+	const alert = warning ? "text-danger" : git.state === "unknown" ? "text-warning-strong" : null;
+	const panelOpen = pinnedOpen || hoverOpen;
 	return (
 		<div
-			ref={toastClearanceRef}
 			role="region"
 			aria-label={title}
 			data-testid="task-completion-strip"
 			data-help-id="task.completion-strip"
-			data-layout="row"
+			// A tap also "enters": only a mouse opens by hovering, a finger uses the chevron.
+			onPointerEnter={(event) => {
+				if (event.pointerType !== "mouse") return;
+				cancelHoverOpen();
+				hoverTimerRef.current = setTimeout(() => setHoverOpen(true), COMPLETION_BAR_HOVER_OPEN_MS);
+			}}
+			onPointerLeave={() => { cancelHoverOpen(); setHoverOpen(false); }}
 			onAnimationEnd={endHighlight}
-			className={`group flex flex-wrap items-center gap-x-3 gap-y-2 text-sm px-3 py-2 flex-shrink-0 border-b bg-glass-panel ${border} ${highlightClass}`}
+			className={`flex min-w-0 max-w-[min(40rem,100%)] flex-col items-end text-sm px-2 py-1 rounded-xl border glass-float shadow-lg ${border} ${highlightClass}`}
 		>
 			{liveRegion}
-			<div className="flex items-center basis-full md:basis-[18rem] gap-2 min-w-0 flex-1">
-				{mark}
-				<div className="min-w-0">
-					<div className="font-medium text-fg">{linkedTitle}</div>
+			<div id={panelId} className={`max-h-[40vh] w-full items-end gap-3 overflow-y-auto pb-1.5 max-sm:flex-col max-sm:items-stretch ${panelOpen ? "flex" : "hidden"}`} data-testid="task-completion-strip-details">
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					{/* A phone has no room for the title beside the answers. */}
+					<div className="font-medium text-fg sm:hidden">{barTitle}</div>
 					{noteLine}
-					{reasonLine && <div className="pt-1">{reasonLine}</div>}
-					{checking && <div className="text-xs text-fg-3" role="status">{t("task.checkingBranchState")}</div>}
+					{reasonLine}
 					{unknownLine}
 					{warningLine}
 				</div>
+				{mergeControls && <div className="flex shrink-0 items-center gap-2">{mergeControls}</div>}
 			</div>
-			<div className="flex flex-wrap items-center gap-2 shrink-0 max-md:ml-auto">
-				{mergeControls}
-				{answerButtons}
+			<div className="flex w-full items-center gap-x-3 max-sm:gap-x-1.5">
+				<div className="flex min-w-0 flex-1 items-center gap-2 max-sm:gap-1">
+					{mark}
+					<div className="truncate font-medium text-fg max-sm:hidden" title={title}>{barTitle}</div>
+					<button
+						type="button"
+						aria-expanded={panelOpen}
+						aria-controls={panelId}
+						aria-label={t("completionStrip.details")}
+						title={t("completionStrip.details")}
+						onClick={() => { setPinnedOpen(!pinnedOpen); if (pinnedOpen) setHoverOpen(false); }}
+						data-testid="task-completion-strip-more"
+						className="grid h-6 w-6 max-md:h-11 max-md:w-11 shrink-0 place-items-center rounded-lg text-fg-3 hover:text-fg hover:bg-raised-hover transition-colors"
+					>
+						<svg aria-hidden viewBox="0 0 12 12" className={`h-3 w-3 ${panelOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M3 7.5 6 4.5 9 7.5" /></svg>
+					</button>
+					{alert && (
+						<span className={`shrink-0 font-semibold ${alert}`} title={warning ?? t("task.branchStateUnknown")} data-testid="task-completion-strip-alert">
+							<span aria-hidden>!</span>
+							{!panelOpen && <span className="sr-only">{warning ?? t("task.branchStateUnknown")}</span>}
+						</span>
+					)}
+				</div>
+				<div className="flex shrink-0 items-center gap-2 max-sm:gap-1.5">
+					{revealPaneId && (
+						<button
+							type="button"
+							onClick={reveal}
+							aria-label={t("completionStrip.showAgent")}
+							title={t("completionStrip.showAgentHint")}
+							data-testid="task-completion-strip-show-agent"
+							className="grid h-6 w-6 max-md:h-11 max-md:w-11 place-items-center rounded-lg text-fg-3 hover:text-fg hover:bg-raised-hover transition-colors"
+						>
+							<svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></svg>
+						</button>
+					)}
+					{answerButtons}
+				</div>
 			</div>
 		</div>
 	);

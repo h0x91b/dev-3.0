@@ -51,7 +51,6 @@ import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
 import ForeignCodeMark from "./ForeignCodeMark";
 import TaskOriginRow from "./TaskOriginRow";
-import TaskCompletionStrip from "./task-info-panel/TaskCompletionStrip";
 import TaskEpicRow from "./TaskEpicRow";
 import TaskRebaseProblemModal from "./TaskRebaseProblemModal";
 import { isMac } from "../utils/platform";
@@ -108,7 +107,8 @@ function readNumber(key: string, fallback: number): number {
 	return fallback;
 }
 
-function TaskHeaderFrame({
+/** The task header: four bars rendered from the `taskHeader` slot plus pinned chrome. */
+function TaskHeader({
 	task,
 	project,
 	dispatch,
@@ -763,19 +763,6 @@ function TaskHeaderFrame({
 				)}
 			</div>
 		</TaskHeaderProvider>
-	);
-}
-
-/**
- * The task header: four bars rendered from the `taskHeader` slot plus pinned chrome,
- * and the task's pending completion offer right under it.
- */
-function TaskHeader(props: TaskHeaderProps) {
-	return (
-		<>
-			<TaskHeaderFrame {...props} />
-			<TaskCompletionStrip task={props.task} project={props.project} />
-		</>
 	);
 }
 

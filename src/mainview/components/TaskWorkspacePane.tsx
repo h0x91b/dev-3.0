@@ -10,6 +10,7 @@ import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
 import TaskTerminal from "./TaskTerminal";
+import TaskCompletionStrip, { CompletionViewCoveredContext } from "./task-info-panel/TaskCompletionStrip";
 import HarnessConversationView from "./HarnessConversationView";
 import TaskPreparingView from "./TaskPreparingView";
 import TaskDiffViewer from "./TaskDiffViewer";
@@ -182,6 +183,10 @@ function TaskWorkspacePane({
 
 	const wake = async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) });
 
+	const chatCompletion = task && project ? <TaskCompletionStrip task={task} project={project} variant="chat" /> : null;
+	// Shown once, over what is on screen: a wake or error screen, a loading chat, the diff.
+	const completionFallback = task && project ? <TaskCompletionStrip task={task} project={project} variant="fallback" /> : null;
+
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
 			{(tabbed || joined.shown) && task && (
@@ -208,6 +213,8 @@ function TaskWorkspacePane({
 				onDragOver={harness ? catchDockFileDrop : undefined}
 				onDrop={harness ? catchDockFileDrop : undefined}
 			>
+				<CompletionViewCoveredContext.Provider value={!!inlineDiffRequest}>
+				<div className="relative flex min-h-0 min-w-0 flex-1">
 				{/* key={taskId} forces a fresh TaskTerminal instance per task.
 				   Without it, the previous task's cached `ptyUrl` state is
 				   still in scope when `taskId` changes, so TerminalView
@@ -246,6 +253,7 @@ function TaskWorkspacePane({
 									task={task}
 									onWake={wake}
 									shown={!joined.selected}
+									completion={joined.selected ? null : chatCompletion}
 									topics={topics}
 								/>
 							</TerminalCompanion>
@@ -319,6 +327,7 @@ function TaskWorkspacePane({
 										hibernated={asleep}
 										onWake={wake}
 										terminalAgents
+										completion={chatCompletion}
 										handoffSource={handoffSourceName(task, agents)}
 										topics={topics}
 									/>
@@ -327,6 +336,9 @@ function TaskWorkspacePane({
 						))}
 					</TerminalCompanion>
 				)}
+				{!inlineDiffRequest && completionFallback}
+				</div>
+				</CompletionViewCoveredContext.Provider>
 				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} paneWidth={paneWidth} explorerWidth={explorerPinned ? explorer.width : 0} />
 			</div>
 
@@ -339,6 +351,7 @@ function TaskWorkspacePane({
 						onBack={onCloseInlineDiff}
 						navigationGuardRef={navigationGuardRef}
 					/>
+					{completionFallback}
 				</div>
 			)}
 		</div>

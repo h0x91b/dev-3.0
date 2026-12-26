@@ -2,6 +2,8 @@
 
 > Superseded in part on 2026-12-21 by `decisions/2026/12/21/agent-completion-ask-absorbs-merge-offer.md`: an agent's completion ask withdraws the task's merge offer, so a task never holds both and a decline no longer leaves a merge dialog waiting.
 
+> Superseded in part on 2026-12-26 by `decisions/2026/12/26/completion-buttons-float-at-the-bottom.md`: the inline row under the header is gone, a dev3 chat hosts the buttons above its composer, and the panel opens on hover or from its chevron, no longer on focus or always on touch.
+
 # Completion asks: a dialog by default, a bar in the agent's pane on request
 
 Superseded in part on 2026-12-15 by `decisions/2026/12/15/completion-handoff-focus-and-return.md`: after the user opens the task from the dialog's title, the bar takes focus once; it still never takes focus for an offer that just arrives.

@@ -1,0 +1,1 @@
+"Keep open" and "Complete task" float at the bottom of the task again. In a dev3 Agent chat they sit just above the message box instead of in a tall bar under the header, and they no longer push the conversation down. Hover over them, or press the arrow, to read the agent's reason.

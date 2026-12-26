@@ -33,6 +33,7 @@ const common = {
 	"completionStrip.worktreeNote": "Завершение удалит worktree и закроет терминальную сессию.",
 	"completionStrip.sessionNote": "Завершение закроет терминальную сессию.",
 	"completionStrip.folderNote": "При завершении терминальная сессия закроется. Рабочая папка и её файлы сохраняются.",
+	"completionStrip.details": "Подробности",
 	"completionStrip.keepOpen": "Оставить открытой",
 	"completionStrip.completeAnyway": "Всё равно завершить",
 	"completionStrip.showAgent": "Показать агента",

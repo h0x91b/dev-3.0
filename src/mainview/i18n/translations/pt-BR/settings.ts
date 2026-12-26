@@ -317,7 +317,7 @@ const settings = {
 	"settings.completionOfferStyleDialog": "Janela",
 	"settings.completionOfferStyleDialogDesc": "Uma janela abre sobre o app e espera a sua resposta.",
 	"settings.completionOfferStyleInline": "Na tarefa",
-	"settings.completionOfferStyleInlineDesc": "Uma barra no painel do agente. Você continua trabalhando; o agente espera a sua resposta.",
+	"settings.completionOfferStyleInlineDesc": "Botões flutuantes na parte de baixo da tarefa. Você continua trabalhando; o agente espera a sua resposta.",
 	"settings.autoHibernate": "Sugerir hibernar tarefas inativas",
 	"settings.autoHibernateDesc": "Oferece hibernar tarefas em espera depois de um tempo sem mudanças de status, entrada no terminal, hooks do agente ou saída do terminal. Só olhar não conta como atividade. Apenas sessões de agente de painel único se qualificam; dev servers em execução, outras instâncias do dev3, tarefas com Manter ativa e atividade desconhecida impedem as sugestões. Ativado por padrão.",
 	"settings.autoHibernateAfter": "Sugerir após inatividade",
