@@ -57,30 +57,30 @@ function sharedText(text: string): string {
 
 function usageLineOf(bytes: Buffer): UsageLine | null {
 	const line = new Line([bytes]);
-	const { head } = headOf(line);
+	const { head, parsed } = headOf(line);
 	if (!head || head.type === "session") return null;
 	const out: UsageLine = { type: sharedText(head.type), id: ownText(head.id), parentId: head.parentId && ownText(head.parentId), ...(head.role ? { role: sharedText(head.role) } : {}) };
 	if (head.type === "custom") {
 		if (bytes.includes(`"${LIMITS_ENTRY_TYPE}"`)) {
-			const entry = parseLine(line) as { customType?: unknown; data?: unknown } | null;
+			const entry = (parsed ?? parseLine(line)) as { customType?: unknown; data?: unknown } | null;
 			if (entry?.customType === LIMITS_ENTRY_TYPE) out.limits = { value: usageLimits(entry.data) };
 		}
 		if (bytes.includes(`"${STAMP_ENTRY_TYPE}"`)) {
-			const stamp = (parseLine(line) as { data?: { cut?: { tokens?: unknown }; system?: { tokens?: unknown } } } | null)?.data;
+			const stamp = ((parsed ?? parseLine(line)) as { data?: { cut?: { tokens?: unknown }; system?: { tokens?: unknown } } } | null)?.data;
 			out.cutTokens = count(stamp?.cut?.tokens) + count(stamp?.system?.tokens);
 		}
 	} else if (head.type === "context_edit") {
-		const entry = parseLine(line, true);
+		const entry = parsed ?? parseLine(line, true);
 		const replacement = entry?.replacement ? entry.replacement.content : null;
 		if (typeof entry?.targetId === "string") out.edit = { targetId: entry.targetId, tokens: replacement === null ? null : tokensOf(replacement) };
 	} else if (SPENDING_ENTRIES.has(head.type)) {
 		if (!bytes.includes('"usage"')) return out;
-		const entry = parseLine(line) as { type: string; usage?: UsageRecord; provider?: unknown } | null;
+		const entry = (parsed ?? parseLine(line)) as { type: string; usage?: UsageRecord; provider?: unknown } | null;
 		// A `usage` entry (pi's cache warm) names its provider; a summary takes the reply's before it.
 		if (entry?.usage) out.spent = { usage: numbersOf(entry.usage), ...(entry.type === "usage" && typeof entry.provider === "string" ? { provider: entry.provider } : {}) };
 	} else if (head.type === "message") {
 		// Image bytes are cut: the count sizes an image by its block, and a message may carry megabytes of them.
-		const message = parseLine(line, true)?.message as { role?: string; content?: unknown; usage?: UsageRecord; toolName?: string; details?: unknown; provider?: string; model?: string } | undefined;
+		const message = (parsed ?? parseLine(line, true))?.message as { role?: string; content?: unknown; usage?: UsageRecord; toolName?: string; details?: unknown; provider?: string; model?: string } | undefined;
 		out.contentTokens = tokensOf(message?.content);
 		if (head.role === "toolResult") {
 			// A subagent stores its run's in `details`; only dev3's subagent tool is read (review 2665 D7).

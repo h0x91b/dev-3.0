@@ -15,9 +15,10 @@ import { contextPoints, type HarnessContextLimitsSetting, type HarnessContextLim
 import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
-import { oauthAccessTokens, openaiProfile, readProfiles } from "./profile-store";
+import { PROFILE_FILE, oauthAccessTokens, openaiProfile, readProfiles } from "./profile-store";
 import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
+import { unchangedRead } from "./unchanged-read";
 
 const log = createLogger("harness-accounts");
 
@@ -59,6 +60,11 @@ function registryFile(root: string): string {
  */
 function loadRegistry(root: string): Registry {
 	const file = registryFile(root);
+	const read = unchangedRead([file], () => readRegistry(file));
+	return { ...read, accounts: read.accounts.map((account) => ({ ...account })) };
+}
+
+function readRegistry(file: string): Registry {
 	let data: { version?: unknown; defaultId?: unknown; accounts?: unknown };
 	try {
 		data = JSON.parse(readFileSync(file, "utf8"));
@@ -158,6 +164,10 @@ type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | 
 /** The account's sign-ins, from its own auth.json; an owner the token does not name comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	const dir = harnessAccountDir(root, id);
+	return unchangedRead([join(dir, "auth.json"), join(dir, PROFILE_FILE)], () => readSignIns(dir)).map((signIn) => ({ ...signIn }));
+}
+
+function readSignIns(dir: string): HarnessSignIn[] {
 	let signIns: HarnessSignIn[];
 	try {
 		signIns = parseHarnessSignIns(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")));

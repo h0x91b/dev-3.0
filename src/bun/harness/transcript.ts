@@ -22,6 +22,7 @@ import { removalOf } from "./removed-images";
 import { readStoredImage, STORED_IMAGE_KEY, STORED_IMAGES_DIR, storedImageOf } from "./stored-images";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
+import { folderNames } from "./unchanged-read";
 
 export interface SessionEntry {
 	type: string;
@@ -56,12 +57,13 @@ export interface SessionEntry {
 
 /** pi names the file `<timestamp>_<sessionId>.jsonl`; the newest wins if there are several. */
 export function findHarnessSessionFile(dir: string, sessionId: string): string | null {
-	let names: string[];
-	try {
-		names = readdirSync(dir);
-	} catch {
-		return null;
-	}
+	const names = folderNames(dir, () => {
+		try {
+			return readdirSync(dir);
+		} catch {
+			return [];
+		}
+	});
 	const matches = names.filter((name) => name.endsWith(`_${sessionId}.jsonl`)).sort();
 	return matches.length > 0 ? join(dir, matches[matches.length - 1]) : null;
 }

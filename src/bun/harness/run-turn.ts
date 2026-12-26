@@ -226,9 +226,12 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		}
 	};
 	// Another dev3 took the lock over (ours went untouched past the stale window): stop writing.
-	const toucher = setInterval(() => {
+	let over = false;
+	const toucher = setInterval(async () => {
 		if (lockLost) return;
-		if (lock.touch()) {
+		const held = await lock.touchLater();
+		if (over || lockLost) return;
+		if (held) {
 			if (activeRuns.has(runId) && turn.input && Date.now() - lastPulse >= 60_000) {
 				lastPulse = Date.now();
 				try { appendLedger(dir, { type: "run-pulse", runId, at: new Date(lastPulse).toISOString() }); } catch { /* A stale request stays paused. */ }
@@ -538,6 +541,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		turn.cancel?.removeEventListener("abort", cancelled);
 		committedRestarts.delete(runId);
 		activeRuns.delete(runId);
+		over = true;
 		clearInterval(toucher);
 		lock.release();
 	}

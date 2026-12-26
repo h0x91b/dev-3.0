@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { LockOwner } from "./ledger";
 
@@ -30,6 +31,8 @@ export interface RunLock {
 	owner: LockOwner;
 	/** Keeps the lock fresh. False once another dev3 has taken it over: the turn no longer holds it. */
 	touch(): boolean;
+	/** The same without waiting for the disk on this thread: a slow one held the window for 266 ms. */
+	touchLater(): Promise<boolean>;
 	release(): void;
 }
 
@@ -64,7 +67,15 @@ const defaultEnv = (): LockEnv => ({
 
 function readOwner(path: string): LockOwner | null {
 	try {
-		const owner = JSON.parse(readFileSync(path, "utf8")) as LockOwner;
+		return ownerOf(readFileSync(path, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+function ownerOf(text: string): LockOwner | null {
+	try {
+		const owner = JSON.parse(text) as LockOwner;
 		return typeof owner?.pid === "number" && typeof owner.instance === "string" ? owner : null;
 	} catch {
 		return null;
@@ -187,6 +198,16 @@ export function acquireRunLock(dir: string, runId: string, overrides: Partial<Lo
 			const at = new Date(env.now());
 			try {
 				utimesSync(lockPath, at, at);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		touchLater: async () => {
+			try {
+				if (!sameOwner(ownerOf(await readFile(lockPath, "utf8")), owner)) return false;
+				const at = new Date(env.now());
+				await utimes(lockPath, at, at);
 				return true;
 			} catch {
 				return false;
