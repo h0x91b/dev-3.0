@@ -48,7 +48,7 @@ import { handleNotificationClick } from "./notification-click";
 import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
 import { parseDeepLink } from "../shared/deep-link";
-import { createLogger, getLogPath } from "./logger";
+import { createLogger, getLogPath, writeLogOffThread } from "./logger";
 import { redirectHostStderr, scheduleReportPreviousHostCrashes } from "./host-crash-capture";
 import { dropTaskEnvFromOsLaunch, readParentPid } from "./launch-origin";
 import { writeAppReadyMarker } from "./app-ready-marker";
@@ -109,6 +109,7 @@ import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedul
 import { scheduleBrokenUploadCleanup } from "./uploaded-files";
 
 const log = createLogger("main");
+writeLogOffThread();
 
 // ── Global crash handlers ──
 // Catch any unhandled exceptions/rejections BEFORE they kill the process.

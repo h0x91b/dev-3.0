@@ -30,7 +30,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
-import { createLogger, getLogPath } from "./logger";
+import { createLogger, getLogPath, writeLogOffThread } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
 import { ensureDev3CliSymlink } from "./cli-self-install";
@@ -64,6 +64,7 @@ import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner";
 
 const log = createLogger("headless");
+writeLogOffThread();
 
 // ── Global crash handlers ─────────────────────────────────────────
 process.on("uncaughtException", (err) => {
