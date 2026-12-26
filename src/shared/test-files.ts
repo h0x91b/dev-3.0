@@ -17,7 +17,7 @@ export function isTestFile(path: string): boolean {
 		if (segment === "spec" || segment === "specs") return true;
 		if (segment === "e2e" || segment === "cypress" || segment === "playwright") return true;
 		if (segment === "testdata" || segment === "fixtures" || segment === "fixture") return true;
-		if (segment === "integration-tests" || segment === "unit-tests" || segment === "e2e-tests") return true;
+		if (/^(?:integration|unit|e2e)[-_]tests$/.test(segment)) return true;
 	}
 
 	// JS/TS family — *.test.ts / *.spec.tsx / *.e2e.ts / *.cy.tsx / *.bench.ts ...

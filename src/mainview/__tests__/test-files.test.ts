@@ -2,6 +2,12 @@ import { describe, it, expect } from "vitest";
 import { isTestFile } from "../../shared/test-files";
 
 describe("isTestFile", () => {
+	it("flags hyphen and underscore test folders by their whole name", () => {
+		expect(isTestFile("unit_tests/order.cpp")).toBe(true);
+		expect(isTestFile("src/engine/Unit-Tests/order.h")).toBe(true);
+		expect(isTestFile("src/my_unit_tests_data/order.cpp")).toBe(false);
+	});
+
 	it("flags JS/TS test files by suffix", () => {
 		expect(isTestFile("src/utils.test.ts")).toBe(true);
 		expect(isTestFile("src/utils.spec.tsx")).toBe(true);
