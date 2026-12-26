@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { applyBedrockProfileEnv } from "../agents";
+import { applyBedrockProfileEnv, findConfig } from "../agents";
 import { buildAgentEnv } from "../rpc-handlers/shared-pure";
-import { bedrockProfilesFor, resolveBedrockProfile } from "../../shared/llm-provider";
+import { bedrockProfilesFor, buildProviderEnv, resolveBedrockProfile, withBedrockGeo } from "../../shared/llm-provider";
 import type { AgentConfiguration, CodingAgent, ProviderConfig } from "../../shared/types";
 
 const PROFILES: ProviderConfig = {
@@ -52,4 +52,24 @@ describe("applyBedrockProfileEnv — launch env precedence", () => {
 		expect(env.AWS_PROFILE).toBe("og-aws-claude-code");
 		expect(env.AWS_REGION).toBe("us-west-2");
 	});
+
+	it("reports the asked-for profile an agent without profiles cannot run on, never another account in silence", () => {
+		const env = {};
+		expect(applyBedrockProfileEnv(bedrockAgent({}), config(), env, { bedrockProfile: "og" })).toEqual({ resolvedBedrockProfile: "og", bedrockProfileMissing: "og" });
+		expect(applyBedrockProfileEnv(bedrockAgent({}), config(), env, {})).toEqual({});
+		expect(env).toEqual({});
+	});
+});
+
+it("runs a launch pinned to a model region there, in every model slot, and leaves the agent's own region alone", () => {
+	const agent = bedrockAgent({ bedrock: { ...PROFILES.bedrock, geo: "global" } }, { configurations: [{ id: "auto", name: "Auto", model: "claude-opus-5-5" }] });
+	const envFor = (configId: string) => {
+		const picked = findConfig(agent, configId);
+		return buildProviderEnv("bedrock", withBedrockGeo(agent, picked?.bedrockGeo).providerConfig, picked?.model);
+	};
+	const pinned = Object.entries(envFor("auto|geo=us")).filter(([key]) => key.includes("MODEL"));
+	expect(pinned.length).toBeGreaterThan(1);
+	for (const [key, id] of pinned) expect(id, key).toMatch(/^us\./);
+	expect(envFor("auto").ANTHROPIC_MODEL).toBe("global.anthropic.claude-opus-5-5");
+	expect(findConfig(agent, "auto|geo=mars")?.id).toBe("auto");
 });

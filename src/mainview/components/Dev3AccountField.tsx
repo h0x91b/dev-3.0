@@ -231,8 +231,10 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 	const offersAuto = !!entry && (auto || autoOffered(entry));
 	// No model picked yet: any signed-in account can still take the launch, on its own default.
 	const plain = model ? [] : accounts.filter((account) => account.signedIn);
+	const unrouted = unroutedAccounts(launch.lists, entry, null);
+	const twins = unrouted.without.flatMap(({ account, twin }) => (twin ? [{ account, twin }] : []));
 	const checkedKey = auto ? AUTO_ACCOUNT_ID : (launch.route?.key ?? (model ? null : (current.account?.id ?? null)));
-	const keys = [...(offersAuto ? [AUTO_ACCOUNT_ID] : []), ...routes.map((route) => route.key), ...plain.map((account) => account.id)];
+	const keys = [...(offersAuto ? [AUTO_ACCOUNT_ID] : []), ...routes.map((route) => route.key), ...twins.map(({ account }) => account.id), ...plain.map((account) => account.id)];
 	const focusKey = checkedKey && keys.includes(checkedKey) ? checkedKey : keys[0];
 	return createPortal(
 		<div
@@ -272,12 +274,17 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 							</AccountRow>
 						);
 					})}
+					{twins.map(({ account, twin }) => (
+						<AccountRow key={account.id} testId="dev3-account-row-bedrock" checked={false} focusable={account.id === focusKey} identity={<HarnessAccountIdentity account={account} signIns={account.signIns ?? []} ordinal={accountOrdinal(accounts, account)} />} onPick={() => onPick(account.id, { provider: twin.provider, id: twin.id })}>
+							<span className="block text-fg-2 text-pretty">{t("harness.accountOffersOnBedrock", { model: twin.name })}</span>
+						</AccountRow>
+					))}
 					{plain.map((account) => (
 						<AccountRow key={account.id} testId="dev3-account-row" checked={account.id === checkedKey} focusable={account.id === focusKey} identity={<HarnessAccountIdentity account={account} signIns={account.signIns ?? []} ordinal={accountOrdinal(accounts, account)} />} onPick={() => onPick(account.id, null)} />
 					))}
 				</div>
 				{keys.length === 0 && launch.settled && <p className="px-3 py-1.5 text-xs text-fg-2">{t("harness.routesNone")}</p>}
-				<HarnessUnroutedNotes unrouted={unroutedAccounts(launch.lists, entry, null)} accounts={accounts} model={entry && { label: entry.label, provider: entry.option.provider }} onSignIn={onSignIn} />
+				<HarnessUnroutedNotes unrouted={{ ...unrouted, without: unrouted.without.filter(({ twin }) => !twin) }} accounts={accounts} model={entry && { label: entry.label, provider: entry.option.provider }} onSignIn={onSignIn} />
 			</div>
 			<div className="shrink-0 border-t border-edge px-1.5 pt-1">
 				<button

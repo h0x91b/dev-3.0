@@ -658,6 +658,11 @@ export type AppRPCSchema = {
 				params: { agents: CodingAgent[] };
 				response: void;
 			};
+			/** Offer an AWS profile found on this computer on a Bedrock agent; answers the entry's name. */
+			addAgentAwsProfile: {
+				params: { agentId: string; awsProfile: string; region?: string };
+				response: { name: string };
+			};
 			/** Which of an agent's preset models the signed-in account cannot select,
 			 *  by probing the CLI's model-list command (Codex/Cursor today). Best-effort:
 			 *  returns `{ status: "unknown" }` when it cannot tell, so the picker never
@@ -1104,7 +1109,7 @@ export type AppRPCSchema = {
 				params: { sessionId: string; promptId: string; value: string | null; env?: Record<string, string> };
 				response: void;
 			};
-			/** Profile names and regions for a Bedrock sign-in: the default `~/.aws` files, or `configFile` alone. Never a key. */
+			/** Profile names and regions for a Bedrock sign-in or launch: the default `~/.aws` files, or `configFile` alone. Never a key. */
 			listAwsProfiles: {
 				params: { configFile?: string | null };
 				response: AwsProfileList;
@@ -2434,7 +2439,7 @@ export type AppRPCSchema = {
 				response: NativeTaskAgent[];
 			};
 			spawnBugHuntersInTask: {
-				params: { taskId: string; projectId: string; agentId: string | null; configId: string | null; count: number; accountId?: string | null };
+				params: { taskId: string; projectId: string; agentId: string | null; configId: string | null; count: number; accountId?: string | null; bedrockProfile?: string | null };
 				response: { spawned: number };
 			};
 			pasteClipboardImage: {

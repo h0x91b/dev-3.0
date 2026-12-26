@@ -656,6 +656,12 @@ async function getAgentsStoreNotice() {
 	return agents.getAgentsStoreNotice();
 }
 
+async function addAgentAwsProfile(params: { agentId: string; awsProfile: string; region?: string }): Promise<{ name: string }> {
+	const name = await (await import("../agent-aws-profiles")).addAgentAwsProfile(params.agentId, params.awsProfile, params.region);
+	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
+	return { name };
+}
+
 async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	log.info("→ saveAgents", { count: params.agents.length });
 	// The renderer lists the virtual dev3 agent; it is never a stored preset.
@@ -1265,6 +1271,7 @@ export const settingsConfigHandlers = {
 	getAgents,
 	getAgentsStoreNotice,
 	saveAgents,
+	addAgentAwsProfile,
 	getAgentAvailableModels,
 	getAgentLiveModels,
 	checkForUpdate,

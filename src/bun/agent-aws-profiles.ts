@@ -1,7 +1,6 @@
 import type { BedrockProfile, CodingAgent, LlmProvider } from "../shared/types";
-import { agentBedrockProfiles, getProviderDefinition } from "../shared/llm-provider";
-import { agentKey } from "../shared/agent-adapters/families";
-import { getAllAgents, saveAllAgents } from "./agents";
+import { agentAwsProvider, agentBedrockProfiles, withAwsProfile } from "../shared/llm-provider";
+import { getAllAgents, saveAllAgents, updateStoredAgent } from "./agents";
 
 export interface AgentAwsProfiles {
 	agentId: string;
@@ -9,13 +8,6 @@ export interface AgentAwsProfiles {
 	provider: LlmProvider;
 	profiles: BedrockProfile[];
 	defaultProfile: string | null;
-}
-
-/** The Bedrock provider an agent record is on, if it takes AWS profiles. */
-function awsProfileProvider(agent: CodingAgent): LlmProvider | undefined {
-	const def = getProviderDefinition(agent.llmProvider);
-	if (!def?.usesAwsProfiles || def.agentCommand !== agentKey(agent.baseCommand, agent.agentFamily)) return undefined;
-	return def.id;
 }
 
 function describe(agent: CodingAgent, provider: LlmProvider): AgentAwsProfiles {
@@ -34,7 +26,7 @@ export async function listAgentAwsProfiles(agentId?: string): Promise<AgentAwsPr
 	if (agentId && !agents.some((a) => a.id === agentId)) throw new Error(`Unknown agent "${agentId}" — see dev3 agent list.`);
 	return agents.flatMap((agent) => {
 		if (agentId && agent.id !== agentId) return [];
-		const provider = awsProfileProvider(agent);
+		const provider = agentAwsProvider(agent);
 		if (!provider) {
 			if (agentId) throw new Error(`Agent "${agentId}" is not on an Amazon Bedrock backend — set its LLM provider in Settings → Agents first.`);
 			return [];
@@ -70,7 +62,7 @@ export async function setAgentAwsProfiles(agentId: string, profiles: unknown, de
 	const agents = await getAllAgents();
 	const agent = agents.find((a) => a.id === agentId);
 	if (!agent) throw new Error(`Unknown agent "${agentId}" — see dev3 agent list.`);
-	const provider = awsProfileProvider(agent);
+	const provider = agentAwsProvider(agent);
 	if (!provider) throw new Error(`Agent "${agentId}" is not on an Amazon Bedrock backend — set its LLM provider in Settings → Agents first.`);
 	const { defaultProfile: oldDefault, ...rest } = agent.providerConfig?.[provider] ?? {};
 	// No default given: keep the current one while it is still listed. `null` clears it.
@@ -84,4 +76,23 @@ export async function setAgentAwsProfiles(agentId: string, profiles: unknown, de
 	};
 	await saveAllAgents(agents.map((a) => (a.id === agentId ? updated : a)));
 	return describe(updated, provider);
+}
+
+/** Offer a profile from the user's AWS files on an agent. Returns the entry's name, which a launch picks it by; one already listed is kept. */
+export async function addAgentAwsProfile(agentId: string, awsProfile: string, region?: string): Promise<string> {
+	// Says why when the agent is unknown or not on Bedrock.
+	await listAgentAwsProfiles(agentId);
+	let added: string | undefined;
+	await updateStoredAgent(agentId, (agent) => {
+		const provider = agentAwsProvider(agent);
+		if (!provider) return undefined;
+		// The stored list, not the offered one: a row Settings holds half filled in stays.
+		const listed = agent.providerConfig?.[provider]?.profiles ?? [];
+		const { profiles, name } = withAwsProfile(listed, { name: awsProfile, region });
+		added = name;
+		if (profiles === listed) return undefined;
+		return { ...agent, providerConfig: { ...agent.providerConfig, [provider]: { ...agent.providerConfig?.[provider], profiles } } };
+	});
+	if (added === undefined) throw new Error(`Agent "${agentId}" changed while its AWS profile was saved.`);
+	return added;
 }

@@ -1,6 +1,6 @@
 import { type AccountLabelWords, accountLabel, type NamedAccount, signInOf } from "../../shared/harness-account-label";
 import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
-import { dev3ModelOrder } from "../../shared/agent-live-models";
+import { bedrockTwin, dev3ModelOrder } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
 import { compareVersions, gptClassOf, newestPerClaudeFamily, newestPerGptClass } from "./model-quick-list";
@@ -112,6 +112,8 @@ export interface UnroutedAccounts {
 export interface AccountWithout {
 	account: HarnessComposerAccount;
 	reason: "signed-out" | "no-sign-in" | "no-model";
+	/** The same model under the Bedrock name this account has it by. */
+	twin?: HarnessModelOption;
 }
 
 export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null, currentAccountId: string | null): UnroutedAccounts {
@@ -122,7 +124,12 @@ export function unroutedAccounts(lists: readonly AccountModelList[], entry: Mode
 		if (!account.signedIn) entry && result.without.push({ account, reason: "signed-out" });
 		else if (status === "loading") result.loading.push(account);
 		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || providerFamily(option.provider) === provider))) result.unknown.push(account);
-		else if (entry) result.without.push({ account, reason: signInOf(account.signIns, entry.option.provider) ? "no-model" : "no-sign-in" });
+		else if (entry) {
+			// An AWS account sells models under its own names: another provider's sign-in is not what it lacks.
+			const onBedrock = !!account.signIns?.some((signIn) => signIn.provider === "amazon-bedrock");
+			const twin = onBedrock ? bedrockTwin(entry.option, models ?? []) : null;
+			result.without.push({ account, reason: onBedrock || signInOf(account.signIns, entry.option.provider) ? "no-model" : "no-sign-in", ...(twin ? { twin } : {}) });
+		}
 	}
 	return result;
 }
