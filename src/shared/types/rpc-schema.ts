@@ -44,7 +44,8 @@ import type { HarnessContextChange, HarnessContextChoicesState } from "../harnes
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
+	HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1423,6 +1424,11 @@ export type AppRPCSchema = {
 			stopHarnessCommand: {
 				params: { taskId: string; projectId: string; commandId?: string };
 				response: { stopped: number };
+			};
+			/** By conversation key: what each chat waits for with no turn running; then `harnessBackgroundWork` pushes keep it current. */
+			getHarnessBackgroundWork: {
+				params: Record<string, never>;
+				response: Record<string, HarnessBackgroundWork>;
 			};
 			/** The end of a running background command's output so far; null once it has ended. */
 			getHarnessCommandOutput: {
@@ -3022,6 +3028,8 @@ export type AppRPCSchema = {
 		};
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
+			/** `taskId` is the conversation key; null: it waits for nothing, or a turn runs. */
+			harnessBackgroundWork: { taskId: string; work: HarnessBackgroundWork | null };
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			permissionCardChanged: { taskId: string; projectId: string; cardId: string };
 			harnessSignInChanged: HarnessSignInState;

@@ -4,6 +4,7 @@
  * decisions/2026/12/24/background-bash-commands.md
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import type { HarnessCommandPart } from "../../shared/harness-conversation";
 import type { CommandEndCause } from "./command-process";
@@ -36,6 +37,8 @@ type StartedRecord = Extract<LedgerRecord, { type: "command-started" }>;
 
 export interface CommandRecord extends Omit<StartedRecord, "type" | "at"> {
 	startedAt: string;
+	/** Nobody called it a service: the card waited as long as it does, and let go of it. */
+	released?: true;
 	end?: { at: string; notice: string; details: CommandEndDetails; quiet: boolean };
 }
 export type EndedCommand = CommandRecord & { end: NonNullable<CommandRecord["end"]> };
@@ -71,6 +74,11 @@ export function commandState(records: LedgerRecord[]): CommandState {
 		} else if (record.type === "command-notice") {
 			const command = commands.get(record.id);
 			if (command?.end) command.end.notice = record.notice;
+		} else if (record.type === "command-service") {
+			const command = commands.get(record.id);
+			if (!command) continue;
+			command.service = true;
+			if (record.by === "dev3") command.released = true;
 		} else if (record.type === "command-told") heard.add(record.id);
 	}
 	return {
@@ -89,8 +97,25 @@ const FOREIGN_COMMAND_MS = 7 * 24 * 60 * 60_000;
 export function commandAlive(command: CommandRecord, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
 	if (command.end) return false;
 	if (command.pid === process.pid) return command.instance === DEV3_INSTANCE;
-	return now - Date.parse(command.startedAt) < FOREIGN_COMMAND_MS && alive(command.pid);
+	const started = Date.parse(command.startedAt);
+	// After a reboot its pid is somebody else's.
+	return started > now - uptime() * 1000 && now - started < FOREIGN_COMMAND_MS && alive(command.pid);
 }
+
+/** How long a card waits for a command with no time limit of its own that nobody called a service. */
+export const COMMAND_WAIT_MS = 2 * 60 * 60_000;
+/** The same, without any output. */
+export const COMMAND_SILENCE_MS = 30 * 60_000;
+
+/**
+ * The running commands whose end the agent waits for: the card stays in Agent is Working for them. Every one has a
+ * bound, so nothing can hold a card for ever (decisions/2026/12/26/background-work-holds-the-card.md).
+ */
+export function awaitedCommands(records: LedgerRecord[], now = Date.now()): CommandRecord[] {
+	return commandState(records).commands.filter((command) => !command.end && !command.service && now - Date.parse(command.startedAt) < (command.timeoutMs ?? COMMAND_WAIT_MS) + STOP_MARGIN_MS && commandAlive(command, now));
+}
+/** From a command's time limit to its recorded end. */
+const STOP_MARGIN_MS = 60_000;
 
 /** The commands started after `at`: an edit of the message sent then leaves them on the old branch. */
 export function commandsStartedAfter(records: readonly LedgerRecord[], at: string): string[] {

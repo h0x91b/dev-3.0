@@ -11,7 +11,7 @@ import { harnessProviderName } from "../../shared/harness-accounts";
 import type { AccountAsk, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { currentConversation, type LedgerRecord, openRetryWait, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
-import { liveSubagents } from "./subagent-state";
+import { workBeside } from "./beside";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
 import { failedProviderName, type HarnessProviderFailure, type HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
@@ -19,7 +19,8 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 /**
  * `open`: the agent's questions that wait for the user, which keep the card on them even while it works.
  * `waits`: a subagent waits for the user, to approve a call or to choose who runs it, which keeps it there too.
- * `children`: the turn ended with subagents at work, so the task still is: their results start its next turn.
+ * `beside`: the turn ended with subagents or background commands at work, or their results on the way, so the task still
+ * works: what they bring starts its next turn.
  * `retrying`: the turn failed on something that passes, and dev3 goes on with it by itself.
  */
 export type HarnessTurnChange =
@@ -35,7 +36,7 @@ export type HarnessTurnChange =
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true; retrying?: true; waits?: true }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; beside?: true; retrying?: true; waits?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
 	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true; waits?: true }
 	/**
@@ -151,7 +152,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 		// The user was told about each question as it was asked: the card stays on them with no second alert.
 		if (change.open?.length || change.waits) return { status: "user-questions" };
-		if (change.children || change.retrying) return { status: "in-progress" };
+		if (change.beside || change.retrying) return { status: "in-progress" };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
@@ -175,13 +176,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 }
 
 /**
- * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock, runs its subagents or waits to try again.
+ * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock, runs its subagents or a command it waits for, or waits to try again.
  * Ledger first, lock second (review 2573 W1): a turn takes the lock before its `run-start`, so any
  * start read here has its lock in place by the check, even one another dev3 is beginning right now.
  */
 export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
-	if (latestRun(records)?.planned || openRetryWait(records) || runLockLive(dir) || liveSubagents(records).length) return null;
+	if (latestRun(records)?.planned || openRetryWait(records) || runLockLive(dir) || workBeside(records, dir)) return null;
 	const open = questionState(records).open.map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	const end = latestRun(records)?.end;

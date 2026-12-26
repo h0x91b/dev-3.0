@@ -4,6 +4,8 @@
 >
 > Superseded in part by [update-waits-ten-minutes-for-commands](../26/update-waits-ten-minutes-for-commands.md): an automatic update waits 10 minutes, not 2, and the chats work on meanwhile.
 
+> Superseded in part by [background-work-holds-the-card](../26/background-work-holds-the-card.md): the card stays in Agent is Working for a command, unless it is a service.
+
 ## Context
 The `bash` tool of dev3 Agent was synchronous. Agents worked around it with `nohup` and `&`: dev3 did not know about such a command, could not wake the agent when it ended, showed nothing in the chat and left the process behind.
 

@@ -239,7 +239,9 @@ export type LedgerRecord =
 	/** The session was seen to hold the result, after a run that took it failed. */
 	| { type: "subagent-told"; at: string; id: string }
 	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; log: string; pid: number; instance: string }
+	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; log: string; pid: number; instance: string; service?: true; timeoutMs?: number }
+	/** It never ends by itself, so the card does not wait for it. `dev3`: nobody said so, but it ran too long or too quietly. */
+	| { type: "command-service"; at: string; id: string; by: "agent" | "dev3" }
 	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */
 	| { type: "command-ended"; at: string; id: string; notice: string; details: CommandEndDetails; quiet?: true }
 	/** The run that took its end died before pi had it: it goes again, under a new id. */

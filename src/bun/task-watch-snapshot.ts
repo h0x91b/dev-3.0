@@ -33,7 +33,7 @@ import { evaluateLaunchAfter, isPrMerged, prerequisiteMembers, prNumberOf } from
 import type { WatchDependency } from "../shared/task-watch-obligations";
 import { readLedger } from "./harness/ledger";
 import { runLockLive } from "./harness/lock";
-import { liveSubagents } from "./harness/subagent-state";
+import { workBeside } from "./harness/beside";
 import { DEV3_HOME } from "./paths";
 import { harnessConversationKey } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
@@ -142,15 +142,14 @@ function primaryHarnessChat(task: Task): string | null {
 	return id && (task.harnessChats ?? []).some((chat) => chat.id === id) ? id : null;
 }
 
-/** A dev3 Agent task works when a live dev3 holds any of its chats' run lock or runs its subagents. Read-only: stat, read, pid check. */
-function harnessRunning(project: Project, task: Task): boolean | null {
+/** What a dev3 Agent task's chats do: a turn while a live dev3 holds a run lock, else what `workBeside` finds. Read-only: stat, read, pid check. */
+function harnessWork(project: Project, task: Task): WatchObservation["harnessWork"] {
 	if (!isDev3Variant(task) && !primaryHarnessChat(task)) return null;
 	try {
 		const keys = [task.id, ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))];
-		return keys.some((key) => {
-			const dir = harnessTaskDataDir(DEV3_HOME, project, key);
-			return runLockLive(dir) || liveSubagents(readLedger(dir)).length > 0;
-		});
+		const dirs = keys.map((key) => harnessTaskDataDir(DEV3_HOME, project, key));
+		if (dirs.some((dir) => runLockLive(dir))) return "turn";
+		return dirs.some((dir) => workBeside(readLedger(dir), dir)) ? "background" : "none";
 	} catch {
 		return null;
 	}
@@ -183,7 +182,7 @@ function observe(
 		prMerged: isPrMerged(task),
 		prNumber: prNumberOf(task),
 		mainTurn: turn,
-		harnessRunning: harnessRunning(project, task),
+		harnessWork: harnessWork(project, task),
 		primaryChatId: primaryHarnessChat(task),
 	};
 }

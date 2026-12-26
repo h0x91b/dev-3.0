@@ -59,6 +59,8 @@ import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import ScheduleMessageModal from "./ScheduleMessageModal";
 import ScheduledMessagesChip from "./ScheduledMessagesChip";
 import HeldMessagesChip from "./HeldMessagesChip";
+import BackgroundWorkLine from "./BackgroundWorkLine";
+import { useBackgroundWork } from "../background-work";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import { taskCardAgent } from "../utils/taskCardAgent";
 import { PREPARING_STAGE_LABELS } from "./TaskPreparingView";
@@ -141,6 +143,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 
 	const groupMembers = task.groupId ? (groupMembersProp ?? EMPTY_GROUP) : EMPTY_GROUP;
 
+	const backgroundWork = useBackgroundWork(task);
+	const waitsBeside = ACTIVE_STATUSES.includes(task.status) && !task.hibernated && (task.status === "in-progress") !== (backgroundWork?.released === true) ? backgroundWork : null;
 	// Read at every open, the reopen after a seq/pr chip yields included.
 	const preview = useTerminalPreview({ canOpen: () => isActive && !menuOpen && !isShuttingDown });
 	const cardRef = useRef<HTMLDivElement>(null);
@@ -1441,6 +1445,11 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 					{/* SIGNALS + ACTIONS — one segmented bar welded to the bottom edge.
 					    mt-auto is what keeps it there when the rail is the taller column. */}
 					<div className="-mx-3 mt-auto border-t border-edge bg-base/50">
+						{waitsBeside && (
+							<div className={`px-2.5 py-1.5 ${signalGroups.length > 0 ? "border-b border-edge" : ""}`}>
+								<BackgroundWorkLine work={waitsBeside} />
+							</div>
+						)}
 						{signalGroups.length > 0 && (
 							<div
 								data-testid="task-card-signals"
@@ -1453,7 +1462,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						    out. min-h-9 is what the 22px buttons plus their hover fill need. */}
 						<div
 							data-testid="task-card-action-row"
-							className={`flex min-h-9 min-w-0 items-center gap-1 px-2 py-1.5 ${signalGroups.length > 0 ? "border-t border-edge" : ""}`}
+							className={`flex min-h-9 min-w-0 items-center gap-1 px-2 py-1.5 ${signalGroups.length > 0 || waitsBeside ? "border-t border-edge" : ""}`}
 						>
 							{isActive && task.worktreePath && (
 								<Tooltip content={t("openIn.menuTitle")} detail={t("ttip.openIn.menu")}>

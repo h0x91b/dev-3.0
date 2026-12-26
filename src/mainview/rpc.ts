@@ -95,6 +95,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	secretRequested: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequested", { detail: payload })),
 	secretRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequestResolved", { detail: payload })),
 	taskUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: payload })),
+	harnessBackgroundWork: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessBackgroundWork", { detail: payload })),
 	harnessConversationEvent: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: payload })),
 	permissionCardChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:permissionCardChanged", { detail: payload })),
 	messageOfferChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:messageOfferChanged", { detail: payload })),

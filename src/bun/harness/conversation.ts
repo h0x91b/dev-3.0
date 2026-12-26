@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { releasedWork, workBeside, type WorkBeside } from "./beside";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
 import { noAnswer } from "./retry";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
@@ -584,6 +585,8 @@ export interface ConversationDeps {
 	bundledPiVersion: () => string | null;
 	/** Moves the task's card for a turn that started or ended (H4a), in the order it is called for one task. */
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
+	/** What the task waits for with no turn running, for its card; null: nothing, or a turn runs. */
+	workBeside?: (ids: TaskIds, work: WorkBeside | null) => void;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
@@ -2132,14 +2135,39 @@ export class HarnessConversations {
 			waits: (again) => this.onSubagentWaits(project, task, again),
 			ended: async () => {
 				await this.deliverNotices(project, task);
-				// Nothing took it further: the card must not go on saying the task works.
-				if (!this.turns.has(task.id) && this.subagents.count(task.id) === 0) this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+				this.settleCard(project, task);
 			},
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
 		};
+	}
+
+	/** Whether the task goes on with no turn of its own: what runs beside it wakes the agent. */
+	private worksBeside(project: StorageProject, taskId: string): boolean {
+		const dir = this.dir(project, taskId);
+		return this.subagents.count(taskId) > 0 || workBeside(readLedger(dir), dir) !== null;
+	}
+
+	/** Work beside the turns is over, and nothing took it further: the card must not go on saying the task works. */
+	private settleCard(project: StorageProject & { id: string }, task: ConversationTask): void {
+		if (this.turns.has(task.id) || this.worksBeside(project, task.id)) return;
+		this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+	}
+
+	/** Results that came as the turn ended start the next one at once: the card stays where it is. */
+	private resultsWait(project: StorageProject & { id: string }, task: ConversationTask): boolean {
+		try {
+			return this.wakingNotices(project, task, false).length > 0;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Tells the card what its task waits for while no turn runs, or what still runs that it waits for no longer. */
+	private showWorkBeside(project: StorageProject & { id: string }, task: ConversationTask, records: LedgerRecord[]): void {
+		this.deps.workBeside?.({ projectId: project.id, taskId: task.id }, this.turns.has(task.id) ? null : workBeside(records, this.dir(project, task.id)) ?? releasedWork(records));
 	}
 
 	/** The running turn's `subagent` call: the child is a run of its own from here, with this turn's extensions, on the account of its role. */
@@ -2264,6 +2292,7 @@ export class HarnessConversations {
 	private pushSubagents(project: StorageProject & { id: string }, task: ConversationTask, records = readLedger(this.dir(project, task.id))): void {
 		const dir = this.dir(project, task.id);
 		if (!records.some((record) => record.type === "subagent-started")) return;
+		this.showWorkBeside(project, task, records);
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "subagents", subagents: this.subagentsView(task.id, dir, records) });
 	}
 
@@ -2274,7 +2303,11 @@ export class HarnessConversations {
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
-			ended: () => this.deliverNotices(project, task),
+			ended: async () => {
+				await this.deliverNotices(project, task);
+				this.settleCard(project, task);
+			},
+			released: () => this.settleCard(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
 	}
@@ -2350,6 +2383,7 @@ export class HarnessConversations {
 
 	private pushCommands(project: StorageProject & { id: string }, task: ConversationTask, records = readLedger(this.dir(project, task.id))): void {
 		if (!records.some((record) => record.type === "command-started")) return;
+		this.showWorkBeside(project, task, records);
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "commands", commands: this.commandsView(task.id, this.dir(project, task.id), records) });
 	}
 
@@ -2533,7 +2567,7 @@ export class HarnessConversations {
 			const entry = this.turns.get(task.id);
 			const approval = (entry ? approvalSummary(entry.live?.approval.calls) : approvalSummary(pendingApproval(readLedger(dir))?.calls)) ?? this.subagentAsks(task.id);
 			const open = this.openQuestions(dir);
-			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.subagents.count(task.id) > 0 ? { running: true as const } : {}), ...(this.roleSetups.has(task.id) ? { waits: true as const } : {}) });
+			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.worksBeside(project, task.id) ? { running: true as const } : {}), ...(this.roleSetups.has(task.id) ? { waits: true as const } : {}) });
 		});
 	}
 
@@ -3553,6 +3587,7 @@ export class HarnessConversations {
 		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
 		void turn.catch(() => {}).finally(() => clearInterval(inboxWatch));
 		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
+		let resultsNext = false;
 		void turn
 			.then(
 				async (result) => {
@@ -3562,6 +3597,7 @@ export class HarnessConversations {
 					if (entry.context.changes && result.promptSent === false) await this.markSent(project, task, entry.context.before);
 					if (entry.runId && (result.outcome === "interrupted" || result.outcome === "error")) this.commands.endUnknown(task.id, entry.runId);
 					const drainNext = after(result.outcome === "settled" && result.promptSent !== false);
+					resultsNext = drainNext && this.resultsWait(project, task);
 					const recover = !entry.stoppedBy && !entry.goOn && !entry.steers.size && (result.outcome === "interrupted" || result.outcome === "error");
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
 						stream.close();
@@ -3576,7 +3612,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(this.subagents.count(task.id) > 0 ? { children: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);
@@ -3595,7 +3631,7 @@ export class HarnessConversations {
 				},
 			)
 			// A stopped or failed turn sends nothing queued, except the user's answers and discussion messages.
-			.then((drainNext) => this.drain(project, task, drainNext ? {} : { answersOnly: true }))
+			.then((drainNext) => this.drain(project, task, drainNext ? {} : { answersOnly: true }).finally(() => resultsNext && this.settleCard(project, task)))
 			.catch((error) => log.warn("A harness turn's queued follow-up failed", { taskId: task.id.slice(0, 8), error: String(error) }))
 			.finally(() => entry.lease.release());
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
@@ -3718,7 +3754,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; children?: true; retrying?: true },
+		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; beside?: true; retrying?: true },
 		release: () => void,
 		notRun = false,
 	): void {

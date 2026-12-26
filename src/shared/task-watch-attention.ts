@@ -48,7 +48,7 @@ export interface TaskWatchItem {
 	closed: boolean;
 	column: { label: string };
 	agent: { state: string };
-	turn?: { state: "busy" | "idle" | "unknown" };
+	turn?: { state: "busy" | "idle" | "unknown"; background?: true };
 	waiting?: readonly { on: string }[];
 	manualCompletion?: boolean;
 	dependencies?: readonly WatchDependency[];

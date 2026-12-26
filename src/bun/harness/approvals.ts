@@ -154,7 +154,7 @@ export function callSummary(name: string, args: unknown): string {
 	const record = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
 	const detail = [record.command, record.path, record.file_path].find((value): value is string => typeof value === "string" && value.trim() !== "");
 	const line = visibleSummary(detail ?? "");
-	const how = name === "bash" && record.background === true ? "bash in the background" : name;
+	const how = name === "bash" && (record.background === true || record.service === true) ? "bash in the background" : name;
 	return line ? `${how}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
 }
 

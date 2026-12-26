@@ -75,7 +75,7 @@ export function agentActivity(item: Pick<TaskWatchItem, "agent" | "turn">): stri
 	switch (item.agent.state) {
 		case "running":
 		case "harness":
-			if (item.turn?.state === "busy") return "agent working";
+			if (item.turn?.state === "busy") return item.turn.background ? "agent working in the background" : "agent working";
 			if (item.turn?.state === "idle") return "agent idle";
 			return item.agent.state === "running" ? "agent process running, activity unknown" : "agent activity unknown";
 		case "exited": return "agent exited";

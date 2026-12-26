@@ -13,7 +13,7 @@ import type { ExtensionFactory, PiModule } from "./turn";
 export { BACKGROUND_EXTENSION };
 
 export type HarnessCommandCall =
-	| { action: "start"; toolCallId: string; command: string; cwd: string; env: Record<string, string>; shell: CommandShell; timeoutMs?: number }
+	| { action: "start"; toolCallId: string; command: string; cwd: string; env: Record<string, string>; shell: CommandShell; timeoutMs?: number; service?: true }
 	/** The call waits for its end, or until the host moves it to the background. */
 	| { action: "run"; id: string; toolCallId: string; command: string; cwd: string; env: Record<string, string>; shell: CommandShell; feed: CommandFeed; timeoutMs?: number }
 	| { action: "abort"; id: string }
@@ -22,7 +22,7 @@ export type HarnessCommandCall =
 	/** A subagent's turn is about to end. */
 	| { action: "next" }
 	/** Without a handle: the list. */
-	| { action: "look"; toolCallId: string; handle?: string; stop?: boolean };
+	| { action: "look"; toolCallId: string; handle?: string; stop?: boolean; service?: true };
 
 /** `end`: how the command a call waited for ended, and how much it wrote; without one it moved to the background. */
 export type HarnessCommandReply = { ok: true; text: string; end?: { cause: CommandEndCause; exitCode: number | null; bytes: number } } | { ok: false; error: string };
@@ -31,13 +31,13 @@ export type HarnessCommandHost = (call: HarnessCommandCall) => Promise<HarnessCo
 type BashTool = ReturnType<PiModule["createBashTool"]>;
 type BashOptions = NonNullable<Parameters<PiModule["createBashTool"]>[1]>;
 type BashOperations = NonNullable<BashOptions["operations"]>;
-interface BashParams { command: string; timeout?: number; background?: boolean }
+interface BashParams { command: string; timeout?: number; background?: boolean; service?: boolean }
 
 const DESCRIPTION = " With background: true it returns a handle at once and goes on beside your work, also after your turn; its end comes later in a [dev3] message.";
 const MOVES = " A call that takes over 2 minutes moves to the background by itself.";
 
 const GUIDELINES = [
-	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. If nothing is left to do until then, say what runs and end your turn.",
+	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. If nothing is left to do until then, say what runs and end your turn: your task stays in progress until then. For what never ends by itself (a server, a watcher) add service: true: nobody waits for its end. Give a finite job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own: that keeps your task in progress for it.",
 	`Use ${BACKGROUND_COMMAND_TOOL} to see a background command's output so far or to stop it; stop a server once nobody needs it.`,
 ];
 
@@ -140,10 +140,10 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 	const bash = pi.createBashTool(cwd, options);
 	const parameters = bash.parameters as unknown as { properties: Record<string, unknown> };
 	const execute: BashTool["execute"] = async (toolCallId, params, signal, onUpdate, ...rest) => {
-		const { background, ...normal } = params as BashParams;
+		const { background, service, ...normal } = params as BashParams;
 		const { command, timeout } = normal;
 		checkTimeout(timeout);
-		if (!background || !offered) {
+		if ((!background && !service) || !offered) {
 			let moved: string | undefined;
 			const result = await pi.createBashTool(cwd, { ...options, operations: hostOperations(pi, host, toolCallId, (text) => (moved = text)) }).execute(toolCallId, normal, signal, onUpdate, ...rest);
 			return moved === undefined ? result : { content: [{ type: "text", text: moved }], details: { background: true } as never };
@@ -156,7 +156,7 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 		} } });
 		await prepare.execute(toolCallId, { command }, signal, undefined, ...rest);
 		if (!resolved || signal?.aborted) throw new Error("Command aborted");
-		const reply = await host({ action: "start", toolCallId, command: resolved.command, cwd: resolved.cwd, env: plainEnv(resolved.env), shell: shellOf(pi), ...(timeout ? { timeoutMs: timeout * 1000 } : {}) });
+		const reply = await host({ action: "start", toolCallId, command: resolved.command, cwd: resolved.cwd, env: plainEnv(resolved.env), shell: shellOf(pi), ...(timeout ? { timeoutMs: timeout * 1000 } : {}), ...(service ? { service } : {}) });
 		if (!reply.ok) throw new Error(reply.error);
 		return { content: [{ type: "text", text: reply.text }], details: { background: true } as never };
 	};
@@ -166,7 +166,7 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 		...bash,
 		description: `${bash.description}${DESCRIPTION}${MOVES}`,
 		promptGuidelines,
-		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background and return at once" } } } as never,
+		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background and return at once" }, service: { type: "boolean", description: "true, with background: a server or a watcher, which never ends by itself, so your task does not wait for it" } } } as never,
 		execute,
 	} as BashTool;
 }
@@ -180,12 +180,12 @@ export function backgroundExtension(host: HarnessCommandHost): ExtensionFactory 
 			description: "Read the output so far of a background bash command, or stop it. Without a handle: list the running ones.",
 			parameters: {
 				type: "object",
-				properties: { handle: { type: "string", description: "The command's handle (cmd-…)" }, stop: { type: "boolean", description: "true: stop it and return the end of its output" } },
+				properties: { handle: { type: "string", description: "The command's handle (cmd-…)" }, stop: { type: "boolean", description: "true: stop it and return the end of its output" }, service: { type: "boolean", description: "true: it is a server or a watcher, so your task does not wait for its end" } },
 				additionalProperties: false,
 			} as never,
-			async execute(toolCallId: string, { handle, stop }: { handle?: string; stop?: boolean }) {
-				if (stop && !handle) throw new Error("Name the command to stop by its handle");
-				const reply = await host({ action: "look", toolCallId, ...(handle ? { handle } : {}), ...(stop ? { stop } : {}) });
+			async execute(toolCallId: string, { handle, stop, service }: { handle?: string; stop?: boolean; service?: boolean }) {
+				if ((stop || service) && !handle) throw new Error("Name the command by its handle");
+				const reply = await host({ action: "look", toolCallId, ...(handle ? { handle } : {}), ...(stop ? { stop } : {}), ...(service ? { service } : {}) });
 				if (!reply.ok) throw new Error(reply.error);
 				return { content: [{ type: "text" as const, text: reply.text }], details: {} };
 			},

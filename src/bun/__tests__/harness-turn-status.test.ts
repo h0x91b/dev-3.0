@@ -8,10 +8,12 @@ import type { Task, TaskStatus } from "../../shared/types";
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../rpc-handlers", () => ({ moveTaskIf: vi.fn() }));
+vi.mock("../agent-requests", () => ({ getAgentRequestState: vi.fn(() => ({ state: "none" })) }));
 vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(async () => {}), withdrawTurnAttention: vi.fn() }));
 vi.mock("../task-activity", () => ({ recordTaskActivity: vi.fn() }));
 vi.mock("../rpc-handlers/harness-conversation", () => ({ drainHarnessInbox: vi.fn(async () => undefined) }));
 
+import { getAgentRequestState } from "../agent-requests";
 import * as data from "../data";
 import { appendLedger } from "../harness/ledger";
 import { LOCK_FILE } from "../harness/lock";
@@ -70,6 +72,15 @@ describe("applyHarnessTurnChange", () => {
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
+	it("keeps the card working for work beside the turn, unless the agent asked to close the task", async () => {
+		withStatus("in-progress");
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", beside: true });
+		expect(task.status).toBe("in-progress");
+		vi.mocked(getAgentRequestState).mockReturnValueOnce({ state: "pending", requestId: "r1" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", beside: true });
+		expect(task.status).toBe("review-by-user");
+	});
+
 	it("parks a failed turn in Has Questions and raises attention with the reason", async () => {
 		withStatus("in-progress");
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "interrupted", stopCause: "wall-deadline" });
@@ -109,5 +120,23 @@ describe("recoverHarnessTask", () => {
 		await recoverHarnessTask(ids, dev3Home);
 		await vi.waitFor(() => expect(order.sort()).toEqual(["drain", "reconcile"]));
 		expect(drainHarnessInbox).toHaveBeenCalledWith(ids, true);
+	});
+
+	it("keeps the card for a command that died with dev3 while its result starts a turn, and never leaves it there without one", async () => {
+		withStatus("in-progress");
+		const dir = harnessTaskDataDir(dev3Home, project, "t1");
+		mkdirSync(dir, { recursive: true });
+		const at = new Date().toISOString();
+		appendLedger(dir, { type: "run-start", runId: "r1", at, pid: 1, instance: "gone" });
+		appendLedger(dir, { type: "command-started", at, id: "c1", runId: "r1", toolCallId: "b1", handle: "cmd-1", command: "render", log: "/none", pid: process.pid, instance: "gone" });
+		appendLedger(dir, { type: "run-end", runId: "r1", at, outcome: "settled", piVersion: "1", steersUndelivered: [] });
+		let during: TaskStatus | undefined;
+		vi.mocked(drainHarnessInbox).mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			during = task.status;
+		});
+		await recoverHarnessTask(ids, dev3Home);
+		await vi.waitFor(() => expect(task.status).toBe("review-by-user"));
+		expect(during).toBe("in-progress");
 	});
 });

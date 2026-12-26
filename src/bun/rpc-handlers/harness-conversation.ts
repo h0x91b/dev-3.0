@@ -6,6 +6,7 @@ import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
@@ -215,6 +216,7 @@ const defaultDeps: ConversationDeps = {
 		return paths ? bundledVersionOf(paths.chunkPath) : null;
 	},
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
+	workBeside: ({ taskId }, work) => noteBackgroundWork(taskId, work, getPushMessage()),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
@@ -490,6 +492,9 @@ function historyAnchor(value: unknown): HistoryAnchor | null {
 }
 
 export const harnessConversationHandlers = {
+	async getHarnessBackgroundWork() {
+		return isOwnHarnessEnabled() ? backgroundWorkNow() : {};
+	},
 	async getHarnessConversation(params: { projectId: string; taskId: string; limit?: number; from?: string }) {
 		const { project, task } = await harnessTask(params);
 		const result = await conversations.conversation(project, task, { ...(pageSize(params.limit) ? { limit: pageSize(params.limit) } : {}), ...(typeof params.from === "string" ? { from: params.from } : {}) });
