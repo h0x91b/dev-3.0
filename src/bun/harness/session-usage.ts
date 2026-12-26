@@ -5,6 +5,7 @@
  */
 import { type FileHandle, open } from "node:fs/promises";
 import type { HarnessUsageLimits } from "../../shared/harness-conversation";
+import { traceJob } from "../stall-breadcrumbs";
 import { tokensOf } from "./context-tokens";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_TOOL } from "./protocol";
@@ -244,7 +245,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	if (!path) return new UsageTotals().usage();
 	const file = await open(path, "r");
 	try {
-		return await sessionUsage(path, file);
+		return await traceJob("harness usage", () => sessionUsage(path, file));
 	} finally {
 		await file.close();
 	}

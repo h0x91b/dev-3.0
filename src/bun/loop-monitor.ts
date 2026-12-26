@@ -12,7 +12,7 @@ const log = createLogger("loop");
 // something blocked the Bun event loop for that long. Only those stalls
 // produce a log line — quiet during normal operation, loud when it matters.
 const TICK_MS = 250;
-const STALL_MS = 500;
+const STALL_MS = 200;
 /** From here on a sleeping Mac is a likely cause, and asking the OS costs a process. */
 const SLEEP_CHECK_MS = 5_000;
 /** The ceiling of a partly napped process; a full nap or background work means 4. Agents' work runs at 31. */

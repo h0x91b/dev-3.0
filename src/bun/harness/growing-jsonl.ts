@@ -3,6 +3,7 @@
  * after the last whole line alone. A file that was cut, rewritten or put in place of another is read from the start.
  */
 import { type BigIntStats, closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { traceBlocking } from "../stall-breadcrumbs";
 
 interface ReadFile<T> {
 	inode: bigint;
@@ -73,6 +74,10 @@ function grownBytes(fd: number, known: ReadFile<unknown> | undefined, stat: BigI
 
 /** Every record of the file, in order; none when there is no file. The array is the caller's, its records are shared: never change one. */
 export function readGrowingJsonl<T>(path: string, isRecord: (value: unknown) => value is T): T[] {
+	return traceBlocking("harness log read", () => readRecords(path, isRecord));
+}
+
+function readRecords<T>(path: string, isRecord: (value: unknown) => value is T): T[] {
 	let fd: number;
 	try {
 		fd = openSync(path, "r");

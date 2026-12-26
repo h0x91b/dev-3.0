@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetCrumbs, programCrumb, stallCrumbs, traceBlocking } from "../stall-breadcrumbs";
+import { forgetCrumbs, programCrumb, stallCrumbs, traceBlocking, traceRequest } from "../stall-breadcrumbs";
 
 describe("stall breadcrumbs", () => {
 	beforeEach(() => { vi.useFakeTimers(); });
@@ -13,6 +13,15 @@ describe("stall breadcrumbs", () => {
 		block("sync tmux", 900);
 		block("log write", 1);
 		expect(stallCrumbs().blocking).toEqual([{ name: "sync tmux", ms: 900 }, { name: "start git status", ms: 70, count: 2 }]);
+	});
+
+	it("names a request once it is answered, not while it waits", async () => {
+		const waiting = Promise.withResolvers<string>();
+		const answer = traceRequest("rpc getTasks", () => waiting.promise);
+		expect(stallCrumbs().answered).toBeUndefined();
+		waiting.resolve("tasks");
+		expect(await answer).toBe("tasks");
+		expect(stallCrumbs().answered).toEqual(["rpc getTasks"]);
 	});
 
 	it("never names a path, an argument or the user's own program", () => {

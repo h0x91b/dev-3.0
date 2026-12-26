@@ -25,3 +25,6 @@ Bun is stripped: its own frames and JavaScript are `???`. The stack gives the sy
 - **`thread_suspend` and walking the stack from the worker**: can deadlock the app when the stopped thread holds the allocator lock.
 - **Extending the freeze collector** (`decisions/2026/09/16/observe-freezes-outside-the-host-loop.md`): it is opt-in because it also records terminal output and inspects WebKit processes, waits 5 s and takes three samples per run. Most stalls here are 0.5-5 s.
 - **Always-on profiling of the thread**: a cost in a healthy app.
+
+## Addendum, 2026-12-26: requests, pushes and dev3 Agent work get names, from 200 ms on
+On 26 December 43 stalls were `busy` and nearly none had a `blocking` crumb. 36 of them overlapped a board change or a full `getTasks` answer. On a synthetic 31 MB board neither took over 60 ms, not even with a 2 GB heap, so the overlap is a lead and no cause. The log now starts at 200 ms and names each request up to its first `await`, each push, each board listener, and the harness's messages and file reads. `answered` lists requests that finished around the stall, because Electrobun packs and encrypts an answer after our handler returned.

@@ -25,6 +25,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { whichSync } from "../which";
 import { isExecutableFile } from "../executable";
 import { pushNamesHiddenHarnessTask } from "../harness-visibility";
+import { traceBlocking } from "../stall-breadcrumbs";
 
 export const log = createLogger("rpc");
 
@@ -553,7 +554,7 @@ export function setPushMessage(fn: (name: string, payload: any) => void): void {
 	pushMessage = (name, payload) => {
 		// The push seam of the own-harness filter: a hidden harness task leaves no trace in any window, browser or peer.
 		if (pushNamesHiddenHarnessTask(payload)) return;
-		fn(name, payload);
+		traceBlocking(`push ${name}`, () => fn(name, payload));
 		if (name === "taskUpdated" || name === "projectUpdated" || name === "projectAdded" || name === "taskRemoved" || name === "spacesUpdated" || name === "agentMessageLogChanged") {
 			const params: Record<string, string> = { event: name };
 			if (payload.projectId) params.projectId = payload.projectId;

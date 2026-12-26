@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { traceBlocking } from "../stall-breadcrumbs";
 import { base64ImageFacts } from "./image-size";
 import { goneImageText, readRemovedImages, type RemovedImage } from "./removed-images";
 
@@ -52,7 +53,7 @@ export function goneImageOf(block: unknown): StoredImage | null {
 /** A stored image's base64; null once its file is gone. */
 export function readStoredImage(dir: string, image: StoredImage): string | null {
 	try {
-		return readFileSync(pathOf(dir, image)).toString("base64");
+		return traceBlocking("harness image read", () => readFileSync(pathOf(dir, image)).toString("base64"));
 	} catch {
 		return null;
 	}
