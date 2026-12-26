@@ -212,8 +212,8 @@ export function sameBedrockModel(a: { provider: string; id: string }, b: { provi
 	return base !== undefined && base === bedrockModelRegion(b)?.base;
 }
 
-/** pi names a Bedrock model with its region at the end. */
-export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|Canada)\)$/, "");
+/** pi names a Bedrock model with its region at the end, and two of them as "AU Anthropic Claude …". */
+export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|CA|Canada|India|APAC)\)$/, "").replace(/^AU Anthropic /, "");
 
 /** A Claude id without its release date and Bedrock version: `claude-haiku-4-5-20251001-v1:0` is `claude-haiku-4-5`. */
 function undated(id: string): string {

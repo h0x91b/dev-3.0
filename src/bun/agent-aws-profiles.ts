@@ -75,11 +75,17 @@ export async function setAgentAwsProfiles(agentId: string, profiles: unknown, de
 	const { defaultProfile: oldDefault, ...rest } = agent.providerConfig?.[provider] ?? {};
 	// No default given: keep the current one while it is still listed. `null` clears it.
 	if (defaultProfile === undefined && oldDefault && valid.profiles.some((p) => p.name === oldDefault)) valid.defaultProfile = oldDefault;
+	// The files decide which account a profile name means. A caller that names none (the CLI cannot) keeps the stored ones.
+	const stored = agentBedrockProfiles(agent);
+	const kept = valid.profiles.map((entry): BedrockProfile => {
+		const awsFiles = entry.awsFiles ?? stored.find(({ name, awsProfile }) => name === entry.name && awsProfile === entry.awsProfile)?.awsFiles;
+		return awsFiles ? { ...entry, awsFiles } : entry;
+	});
 	const updated: CodingAgent = {
 		...agent,
 		providerConfig: {
 			...agent.providerConfig,
-			[provider]: { ...rest, profiles: valid.profiles, ...(valid.defaultProfile ? { defaultProfile: valid.defaultProfile } : {}) },
+			[provider]: { ...rest, profiles: kept, ...(valid.defaultProfile ? { defaultProfile: valid.defaultProfile } : {}) },
 		},
 	};
 	await saveAllAgents(agents.map((a) => (a.id === agentId ? updated : a)));

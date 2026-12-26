@@ -1108,8 +1108,9 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 				pendingAgentsSaveRef.current = null;
 				try {
 					await api.request.saveAgents({ agents: next });
-				} catch {
+				} catch (error) {
 					// Best-effort save; keep local UI state and continue with the newest pending payload.
+					console.warn("[settings] Could not save the agents", error);
 				}
 			}
 		} finally {

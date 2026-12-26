@@ -91,14 +91,14 @@ const BEDROCK_ANTHROPIC_IDS: Record<string, string> = {
 	"claude-opus-4-6": "claude-opus-4-6-v1",
 };
 
+const FABLE = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"];
+/** `global.` and `us.` only (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21). */
+const CLAUDE_5_6 = ["claude-opus-5-6", "claude-sonnet-5-6"];
 /**
  * Families a geo does NOT serve, per provider, or with `only` the ones it does. Advisory: it marks a row and never
  * blocks a launch, but it also keeps a family out of the alias-slot pinning below. A family absent from the table counts
  * as served. `bedrock-geo-table.test.ts` holds it to the model list dev3 Agent ships.
  */
-const FABLE = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"];
-/** `global.` and `us.` only (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21). */
-const CLAUDE_5_6 = ["claude-opus-5-6", "claude-sonnet-5-6"];
 const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all" | { only: string[] }>>>> = {
 	[LLM_PROVIDER.BedrockClaude]: {
 		eu: [...FABLE, ...CLAUDE_5_6],

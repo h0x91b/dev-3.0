@@ -46,5 +46,7 @@ export function withBedrockClaude(agents: readonly CodingAgent[], account: Bedro
 		llmProvider: LLM_PROVIDER.BedrockClaude,
 		providerConfig: { [LLM_PROVIDER.BedrockClaude]: { profiles, defaultProfile: name } },
 	};
-	return [...agents.slice(0, at + 1), added, ...agents.slice(at + 1)];
+	// A wrapper command says nothing about its family, and the profile applies only to an agent known to be Claude.
+	const known = agentAwsProvider(added) ? added : { ...added, agentFamily: "claude" as const };
+	return [...agents.slice(0, at + 1), known, ...agents.slice(at + 1)];
 }

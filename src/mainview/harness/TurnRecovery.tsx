@@ -4,6 +4,7 @@ import { RunAccountName } from "./HarnessAccountName";
 import { providerFailureDetails } from "../../shared/harness-provider-failure";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { toast } from "../toast";
 import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
@@ -36,12 +37,11 @@ interface Props {
 	/** The account the failed run was sent on. */
 	account?: HarnessRunAccount | null;
 	openAccounts: () => void;
-	/** The model the retry runs, on the account it runs on, and how to change it. */
-	picked?: { accountId: string; model: HarnessModelRef } | null;
-	onModel?: (model: HarnessModelRef) => Promise<void>;
+	/** The retry went to `model` in place of what the failed run ran on. */
+	onMoved?: (from: NonNullable<HarnessRecovery["ranOn"]>, model: HarnessModelRef) => Promise<void>;
 }
 
-export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts, picked = null, onModel }: Props) {
+export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts, onMoved }: Props) {
 	const t = useT();
 	const [locale] = useLocale();
 	const sending = useRef(false);
@@ -74,7 +74,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	};
 	const next = hint();
 	// An organization can refuse one region and allow the next: only the user moves there, as AWS bills each its own way.
-	const refusedRegion = cause?.kind === "access" && cause.provider === "amazon-bedrock" && action === "retry" && onModel ? picked : null;
+	const refusedRegion = cause?.kind === "access" && cause.provider === "amazon-bedrock" && action === "retry" ? recovery.ranOn : undefined;
 	const listed = useHarnessModels(refusedRegion?.accountId ?? null);
 	const regions = refusedRegion && listed ? otherModelRegions(listed, refusedRegion.model).slice(0, MAX_REGIONS_OFFERED) : [];
 	const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailure(t("harness.copyFailed")));
@@ -85,18 +85,12 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		sending.current = true;
 		setBusy(true);
 		setFailure("");
-		if (model) {
-			try {
-				await onModel?.(model);
-			} catch (error) {
-				sending.current = false;
-				if (!mounted.current) return;
-				setBusy(false);
-				return setFailure(t("harness.modelChangeFailed", { error: String((error as Error)?.message ?? error) }));
-			}
-		}
 		// A lost RPC response does not tell us whether the host started the turn. Reconcile without resending.
 		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId, ...(model ? { model } : {}) }).catch(() => ({ retried: false }));
+		// Only a retry that started moves the next message: one that did not leaves everything as it was.
+		if (retried && model && refusedRegion) {
+			await onMoved?.(refusedRegion, model).catch((error) => toast.error(t("harness.modelChangeFailed", { error: String((error as Error)?.message ?? error) })));
+		}
 		if (mounted.current) {
 			if (!retried) setFailure(t("harness.retryUnavailable"));
 			await refresh();

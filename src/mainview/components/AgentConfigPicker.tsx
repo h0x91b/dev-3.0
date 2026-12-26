@@ -1,4 +1,4 @@
-import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, UNPICKED_ACCOUNT_ID, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, BedrockGeo, BedrockProfile, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
@@ -686,7 +686,7 @@ function AgentConfigPicker({
 	// list is loading or unknown). Every other agent's favorite carries none.
 	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
 	// Only where the account decides who pays and the row shows it: an AWS profile, or a dev3 account the user picked.
-	const currentAccount: FavoriteAccount = isDev3 ? (accountId ?? null) : onAws ? (bedrockProfile ?? null) : null;
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? null)) : onAws ? (bedrockProfile ?? null) : null;
 	// A favorite resolved to the model the account lists (another provider key) still names the current combo; so does one that names no account.
 	const currentChips = favoriteChips.filter(
 		(chip) => chip.agentId === agentId && chip.configId === storedConfigId && (chip.harnessThinkingLevel ?? null) === currentEffort,
@@ -696,20 +696,22 @@ function AgentConfigPicker({
 	const favoriteAccountName = (chip: FavoriteChip): string | null => {
 		if (chip.agentId !== DEV3_AGENT_ID || !chip.account) return chip.account ?? null;
 		if (isAutoAccountId(chip.account)) return t("launch.dev3Auto");
-		const account = favoriteAccounts?.accounts.find(({ id }) => id === chip.account);
+		if (!favoriteAccounts) return null;
+		const account = favoriteAccounts.accounts.find(({ id }) => id === chip.account);
 		return account ? harnessAccountText(t, account) : t("launch.favoriteAccountGone");
 	};
+
+	/** False once a read says it is gone; dev3 accounts not read yet count as known, and the launch checks them itself. */
+	function favoriteAccountKnown(chip: FavoriteChip): boolean {
+		if (chip.agentId === DEV3_AGENT_ID) return isAutoAccountId(chip.account) || !favoriteAccounts || favoriteAccounts.accounts.some(({ id }) => id === chip.account);
+		return agentBedrockProfiles(agents.find(({ id }) => id === chip.agentId)).some(({ name }) => name === chip.account);
+	}
 
 	/** Puts a favorite's own account on the pick. One that is gone leaves the launch's own, and says that somebody else pays. */
 	function applyFavoriteAccount(chip: FavoriteChip) {
 		if (!chip.account) return;
-		const toDev3 = chip.agentId === DEV3_AGENT_ID;
-		const agent = agents.find(({ id }) => id === chip.agentId);
-		const known = toDev3
-			? isAutoAccountId(chip.account) || !favoriteAccounts || favoriteAccounts.accounts.some(({ id }) => id === chip.account)
-			: agentBedrockProfiles(agent).some(({ name }) => name === chip.account);
-		if (!known) return toast.info(t("launch.favoriteAccountUnavailable"));
-		if (toDev3) onAccountChange?.(chip.account);
+		if (!favoriteAccountKnown(chip)) return toast.info(t("launch.favoriteAccountUnavailable"));
+		if (chip.agentId === DEV3_AGENT_ID) onAccountChange?.(chip.account);
 		else onBedrockProfileChange?.(chip.account);
 	}
 
@@ -1062,7 +1064,9 @@ function AgentConfigPicker({
 						if (pick && wanted) {
 							modelPickedByHand.current = true;
 							appliedFavorite.current = null;
-							applyDev3Model(pick.presetId, wanted, chip.agentId);
+							// Its own account runs it, or the launch says why not: no other account may take over.
+							if (chip.account && favoriteAccountKnown(chip)) emitSelection(chip.agentId, chip.configId);
+							else applyDev3Model(pick.presetId, wanted, chip.agentId);
 							onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
 							applyFavoriteAccount(chip);
 							return;

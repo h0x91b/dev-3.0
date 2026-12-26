@@ -479,7 +479,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 
 	// Bump favorite usage — one per hunter actually spawned (all share the combo). Best-effort.
 	void recordFavoriteUsages(
-		Array.from({ length: handles.length }, () => ({ agentId: params.agentId, configId: params.configId })),
+		Array.from({ length: handles.length }, () => ({ agentId: params.agentId, configId: params.configId, bedrockProfile: params.bedrockProfile !== undefined ? params.bedrockProfile : task.bedrockProfile })),
 	);
 
 	log.info("← spawnBugHuntersInTask done", { taskId: params.taskId.slice(0, 8), spawned: handles.length, native });

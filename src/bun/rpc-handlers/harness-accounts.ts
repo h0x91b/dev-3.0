@@ -10,6 +10,7 @@ import type { BedrockAccount } from "../../shared/bedrock-accounts";
 import { listAwsProfiles } from "../aws-profiles";
 import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
+import { signOutWithoutRuntime } from "../harness/account-dir";
 import { fillProfiles } from "../harness/account-profile";
 import {
 	defaultHarnessAccountsRoot,
@@ -198,11 +199,20 @@ export const harnessAccountsHandlers = {
 	/** Takes only the Bedrock sign-in from an account that holds others: they are not this list's to delete. */
 	async removeBedrockAccount(params: { accountId: string }): Promise<void> {
 		const account = listHarnessAccounts(deps.root).accounts.find(({ id }) => id === params.accountId);
-		if (account && account.signIns.length > 1) {
-			await harnessAccountsHandlers.signOutHarnessProvider({ accountId: account.id, providerId: "amazon-bedrock" });
+		// Removed in another window, or signed in with a key since: no longer one of this list's.
+		if (!account?.signIns.some(({ provider, awsProfile }) => provider === "amazon-bedrock" && awsProfile)) return void changed();
+		if (account.signIns.length > 1) {
+			if (isOwnHarnessEnabled()) {
+				await harnessAccountsHandlers.signOutHarnessProvider({ accountId: account.id, providerId: "amazon-bedrock" });
+				return;
+			}
+			// No runtime runs while dev3 Agent is off, so no other writer holds the file.
+			signOutWithoutRuntime(harnessAccountDir(deps.root, account.id), "amazon-bedrock");
+			forgetUsageReadings(account.id, deps.root);
+			changed();
 			return;
 		}
-		await dropAccount(params.accountId);
+		await dropAccount(account.id);
 		changed();
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {

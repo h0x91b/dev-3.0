@@ -314,7 +314,7 @@ export function reportResumeOutcome(result: CliResumeOutcome, json: boolean): vo
 interface AwsProfilesView {
 	agentId: string;
 	name: string;
-	profiles: Array<{ name: string; awsProfile: string; region?: string }>;
+	profiles: Array<{ name: string; awsProfile: string; region?: string; awsFiles?: Record<string, string> }>;
 	defaultProfile: string | null;
 }
 
@@ -333,7 +333,8 @@ function printAwsProfiles(view: AwsProfilesView): void {
 	if (view.profiles.length === 0) process.stdout.write("  (no profiles: the project env decides)\n");
 	for (const p of view.profiles) {
 		const mark = p.name === view.defaultProfile ? "*" : " ";
-		process.stdout.write(`  ${mark} ${p.name}  AWS_PROFILE=${p.awsProfile}${p.region ? `  AWS_REGION=${p.region}` : ""}\n`);
+		const files = Object.entries(p.awsFiles ?? {}).map(([key, path]) => `  ${key}=${path}`).join("");
+		process.stdout.write(`  ${mark} ${p.name}  AWS_PROFILE=${p.awsProfile}${p.region ? `  AWS_REGION=${p.region}` : ""}${files}\n`);
 	}
 }
 

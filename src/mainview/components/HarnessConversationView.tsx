@@ -46,6 +46,7 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { HarnessAccountsContext, harnessAccountText, RunAccountName } from "../harness/HarnessAccountName";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
+import { modelKey } from "../harness/model-routes";
 import { RetryWait } from "../harness/RetryWait";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
@@ -1038,6 +1039,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
 	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
+	const latestState = useRef(state);
+	latestState.current = state;
 	const subagentSetup = useSubagentSetup(projectId, taskId);
 	const completionWaits = useTaskStripOffer(harnessOwnerTaskId(taskId)) !== null;
 	const kindProposals = useKindProposals(projectId, taskId);
@@ -1829,8 +1832,12 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 										focusComposer={focusComposer}
 										account={runAccounts[recovery.runId] ?? (composer.account?.label ? { accountId: composer.account.id, label: composer.account.label, provider: composer.choice?.model?.provider ?? null } : null)}
 										openAccounts={() => navigate({ screen: "settings", section: "accounts" })}
-										picked={composer.choice?.model ? { accountId: composer.choice.accountId, model: composer.choice.model } : null}
-										onModel={setModel}
+										onMoved={async (from, model) => {
+											// The next message follows the retry, unless the user has since pointed the message box elsewhere.
+											const now = latestState.current;
+											const choice = now.status === "ready" ? now.conversation.composer.choice : null;
+											if (choice?.model && choice.accountId === from.accountId && modelKey(choice.model) === modelKey(from.model)) await setModel(model);
+										}}
 									/>
 								</StreamRow>
 							)}

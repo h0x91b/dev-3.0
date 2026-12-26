@@ -1026,6 +1026,7 @@ export class HarnessConversations {
 	 */
 	private async retryRoute(project: StorageProject, task: ConversationTask, runId: string, current: HarnessComposerChoice | null, moved?: HarnessModelRef): Promise<HarnessComposerChoice> {
 		const route = runStartOf(readLedger(this.dir(project, task.id)), runId)?.route;
+		if (moved && !(route?.model && sameBedrockModel(route.model, moved))) throw new Error("A retry moves only to another region of the model it ran on");
 		if (!route) {
 			if (!current || task.accountId !== current.accountId) throw new HarnessNoAccountError();
 			return current;
@@ -1034,7 +1035,6 @@ export class HarnessConversations {
 		const account = accounts.find((entry) => entry.id === route.accountId);
 		if (!account) throw new HarnessAccountUnavailableError("The account this reply ran on is no longer in Settings → Accounts: send it again instead");
 		if (!account.signedIn) throw new HarnessAccountUnavailableError("The account this reply ran on is signed out: sign in again, or send it again instead");
-		if (moved && !(route.model && sameBedrockModel(route.model, moved))) throw new Error("A retry moves only to another region of the model it ran on");
 		return { accountId: route.accountId, model: moved ?? route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null, ...(current?.heldModel ? { heldModel: true as const } : {}) };
 	}
 
