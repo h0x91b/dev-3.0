@@ -15,6 +15,7 @@ those stopped at a crash and waited for a click. The user wants interrupted work
   history. Each message keeps its author in the inbox log; the continuation message is dev3's own.
 - Unchanged: foreign code never goes on, nor a turn the user stopped, a hibernated or closed task, a changed worktree or
   history. One try. The agent checks what happened first; dev3 repeats no tool call.
+- A message from the queue (a task's launch prompt, an agent's) that the model had not answered yet goes on too, from the stored message, once `knownTurn` proves it is what the run was given.
 - After a crash of many chats they start four at a time, 1.5 s apart (`ResumeLane`), and all within 45 s, because a turn that waits over a minute is not held.
 
 ## Limits kept

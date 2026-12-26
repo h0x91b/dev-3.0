@@ -81,7 +81,7 @@ const storedText = (user: UserMessage) => user.text + (user.imageNotes ?? "");
 const trimmedBatch = (records: readonly InboxLogRecord[]) => records.length > 1 && (!records[0].chars || !records[records.length - 1].chars);
 
 /** Whether the stored turn is what the run was given, whoever wrote it: it goes on as stored history, so nobody's words become another's. */
-function knownTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
+function knownTurn(dir: string, inbox: string[], steers: string[], point: Pick<ContinuationPoint, "entryId" | "steers">, recent: HarnessTranscriptMessage[]): boolean {
 	const delivered = point.steers ?? [];
 	if (delivered.length !== steers.length || delivered.some((id, i) => id !== steers[i])) return false;
 	if (!inbox.length && !steers.length) return true;
@@ -142,7 +142,11 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	)));
 	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records) || (user && untoldDecision(records, recent));
 	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && m.role !== "approval" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
-	const ambiguous = needsUser || steers.length || start.inbox?.length || answered;
+	const orphan = !end && last?.state !== "failed";
+	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
+	// A task's first message, or another agent's: stored exactly as it was given, and the crash came before any answer.
+	const unheard = (orphan || workerLost) && !!user && !steers.length && knownTurn(dir, start.inbox ?? [], [], { entryId: user.id }, recent);
+	const ambiguous = needsUser || steers.length || (start.inbox?.length && !unheard) || answered;
 	const reason = failureReason(end, marked("shutdown"));
 	const failure = readProviderFailure(end?.failure);
 	// Only a run that ended in order can say so.
@@ -161,8 +165,6 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;
-	const orphan = !end && last?.state !== "failed";
-	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
 	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
 	// A partial reply is never a manual Retry. Only dev3 itself, at boot or once the worker died, can claim a verified model boundary.
 	const { boundary, pulse } = run;

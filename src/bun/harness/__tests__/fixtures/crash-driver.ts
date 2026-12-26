@@ -23,7 +23,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped", "approved", "denied"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped", "approved", "denied", "unheard"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
 /** The worker dies in a dev3 that goes on. */
@@ -35,6 +35,8 @@ const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasRemi
 const hasImages = (scenario: Scenario) => scenario.startsWith("images-");
 /** dev3 dies after the user's Run, inside the approved call, or after Don't run, inside the model's reply. `decidedHost` drives these. */
 const isDecided = (scenario: Scenario) => scenario === "approved" || scenario === "denied";
+/** A task's launch prompt from the queue, and dev3 dies before the model's first word. */
+const isUnheard = (scenario: Scenario) => scenario === "unheard";
 const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
 const steered = (scenario: Scenario) => scenario === "steer" || scenario === "reminder-taken";
 
@@ -216,6 +218,10 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.equal(after.filter(line => line.includes(prompt)).length, 1);
 	};
 	const decidedHost = async (phase: string) => {
+		if (phase === "send" && isUnheard(scenario)) {
+			conversations.enqueue(project, task, prompt);
+			await new Promise(() => {});
+		}
 		if (phase === "send") {
 			await conversations.send(project, task, prompt);
 			assert.equal(await ended.promise, "settled");
@@ -228,7 +234,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		}
 		assert.equal(await conversations.recoverAtBoot(project, task), phase === "recover");
 		if (phase === "recover") assert.equal(await ended.promise, "settled");
-		assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 3);
+		assert.equal(readLedger(data).filter(r => r.type === "run-start").length, isUnheard(scenario) ? 2 : 3);
 		assert.equal((await conversations.conversation(project, task)).approval, null);
 	};
 	const rpc = scenario === "annotation" ? await reviewRpc(project, task, deps) : null;
@@ -237,7 +243,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			await lateHost(phase);
 			return;
 		}
-		if (isDecided(scenario)) {
+		if (isDecided(scenario) || isUnheard(scenario)) {
 			await decidedHost(phase);
 			return;
 		}
@@ -338,6 +344,11 @@ async function prove(root: string, scenario: Scenario) {
 	const recheck = scenario === "recheck";
 	const beforeCrash = ambiguous ? 1 : recheck || steered(scenario) ? 3 : 2;
 	const fake = startFakeOpenAI({ async bashReply(n) {
+		if (isUnheard(scenario)) {
+			blocked.resolve();
+			await release.promise;
+			return null;
+		}
 		if (n === 1) return "echo ran >> counter; echo incremented" + (scenario === "reminder-taken" ? "; sleep 1" : "") + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
 		if (steered(scenario) && n === 2) return "echo steered";
 		if (scenario === "worker-lost-twice" && n === 2) return "touch resumed; exec sleep 20";
@@ -385,7 +396,7 @@ async function prove(root: string, scenario: Scenario) {
 			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, one side effect, the request and both images once`);
 			return;
 		}
-		if (isDecided(scenario)) {
+		if (isDecided(scenario) || isUnheard(scenario)) {
 			for (const phase of ["send", "recover", "reopen"]) {
 				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
 					cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
@@ -402,6 +413,12 @@ async function prove(root: string, scenario: Scenario) {
 				assert.equal(existsSync(join(dir, "worktree/counter")) ? readFileSync(join(dir, "worktree/counter"), "utf8") : "", scenario === "approved" ? "ran\n" : "");
 			}
 			const wire = fake.requests[fake.requests.length - 1].raw.join("");
+			if (isUnheard(scenario)) {
+				assert.equal(fake.requests.length, 2);
+				assert.equal(wire.split(prompt).length, 2);
+				console.log(`PASS ${scenario}: ${fake.requests.length} model calls, the first message went on by itself, once`);
+				return;
+			}
 			const told = scenario === "approved" ? "any of them may have run" : "did not approve the calls";
 			assert.equal(wire.split(told).length, 2);
 			assert.equal(wire.split(scenario === "approved" ? "I approved those calls" : "I did not approve those calls").length, 2);
@@ -458,7 +475,7 @@ async function prove(root: string, scenario: Scenario) {
 					assert.equal(wire.join("").split("pasted context").length, 2);
 				}
 				if (scenario === "annotation") {
-					assert.equal(wire.join("").split("shot.png").length, 2);
+					assert.equal(wire.join("").split(join(dir, "shot.png")).length, 2);
 					assert.equal(wire.join("").split(JSON.stringify('id="local"').slice(1, -1)).length, 2);
 				}
 				if (scenario === "mixed") assert.equal(wire.join("").split("peer context").length, 2);
