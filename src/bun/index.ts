@@ -1,4 +1,5 @@
 import { recordHarnessShutdown } from "./harness/run-turn";
+import { noteHarnessQuit } from "./harness/harness-thread";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { probeDevServer, resolveMainViewUrl } from "./main-view-url";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -911,6 +912,7 @@ void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exit
 
 function runGlobalQuitCleanup(): void {
 	if (!isUpdateRelaunch()) recordHarnessShutdown();
+	noteHarnessQuit(isUpdateRelaunch() ? "app-update" : "app-quit");
 	log.info("App is quitting, running global cleanup");
 	stopFreezeDiagnostics();
 	stopAgentMessageLogWatches();

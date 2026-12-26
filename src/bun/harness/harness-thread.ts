@@ -1,6 +1,7 @@
 /** Where a harness worker's thread runs: in dev3's own process, or in the harness process (`process-link.ts`). */
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { BUILD_CHANNEL } from "../../shared/build-info.generated";
 import { HarnessProcess, type HarnessProcessPaths } from "./process-link";
 import type { HarnessThread, HarnessThreadOptions } from "./process-protocol";
 
@@ -15,8 +16,13 @@ export function configureHarnessProcess(workersDir: string): void {
 	paths = { linkPath: resolve(workersDir, "harness-link-worker.js"), processPath: resolve(workersDir, "harness-process.js") };
 }
 
-/** Off until it has run on every platform: `DEV3_HARNESS_PROCESS=1` turns it on. */
-export const harnessProcessOn = (): boolean => process.env.DEV3_HARNESS_PROCESS === "1";
+/** On in Canary builds alone, until it has run there for real: `DEV3_HARNESS_PROCESS` says otherwise, `1` or `0`. */
+export function harnessProcessOn(channel: string = BUILD_CHANNEL, choice = process.env.DEV3_HARNESS_PROCESS): boolean {
+	return choice === "1" || (choice !== "0" && channel === "canary");
+}
+
+/** dev3 is on its way out and its harness process with it: the last line the log gets about it. */
+export const noteHarnessQuit = (why: "app-quit" | "app-update"): void => harnessProcess.quitting(why);
 
 export function startHarnessThread(path: string, options: HarnessThreadOptions): HarnessThread {
 	return harnessProcessOn() && harnessProcess.usable ? harnessProcess.start(path, options) : new Worker(path, options);

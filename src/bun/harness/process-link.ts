@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { createLogger } from "../logger";
 import { forgetEngineProcess, noteEngineProcess } from "../started-processes";
-import type { FlagRef, HarnessThread, HarnessThreadOptions, HostToLink, LinkToHost } from "./process-protocol";
+import type { FlagRef, HarnessThread, HarnessThreadOptions, HostToLink, LinkToHost, ProcessEnd } from "./process-protocol";
 import type { HostToWorker, WorkerToHost } from "./protocol";
 import { onFlag } from "./shared-flag";
 
@@ -76,6 +76,7 @@ interface Link {
 	/** For one worker thread: it ends with it. */
 	alone: boolean;
 	pid: number;
+	startedAt: number;
 }
 
 export class HarnessProcess {
@@ -83,6 +84,7 @@ export class HarnessProcess {
 	private lastThread = 0;
 	private failedStarts = 0;
 	private crashedAt = -Infinity;
+	private readonly links = new Set<Link>();
 
 	constructor(private readonly paths: () => HarnessProcessPaths | null) {}
 
@@ -107,7 +109,8 @@ export class HarnessProcess {
 	private open(alone: boolean): Link {
 		const { linkPath, processPath } = this.paths() as HarnessProcessPaths;
 		const worker = new Worker(linkPath, { name: "dev3-harness-link", workerData: { processPath } });
-		const link: Link = { worker, threads: new Map(), alone, pid: 0 };
+		const link: Link = { worker, threads: new Map(), alone, pid: 0, startedAt: 0 };
+		this.links.add(link);
 		let gone = false;
 		worker.on("message", (batch: LinkToHost[]) => {
 			try {
@@ -119,10 +122,15 @@ export class HarnessProcess {
 		const died = (reason: string) => {
 			if (gone) return;
 			gone = true;
+			this.links.delete(link);
 			if (this.shared === link) this.shared = null;
-			if (link.pid) forgetEngineProcess(link.pid);
-			// The end of one that was asked to go.
-			if (link.threads.size === 0 && alone) return;
+			const { pid } = link;
+			if (pid) forgetEngineProcess(pid);
+			// One that was asked to go: its link went before it could say so.
+			if (link.threads.size === 0 && alone) {
+				if (pid) this.ended(link, "worker-over");
+				return;
+			}
 			this.failedStarts += 1;
 			log.error("The harness link thread stopped", { reason });
 			for (const [id, thread] of [...link.threads]) {
@@ -151,16 +159,28 @@ export class HarnessProcess {
 		}
 		if (message.state === "started") {
 			link.pid = message.pid;
+			link.startedAt = performance.now();
 			noteEngineProcess(message.pid);
 			log.info("Started the harness process", { pid: message.pid, alone: link.alone });
 			return;
 		}
 		forgetEngineProcess(message.pid);
+		link.pid = message.pid;
+		this.ended(link, message.failed ? "start-failed" : message.why, message.reason);
 		link.pid = 0;
 		this.failedStarts = message.failed ? this.failedStarts + 1 : 0;
 		if (this.failedStarts >= MAX_FAILED_STARTS) log.error("The harness process does not start: dev3 runs its harness itself until it restarts", { reason: message.reason });
 		if (message.failed || link.threads.size === 0) return;
 		this.crashedAt = performance.now();
-		log.warn("The harness process ended with workers in it: the next ones run in a process each for a while", { reason: message.reason, workers: link.threads.size });
+	}
+
+	/** One line for each end, however it came, so a day of use can be read from the log. */
+	private ended(link: Link, why: ProcessEnd | "start-failed" | "app-quit" | "app-update", detail?: string): void {
+		const bad = why === "crash" || why === "hung" || why === "start-failed";
+		log[bad ? "warn" : "info"]("The harness process ended", { pid: link.pid, why, workers: link.threads.size, ranSec: link.startedAt ? Math.round((performance.now() - link.startedAt) / 1000) : 0, ...(bad && detail ? { detail } : {}) });
+	}
+
+	quitting(why: "app-quit" | "app-update"): void {
+		for (const link of this.links) if (link.pid) this.ended(link, why);
 	}
 }

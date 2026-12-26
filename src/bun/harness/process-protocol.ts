@@ -38,11 +38,13 @@ export type FlagChange = { op: "flag" } & FlagRef;
 
 /** `heard`: the main thread is through with the last batch. `end`: the process and its link go. */
 export type HostToLink = ToThread | FlagChange | { op: "heard" } | { op: "end" };
+/** Why a harness process ended: nothing to run for a while, the one worker it was for is over, silent, or by itself. */
+export type ProcessEnd = "idle" | "worker-over" | "hung" | "crash";
 export type LinkToHost =
 	| { type: "thread"; thread: number; event: "message" | "error" | "exit"; value?: unknown }
 	/** `failed`: it ended before it ran anything. */
 	| { type: "process"; pid: number; state: "started" }
-	| { type: "process"; pid: number; state: "ended"; reason: string; failed: boolean };
+	| { type: "process"; pid: number; state: "ended"; reason: string; why: ProcessEnd; failed: boolean };
 
 /** The output of a command a call waits for: it comes from dev3's command thread, and the call reads it in the child. */
 export type LinkToProcess = ToThread | FlagChange | { op: "feed"; channel: string; chunk: Uint8Array } | { op: "feed-over"; channel: string } | { op: "ping" };

@@ -281,6 +281,9 @@ async function host(root: string, scenario: string, phase: string) {
 			assert.equal(now.queued, 0);
 		}
 	}
+	const { engineProcesses } = await import("../../../started-processes");
+	if (process.env.DEV3_HARNESS_PROCESS !== "1") assert.equal(engineProcesses().size, 0);
+	else if (fake.requests.length > 0) assert.ok(engineProcesses().size > 0);
 	const resumed = scenario === "batch" && !sending;
 	assert.equal(counts().length, final ? 0 : resumed ? 10 : ran);
 	assert.equal(new Set(counts()).size, counts().length);
@@ -342,11 +345,13 @@ else {
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
 		for (const scenario of ["stop", "changed", "signed-out", "batch", "crash", "waiting-crash", "steer", "reminder", "warmed", "warmed-crash", "history", "old-compact", "stream", "final", "cancel", "failure", "held", "held-cancel", "held-failure", "held-escape", "held-escape-cancel"].filter((each) => !process.argv[2] || each === process.argv[2])) {
 			const dir = join(root, scenario);
+			// The first dev3 and the updated one: `01` updates into the harness process, `10` back out of it.
+			const modes = process.argv[3] ?? "01";
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of ["cancel", "failure", "held-cancel", "held-failure", "held-escape-cancel"].includes(scenario) ? ["send"] : ["send", "recover", "reopen"]) {
 				const { spawn } = await import("../../../spawn");
 				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
-					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") },
+					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3"), DEV3_HARNESS_PROCESS: modes[phase === "send" ? 0 : 1] },
 					stdout: "inherit", stderr: "inherit",
 				});
 				const exit = await proc.exited;
