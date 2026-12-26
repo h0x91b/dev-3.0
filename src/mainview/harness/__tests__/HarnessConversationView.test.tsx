@@ -766,6 +766,14 @@ describe("HarnessConversationView run states", () => {
 		fireEvent.click(await screen.findByRole("button", { name: /Global/ }));
 		await waitFor(() => expect(request.retryHarnessTurn).toHaveBeenCalledExactlyOnceWith({ ...ids, runId: "old", model: at("global") }));
 		expect(request.setHarnessModel).not.toHaveBeenCalled();
+		cleanup();
+		// On the account's default the next message would go back to the refused region.
+		const held = await request.getHarnessConversation();
+		request.getHarnessConversation.mockResolvedValue({ ...held, composer: { ...held.composer, choice: { ...choice, model: null } } });
+		request.setHarnessModel.mockResolvedValue(held.composer);
+		renderView();
+		fireEvent.click(await screen.findByRole("button", { name: /Global/ }));
+		await waitFor(() => expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: at("global") }));
 	});
 
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {

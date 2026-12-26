@@ -12,6 +12,7 @@ import { errorText, PRIMARY, SMALL_ACTION } from "./sign-in-form";
  * the answer; region and file travel beside it and are stored with the sign-in.
  */
 export default function AwsProfileForm({ onAnswer, submitLabel, busy = false, named = false, t }: {
+	/** `name` is empty unless the user typed one: an account already there keeps its own. */
 	onAnswer: (value: string, env: Record<string, string>, name: string) => void;
 	submitLabel?: string;
 	busy?: boolean;
@@ -63,7 +64,7 @@ export default function AwsProfileForm({ onAnswer, submitLabel, busy = false, na
 				const env: Record<string, string> = {};
 				if (region.trim()) env.AWS_REGION = region.trim();
 				if (source?.kind === "file") env[source.envKey] = source.path;
-				onAnswer(name, env, (ownName ?? name).trim());
+				onAnswer(name, env, ownName?.trim() ?? "");
 			}}
 		>
 			<div className="space-y-1.5">

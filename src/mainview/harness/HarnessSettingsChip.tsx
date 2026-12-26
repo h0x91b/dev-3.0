@@ -181,9 +181,9 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const entries = currentEntry ? (known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known]) : known;
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
 	const regions = regionEntries(entries, currentEntry);
-	const rows = useMemo(() => onePerRegionModel(entries, currentEntry), [entries, currentEntry]);
+	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
 	const allRows = useSteadyRows(rows, rows, opens, false);
-	const quick = quickEntries(onePerRegionModel(known, currentEntry), account?.id ?? null);
+	const quick = quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null);
 	const shortlist = useSteadyRows(currentEntry && !quick.some((entry) => entry.key === currentEntry.key) ? [...quick, currentEntry] : quick.map((entry) => (entry.key === currentEntry?.key ? currentEntry : entry)), entries, opens, true);
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);

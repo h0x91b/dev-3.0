@@ -75,12 +75,15 @@ export function modelEntries(lists: readonly AccountModelList[], current: Curren
 			else entries.set(key, lonelyEntry(account, { ...option, name: option.name || `${option.provider}/${option.id}` }));
 		}
 	}
-	const all = [...entries.values()];
-	for (const entry of all) {
-		const twins = all.filter((other) => other.label === entry.label);
-		if (twins.length > 1) entry.hint = twins.some((other) => other !== entry && other.section === entry.section) ? entry.option.id : entry.section;
-	}
-	return all;
+	return withTwinHints([...entries.values()]);
+}
+
+/** Tells apart the models that show one name. */
+function withTwinHints(entries: readonly ModelEntry[]): ModelEntry[] {
+	return entries.map((entry) => {
+		const twins = entries.filter((other) => other !== entry && other.label === entry.label);
+		return twins.length === 0 ? entry : { ...entry, hint: twins.some((other) => other.section === entry.section) ? entry.option.id : entry.section };
+	});
 }
 
 /** The same Bedrock model in every region the accounts list it for, `global` first; empty when there is no choice. */
@@ -105,15 +108,16 @@ export function otherModelRegions<T extends HarnessModelRef>(listed: readonly T[
 		.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
 }
 
-/** One row per Bedrock model, its region picked apart: the row is the current model's own, else in the region it runs in, else the first. */
-export function onePerRegionModel(entries: readonly ModelEntry[], current: ModelEntry | null): ModelEntry[] {
+/** One row per Bedrock model, its region picked apart: the row is the current model's own, else in the region it runs in, else the one `accountId` starts on, else the first. */
+export function onePerRegionModel(entries: readonly ModelEntry[], current: ModelEntry | null, accountId: string | null): ModelEntry[] {
 	const geo = current && bedrockModelRegion(current.option)?.geo;
-	return entries.flatMap((entry) => {
+	const startsOn = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	return withTwinHints(entries.flatMap((entry) => {
 		const regions = regionEntries(entries, entry);
 		if (regions.length === 0) return [entry];
-		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? regions.find((region) => region.geo === geo) : undefined) ?? regions[0];
+		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? regions.find((region) => region.geo === geo) : undefined) ?? regions.find((region) => startsOn(region.entry)) ?? regions[0];
 		return shown.entry.key === entry.key ? [{ ...entry, label: withoutRegionName(entry.label) }] : [];
-	});
+	}));
 }
 
 /**

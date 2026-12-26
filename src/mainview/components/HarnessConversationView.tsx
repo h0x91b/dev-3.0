@@ -1836,7 +1836,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 											// The next message follows the retry, unless the user has since pointed the message box elsewhere.
 											const now = latestState.current;
 											const choice = now.status === "ready" ? now.conversation.composer.choice : null;
-											if (choice?.model && choice.accountId === from.accountId && modelKey(choice.model) === modelKey(from.model)) await setModel(model);
+											// No model there means the account's default, which is what was just refused.
+											if (choice?.accountId === from.accountId && (!choice.model || modelKey(choice.model) === modelKey(from.model))) await setModel(model);
 										}}
 									/>
 								</StreamRow>
