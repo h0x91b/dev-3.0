@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { scenariosInMemory } from "../fixtures/in-memory";
 
+/** What stands where an older context_list of the agent was, once a later edit took it along. */
+const CLEARED_LIST = "an earlier context_list was here";
 const output = scenariosInMemory(["context-edit", "context-fold-block", "context-limits"]);
 
 describe("H10a: the model edits its own context", () => {
@@ -53,7 +55,9 @@ describe("H10a: the model edits its own context", () => {
 		expect(edited.slice(0, first)).toEqual(before.slice(0, first));
 		const rest = before.slice(first + 3).filter((message) => !isMeterLine(message));
 		expect(rest.length).toBeGreaterThan(3);
-		expect(edited.slice(first, first + rest.length)).toEqual(rest);
+		const isList = (message: string) => JSON.parse(message).role === "tool" && content(message).includes("can be edited or folded");
+		const after = edited.slice(first, first + rest.length);
+		expect(after).toEqual(rest.map((message, at) => (isList(message) && after[at].includes(CLEARED_LIST) ? after[at] : message)));
 		// The batch's own results; a later context_list only quotes them.
 		const isBatchResult = (message: string) => JSON.parse(message).role === "tool" && (content(message).startsWith("# contract worktree") || content(message) === "batch\n");
 		expect(before.filter(isBatchResult)).toHaveLength(2);
@@ -114,7 +118,7 @@ describe("H10a: the model edits its own context", () => {
 
 	it("stores the edits append-only and keeps the raw history for the user", () => {
 		const out = output<Out>("context-edit");
-		expect(out.contextEdits.map((edit) => edit.replacement)).toEqual([
+		expect(out.contextEdits.map((edit) => edit.replacement).filter((replacement) => !JSON.stringify(replacement).includes(CLEARED_LIST))).toEqual([
 			{ content: [{ type: "text", text: "bash printed a greeting" }] },
 			null,
 			null,

@@ -1,9 +1,9 @@
 import { withoutTopicLine } from "../../shared/harness-answer-topics";
 
 /** Only model-visible text and a small allowlist of tool metadata may enter a listing (including its details). */
-export const PREVIEW_CHARS = 320;
+export const PREVIEW_CHARS = 120;
 
-function clip(text: string, limit: number): string {
+export function clip(text: string, limit: number): string {
 	if (text.length <= limit) return text;
 	const head = Math.floor((limit - 3) * 0.6);
 	return text.slice(0, head).replace(/[\uD800-\uDBFF]$/, "") + " … " + text.slice(head + 3 - limit).replace(/^[\uDC00-\uDFFF]/, "");
@@ -75,13 +75,13 @@ export function replyPreview(content: unknown): string {
 	const calls = parts(content).filter((part) => part?.type === "toolCall");
 	const said = words(content, PREVIEW_CHARS, true);
 	if (!calls.length) return said || "[no visible text]";
-	const tools = clip(calls.slice(0, 3).map(callPreview).join(", ") + (calls.length > 3 ? " …" : ""), 132);
+	const tools = clip(calls.slice(0, 3).map(callPreview).join(", ") + (calls.length > 3 ? " …" : ""), 60);
 	return [clip(said, PREVIEW_CHARS - tools.length - 9), `calls ${tools}`].filter(Boolean).join(" · ");
 }
 
 export function resultPreview(name: unknown, content: unknown, call?: Part): string {
 	const tool = toolName(name);
-	const label = call && call.name === name ? clip(callPreview(call), 96) : tool;
+	const label = call && call.name === name ? clip(callPreview(call), 60) : tool;
 	if (tool === "context_read" || tool === "context_list") return `${label}: [context output omitted]`;
 	const args = call?.arguments as Record<string, unknown> | undefined;
 	if ([args?.path, args?.command].some((arg) => typeof arg === "string" && sensitive.test(arg))) return `${label}: [redacted]`;
@@ -89,7 +89,7 @@ export function resultPreview(name: unknown, content: unknown, call?: Part): str
 }
 
 export function turnPreview(request: unknown, outcome: unknown): string {
-	const answer = words(outcome, 144, true);
+	const answer = words(outcome, 60, true);
 	const suffix = answer ? ` → ${answer}` : "";
 	return (words(request, PREVIEW_CHARS - suffix.length) || "[no visible request]") + suffix;
 }

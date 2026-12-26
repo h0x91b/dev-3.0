@@ -126,7 +126,7 @@ describe("folds that kept a copy", () => {
 		const starts = session.getBranch().filter((entry) => entry.type === "message" && entry.message.role === "user").map((entry) => entry.id);
 		const [, , asked] = starts;
 		const plan = planTopicFold(projected(), [], { from: first, to: asked, done: "Planned it", keep: [asked] });
-		if ("refused" in plan) throw new Error(plan.refused.join());
+		if (plan.refused.length) throw new Error(plan.refused.join());
 		for (const draft of plan.drafts) {
 			if (draft.type === "custom") session.appendCustomEntry(draft.customType, draft.data);
 			else session.appendContextEdit(draft.targetId, draft.replacement as never);

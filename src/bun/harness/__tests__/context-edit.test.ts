@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ContextEditDraft, type ContextProjectedEntry, listContext, planContextEdits } from "../context-edit";
+import { type ContextEditDraft, type ContextProjectedEntry, listContext, planContextEdits, staleLists } from "../context-edit";
 import { isGatedTool } from "../approvals";
 import { countModel, messageParts, sumOf } from "../context-tokens";
 
@@ -23,7 +23,7 @@ const history = (): ContextProjectedEntry[] => [
 const plan = (edits: Parameters<typeof planContextEdits>[2], entries = history(), pending: ContextEditDraft[] = []) => planContextEdits(entries, pending, edits);
 /** One tool result's size, framing included. */
 const sizeOf = (text: string) => sumOf(messageParts({ role: "toolResult", content: text }, countModel(null)));
-const refusals = (result: ReturnType<typeof planContextEdits>) => ("refused" in result ? result.refused : []);
+const refusals = (result: ReturnType<typeof planContextEdits>) => result.refused;
 
 describe("context_list (H10a)", () => {
 	it("lists only earlier replies and tool results, never user messages or the current turn", () => {
@@ -34,10 +34,20 @@ describe("context_list (H10a)", () => {
 	});
 });
 
+describe("the agent's own lists", () => {
+	it("are never offered, and leave with a later edit before them, all but the newest", () => {
+		const list = (id: string) => [message(`a-${id}`, "assistant", [call(id, "context_list")]), message(id, "toolResult", [{ type: "text", text: big }], { toolCallId: id, toolName: "context_list" })];
+		const entries = [...list("early"), ...history().slice(0, 4), ...list("old"), ...list("newest"), message("now", "assistant", [call("c9", "context_edit")])];
+		expect(listContext(entries, []).items.map((item) => item.id).filter((id) => ["early", "old", "newest"].includes(id))).toEqual([]);
+		expect(staleLists(entries, plan([{ id: "a1", action: "drop" }], entries).drafts).map((draft) => draft.targetId)).toEqual(["old"]);
+		expect(staleLists(entries, [])).toEqual([]);
+	});
+});
+
 describe("context_edit plan (H10a)", () => {
 	it("drops a reply together with its tool results, so no result is left without its call", () => {
 		const result = plan([{ id: "a1", action: "drop" }]);
-		expect("drafts" in result && result.drafts).toEqual([
+		expect(result.drafts).toEqual([
 			{ type: "context_edit", targetId: "a1", replacement: null },
 			{ type: "context_edit", targetId: "r1", replacement: null },
 		]);
@@ -49,13 +59,14 @@ describe("context_edit plan (H10a)", () => {
 	});
 
 	it("never edits the latest reply or its results (review 2686 W2)", () => {
-		expect(refusals(plan([{ id: "r3", action: "replace", text: "l" }]))).toEqual(["[r3]: it is your latest reply or one of its results"]);
-		expect(refusals(plan([{ id: "a3", action: "drop" }]))).toEqual(["[a3]: it is your latest reply or one of its results"]);
+		expect(refusals(plan([{ id: "r3", action: "replace", text: "l" }]))).toEqual(["[r3]: it is your latest reply or one of its results; edit it from your next call"]);
+		expect(refusals(plan([{ id: "a3", action: "drop" }]))).toEqual(["[a3]: it is your latest reply or one of its results; edit it from your next call"]);
 	});
 
-	it("is all or nothing: one refused edit leaves the others unqueued", () => {
-		const result = plan([{ id: "a2", action: "drop" }, { id: "u1", action: "drop" }]);
-		expect(result).toEqual({ refused: ["[u1]: a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)"] });
+	it("queues the valid edits of a batch and names each other one, a result dropped with its reply counting as neither", () => {
+		const result = plan([{ id: "r1", action: "drop" }, { id: "a1", action: "drop" }, { id: "u1", action: "drop" }, { id: "gone", action: "drop" }]);
+		expect(result.drafts.map((draft) => draft.type === "context_edit" && draft.targetId)).toEqual(["a1", "r1"]);
+		expect(refusals(result).map((line) => line.split(":")[0])).toEqual(["[u1]", "[gone]"]);
 	});
 });
 

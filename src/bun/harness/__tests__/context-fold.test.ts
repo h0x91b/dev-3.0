@@ -17,10 +17,10 @@ const history = (content: unknown = prompt): ContextProjectedEntry[] => [
 	message("r1", "toolResult", [{ type: "text", text: "listed" }], { toolCallId: "c1", toolName: "context_list" }),
 ];
 const drafts = (result: ReturnType<typeof planContextEdits>) => {
-	if ("refused" in result) throw new Error(result.refused.join("\n"));
+	if (result.refused.length) throw new Error(result.refused.join("\n"));
 	return result.drafts;
 };
-const refusals = (result: ReturnType<typeof planContextEdits>) => ("refused" in result ? result.refused : []);
+const refusals = (result: ReturnType<typeof planContextEdits>) => result.refused;
 
 describe("blocks in a user message", () => {
 	it("never lets a fence the user left open swallow their words and the A2 paste after it (review 2711 W2)", () => {
@@ -45,16 +45,16 @@ describe("folding a block (request 1)", () => {
 
 	it("refuses what it does not allow, and folds nothing", () => {
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1", action: "fold", text: "x" }]))).toEqual(["[u1]: a fold takes the id of a block in a user message, like <entry>/b1, from context_list"]);
-		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b7", action: "fold", text: "x" }]))).toEqual(["[u1/b7]: that message has no such block"]);
+		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b7", action: "fold", text: "x" }]))).toEqual(["[u1/b7]: that message has no such block; take ids from a new context_list"]);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold" }]))).toEqual(["[u1/b1]: a fold needs a summary in text"]);
-		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "y".repeat(2_001) }]))).toEqual(["[u1/b1]: a fold's summary is at most 2000 characters"]);
-		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "a" }, { id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is folded twice in this call"]);
+		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "y".repeat(2_001) }]))).toEqual(["[u1/b1]: the summary is 2001 characters, at most 2000: cut 1 and send it again"]);
+		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "a" }, { id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is folded twice in this call; the first summary stands"]);
 		// An alias of a block's number is no id at all, so one call never folds one block twice (review 2711 W1).
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b01", action: "fold", text: "x" }]))).toEqual(["[u1/b01]: a fold takes the id of a block in a user message, like <entry>/b1, from context_list"]);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1/b0", action: "fold", text: "x" }]))[0]).toMatch(/a fold takes the id of a block/);
 		expect(refusals(planContextEdits(history(), [], [{ id: "u1", action: "drop" }]))[0]).toMatch(/a user message is never dropped or replaced/);
 		const queued = drafts(planContextEdits(history(), [], [{ id: "u1/b1", action: "fold", text: "a" }]));
-		expect(refusals(planContextEdits(history(), queued, [{ id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is already folded"]);
+		expect(refusals(planContextEdits(history(), queued, [{ id: "u1/b1", action: "fold", text: "b" }]))).toEqual(["[u1/b1]: it is already folded: nothing is left to do"]);
 	});
 });
 

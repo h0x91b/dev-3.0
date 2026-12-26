@@ -1050,7 +1050,7 @@ export function startHarnessTurn(
 				...(request.subagent
 					? []
 					: [
-							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger, removedDiscussionsOf(request.sessionDir, openSession)) },
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills, ledger, removedDiscussionsOf(request.sessionDir, openSession)) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
