@@ -158,7 +158,7 @@ const sendingChats = new Set<string>();
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
 /** What comes back goes ahead of the draft, behind it during a send, whose answer cuts the front. Nothing typed is lost. */
-const joinDraft = (back: string, typed: string, behind = false) => (!typed.trim() ? back : behind ? `${typed}\n\n${back}` : `${back}\n\n${typed}`);
+const joinDraft = (back: string, typed: string, behind: boolean) => (!typed.trim() ? back : behind ? `${typed}\n\n${back}` : `${back}\n\n${typed}`);
 
 /**
  * A taken-back steer's attachments first, then every one of the draft's: nothing is dropped. Past the limits together,
@@ -172,8 +172,8 @@ interface SentDraft extends Attachments {
 	/** The recalled prompt's copy it was sent from, the only place to cut it from; null for the draft. */
 	from: HistoryCopy | null;
 }
-/** Cuts what went out off the front, with the blank lines a join left behind it. */
-const cutSent = (now: string, gone: string) => (gone && now.startsWith(gone) ? now.slice(gone.length).replace(/^\n+/, "") : now);
+/** Cuts what went out off the front, with the separator a join left behind it. */
+const cutSent = (now: string, gone: string) => (gone && now.startsWith(gone) ? now.slice(gone.length).replace(/^\n\n/, "") : now);
 /** Where a caret in `now` sits after that cut. */
 const caretAfterCut = (caret: number, now: string, gone: string) => Math.max(0, caret - (now.length - cutSent(now, gone).length));
 /** What stays once a message left: whatever was attached behind it. */
@@ -654,7 +654,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		});
 	}, [taskId, projectId]);
 	editingRef.current = editing;
-	const shownTask = useRef(taskId);
+	/** The chat this composer shows; null once it left the screen. */
+	const shownTask = useRef<string | null>(taskId);
 	shownTask.current = taskId;
 	editingId.current = editing?.entryId ?? null;
 
@@ -1109,16 +1110,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const ownId = latest.current.choice?.accountId;
 		let found = await search(ownId ? [ownId] : []);
 		if (found.match === "none") found = await search(latest.current.accounts.filter((entry) => entry.signedIn).map((entry) => entry.id));
-		// The chat was left meanwhile: its command must not touch the one on screen.
-		if (shownTask.current !== from) return;
 		if (found.match === "many") {
 			setError(t("harness.modelManyMatch", { query }));
 			openChip("model");
 			return;
 		}
 		if (!found.entry) return setError(t("harness.modelNoMatch", { query }));
-		clearDraft();
 		const route = directRoute(found.entry, found.current);
+		// The chat was left meanwhile and no picker can open: the command stays in its draft.
+		if (!route && shownTask.current !== from) return;
+		clearDraft();
 		if (route) chooseRoute(route).catch(() => {});
 		else openChip("route", { entry: found.entry });
 	};
@@ -1222,7 +1223,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	useEffect(() => {
 		const target = (gone: SentDraft) => clearSentRef.current(gone);
 		clearTargets.set(taskId, target);
+		shownTask.current = taskId;
 		return () => {
+			shownTask.current = null;
 			if (clearTargets.get(taskId) === target) clearTargets.delete(taskId);
 		};
 	}, [taskId]);
