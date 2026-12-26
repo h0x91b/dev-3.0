@@ -11,6 +11,7 @@ import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessPro
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import { traceBlocking } from "../stall-breadcrumbs";
 import type { LedgerRecord, PromptPiece } from "./ledger";
+import { folderNames } from "./unchanged-read";
 
 export const INBOX_DIR = "inbox";
 /** One line per queued message: what the view needs to show who sent it, kept after its file goes. */
@@ -154,11 +155,14 @@ export function inboxFileId(name: string): string | null {
 }
 
 function inboxFiles(dir: string): string[] {
-	try {
-		return readdirSync(inboxPath(dir)).filter((name) => inboxFileId(name) !== null).sort();
-	} catch {
-		return [];
-	}
+	const path = inboxPath(dir);
+	return folderNames(path, () => {
+		try {
+			return readdirSync(path).filter((name) => inboxFileId(name) !== null).sort();
+		} catch {
+			return [];
+		}
+	});
 }
 
 /** Strictly increasing in this process, so two messages within one millisecond keep their order. */

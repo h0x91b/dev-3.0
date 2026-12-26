@@ -8,7 +8,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claimsOwner, jwtClaims, type SignInTeam } from "../../shared/harness-accounts";
 
-const PROFILE_FILE = "dev3-profile.json";
+export const PROFILE_FILE = "dev3-profile.json";
 const OPENAI = "openai";
 /** pi's token endpoint for "Sign in with ChatGPT": a sign-in's code exchange and every renewal. */
 const OPENAI_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
