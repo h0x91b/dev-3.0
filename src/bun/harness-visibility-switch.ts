@@ -45,7 +45,9 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 		// Off means nothing runs: the workers go, and with them every live turn and background command.
 		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
 		await stopAllHarnessWorkers("dev3 Agent was turned off");
-		(await import("./rpc-handlers/harness-conversation")).stopHarnessCommands();
+		const chats = await import("./rpc-handlers/harness-conversation");
+		chats.stopHarnessCommands();
+		chats.closeAwsSignIns();
 		return;
 	}
 	setOwnHarnessEnabled(true);

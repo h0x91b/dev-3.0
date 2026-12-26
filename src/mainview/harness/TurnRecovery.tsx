@@ -4,6 +4,7 @@ import { RunAccountName } from "./HarnessAccountName";
 import { providerFailureDetails } from "../../shared/harness-provider-failure";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { AwsSignInActions, AwsSignInStatus, useAwsSignIn } from "./AwsSignIn";
 import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
 import { providerFailureHint, providerFailureTitle } from "./provider-failure";
@@ -50,9 +51,12 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		const timer = setTimeout(() => setCopied(false), 1_500);
 		return () => clearTimeout(timer);
 	}, [copied]);
+	const awsSession = cause?.session === "aws-sso";
+	const aws = useAwsSignIn({ projectId, taskId, runId }, awsSession);
 	const aboutAccount = cause && ["sign-in", "account-changed", "access"].includes(cause.kind);
 	const hint = () => {
 		if (failure) return failure;
+		if (awsSession) return "";
 		if (goesOn) return t("harness.retryGoesOn");
 		if (hungTwice) return t("harness.hungTwice");
 		if (kept) return t("harness.messageKept");
@@ -89,14 +93,16 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 					<h3 className="font-semibold">{cause ? providerFailureTitle(t, cause) : t(titles[reason])}</h3>
 					{cause && <p>{providerFailureHint(t, locale, cause)}</p>}
 					{next && <p>{next}</p>}
+					{awsSession && <AwsSignInStatus state={aws.state} />}
 					{aboutAccount && account && <p className="text-fg-2">{t("harness.failureAccount")} <RunAccountName run={account} /></p>}
 				</div>
 			</div>
 			<div className="dev3-ui flex flex-wrap items-center gap-2">
-				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={recover}>
+				{awsSession && <AwsSignInActions signIn={aws} blocked={blocked} />}
+				<button type="button" className={`${awsSession ? "ghost " : ""}${TOUCH_TARGET}`} disabled={blocked || busy} onClick={recover}>
 					{action === "review" ? t("harness.writeFollowUp") : t("harness.retryTurn")}
 				</button>
-				{aboutAccount && cause.kind !== "access" && <button type="button" className={TOUCH_TARGET} onClick={openAccounts}>{t("harness.openAccounts")}</button>}
+				{aboutAccount && cause.kind !== "access" && !awsSession && <button type="button" className={TOUCH_TARGET} onClick={openAccounts}>{t("harness.openAccounts")}</button>}
 				{cause && <button type="button" className={`ghost ${TOUCH_TARGET}`} onClick={() => copy(providerFailureDetails(cause))}>{copied ? t("harness.copied") : t("harness.failureCopy")}</button>}
 			</div>
 		</div>

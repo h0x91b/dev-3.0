@@ -12,7 +12,7 @@ vi.mock("../data", () => ({
 const stopAllHarnessWorkers = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
 vi.mock("../harness/runner", () => ({ stopAllHarnessWorkers }));
 const drainAllHarnessInboxes = vi.hoisted(() => vi.fn((_tasks: readonly Task[]) => {}));
-vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes, stopHarnessCommands }));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes, stopHarnessCommands, closeAwsSignIns: vi.fn() }));
 const stopHarnessCommands = vi.hoisted(() => vi.fn());
 const closeAllHarnessSignIns = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../rpc-handlers/harness-accounts", () => ({ closeAllHarnessSignIns }));
