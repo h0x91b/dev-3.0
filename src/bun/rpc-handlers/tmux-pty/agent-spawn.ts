@@ -396,7 +396,7 @@ async function spawnAgentInTaskOnce(params: {
 	}
 
 	// Bump the favorite usage counter if this launched combo is starred (best-effort).
-	void recordFavoriteUsages([{ agentId: launchedAgentId, configId: launchedConfigId }]);
+	void recordFavoriteUsages([{ agentId: launchedAgentId, configId: launchedConfigId, bedrockProfile: cmdOptions.bedrockProfile }]);
 
 	let handoffResult: SpawnAgentResult["handoff"] = null;
 	if (handoff) {

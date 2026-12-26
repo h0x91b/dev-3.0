@@ -463,6 +463,7 @@ const kanban = {
 	"bedrockGeo.jp": "Japan",
 	"bedrockGeo.au": "Australia",
 	"bedrockGeo.ca": "Canada",
+	"bedrockGeo.in": "India",
 	"bedrockGeo.none": "The AWS region only",
 	"launch.variantGroup": "Variant {n}",
 	"launch.fieldsetLegend": "Agent configuration",

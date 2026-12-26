@@ -51,7 +51,7 @@ const fileProfile = ({ name, region }: AwsProfile): BedrockProfile => ({ name, a
 /** The AWS profiles a Bedrock agent can run on: its own list, then those in the AWS files. No agent, no profiles. */
 export function useAwsProfiles(agent: CodingAgent | undefined): AwsProfiles {
 	const files = useAwsFileProfiles(!!agent);
-	const known = useBedrockAccounts(!!agent);
+	const { accounts: known } = useBedrockAccounts(!!agent);
 	// A profile saved here counts at once: the agent list that carries it arrives by its own push.
 	const [added, setAdded] = useState<{ agentId: string; entry: BedrockProfile }[]>([]);
 	const listed = agentBedrockProfiles(agent);

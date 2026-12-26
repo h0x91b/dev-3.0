@@ -30,6 +30,12 @@ describe("one Bedrock account", () => {
 		expect((await harnessAccount(account.id, root)).env).toEqual({ AWS_CONFIG_FILE: "/w/config" });
 	});
 
+	it("applies the account to a Claude that starts through the user's own wrapper", () => {
+		const wrapped = DEFAULT_AGENTS.map((agent) => (agent.id === "builtin-claude" ? { ...agent, baseCommand: "my-wrapper" } : agent));
+		const agent = withBedrockClaude(wrapped, { id: "a", name: "Work", awsProfile: "work" }, "new")?.find(({ id }) => id === "new") as CodingAgent;
+		expect(launchEnv(agent)).toEqual({ AWS_PROFILE: "work" });
+	});
+
 	it("lists an account dev3 Agent made earlier, skips one on a key, and adds none twice", () => {
 		for (const [id, bedrock] of [["old", { type: "api_key", env: { AWS_PROFILE: "team" } }], ["key", { type: "api_key", key: "secret" }]] as const) {
 			mkdirSync(join(root, id), { recursive: true });

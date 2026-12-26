@@ -16,7 +16,7 @@ Bedrock was set up twice: as an AWS profile on each terminal agent, and as a sig
 
 ## Risks
 
-An older dev3 that saves its settings drops the account from favorites, and reads an `au` or `ca` region as the agent's default preset. In a terminal the agent's own program talks to AWS, so dev3 cannot see a refusal there.
+An older dev3 that saves its settings drops the account from favorites, and reads an `au` or `ca` region as the agent's default preset. It also ignores the AWS files an account names, so a terminal agent there reads the default `~/.aws` ones. In a terminal the agent's own program talks to AWS, so dev3 cannot see a refusal there.
 
 ## Alternatives considered
 

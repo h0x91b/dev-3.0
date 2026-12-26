@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type BedrockAccount, BEDROCK_CLAUDE_AGENT_NAME, withBedrockClaude } from "../../../shared/bedrock-accounts";
 import type { CodingAgent } from "../../../shared/types";
 import { confirm } from "../../confirm";
@@ -19,12 +19,15 @@ export default function BedrockAccountsBlock({ agents, onAgentsChange, t }: {
 	onAgentsChange: (agents: CodingAgent[]) => void;
 	t: TFunction;
 }) {
-	const accounts = useBedrockAccounts();
+	const { accounts, failed } = useBedrockAccounts();
+	// The agents may change while the dialog is open: an older list would undo that change.
+	const latestAgents = useRef(agents);
+	latestAgents.current = agents;
 	const [adding, setAdding] = useState(false);
 
 	function added(account: BedrockAccount) {
 		setAdding(false);
-		const next = withBedrockClaude(agents, account, randomUUID());
+		const next = withBedrockClaude(latestAgents.current, account, randomUUID());
 		if (next) onAgentsChange(next);
 		toast.success(next ? t("bedrockAccounts.addedWithAgent", { agent: BEDROCK_CLAUDE_AGENT_NAME }) : t("bedrockAccounts.added"), { source: "settings" });
 	}
@@ -73,8 +76,9 @@ export default function BedrockAccountsBlock({ agents, onAgentsChange, t }: {
 					))}
 				</ul>
 			) : (
-				<p className="text-fg-muted text-xs">{accounts ? t("bedrockAccounts.none") : "…"}</p>
+				!failed && <p className="text-fg-muted text-xs">{accounts ? t("bedrockAccounts.none") : "…"}</p>
 			)}
+			{failed && <p role="alert" className="text-warning text-xs">{t("bedrockAccounts.loadFailed")}</p>}
 			{adding && <BedrockAccountModal onAdded={added} onClose={() => setAdding(false)} t={t} />}
 		</div>
 	);

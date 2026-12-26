@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,5 +86,21 @@ describe("dev3 harness accounts RPC", () => {
 		await harnessAccountsHandlers.removeHarnessAccount({ accountId: id });
 		expect(terminated).toBe(true);
 		expect(await harnessAccountsHandlers.getHarnessSignIn({ sessionId: session.sessionId })).toBeNull();
+	});
+
+	it("removes only the Bedrock sign-in from an account with others while dev3 Agent is off, and never an account without one", async () => {
+		setOwnHarnessEnabled(false);
+		const other = { type: "api_key", key: "kept" };
+		const add = (auth: object) => {
+			const id = createHarnessAccountDir(root);
+			writeFileSync(join(root, id, "auth.json"), JSON.stringify(auth));
+			registerHarnessAccount(id, "Mixed", root);
+			return id;
+		};
+		const mixed = add({ anthropic: other, "amazon-bedrock": { type: "api_key", env: { AWS_PROFILE: "work" } } });
+		const keyOnly = add({ anthropic: other });
+		await harnessAccountsHandlers.removeBedrockAccount({ accountId: mixed });
+		await harnessAccountsHandlers.removeBedrockAccount({ accountId: keyOnly });
+		for (const id of [mixed, keyOnly]) expect(JSON.parse(readFileSync(join(root, id, "auth.json"), "utf8"))).toEqual({ anthropic: other });
 	});
 });

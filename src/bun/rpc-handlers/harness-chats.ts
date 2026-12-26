@@ -161,12 +161,12 @@ async function addHarnessChat(params: AddChat) {
 	return withRoutedDev3Launch(
 		[{ agentId: DEV3_AGENT_ID, configId: params.configId, accountId: params.accountId, harnessThinkingLevel: params.thinkingLevel ?? null }],
 		{},
-		([{ accountId }]) => startHarnessChat({ ...params, accountId }, project),
+		([{ accountId }]) => startHarnessChat({ ...params, accountId }, project, params.accountId),
 	);
 }
 
-/** The chat itself, on a settled account. */
-async function startHarnessChat(params: AddChat, project: Project) {
+/** The chat itself, on a settled account. `picked`: what the user chose, Auto included, which a favorite is saved under. */
+async function startHarnessChat(params: AddChat, project: Project, picked: AddChat["accountId"]) {
 	const account = await requireChatAccount(params.accountId);
 	const id = randomUUID();
 	// Bound before the chat is stored, so an unclosable source starts nothing. Memory only: a restart drops it.
@@ -204,7 +204,7 @@ async function startHarnessChat(params: AddChat, project: Project) {
 	});
 	if (existing) return { chatId: existing, existing: true };
 	const chat = chatOf(task, id);
-	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel }]);
+	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: picked }]);
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {
 		const key = harnessConversationKey(task.id, chat.id);

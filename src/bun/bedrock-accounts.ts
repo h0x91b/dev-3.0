@@ -4,14 +4,17 @@ import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../shared/aws-profiles";
 import type { AwsFileEnv, BedrockAccount } from "../shared/bedrock-accounts";
 import { accountOwnName } from "../shared/harness-account-label";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, discardHarnessAccountDir, harnessAccountDir, listHarnessAccounts, registerHarnessAccount, renameHarnessAccount } from "./harness/accounts";
+import { createLogger } from "./logger";
 
+const log = createLogger("bedrock-accounts");
 const PROVIDER = "amazon-bedrock";
 
 function storedEnv(root: string, id: string): Record<string, string> {
 	try {
 		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, id), "auth.json"), "utf8")) as Record<string, { env?: unknown } | undefined>;
 		return bedrockProfileEnv(auth[PROVIDER]?.env);
-	} catch {
+	} catch (error) {
+		log.warn("Could not read an Amazon Bedrock account", { accountId: id.slice(0, 8), error: String(error) });
 		return {};
 	}
 }
@@ -50,7 +53,11 @@ export function addBedrockAccount(params: NewBedrockAccount, root: string = defa
 	const env = bedrockProfileEnv(params.env);
 	const name = params.name?.trim();
 	const same = listBedrockAccounts(root).find((account) => account.awsProfile === awsProfile && account.region === env.AWS_REGION && AWS_FILE_ENV_KEYS.every((key) => account.awsFiles?.[key] === env[key]));
-	if (same) return same;
+	if (same) {
+		if (!name || name === same.name) return same;
+		renameHarnessAccount(same.id, name, root);
+		return { ...same, name };
+	}
 	const id = createHarnessAccountDir(root);
 	try {
 		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ [PROVIDER]: { type: "api_key", env: { AWS_PROFILE: awsProfile, ...env } } }, null, 2), { mode: 0o600 });
