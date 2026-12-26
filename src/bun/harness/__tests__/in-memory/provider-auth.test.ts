@@ -27,6 +27,7 @@ describe("a sign-in the provider rejects, on the real host and worker", () => {
 		expect(view).toEqual({ recovery: null, users: 2, failed: [] });
 		expect(rotated).toBe("refresh-2");
 		expect(named("early-openai").calls).toEqual(["sse 401 stale", "token 200 refresh-1", "sse 200 fresh"]);
+		expect(named("early-openai").renewalNamed).toBe("synthetic@example.com");
 	});
 
 	it("shares one renewal between the model list, four turns and two workers, and repeats no tool", () => {

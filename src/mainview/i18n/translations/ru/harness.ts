@@ -182,6 +182,7 @@ const harness = {
 	"harness.accountTeam": "{team} (команда)",
 	"harness.accountUnnamedTeam": "Рабочее пространство команды",
 	"harness.accountUnknown": "ни почта, ни команда неизвестны",
+	"harness.accountSignInAgain": "войдите снова, чтобы увидеть почту",
 	"harness.accountTeamUnknown": "команда неизвестна",
 	"harness.accountEmailUnknown": "почта неизвестна",
 	"harness.accountOwnName": "«{name}»",

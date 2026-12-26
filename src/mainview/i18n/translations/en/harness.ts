@@ -172,6 +172,7 @@ const harness = {
 	"harness.accountTeam": "{team} (team)",
 	"harness.accountUnnamedTeam": "Team workspace",
 	"harness.accountUnknown": "no email or team known",
+	"harness.accountSignInAgain": "sign in again to show the email",
 	"harness.accountTeamUnknown": "team unknown",
 	"harness.accountEmailUnknown": "email unknown",
 	"harness.accountOwnName": "“{name}”",

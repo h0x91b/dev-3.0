@@ -6,6 +6,7 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { chunkPiVersion, type HarnessAccountWorker } from "../../account-worker";
 import { HarnessConversations } from "../../conversation";
 import { readLedger } from "../../ledger";
+import { openaiProfile, readProfiles } from "../../profile-store";
 import { RENEWALS_FILE } from "../../renewal-lineage";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { writePng } from "./png";
@@ -167,7 +168,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 	});
 	scene("early-openai", async (w) => {
 		const host = w.host();
-		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t"), renewalNamed: openaiProfile(readProfiles(w.agentDir), w.stored().access)?.email };
 	}, "openai");
 	scene("concurrent", async (w) => {
 		const [a, b] = [w.host(), w.host()];

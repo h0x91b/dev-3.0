@@ -8,7 +8,7 @@ import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } fr
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import { listAwsProfiles } from "../aws-profiles";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { fillProfiles, forgetProfiles } from "../harness/account-profile";
+import { fillProfiles } from "../harness/account-profile";
 import {
 	defaultHarnessAccountsRoot,
 	harnessAccountDir,
@@ -21,6 +21,7 @@ import {
 	setDefaultHarnessAccount,
 	writeHarnessContextLimits,
 } from "../harness/accounts";
+import { forgetProfiles } from "../harness/profile-store";
 import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
