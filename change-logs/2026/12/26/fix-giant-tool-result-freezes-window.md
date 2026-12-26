@@ -1,0 +1,1 @@
+A tool that returns a huge result (an extension or an MCP server) no longer freezes dev3: the result is cut to a million characters before the chat stores it, and the window hears less of what a chat does behind it.

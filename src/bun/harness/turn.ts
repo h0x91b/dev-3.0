@@ -35,6 +35,8 @@ import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note"
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
+import { hostEvent } from "./host-event";
+import { resultLimit } from "./result-limit";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -287,22 +289,6 @@ export function approvalDecision(decision: HarnessTurnDecision, decide: (decisio
 			return { message: approvalMessage(await decide(decision)) };
 		});
 	};
-}
-
-/**
- * Session events as plain data for `postMessage`. A `message_update` carries the whole partial
- * message on every delta; only the delta crosses the thread, or a long reply costs O(n²).
- */
-export function projectSessionEvent(event: { type: string } & Record<string, unknown>): HarnessEvent | null {
-	try {
-		if (event.type === "message_update") {
-			const { partial: _partial, ...delta } = (event.assistantMessageEvent ?? {}) as Record<string, unknown>;
-			return { type: event.type, assistantMessageEvent: delta };
-		}
-		return JSON.parse(JSON.stringify(event)) as HarnessEvent;
-	} catch {
-		return { type: event.type, unserializable: true };
-	}
 }
 
 /** Makes pi send what its session holds now. */
@@ -658,8 +644,7 @@ export function startHarnessTurn(
 	};
 
 	const emit = (event: { type: string } & Record<string, unknown>) => {
-		const projected = projectSessionEvent(event);
-		if (projected) onEvent(projected);
+		onEvent(hostEvent(event));
 	};
 	// The user approved a parked batch: dev3 runs it through the session's own tools, never the model re-issuing it.
 	const runApproved = async (decision: HarnessTurnDecision): Promise<ApprovalDetails> => {
@@ -1061,6 +1046,8 @@ export function startHarnessTurn(
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
+				// After every extension that may change a result.
+				{ name: "dev3-result-limit", factory: resultLimit },
 				{ name: "dev3-vent-reminder", factory: ventReminderExtension(request.sessionId, () => asksBeforeCommands() || (request.subagent !== undefined && READ_ONLY_ROLES.has(request.subagent.role))) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, full: fullOn, ledger, onLine: (chars) => countAddedText("meter", chars, false), stamp: async (branch, call, cleaning = false) => {
@@ -1340,8 +1327,7 @@ export function startHarnessTurn(
 			}
 			// pi stores the message right after this returns, in the same step: the spend is kept exactly when the results are.
 			if (event.type === "message_end" && message?.role === "user" && session) keepSpend(session, message);
-			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
-			if (!projected) return;
+			const projected = hostEvent(event as unknown as { type: string } & Record<string, unknown>);
 			retries.event(projected);
 			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {

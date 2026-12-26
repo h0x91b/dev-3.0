@@ -91,7 +91,13 @@ export class HarnessProcess {
 
 	private open({ linkPath, processPath }: HarnessProcessPaths): Worker {
 		const link = new Worker(linkPath, { name: "dev3-harness-link", workerData: { processPath } });
-		link.on("message", (message: LinkToHost) => this.heard(message));
+		link.on("message", (batch: LinkToHost[]) => {
+			try {
+				for (const message of batch) this.heard(message);
+			} finally {
+				link.postMessage({ op: "heard" } satisfies HostToLink);
+			}
+		});
 		const died = (reason: string) => {
 			if (this.link !== link) return;
 			this.link = null;

@@ -2,6 +2,7 @@
  * The link thread's work: starts the harness process with the first thread it is asked for, passes messages both ways,
  * and ends it when it hangs or has had nothing to run for a while. One process, one link; see `process-protocol.ts`.
  */
+import { Outbox } from "./process-outbox";
 import { newFlag } from "./shared-flag";
 import { fedCall, type HostToLink, type LinkToHost, type LinkToProcess, type ProcessToLink } from "./process-protocol";
 
@@ -21,7 +22,8 @@ export interface ProcessHandle {
 
 export interface RelayDeps {
 	launch(on: { message: (message: ProcessToLink) => void; exit: (reason: string) => void }): ProcessHandle;
-	tell(message: LinkToHost): void;
+	/** One batch at a time: the next one goes once dev3 says `heard`. */
+	tell(batch: LinkToHost[]): void;
 }
 
 interface Child {
@@ -44,10 +46,15 @@ export class HarnessRelay {
 	private child: Child | null = null;
 	private readonly feeds = new Map<string, OpenFeed>();
 
-	constructor(private readonly deps: RelayDeps) {}
+	private readonly out: Outbox;
+
+	constructor(private readonly deps: RelayDeps) {
+		this.out = new Outbox((batch) => deps.tell(batch));
+	}
 
 	/** From dev3's main thread. */
 	down(message: HostToLink): void {
+		if (message.op === "heard") return this.out.answered();
 		if (message.op === "flag") return this.child?.handle.send(message);
 		if (message.op === "spawn") {
 			const child = this.running();
@@ -72,12 +79,12 @@ export class HarnessRelay {
 			handle = this.deps.launch({ message: (message) => this.up(message), exit: (reason) => this.ended(child, reason) });
 		} catch (error) {
 			const reason = String((error as Error)?.message ?? error);
-			this.deps.tell({ type: "process", pid: 0, state: "ended", reason, failed: true });
+			this.out.push({ type: "process", pid: 0, state: "ended", reason, failed: true });
 			return reason;
 		}
 		const child: Child = { handle, ready: false, threads: new Set(), silentPings: 0, watch: setInterval(() => this.ping(child), PING_MS) };
 		this.child = child;
-		this.deps.tell({ type: "process", pid: handle.pid, state: "started" });
+		this.out.push({ type: "process", pid: handle.pid, state: "started" });
 		return child;
 	}
 
@@ -104,7 +111,7 @@ export class HarnessRelay {
 			}
 			const fed = message.event === "message" ? fedCall(message.value) : null;
 			if (fed) fed.call.feed.unread = this.openFeed(fed.call.feed.channel, fed.callId);
-			this.deps.tell(message);
+			this.out.push(message);
 		}
 	}
 
@@ -130,8 +137,8 @@ export class HarnessRelay {
 
 	private lose(threads: Iterable<number>, reason: string): void {
 		for (const thread of threads) {
-			this.deps.tell({ type: "thread", thread, event: "error", value: reason });
-			this.deps.tell({ type: "thread", thread, event: "exit" });
+			this.out.push({ type: "thread", thread, event: "error", value: reason });
+			this.out.push({ type: "thread", thread, event: "exit" });
 		}
 	}
 
@@ -147,7 +154,7 @@ export class HarnessRelay {
 		}
 		this.feeds.clear();
 		const reason = child.hung ? "it stopped responding" : how;
-		this.deps.tell({ type: "process", pid: child.handle.pid, state: "ended", reason, failed: !child.ready });
+		this.out.push({ type: "process", pid: child.handle.pid, state: "ended", reason, failed: !child.ready });
 		this.lose(child.threads, `the harness process ended: ${reason}`);
 	}
 }
