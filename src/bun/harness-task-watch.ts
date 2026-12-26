@@ -114,12 +114,13 @@ function seenOf(raw: unknown): WatchSighting[] {
  * The digest's entries and the obligations beside them: every unhandled change minus what the context shows, filtered over the whole list before any
  * cap, so an event never hides behind ones the model already saw. `total` counts all unseen, for the "more" line.
  */
-export async function answerTaskWatchDigest(backend: TaskWatchBackend, parentRef: string, seen: unknown, now: number): Promise<HarnessTaskWatchReply> {
+export async function answerTaskWatchDigest(backend: TaskWatchBackend, parentRef: string, { seen, brief }: HarnessTaskWatchDigestCall, now: number): Promise<HarnessTaskWatchReply> {
 	try {
 		const { items } = await backend.view(parentRef, { includeClosed: false, now });
 		const sightings = seenOf(seen);
 		const unseen = unseenEntries(unhandledWatchChanges(items), sightings);
-		const obligations = renderObligations(items, sightings, now);
+		// The sightings are the context itself, so nothing unchanged needs saying again.
+		const obligations = renderObligations(items, sightings, now, { refreshMs: Number.POSITIVE_INFINITY, brief: brief === true });
 		return { ok: true, entries: unseen.slice(0, DIGEST_MAX_ENTRIES), total: unseen.length, ...(obligations ? { obligations } : {}) };
 	} catch (error) {
 		log.warn("No task watch digest for this turn", { error: String(error) });
@@ -134,7 +135,7 @@ export async function answerTaskWatchCall(
 	call: HarnessTaskWatchCall | HarnessTaskWatchDigestCall,
 	now: number,
 ): Promise<HarnessTaskWatchReply> {
-	if (call.action === "digest") return answerTaskWatchDigest(backend, parentRef, call.seen, now);
+	if (call.action === "digest") return answerTaskWatchDigest(backend, parentRef, call, now);
 	try {
 		if (call.action === "list" || call.action === "changes") {
 			const view = await backend.view(parentRef, { includeClosed: call.action === "list" && call.includeClosed === true, now });

@@ -83,7 +83,7 @@ describe("Claude SessionStart adapter", () => {
 			stdout = "";
 			await handleClaudeSessionStart(sessionStart(source), SOCKET, CONTEXT);
 			const block = additionalContext(stdout);
-			expect(block, source).toContain("The 5 newest of 7 notes");
+			expect(block, source).toContain("The newest notes saved on THIS task");
 			expect(block, source).toContain("> own finding 6");
 			expect(block, source).not.toContain("> own finding 1");
 			expect(block, source).toContain("`dev3 note show <id>`");
@@ -121,7 +121,7 @@ describe("Codex hook — startup notes", () => {
 		serveNotes({ "task-own": OWN_NOTES });
 		await handleCodexHook(sessionStart("startup"), SOCKET, CONTEXT);
 		expect(mockSend.mock.calls.map((call) => call[1]).sort()).toEqual(["note.list", "task.agentHook"]);
-		expect(additionalContext(stdout)).toContain("The 5 newest of 7 notes");
+		expect(additionalContext(stdout)).toContain("The newest notes saved on THIS task");
 	});
 });
 

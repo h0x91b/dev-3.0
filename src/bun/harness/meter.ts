@@ -39,6 +39,7 @@ import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from
 import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { appendsSystemText, asOnePrompt, nextSystemCut, type PlacedCut, sectionUse, systemTokens, withoutSuperseded } from "./system-cut";
+import { asChanges, sectionStatements } from "./system-changes";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
@@ -258,6 +259,8 @@ const cutOf = (entry: CutEntry) => stampOf(entry as BranchEntry)?.cut ?? null;
 interface BranchMarks {
 	/** The system cuts the branch's calls made, in order. */
 	systemCuts: PlacedCut[];
+	/** The newest call that sent every changed section whole, as builds before {@link CallCount.changes} did. */
+	wholeUntil: number;
 	/** Each reply's stamp, by the reply's key. */
 	stamps: Map<string, MeterStamp>;
 	/** The stamp written since the newest reply: the call being made. */
@@ -271,12 +274,13 @@ interface BranchMarks {
 }
 
 const MARKS: Fold<BranchEntry, BranchMarks> = {
-	start: () => ({ systemCuts: [], stamps: new Map(), pending: null, sent: null, dated: [], limits: [], styles: [] }),
+	start: () => ({ systemCuts: [], wholeUntil: -1, stamps: new Map(), pending: null, sent: null, dated: [], limits: [], styles: [] }),
 	add(marks, entry, index) {
 		if (entry.type === "custom") {
 			const stamp = stampOf(entry);
 			if (stamp) {
 				marks.pending = marks.sent = stamp;
+				if (!stamp.changes) marks.wholeUntil = index;
 				if (stamp.system) marks.systemCuts.push({ from: stamp.system.from, end: index });
 			}
 			const limits = limitsRecordOf(entry);
@@ -851,6 +855,23 @@ function answeredByAnother(branch: readonly BranchEntry[], modelKey: string | nu
 	return false;
 }
 
+/** How long a provider may keep a prompt it served: an hour on Anthropic at most, a day elsewhere. */
+const CACHE_LIFE_MS: Readonly<Record<string, number>> = { "anthropic-messages": 60 * 60_000 };
+const LONGEST_CACHE_LIFE_MS = 24 * 60 * 60_000;
+
+/** Whether the last call is so long ago that this one is read anew whatever it holds. */
+function cacheRanOut(branch: readonly BranchEntry[], api: string | undefined, now: number): boolean {
+	const { replies } = branchFacts(branch as readonly CutEntry[]);
+	const last = replies.length > 0 ? branch[replies[replies.length - 1].index].message?.timestamp : undefined;
+	return last !== undefined && now - last > (CACHE_LIFE_MS[api ?? ""] ?? LONGEST_CACHE_LIFE_MS);
+}
+
+/** Keys of the system messages an earlier call sent whole. */
+function wholeSystems(branch: readonly BranchEntry[]): ReadonlySet<string> {
+	const { wholeUntil } = marksOf(branch);
+	return new Set(branchFacts(branch as readonly CutEntry[]).systems.flatMap(({ index, key: each }) => (index < wholeUntil ? [each] : [])));
+}
+
 export interface MeterOptions {
 	/** The providers the account reaches through a subscription, read on each call. */
 	subscriptions: () => ReadonlySet<string>;
@@ -897,7 +918,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				};
 				// After the lines are built: a line takes its timestamp from the message before it, cut or not.
 				const cutSystem = (messages: (MeterMessage | MeterLine)[]) => (appends ? withoutSuperseded(messages as CountedMessage[], branch as readonly CutEntry[], marksOf(branch).systemCuts) : (messages as CountedMessage[]));
-				return { shown, out, limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), before ? window : full, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
+				return { shown, out, whole: wholeSystems(branch), limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), before ? window : full, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
 			};
 			// pi walks the whole session for a branch: one before the stamp and one with it.
 			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
@@ -906,31 +927,35 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			if (options.limits) {
 				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
 				const cutFrom = options.stamp ? editedSinceRequest(branch as readonly CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
-				const { limits, messages, shown, out } = lines(branch, cutFrom);
+				const { limits, messages, shown, out, whole } = lines(branch, cutFrom);
+				const wire = (each: readonly CountedMessage[]) => asChanges(each, whole);
 				const model = countModel(ctx.model?.id);
 				const size = limits?.shown ?? window;
 				const { stamps } = marksOf(branch);
 				// All but the fresh line: it depends on this count.
 				const earlier = messages.slice(0, -1);
-				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey)) : null;
-				const sent = !appends ? asOnePrompt(earlier) : system ? withoutSuperseded(earlier, branch as readonly CutEntry[], [{ from: system.from, end: branch.length }]) : earlier;
+				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey) || cacheRanOut(branch, ctx.model?.api, Date.now()), wire) : null;
+				const stated = !appends ? asOnePrompt(earlier) : system ? withoutSuperseded(earlier, branch as readonly CutEntry[], [{ from: system.from, end: branch.length }]) : earlier;
+				const sent = wire(stated);
 				const outSince = (anchor: number): LinesOut => {
 					const since = linesOutSince(branch, anchor, out);
 					return { ...since, system: since.system + (system?.tokens ?? 0) };
 				};
 				const counted = countCall(sent, branch, model, modelKey, (reply) => stamps.get(key(reply))?.size ?? null, outSince, system?.from === null);
 				const target = limits && size ? cleanupTargetTokens(limits.soft, size, limits.words, limits.target) : null;
-				const fixed = systemTokens(asOnePrompt(sent), model) + (counted.request.kinds.tools ?? 0);
+				const fixed = systemTokens(asOnePrompt(stated), model) + (counted.request.kinds.tools ?? 0);
 				// A count past the window itself does not describe this model: nothing is concluded from it.
 				const unreachable = target !== null && window !== null && fixed >= target && fixed <= window;
 				const lineSize = (line: MeterLine) => sumOf(messageParts(line, model));
 				const newlyOut = cutFrom === null ? [] : linesOutSince(branch, branch.length - 1, out).lines;
-				call = { ...counted.call, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + lineSize(line as MeterLine), 0) } }) };
+				call = { ...counted.call, changes: true, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + lineSize(line as MeterLine), 0) } }) };
 				cleaning = limits !== null && cleanupWords(limits, size, call.now) !== null;
-				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, lineSize(line)])), sections: sectionUse(sent, model), model, modelKey, full: size, target };
+				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, lineSize(line)])), sections: sectionUse(stated, model, sectionStatements(stated, whole)), model, modelKey, full: size, target };
 			}
 			await options.stamp?.(branch, call, cleaning);
-			return { messages: lines(options.stamp ? (ctx.sessionManager.getBranch() as unknown as BranchEntry[]) : branch).messages as unknown as typeof event.messages };
+			const { messages, whole } = lines(options.stamp ? (ctx.sessionManager.getBranch() as unknown as BranchEntry[]) : branch);
+			// A model that takes one prompt gets the newest whole version of each section from pi.
+			return { messages: (appends ? asChanges(messages, whole) : messages) as unknown as typeof event.messages };
 		});
 	};
 }

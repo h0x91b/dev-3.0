@@ -23,6 +23,7 @@ import {
 	type TaskStatus,
 } from "../shared/types";
 import {
+	BOARD_FINISHED_ROWS,
 	BOARD_FINISHED_WINDOW_MS,
 	BOARD_MAX_ROWS,
 	boardRowSignature,
@@ -135,9 +136,9 @@ export function coordinatorBoardTrailer(project: Project, tasks: Task[], recipie
 	for (const row of rows.finished) signatures.set(row.taskId, { signature: boardRowSignature(row), finished: true });
 	const at = now.toISOString();
 	const previous = boardBaseline(recipient);
-	const full = () => {
+	const full = (finishedNews = 0) => {
 		setBoardBaseline(recipient, { rows: signatures, at, fullAt: now.getTime() });
-		return renderCoordinatorBoard(capBoard(project, rows, at), now);
+		return renderCoordinatorBoard(capBoard(project, rows, at, finishedNews), now);
 	};
 	if (!previous || now.getTime() - previous.fullAt >= BOARD_FULL_REFRESH_MS) return full();
 
@@ -161,7 +162,7 @@ export function coordinatorBoardTrailer(project: Project, tasks: Task[], recipie
 		return "";
 	}
 	// A delta that lists most of the board says less than the board itself.
-	if (listed * 2 > rows.live.length + rows.finished.length) return full();
+	if (listed * 2 > rows.live.length + Math.min(rows.finished.length, Math.max(BOARD_FINISHED_ROWS, finished.length))) return full(finished.length);
 	const shownLive = [...live, ...parked].slice(0, BOARD_MAX_ROWS);
 	const shownFinished = finished.slice(0, Math.max(0, BOARD_MAX_ROWS - shownLive.length));
 	const text = renderCoordinatorBoardDelta({
@@ -202,18 +203,19 @@ export function collectBoardRows(project: Project, tasks: Task[], now: Date): { 
 }
 
 /**
- * Live rows are what the coordinator manages, so the cap eats the finished tail
- * first and reports honestly how much it dropped.
+ * Live rows are what the coordinator manages. Of the finished ones only the newest are listed, and every
+ * one that is news (`finishedNews`: the rows are newest first); the board says how many more there are.
  */
-function capBoard(project: Project, rows: { live: BoardRow[]; finished: BoardRow[] }, at: string): BoardSnapshot {
+function capBoard(project: Project, rows: { live: BoardRow[]; finished: BoardRow[] }, at: string, finishedNews = 0): BoardSnapshot {
 	const live = rows.live.slice(0, BOARD_MAX_ROWS);
-	const finished = rows.finished.slice(0, Math.max(0, BOARD_MAX_ROWS - live.length));
+	const finished = rows.finished.slice(0, Math.min(Math.max(BOARD_FINISHED_ROWS, finishedNews), Math.max(0, BOARD_MAX_ROWS - live.length)));
 	return {
 		at,
 		projectName: project.name,
 		live,
 		finished,
-		omitted: rows.live.length - live.length + rows.finished.length - finished.length,
+		finishedCount: rows.finished.length,
+		omitted: rows.live.length - live.length,
 	};
 }
 

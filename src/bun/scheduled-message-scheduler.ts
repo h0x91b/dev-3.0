@@ -45,6 +45,7 @@ import {
 	dropOrphanedReminder,
 	dropUnsentReminder,
 	type ReplyLanding,
+	dropFinishedRecipients,
 	reminderAddressee,
 	reminderStillWaits,
 	replySenderOf,
@@ -570,6 +571,7 @@ async function fireReminderDigest(...args: Parameters<typeof fireReminderDigestN
 }
 
 async function fireReminderDigestNow(project: Project, before: Task, addressee: string, due: ReadonlySet<string>, logged: ReadonlySet<string> = new Set()): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
+	await dropFinishedRecipients(project, before.id, due);
 	// Read again: a tick's own copy is as old as everything it delivered before this.
 	const task = await data.getTask(project, before.id);
 	const nothing = (detail: string) => ({ delivery: { status: "not-delivered", detail } as AgentPromptDelivery, task });
@@ -645,6 +647,7 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 				settled();
 				return HELD_MESSAGE_WITHDRAWN;
 			}
+			await dropFinishedRecipients(project, task.id, digest.ids);
 			const claim = await claimWholeDigest(project, task.id, digest.ids);
 			claimed = claim.claimed;
 			settled();

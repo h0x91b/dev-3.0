@@ -141,13 +141,15 @@ export function supersededText(messages: readonly CountedMessage[], model: Count
 	return out.reverse();
 }
 
-export function sectionUse(messages: readonly CountedMessage[], model: CountModel, superseded: readonly SupersededText[] = supersededText(messages, model)): SectionUse[] {
+/** The sections of `messages`: `stated` is what the request says of each, a changed one by its parts alone. */
+export function sectionUse(messages: readonly CountedMessage[], model: CountModel, stated: readonly { section: string; text: string | null }[]): SectionUse[] {
 	const active = new Map<string, string | null>();
 	for (const message of messages) for (const [section, text] of Object.entries((isSystem(message) && message.sections) || {})) active.set(section, text);
 	return [...active]
 		.map(([section, text]) => {
-			const old = superseded.filter((each) => each.section === section);
-			return { section, active: text ? textTokens(text, model.family) : 0, superseded: old.reduce((sum, { tokens }) => sum + tokens, 0), versions: old.length };
+			const said = stated.filter((each) => each.section === section && each.text);
+			const tokens = text ? textTokens(text, model.family) : 0;
+			return { section, active: tokens, superseded: Math.max(0, said.reduce((sum, each) => sum + textTokens(each.text ?? "", model.family), 0) - tokens), versions: Math.max(0, said.length - (text ? 1 : 0)) };
 		})
 		.filter((each) => each.active > 0 || each.superseded > 0)
 		.sort((a, b) => b.active + b.superseded - a.active - a.superseded);
@@ -156,15 +158,16 @@ export function sectionUse(messages: readonly CountedMessage[], model: CountMode
 export const systemTokens = (messages: readonly CountedMessage[], model: CountModel): number => messages.reduce((sum, message) => sum + (isSystem(message) ? sumOf(messageParts(message, model)) : 0), 0);
 
 /**
- * The cut the call being made adds, or null. `messages`: the request under the cuts so far. `editedFrom`: the earliest entry
- * an edit changed since the last request. A profile turned off or erased goes at once, cache or not. `switched`: the newest reply came from another model, whose cache this one lacks.
+ * The cut the call being made adds, or null. `messages`: the request under the cuts so far, every version whole. `editedFrom`: the earliest entry
+ * an edit changed since the last request. A profile turned off or erased goes at once, cache or not. `uncached`: the provider
+ * holds nothing of the conversation, as another model answered last or its cache ran out. `wire`: `messages` as they go out.
  */
-export function nextSystemCut(messages: readonly CountedMessage[], branch: readonly CutEntry[], model: CountModel, window: number | null, editedFrom: string | null, switched: boolean): SystemCut | null {
-	const superseded = supersededText(messages, model);
-	if (superseded.length === 0) return null;
-	const total = superseded.reduce((sum, { tokens }) => sum + tokens, 0);
-	const saved = (from: string | null) => systemTokens(messages, model) - systemTokens(withoutSuperseded(messages, branch, [{ from, end: branch.length }]), model);
-	if (switched || carriesWithdrawnProfile(messages) || total > (window === null ? MAX_SUPERSEDED_TOKENS : Math.max(MIN_SUPERSEDED_TOKENS, window * MAX_SUPERSEDED_SHARE))) return { from: null, tokens: saved(null) };
+export function nextSystemCut(messages: readonly CountedMessage[], branch: readonly CutEntry[], model: CountModel, window: number | null, editedFrom: string | null, uncached: boolean, wire: (messages: readonly CountedMessage[]) => readonly CountedMessage[] = (each) => each): SystemCut | null {
+	if (supersededText(messages, model).length === 0) return null;
+	const sent = systemTokens(wire(messages), model);
+	const saved = (from: string | null) => Math.max(0, sent - systemTokens(wire(withoutSuperseded(messages, branch, [{ from, end: branch.length }])), model));
+	const total = saved(null);
+	if (uncached || carriesWithdrawnProfile(messages) || total > (window === null ? MAX_SUPERSEDED_TOKENS : Math.max(MIN_SUPERSEDED_TOKENS, window * MAX_SUPERSEDED_SHARE))) return { from: null, tokens: total };
 	if (editedFrom === null) return null;
 	const tokens = saved(editedFrom);
 	return tokens > 0 ? { from: editedFrom, tokens } : null;

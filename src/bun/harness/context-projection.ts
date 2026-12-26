@@ -26,6 +26,8 @@ export interface CallCount {
 	cut?: MeterCut;
 	/** The superseded system text this request is the first to leave out. */
 	system?: SystemCut;
+	/** The call sends a changed section by its parts; system text an earlier call sent whole stays so, cached as it is. */
+	changes?: true;
 	/** The system text in force and the tool schemas, where they alone reach the cleanup's target. */
 	fixed?: number;
 }

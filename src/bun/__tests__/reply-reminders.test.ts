@@ -380,6 +380,25 @@ describe("deadline races and restarts", () => {
 	});
 });
 
+describe("a finished recipient", () => {
+	it.each(["completed", "cancelled"] as const)("leaves no reminder when it is %s, by the deadline or while the message is held; the others still arrive", async (status) => {
+		await ask({ subject: "before the deadline" });
+		await ask({ subject: "still open" }, "seq:3");
+		await ask({ subject: "during the hold" }, "seq:4:1");
+		await quiet();
+		patch(WORKER, { status });
+		await tickAt(HOUR);
+		expect(world.held).toHaveLength(1);
+		patch(V1, { status });
+		const typed = await quiet();
+		await tickAt(3 * HOUR);
+		const texts = [...typed, ...await quiet()].map(({ text }) => text).join("\n");
+		expect(texts).toContain("still open");
+		expect(texts).not.toMatch(/before the deadline|during the hold/);
+		expect(reminders()).toHaveLength(0);
+	});
+});
+
 describe("expired reminders of one agent go out together at five-minute marks", () => {
 	const MINUTE = 60_000;
 	const MARK = 5 * MINUTE;

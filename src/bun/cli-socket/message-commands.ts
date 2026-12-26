@@ -45,6 +45,18 @@ async function stampedSource(params: Record<string, unknown>, targetTaskId: stri
 	return source ? withSenderAgent(source, params) : null;
 }
 
+/** Agents that read the full "queued" receipt in this run of dev3; the short one that follows says all they must do. */
+const toldAboutQueue = new Set<string>();
+
+function queueReceipt(source: AgentMessageSource | null): { queuedForHarness: true; receiptKnown?: true } {
+	const agent = source?.chatId ?? source?.agent?.agentProcess ?? (source?.dev3Agent ? "dev3" : null);
+	if (!source || !agent) return { queuedForHarness: true };
+	const key = `${source.taskId}:${agent}`;
+	const known = toldAboutQueue.has(key);
+	toldAboutQueue.add(key);
+	return { queuedForHarness: true, ...(known ? { receiptKnown: true } : {}) };
+}
+
 function replyNotice(source: AgentMessageSource | null): { replyUnavailable?: string } {
 	return source && !source.agent && source.agentUnavailable ? { replyUnavailable: source.agentUnavailable } : {};
 }
@@ -160,7 +172,7 @@ export const messageHandlers: Record<string, Handler> = {
 			messageId: delivery.messageId,
 			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
 			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
-			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? { queuedForHarness: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? queueReceipt(source) : {}),
 			...(delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? { queuedInClaude: true } : {}),
 			...(delivery.reason === AGENT_PROMPT_CLAUDE_MOD && delivery.status === "delivered" ? { takenByClaude: true } : {}),
 			...(delivery.paneId ? { paneId: delivery.paneId } : {}),

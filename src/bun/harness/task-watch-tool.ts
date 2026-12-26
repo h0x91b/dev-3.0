@@ -10,10 +10,12 @@
  * decisions/2026/12/21/native-task-watch-tool.md.
  */
 import {
+	DIGEST_FOOTER,
 	renderWatchChanges,
 	renderWatchDigest,
 	renderWatchItem,
 	renderWatchList,
+	renderWatchWrite,
 	type TaskWatchItem,
 	unhandledWatchChanges,
 	unseenEntries,
@@ -21,7 +23,7 @@ import {
 	type WatchSighting,
 	wakeBlockKeys,
 } from "../../shared/task-watch-attention";
-import { type ObligationDigest, obligationKeysOf } from "../../shared/task-watch-obligations";
+import { type ObligationDigest, OBLIGATIONS_RULE, obligationKeysOf } from "../../shared/task-watch-obligations";
 import { plainText } from "../../shared/plain-text";
 import type { ExtensionFactory } from "./turn";
 import { HostCalls } from "./host-calls";
@@ -69,6 +71,8 @@ export type HarnessTaskWatchReply =
 export interface HarnessTaskWatchDigestCall {
 	action: "digest";
 	seen: WatchSighting[];
+	/** The context still has a digest whose opening words say how to read its obligations. */
+	brief?: boolean;
 }
 
 /** The worker asking how long the user has been away, for the meter; the reading `dev3 ui state` gives. Never sent by the model. */
@@ -156,7 +160,7 @@ export function renderTaskWatchReply(call: HarnessTaskWatchCall, reply: HarnessT
 	}
 	const item = items[0];
 	const note = reply.note ? plainText(reply.note, 300) : "";
-	return { text: [note, item ? renderWatchItem(item) : ""].filter(Boolean).join("\n"), shown: item ? unhandledWatchChanges([item]) : [], obligationKeys: item ? obligationKeysOf([item], now) : [] };
+	return { text: [note, item ? (call.action === "show" ? renderWatchItem : renderWatchWrite)(item) : ""].filter(Boolean).join("\n"), shown: item ? unhandledWatchChanges([item]) : [], obligationKeys: item ? obligationKeysOf([item], now) : [] };
 }
 
 interface ProjectedMessage {
@@ -198,6 +202,11 @@ export function watchSightings(messages: readonly unknown[]): WatchSighting[] {
 	return sightings;
 }
 
+/** The digests still in view: once one says how to read it, later ones carry the changes alone. */
+function digests(messages: readonly unknown[]): string[] {
+	return (messages as ProjectedMessage[]).filter((message) => message?.role === "custom" && message.customType === WATCH_DIGEST_TYPE).map((message) => textOf(message.content));
+}
+
 /** One sighting per key, at its latest time: the smallest form of what the context shows, for the trip to the host. */
 export function mergeSightings(sightings: readonly WatchSighting[]): WatchSighting[] {
 	const latest = new Map<string, number>();
@@ -214,8 +223,9 @@ export function watchDigestMessage(
 	now: number,
 	beyond = 0,
 	obligations?: ObligationDigest,
+	brief = false,
 ): { customType: string; content: string; display: false; details: { keys: string[]; at: number } } | undefined {
-	const rendered = renderWatchDigest(unseenEntries(entries, sightings), {}, beyond);
+	const rendered = renderWatchDigest(unseenEntries(entries, sightings), {}, beyond, brief);
 	if (!rendered && !obligations) return undefined;
 	const content = [rendered?.text, obligations?.text].filter(Boolean).join("\n\n");
 	const keys = [...(rendered?.shown.map((entry) => entry.key) ?? []), ...(obligations?.keys ?? [])];
@@ -242,16 +252,19 @@ export function taskWatchExtension(options: {
 			if (digestDecided || !options.turn.digest) return undefined;
 			digestDecided = true;
 			const at = now();
-			const sightings = watchSightings((ctx as WatchContext).sessionManager?.buildSessionProjection().messages ?? []);
+			const messages = (ctx as WatchContext).sessionManager?.buildSessionProjection().messages ?? [];
+			const sightings = watchSightings(messages);
+			const said = digests(messages);
+			const explained = (words: string) => said.some((text) => text.includes(words));
 			// The run's own prompt (an event wake's block) is not in the session yet.
 			const prompt = (event as { prompt?: unknown }).prompt;
 			const prompted = typeof prompt === "string" ? wakeBlockKeys(prompt) : [];
 			const seen = mergeSightings(prompted.length ? [...sightings, { keys: prompted, at }] : sightings);
 			// A host that cannot answer costs the digest, never the run.
-			const reply = await options.call({ action: "digest", seen }).catch((): HarnessTaskWatchReply => ({ ok: false, error: "no answer" }));
+			const reply = await options.call({ action: "digest", seen, brief: explained(OBLIGATIONS_RULE) }).catch((): HarnessTaskWatchReply => ({ ok: false, error: "no answer" }));
 			if (!reply.ok) return undefined;
 			const entries = reply.entries ?? [];
-			const message = watchDigestMessage(entries, seen, at, Math.max(0, (reply.total ?? 0) - entries.length), reply.obligations);
+			const message = watchDigestMessage(entries, seen, at, Math.max(0, (reply.total ?? 0) - entries.length), reply.obligations, explained(DIGEST_FOOTER));
 			return message ? { message } : undefined;
 		});
 		pi.registerTool({

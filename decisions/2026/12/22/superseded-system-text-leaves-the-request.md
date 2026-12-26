@@ -1,5 +1,7 @@
 # Superseded system text leaves the request where the provider re-reads it anyway
 
+> **Extended on 2026-12-26** (`decisions/2026/12/26/send-changes-not-whole-text.md`): a changed section goes out by its parts, and a cache that ran out by time now also lets outdated text go.
+
 ## Context
 
 A dev3 Agent chat of about 350k tokens held about 323k of "fixed system instructions", so a cleanup aiming at 160k could free about 20k and kept asking. Another chat with the same instructions held 32k.

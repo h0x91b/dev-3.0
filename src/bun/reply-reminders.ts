@@ -115,6 +115,27 @@ export async function claimWholeDigest(project: Project, taskId: string, ids: Re
 }
 
 /**
+ * Take the reminders whose recipient is completed or cancelled out of the queue: no reply can come, so
+ * nobody is told of its absence. A board that cannot be read ends nothing.
+ */
+export async function dropFinishedRecipients(project: Project, taskId: string, due: ReadonlySet<string>): Promise<void> {
+	const sender = await data.getTask(project, taskId);
+	const finished = new Set<string>();
+	for (const { id, replyReminder } of sender.scheduledMessages ?? []) {
+		if (!replyReminder || !due.has(id)) continue;
+		try {
+			const recipient = await data.getTask(await data.getProject(replyReminder.recipient.projectId), replyReminder.recipient.taskId);
+			if (recipient.status === "completed" || recipient.status === "cancelled") finished.add(id);
+		} catch (err) {
+			log.warn("Could not read the recipient of a reply reminder", { taskId: taskId.slice(0, 8), error: String(err) });
+		}
+	}
+	if (finished.size === 0) return;
+	await takeQueued(project, taskId, (m) => finished.has(m.id));
+	log.info("Reply reminders dropped: their recipients are finished", { taskId: taskId.slice(0, 8), count: String(finished.size) });
+}
+
+/**
  * The agent a reminder goes to, as a key: reminders with one key share a message. An agent bound by its
  * process is looked up, so its resumed session shares a key with it and nobody else does.
  */

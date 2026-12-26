@@ -67,4 +67,16 @@ describe("coordinatorBoardTrailer", () => {
 		expect(delta).toMatch(/<seq:103>\s+P\d\s+To Do/);
 		expect(delta).toMatch(/<seq:102>\s+deleted/);
 	});
+
+	it("lists the last few finished tasks and counts the rest, but never hides one that is news", () => {
+		const live = board(4);
+		const finished = Array.from({ length: 30 }, (_, i) => task({ id: `f${i}`, seq: 500 + i, status: "completed", movedAt: at(-60_000 * (i + 1)).toISOString() }));
+		const rows = (text: string) => text.split("\n").filter((line) => /^<seq:5\d\d>/.test(line)).length;
+		const first = coordinatorBoardTrailer(project, [...live, ...finished], "r", NOW);
+		expect(rows(first)).toBe(5);
+		expect(first).toContain('finished-24h="30"');
+		expect(first).toContain("(25 more finished earlier");
+		const more = Array.from({ length: 8 }, (_, i) => task({ id: `n${i}`, seq: 580 + i, status: "completed", movedAt: at(1_000).toISOString() }));
+		expect(rows(coordinatorBoardTrailer(project, [...live, ...finished, ...more], "r", at(2_000)))).toBe(8);
+	});
 });

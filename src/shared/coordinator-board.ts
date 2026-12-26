@@ -52,6 +52,9 @@ export const BOARD_FINISHED_WINDOW_MS = 24 * 60 * 60 * 1000;
  */
 export const BOARD_MAX_ROWS = 100;
 
+/** How many finished tasks a whole board lists: the rest is a count, each was news once. */
+export const BOARD_FINISHED_ROWS = 5;
+
 export interface BoardRow {
 	taskId: string;
 	seq: number;
@@ -77,8 +80,11 @@ export interface BoardSnapshot {
 	at: string;
 	projectName: string;
 	live: BoardRow[];
+	/** The newest {@link BOARD_FINISHED_ROWS} of them, or more when more are news. */
 	finished: BoardRow[];
-	/** Rows dropped by {@link BOARD_MAX_ROWS}; never silently truncated. */
+	/** How many finished in the window, listed or not. */
+	finishedCount: number;
+	/** Live rows dropped by {@link BOARD_MAX_ROWS}; never silently truncated. */
 	omitted: number;
 }
 
@@ -226,7 +232,7 @@ export function renderCoordinatorBoard(snapshot: BoardSnapshot, now: Date): stri
 
 	const out: string[] = [
 		`<dev3-board at="${escapeAttr(snapshot.at)}" project="${escapeAttr(snapshot.projectName)}"`
-		+ ` live="${snapshot.live.length}" finished-24h="${snapshot.finished.length}">`,
+		+ ` live="${snapshot.live.length}" finished-24h="${snapshot.finishedCount}">`,
 		INSTRUCTION,
 		"",
 		...renderRows(snapshot.live, nowMs),
@@ -236,6 +242,8 @@ export function renderCoordinatorBoard(snapshot: BoardSnapshot, now: Date): stri
 		out.push("");
 		out.push("Finished in the last 24 hours:");
 		out.push(...renderRows(snapshot.finished, nowMs));
+		const older = snapshot.finishedCount - snapshot.finished.length;
+		if (older > 0) out.push("", `(${older} more finished earlier: \`dev3 tasks list\`.)`);
 	}
 
 	if (snapshot.omitted > 0) {
