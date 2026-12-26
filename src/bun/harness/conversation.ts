@@ -2996,7 +2996,8 @@ export class HarnessConversations {
 				return true;
 			} catch (error) {
 				if (error instanceof HarnessTaskBusyError || error instanceof RestartSealedError || error instanceof HarnessPaymentQuestionError) return false;
-				// A changed account, history or SDK needs review. Never fall through to a crash prompt.
+				// A changed account, approval mode, worktree or history needs the user. What only fails to resume in place goes on by itself (`plannedResume`).
+				log.warn("A planned restart was refused", { taskId: task.id.slice(0, 8), runId: latest.start.runId.slice(0, 8), error: String((error as Error)?.message ?? error) });
 				const acquired = acquireRunLock(dir, randomUUID());
 				if (!acquired.ok) return false;
 				const failure = "The planned restart could not be verified. Review this chat before continuing.";

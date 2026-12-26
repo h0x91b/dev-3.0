@@ -20,8 +20,11 @@ interface Session {
 	buildSessionProjection(): SessionProjection;
 }
 
+/** Records beside the conversation: the model is sent the same with and without them. */
+export const ADDS_NOTHING: ReadonlySet<SessionEntry["type"]> = new Set<SessionEntry["type"]>(["custom", "usage", "label", "session_info"]);
+
 /** Of these a new one adds itself to the end of the context and touches nothing before it. */
-const ADDS_ITSELF = new Set<SessionEntry["type"]>(["message", "custom_message", "custom", "usage", "label", "session_info", "thinking_level_change", "model_change"]);
+const ADDS_ITSELF = new Set<SessionEntry["type"]>(["message", "custom_message", "thinking_level_change", "model_change", ...ADDS_NOTHING]);
 
 const forgetters = new WeakMap<object, () => void>();
 

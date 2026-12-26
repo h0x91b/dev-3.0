@@ -15,10 +15,11 @@ import { reviewRpc } from "./review-rpc";
 import type { ConversationDeps } from "../../conversation";
 import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
 import { buildReviewPrompt } from "../../../../shared/review";
+import { RESTARTED_MESSAGE } from "../../continuation";
 import { OLD_COMPACT_REQUEST } from "../../planned-restart";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
-const crashes = (scenario: string) => scenario === "crash" || scenario === "waiting-crash";
+const crashes = (scenario: string) => scenario === "crash" || scenario === "waiting-crash" || scenario === "warmed-crash";
 const prompt = "Count once for the planned restart fixture.";
 const model = { provider: "fake", id: "fake-bash" };
 async function host(root: string, scenario: string, phase: string) {
@@ -38,9 +39,13 @@ async function host(root: string, scenario: string, phase: string) {
 	const oldCompact = scenario === "old-compact";
 	// A person asked, then a draft waits in another window and somebody keeps clicking: only the restart waits for them.
 	const held = scenario.startsWith("held");
+	// The restart waits until each paused chat warmed its cache, and once more after it was saved.
+	const warms = scenario === "warmed" || scenario === "history" || scenario === "warmed-crash";
+	// The restarted app brings another pi: the chat cannot go on in place.
+	const history = scenario === "history";
 	const cancels = scenario === "cancel" || scenario === "held-cancel" || scenario === "held-escape-cancel";
 	const staying = cancels || scenario === "failure" || scenario === "held-failure";
-	const page = { busy: held };
+	const page = { busy: held || warms };
 	const ran = escape ? 6 : 8;
 	const barrier = Promise.withResolvers<void>();
 	const deltas = new Set<string>();
@@ -85,6 +90,8 @@ async function host(root: string, scenario: string, phase: string) {
 	} });
 	const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 	models.providers.fake.models[0].input = ["text", "image"];
+	// pi warms a cache after a second here, and finds that it pays.
+	if (warms && sending) for (const each of models.providers.fake.models) Object.assign(each, { promptCache: { short: 11 }, cost: { input: 1e6, output: 0, cacheRead: 1, cacheWrite: 0 } });
 	// The restart comes back to an account without the provider, and another one with a key and the same model ids.
 	if (signedOut && !sending) models.providers = { other: models.providers.fake };
 	writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
@@ -125,6 +132,12 @@ async function host(root: string, scenario: string, phase: string) {
 	const rpc = crash || scenario === "batch" ? await reviewRpc(project, task, deps) : null;
 	const ids = { taskId: task.id, projectId: project.id };
 	const conversations = new HarnessConversations(deps);
+	/** Requests of the conversation itself, without the one-token ones that warm a cache. */
+	const requests = () => fake.requests.filter(req => req.maxTokens !== 1);
+	const warmed = (id: string) => {
+		const stored = findHarnessSessionFile(data(id), harnessSessionId(id, readLedger(data(id))))!;
+		return readFileSync(stored, "utf8").split("\n").filter(line => line.includes('"kind":"cache_warm"')).length;
+	};
 	const counter = join(dir, "worktree/counter");
 	const counts = () => existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\n") : [];
 	const timeout = setTimeout(() => { console.error(phase, gate.state(), counts(), fake.requests.length); process.exit(1); }, 90_000);
@@ -170,7 +183,7 @@ async function host(root: string, scenario: string, phase: string) {
 			assert.equal(counts().length, 8);
 			process.kill(process.pid, "SIGKILL");
 		}
-		const blocker = scenario === "waiting-crash" || stop ? gate.hold("still-working") : null;
+		const blocker = scenario === "waiting-crash" || scenario === "warmed-crash" || stop ? gate.hold("still-working") : null;
 		const ready = Promise.withResolvers<void>();
 		gate.requestRestart({ source: "update", async perform() {
 			assert.ok(!cancels);
@@ -194,8 +207,11 @@ async function host(root: string, scenario: string, phase: string) {
 		if (blocker) {
 			while (gate.working() !== 1) await Bun.sleep(10);
 			assert.equal(counts().length, 8);
-			assert.equal(fake.requests.length, 2);
+			assert.equal(requests().length, 2);
+			if (warms) while (tasks.some(t => !warmed(t.id))) await Bun.sleep(10);
 			for (const t of tasks) assert.ok(!latestRun(readLedger(data(t.id)))?.planned);
+			// The worker notes where the chat stands right after the warm-up's line.
+			if (warms) await Bun.sleep(100);
 			if (!stop) process.kill(process.pid, "SIGKILL");
 			for (const t of tasks) assert.ok(conversations.abort(t.id));
 			for (const result of ended.values()) assert.equal(await result.promise, "aborted");
@@ -216,21 +232,35 @@ async function host(root: string, scenario: string, phase: string) {
 			if (cancels) assert.ok(gate.cancel());
 			page.busy = false;
 		}
+		if (warms) {
+			while (gate.working() !== 0) await Bun.sleep(10);
+			while (tasks.some(t => !warmed(t.id))) await Bun.sleep(10);
+			page.busy = false;
+		}
 		if (!cancels) await ready.promise;
+		if (warms) {
+			const saved = tasks.map(t => warmed(t.id));
+			while (tasks.some((t, index) => warmed(t.id) === saved[index])) await Bun.sleep(10);
+		}
 		if (staying || final) await settle();
 	} else {
 		if (changed && !signedOut && phase === "recover") {
 			const dir = data(task.id);
 			const path = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)))!;
-			writeFileSync(path, "\n", { flag: "a" });
+			// A line that says something, written after the chat was saved.
+			writeFileSync(path, `${JSON.stringify({ type: "custom_message", id: "late", parentId: null, timestamp: new Date().toISOString(), customType: "late", content: "late", display: false })}\n`, { flag: "a" });
 			tasks[1].accountId = "changed";
 		}
-		// The point as an older build wrote it, while the agent's own compact waited for its run to settle.
-		if (oldCompact && phase === "recover") for (const t of tasks) {
+		// The point as another build wrote it: with another pi, or while the agent's own compact waited for its run to settle.
+		if ((oldCompact || history) && phase === "recover") for (const t of tasks) {
 			const path = join(data(t.id), LEDGER_FILE);
 			const rows = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
-			for (const row of rows) if (row.type === "planned-restart") row.point.compactInstructions = "keep the plan";
+			for (const row of rows) if (row.type === "planned-restart") Object.assign(row.point, history ? { piVersion: "0.0.1" } : { compactInstructions: "keep the plan" });
 			writeFileSync(path, rows.map(row => JSON.stringify(row) + "\n").join(""));
+		}
+		if (history && phase === "recover") for (const t of tasks) {
+			// Another agent wrote while dev3 was gone.
+			conversations.enqueue(project, t, "waited for " + t.id, { hold: true, origin: { kind: "agent-message", from: { kind: "agent", label: "Peer" }, subject: "waited", body: "waited for " + t.id } as never });
 		}
 		// A chat opened before the resume: the run neither works nor has ended, and it goes on under the same id.
 		const opened = resumes && phase === "recover" && !rpc ? await conversations.conversation(project, task, { limit: 50 }) : null;
@@ -253,7 +283,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const resumed = scenario === "batch" && !sending;
 	assert.equal(counts().length, final ? 0 : resumed ? 10 : ran);
 	assert.equal(new Set(counts()).size, counts().length);
-	assert.equal(fake.requests.length, staying || probeMode ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
+	assert.equal(requests().length, staying || probeMode ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
 	const paused = sending && !staying && !final && !stop;
 	for (const t of tasks) {
 		const ledger = readLedger(data(t.id));
@@ -271,7 +301,7 @@ async function host(root: string, scenario: string, phase: string) {
 		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
 		const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : resumed ? 3 : 2);
-		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && (!sending || staying) ? 2 : 1);
+		assert.equal(rows.filter(r => r.message?.role === "user").length, (steer && (!sending || staying)) || (history && !sending) ? 2 : 1);
 		const answers = rows.filter(r => r.message?.role === "assistant");
 		// The turn's clock runs on through the restart: every call's stamp names one start.
 		const stamps = rows.filter(r => r.customType === "dev3-meter-stamp");
@@ -285,11 +315,13 @@ async function host(root: string, scenario: string, phase: string) {
 	}
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, probeMode ? 2 : 1);
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, probeMode ? 2 : 1);
-	if (phase === "recover") for (const req of fake.requests) {
+	if (phase === "recover" && history) for (const t of tasks) assert.equal(requests().filter(req => req.raw.join("").includes("waited for " + t.id + '"')).length, 1);
+	if (phase === "recover") for (const req of requests()) {
+		assert.equal(req.raw.filter(line => line.includes(RESTARTED_MESSAGE)).length, history ? 1 : 0);
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, escape ? 1 : 2);
 		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
 		assert.equal(req.raw.filter(line => line.includes("You were interrupted mid-task")).length, crash ? 1 : 0);
-		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash || oldCompact ? 2 : 1);
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, history ? 3 : steer || crash || oldCompact ? 2 : 1);
 		assert.equal(req.raw.filter(line => line.includes(OLD_COMPACT_REQUEST)).length, oldCompact ? 1 : 0);
 	}
 	console.log("PASS", process.pid, scenario, phase, fake.requests.length, counts());
@@ -307,7 +339,7 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMPDIR: root, DEV3_TEST_ROOT: root });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["stop", "changed", "signed-out", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure", "held", "held-cancel", "held-failure", "held-escape", "held-escape-cancel"].filter((each) => !process.argv[2] || each === process.argv[2])) {
+		for (const scenario of ["stop", "changed", "signed-out", "batch", "crash", "waiting-crash", "steer", "reminder", "warmed", "warmed-crash", "history", "old-compact", "stream", "final", "cancel", "failure", "held", "held-cancel", "held-failure", "held-escape", "held-escape-cancel"].filter((each) => !process.argv[2] || each === process.argv[2])) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of ["cancel", "failure", "held-cancel", "held-failure", "held-escape-cancel"].includes(scenario) ? ["send"] : ["send", "recover", "reopen"]) {

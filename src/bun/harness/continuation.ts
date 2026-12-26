@@ -6,6 +6,9 @@ import type { PiModule } from "./turn";
 
 export const CONTINUATION_MESSAGE = "dev3: You were interrupted mid-task. I don't know which actions finished. Check where you left off and what actually happened, then continue from there without repeating completed work.";
 
+/** For a chat a planned restart could not pick up in place: unlike after a crash, every result is known. */
+export const RESTARTED_MESSAGE = "dev3: dev3 was restarted while you worked. Every tool call above finished and its result is recorded. Continue from where you stopped, without repeating finished work.";
+
 /** A new directory at the same path isn't the worktree that received the request. */
 export function worktreeIdentity(path: string): string | undefined {
 	try {

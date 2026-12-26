@@ -26,6 +26,8 @@ export interface FakeRequestLog {
 	meters: string[];
 	/** Every message exactly as sent, meters included: shows whether each request extends the one before it. */
 	raw: string[];
+	/** The reply's cap: 1 for a request that only keeps a prompt cache warm. */
+	maxTokens?: number;
 	/** The effort pi asked for (`reasoning_effort`); absent when it sent none. */
 	reasoningEffort?: string;
 	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
@@ -363,6 +365,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				authorization: req.headers.get("authorization") ?? "",
 				meters,
 				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
+				maxTokens: body.max_completion_tokens ?? body.max_tokens,
 				...(body.reasoning_effort ? { reasoningEffort: body.reasoning_effort } : {}),
 				system: messages
 					.filter((m) => m.role === "system" || m.role === "developer")

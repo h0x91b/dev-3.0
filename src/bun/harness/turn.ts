@@ -5,11 +5,11 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
-import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
+import { changedSession, completeBatch, dropOldCompactRequest, PLANNED_RESUME, plannedResume, resumeBatch } from "./planned-restart";
 import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { beforeFailedRequests, canContinue, CONTINUATION_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
+import { beforeFailedRequests, canContinue, CONTINUATION_MESSAGE, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
@@ -57,7 +57,7 @@ import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
 import { eraseLeftOver, type OpenSession } from "./discussion-erase";
 import { openStoredSession } from "./open-session";
-import { previewInPlace, rememberSessionPath } from "./session-path";
+import { ADDS_NOTHING, previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
@@ -799,11 +799,14 @@ export function startHarnessTurn(
 			finish("error", `subagent session ${request.sessionId} already exists; it was left as it is and nothing ran`);
 			return;
 		}
-		if (request.planned && (!existing || sessionHeaderVersion !== pi.CURRENT_SESSION_VERSION ||
-			!validSession(request.planned, existing, request.cwd, pi.VERSION))) {
+		const changed = request.planned && changedSession(request.planned, existing, request.cwd);
+		if (changed) {
+			onEvent({ type: PLANNED_RESUME, how: "refused", why: changed });
 			finish("error", "The planned restart no longer matches this session");
 			return;
 		}
+		// Before open(), which migrates an older session.
+		const samePi = sessionHeaderVersion === pi.CURRENT_SESSION_VERSION && request.planned?.piVersion === pi.VERSION;
 		let sessionManager: ReturnType<PiModule["SessionManager"]["open"]>;
 		try {
 			sessionManager = existing
@@ -819,7 +822,9 @@ export function startHarnessTurn(
 		if (finished) return;
 		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		rememberSessionPath(pi, sessionManager);
-		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
+		const resume = request.planned && plannedResume(sessionManager, request.planned, samePi);
+		if (resume && resume.how !== "batch") onEvent({ type: PLANNED_RESUME, ...resume });
+		if (resume?.how === "refused") {
 			finish("error", "The last tool batch could not be verified");
 			return;
 		}
@@ -1299,6 +1304,8 @@ export function startHarnessTurn(
 				sendSkills(session);
 			}
 			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
+			// A cache warm-up writes its line while a tool runs or a restart waits, and moves the leaf and the file as a stamp does.
+			if (event.type === "entry_appended" && ADDS_NOTHING.has(event.entry.type)) stamped();
 			if (event.type === "agent_start" && !manifestSent) manifestDue = true;
 			// A reply that is here before the timer, or a run that ends without one.
 			if ((event.type === "message_start" && event.message.role === "assistant") || event.type === "turn_end" || event.type === "agent_end") sendDueManifest();
@@ -1439,7 +1446,8 @@ export function startHarnessTurn(
 		}
 		if (request.planned) {
 			await dropOldCompactRequest(session, request.planned);
-			await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
+			if (resume?.how === "history") await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: RESTARTED_MESSAGE, display: true }, { triggerTurn: true });
+			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });

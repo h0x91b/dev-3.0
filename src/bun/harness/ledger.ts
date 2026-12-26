@@ -91,7 +91,9 @@ export interface PlannedRestart {
 	worktree: string;
 	piVersion: string;
 	leaf: string;
+	/** Digest of the session file as saved: its first `size` bytes, or all of it in a point an older build wrote. */
 	file: string;
+	size?: number;
 	steers: string[];
 	steerDigest: string;
 	/** Only in a point an older build wrote: a compact the agent had asked for (`dropOldCompactRequest`). */
