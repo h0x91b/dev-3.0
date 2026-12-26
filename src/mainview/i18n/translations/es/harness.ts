@@ -716,6 +716,8 @@ const harness = {
 	"harness.failureSignInHint": "Vuelve a iniciar sesión en esta cuenta.",
 	"harness.failureKey": "{provider} no aceptó esta clave de API",
 	"harness.failureKeyHint": "Revisa la clave guardada para esta cuenta.",
+	"harness.failureAwsKeys": "AWS no aceptó las claves de esta cuenta",
+	"harness.failureAwsKeysHint": "Las claves de su perfil de AWS son incorrectas o han caducado. Renuévalas y vuelve a intentarlo.",
 	"harness.failureRenewal": "No se pudo renovar la sesión de {provider}",
 	"harness.failureRenewalHint": "El servicio de inicio de sesión no está disponible ahora. Inténtalo de nuevo en unos minutos.",
 	"harness.failureChanged": "La sesión cambió mientras se enviaba tu mensaje",

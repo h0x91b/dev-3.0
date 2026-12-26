@@ -700,6 +700,8 @@ const harness = {
 	"harness.failureSignInHint": "Sign in to this account again.",
 	"harness.failureKey": "{provider} didn’t accept this API key",
 	"harness.failureKeyHint": "Check the key saved for this account.",
+	"harness.failureAwsKeys": "AWS didn’t accept this account’s keys",
+	"harness.failureAwsKeysHint": "The keys behind its AWS profile are wrong or have expired. Refresh them, then retry.",
 	"harness.failureRenewal": "Couldn’t renew the {provider} sign-in",
 	"harness.failureRenewalHint": "The sign-in service isn’t available right now. Try again in a few minutes.",
 	"harness.failureChanged": "The sign-in changed while your message was being sent",

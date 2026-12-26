@@ -22,6 +22,9 @@ const titles = {
 	rejected: "harness.requestRejected",
 } as const;
 
+/** Every other region is one click further, in the model settings under the message box. */
+const MAX_REGIONS_OFFERED = 2;
+
 interface Props {
 	projectId: string;
 	taskId: string;
@@ -73,7 +76,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	// An organization can refuse one region and allow the next: only the user moves there, as AWS bills each its own way.
 	const refusedRegion = cause?.kind === "access" && cause.provider === "amazon-bedrock" && action === "retry" && onModel ? picked : null;
 	const listed = useHarnessModels(refusedRegion?.accountId ?? null);
-	const regions = refusedRegion && listed ? otherModelRegions(listed, refusedRegion.model) : [];
+	const regions = refusedRegion && listed ? otherModelRegions(listed, refusedRegion.model).slice(0, MAX_REGIONS_OFFERED) : [];
 	const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailure(t("harness.copyFailed")));
 	const recover = async (model?: HarnessModelRef) => {
 		if (sending.current || blocked) return;
@@ -93,7 +96,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 			}
 		}
 		// A lost RPC response does not tell us whether the host started the turn. Reconcile without resending.
-		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId }).catch(() => ({ retried: false }));
+		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId, ...(model ? { model } : {}) }).catch(() => ({ retried: false }));
 		if (mounted.current) {
 			if (!retried) setFailure(t("harness.retryUnavailable"));
 			await refresh();

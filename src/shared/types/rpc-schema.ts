@@ -1441,8 +1441,9 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: HarnessSkillList;
 			};
+			/** `model`: the same Bedrock model in another region, after AWS refused the one it ran in. */
 			retryHarnessTurn: {
-				params: { taskId: string; projectId: string; runId: string };
+				params: { taskId: string; projectId: string; runId: string; model?: HarnessModelRef };
 				response: { retried: boolean };
 			};
 			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */

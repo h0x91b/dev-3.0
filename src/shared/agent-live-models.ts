@@ -206,6 +206,12 @@ export function bedrockModelRegion(model: { provider: string; id: string }): { b
 	return model.provider === BEDROCK_PROVIDER ? bedrockParts({ ...model, name: model.id, selector: model.id }) : null;
 }
 
+/** Whether both are one Bedrock model, in whatever regions. */
+export function sameBedrockModel(a: { provider: string; id: string }, b: { provider: string; id: string }): boolean {
+	const base = bedrockModelRegion(a)?.base;
+	return base !== undefined && base === bedrockModelRegion(b)?.base;
+}
+
 /** pi names a Bedrock model with its region at the end. */
 export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|Canada)\)$/, "");
 

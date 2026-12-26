@@ -19,7 +19,7 @@ import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveConte
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignIn, type HarnessSignInKind, hasSubscription, isSubscriptionSignIn, type PaymentKind, paymentNow } from "../../shared/harness-accounts";
 import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
-import { dev3DefaultModel, dev3ModelOrder } from "../../shared/agent-live-models";
+import { dev3DefaultModel, dev3ModelOrder, sameBedrockModel } from "../../shared/agent-live-models";
 import type {
 	HarnessPaymentQuestion,
 	HarnessComposerAccount,
@@ -348,6 +348,8 @@ export class HarnessQueueItemGoneError extends Error {
 /** What a turn is besides its text: who it came from, what it answers, and what it carries. */
 interface SendOptions {
 	retry?: RetryPlan;
+	/** The user moved the retry to another region of the run's own Bedrock model. */
+	retryModel?: HarnessModelRef;
 	/** A long retry: no new message, and it goes where the chat's composer points now. */
 	goOn?: LongRetryPlan;
 	planned?: PlannedRestart;
@@ -1022,7 +1024,7 @@ export class HarnessConversations {
 	 * The route a retry of `runId` runs on: the one its run-start recorded, or, for a run from before routes, the
 	 * conversation's own account. Refused when that account cannot run now: never sent on another one instead.
 	 */
-	private async retryRoute(project: StorageProject, task: ConversationTask, runId: string, current: HarnessComposerChoice | null): Promise<HarnessComposerChoice> {
+	private async retryRoute(project: StorageProject, task: ConversationTask, runId: string, current: HarnessComposerChoice | null, moved?: HarnessModelRef): Promise<HarnessComposerChoice> {
 		const route = runStartOf(readLedger(this.dir(project, task.id)), runId)?.route;
 		if (!route) {
 			if (!current || task.accountId !== current.accountId) throw new HarnessNoAccountError();
@@ -1032,7 +1034,8 @@ export class HarnessConversations {
 		const account = accounts.find((entry) => entry.id === route.accountId);
 		if (!account) throw new HarnessAccountUnavailableError("The account this reply ran on is no longer in Settings → Accounts: send it again instead");
 		if (!account.signedIn) throw new HarnessAccountUnavailableError("The account this reply ran on is signed out: sign in again, or send it again instead");
-		return { accountId: route.accountId, model: route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null, ...(current?.heldModel ? { heldModel: true as const } : {}) };
+		if (moved && !(route.model && sameBedrockModel(route.model, moved))) throw new Error("A retry moves only to another region of the model it ran on");
+		return { accountId: route.accountId, model: moved ?? route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null, ...(current?.heldModel ? { heldModel: true as const } : {}) };
 	}
 
 	private approvalsOn(task: ConversationTask): boolean {
@@ -3267,7 +3270,7 @@ export class HarnessConversations {
 	}
 
 	/** Only boot and the just-ended worker ask for automatic recovery. Opening a chat never does. */
-	async retry(project: StorageProject & { id: string }, task: ConversationTask, expected: string, automatic = false, previous?: TaskTurn): Promise<boolean> {
+	async retry(project: StorageProject & { id: string }, task: ConversationTask, expected: string, automatic = false, previous?: TaskTurn, model?: HarnessModelRef): Promise<boolean> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
@@ -3289,7 +3292,7 @@ export class HarnessConversations {
 		// A legacy user message is already in the session. The worker checks its entry id before continuing.
 		// A crash took many chats at once: they must not all come back in one moment.
 		const later = automatic && target.view.reason !== "provider" ? this.resumes.next() : 0;
-		await this.send(project, live, input?.text ?? "", { ...input, retry: { ...target.plan, automatic, ...(later && target.plan.due ? { due: target.plan.due + later } : {}) } });
+		await this.send(project, live, input?.text ?? "", { ...input, ...(model ? { retryModel: model } : {}), retry: { ...target.plan, automatic, ...(later && target.plan.due ? { due: target.plan.due + later } : {}) } });
 		return true;
 	}
 
@@ -3473,7 +3476,7 @@ export class HarnessConversations {
 			const { account } = composed;
 			// A retry or planned resume goes where its run went, whatever the composer says by then; a newer pick waits for the next turn.
 			const routeRun = options.retry?.runId ?? options.planned?.runId;
-			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice) : composed.choice;
+			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice, options.retryModel) : composed.choice;
 			if (!choice) throw new HarnessNoAccountError();
 			entry.contextBudget = activeBudget(composed.contextBudgets) ?? undefined;
 			entry.modelPicked = choice.model !== null && !choice.heldModel;

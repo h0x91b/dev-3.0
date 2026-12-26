@@ -712,6 +712,8 @@ const harness = {
 	"harness.failureSignInHint": "Entre nesta conta novamente.",
 	"harness.failureKey": "{provider} não aceitou esta chave de API",
 	"harness.failureKeyHint": "Confira a chave salva para esta conta.",
+	"harness.failureAwsKeys": "A AWS não aceitou as chaves desta conta",
+	"harness.failureAwsKeysHint": "As chaves do perfil da AWS estão incorretas ou expiraram. Renove-as e tente de novo.",
 	"harness.failureRenewal": "Não foi possível renovar o login de {provider}",
 	"harness.failureRenewalHint": "O serviço de login não está disponível agora. Tente novamente em alguns minutos.",
 	"harness.failureChanged": "O login mudou enquanto sua mensagem era enviada",
