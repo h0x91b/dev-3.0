@@ -40,6 +40,10 @@ describe.runIf(process.platform !== "win32")("a background command", () => {
 		expect(out.late).toEqual({ cause: "timed-out", forced: true });
 	});
 
+	it("may start as one a call waits for, and is the same process once it moved", () => {
+		expect(out.moves).toEqual({ before: true, same: true, lines: ["one", "two"], cause: "timed-out", sinceStart: true, ends: 1, log: true });
+	});
+
 	it("dies with dev3, however dev3 dies", async () => {
 		const host = spawn("bun", [DRIVER, dir, "die"], { env: { ...process.env, HOME: dir, TMPDIR: dir }, stdio: "ignore" });
 		await expect.poll(() => existsSync(join(dir, "ready")), { timeout: 20_000 }).toBe(true);

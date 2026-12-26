@@ -41,6 +41,8 @@ export interface HarnessToolResult {
 	 * every non-zero exit). Absent when it never exited (timeout, abort). Show `exit N` only with `isError`.
 	 */
 	exitCode?: number;
+	/** A `bash` call whose command went on in the background: no exit code yet, and its end comes on its own. */
+	background?: true;
 	/** Lines of the whole text, set only when `text` was clipped: what a card counts ("184 lines") then. */
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
@@ -75,7 +77,7 @@ export const withoutAgentMessages = (text: string): string => text.split(AGENT_M
 /** The messages of its parent's that one user message of a subagent's session holds, as they were written. */
 export const agentMessages = (text: string): string[] => text.split(AGENT_MESSAGE_OPEN).slice(1).map((rest) => rest.split(AGENT_MESSAGE_CLOSE)[0]);
 
-/** dev3's own tool that shows or stops a command `bash` started with `background: true`. */
+/** dev3's own tool that shows or stops a command of `bash` that runs in the background. */
 export const BACKGROUND_COMMAND_TOOL = "background_command";
 
 /** The tools a user may abort one call of while the turn goes on. A subagent is not a call: `stopHarnessSubagent` stops it. */

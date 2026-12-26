@@ -1,5 +1,5 @@
 /**
- * The host's side of the thread that runs background commands (`command-process.ts`): one for all of dev3, started with
+ * The host's side of the thread that runs the agents' commands (`command-process.ts`): one for all of dev3, started with
  * the first command and kept from then on. Two small messages per command reach the main thread: started and ended.
  */
 import { existsSync } from "node:fs";
@@ -9,7 +9,7 @@ import { type CommandEnd, CommandEngine, type CommandOutput, type CommandSpec, N
 
 const log = createLogger("harness-commands");
 
-export type CommandThreadRequest = { op: "start"; spec: CommandSpec } | { op: "stop"; id: string } | { op: "read"; id: string; request: number };
+export type CommandThreadRequest = { op: "start"; spec: CommandSpec } | { op: "stop"; id: string } | { op: "read"; id: string; request: number } | { op: "detach"; id: string; request: number };
 export type CommandThreadReply =
 	| { type: "started"; id: string; pid: number }
 	| { type: "failed"; id: string; error: string }
@@ -23,6 +23,8 @@ export interface CommandRunner {
 	stop(id: string): void;
 	/** Null once it has ended. */
 	read(id: string): Promise<CommandOutput | null>;
+	/** Turns a command a call waits for into a background one. `moved` runs before anything of its end is told, and never when it had ended. */
+	detach(id: string, moved: (output: CommandOutput) => void): void;
 }
 
 interface Watched {
@@ -127,11 +129,19 @@ export class CommandThread implements CommandRunner {
 			this.post({ op: "read", id, request });
 		});
 	}
+
+	detach(id: string, moved: (output: CommandOutput) => void): void {
+		if (!this.commands.has(id)) return;
+		const request = ++this.nextRead;
+		this.reads.set(request, (output) => output && moved(output));
+		this.post({ op: "detach", id, request });
+	}
 }
 
 /** One request, wherever the engine runs. */
 export function answerCommandRequest(engine: CommandEngine, request: CommandThreadRequest, reply: (reply: CommandThreadReply) => void): void {
 	if (request.op === "stop") engine.stop(request.id);
+	else if (request.op === "detach") reply({ type: "output", request: request.request, output: engine.detach(request.id) });
 	else if (request.op === "read") reply({ type: "output", request: request.request, output: engine.read(request.id) });
 	else {
 		const { id } = request.spec;

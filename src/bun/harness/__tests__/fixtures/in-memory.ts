@@ -7,9 +7,11 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { spawn as spawnChild } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { Readable } from "node:stream";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as zlib from "node:zlib";
@@ -169,6 +171,20 @@ class MemoryWebSocket extends EventTarget {
 	}
 }
 
+/** What `command-process.ts` needs of `Bun.spawn`, on Node's own. */
+function nodeSpawn([program, ...args]: string[], { cwd, env, detached, stdin, stdout, stderr }: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean; stdin?: "pipe"; stdout?: "pipe"; stderr?: "pipe" }) {
+	const child = spawnChild(program, args, { cwd, env, detached, stdio: [stdin ?? "ignore", stdout ?? "ignore", stderr ?? "ignore"] });
+	child.stdin?.on("error", () => {});
+	return {
+		pid: child.pid,
+		stdin: child.stdin,
+		stdout: child.stdout && Readable.toWeb(child.stdout),
+		stderr: child.stderr && Readable.toWeb(child.stderr),
+		get signalCode() { return child.signalCode; },
+		exited: new Promise<number>((resolve) => child.once("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)))),
+	};
+}
+
 /** The parts of Bun the fixtures and the harness use, on Node. `serve` opens no socket. */
 function installBun(): void {
 	setFlagsFromString("--expose-gc");
@@ -183,6 +199,7 @@ function installBun(): void {
 			servers.set(host, served);
 			return { port, url: new URL(`http://${host}/`), stop: () => void servers.delete(host) };
 		},
+		spawn: nodeSpawn,
 		hash,
 		zstdDecompressSync: (bytes: Uint8Array) => zlib.zstdDecompressSync(bytes),
 		gc: runInNewContext("gc") as () => void,

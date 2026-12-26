@@ -73,6 +73,12 @@ export class WindowsJobContainment {
 		this.handle = handle;
 	}
 
+	/** Lets go of the job without ending what is still in it. */
+	release(): void {
+		if (this.handle !== null) this.api.setExtendedLimitInformation(this.handle, new BigUint64Array(18));
+		this.closeForTreeTermination();
+	}
+
 	/** Close the last owned handle. Kill-on-close terminates this host and its tree. */
 	closeForTreeTermination(): boolean {
 		if (this.handle === null) return false;

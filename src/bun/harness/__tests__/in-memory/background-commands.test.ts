@@ -21,7 +21,7 @@ describe("bash with background: true", () => {
 describe("who ends a background command", () => {
 	it("is not the user's Stop of the turn: the commands go on, and an end wakes nobody until the user speaks", () => {
 		expect(out.stop).toEqual({
-			left: { stopped: [], active: ["serve:running", "test:running"] },
+			left: { stopped: ["sleep 30"], active: ["serve:running", "test:running"] },
 			quiet: { runs: 1, stored: [], results: ["test:exited"], active: ["serve:running"] },
 			stored: ["test: exit code 0"], active: ["serve:running"],
 		});
@@ -35,6 +35,21 @@ describe("who ends a background command", () => {
 
 it("asks before the start as for any command, and starts nothing the user refused", () => {
 	expect(out.approve).toEqual({ before: [], summary: "bash in the background: yes", atSecond: ["yes"], ran: ["yes"] });
+});
+
+describe("a bash call that takes long", () => {
+	it("goes on in the background as the same command, beside its siblings, and its end comes once", () => {
+		expect(out.moves).toMatchObject({ others: 1, beside: { active: ["long:running"], stopped: [] }, started: 2, stored: ["long: exit code 7"], runs: 2, active: [] });
+		expect(out.moves.long).toMatch(/in the background as cmd-\w{8}\. It has no result yet/);
+	});
+
+	it("makes room for the user's message, and not for another agent's", () => {
+		expect(out.speaks).toEqual({ afterAgent: [], moved: ["long"], stopped: [], heard: true, active: ["long:running"] });
+	});
+
+	it("holds a subagent's result back until the subagent has heard its end", () => {
+		expect(out.child).toEqual({ early: 0, answered: "child heard tests: exit code 5", started: 1, ownNotices: 0 });
+	});
 });
 
 describe("a restart of dev3", () => {

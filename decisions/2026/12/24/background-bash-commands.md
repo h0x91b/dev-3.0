@@ -1,5 +1,7 @@
 # dev3 Agent's background commands belong to dev3, not to the turn
 
+> Superseded in part by [long-commands-move-to-the-background](../26/long-commands-move-to-the-background.md): a call that takes long does move by itself now, a subagent's too, and every `bash` call runs in this thread.
+
 ## Context
 The `bash` tool of dev3 Agent was synchronous. Agents worked around it with `nohup` and `&`: dev3 did not know about such a command, could not wake the agent when it ended, showed nothing in the chat and left the process behind.
 

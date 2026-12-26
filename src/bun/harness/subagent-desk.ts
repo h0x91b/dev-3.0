@@ -17,6 +17,7 @@ import { answers, type LiveApproval, liveApproval } from "./approval-view";
 import { visibleSummary } from "./approvals";
 import type { HarnessImageGenCall, HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessTerminalHost } from "./terminal-tool";
+import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
@@ -97,10 +98,17 @@ export interface SubagentChat {
 	imageGen?: HarnessImageGenHost;
 	/** The task's terminal, for the chat's workers; absent: none. */
 	terminal?: HarnessTerminalHost;
+	/** Runs a child's `bash` commands, and ends those left when its run is over; absent: pi runs them. */
+	commands?: SubagentCommands;
 	/** The task's worktree, where a worker's source images are. */
 	worktreePath?: string;
 	/** Whether the chat's account pays the provider by subscription: for a child from before roles had accounts. */
 	subscription: (provider: string) => boolean;
+}
+
+export interface SubagentCommands {
+	call: (child: { id: string; sessionId: string; direct: (toolCallId: string) => boolean }, call: HarnessCommandCall) => Promise<HarnessCommandReply>;
+	end: (childId: string) => Promise<void>;
 }
 
 /** A live confirm that waits for the user; `show` runs or holds its time to answer. */
@@ -582,13 +590,20 @@ export class SubagentDesk {
 				const missed = child.messages.splice(0);
 				if (missed.length) child.request = { ...child.request, prompt: [child.request.prompt, ...missed.map((each) => each.text)].join("\n\n") };
 				child.sent = true;
-				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child), undefined, child.request.terminal ? child.chat.terminal?.call : undefined);
+				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child), this.commands(child), child.request.terminal ? child.chat.terminal?.call : undefined);
+				// Stopped or out of time: what it started does not outlive it.
+				await child.chat.commands?.end(child.id);
 			} catch (error) {
 				return unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error));
 			}
 			// Its worker was being recycled and never took it: a fresh one does.
 			if (attempt > 1 || child.stop || result.promptSent !== false || result.stopCause !== "worker-stopped") return result;
 		}
+	}
+
+	private commands({ chat, id, request, running }: LiveChild) {
+		const { commands } = chat;
+		return commands && ((call: HarnessCommandCall) => commands.call({ id, sessionId: request.sessionId, direct: (toolCallId) => running.has(toolCallId) }, call));
 	}
 
 	/** A worker's `image_gen` call goes to the chat's own host: one journal, one setting. */

@@ -4,6 +4,7 @@
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
 import { noAnswer } from "./retry";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
@@ -67,7 +68,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
@@ -76,7 +77,7 @@ import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
-import { type LiveQuestion, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
+import { type LiveQuestion, type SubagentChat, type SubagentCommands, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
 import { namedSubagent } from "./subagent-kind-launch";
 import { readSubagentKinds } from "./subagent-kind-store";
 import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
@@ -255,7 +256,7 @@ interface TaskTurn {
 	lease: Lease;
 }
 
-type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; spend?: HarnessSpend[] };
+type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[] };
 
 /** The user's own steers pi has not taken yet, in the order they were sent. */
 const pendingUserSteers = (turn: TaskTurn) => [...turn.steers].flatMap(([id, steer]) => (steer.delivered || steer.recalled || steer.agent || steer.notice ? [] : [id]));
@@ -320,6 +321,9 @@ export class HarnessQueueWaitsError extends Error {
 		this.name = "HarnessQueueWaitsError";
 	}
 }
+
+/** Whether the user's words wait for the turn's next step: their message, a review, an answer or a discussion. */
+const userWaits = (turn: TaskTurn | undefined) => !!turn && [...turn.steers.values()].some((steer) => !steer.delivered && !steer.recalled && !steer.agent && (!steer.notice || steer.users));
 
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
 
@@ -1577,6 +1581,7 @@ export class HarnessConversations {
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
 		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}), ...(levels ? { levelNote: levels.text } : {}) });
+		if (!steer.agent) this.commands.userSpoke(task.id);
 		return true;
 	}
 
@@ -2142,6 +2147,7 @@ export class HarnessConversations {
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
+			commands: this.subagentCommands(project, task),
 		};
 	}
 
@@ -2278,14 +2284,46 @@ export class HarnessConversations {
 			lease: () => this.gate.hold(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
 			ended: () => this.deliverNotices(project, task),
+			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
 	}
 
-	/** The running turn's background command. Only a call the turn itself runs: a codemode script would lose track of it. */
+	/** A subagent's commands, on a ledger of its own: they are its business, and end with its run. */
+	private subagentCommands(project: StorageProject & { id: string }, task: ConversationTask): SubagentCommands {
+		const seen = new Set<string>();
+		return {
+			call: async ({ id, sessionId, direct }, call) => {
+				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => ({ release: () => {} }), changed: () => {}, ended: async () => {}, subagent: true };
+				// An earlier run of it may have died with its dev3.
+				if (!seen.has(id)) this.commands.reconcile(chat);
+				seen.add(id);
+				if (call.action === "look") return this.commands.look(chat, call);
+				if (call.action === "next") return this.commands.next(chat);
+				if (call.action === "run" && !this.closing.has(task.id)) return this.commands.run(chat, id, call, !direct(call.toolCallId));
+				return this.endCall(id, call);
+			},
+			end: (id) => this.commands.endAll(id),
+		};
+	}
+
+	/** What is left of a turn's command calls once it runs nothing more. */
+	private async endCall(key: string, call: HarnessCommandCall): Promise<HarnessCommandReply> {
+		if (call.action === "abort") this.commands.abort(call.id);
+		else if (call.action === "end") await this.commands.endForeground(key);
+		else return { ok: false, error: "not started: the turn is ending" };
+		return { ok: true, text: "" };
+	}
+
+	/**
+	 * The running turn's command. One of a codemode script stays the script's: it would lose track of a handle, and a
+	 * result that is none would pass for one.
+	 */
 	private async onCommand(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessCommandCall): Promise<HarnessCommandReply> {
 		const chat = this.commandChat(project, task);
 		if (call.action === "look") return this.commands.look(chat, call);
-		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
+		const ending = entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id);
+		if (ending || (call.action !== "run" && call.action !== "start")) return this.endCall(task.id, call);
+		if (call.action === "run") return this.commands.run(chat, runId, call, !entry.running.has(call.toolCallId));
 		if (!entry.running.has(call.toolCallId)) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
 		return this.commands.start(chat, runId, call);
 	}
@@ -2742,7 +2780,7 @@ export class HarnessConversations {
 			if (entry.window && overContextWindow(sent.length, entry.window.contextWindow)) continue;
 			const { part } = notice;
 			const message = fileNotice(dir, notice.notice, sent, part);
-			if (!this.handSteer(project, task, entry, message, { delivered: false, typed: message.text, parts: [part], images: 0, pastes: 0, notice: true, ...(notice.spend ? { spend: notice.spend } : {}) })) return;
+			if (!this.handSteer(project, task, entry, message, { delivered: false, typed: message.text, parts: [part], images: 0, pastes: 0, notice: true, ...(usersOwn(notice) ? { users: true as const } : {}), ...(notice.spend ? { spend: notice.spend } : {}) })) return;
 		}
 	}
 
@@ -3529,6 +3567,8 @@ export class HarnessConversations {
 		void turn
 			.then(
 				async (result) => {
+					// Of a turn that hung as it was stopped.
+					void this.commands.endForeground(task.id);
 					// The message never reached the model: what it was to change still waits.
 					if (entry.context.changes && result.promptSent === false) await this.markSent(project, task, entry.context.before);
 					if (entry.runId && (result.outcome === "interrupted" || result.outcome === "error")) this.commands.endUnknown(task.id, entry.runId);

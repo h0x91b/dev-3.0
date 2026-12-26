@@ -30,6 +30,7 @@ beforeEach(() => {
 		},
 		stop: (id) => void stopped.push(id),
 		read: async () => output("so far"),
+		detach: () => {},
 	};
 	chat = { projectId: "p", key: "t", dir, lease: () => ({ release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
 });
