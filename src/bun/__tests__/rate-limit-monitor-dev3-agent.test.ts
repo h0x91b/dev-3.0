@@ -3,10 +3,10 @@ import type { AgentRateLimitSnapshot } from "../../shared/rate-limits";
 
 const mocks = vi.hoisted(() => ({ tracking: true, stored: [] as AgentRateLimitSnapshot[] }));
 
-vi.mock("../harness/account-limits", () => ({ readAllAccountLimits: () => mocks.stored }));
-vi.mock("../model-catalog-store", () => ({ loadModelCatalog: () => ({ providers: [], models: [] }), loadProviderKeys: () => ({}) }));
+vi.mock("../harness/account-limits", () => ({ readAllAccountLimits: () => mocks.stored, loadAllAccountLimits: async () => mocks.stored }));
+vi.mock("../model-catalog-store", () => ({ readModelCatalog: async () => ({ providers: [], models: [] }), readProviderKeys: async () => ({}) }));
 vi.mock("../settings", () => ({ loadSettings: async () => ({ agentRateLimitTracking: mocks.tracking }) }));
-vi.mock("../agent-accounts", () => ({ claudeAccountForIdentity: () => null, listClaudeAccountDirs: () => [], listCodexAccountDirs: () => [] }));
+vi.mock("../agent-accounts", () => ({ readAccounts: async () => ({ claudeDirs: [], codexDirs: [], claudeDir: () => "", identityIn: async () => null, claudeAccountFor: async () => null }) }));
 vi.mock("../codex-rate-limits", () => ({ fetchCodexRateLimitSnapshot: async () => null }));
 vi.mock("../data", () => ({ loadProjects: async () => [], loadTasks: async () => [], loadVirtualProjects: async () => [] }));
 

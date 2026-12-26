@@ -3,10 +3,12 @@
  * Read off the replies of that account's turns only: nothing is asked of a provider, and no terminal agent's data is used.
  */
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { type HarnessUsageReading, mergeUsageWindows, parseUsageWindows, spentUntil } from "../../shared/harness-usage";
 import { createLogger } from "../logger";
+import { traceBlocking } from "../stall-breadcrumbs";
 import { defaultHarnessAccountsRoot, harnessAccountDir, isRegisteredHarnessAccount, readHarnessSignIns } from "./accounts";
 import type { HarnessEvent } from "./protocol";
 
@@ -36,34 +38,51 @@ function reading(value: unknown): HarnessUsageReading | null {
 	return known.length && typeof capturedAt === "number" ? { capturedAt, windows: known } : null;
 }
 
-export function readUsageReadings(accountId: string, root: string = defaultHarnessAccountsRoot()): Readings {
+function parseReadings(text: string): Readings {
+	const file = JSON.parse(text) as UsageFile | null;
+	const others = file?.others && typeof file.others === "object" ? file.others : {};
+	return Object.fromEntries(Object.entries({ ...others, [CLAUDE]: file }).flatMap(([provider, value]) => {
+		const known = reading(value);
+		return known ? [[provider, known]] : [];
+	}));
+}
+
+function parseSilent(text: string): Record<string, number> {
+	const { silent } = JSON.parse(text) as UsageFile;
+	return Object.fromEntries(Object.entries(silent ?? {}).filter(([, at]) => typeof at === "number"));
+}
+
+/** `parse` of a file's text; an unreadable file says nothing. */
+function orNothing<T>(text: () => string, parse: (text: string) => Record<string, T>): Record<string, T> {
 	try {
-		const file = JSON.parse(readFileSync(fileOf(accountId, root), "utf8")) as UsageFile | null;
-		const others = file?.others && typeof file.others === "object" ? file.others : {};
-		return Object.fromEntries(Object.entries({ ...others, [CLAUDE]: file }).flatMap(([provider, value]) => {
-			const known = reading(value);
-			return known ? [[provider, known]] : [];
-		}));
+		return parse(text());
 	} catch {
 		return {};
 	}
 }
 
+export function readUsageReadings(accountId: string, root: string = defaultHarnessAccountsRoot()): Readings {
+	return orNothing(() => readFileSync(fileOf(accountId, root), "utf8"), parseReadings);
+}
+
 /** Subscriptions that answered and never named a limit, as some ChatGPT plans do, with the time of that answer. */
 export function readSilentProviders(accountId: string, root: string = defaultHarnessAccountsRoot()): Record<string, number> {
-	try {
-		const { silent } = JSON.parse(readFileSync(fileOf(accountId, root), "utf8")) as UsageFile;
-		return Object.fromEntries(Object.entries(silent ?? {}).filter(([, at]) => typeof at === "number"));
-	} catch {
-		return {};
-	}
+	return orNothing(() => readFileSync(fileOf(accountId, root), "utf8"), parseSilent);
+}
+
+/** Both of the above in one read, off this thread. */
+export async function loadUsageReadings(accountId: string, root: string): Promise<{ readings: Readings; silent: Record<string, number> }> {
+	const text = await readFile(fileOf(accountId, root), "utf8").catch(() => "");
+	return { readings: orNothing(() => text, parseReadings), silent: orNothing(() => text, parseSilent) };
 }
 
 function writeUsageReadings(accountId: string, root: string, { [CLAUDE]: claude, ...others }: Readings, silent: Record<string, number>): void {
 	const target = fileOf(accountId, root);
 	const tmp = `${target}.${process.pid}.tmp`;
-	writeFileSync(tmp, JSON.stringify({ ...claude, ...(Object.keys(others).length ? { others } : {}), ...(Object.keys(silent).length ? { silent } : {}) } satisfies UsageFile), { mode: 0o600 });
-	renameSync(tmp, target);
+	traceBlocking("harness limits write", () => {
+		writeFileSync(tmp, JSON.stringify({ ...claude, ...(Object.keys(others).length ? { others } : {}), ...(Object.keys(silent).length ? { silent } : {}) } satisfies UsageFile), { mode: 0o600 });
+		renameSync(tmp, target);
+	});
 }
 
 /** `at`: when the newest refusal came. Only an answer to a request sent after it says the account is open again. */

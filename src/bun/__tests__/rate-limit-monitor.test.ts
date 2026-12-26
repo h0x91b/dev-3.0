@@ -1,23 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeAccount } from "../../shared/account-routing";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeLoginDigest } from "../../shared/claude-config-dir";
 import type { Project, Task, TaskStatus } from "../../shared/types";
 import { parseClaudeSessionStats } from "../../shared/session-stats";
+import { defaultAccountPaths, readAccounts } from "../agent-accounts";
 import { attachTaskIdentity, buildClaudeManagedSettings, readClaudeSnapshot, combineLoginSnapshots } from "../rate-limit-monitor";
-
-vi.mock("../agent-accounts", async (importOriginal) => {
-	const accounts = await importOriginal<typeof import("../agent-accounts")>();
-	return {
-		...accounts,
-		claudeAccountDir: (id: string) => join(tmp, id),
-		claudeAccountForIdentity: (identity: ReturnType<typeof parseClaudeIdentity>, digest: string | undefined) =>
-			accounts.claudeAccountForIdentity(identity, digest, { ...accounts.defaultAccountPaths(), accountsDir: tmp }),
-	};
-});
 
 let tmp: string;
 
@@ -38,7 +29,10 @@ describe("buildClaudeManagedSettings", () => {
 });
 
 describe("readClaudeSnapshot", () => {
-	it("parses a dump written by `dev3 statusline`", () => {
+	const snapshotOf = async (dump: string, source: Parameters<typeof readClaudeSnapshot>[1]) =>
+		readClaudeSnapshot(dump, source, await readAccounts({ ...defaultAccountPaths(), accountsDir: tmp }));
+
+	it("parses a dump written by `dev3 statusline`", async () => {
 		const dump = join(tmp, "claude.json");
 		writeFileSync(
 			dump,
@@ -47,33 +41,33 @@ describe("readClaudeSnapshot", () => {
 				payload: { rate_limits: { five_hour: { used_percentage: 12, resets_at: 1_783_246_800 } } },
 			}),
 		);
-		const snap = readClaudeSnapshot(dump, { kind: "system" });
+		const snap = await snapshotOf(dump, { kind: "system" });
 		expect(snap!.capturedAt).toBe(1_783_200_000_000);
 		expect(snap!.activeAt).toBe(1_783_200_000_000);
 		expect(snap!.windows[0].usedPercent).toBe(12);
 	});
 
-	it("keeps an exhausted managed account out of Auto while its identity is unreadable", () => {
+	it("keeps an exhausted managed account out of Auto while its identity is unreadable", async () => {
 		const id = "managed";
-		const dir = join(tmp, id);
-		mkdirSync(dir);
+		const dir = join(tmp, "claude", id);
+		mkdirSync(dir, { recursive: true });
 		const dump = join(tmp, "quota.json");
 		const loginDigest = claudeLoginDigest(parseClaudeIdentity({ oauthAccount: { accountUuid: "original" } }));
 		const payload = { rate_limits: { five_hour: { used_percentage: 100, resets_at: 300 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, loginDigest, payload }));
-		const read = () => readClaudeSnapshot(dump, { kind: "managed", accountId: id });
+		const read = () => snapshotOf(dump, { kind: "managed", accountId: id });
 		for (const content of [undefined, "{", "{}"]) {
 			if (content) writeFileSync(join(dir, ".claude.json"), content);
-			const snapshot = read();
+			const snapshot = await read();
 			const account = { id, label: id, excluded: false, metered: false, dedupeKey: null, snapshot };
 			expect(routeAccount({ accounts: [account], now: 2 }).picked).toBe(false);
 			expect(snapshot).toMatchObject({ accountId: id, capturedAt: 1, windows: [{ usedPercent: 100 }] });
 		}
 		writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "different" } }));
-		expect(read()).toBeNull();
+		expect(await read()).toBeNull();
 	});
 
-	it("keeps each account's own reading apart when one plan reports no limits (h0x91b/dev-3.0#1948)", () => {
+	it("keeps each account's own reading apart when one plan reports no limits (h0x91b/dev-3.0#1948)", async () => {
 		const enterprise = join(tmp, "ent.json");
 		const personal = join(tmp, "max.json");
 		writeFileSync(
@@ -84,9 +78,9 @@ describe("readClaudeSnapshot", () => {
 			personal,
 			JSON.stringify({ capturedAt: 1_783_100_000_000, accountId: "max", payload: { rate_limits: { five_hour: { used_percentage: 34 } } } }),
 		);
-		const ent = readClaudeSnapshot(enterprise, { kind: "managed", accountId: "ent" });
+		const ent = await snapshotOf(enterprise, { kind: "managed", accountId: "ent" });
 		expect(ent).toMatchObject({ accountId: "ent", capturedAt: 1_783_200_000_000, windows: [] });
-		const max = readClaudeSnapshot(personal, { kind: "managed", accountId: "max" });
+		const max = await snapshotOf(personal, { kind: "managed", accountId: "max" });
 		expect(max).toMatchObject({ accountId: "max", capturedAt: 1_783_100_000_000 });
 		expect(max!.windows[0].usedPercent).toBe(34);
 	});

@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { findBundleReplaceObstacle } from "./bundle-replace-check";
 import { Updater } from "./electrobun-platform";
 import { createLogger } from "./logger";
+import { traceJob } from "./stall-breadcrumbs";
 import { isNewerVersion } from "../shared/version";
 import { markQuitConfirmed } from "./quit-manager";
 import { BUILD_ORDER, UPDATES_DISABLED } from "../shared/build-info.generated";
@@ -268,7 +269,7 @@ async function doDownloadUpdateForChannel(
 			// Step 2: download the update (patch or full bundle). If the tar is
 			// already on disk from a previous attempt, this just re-marks the
 			// update as ready without downloading anything.
-			await Updater.downloadUpdate();
+			await traceJob("update download", () => Updater.downloadUpdate());
 
 			// Step 3: verify the update is actually ready after download.
 			// Electrobun may not mark updateReady synchronously after downloadUpdate resolves.
@@ -365,7 +366,7 @@ async function doDownloadUpdateForChannel(
 			log.info(msg);
 			return { ok: false, error: msg };
 		}
-		await Updater.downloadUpdate();
+		await traceJob("update download", () => Updater.downloadUpdate());
 		if (!Updater.updateInfo?.()?.updateReady) {
 			info.channel = previous.channel;
 			info.name = previous.name;
@@ -516,7 +517,7 @@ async function doApplyUpdate(): Promise<void> {
 	if (!info?.updateReady) {
 		log.warn("updateReady is false, repairing via downloadUpdate...");
 	}
-	await Updater.downloadUpdate();
+	await traceJob("update download", () => Updater.downloadUpdate());
 
 	const repaired = Updater.updateInfo?.();
 	if (!repaired?.updateReady) {

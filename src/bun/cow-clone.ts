@@ -189,9 +189,8 @@ let clonefileWorkerPath: string | null = null;
 let warnedMissingWorker = false;
 
 /**
- * Point clonefile(2) at the bundled worker. The syscall clones a whole tree in one
- * blocking call, so on the host thread it froze every RPC and terminal for as long
- * as the tree took. Unset or missing, the cascade starts at `cp -cR` instead.
+ * Point clonefile(2) at the bundled worker, which clones a tree in parts (clone-tree.ts).
+ * On the host thread it froze every RPC and terminal for as long as the tree took. Unset or missing, the cascade starts at `cp -cR` instead.
  */
 export function configureClonefileWorker(path: string | null): void {
 	clonefileWorkerPath = path;
@@ -316,7 +315,7 @@ async function copyIntoPlace(src: string, dst: string, relativePath: string, sta
 	}
 
 	if (isMacOS()) {
-		// 1. Try clonefile(2) — atomic whole-tree clone, in a worker thread
+		// 1. Try clonefile(2), in a worker thread
 		if (await tryClonefile(src, dst)) {
 			const ms = Math.round(performance.now() - start);
 			log.info("Cloned via clonefile(2)", { path: relativePath, ms });

@@ -2,7 +2,7 @@ import { loadavg } from "node:os";
 import { probeHostSleep, type SleepProbe } from "./host-sleep-probe";
 import { createLogger } from "./logger";
 import { forgetCrumbs, stallCrumbs } from "./stall-breadcrumbs";
-import { beatStallWatch } from "./stall-watch";
+import { beatStallWatch, takeWatcherLateMs } from "./stall-watch";
 import type { ThreadScheduling, ThreadState } from "./thread-scheduling";
 
 const log = createLogger("loop");
@@ -22,7 +22,7 @@ const NAPPED_MAX_PRIORITY = 28;
  * - `slept`: the machine slept in the gap.
  * - `background`: macOS capped the process below normal priority (App Nap), so a busy machine gave it no CPU.
  * - `busy`: the thread itself was computing (a big JSON, a runaway regex, GC on this thread).
- * - `waiting`: it used little CPU: a synchronous call that waited, or no free core.
+ * - `waiting`: it used little CPU: a synchronous call that waited, or no free core. `watcherLateMs` beside it tells which.
  */
 export type StallCause = "slept" | "background" | "busy" | "waiting";
 
@@ -48,6 +48,7 @@ export function startLoopMonitor(scheduling: ThreadScheduling | null = null, sle
 		const gapStart = last;
 		last = now;
 		const after = scheduling?.thread() ?? null;
+		const watcherLateMs = takeWatcherLateMs(now);
 		if (drift >= STALL_MS) {
 			const report = {
 				stallMs: drift,
@@ -56,6 +57,7 @@ export function startLoopMonitor(scheduling: ThreadScheduling | null = null, sle
 				threadCpuMs: before && after ? Math.round(after.cpuMs - before.cpuMs) : undefined,
 				priority: after?.priority,
 				maxPriority: after?.maxPriority,
+				watcherLateMs,
 				load: Math.round(loadavg()[0] ?? 0),
 				footprintMb: scheduling?.footprintMb() ?? undefined,
 				...stallCrumbs(),

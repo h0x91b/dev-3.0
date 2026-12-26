@@ -1,7 +1,7 @@
 import type { Project, Task, TaskDiffFile, TaskDiffFileStatus, TaskDiffMode, TaskDiffResponse, TaskDiffSkippedFile, TaskDiffSummary } from "../shared/types";
 export { extractRepoName } from "../shared/types";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
@@ -613,13 +613,15 @@ async function readWorktreeTextFile(
 		if (fileSize > MAX_INLINE_DIFF_FILE_BYTES) {
 			return { kind: "large", size: fileSize };
 		}
-		const content = await file.text();
+		// Decoded only when it is text: see countUncommittedChanges.
+		const bytes = await readFile(`${worktreePath}/${filePath}`);
+		if (bytes.includes(0)) {
+			return { kind: "binary", size: bytes.length };
+		}
+		const content = bytes.toString("utf-8");
 		const textSize = Buffer.byteLength(content, "utf-8");
 		if (textSize > MAX_INLINE_DIFF_FILE_BYTES) {
 			return { kind: "large", size: textSize };
-		}
-		if (content.includes("\0")) {
-			return { kind: "binary", size: textSize };
 		}
 		return { kind: "text", content, size: textSize };
 	} catch {
@@ -3003,7 +3005,14 @@ export async function getUncommittedChanges(
 	worktreePath: string,
 ): Promise<{ insertions: number; deletions: number }> {
 	if (await isWorktreeKnownClean(worktreePath)) return { insertions: 0, deletions: 0 };
-	return countUncommittedChanges(worktreePath);
+	return traceJob("uncommitted lines", () => countUncommittedChanges(worktreePath));
+}
+
+/** An unfinished last line counts too. */
+function lineCount(bytes: Buffer): number {
+	let lines = bytes[bytes.length - 1] === 0x0a ? 0 : 1;
+	for (let at = bytes.indexOf(0x0a); at >= 0; at = bytes.indexOf(0x0a, at + 1)) lines++;
+	return lines;
 }
 
 async function countUncommittedChanges(
@@ -3042,20 +3051,10 @@ async function countUncommittedChanges(
 				// Skip empty files and files larger than 1 MB (likely binary or generated)
 				if (size === 0 || size > 1_048_576) continue;
 
-				// Read the file once for both binary detection and line counting
-				const content = await bunFile.text();
-
-				// Detect binary: check first 8 KB for null bytes
-				const checkLen = Math.min(content.length, 8192);
-				let isBinary = false;
-				for (let i = 0; i < checkLen; i++) {
-					if (content.charCodeAt(i) === 0) { isBinary = true; break; }
-				}
-				if (isBinary) continue;
-
-				const lines = content.split("\n");
-				// Don't count trailing empty line from final newline
-				insertions += content.endsWith("\n") ? lines.length - 1 : lines.length;
+				// Bytes, not text: Bun decodes a binary file on this thread at 140 MB/s, and a folder of screenshots froze the app.
+				const content = await readFile(`${worktreePath}/${file}`);
+				if (isProbablyBinary(content)) continue;
+				insertions += lineCount(content);
 			} catch {
 				// File might have been deleted between listing and reading
 			}

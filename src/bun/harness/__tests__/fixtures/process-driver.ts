@@ -3,6 +3,8 @@
  *   bun process-driver.ts <workDir>            → <workDir>/result.json
  *   bun process-driver.ts <workDir> abandoned  → starts one, prints its pid and dies like a killed app
  */
+import "./own-home";
+import "./refuse-real-home";
 import "./exit-with-parent";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

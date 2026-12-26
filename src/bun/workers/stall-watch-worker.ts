@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { spawn } from "../spawn";
-import { CHECK_MS, saveStall, StallJudge, stallFileText, threadSection } from "../stall-sampler";
+import { CHECK_MS, saveStall, StallJudge, stallFileText, threadSection, WATCHER_LATE, WATCHER_WOKE } from "../stall-sampler";
 import type { StallWatchJob, StallWatchReply } from "../stall-watch";
 import { bindThreadScheduling } from "../thread-scheduling";
 
@@ -38,8 +38,14 @@ async function sample(): Promise<StallWatchReply> {
 	}
 }
 
+let due = Date.now() + CHECK_MS;
 setInterval(() => {
-	if (!judge.check(Date.now()) || sampling) return;
+	const now = Date.now();
+	const late = now - due;
+	due = now + CHECK_MS;
+	if (late > Atomics.load(counter, WATCHER_LATE)) Atomics.store(counter, WATCHER_LATE, late);
+	Atomics.store(counter, WATCHER_WOKE, now | 0);
+	if (!judge.check(now) || sampling) return;
 	sampling = true;
 	void sample()
 		.catch((): StallWatchReply => ({ outcome: "failed", code: null }))

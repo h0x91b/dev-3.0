@@ -21,10 +21,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { readAllAccountLimits } from "./harness/account-limits";
+import { loadAllAccountLimits, readAllAccountLimits } from "./harness/account-limits";
 import { CLAUDE_ARTIFACT_SKILL_OVERRIDES } from "../shared/artifacts-switch";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
@@ -46,22 +47,21 @@ import type { AgentSessionStats } from "../shared/session-stats";
 import { SESSION_STATS_RECENT_MS, parseClaudeSessionStats } from "../shared/session-stats";
 import { fetchCodexRateLimitSnapshot } from "./codex-rate-limits";
 import { providerDisplayName, type CatalogProvider } from "../shared/model-catalog";
-import { loadModelCatalog, loadProviderKeys } from "./model-catalog-store";
+import { readModelCatalog, readProviderKeys } from "./model-catalog-store";
 import { loadProjects, loadTasks, loadVirtualProjects } from "./data";
 import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
-import { claudeAccountDir, claudeAccountForIdentity, listClaudeAccountDirs, listCodexAccountDirs, readClaudeConfigDirIdentity } from "./agent-accounts";
+import { type AccountsReading, readAccounts } from "./agent-accounts";
+import { ChangedFiles, eachOf, type FileFacts, filesIn } from "./changed-files";
 import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
 import { withClaudeMeasurements } from "../shared/claude-usage-evidence";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
-import { traceBlocking, traceJob } from "./stall-breadcrumbs";
+import { traceJob } from "./stall-breadcrumbs";
 import { loadSettings } from "./settings";
 
 const log = createLogger("rate-limit-monitor");
 const POLL_INTERVAL_MS = 30_000;
-/** The poll's synchronous reads, as the stall log names them. */
-const CRUMB = "rate-limit files";
 /** Avoid spawning app-server and hitting the account endpoint every poll. */
 const CODEX_LIVE_REFRESH_MS = 5 * 60_000;
 /** One usage request per Kimi provider per interval, success or not. */
@@ -171,81 +171,83 @@ export function ensureClaudeStatusLineSettings(
 	}
 }
 
-function listJsonFiles(dir: string): string[] {
-	try {
-		return readdirSync(dir).filter((name) => name.endsWith(".json"));
-	} catch {
-		return [];
-	}
+const isJson = (name: string) => name.endsWith(".json");
+
+interface ClaudeDump {
+	snapshot: AgentRateLimitSnapshot;
+	/** Undefined when the wrapper that wrote it named none. */
+	accountId: string | null | undefined;
+	configDir: string | null;
+	loginDigest: string | undefined;
 }
 
+const claudeDumps = new ChangedFiles<ClaudeDump>((text, { mtimeMs }) => {
+	const parsed = JSON.parse(text) as {
+		capturedAt?: number;
+		accountId?: unknown;
+		configDir?: unknown;
+		loginDigest?: unknown;
+		measuredAt?: unknown;
+		payload?: unknown;
+	};
+	const reading = parseClaudeStatusLinePayload(parsed.payload, typeof parsed.capturedAt === "number" ? parsed.capturedAt : mtimeMs);
+	return reading && {
+		snapshot: withClaudeMeasurements(reading, parsed.measuredAt),
+		accountId: parsed.accountId === null ? null : typeof parsed.accountId === "string" && parsed.accountId.trim() ? parsed.accountId : undefined,
+		configDir: typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null,
+		loginDigest: typeof parsed.loginDigest === "string" ? parsed.loginDigest : undefined,
+	};
+});
+
 /** Parse the dump written by `dev3 statusline`. Null when absent/corrupt. */
-export function readClaudeSnapshot(
+export async function readClaudeSnapshot(
 	dumpPath: string,
 	source: { kind: "system" } | { kind: "managed"; accountId: string } | { kind: "pinned" },
-): AgentRateLimitSnapshot | null {
+	accounts: AccountsReading,
+): Promise<AgentRateLimitSnapshot | null> {
+	const dump = await claudeDumps.read(dumpPath);
+	if (!dump) return null; // absent, torn or corrupt: keep whatever we knew before
+	const { snapshot, configDir, loginDigest: savedDigest } = dump;
 	try {
-		if (!existsSync(dumpPath)) return null;
-		const parsed = JSON.parse(readFileSync(dumpPath, "utf-8")) as {
-			capturedAt?: number;
-			accountId?: unknown;
-			configDir?: unknown;
-			loginDigest?: unknown;
-			measuredAt?: unknown;
-			payload?: unknown;
-		};
-		const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(dumpPath).mtimeMs;
-		const reading = parseClaudeStatusLinePayload(parsed.payload, capturedAt);
-		if (!reading) return null;
-		const snapshot = withClaudeMeasurements(reading, parsed.measuredAt);
-		const dumpAccountId =
-			parsed.accountId === null ? null : typeof parsed.accountId === "string" && parsed.accountId.trim() ? parsed.accountId : undefined;
 		// The legacy system file can carry the managed account that wrote it.
-		const resolvedAccountId = source.kind === "system" ? dumpAccountId : source.kind === "managed" ? source.accountId : null;
+		const resolvedAccountId = source.kind === "system" ? dump.accountId : source.kind === "managed" ? source.accountId : null;
 		const attributed = resolvedAccountId === undefined ? snapshot : { ...snapshot, accountId: resolvedAccountId };
-		const savedDigest = typeof parsed.loginDigest === "string" ? parsed.loginDigest : undefined;
-		const configDir = typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null;
 		if (source.kind === "pinned" && !configDir) return null;
 		if (configDir && !resolvedAccountId) {
 			// Older wrappers wrote managed folders as pins. Other pins share a quota by login.
 			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
 			if (managed && !savedDigest) return { ...snapshot, accountId: managed };
-			const identity = readClaudeConfigDirIdentity(configDir);
+			const identity = await accounts.identityIn(configDir);
 			const currentDigest = claudeLoginDigest(identity);
 			if (savedDigest && currentDigest && savedDigest !== currentDigest) return null;
-			const owner = managed ?? claudeAccountForIdentity(identity, savedDigest);
+			const owner = managed ?? await accounts.claudeAccountFor(identity, savedDigest);
 			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
 		}
 		if (savedDigest) {
-			const dir = resolvedAccountId ? claudeAccountDir(resolvedAccountId) : homedir();
-			const currentDigest = claudeLoginDigest(readClaudeConfigDirIdentity(dir));
+			const dir = resolvedAccountId ? accounts.claudeDir(resolvedAccountId) : homedir();
+			const currentDigest = claudeLoginDigest(await accounts.identityIn(dir));
 			// Dropping a known limit on a failed identity read makes Auto treat the account as eligible.
 			if (currentDigest && savedDigest !== currentDigest) return null;
 		}
 		return attributed;
 	} catch {
-		return null; // torn write or corrupt file — keep whatever we knew before
+		return null;
 	}
 }
 
-/** Parse one agy account dump. Null when absent, corrupt, or without a usable bucket. */
-export function readAgySnapshot(dumpPath: string): AgentRateLimitSnapshot | null {
-	try {
-		const parsed = JSON.parse(readFileSync(dumpPath, "utf-8")) as Record<string, unknown>;
-		const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(dumpPath).mtimeMs;
-		return parseAgyQuotaDump(
-			{
-				capturedAt,
-				email: typeof parsed.email === "string" && parsed.email ? parsed.email : null,
-				planTier: typeof parsed.planTier === "string" && parsed.planTier ? parsed.planTier : null,
-				quota: parsed.quota,
-			},
-			basename(dumpPath, ".json"),
-		);
-	} catch {
-		return null; // torn write or corrupt file
-	}
-}
+/** One agy account dump each. Null when absent, corrupt, or without a usable bucket. */
+const agyDumps = new ChangedFiles<AgentRateLimitSnapshot>((text, { path, mtimeMs }) => {
+	const parsed = JSON.parse(text) as Record<string, unknown>;
+	return parseAgyQuotaDump(
+		{
+			capturedAt: typeof parsed.capturedAt === "number" ? parsed.capturedAt : mtimeMs,
+			email: typeof parsed.email === "string" && parsed.email ? parsed.email : null,
+			planTier: typeof parsed.planTier === "string" && parsed.planTier ? parsed.planTier : null,
+			quota: parsed.quota,
+		},
+		basename(path, ".json"),
+	);
+});
 
 /** Drop a task's session dump once its agent exits: the file outlives the process by
  *  up to SESSION_STATS_RECENT_MS, and the card would keep reporting a session that is gone. */
@@ -258,38 +260,22 @@ export function forgetClaudeSessionDump(taskId: string, dir: string = CLAUDE_SES
 	}
 }
 
-/** Parse every per-task session dump captured within SESSION_STATS_RECENT_MS, newest first. */
-export function readClaudeSessionDumps(dir: string = CLAUDE_SESSION_STATS_DIR, now: number = Date.now()): AgentSessionStats[] {
-	let files: string[];
-	try {
-		files = readdirSync(dir).filter((f) => f.endsWith(".json"));
-	} catch {
-		return [];
-	}
-	const sessions: AgentSessionStats[] = [];
-	for (const file of files) {
-		const path = join(dir, file);
-		try {
-			if (statSync(path).mtimeMs < now - SESSION_STATS_RECENT_MS) continue;
-			const parsed = JSON.parse(readFileSync(path, "utf-8")) as {
-				capturedAt?: unknown;
-				accountId?: unknown;
-				configDir?: unknown;
-				payload?: unknown;
-			};
-			const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(path).mtimeMs;
-			if (capturedAt < now - SESSION_STATS_RECENT_MS) continue;
-			const stats = parseClaudeSessionStats(parsed.payload, basename(file, ".json"), capturedAt);
-			if (!stats) continue;
-			// The envelope identifies the login that wrote this session.
-			if (typeof parsed.accountId === "string" && parsed.accountId) stats.accountId = parsed.accountId;
-			if (typeof parsed.configDir === "string" && parsed.configDir) stats.configDir = parsed.configDir;
-			sessions.push(stats);
-		} catch {
-			// torn write or corrupt dump - skip it this round
-		}
-	}
-	return sessions.sort((a, b) => b.capturedAt - a.capturedAt);
+const sessionDumps = new ChangedFiles<AgentSessionStats>((text, { path, mtimeMs }) => {
+	const parsed = JSON.parse(text) as { capturedAt?: unknown; accountId?: unknown; configDir?: unknown; payload?: unknown };
+	const stats = parseClaudeSessionStats(parsed.payload, basename(path, ".json"), typeof parsed.capturedAt === "number" ? parsed.capturedAt : mtimeMs);
+	if (!stats) return null;
+	// The envelope identifies the login that wrote this session.
+	if (typeof parsed.accountId === "string" && parsed.accountId) stats.accountId = parsed.accountId;
+	if (typeof parsed.configDir === "string" && parsed.configDir) stats.configDir = parsed.configDir;
+	return stats;
+});
+
+/** Every per-task session dump captured within SESSION_STATS_RECENT_MS, newest first. */
+async function readClaudeSessionDumps(dir: string, now: number): Promise<AgentSessionStats[]> {
+	const oldest = now - SESSION_STATS_RECENT_MS;
+	const recent = (await filesIn(dir, isJson)).filter(({ mtimeMs }) => mtimeMs >= oldest);
+	const sessions = await eachOf(recent, ({ path }) => sessionDumps.read(path));
+	return sessions.filter((stats) => stats !== null && stats.capturedAt >= oldest).sort((a, b) => b!.capturedAt - a!.capturedAt) as AgentSessionStats[];
 }
 
 /** Statuses in which the task waits on the user, so an expiring cache is theirs to save. A hibernated task has no live cache. */
@@ -355,10 +341,6 @@ function codexHomeRoot(): string {
 	return process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 }
 
-function codexSessionsRoot(): string {
-	return join(codexHomeRoot(), "sessions");
-}
-
 interface CodexSessionRoot {
 	home: string;
 	sessions: string;
@@ -369,8 +351,8 @@ interface CodexSessionRoot {
  *  plus each managed account's per-account CODEX_HOME — per-launch account
  *  injection scatters rollouts across those, so a single root would miss the
  *  latest session whenever it ran under a non-default account. */
-function codexSessionRoots(): CodexSessionRoot[] {
-	const managed = listCodexAccountDirs().map((home) => ({ home, sessions: join(home, "sessions"), accountId: basename(home) }));
+function codexSessionRoots(managedHomes: readonly string[]): CodexSessionRoot[] {
+	const managed = managedHomes.map((home) => ({ home, sessions: join(home, "sessions"), accountId: basename(home) }));
 	const systemHome = codexHomeRoot();
 	const system = managed.find((root) => root.home === systemHome) ?? { home: systemHome, sessions: join(systemHome, "sessions"), accountId: null };
 	const roots = [system];
@@ -380,15 +362,9 @@ function codexSessionRoots(): CodexSessionRoot[] {
 	return roots;
 }
 
-function listSortedDirs(dir: string): string[] {
-	try {
-		return readdirSync(dir, { withFileTypes: true })
-			.filter((e) => e.isDirectory())
-			.map((e) => e.name)
-			.sort();
-	} catch {
-		return [];
-	}
+async function listSortedDirs(dir: string): Promise<string[]> {
+	const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+	return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }
 
 /**
@@ -396,83 +372,27 @@ function listSortedDirs(dir: string): string[] {
  * (a file named for yesterday may still be the live one), so pick by mtime
  * across the last few day directories rather than by filename alone.
  */
-export function findLatestCodexRollout(root: string = codexSessionsRoot()): string | null {
+async function findLatestCodexRollout(root: string): Promise<FileFacts | null> {
 	const dayDirs: string[] = [];
-	for (const year of listSortedDirs(root).reverse()) {
-		for (const month of listSortedDirs(join(root, year)).reverse()) {
-			for (const day of listSortedDirs(join(root, year, month)).reverse()) {
+	scan: for (const year of (await listSortedDirs(root)).reverse()) {
+		for (const month of (await listSortedDirs(join(root, year))).reverse()) {
+			for (const day of (await listSortedDirs(join(root, year, month))).reverse()) {
 				dayDirs.push(join(root, year, month, day));
-				if (dayDirs.length >= CODEX_DAY_DIRS_TO_SCAN) break;
+				if (dayDirs.length >= CODEX_DAY_DIRS_TO_SCAN) break scan;
 			}
-			if (dayDirs.length >= CODEX_DAY_DIRS_TO_SCAN) break;
 		}
-		if (dayDirs.length >= CODEX_DAY_DIRS_TO_SCAN) break;
 	}
-
-	let newest: { path: string; mtimeMs: number } | null = null;
+	let newest: FileFacts | null = null;
 	for (const dir of dayDirs) {
-		let entries: string[];
-		try {
-			entries = readdirSync(dir).filter((f) => f.startsWith("rollout-") && f.endsWith(".jsonl"));
-		} catch {
-			continue;
-		}
-		for (const file of entries) {
-			const path = join(dir, file);
-			try {
-				const mtimeMs = statSync(path).mtimeMs;
-				if (!newest || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs };
-			} catch {
-				// file vanished mid-scan
-			}
+		for (const file of await filesIn(dir, (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))) {
+			if (!newest || file.mtimeMs > newest.mtimeMs) newest = file;
 		}
 	}
-	return newest?.path ?? null;
+	return newest;
 }
 
-/** Read the tail of a file (bounded), split into lines. */
-function readTailLines(path: string, maxBytes: number): string[] {
-	const size = statSync(path).size;
-	const start = Math.max(0, size - maxBytes);
-	const length = size - start;
-	if (length <= 0) return [];
-	const fd = openSync(path, "r");
-	try {
-		const buf = Buffer.alloc(length);
-		const read = readSync(fd, buf, 0, length, start);
-		return buf.toString("utf-8", 0, read).split("\n");
-	} finally {
-		closeSync(fd);
-	}
-}
-
-/** Pick the globally-newest rollout across the given roots (default: the system
- *  root + every managed-account CODEX_HOME), so the indicator reflects whichever
- *  codex session ran most recently regardless of which account it used. Pass an
- *  explicit `root` to scan just one (used by tests). */
-export function readCodexSnapshot(root?: string, accountId?: string | null): AgentRateLimitSnapshot | null {
-	try {
-		const roots = root !== undefined ? [{ sessions: root, accountId }] : codexSessionRoots();
-		let best: { path: string; mtimeMs: number; accountId?: string | null } | null = null;
-		for (const r of roots) {
-			const rollout = findLatestCodexRollout(r.sessions);
-			if (!rollout) continue;
-			try {
-				const mtimeMs = statSync(rollout).mtimeMs;
-				if (!best || mtimeMs > best.mtimeMs) best = { path: rollout, mtimeMs, accountId: r.accountId };
-			} catch {
-				// file vanished mid-scan
-			}
-		}
-		if (!best) return null;
-		const snapshot = extractCodexSnapshotFromRolloutLines(readTailLines(best.path, CODEX_TAIL_BYTES));
-		if (!snapshot || best.accountId === undefined) return snapshot;
-		return { ...snapshot, accountId: best.accountId };
-	} catch (err) {
-		log.warn("Codex rollout scan failed", { error: String(err) });
-		return null;
-	}
-}
+/** The last limits in a rollout's tail. */
+const codexRollouts = new ChangedFiles<AgentRateLimitSnapshot>((text) => extractCodexSnapshotFromRolloutLines(text.split("\n")), CODEX_TAIL_BYTES);
 
 async function readCodexLiveSnapshot(root: CodexSessionRoot, now: number): Promise<AgentRateLimitSnapshot | null> {
 	const key = root.accountId ?? "system";
@@ -588,16 +508,12 @@ export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot
 }
 
 // An undated reading inherits the last active deadline, so apply readings in capture order.
-export function readClaudeSnapshotsInOrder(root: string, accountIds: ReadonlySet<string>): AgentRateLimitSnapshot[] {
+async function readClaudeSnapshotsInOrder(root: string, accountIds: ReadonlySet<string>, accounts: AccountsReading): Promise<AgentRateLimitSnapshot[]> {
 	// Only the dump owner distinguishes concurrent sessions. Never substitute the registry's active account.
-	const readings = [readClaudeSnapshot(claudeDumpFilePath(null, root), { kind: "system" })];
-	for (const accountId of accountIds) {
-		readings.push(readClaudeSnapshot(claudeDumpFilePath(accountId, root), { kind: "managed", accountId }));
-	}
-	const pins = join(root, CLAUDE_PIN_DUMPS);
-	for (const name of listJsonFiles(pins).sort()) {
-		readings.push(readClaudeSnapshot(join(pins, name), { kind: "pinned" }));
-	}
+	const readings = [await readClaudeSnapshot(claudeDumpFilePath(null, root), { kind: "system" }, accounts)];
+	readings.push(...await eachOf([...accountIds], (accountId) => readClaudeSnapshot(claudeDumpFilePath(accountId, root), { kind: "managed", accountId }, accounts)));
+	const pins = (await filesIn(join(root, CLAUDE_PIN_DUMPS), isJson)).sort((a, b) => (a.path < b.path ? -1 : 1));
+	readings.push(...await eachOf(pins, ({ path }) => readClaudeSnapshot(path, { kind: "pinned" }, accounts)));
 	return readings.filter((reading) => reading !== null).sort((first, second) => first.capturedAt - second.capturedAt);
 }
 
@@ -610,7 +526,8 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		return { snapshots: [], generatedAt: now };
 	}
 	const byAccount = new Map<string, AgentRateLimitSnapshot>();
-	const knownClaudeAccountIds = new Set(listClaudeAccountDirs().map((dir) => basename(dir)));
+	const accounts = await readAccounts();
+	const knownClaudeAccountIds = new Set(accounts.claudeDirs.map((dir) => basename(dir)));
 	const addSnapshot = (snapshot: AgentRateLimitSnapshot | null): void => {
 		if (!snapshot || !isRateLimitSnapshotRecent(snapshot, now)) return;
 		if (snapshot.source === "claude" && snapshot.accountId && !knownClaudeAccountIds.has(snapshot.accountId)) return;
@@ -620,37 +537,31 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
-	traceBlocking(CRUMB, () => readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds)).forEach(addSnapshot);
+	(await readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds, accounts)).forEach(addSnapshot);
 
-	for (const name of listJsonFiles(AGY_RATE_LIMITS_DIR)) addSnapshot(readAgySnapshot(join(AGY_RATE_LIMITS_DIR, name)));
+	for (const { path } of await filesIn(AGY_RATE_LIMITS_DIR, isJson)) addSnapshot(await agyDumps.read(path));
 
 	// Codex sessions are naturally partitioned by CODEX_HOME. Enrich only roots
 	// with a rollout written in the activity window; querying app-server itself
 	// must not make an idle account look active.
-	for (const root of codexSessionRoots()) {
-		const latestRollout = traceBlocking(CRUMB, () => findLatestCodexRollout(root.sessions));
-		if (!latestRollout) continue;
-		let rolloutMtime = 0;
-		try {
-			rolloutMtime = statSync(latestRollout).mtimeMs;
-		} catch {
-			continue;
-		}
-		if (rolloutMtime < now - RATE_LIMIT_ACTIVITY_WINDOW_MS) continue;
-		const rollout = traceBlocking(CRUMB, () => readCodexSnapshot(root.sessions, root.accountId));
+	for (const root of codexSessionRoots(accounts.codexDirs)) {
+		const latest = await findLatestCodexRollout(root.sessions);
+		if (!latest || latest.mtimeMs < now - RATE_LIMIT_ACTIVITY_WINDOW_MS) continue;
+		const read = await codexRollouts.read(latest.path);
+		const rollout = read && { ...read, accountId: root.accountId };
 		const live = await readCodexLiveSnapshot(root, now);
 		const combined = mergeCodexRateLimitSnapshots(rollout, live);
 		if (combined) {
 			const parsedActivityAt = rollout ? rateLimitActivityAt(rollout) : 0;
-			combined.activeAt = Math.max(Number.isFinite(parsedActivityAt) ? parsedActivityAt : 0, rolloutMtime);
+			combined.activeAt = Math.max(Number.isFinite(parsedActivityAt) ? parsedActivityAt : 0, latest.mtimeMs);
 			addSnapshot(combined);
 		}
 	}
 
-	const usageProviders = loadModelCatalog().providers.filter(
+	const usageProviders = (await readModelCatalog()).providers.filter(
 		(p) => p.kind === "custom" && p.usageSource === "kimi-code" && p.baseUrl?.trim(),
 	);
-	const keys = usageProviders.length > 0 ? loadProviderKeys() : {};
+	const keys = usageProviders.length > 0 ? await readProviderKeys() : {};
 	const tracked = usageProviders.filter((p) => keys[p.id]?.trim());
 	for (const id of kimiConfigStamps.keys()) {
 		if (!tracked.some((p) => p.id === id)) forgetKimiProvider(id);
@@ -663,7 +574,13 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	const snapshots = [...byAccount.values()].sort(
 		(a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a),
 	);
-	const sessions = await attachTaskIdentity(traceBlocking(CRUMB, () => readClaudeSessionDumps(CLAUDE_SESSION_STATS_DIR, now)));
+	const sessions = await attachTaskIdentity(await readClaudeSessionDumps(CLAUDE_SESSION_STATS_DIR, now));
+	let dev3Agent: AgentRateLimitSnapshot[];
+	let pushes: number;
+	do {
+		pushes = dev3AgentPushes;
+		dev3Agent = (await loadAllAccountLimits()).map((snapshot) => withElapsedResets(snapshot, now));
+	} while (pushes !== dev3AgentPushes); // A push in between read newer limits than these.
 	const report: AgentRateLimitsReport = {
 		snapshots,
 		sessions,
@@ -673,7 +590,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 			source: "kimi-code",
 			...(keys[p.id]?.trim() ? {} : { missingKey: true }),
 		})),
-		dev3Agent: dev3AgentSnapshots(now),
+		dev3Agent,
 		generatedAt: now,
 	};
 	cachedReport = report;
@@ -685,8 +602,11 @@ function dev3AgentSnapshots(now: number): AgentRateLimitSnapshot[] {
 	return readAllAccountLimits().map((snapshot) => withElapsedResets(snapshot, now));
 }
 
+let dev3AgentPushes = 0;
+
 /** Shows a change in the dev3 Agent accounts' stored limits now, not at the next poll. */
 export function pushDev3AgentLimits(): void {
+	dev3AgentPushes++;
 	if (!cachedReport || !pushMessageFn) return;
 	const report = { ...cachedReport, dev3Agent: dev3AgentSnapshots(Date.now()) };
 	const key = reportKey(report);
