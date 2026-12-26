@@ -11,6 +11,7 @@ import type { LaunchAfter, ScheduledLaunch } from "./agent-launch";
 import type { ScheduledMessage, TaskMessageDraft } from "./scheduled-messages";
 import type { KeepAliveState } from "./keep-alive";
 import type { PrWatch } from "../pr-watch";
+import type { AwaitedApproval } from "../agent-approval";
 import type { LiveArtifact, SharedArtifact, SharedImage } from "./shared-media";
 import type { ScriptPlacement } from "./package-scripts";
 import type { MergeCompletionPromptState, PreparingStage, TaskSessionState } from "./task-lifecycle";
@@ -528,6 +529,8 @@ export interface Task {
 	 * watched PR event happens, then removes the watch. At most one per kind.
 	 */
 	prWatches?: PrWatch[] | null;
+	/** Approval requests this task's dev3 conversations asked for and do not wait on; see {@link AwaitedApproval}. */
+	awaitedApprovals?: AwaitedApproval[] | null;
 	/**
 	 * Cumulative wall-clock time (ms) the task has spent in each status,
 	 * finalized on every status transition (see `applyTaskUpdate` in data.ts).

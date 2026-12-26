@@ -1744,7 +1744,7 @@ function applyTaskUpdate(
 		...(currentTask.usageLimit && (renderedColumnChanged || updates.hibernated) ? { usageLimit: undefined } : {}),
 		...updates,
 		...(lifecycleStartedAt ? { lifecycleStartedAt } : {}),
-		...(endsTask ? { prWatches: null } : {}),
+		...(endsTask ? { prWatches: null, ...(currentTask.awaitedApprovals ? { awaitedApprovals: null } : {}) } : {}),
 	};
 
 	// When the builtin status changes, finalize the wall-clock spent in the status

@@ -113,14 +113,13 @@ export function toWatchMemoryOp(
 			return { kind: "unsnooze" };
 		case "ack": {
 			if ("all" in op) {
-				if (observed.events.length === 0) throw new WatchMemoryError("The task has no observed events to acknowledge.");
 				return { kind: "ack", events: observed.events };
 			}
-			const events = op.events.map(({ id, version }) => {
-				if (version) return { id, version };
+			// An event that is over between the digest and the ack leaves nothing to acknowledge.
+			const events = op.events.flatMap(({ id, version }) => {
+				if (version) return [{ id, version }];
 				const seen = observed.events.find((event) => event.id === id);
-				if (!seen) throw new WatchMemoryError(`Event "${id}" is not observed on the task now; name its version as ${id}@<version>.`);
-				return seen;
+				return seen ? [seen] : [];
 			});
 			return { kind: "ack", events };
 		}

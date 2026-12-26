@@ -8,7 +8,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: () => push,
 }));
 vi.mock("../data", () => ({ getTask: vi.fn(), updateTaskWith: vi.fn() }));
-vi.mock("../git", () => ({ isRefMergedInto: vi.fn(), getRemoteBranchTips: vi.fn(), getCurrentBranch: vi.fn(), commitExists: vi.fn() }));
+vi.mock("../git", () => ({ isRefMergedInto: vi.fn(), getRemoteBranchTips: vi.fn(), getCurrentBranch: vi.fn(), commitExists: vi.fn(), wasCheckedOut: vi.fn(async () => true) }));
 vi.mock("../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: vi.fn(), liveAgentPaneIds: vi.fn() }));
 vi.mock("../scheduled-message-scheduler", () => ({ sendMessageImmediately: vi.fn() }));
 vi.mock("../settings", () => ({ loadSettings: vi.fn() }));
@@ -131,6 +131,18 @@ describe("runPrWatches", () => {
 	describe("the merged message", () => {
 		const merged = { ...greenSample, state: "MERGED" };
 		const sentText = () => vi.mocked(sendMessageImmediately).mock.calls[0][1];
+
+		it("does not say the task is done, or that no watch is left, while another PR of the task is open and watched", async () => {
+			current = task({
+				prNumber: 7, prUrl: URL, prWatches: [watch("merged"), watch("merged", { id: "first", prNumber: 5, pinned: true })],
+				pullRequests: [{ number: 5, url: "https://github.com/acme/app/pull/5", state: "OPEN", firstSeenAt: "" }, { number: 7, url: URL, state: "OPEN", firstSeenAt: "" }],
+			});
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+			expect(sentText()).toContain("Still watching <pr:5>.");
+			expect(sentText()).not.toContain("No watch is left");
+			expect(sentText()).toContain("another open PR");
+			expect(lastStoredWatches()).toHaveLength(1);
+		});
 
 		it("says completion waits for local work when the merged PR does not cover the worktree head", async () => {
 			await runPrWatches(project, "t1", merged, URL, Date.now(), false);

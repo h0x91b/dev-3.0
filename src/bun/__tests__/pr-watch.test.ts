@@ -29,6 +29,7 @@ function fakeGit(opts: { ancestors?: Array<[string, string]>; tips?: string[]; m
 		tips: opts.tips ?? [],
 		ambiguous: opts.ambiguous ?? false,
 		hasCommit: async (sha) => !(opts.missing ?? []).includes(sha),
+		isOwnCommit: async (sha) => !(opts.missing ?? []).includes(sha),
 		isAncestor: async (a, d) => ancestors.some(([x, y]) => x === a && y === d),
 	};
 }
@@ -141,6 +142,37 @@ describe("subscribers of one PR", () => {
 		expect(upsertPrWatch([owner], reviewer).map((w) => w.id)).toEqual(["owner", "reviewer"]);
 		const again = watch("merged", { id: "owner-2", author: author("%1") });
 		expect(upsertPrWatch([owner, reviewer], again).map((w) => w.id)).toEqual(["reviewer", "owner-2"]);
+	});
+});
+
+describe("what an open PR says besides its CI", () => {
+	const look = (held: PrWatch, over: Partial<PrWatchSample>, git = fakeGit()) => evaluatePrWatches([held], sample({ checks: [], ...over }), git, NOW);
+
+	it("tells a merge conflict once, not again while GitHub recomputes, and tells the next one", async () => {
+		let held = watch("merged");
+		const told: unknown[] = [];
+		for (const mergeable of ["MERGEABLE", "CONFLICTING", "UNKNOWN", "CONFLICTING", "MERGEABLE", "CONFLICTING"]) {
+			const out = await look(held, { mergeable });
+			told.push(...notices(out));
+			[held] = applyPrWatchOutcome([held], out);
+		}
+		expect(told).toEqual([{ kind: "conflict" }, { kind: "conflict" }]);
+	});
+
+	it("tells when a draft becomes ready, and somebody else's push but not the agent's own", async () => {
+		const [draft] = applyPrWatchOutcome([watch("merged")], await look(watch("merged"), { isDraft: true }));
+		expect(notices(await look(draft, { isDraft: false }))).toEqual([{ kind: "ready" }]);
+		expect(notices(await look(watch("merged"), { headRefOid: NEWER }, fakeGit({ missing: [NEWER] })))).toEqual([{ kind: "new-commits", sha: NEWER }]);
+		expect(notices(await look(watch("merged"), { headRefOid: NEWER }))).toEqual([]);
+	});
+
+	it("keeps the first PR's watch when the task opens a second one, whichever way dev3 learns of it", async () => {
+		const first = watch("merged", { tipsAtSubscribe: [HEAD] });
+		const [kept, added] = upsertPrWatch([first], watch("merged", { id: "second", prNumber: 8 }));
+		expect(kept).toMatchObject({ id: "w-merged", prNumber: 7, pinned: true });
+		expect(added).toMatchObject({ prNumber: 8 });
+		const seen = applyPrWatchOutcome([first], await evaluatePrWatches([first], sample({ number: 8 }), fakeGit()));
+		expect(seen).toEqual([expect.objectContaining({ prNumber: 7, pinned: true })]);
 	});
 });
 

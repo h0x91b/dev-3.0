@@ -98,7 +98,7 @@ export async function handlePrWatch(args: ParsedArgs, socketPath: string, contex
 	}
 	const data = resp.data as { prNumber: number; pinned?: boolean; unidentifiedSubscriber?: string };
 	const whose = data.pinned ? " (not this task's own PR)" : "";
-	process.stdout.write(`Watching ${formatPrRef(data.prNumber)}${whose} until ${WATCH_SUMMARY[until]} — dev3 will message this agent. No need to poll gh.\n`);
+	process.stdout.write(`Watching ${formatPrRef(data.prNumber)}${whose} until ${WATCH_SUMMARY[until]} — dev3 will message this agent, also when it leaves draft, gets new commits or a merge conflict. No need to poll gh.\n`);
 	if (data.unidentifiedSubscriber) {
 		process.stdout.write(`Subscriber not identified (${data.unidentifiedSubscriber}); the notice goes to the task's only live agent and waits while several agents run.\n`);
 	}

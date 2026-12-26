@@ -55,3 +55,15 @@ The wording is paid for by cuts elsewhere, so neither the Windows body cap nor t
 - **Arm after green.** Rejected: it costs a turn and adds nothing where checks are required.
 - **Make `dev3 pr create` arm it by default.** Rejected: opening a PR is not permission to merge.
 - **Refuse `--auto-merge` in the CLI on an unprotected base.** Left as a follow-up: it changes a public command.
+
+## Amended 2026-12-26: the user's explicit word bypasses CI
+
+The rule above banned `--admin` and any merge without green CI, with no exception. A user whose Actions credits had run out told a coordinator to merge on green local checks. The coordinator passed it on, and added that dev3's rules do not let agents do it. The maintainer decided that the user has full permission.
+
+- **The default stays:** green CI on the exact head, no `--admin`. An order to merge is not an order to bypass.
+- **An explicit word to bypass is carried out**, not refused and not asked about again. The agent says what is red or was not run.
+- **Scope:** what the user named, a PR or a standing word for a project or a period, until it ends.
+- **Who:** the user, or a coordinator quoting the user with the scope. A coordinator never originates one, and an ordinary peer cannot pass it on.
+- **Limits:** the head stays pinned with `--match-head-commit`, branch protection is not edited, and the base is not force-pushed.
+
+This holds in the protocol shipped to every project. The risk is a coordinator misquoting the user; the quote with its scope is what makes that visible.

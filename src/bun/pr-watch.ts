@@ -1,5 +1,5 @@
 import type { PRCheckInfo } from "../shared/types";
-import { prWatchLabel, type PrStatusNotice, type PrWatch } from "../shared/pr-watch";
+import type { PrStatusNotice, PrWatch } from "../shared/pr-watch";
 import { ACTIVE_PROJECT_PENDING_PR_INTERVAL_MS } from "./rpc-handlers/git-poll-throttle";
 import { summarizeChecks } from "./rpc-handlers/pr-status";
 
@@ -13,6 +13,9 @@ export interface PrWatchSample {
 	state?: string | null;
 	headRefOid: string | null;
 	checks: PRCheckInfo[];
+	isDraft?: boolean | null;
+	/** GitHub's `mergeable`: MERGEABLE, CONFLICTING, or UNKNOWN while it computes. */
+	mergeable?: string | null;
 }
 
 /** What the verdict needs from the local repository. */
@@ -25,6 +28,8 @@ export interface PrWatchGit {
 	hasCommit(sha: string): Promise<boolean>;
 	/** True when `ancestor` is an ancestor of `descendant`; false too when either commit is unknown here. */
 	isAncestor(ancestor: string, descendant: string): Promise<boolean>;
+	/** Did this task's own work produce the commit? Its own push is not news to it. */
+	isOwnCommit(sha: string): Promise<boolean>;
 }
 
 export interface PrWatchOutcome {
@@ -33,14 +38,14 @@ export interface PrWatchOutcome {
 	/** Watches that fired and are done. */
 	removeIds: string[];
 	/** Watches that stay, with the fields that moved. */
-	patches: Record<string, Partial<Pick<PrWatch, "headSha" | "failedNotifiedHead" | "ciSeen" | "closedSeenAt" | "tipsAtSubscribe">>>;
+	patches: Record<string, Partial<Pick<PrWatch, "headSha" | "failedNotifiedHead" | "ciSeen" | "closedSeenAt" | "tipsAtSubscribe" | "pinned" | "draft" | "conflictNotified">>>;
 }
 
 /**
  * Judge a task's watches against one polled PR. A merge or close is a fact about the
  * PR whatever its head; a close is told only once a later poll still sees it, because
- * GitHub can show a PR being merged as CLOSED first. A watch whose PR is no longer the
- * branch's open PR ends.
+ * GitHub can show a PR being merged as CLOSED first. When the branch has a new open PR,
+ * the watches on the earlier one stay and follow it by number.
  *
  * For CI the verdict is only about a head that is really the PR's now. With remote tips
  * known, a sample head this repository has must equal a tip or descend from one, else it
@@ -63,8 +68,7 @@ export async function evaluatePrWatches(
 	const state = sample.state?.toUpperCase();
 	if (state === "OPEN") {
 		for (const watch of watches.filter((w) => w.prNumber !== sample.number)) {
-			outcome.fired.push({ watch, notice: { kind: "replaced", oldNumber: watch.prNumber, until: prWatchLabel(watch) } });
-			outcome.removeIds.push(watch.id);
+			outcome.patches[watch.id] = FOLLOW_BY_NUMBER;
 		}
 	}
 	const mine = watches.filter((watch) => watch.prNumber === sample.number);
@@ -86,7 +90,11 @@ export async function evaluatePrWatches(
 		return outcome;
 	}
 	if (state === "OPEN") {
-		for (const watch of mine.filter((w) => w.closedSeenAt !== undefined)) outcome.patches[watch.id] = { closedSeenAt: undefined };
+		for (const watch of mine) {
+			const change = openPrChange(watch, sample);
+			if (Object.keys(change.patch).length > 0) outcome.patches[watch.id] = change.patch;
+			for (const notice of change.notices) outcome.fired.push({ watch, notice });
+		}
 	}
 	const head = sample.headRefOid;
 	if (state !== "OPEN" || !head || git.ambiguous) return outcome;
@@ -105,6 +113,7 @@ export async function evaluatePrWatches(
 			// With a known tip the freshness check above already filters lagging samples.
 			if (git.tips.length === 0 && (await git.isAncestor(head, watch.headSha))) continue;
 			outcome.patches[watch.id] = { ...outcome.patches[watch.id], headSha: head, tipsAtSubscribe: undefined };
+			if (!(await git.isOwnCommit(head))) outcome.fired.push({ watch, notice: { kind: "new-commits", sha: head } });
 		}
 		const sameLook = watch.ciSeen?.head === head && watch.ciSeen.total === total;
 		const confirmed = ciDone && sameLook && now - (watch.ciSeen?.at ?? 0) >= PR_WATCH_CONFIRM_GAP_MS;
@@ -127,6 +136,28 @@ export async function evaluatePrWatches(
 	return outcome;
 }
 
+/** An own PR the branch moved on from: its watch goes on by number, as a `--pr` one does. */
+const FOLLOW_BY_NUMBER = { pinned: true, tipsAtSubscribe: undefined } as const;
+
+/** What an open PR says besides its CI: it left draft, or it stopped being mergeable. */
+function openPrChange(watch: PrWatch, sample: PrWatchSample): { patch: PrWatchOutcome["patches"][string]; notices: PrStatusNotice[] } {
+	const patch: PrWatchOutcome["patches"][string] = {};
+	const notices: PrStatusNotice[] = [];
+	if (watch.closedSeenAt !== undefined) patch.closedSeenAt = undefined;
+	if (sample.isDraft === true && !watch.draft) patch.draft = true;
+	if (sample.isDraft === false && watch.draft) {
+		patch.draft = undefined;
+		notices.push({ kind: "ready" });
+	}
+	// UNKNOWN is GitHub still computing: it neither raises a conflict nor clears one.
+	if (sample.mergeable === "CONFLICTING" && !watch.conflictNotified) {
+		patch.conflictNotified = true;
+		notices.push({ kind: "conflict" });
+	}
+	if (sample.mergeable === "MERGEABLE" && watch.conflictNotified) patch.conflictNotified = undefined;
+	return { patch, notices };
+}
+
 /** The watch list after `outcome`, applied to whatever the task holds now. */
 export function applyPrWatchOutcome(watches: readonly PrWatch[], outcome: Pick<PrWatchOutcome, "removeIds" | "patches">): PrWatch[] {
 	return watches
@@ -138,24 +169,21 @@ export function applyPrWatchOutcome(watches: readonly PrWatch[], outcome: Pick<P
  * A pinned PR has no local remote refs to trust: GitHub's head is the PR's head, a
  * changed head is a new push to follow, and no commit needs to exist here.
  */
-export const PINNED_PR_WATCH_GIT: PrWatchGit = {
+export const PINNED_PR_WATCH_GIT: Omit<PrWatchGit, "isOwnCommit"> = {
 	tips: [],
 	ambiguous: false,
 	hasCommit: async () => false,
 	isAncestor: async () => false,
 };
 
-/** The PR a watch follows: the branch's PR (whatever its number) or one pinned number. */
-function watchTarget(watch: PrWatch): number | "branch" {
-	return watch.pinned ? watch.prNumber : "branch";
-}
-
 /**
- * Add `next`, replacing the watch of the same stored kind on the same PR made from the same pane.
+ * Add `next`, replacing the watch of the same stored kind on the same PR made from the same pane or conversation.
  * Keyed by pane, not process: an agent resumed in its pane replaces its own old watch; other panes' watches stay.
+ * A branch has one open PR at a time, so a new branch watch leaves the ones on its earlier PRs following by number.
  */
 export function upsertPrWatch(watches: readonly PrWatch[], next: PrWatch): PrWatch[] {
 	const sameSlot = (watch: PrWatch) =>
-		watch.until === next.until && watchTarget(watch) === watchTarget(next) && watch.author?.paneId === next.author?.paneId;
-	return [...watches.filter((watch) => !sameSlot(watch)), next];
+		watch.until === next.until && watch.prNumber === next.prNumber && watch.author?.paneId === next.author?.paneId && watch.chatId === next.chatId;
+	const kept = watches.filter((watch) => !sameSlot(watch));
+	return [...(next.pinned ? kept : kept.map((watch) => (watch.pinned || watch.prNumber === next.prNumber ? watch : { ...watch, ...FOLLOW_BY_NUMBER }))), next];
 }

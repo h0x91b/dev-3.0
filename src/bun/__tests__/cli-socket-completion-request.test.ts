@@ -12,6 +12,7 @@ vi.mock("../data", () => ({
 	getTask: vi.fn(),
 	addTask: vi.fn(),
 	updateTask: vi.fn(),
+	updateTaskWith: vi.fn(),
 	updateProject: vi.fn(),
 }));
 
@@ -87,6 +88,11 @@ vi.mock("node:fs", () => ({
 	accessSync: vi.fn(),
 }));
 
+vi.mock("../scheduled-message-scheduler", async (original) => ({
+	...(await original<typeof import("../scheduled-message-scheduler")>()),
+	sendMessageImmediately: vi.fn(async () => ({ status: "delivered", spilledPath: null, messageId: "m" })),
+}));
+
 // The decline is judged against the task's merge; the judgement itself is tested in rpc-handlers.test.ts.
 vi.mock("../lifecycle/activities", () => ({
 	settleDeclinedCompletionMerge: vi.fn(async () => "not-merged"),
@@ -94,7 +100,10 @@ vi.mock("../lifecycle/activities", () => ({
 
 import * as data from "../data";
 import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
-import { listPendingAgentRequests, resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
+import { listPendingAgentRequests, resolveAgentRequest, withdrawCompletionRequest, _resetAgentRequestsForTests } from "../agent-requests";
+import { announceLostApprovals } from "../cli-socket/approval-answers";
+import { dev3AgentProofEnv } from "../harness-sender";
+import { sendMessageImmediately } from "../scheduled-message-scheduler";
 
 const { handleRequest } = await import("../cli-socket-server");
 
@@ -211,6 +220,68 @@ describe("task.requestCompletion", () => {
 		const [respA, respB] = await Promise.all([first, second]);
 		expect(respA.data).toEqual({ approved: false });
 		expect(respB.data).toEqual({ approved: false });
+	});
+});
+
+describe("task.requestCompletion from a dev3 Agent chat", () => {
+	let current: Task;
+	const push = vi.fn();
+	const told = () => vi.mocked(sendMessageImmediately).mock.calls.map(([, text]) => text);
+	const ask = (over: Record<string, unknown> = {}) => handleRequest(makeRequest({
+		taskId: current.id, projectId: "proj-1", sourceTaskId: current.id, detach: true, sourceDev3Proof: dev3AgentProofEnv(current.id).DEV3_AGENT_PROOF, ...over,
+	}));
+
+	beforeEach(() => {
+		current = makeTask({ agentId: "builtin-dev3", status: "review-by-user" });
+		setupTask(current);
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.getTask).mockImplementation(async () => current);
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _id, change) => {
+			const { updates, result } = change(current);
+			current = { ...current, ...updates };
+			return { task: current, result };
+		});
+		vi.mocked(getPushMessage).mockReturnValue(push);
+	});
+
+	it("returns at once, joins a repeated ask, and tells the chat a decline or a withdrawal exactly once", async () => {
+		expect((await ask()).data).toEqual({ pending: true });
+		expect((await ask()).data).toEqual({ pending: true });
+		expect(told()).toEqual([]);
+		resolveAgentRequest(listPendingAgentRequests("complete")[0].requestId, { approved: false });
+		await vi.waitFor(() => expect(told()).toEqual([expect.stringContaining("declined to complete this task")]));
+		await vi.waitFor(() => expect(current.awaitedApprovals).toBeNull());
+
+		await ask();
+		withdrawCompletionRequest(current.id);
+		await vi.waitFor(() => expect(told()).toHaveLength(2));
+		expect(told()[1]).toContain("was withdrawn");
+		expect(moveTask).not.toHaveBeenCalled();
+	});
+
+	it("carries out an approval nobody waits for, and sends the ended chat nothing", async () => {
+		vi.mocked(moveTask).mockImplementation(async () => (current = { ...current, status: "completed" }));
+		await ask();
+		resolveAgentRequest(listPendingAgentRequests("complete")[0].requestId, { approved: true });
+		await vi.waitFor(() => expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: current.id, newStatus: "completed" })));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(told()).toEqual([]);
+	});
+
+	it("keeps an unproven caller waiting on its connection", async () => {
+		const answer = ask({ sourceDev3Proof: "0".repeat(64) });
+		await vi.waitFor(() => expect(listPendingAgentRequests("complete")).toHaveLength(1));
+		resolveAgentRequest(listPendingAgentRequests("complete")[0].requestId, { approved: false });
+		expect((await answer).data).toEqual({ approved: false });
+		expect(told()).toEqual([]);
+	});
+
+	it("says after a restart that the request is gone, and says it once", async () => {
+		await ask();
+		current = { ...current, awaitedApprovals: current.awaitedApprovals!.map((each) => ({ ...each, pid: 999_999_999 })) };
+		await announceLostApprovals(makeProject(), current);
+		await announceLostApprovals(makeProject(), current);
+		expect(told()).toEqual([expect.stringContaining("the request is gone")]);
 	});
 });
 

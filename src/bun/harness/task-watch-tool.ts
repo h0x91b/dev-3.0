@@ -137,7 +137,6 @@ export function checkTaskWatchCall(params: HarnessTaskWatchCall): HarnessTaskWat
 	if (!TASK_WATCH_ACTIONS.includes(params.action)) throw new Error(`task_watch: unknown action "${String(params.action)}"`);
 	const task = params.task?.trim();
 	if (TARGETED.has(params.action) && !task) throw new Error(`task_watch ${params.action} needs a task, such as seq:123`);
-	if (params.action === "ack" && !params.all && !params.events?.length) throw new Error("task_watch ack needs events, or all: true");
 	if (params.action === "snooze" && params.for && params.until) throw new Error("task_watch snooze takes for or until, not both");
 	if (params.action === "set" && [params.expect, params.next, params.nextCheck, params.hold, params.dependsOn?.length, params.clear?.length].every((value) => value === undefined || value === 0)) {
 		throw new Error("task_watch set needs at least one of expect, next, nextCheck, hold, dependsOn or clear");

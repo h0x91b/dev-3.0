@@ -136,10 +136,8 @@ describe("dev3 events in a user-role turn", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: prStatus, at: "" }]));
 		renderView();
 		const pr = await screen.findByTestId("harness-event-pr-status");
-		expect(pr).not.toHaveTextContent("dev3 leaves completing");
+		expect(within(pr).queryByTestId("harness-event-details")).toBeNull();
 		await user.click(within(pr).getByTestId("harness-event-toggle"));
-		expect(pr).toHaveTextContent("To the agent:");
-		expect(pr).toHaveTextContent("dev3 leaves completing this task to you");
 		expect(within(pr).getByTestId("harness-event-pr-url")).toHaveAttribute("href", URL);
 		expect(within(pr).getByTestId("harness-event-pr-next-step")).toHaveTextContent("To the agent: The PR is finished: do not watch it again.");
 		await user.click(within(pr).getByTestId("harness-event-original-toggle"));

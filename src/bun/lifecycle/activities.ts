@@ -740,6 +740,8 @@ async function pollPinnedPrWatches(project: Project, task: Task): Promise<void> 
 			state: typeof pr.state === "string" ? pr.state.toUpperCase() : null,
 			headRefOid: typeof pr.headRefOid === "string" ? pr.headRefOid : null,
 			checks: normalizeChecks(pr.statusCheckRollup),
+			isDraft: typeof pr.isDraft === "boolean" ? pr.isDraft : null,
+			mergeable: typeof pr.mergeable === "string" ? pr.mergeable.toUpperCase() : null,
 		};
 		startPrWatchRun(task.id, runPrWatches(project, task.id, sample, typeof pr.url === "string" ? pr.url : "", result.checkedAt, false, prNumber));
 	}));
@@ -846,7 +848,7 @@ export async function reportTaskPrStatus(
 	const mergeCoversHead = matchesBranch && mergeState.state === "MERGED" ? await mergedPrCoversHead(project, task, pr) : undefined;
 	if (branchPrWatches(task.prWatches).length > 0) {
 		const headRefOid = typeof pr.headRefOid === "string" ? pr.headRefOid : null;
-		startPrWatchRun(task.id, runPrWatches(project, task.id, { number: prNumber, state: mergeState.state, headRefOid, checks }, prUrl ?? "", checkedAt, mergeCoversHead === true));
+		startPrWatchRun(task.id, runPrWatches(project, task.id, { number: prNumber, state: mergeState.state, headRefOid, checks, isDraft, mergeable: mergeState.mergeable }, prUrl ?? "", checkedAt, mergeCoversHead === true));
 	}
 	// Fresh read: the poll's snapshot may predate a watch added since. The reviewed
 	// PR's merge is the merge watcher's to offer, never this own-PR path's.

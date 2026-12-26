@@ -237,7 +237,15 @@ export async function handleMessage(
 			queuedInClaude?: boolean;
 			takenByClaude?: boolean;
 			resolution?: ReminderResolution;
+			routedTo?: { ref: string; title: string; role: string };
+			keptForUser?: { noteId: string };
 		} & ReminderOutcome;
+		if (data.keptForUser) {
+			if (json) process.stdout.write(`${JSON.stringify({ status: "kept-for-user", messageId: null, noteId: data.keptForUser.noteId })}\n`);
+			else process.stdout.write(`That task has finished and no live task above it can take the message, so it is kept for the user as note ${data.keptForUser.noteId.slice(0, 8)} on this task, and they are notified. Do not send it again.\n`);
+			return;
+		}
+		if (data.routedTo && !json) process.stdout.write(`That task has finished, so the message goes to its live ${data.routedTo.role} ${data.routedTo.ref} instead ("${data.routedTo.title}"). Report there from now on.\n`);
 		const shortId = data.taskId.slice(0, 8);
 		const role = data.agentRole ? AGENT_ROLE_LABELS[data.agentRole] : undefined;
 		const recipient = data.paneId ? ` (${role ? `${role}, ` : ""}pane ${data.paneId})` : "";
@@ -252,6 +260,7 @@ export async function handleMessage(
 				...(data.heldBehindPrompt ? { heldBehindPrompt: true } : {}),
 				...(data.queuedForHarness ? { queuedForHarness: true } : {}),
 				...(data.queuedInClaude ? { queuedInClaude: true } : {}),
+				...(data.routedTo ? { routedTo: data.routedTo.ref } : {}),
 			})}\n`);
 			if (data.status === "unconfirmed") process.exit(CLI_EXIT_CODE_DELIVERY_UNCONFIRMED);
 			return;

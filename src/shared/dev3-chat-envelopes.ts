@@ -27,6 +27,9 @@ export type PrNoticeView =
 	| { kind: "closed"; ref: string }
 	| { kind: "ci-passed"; ref: string; sha: string; total: number }
 	| { kind: "ci-failed"; ref: string; sha: string; failed: number; total: number; guidance: string }
+	| { kind: "conflict" | "ready"; ref: string }
+	| { kind: "new-commits"; ref: string; sha: string }
+	/** Written by dev3 before December 2026; saved chats still hold it. */
 	| { kind: "replaced"; ref: string; guidance: string }
 	| { kind: "other"; text: string };
 
@@ -39,8 +42,8 @@ export interface PrStatusEvent {
 	url: string | null;
 	/** dev3's hint on which watch to start next (`prNextStepSentence`); null when the block has none. */
 	nextStep: string | null;
-	/** The watches left after this event; null when the block has no watch line. */
-	watch: { remaining: string[] } | null;
+	/** The watches left after this event, on this PR and on others; null when the block has no watch line. */
+	watch: { remaining: string[]; otherPrs: string[] } | null;
 }
 
 export type BoardActivity =
@@ -125,6 +128,9 @@ const PR_SENTENCES: Array<[RegExp, (m: RegExpExecArray) => PrNoticeView]> = [
 	[new RegExp(String.raw`^(${PR_TOKEN}) closed without merge\.$`), (m) => ({ kind: "closed", ref: m[1] })],
 	[new RegExp(String.raw`^(${PR_TOKEN}): CI finished on ([0-9a-f]{7,40}): all (\d+) checks GitHub listed passed\.$`), (m) => ({ kind: "ci-passed", ref: m[1], sha: m[2], total: Number(m[3]) })],
 	[new RegExp(String.raw`^(${PR_TOKEN}): CI finished on ([0-9a-f]{7,40}): (\d+) of (\d+) checks GitHub listed failed;\s*(.*)$`), (m) => ({ kind: "ci-failed", ref: m[1], sha: m[2], failed: Number(m[3]), total: Number(m[4]), guidance: m[5] })],
+	[new RegExp(String.raw`^(${PR_TOKEN}) has merge conflicts with its base branch: .+$`), (m) => ({ kind: "conflict", ref: m[1] })],
+	[new RegExp(String.raw`^(${PR_TOKEN}) left draft and is ready for review\.$`), (m) => ({ kind: "ready", ref: m[1] })],
+	[new RegExp(String.raw`^(${PR_TOKEN}) has new commits; its head is now ([0-9a-f]{7,40})\.$`), (m) => ({ kind: "new-commits", ref: m[1], sha: m[2] })],
 	[new RegExp(String.raw`^(${PR_TOKEN}) is no longer this branch's open PR; watch ended\.\s*(.*)$`), (m) => ({ kind: "replaced", ref: m[1], guidance: m[2] })],
 ];
 
@@ -132,7 +138,10 @@ const WATCH_COMMAND = "`dev3 pr watch [^`]*`";
 const NEXT_STEP_LINE = new RegExp(
 	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|The merge watch also covers your next push\. .+ run ${WATCH_COMMAND}\.|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
 );
-const WATCH_LINE = /^(?:Watch until (.+) stays active\.|No watch is left\.) Act per your task rules\.$/;
+const PR_LIST = String.raw`${PR_TOKEN}(?:, ${PR_TOKEN})*`;
+const WATCH_LINE = new RegExp(
+	String.raw`^(?:Watch until ([^.]+) stays active\. )?(?:Still watching (${PR_LIST})\. )?(?:No watch is left\. )?(?:Open without a watch: ${PR_LIST}\. )?Act per your task rules\.$`,
+);
 const PULL_URL = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d{1,9}$/;
 
 function prStatus(inner: string[], raw: string): PrStatusEvent | null {
@@ -141,7 +150,8 @@ function prStatus(inner: string[], raw: string): PrStatusEvent | null {
 	const watchMatch = lines.length ? WATCH_LINE.exec(lines[lines.length - 1]) : null;
 	if (watchMatch) {
 		lines.pop();
-		watch = { remaining: watchMatch[1] ? watchMatch[1].split(" and ").map((each) => each.trim()).filter(Boolean) : [] };
+		const list = (text: string | undefined, by: string) => (text ? text.split(by).map((each) => each.trim()).filter(Boolean) : []);
+		watch = { remaining: list(watchMatch[1], " and "), otherPrs: list(watchMatch[2], ", ") };
 	}
 	let nextStep: string | null = null;
 	if (lines.length && NEXT_STEP_LINE.test(lines[lines.length - 1])) nextStep = lines.pop() as string;

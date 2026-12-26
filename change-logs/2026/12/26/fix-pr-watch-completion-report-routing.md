@@ -1,0 +1,3 @@
+Short: Smarter PR watch and completion requests
+
+A task that opens a second pull request keeps its watch on the first one, and agents now also hear about a merge conflict, new commits and a pull request leaving draft. A dev3 Agent chat that asks to complete a task no longer waits for ten minutes: your answer reaches it as a message. A report to a creator task that has finished goes to the next live task above it, or stays in a note for you. `dev3 task create` takes `--priority` and `--json`, `dev3 review reply` and `resolve` take their text the same way, and an unknown flag names the right one. Agents also no longer refuse when you explicitly tell them to merge past a red or missing CI.

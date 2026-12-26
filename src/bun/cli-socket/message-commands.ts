@@ -14,7 +14,10 @@ import { hasChat, provenDev3Agent, senderIdentity, sendingChatId } from "../harn
 import { UNPROVEN_NOTE_ERROR, coordinatorReminderRequiredError, readReplyReminderParams, readResolveId } from "../../shared/reply-reminder";
 import { type ReplyReminderRequest, boundToItsAgent, ownNotes, replySenderOf } from "../reply-reminders";
 import type { AgentMessageSource, ReplySender, ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../../shared/types";
-import { type Handler, withSenderVariant } from "./shared";
+import { type Handler, log, withSenderVariant } from "./shared";
+import { isFinished, keepReportForUser, reportRecipients, reportSender, reroutedText } from "./report-routing";
+import { formatTaskRefFor } from "../../shared/task-refs";
+import { getTaskTitle, isCoordinatorTask } from "../../shared/types";
 import { messageVariantIndex, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams, withSenderAgent } from "./task-resolution";
 import { absolutizeSenderPaths } from "../path-refs-agent";
 
@@ -126,6 +129,54 @@ function writesToItself(params: Record<string, unknown>, task: Task, source: Age
 	return provenDev3Agent(task, params) || !!sendingChatId(task, params);
 }
 
+/**
+ * A message to a finished creator, passed on: to the first live task above it that takes it, else kept for the user.
+ * Null when the target is no finished creator of the sender.
+ */
+async function passOnReport(params: Record<string, unknown>, target: Task, source: AgentMessageSource | null, report: { subject: string; text: string }): Promise<Record<string, unknown> | null> {
+	const sender = isFinished(target) ? await reportSender(source) : null;
+	const recipients = sender && await reportRecipients(sender, target);
+	if (!sender || !recipients) return null;
+	// The finished task's own reminders ended with it, so a final reply has nothing left to end.
+	const resolves = requestedResolution(params);
+	const resolution = resolves ? { resolution: { id: resolves, state: "resolved" } } : {};
+	for (const { project, task } of recipients) {
+		const wanted = await requestedReminder({ ...params, agentHandle: undefined }, task, source);
+		const reminder = wanted ? await boundReminder(params, wanted, { author: null }) : null;
+		try {
+			const text = reroutedText(await absolutizeSenderPaths(report.text, source, project.id), target, project.id);
+			const delivery = await sendMessageImmediately(task, text, null, source, { subject: report.subject, fromCli: true, ...(reminder ? { reminder } : {}) });
+			return {
+				...deliveryFields(delivery, source), ...replyNotice(source), ...resolution, taskId: task.id, projectId: project.id,
+				routedTo: { ref: formatTaskRefFor(task.seq, project.id, sender.project.id), title: getTaskTitle(task), role: isCoordinatorTask(task) ? "coordinator" : "creator" },
+			};
+		} catch (error) {
+			// A refused send typed nothing, so the next one up may have it.
+			log.warn("A task above a finished creator could not take its report", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
+	}
+	const noteId = await keepReportForUser(sender, target, report);
+	return { delivered: false, keptForUser: { noteId }, ...resolution, taskId: sender.task.id, projectId: sender.project.id };
+}
+
+function deliveryFields(delivery: Awaited<ReturnType<typeof sendMessageImmediately>>, source: AgentMessageSource | null): Record<string, unknown> {
+	return {
+		delivered: true,
+		status: delivery.status,
+		messageId: delivery.messageId,
+		...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
+		...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
+		...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? queueReceipt(source) : {}),
+		...(delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? { queuedInClaude: true } : {}),
+		...(delivery.reason === AGENT_PROMPT_CLAUDE_MOD && delivery.status === "delivered" ? { takenByClaude: true } : {}),
+		...(delivery.paneId ? { paneId: delivery.paneId } : {}),
+		...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
+		...(delivery.reminder ? { reminder: delivery.reminder } : {}),
+		...(delivery.reminderError ? { reminderError: delivery.reminderError } : {}),
+		...(delivery.resolution ? { resolution: delivery.resolution } : {}),
+	};
+}
+
 function refuseSenderReminder(params: Record<string, unknown>): void {
 	if (params.remindInMs !== undefined || params.remindNever !== undefined || params.remindText !== undefined) {
 		throw new Error("--as-sender cannot be combined with --remind-me-in: a reminder goes to an agent inside dev3. Nothing was sent.");
@@ -152,8 +203,11 @@ export const messageHandlers: Record<string, Handler> = {
 		if (externalSender && params.agentHandle != null) throw new Error("--as-sender cannot be combined with --agent: a sender's message goes to the task's main agent.");
 		if (externalSender) refuseSenderReminder(params);
 		const resolves = requestedResolution(params);
-		const { author, target } = addressedAgent(task, params);
 		const source = externalSender ? null : await stampedSource(params, task.id, "immediate");
+		// Before the address is read: a finished task's agent is gone, its live successor has another one.
+		const passedOn = await passOnReport(params, task, source, { subject, text });
+		if (passedOn) return passedOn;
+		const { author, target } = addressedAgent(task, params);
 		const wanted = externalSender ? null : await requestedReminder(params, task, source);
 		const reminder = wanted ? await boundReminder(params, wanted, { author, target }) : null;
 		const resolution = resolves ? { id: resolves, from: await resolvingAgent(params, task, source) } : null;
@@ -167,19 +221,7 @@ export const messageHandlers: Record<string, Handler> = {
 			...(!externalSender && writesToItself(params, task, source) ? { selfReminder: true } : {}),
 		});
 		return {
-			delivered: true,
-			status: delivery.status,
-			messageId: delivery.messageId,
-			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
-			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
-			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? queueReceipt(source) : {}),
-			...(delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? { queuedInClaude: true } : {}),
-			...(delivery.reason === AGENT_PROMPT_CLAUDE_MOD && delivery.status === "delivered" ? { takenByClaude: true } : {}),
-			...(delivery.paneId ? { paneId: delivery.paneId } : {}),
-			...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
-			...(delivery.reminder ? { reminder: delivery.reminder } : {}),
-			...(delivery.reminderError ? { reminderError: delivery.reminderError } : {}),
-			...(delivery.resolution ? { resolution: delivery.resolution } : {}),
+			...deliveryFields(delivery, source),
 			...replyNotice(source),
 			taskId: task.id,
 			projectId: project.id,
