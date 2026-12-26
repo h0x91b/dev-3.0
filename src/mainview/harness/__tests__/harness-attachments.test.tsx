@@ -94,10 +94,10 @@ beforeEach(() => {
 describe("admitImages", () => {
 	it("admits files in order up to each limit and names every limit a file hit once", () => {
 		const big = { size: MAX_PROMPT_IMAGE_BYTES };
-		const result = admitImages([{ bytes: 10 }], [big, { size: MAX_PROMPT_IMAGE_BYTES + 1 }, big, big, big, { size: 1 }]);
+		const result = admitImages([{ bytes: 10 }], [big, big, big, big, { size: 1 }]);
 		// 10 + 4 × 4 MB passes 16 MB on the fourth big one; the small one still fits.
-		expect(result.admitted).toEqual([0, 2, 3, 5]);
-		expect(result.refused).toEqual(["size", "total"]);
+		expect(result.admitted).toEqual([0, 1, 2, 4]);
+		expect(result.refused).toEqual(["total"]);
 		expect(admitImages(Array.from({ length: MAX_PROMPT_IMAGES }, () => ({ bytes: 1 })), [{ size: 1 }]).refused).toEqual(["count"]);
 	});
 });

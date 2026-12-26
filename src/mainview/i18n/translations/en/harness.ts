@@ -431,7 +431,6 @@ const harness = {
 	"harness.fileRefusedUnavailable": "Files can't be attached right now. Follow the note above, then try again.",
 	"harness.fileRefusedDrawer": "Drop files on the conversation to attach them. The side panels don't take files.",
 	"harness.imageRefusedCount": "A message takes at most {max} images.",
-	"harness.imageRefusedSize": "An image can be at most {size} MB.",
 	"harness.imageRefusedTotal": "A message's images can be at most {size} MB together.",
 	"harness.attachmentRefusedUnreadable": "An attachment could not be read.",
 	"harness.attachmentRefusedGone": "An attachment of this message is no longer in the conversation, so the edit leaves it out.",

@@ -14,11 +14,11 @@ export interface TrayImage extends HarnessPromptImage {
  * Why something stayed out of the tray, an edited message's attachment is missing, or a draft lost its attachments;
  * the tray says so instead of dropping it silently.
  */
-export type TrayRefusal = "unavailable" | "drawer" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
+export type TrayRefusal = "unavailable" | "drawer" | "count" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
 
 const PICTURE_TYPES: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;
-export const IMAGE_LIMITS = { count: MAX_PROMPT_IMAGES, eachMb: MAX_PROMPT_IMAGE_BYTES / MB, totalMb: MAX_PROMPT_IMAGES_BYTES / MB };
+export const IMAGE_LIMITS = { count: MAX_PROMPT_IMAGES, totalMb: MAX_PROMPT_IMAGES_BYTES / MB };
 
 let nextKey = 0;
 const keyOf = () => `img-${++nextKey}`;
@@ -29,8 +29,8 @@ export function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
-/** A picture goes into the tray as model input; any other file is uploaded and its path typed into the message. */
-export const isPicture = (file: { type: string }): boolean => PICTURE_TYPES.has(file.type);
+/** A picture the model takes goes into the tray; any other file, a bigger picture too, is uploaded and its path typed into the message. */
+export const isPicture = (file: { type: string; size: number }): boolean => PICTURE_TYPES.has(file.type) && file.size <= MAX_PROMPT_IMAGE_BYTES;
 
 /** Which pictures fit after what the tray already holds, in order, and why each other one did not. */
 export function admitImages(current: readonly { bytes: number }[], files: readonly { size: number }[]): { admitted: number[]; refused: TrayRefusal[] } {
@@ -41,11 +41,9 @@ export function admitImages(current: readonly { bytes: number }[], files: readon
 	files.forEach((file, index) => {
 		const reason: TrayRefusal | null = count >= MAX_PROMPT_IMAGES
 			? "count"
-			: file.size > MAX_PROMPT_IMAGE_BYTES
-				? "size"
-				: total + file.size > MAX_PROMPT_IMAGES_BYTES
-					? "total"
-					: null;
+			: total + file.size > MAX_PROMPT_IMAGES_BYTES
+				? "total"
+				: null;
 		if (reason) {
 			if (!refused.includes(reason)) refused.push(reason);
 			return;

@@ -451,7 +451,6 @@ const harness = {
 	"harness.fileRefusedUnavailable": "Сейчас файлы прикрепить нельзя. Сделайте то, что сказано выше, и попробуйте снова.",
 	"harness.fileRefusedDrawer": "Чтобы прикрепить файлы, перетащите их в переписку. Боковые панели файлы не принимают.",
 	"harness.imageRefusedCount": "В сообщении не больше {max} изображений.",
-	"harness.imageRefusedSize": "Одно изображение — не больше {size} МБ.",
 	"harness.imageRefusedTotal": "Изображения в сообщении — не больше {size} МБ вместе.",
 	"harness.attachmentRefusedUnreadable": "Не удалось прочитать вложение.",
 	"harness.attachmentRefusedGone": "Одного из вложений этого сообщения больше нет в разговоре, поэтому правка уйдёт без него.",

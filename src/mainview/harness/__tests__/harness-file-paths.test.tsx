@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessConversation } from "../../../shared/harness-conversation";
+import { type HarnessConversation, MAX_PROMPT_IMAGE_BYTES } from "../../../shared/harness-conversation";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
@@ -110,6 +110,16 @@ describe("attaching a file that is not a picture", () => {
 		expect(screen.queryByTestId("harness-attachment-tray")).toBeNull();
 		fireEvent.click(send());
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "read /wt/uploads/brief.pdf please" }));
+	});
+
+	it("uploads a picture over the model's limit as a file and keeps a smaller one in the tray", async () => {
+		await renderView();
+		const big = new File(["big"], "big.png", { type: "image/png" });
+		Object.defineProperty(big, "size", { value: MAX_PROMPT_IMAGE_BYTES + 1 });
+		pick(big, new File(["small"], "small.png", { type: "image/png" }));
+		await waitFor(() => expect(input().value).toBe("/wt/uploads/big.png "));
+		await waitFor(() => expect(screen.getAllByTestId("harness-tray-image")).toHaveLength(1));
+		expect(screen.queryByTestId("harness-tray-refused")).toBeNull();
 	});
 
 	it("keeps a selection: the path goes after it", async () => {

@@ -440,7 +440,6 @@ const harness = {
 	"harness.fileRefusedUnavailable": "Ahora no se pueden adjuntar archivos. Sigue el aviso de arriba y vuelve a intentarlo.",
 	"harness.fileRefusedDrawer": "Para adjuntar archivos, suéltalos en la conversación. Los paneles laterales no aceptan archivos.",
 	"harness.imageRefusedCount": "Un mensaje admite como máximo {max} imágenes.",
-	"harness.imageRefusedSize": "Una imagen puede ocupar como máximo {size} MB.",
 	"harness.imageRefusedTotal": "Las imágenes de un mensaje pueden ocupar como máximo {size} MB en total.",
 	"harness.attachmentRefusedUnreadable": "No se pudo leer un adjunto.",
 	"harness.attachmentRefusedGone": "Un adjunto de este mensaje ya no está en la conversación, así que la edición no lo incluye.",
