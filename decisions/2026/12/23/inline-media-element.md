@@ -1,5 +1,7 @@
 # One `<media>` element for pictures, video and audio in Agent replies
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/inline-media-in-the-media-viewer.md`: Expand opens the task's media viewer instead of a `<dialog>` around the frame, and the host downloads a loaded web file when the user expands it. `media-source.ts` is now `src/shared/inline-media-source.ts`.
+
 ## Context
 Agents had no way to show a linked picture, video or sound inside a reply: an inline block dropped all of them, and Markdown images worked only for images. The address comes from text an agent wrote, partly from pages it read, so a load is a tracking channel (it tells a stranger the reader's IP and that the reply was read), a way to reach devices on the reader's network, and a way to leak a signed URL.
 

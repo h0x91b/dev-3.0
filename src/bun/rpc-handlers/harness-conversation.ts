@@ -36,6 +36,8 @@ import { harnessClaudeDir } from "../harness-task-env";
 import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
+import { clipVersion, imageVersion, keepFinishedReply, keepReplyMedia } from "../reply-media";
+import type { ReplyMediaRequest } from "../../shared/reply-media";
 import { mintFileLink } from "../file-links";
 import { getPtyPort } from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
@@ -163,6 +165,8 @@ export function bundledVersionOf(chunkPath: string): string | null {
 	return chunkVersions.get(chunkPath) ?? null;
 }
 
+const tellTask = (task: Task) => getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
+
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	harnessAccounts: async () => {
@@ -226,6 +230,7 @@ const defaultDeps: ConversationDeps = {
 		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
+	replied: (ids, text) => keepFinishedReply(ids, text, tellTask),
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
 	saveConfigId: (ids, change, { harnessPayment, ...options } = {}) => changeChoice(ids, (current) => ({ configId: change(current), ...(harnessPayment === undefined ? {} : { harnessPayment }) }), options),
@@ -712,7 +717,13 @@ export const harnessConversationHandlers = {
 	async readHarnessImage(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);
-		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
+		const dataUrl = task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null;
+		return dataUrl ? { dataUrl, version: imageVersion(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")) } : { dataUrl };
+	},
+	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ReplyMediaRequest[] }) {
+		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+		await harnessTask(params);
+		return keepReplyMedia(params, params.items, { filed: tellTask });
 	},
 	async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled() || typeof params.src !== "string") return null;
@@ -721,7 +732,7 @@ export const harnessConversationHandlers = {
 		if (!file) return null;
 		// Pinned to the path just checked: a symlink swapped in later serves nothing.
 		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
-		return { url: ptyHttpUrl(getPtyPort(), path), path };
+		return { url: ptyHttpUrl(getPtyPort(), path), path, version: await clipVersion(file) };
 	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);

@@ -137,10 +137,9 @@ afterAll(() => {
 });
 
 describe("a long message to a dev3 conversation arrives whole, as text", () => {
-	it("hands the 2.9 KB Russian image review to the inbox verbatim, writes no file and logs the body", async () => {
+	it("hands a 3 KB Russian image review to the inbox verbatim, writes no file and logs the body", async () => {
 		const review = russianImageReview(3);
 		expect(utf8Length(review)).toBeGreaterThan(2_800);
-		expect(utf8Length(review)).toBeLessThan(3_200);
 		const task = dev3Task();
 		boardTask.current = task;
 

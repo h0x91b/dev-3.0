@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { SHARED_MEDIA_EXTS } from "../shared/types";
+import { previewMediaKind } from "../shared/file-link-types";
 import { isFullyQualifiedPath } from "../shared/absolute-path";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -32,11 +32,11 @@ const tokenByPath = new Map<string, string>();
 // A clip may sit under the home root or the in-project `<project>/.dev3/worktrees/` one.
 const IN_PROJECT_SHARED_IMAGE_RE = /\/\.dev3\/worktrees\/shared-images\/[^/]+$/;
 
-/** Only a clip `dev3 show-media` stored — never an arbitrary file the renderer names. */
+/** Only a clip dev3 stored (`dev3 show-media`, or a reply that showed it) — never an arbitrary file the renderer names. */
 export function isStoredSharedMediaPath(path: string): boolean {
 	if (!isFullyQualifiedPath(path, process.platform)) return false;
 	const normalized = path.replaceAll("\\", "/");
-	if (!SHARED_MEDIA_EXTS.includes(imageExt(normalized))) return false;
+	if (!previewMediaKind(normalized)) return false;
 	if (IN_PROJECT_SHARED_IMAGE_RE.test(normalized)) return true;
 	const root = `${DEV3_HOME.replaceAll("\\", "/")}/worktrees/`;
 	if (!normalized.startsWith(root)) return false;

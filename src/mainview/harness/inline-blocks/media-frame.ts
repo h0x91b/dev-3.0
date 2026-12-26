@@ -3,7 +3,7 @@
  * what keeps the promises an `<img>` in the app cannot: an opaque origin, no referrer, no cookies of the reader's,
  * and a policy naming one host, so a redirect elsewhere is stopped before it is followed.
  */
-import type { MediaKind } from "./media-source";
+import type { MediaKind } from "../../../shared/inline-media-source";
 
 export type MediaFailure = "unavailable" | "redirect" | "playback";
 
@@ -11,7 +11,11 @@ export type MediaFrameEvent =
 	| { state: "ready" }
 	| { state: "loaded"; kind: MediaKind; width: number; height: number }
 	| { state: "failed"; reason: MediaFailure }
-	| { state: "escape" };
+	/** The answer to a hold: the clip is paused, at this second. */
+	| { state: "held"; time: number };
+
+/** Asks the frame to pause its clip and say where it is. */
+export const MEDIA_FRAME_HOLD = { dev3Hold: true } as const;
 
 export interface MediaFrameRequest {
 	src: string;
@@ -46,7 +50,6 @@ function frameMain(): void {
 	document.addEventListener("securitypolicyviolation", () => {
 		redirected = true;
 	});
-	document.addEventListener("keydown", (event) => event.key === "Escape" && send({ state: "escape" }));
 	const loaded = (kind: string, width: number, height: number) => {
 		settled = true;
 		send({ state: "loaded", kind, width, height });
@@ -56,6 +59,11 @@ function frameMain(): void {
 		send({ state: "failed", reason });
 	};
 	addEventListener("message", (event) => {
+		if (event.source === parent && event.data?.dev3Hold === true) {
+			const clip = document.querySelector<HTMLMediaElement>("video, audio");
+			clip?.pause();
+			return send({ state: "held", time: clip?.currentTime ?? 0 });
+		}
 		if (event.source !== parent || started || typeof event.data?.src !== "string") return;
 		started = true;
 		const { src, kind, cors, videoFirst } = event.data;

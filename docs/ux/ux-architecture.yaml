@@ -631,9 +631,9 @@ ux_architecture:
     task_image_viewer:
       purpose: "Task-bound lightbox for images (and, via `dev3 show-media`, video and audio played in the same stage -- no autoplay; audio keeps native controls, video gets the viewer-owned review transport) an agent surfaced via `dev3 show-image`, with a clickable history (thumbnail rail, newest first). One large image + prev/next + Esc; opens for a taskId on any route. Read/view only -- no git/lifecycle mutation."
       feature_class: ["overlay_viewer", "object_action", "notification"]
-      reached_from: ["arrival_push (rpc:cliShowImage -- auto-open only when focused on that task + window foreground; else toast + attention badge)", "inspector:image_count_badge (Context bar, count>0, next to diff_summary_badge)", "archived_task_modal:shared-outputs row (per image)", "command_palette ⇧⌘P (Show shared images, scope task)", "application_menu.Task"]
+      reached_from: ["arrival_push (rpc:cliShowImage -- auto-open only when focused on that task + window foreground; else toast + attention badge)", "inspector:image_count_badge (Context bar, count>0, next to diff_summary_badge)", "archived_task_modal:shared-outputs row (per image)", "dev3 reply: Expand on inline media (block files adjacent, clip at its moment, focus returns)", "command_palette ⇧⌘P (Show shared images, scope task)", "application_menu.Task"]
       allowed: ["image_display", "history_nav (rail, prev/next, arrows; --vs = 1 entry)", "zoom_controls", "copy_image", "download_image (header + own right-click menu; WKWebView Save Image As is dead)", "reveal_original_path", "delete_clip|older (danger+confirm; menu; older: rail too)", "annotate_strip (above stage, on by default, M; Comments opens the artifact-viewer aside; point/box/ellipse/arrow -> image-region, region = bounds)", "video_transport (frame step, speed, mute, marker scrubber; Comment pins a video-time anchor)", "marker_tools (P/B/E/A/D in strip; D: 3 widths; Undo)", "compare_mode (V/header; --vs opens; side|wipe, swap, A/B sound, loop, review)"]
-      forbidden: ["global_destination", "task_lifecycle_action", "git_mutation", "persistent_inspector_button (badge is conditional on count>0)", "native_os_dialog", "svg_render (v1 — webview XSS)"]
+      forbidden: ["global_destination", "task_lifecycle_action", "git_mutation", "persistent_inspector_button (badge is conditional on count>0)", "native_os_dialog", "svg_render from show-image (reply SVGs show, <img> only)", "a second viewer for reply media"]
       transport: "Reuses the notify/attention socket+pushMessage path: CLI `ui.show-image` -> bun copies files -> push rpc:cliShowImage CustomEvent -> App.tsx listener (badge + toast + auto-open rule)."
       persistence:
         store: "~/.dev3.0/worktrees/{slug}/shared-images/ -- copied by bun (src/bun/shared-images.ts), sibling of the DnD uploads/ dir (decision 036), inside the worktree so it shares its lifecycle. Model: Task.sharedImages in tasks.json (atomic write)."
@@ -641,6 +641,7 @@ ux_architecture:
         bytes_to_webview: "Reuses readImageBase64(path) -> { dataUrl } (base64) on both transports. Clips stream via getSharedMediaUrl."
         retention: "Unbounded -- every image a task shares is kept (artifacts differ: same-title republishes group into one record capped at MAX_ARTIFACT_VERSIONS=20, the picker naming what it dropped); stored files live in the worktree and go with it."
       arrival_policy:
+        from_reply: "dev3 files a finished reply's worktree media itself, already seen: no popup, toast, sound or badge."
         always: "copy+persist images, mark unseen, raise attention badge (cliAttention/addBell) + toast (cliToast with custom onClick -> open viewer)."
         focused_on_this_task: "auto-open the viewer at the newest image (you are already here)."
         elsewhere: "NO focus-steal; toast + attention badge; click either to open."

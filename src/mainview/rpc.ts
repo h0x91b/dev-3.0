@@ -791,7 +791,7 @@ function initBrowserApi(): ApiShape {
 
 		async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
 			const result = await rpcRequest("getHarnessMediaUrl", params);
-			return result ? { url: result.path, path: result.path } : null;
+			return result ? { ...result, url: result.path } : null;
 		},
 
 		async hideApp(): Promise<void> {

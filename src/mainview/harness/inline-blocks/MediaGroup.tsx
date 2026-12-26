@@ -1,14 +1,15 @@
 import { useContext, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { type ReplyMediaRequest, storedReplyMedia } from "../../../shared/reply-media";
 import { ReplyFilesContext } from "../../components/pr-review/reply-files";
-import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useStreamedMedia } from "../../hooks/useStreamedMedia";
 import { useT, type TranslationKey } from "../../i18n";
 import { isElectrobun } from "../../rpc";
-import { openAttachmentPreview, type PreviewItem } from "../AttachmentPreview";
+import { toast } from "../../toast";
 import { HarnessIcon, type HarnessIconName } from "../HarnessIcon";
 import { frameIsolation, type MediaFailure, type MediaFrameEvent } from "./media-frame";
-import { guessMediaKind, mediaMime, mediaSource, type MediaKind, type MediaRefusal, type MediaSource } from "./media-source";
-import { RemoteMediaFrame } from "./RemoteMediaFrame";
+import { guessMediaKind, mediaMime, mediaSource, type MediaKind, type MediaRefusal, type MediaSource } from "../../../shared/inline-media-source";
+import { openMediaComments, openReplyMedia, TaskMediaContext } from "../reply-media";
+import { type MediaFrameHandle, RemoteMediaFrame } from "./RemoteMediaFrame";
 import type { BlockMedia } from "./sanitize";
 
 type Failure = MediaFailure | "offline" | "cookies" | "missing";
@@ -17,7 +18,7 @@ type TileState =
 	/** A web address nobody asked for yet: nothing has been fetched. */
 	| { phase: "idle" }
 	| { phase: "loading"; attempt: number }
-	| { phase: "ready"; attempt: number; kind: MediaKind; width: number; height: number; dataUrl?: string }
+	| { phase: "ready"; attempt: number; kind: MediaKind; width: number; height: number; dataUrl?: string; version?: string }
 	| { phase: "failed"; attempt: number; reason: Failure };
 
 type States = Record<string, TileState>;
@@ -64,7 +65,16 @@ interface Tile {
 	guess?: MediaKind;
 	label: string;
 	state: TileState;
+	/** Its stored copy in the task's Media, once there is one. */
+	mediaId?: string;
+	/** A copy is on its way: the viewer opens when it is there. */
+	opening: boolean;
+	uncopied: boolean;
 }
+
+/** What the host needs to find or make a tile's copy; null for one that shows nothing yet. */
+const requestOf = ({ media, source, state, mediaId }: Tile): ReplyMediaRequest | null =>
+	state.phase !== "ready" || source.at === "refused" ? null : { src: source.at === "web" ? source.url : source.path, alt: media.alt, version: state.version, id: mediaId };
 
 /**
  * One or more neighbouring `<media>` elements. A file in the task's worktree shows at once; a web address is a card
@@ -73,7 +83,14 @@ interface Tile {
  */
 export function MediaGroup({ items }: { items: BlockMedia[] }) {
 	const t = useT();
-	const asked = useContext(ReplyFilesContext)?.asked;
+	const files = useContext(ReplyFilesContext);
+	const asked = files?.asked;
+	const { media: stored, review } = useContext(TaskMediaContext);
+	/** Copies this view asked for, by tile: a web file has no version to be found by. */
+	const [copies, setCopies] = useState<Record<string, string>>({});
+	const [opening, setOpening] = useState<string | null>(null);
+	/** The web file no copy could be made of: its card says so, beside its link. */
+	const [uncopied, setUncopied] = useState<string | null>(null);
 	const [states, set] = useReducer((all: States, [key, next]: [string, (state: TileState) => TileState]): States => ({ ...all, [key]: next(all[key] ?? IDLE) }), {});
 	const tiles = items.map((media, index): Tile => {
 		const key = `${index}:${media.src}`;
@@ -81,7 +98,8 @@ export function MediaGroup({ items }: { items: BlockMedia[] }) {
 		const state = states[key] ?? (source.at === "web" && asked?.has(source.url) ? RESUMED : IDLE);
 		const guess = guessMediaKind(media.src, media.type);
 		const kind = state.phase === "ready" ? state.kind : guess;
-		return { key, media, source, guess, state, label: media.alt || t(UNTITLED[kind ?? "file"]) };
+		const mediaId = storedReplyMedia(stored, state.phase === "ready" ? state.version : undefined)?.id ?? copies[key];
+		return { key, media, source, guess, state, mediaId, opening: opening === key, uncopied: uncopied === key, label: media.alt || t(UNTITLED[kind ?? "file"]) };
 	});
 	const change = ({ key, source, state }: Tile, next: (state: TileState) => TileState) => {
 		if (source.at === "web") {
@@ -93,15 +111,40 @@ export function MediaGroup({ items }: { items: BlockMedia[] }) {
 	};
 	const waiting = tiles.filter((tile) => tile.source.at === "web" && tile.state.phase === "idle");
 
-	const openImage = (tile: Tile, trigger: HTMLElement) => {
-		const shown = tiles.filter((each) => each.state.phase === "ready" && each.state.kind === "image");
-		openAttachmentPreview(shown.map(previewItem), shown.indexOf(tile), trigger);
+	/** The task's media viewer, on this file, with the block's others beside it. Web pictures the reader loaded follow once downloaded; a web clip only on its own click. */
+	const open = async (tile: Tile, trigger: HTMLElement, hold?: () => number | Promise<number>) => {
+		if (!files || opening) return;
+		setOpening(tile.key);
+		setUncopied(null);
+		const known: Record<string, string> = {};
+		const keep = async (takes: (each: Tile) => boolean, options: { time?: number; late?: true } = {}) => {
+			const block = tiles.flatMap((each) => {
+				const request = each === tile || takes(each) ? requestOf(each) : null;
+				return request ? [{ tile: each, request: { ...request, id: known[each.key] ?? request.id } }] : [];
+			});
+			const at = block.findIndex((each) => each.tile === tile);
+			const ids = await openReplyMedia({ projectId: files.projectId, taskId: files.taskId, files: block.map((each) => each.request), at, trigger, ...options });
+			block.forEach((each, index) => { if (ids[index]) known[each.tile.key] = ids[index]; });
+			setCopies((all) => ({ ...all, ...known }));
+			return !!ids[at];
+		};
+		const latePicture = (each: Tile) => each.source.at === "web" && !each.mediaId && each.state.phase === "ready" && each.state.kind === "image";
+		try {
+			const opened = await keep((each) => each.source.at === "worktree" || !!each.mediaId, { time: await hold?.() });
+			if (!opened && tile.source.at === "web") return setUncopied(tile.key);
+			if (!opened) return void toast.error(t("harness.mediaCopyFailed"));
+			if (tiles.some((each) => each !== tile && latePicture(each))) void keep((each) => each.source.at === "worktree" || !!each.mediaId || latePicture(each), { late: true }).catch(() => {});
+		} catch {
+			toast.error(t("harness.mediaCopyFailed"));
+		} finally {
+			setOpening(null);
+		}
 	};
 
 	return (
 		<span className="dev3-media ph-no-capture" data-many={tiles.length > 1 || undefined} role={tiles.length > 1 ? "group" : undefined} aria-label={tiles.length > 1 ? t("harness.mediaGroup") : undefined} data-testid="harness-media-group">
 			{tiles.map((tile) => (
-				<MediaTile key={tile.key} tile={tile} many={tiles.length > 1} set={(next) => change(tile, next)} onOpen={(trigger) => openImage(tile, trigger)} />
+				<MediaTile key={tile.key} tile={tile} many={tiles.length > 1} comments={openMediaComments(review, tile.mediaId)} set={(next) => change(tile, next)} onOpen={(trigger, hold) => void open(tile, trigger, hold)} />
 			))}
 			{waiting.length > 1 && (
 				<span className="dev3-media-all">
@@ -114,23 +157,14 @@ export function MediaGroup({ items }: { items: BlockMedia[] }) {
 	);
 }
 
-function previewItem({ key, label, source, state }: Tile): PreviewItem {
-	const dataUrl = state.phase === "ready" ? (state.dataUrl ?? null) : null;
-	return {
-		key: `media:${key}`,
-		kind: "image",
-		label,
-		facts: source.at === "web" ? source.host : undefined,
-		read: async () => dataUrl,
-		...(source.at === "web" && { remote: { url: source.url, origin: source.origin, kind: "image" as const, picture: true } }),
-	};
-}
-
 interface TileProps {
 	tile: Tile;
 	many: boolean;
 	set: (next: (state: TileState) => TileState) => void;
-	onOpen: (trigger: HTMLElement) => void;
+	/** `hold` pauses a clip and says where it was, so it never plays in both places. */
+	onOpen: (trigger: HTMLElement, hold?: () => number | Promise<number>) => void;
+	/** Comments on it that are still open. */
+	comments: number;
 }
 
 function MediaTile(props: TileProps) {
@@ -168,10 +202,10 @@ function MediaNotice({ tile, text, href, host, action, busy }: { tile: Tile; tex
 const fitted = (width: number, height: number): CSSProperties =>
 	width > 0 && height > 0 ? ({ aspectRatio: `${width} / ${height}`, width: `min(100%, ${width}px, calc(24rem * ${(width / height).toFixed(4)}))` } as CSSProperties) : {};
 
-function WebTile({ tile, many, set, onOpen, source }: TileProps & { source: Extract<MediaSource, { at: "web" }> }) {
+function WebTile({ tile, many, set, onOpen, comments, source }: TileProps & { source: Extract<MediaSource, { at: "web" }> }) {
 	const t = useT();
 	const { state, guess, label } = tile;
-	const collapse = useRef<() => void>(() => {});
+	const frame = useRef<MediaFrameHandle>(null);
 	const [pressed, setPressed] = useState(false);
 	if (state.phase === "idle") {
 		return (
@@ -198,7 +232,6 @@ function WebTile({ tile, many, set, onOpen, source }: TileProps & { source: Extr
 		);
 	}
 	const onEvent = (event: MediaFrameEvent) => {
-		if (event.state === "escape") return collapse.current();
 		if (event.state === "loaded") return set((now) => ({ phase: "ready", attempt: attemptOf(now), kind: event.kind, width: event.width, height: event.height }));
 		if (event.state !== "failed") return;
 		const reason = navigator.onLine === false ? "offline" : event.reason === "unavailable" && frameIsolation() === "cors" ? "cookies" : event.reason;
@@ -214,23 +247,30 @@ function WebTile({ tile, many, set, onOpen, source }: TileProps & { source: Extr
 			named={!!tile.media.alt}
 			style={ready ? fitted(ready.width, ready.height) : undefined}
 			soundOnly={kind === "audio" && guess === "video"}
-			collapse={collapse}
 			focusOnMount={pressed}
-			onOpen={onOpen}
+			comments={comments}
+			opening={tile.opening}
+			note={tile.uncopied && (
+				<span role="status" className="dev3-media-why" data-testid="harness-media-uncopied">
+					{t("harness.mediaCopyFailedWeb")}{" "}
+					<a href={source.url} target="_blank" rel="noopener noreferrer">{t("harness.mediaOpenLink")}</a>
+				</span>
+			)}
+			onOpen={(trigger) => onOpen(trigger, kind === "video" ? () => frame.current?.hold() ?? 0 : undefined)}
 			card={!ready && <MediaNotice tile={tile} host={source.host} busy action={<button type="button" onClick={() => set(() => IDLE)}>{t("harness.editCancel")}</button>} />}
 		>
-			<RemoteMediaFrame key={state.attempt} media={{ url: source.url, origin: source.origin, kind: guess, picture: guessMediaKind(source.url) === "image" }} label={label} passive={kind === "image"} onEvent={onEvent} />
+			<RemoteMediaFrame key={state.attempt} handle={frame} media={{ url: source.url, origin: source.origin, kind: guess, picture: guessMediaKind(source.url) === "image" }} label={label} passive={kind === "image"} onEvent={onEvent} />
 		</MediaFigure>
 	);
 }
 
-function WorktreePicture({ tile, many, set, onOpen, path }: TileProps & { path: string }) {
+function WorktreePicture({ tile, many, set, onOpen, comments, path }: TileProps & { path: string }) {
 	const files = useContext(ReplyFilesContext);
 	const { state, label } = tile;
 	useEffect(() => {
 		let live = true;
-		void (files?.readImage(path) ?? Promise.resolve(null)).then((dataUrl) => {
-			if (live) set(() => (dataUrl ? { phase: "ready", attempt: 0, kind: "image", width: 0, height: 0, dataUrl } : { phase: "failed", attempt: 0, reason: "missing" }));
+		void (files?.readImage(path) ?? Promise.resolve(null)).then((image) => {
+			if (live) set(() => (image ? { phase: "ready", attempt: 0, kind: "image", width: 0, height: 0, ...image } : { phase: "failed", attempt: 0, reason: "missing" }));
 		});
 		return () => {
 			live = false;
@@ -239,28 +279,39 @@ function WorktreePicture({ tile, many, set, onOpen, path }: TileProps & { path: 
 	if (state.phase === "failed") return <MediaNotice tile={tile} text={FAILED.missing} />;
 	if (state.phase !== "ready") return <MediaNotice tile={tile} busy />;
 	return (
-		<MediaFigure kind="image" many={many} label={label} named={!!tile.media.alt} style={fitted(state.width, state.height)} onOpen={onOpen}>
+		<MediaFigure kind="image" many={many} label={label} named={!!tile.media.alt} style={fitted(state.width, state.height)} comments={comments} opening={tile.opening} onOpen={onOpen}>
 			<img src={state.dataUrl} alt="" draggable={false} onLoad={(event) => { const { naturalWidth: width, naturalHeight: height } = event.currentTarget; if (width !== state.width) set((now) => (now.phase === "ready" ? { ...now, width, height } : now)); }} data-testid="harness-media-image" />
 		</MediaFigure>
 	);
 }
 
-function WorktreePlayer({ tile, many, path, kind }: TileProps & { path: string; kind: "video" | "audio" }) {
+function WorktreePlayer({ tile, many, set, onOpen, comments, path, kind }: TileProps & { path: string; kind: "video" | "audio" }) {
 	const files = useContext(ReplyFilesContext);
 	const [size, setSize] = useState({ width: 16, height: 9 });
-	const mint = () => files?.mediaUrl(path) ?? Promise.reject(new Error("no files"));
+	const player = useRef<HTMLVideoElement>(null);
+	const mint = async () => {
+		if (!files) throw new Error("no files");
+		const { url, version } = await files.mediaUrl(path);
+		set(() => ({ phase: "ready", attempt: 0, kind, width: 0, height: 0, version }));
+		return url;
+	};
 	const { playback, noVideoTrack, element } = useStreamedMedia({ path, media: kind, mime: mediaMime(path.replace(/[?#].*$/, "")), mint });
 	if (playback.phase === "unsupported" || playback.phase === "failed") return <MediaNotice tile={tile} text={playback.phase === "unsupported" ? "harness.mediaUnsupported" : FAILED.missing} />;
 	if (!element) return <MediaNotice tile={tile} busy />;
-	const { key, onLoadedMetadata, ...stream } = element;
+	const { key, onLoadedMetadata, ref, ...stream } = element;
 	const common = { ...stream, controls: true, preload: "metadata" as const, "aria-label": tile.label, "data-testid": `harness-media-${kind}` };
+	const hold = () => {
+		player.current?.pause();
+		return player.current?.currentTime ?? 0;
+	};
 	return (
-		<MediaFigure kind={kind} many={many} label={tile.label} named={!!tile.media.alt} style={kind === "video" ? fitted(size.width * 100, size.height * 100) : undefined} soundOnly={noVideoTrack}>
+		<MediaFigure kind={kind} many={many} label={tile.label} named={!!tile.media.alt} style={kind === "video" ? fitted(size.width * 100, size.height * 100) : undefined} soundOnly={noVideoTrack} comments={comments} opening={tile.opening} onOpen={(trigger) => onOpen(trigger, hold)}>
 			{kind === "audio" ? (
-				<audio key={key} {...common} onLoadedMetadata={onLoadedMetadata} className="media-controls" />
+				<audio key={key} ref={ref} {...common} onLoadedMetadata={onLoadedMetadata} className="media-controls" />
 			) : (
 				<video
 					key={key}
+					ref={(node) => { ref(node); player.current = node; }}
 					{...common}
 					playsInline
 					onLoadedMetadata={(event) => {
@@ -282,72 +333,52 @@ interface FigureProps {
 	named: boolean;
 	style?: CSSProperties;
 	soundOnly?: boolean;
-	/** Filled with what folds an expanded video back, for an Escape pressed inside its frame. */
-	collapse?: { current: () => void };
 	focusOnMount?: boolean;
-	onOpen?: (trigger: HTMLElement) => void;
+	onOpen: (trigger: HTMLElement) => void;
+	comments: number;
+	opening: boolean;
+	/** Under the file: why it did not open. */
+	note?: ReactNode;
 	/** Shown instead of the file while it loads. */
 	card?: ReactNode;
 	children: ReactNode;
 }
 
-/**
- * The file itself. A picture is a button that opens the viewer. A video can fill the window without moving in the
- * page: its `<dialog>` goes to the top layer, so neither the frame nor the playhead starts over.
- */
-function MediaFigure({ kind, many, label, named, style, soundOnly, collapse, focusOnMount, onOpen, card, children }: FigureProps) {
+/** The file itself. A picture is a button that opens it in the task's media viewer; a video has one beside its name. */
+function MediaFigure({ kind, many, label, named, style, soundOnly, focusOnMount, onOpen, comments, opening, note, card, children }: FigureProps) {
 	const t = useT();
-	const dialog = useRef<HTMLDialogElement>(null);
-	const expander = useRef<HTMLButtonElement>(null);
 	const picture = useRef<HTMLButtonElement>(null);
-	const [expanded, setExpanded] = useState(false);
-	const fold = () => {
-		dialog.current?.close();
-		setExpanded(false);
-		expander.current?.focus({ preventScroll: true });
-	};
-	if (collapse) collapse.current = () => expanded && fold();
-	useEscapeKey(fold, { enabled: expanded });
-	useEffect(() => {
-		if (!expanded) return;
-		// The desktop app paints a terminal above the page: hidden while this covers the window (index.css).
-		document.documentElement.setAttribute("data-chart-expanded", "open");
-		return () => document.documentElement.removeAttribute("data-chart-expanded");
-	}, [expanded]);
 	useEffect(() => {
 		// The Load button the reader pressed is gone: keep their place for the keyboard.
 		if (focusOnMount && kind === "image" && document.activeElement === document.body) picture.current?.focus({ preventScroll: true });
 	}, [kind]);
-	const expand = () => {
-		dialog.current?.showModal();
-		setExpanded(true);
-	};
+	const open = { type: "button" as const, onClick: (event: { currentTarget: HTMLElement }) => onOpen(event.currentTarget), "aria-busy": opening || undefined };
 	return (
 		<span className="dev3-media-figure" data-kind={kind ?? "loading"} data-testid="harness-media-figure">
 			{card}
-			<dialog ref={dialog} className="dev3-media-stage" role={expanded ? undefined : "presentation"} aria-label={expanded ? label : undefined} onCancel={(event) => { event.preventDefault(); fold(); }} style={expanded || (many && kind === "image") ? undefined : style} data-testid="harness-media-stage">
-				{expanded && (
-					<span className="dev3-media-bar">
-						<span className="dev3-media-name">{label}</span>
-						<button type="button" autoFocus onClick={fold} aria-label={t("harness.mediaCollapse")} title={t("harness.mediaCollapse")} data-testid="harness-media-collapse">
-							<HarnessIcon name="x" className="size-4" />
-						</button>
+			<span className="dev3-media-stage" style={many && kind === "image" ? undefined : style} data-testid="harness-media-stage">
+				{children}
+				{kind === "image" && <button ref={picture} {...open} className="dev3-media-open" aria-label={t("harness.mediaOpenImage", { label })} data-testid="harness-media-open" />}
+				{comments > 0 && (
+					<span className="dev3-media-comments" role="img" aria-label={t.plural("harness.mediaOpenComments", comments)} title={t.plural("harness.mediaOpenComments", comments)} data-testid="harness-media-comments">
+						<HarnessIcon name="message-square-text" className="size-3.5" />
+						{comments}
 					</span>
 				)}
-				{children}
-				{kind === "image" && <button ref={picture} type="button" className="dev3-media-open" onClick={(event) => onOpen?.(event.currentTarget)} aria-label={t("harness.mediaOpenImage", { label })} data-testid="harness-media-open" />}
-			</dialog>
+				{opening && kind === "image" && <span role="status" className="dev3-media-opening">{t("images.loading")}</span>}
+			</span>
 			{kind && (named || kind === "video") && (
 				<span className="dev3-media-caption" style={kind === "video" ? { width: style?.width } : undefined}>
 					<span className="dev3-media-name" title={label}>{label}</span>
 					{kind === "video" && (
-						<button ref={expander} type="button" onClick={expand} aria-label={t("harness.mediaLoadNamed", { action: t("harness.mediaExpand"), label })} data-testid="harness-media-expand">
+						<button {...open} aria-label={t("harness.mediaLoadNamed", { action: t("harness.mediaExpand"), label })} data-testid="harness-media-expand">
 							<HarnessIcon name="maximize" className="size-3.5" />
-							{t("harness.mediaExpand")}
+							{t(opening ? "images.loading" : "harness.mediaExpand")}
 						</button>
 					)}
 				</span>
 			)}
+			{note}
 			{soundOnly && <span role="status" className="dev3-media-why">{t("terminal.filePreviewMediaNoVideo")}</span>}
 		</span>
 	);

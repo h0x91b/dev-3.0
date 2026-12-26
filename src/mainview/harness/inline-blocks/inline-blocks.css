@@ -353,8 +353,7 @@
 .dev3-ui.dev3-block .dev3-media-figure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .dev3-ui.dev3-block .dev3-media-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: min(100%, 12rem); max-width: 100%; color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); }
 .dev3-ui.dev3-block .dev3-media-caption .dev3-media-name { font-weight: 500; }
-/* A dialog only so a video can take the window from where it stands; closed, it is plain in-flow content. */
-.dev3-ui.dev3-block .dev3-media-stage { position: relative; display: block; inset: auto; overflow: hidden; width: 100%; max-width: 100%; height: auto; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 10px; background: rgb(var(--dev3-text-primary) / .05); color: inherit; }
+.dev3-ui.dev3-block .dev3-media-stage { position: relative; display: block; overflow: hidden; width: 100%; max-width: 100%; border-radius: 10px; background: rgb(var(--dev3-text-primary) / .05); }
 .dev3-ui.dev3-block .dev3-media-stage > :is(iframe, img, video, audio) { display: block; width: 100%; height: 100%; max-width: none; margin: 0; border: 0; object-fit: contain; }
 .dev3-ui.dev3-block .dev3-media-stage > video { background: #000; }
 .dev3-ui.dev3-block .dev3-media[data-many] [data-kind="image"] > .dev3-media-stage { aspect-ratio: 4 / 3; }
@@ -365,11 +364,12 @@
 .dev3-ui.dev3-block .dev3-media-open { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: none; box-shadow: inset 0 0 0 1px rgb(var(--dev3-text-primary) / .1); cursor: zoom-in; }
 .dev3-ui.dev3-block .dev3-media-open:hover { transform: none; background: rgb(var(--dev3-text-primary) / .04); }
 .dev3-ui.dev3-block .dev3-media-open:focus-visible { outline-offset: -2px; }
-.dev3-ui.dev3-block .dev3-media-stage[open] { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; background: rgb(var(--dev3-surface-raised)); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.dev3-ui.dev3-block .dev3-media-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px 6px 16px; }
-.dev3-ui.dev3-block .dev3-media-bar button { display: flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
+/* Over any picture, in either theme: the same dark chip the media viewer lays on one. */
+.dev3-ui.dev3-block .dev3-media-stage > :is(.dev3-media-comments, .dev3-media-opening) { position: absolute; inset-inline-end: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: rgb(0 0 0 / .75); color: #fff; font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-variant-numeric: tabular-nums; font-weight: 600; pointer-events: none; }
+.dev3-ui.dev3-block .dev3-media-comments { inset-block-start: 8px; }
+.dev3-ui.dev3-block .dev3-media-opening { inset-block-end: 8px; }
 @media (pointer: coarse) {
-	.dev3-ui.dev3-block :is(.dev3-media-actions, .dev3-media-all, .dev3-media-caption, .dev3-media-bar) :is(button, a) { min-width: 44px; min-height: 44px; }
+	.dev3-ui.dev3-block :is(.dev3-media-actions, .dev3-media-all, .dev3-media-caption) :is(button, a) { min-width: 44px; min-height: 44px; }
 	.dev3-ui.dev3-block .dev3-media-actions a { display: inline-flex; align-items: center; }
 }
 

@@ -33,7 +33,7 @@ describe("readHarnessImage", () => {
 	const read = (src: string) => harnessConversationHandlers.readHarnessImage({ projectId: "p1", taskId: "t1", src });
 
 	it("reads from the task's own worktree and refuses a symlink out of it (review 2572 B1)", async () => {
-		expect(await read("shot.png")).toEqual({ dataUrl: `data:image/png;base64,${PNG.toString("base64")}` });
+		expect(await read("shot.png")).toMatchObject({ dataUrl: `data:image/png;base64,${PNG.toString("base64")}` });
 		expect(await read("secret.png")).toEqual({ dataUrl: null });
 	});
 });

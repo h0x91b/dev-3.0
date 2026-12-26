@@ -503,6 +503,8 @@ export interface ReviewComment {
 	body: string;
 	createdAt: string;
 	anchor: ReviewAnchor;
+	/** The dev3 Agent chat it is for (`harnessConversationKey`): the one that showed the picture. Absent: the main agent. */
+	conversation?: string;
 	/** Set once the comment was handed to the agent; keeps it out of the next batch. */
 	sentAt?: string;
 	/** Set by whoever closed the thread — the agent through the CLI or the user. */
@@ -639,6 +641,7 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 	if (anchor.kind === "image-region") {
 		const attrs = [
 			`src="${escapeAttribute(anchor.path)}"`,
+			`name="${escapeAttribute(anchor.name)}"`,
 			`region="${formatRegion(anchor)}"`,
 		];
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
@@ -650,6 +653,7 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 	if (anchor.kind === "video-time") {
 		const attrs = [
 			`src="${escapeAttribute(anchor.path)}"`,
+			`name="${escapeAttribute(anchor.name)}"`,
 			`time="${formatReviewTimestamp(anchor.time)}"`,
 			`seconds="${Number(anchor.time.toFixed(3))}"`,
 		];
@@ -699,8 +703,8 @@ export const REVIEW_FOOTER = {
 	other: "Above my review comments, read them carefully and process all of them.",
 	code: "Above my comments about code changes, read them carefully and process all of them.",
 	artifact: "An <artifact> entry points at an element of an HTML artifact you published with `dev3 show-artifact`: fix the report and republish it under the same title.",
-	image: "An <image> entry points at a region (percent of width/height) of an image you shared with `dev3 show-image`; open the file to look at it.",
-	video: "A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.",
+	image: "An <image> entry points at a region (percent of width/height) of an image you shared with `dev3 show-image` or showed in a reply; `src` is the copy I looked at, `name` the file you named: open `src` to see it.",
+	video: "A <video> entry points at a moment of a clip you shared with `dev3 show-media` or showed in a reply (`src` is the copy I watched); to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.",
 	compare: "A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.",
 	markers: "A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it, `color` is its ink on the still, and its number sits in the middle of what it encloses); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.",
 	terminal: "A <terminal> entry quotes text from your own terminal output.",

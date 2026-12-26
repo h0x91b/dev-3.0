@@ -3,6 +3,7 @@ import { isValidNotificationDurationMs, NOTIFICATION_MAX_DURATION_MS, NOTIFICATI
 import { compareMismatch, getTaskTitle, isSharedAudio, taskSharedMedia, type SharedMediaRequestItem } from "../../shared/types";
 import { extname } from "node:path";
 import { SharedImageError, saveSharedClips, saveSharedImage } from "../shared-images";
+import { takeOverReplyMedia } from "../reply-media";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { SharedArtifactError, saveSharedArtifact } from "../shared-artifacts";
 import { appendArtifactVersion, artifactVersions, latestArtifactVersion, recordGroupKey } from "../../shared/artifact-versions";
@@ -81,18 +82,21 @@ async function showSharedMedia(params: Record<string, unknown>, kind: "image" | 
 		if (err instanceof SharedImageError) throw err;
 		throw new Error(`Failed to store ${kind}: ${err instanceof Error ? err.message : String(err)}`);
 	}
+	const { records, replaced } = await takeOverReplyMedia(task, incoming);
+	incoming = records;
 	linkComparePairs(items, incoming);
+	const others = (list: SharedImage[] | undefined) => (list ?? []).filter((item) => !replaced.has(item.id));
 
 	// Append inside the file lock. The history is uncapped; the stored files sit in the
 	// per-project pool, freed by the user's delete or the media prune (doctor-media.ts).
 	// Clips get their own additive fields: older versions read every sharedImages entry's bytes.
 	const { task: updated } = await data.updateTaskWith<void>(project, task.id, (current) => {
-		if (kind === "image") return { updates: { sharedImages: [...(current.sharedImages ?? []), ...incoming] }, result: undefined };
+		if (kind === "image") return { updates: { sharedImages: [...others(current.sharedImages), ...incoming] }, result: undefined };
 		const audio = incoming.filter(isSharedAudio);
 		const videos = incoming.filter((item) => !isSharedAudio(item));
 		const updates: Partial<Task> = {};
-		if (videos.length > 0) updates.sharedVideos = [...(current.sharedVideos ?? []), ...videos];
-		if (audio.length > 0) updates.sharedAudio = [...(current.sharedAudio ?? []), ...audio];
+		if (videos.length > 0) updates.sharedVideos = [...others(current.sharedVideos), ...videos];
+		if (audio.length > 0) updates.sharedAudio = [...others(current.sharedAudio), ...audio];
 		return { updates, result: undefined };
 	});
 

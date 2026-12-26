@@ -12,6 +12,9 @@ export const HARNESS_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 const startsWith = (bytes: Buffer, prefix: number[], at = 0) => prefix.every((byte, index) => bytes[at + index] === byte);
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
 
+/** The stored extension of each picture type a reply shows. */
+export const IMAGE_EXT: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/svg+xml": "svg" };
+
 /** The image type the file's own bytes declare, whatever its name says. */
 export function imageMimeOf(bytes: Buffer): string | null {
 	if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";

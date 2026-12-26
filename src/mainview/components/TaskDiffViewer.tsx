@@ -33,7 +33,7 @@ import { extractReviewSnippet, getReviewFilePath, parseDiffHunkLines, type DiffS
 import { buildReviewPrompt, describeReviewAnchor, type ReviewAnchor, type ReviewComment, type ReviewDiffLineAnchor, type ReviewPromptEntry } from "../../shared/review";
 import { ReviewComposer } from "../review/ReviewComposer";
 import { ReviewThreadView } from "../review/ReviewThreadView";
-import { useReviewSend } from "../review/useReviewSend";
+import { byConversation, useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
 import { dropLegacyReview, pruneLegacyReviews, readLegacyReview } from "../review/legacy-storage";
 import { PrConversationBlock } from "./pr-review/PrConversationBlock";
@@ -198,6 +198,8 @@ interface InlineReviewExportEntry {
 	origin: "local" | "github";
 	/** GitHub login of the thread's first commenter; null for local entries. */
 	author: string | null;
+	/** The dev3 Agent chat a comment on its picture is for; absent, the main agent. */
+	conversation?: string;
 	/** When this local comment was already sent to the agent on its own; null otherwise. */
 	sentAt: string | null;
 }
@@ -724,6 +726,7 @@ function buildOtherReviewExportEntries(comments: ReviewComment[]): InlineReviewE
 			createdAt: comment.createdAt,
 			origin: "local",
 			author: null,
+			conversation: comment.conversation,
 			sentAt: comment.sentAt ?? null,
 		});
 	}
@@ -2671,7 +2674,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 		}
 		const prompt = buildInlineReviewXml([entry]);
 		setSendingCommentIds((current) => ({ ...current, [commentId]: true }));
-		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: prompt })
+		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: prompt, conversation: entry.conversation })
 			.then((result) => {
 				review.markSent([commentId]);
 				// Held behind the agent's open prompt: the host's toast says so instead.
@@ -2703,16 +2706,19 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 		if (pendingReviewExportEntries.length === 0) {
 			return;
 		}
-		const snapshot = reviewExportXml;
-		const sentIds = new Set(pendingReviewExportEntries.filter((entry) => entry.origin === "local").map((entry) => entry.id));
 		setReviewSendState("sending");
-		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: snapshot })
-			.then((result) => {
+		Promise.all(byConversation(pendingReviewExportEntries).map(async (part) => {
+			const result = await api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: buildInlineReviewXml(part), conversation: part[0].conversation });
+			const sentIds = part.filter((entry) => entry.origin === "local").map((entry) => entry.id);
+			// Sent comments are marked, never destroyed. A resolved RPC only means
+			// the keys reached the terminal — the agent's TUI can still drop them —
+			// so wiping here silently ate reviews that never arrived.
+			void review.markSent(sentIds);
+			return result;
+		}))
+			.then((results) => {
 				setReviewSendState("sent");
-				// Sent comments are marked, never destroyed. A resolved RPC only means
-				// the keys reached the terminal — the agent's TUI can still drop them —
-				// so wiping here silently ate reviews that never arrived.
-				review.markSent(sentIds);
+				const result = results.find(heldBehindPrompt) ?? results.find((each) => each?.spilledPath) ?? results[0];
 				setEditingCommentId(null);
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath

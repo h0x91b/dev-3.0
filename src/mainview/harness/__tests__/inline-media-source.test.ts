@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mediaFrameDocument, mediaFramePolicy } from "../inline-blocks/media-frame";
-import { mediaSource } from "../inline-blocks/media-source";
+import { mediaSource } from "../../../shared/inline-media-source";
 
 describe("mediaSource", () => {
 	it.each([

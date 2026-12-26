@@ -134,6 +134,7 @@ import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
+import type { OpenedFromChat } from "./harness/reply-media";
 import TaskPanelInstances from "./task-panels/TaskPanelInstances";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
 import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
@@ -583,7 +584,8 @@ function App() {
 	// `newIds` freezes which images were unread at open time: opening marks them
 	// read, so without the snapshot the "these three are new" highlight would
 	// vanish on the same tick. It only ever grows while the viewer stays open.
-	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[] } | null>(null);
+	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[]; from?: OpenedFromChat } | null>(null);
+	const imageViewerTrigger = useRef<HTMLElement | null>(null);
 	const [filePreview, setFilePreview] = useState<OpenFilePreviewDetail | null>(null);
 	const markSharedItemsRead = useCallback((
 		projectId: string,
@@ -609,6 +611,7 @@ function App() {
 		taskId: string,
 		images: SharedImage[],
 		index?: number,
+		from?: OpenedFromChat,
 	) => {
 		const unreadIds = images.filter((image) => image.isUnread).map((image) => image.id);
 		const firstUnread = images.findIndex((image) => image.isUnread);
@@ -623,13 +626,18 @@ function App() {
 				images,
 				index: index ?? (firstUnread >= 0 ? firstUnread : images.length - 1),
 				newIds: unreadIds,
+				from,
 			};
 		});
 	}, [markSharedItemsRead]);
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+		const trigger = imageViewerTrigger.current;
+		imageViewerTrigger.current = null;
+		// Opened from a picture in a chat: back to it, when the chat still shows it.
+		if (trigger?.isConnected) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+		else if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
 	}, []);
 	const filePreviewRef = useRef(filePreview);
 	filePreviewRef.current = filePreview;
@@ -2405,14 +2413,24 @@ function App() {
 	// Reopen the image viewer from a task-scoped trigger (the inspector image badge).
 	useEffect(() => {
 		function onOpenViewer(e: Event) {
-			const { taskId, projectId, images, index } = (e as CustomEvent).detail as {
+			const { taskId, projectId, images, index, from, trigger, late } = (e as CustomEvent).detail as {
 				taskId: string;
 				projectId: string;
 				images: SharedImage[];
 				index?: number;
+				from?: OpenedFromChat;
+				/** Gets the focus back when the viewer closes. */
+				trigger?: HTMLElement;
+				/** More of the same block, for a viewer still open from it. */
+				late?: true;
 			};
 			if (!taskId || !projectId || !images?.length) return;
-			openImageViewer(projectId, taskId, images, index);
+			if (late) {
+				setImageViewer((prev) => (prev?.taskId === taskId && prev.from ? { ...prev, images, from: { ...from!, startAt: prev.from.startAt } } : prev));
+				return;
+			}
+			imageViewerTrigger.current = trigger ?? null;
+			openImageViewer(projectId, taskId, images, index, from);
 		}
 		window.addEventListener("dev3:openImageViewer", onOpenViewer);
 		return () => window.removeEventListener("dev3:openImageViewer", onOpenViewer);
@@ -4339,6 +4357,7 @@ function App() {
 					images={imageViewer.images}
 					initialIndex={imageViewer.index}
 					newIds={imageViewer.newIds}
+					from={imageViewer.from}
 					onClose={closeImageViewer}
 				/>
 			)}

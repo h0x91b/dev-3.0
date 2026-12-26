@@ -3,8 +3,8 @@
  * agent wrote, so everything but an `https:` host name and a file in the task's worktree is refused, never fetched.
  * See `decisions/2026/12/23/inline-media-element.md`.
  */
-import { FILE_LINK_CONTENT_TYPES, fileLinkExt } from "../../../shared/file-link-types";
-import { isDrivePath, isRelativeUrl } from "../../components/pr-review/markdown-urls";
+import { FILE_LINK_CONTENT_TYPES, fileLinkExt } from "./file-link-types";
+import { isDrivePath, isRelativeUrl } from "./relative-url";
 
 export type MediaKind = "image" | "video" | "audio";
 export type MediaRefusal = "insecure" | "local" | "dev3" | "address";

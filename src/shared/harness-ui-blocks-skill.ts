@@ -100,10 +100,10 @@ A plain \`<table>\` gets a frame and scrolls sideways when too wide.
 - \`src\`, always quoted: a worktree path (\`shots/after.png\`), shown at once and so preferred, or an \`https:\` link, only a card naming its host until the user clicks Load: never say "as you can see" about it, and put what matters in words too.
 - Always write \`alt\`: the user reads it before loading, under the file and in the viewer.
 - \`type="image|video|audio"\` only when the name does not say (a signed or extensionless URL). A hint: the file's real type wins.
-- Neighbouring \`<media>\` form one gallery. Pictures open in a viewer with zoom and previous/next; video and audio play in place, never on their own.
+- Neighbouring \`<media>\` form one gallery. Pictures and videos open in the task's media viewer, where the user can mark them and comment to you; video and audio play in place, never on their own.
 - Refused: a link that redirects to another host (GitHub attachments do), \`http:\`, bare IPs, local network names, \`data:\`, \`file:\`. A dev-server page is a link, not media. A signed link expires: save the file into the worktree if it should last.
 - A worktree picture over 4 MB is not shown. At most 24 files in a block. Not inside a link, \`summary\` or pill.
-- To call the user to a file outside the chat, use \`dev3 show-image\` or \`show-media\`.
+- A worktree file you show is also kept in the task's Media: no \`dev3 show-image\` or \`show-media\` for it, except to call the user from outside the chat.
 
 ## Groups
 
