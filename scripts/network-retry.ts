@@ -3,7 +3,8 @@
  *
  * GitHub release downloads and Apple's notary/stapler endpoints drop connections often enough to
  * redden a third of all Canary runs, and re-running a whole canary costs ~30 minutes. A failure is
- * retried ONLY when its output names a network error; anything else fails on the first attempt.
+ * retried ONLY when its output names a network error or the caller stopped a hung attempt; anything
+ * else fails on the first attempt.
  * See `decisions/2026/11/21/retry-electrobun-build-on-network-failures.md`.
  */
 
@@ -38,6 +39,8 @@ export interface AttemptResult {
 	exitCode: number;
 	/** The tail of what the attempt printed, enough to hold its final error. */
 	output: string;
+	/** Why to try again although the output names no network error: the attempt hung. */
+	retryCause?: string;
 }
 
 export interface RetryHooks {
@@ -56,7 +59,7 @@ export async function retryOnNetworkFailure(
 	for (let n = 1; ; n += 1) {
 		const result = await attempt(n);
 		if (result.exitCode === 0) return 0;
-		const cause = networkFailureIn(result.output);
+		const cause = result.retryCause ?? networkFailureIn(result.output);
 		if (!cause || n >= attempts) {
 			if (cause) warn(`${label}: network failure persisted through ${attempts} attempts — giving up: ${cause}`);
 			return result.exitCode;

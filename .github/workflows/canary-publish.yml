@@ -66,6 +66,7 @@ jobs:
       actions: read
     outputs:
       build: ${{ steps.probe.outputs.build }}
+      idle: ${{ steps.probe.outputs.idle }}
     steps:
       - uses: actions/checkout@v5
 
@@ -156,15 +157,17 @@ jobs:
       tag: ${{ github.sha }}
 
   # ──────────────────────────────────────────────────
-  # Verify the whole Canary, then publish it: download page, then feed
+  # Verify the whole Canary, then publish it: the feed first, then the download page
   # ──────────────────────────────────────────────────
   # The page is A DOWNLOAD SURFACE, NOT A SECOND FEED: one rolling pre-release tagged `canary`, files
   # replaced in place. Nothing in the app reads it.
-  # See decisions/2026/08/14/canary-rolling-github-prerelease.md.
+  # See decisions/2026/08/14/canary-rolling-github-prerelease.md. So it comes after the feed, and a run
+  # that failed there needs only this job again: decisions/2026/12/26/canary-feed-before-its-release-page.md.
   publish:
     needs: [decide, windows-proof, build-macos-arm64, build-macos-x64, build-linux-x64, build-linux-arm64, build-win-x64]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The largest file may take 39 minutes before its upload is given up (scripts/limited-command.ts).
+    timeout-minutes: 45
     # Never cancelled mid-write. A run that lost the race finds a newer build in the feed and stops.
     concurrency:
       group: canary-publish
@@ -203,6 +206,7 @@ jobs:
   # ──────────────────────────────────────────────────
   # `always()`: a failed and a skipped run are exactly the ones that need explaining.
   status:
+    name: ${{ needs.decide.outputs.idle || 'status' }}
     needs: [decide, publish]
     if: always()
     runs-on: ubuntu-latest

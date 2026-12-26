@@ -61,6 +61,7 @@ if (forced) {
 }
 
 const other = behind > 0 && !forced ? runToWaitFor(recentRuns(), Number(process.env.GITHUB_RUN_ID), Date.now()) : null;
-if (behind === 0) console.log("::notice::main has not moved since the last canary publish — nothing to build");
-if (other) console.log(`::notice::run ${other} is still building — the next tick takes what it leaves`);
-if (outputPath) appendFileSync(outputPath, `build=${behind > 0 && !other}\n`);
+const idle = other ? `Nothing built: run ${other} is still going` : behind === 0 ? "Nothing built: main has not moved" : "";
+if (idle) console.log(`::notice::${idle}`);
+// `idle` names the last job of the run, so a green run that built nothing says so in its job list.
+if (outputPath) appendFileSync(outputPath, `build=${!idle}\nidle=${idle}\n`);

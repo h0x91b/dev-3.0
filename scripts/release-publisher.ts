@@ -3,11 +3,12 @@
  *
  * Nothing here talks to the network itself: every remote is a `ReleaseRemotes` member, so the tests
  * can stop the publisher after each single write. The order and its reasons are in
- * decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md.
+ * decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md and
+ * decisions/2026/12/26/canary-feed-before-its-release-page.md.
  */
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FeedProbe } from "../src/shared/canary-publish";
 import { RELEASE_BASE_URL } from "../src/shared/release-feed";
@@ -253,7 +254,6 @@ export async function publishRelease(request: ReleaseRequest, identity: ReleaseI
 	} else {
 		// Headless `dev3 update` reads its CLI tarball from the commit directory; nothing else is archived.
 		await remotes.upload(dir, platforms.flatMap((p) => p.downloads.filter((name) => name.startsWith("dev3-cli-"))), tag);
-		await remotes.refreshCanaryPage(dir);
 	}
 
 	// A manifest must never be newer than its archive: a client would install the old build under the
@@ -261,17 +261,8 @@ export async function publishRelease(request: ReleaseRequest, identity: ReleaseI
 	await remotes.upload(dir, platforms.map((p) => p.payload), "");
 	await remotes.upload(dir, platforms.map((p) => p.manifest), "");
 	remotes.log(`Published ${identity.version} on all ${platforms.length} platforms`);
-}
 
-/** A directory holding only `names`, hard-linked, so a recursive copy uploads exactly them. */
-export function stageFiles(dir: string, names: string[], to: string): void {
-	rmSync(to, { recursive: true, force: true });
-	mkdirSync(to, { recursive: true });
-	for (const name of names) {
-		try {
-			linkSync(join(dir, name), join(to, name));
-		} catch {
-			copyFileSync(join(dir, name), join(to, name));
-		}
-	}
+	// Only people read the Canary page, so clients never wait for it. A stable release is different: its
+	// page is public before the feed, see decisions/2026/12/26/canary-feed-before-its-release-page.md.
+	if (channel === "canary") await remotes.refreshCanaryPage(dir);
 }

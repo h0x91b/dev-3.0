@@ -252,6 +252,18 @@ describe("Canary", () => {
 		}
 	}, 30_000);
 
+	it("reaches every client although its release page fails, and a rerun finishes the page", async () => {
+		const world = await published(PREVIOUS_CANARY);
+		const refresh = world.remotes.refreshCanaryPage;
+		world.remotes.refreshCanaryPage = async () => Promise.reject(new Crash());
+		await expect(release(world, canary())).rejects.toThrow(Crash);
+		const files = releaseContents(canary());
+		for (const p of releaseFiles("canary")) for (const name of [p.payload, p.manifest]) expect(world.bucket.get(name), name).toBe(files[name]);
+		world.remotes.refreshCanaryPage = refresh;
+		await release(world, canary());
+		expectOneCanary(world, canary());
+	});
+
 	it("lets a newer commit finish after an older run died half-way, and never goes back", async () => {
 		const world = await published(PREVIOUS_CANARY);
 		world.stopAfter = 8;

@@ -161,10 +161,10 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 			for (const p of platforms) writeFileSync(bucket(p.manifest), JSON.stringify({ sha }));
 		};
 		serve(releaseFiles("canary"), SHA);
-		expect(decide(90)).toBe("build=false");
+		expect(decide(90)).toBe("build=false\nidle=Nothing built: main has not moved");
 		serve(releaseFiles("canary").slice(0, 1), "b".repeat(40));
-		expect(decide(90)).toBe("build=true");
-		expect(decide(20)).toBe("build=false");
+		expect(decide(90)).toBe("build=true\nidle=");
+		expect(decide(20)).toBe("build=false\nidle=Nothing built: run 5 is still going");
 	}, 60_000);
 
 	it("touches no remote in a dry run, and refuses an incomplete set", () => {
