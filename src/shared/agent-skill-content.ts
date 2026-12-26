@@ -21,7 +21,7 @@ import { CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_DEV_SERVER_NAME_REQUI
 import type { ProtocolMode } from "./types/project";
 
 /** When an agent arms auto-merge, and what replaces it where GitHub would not wait for CI (decisions/2026/12/22/authorized-work-ships-with-auto-merge.md). */
-export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's explicit word to ship or merge this work**, for this PR only; "open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins. Given it, never ask again. Check the base first. It has required checks → arm auto-merge at once, CI pending: \`--auto-merge\` (squash), or \`dev3 pr auto-merge\` on an open PR. None, unsure (\`--auto\` would merge instantly) or auto-merge refused → wait for green on the exact head, then \`gh pr merge --squash --match-head-commit <SHA>\`, never \`--admin\`.`;
+export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's explicit word to ship or merge this work**, for this PR only; "open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins. Given it, never ask again. Check the base first. It has required checks → arm auto-merge at once, CI pending: \`--auto-merge\` (squash), or \`dev3 pr auto-merge\` on an open PR. None, unsure (\`--auto\` would merge instantly) or auto-merge refused → wait for green on the exact head, then \`gh pr merge --squash --match-head-commit <SHA>\`, never \`--admin\`. CI cannot start at all (billing, outage; not red or pending) and **the user, not a coordinator,** ordered the merge → green local lint and tests on that head do; say so.`;
 
 /**
  * How the agent should link a PR back to its task — or why it must not. The
@@ -30,7 +30,7 @@ export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's 
  * replaced rather than softened.
  */
 export function skillPrLinkInstruction(platform: NodeJS.Platform = process.platform): string {
-	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, conflict, new commits, merge or close; \`--until ci\` only if green needs a turn.`;
+	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the sandbox blocking macOS TLS, not a logout: ask the user to approve one unsandboxed run, never advise \`gh auth login\`. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, conflict, new commits, merge or close; \`--until ci\` only if green needs a turn.`;
 
 	if (!deepLinkSchemeRegistered(platform)) {
 		return `${command} **It adds no origin-task footer here — and nor do you:** \`dev3://\` opens the app on macOS only, so it would be a dead link in a public PR.`;
@@ -136,7 +136,7 @@ Labels, same session-start pass: \`dev3 label list\` first and reuse existing on
 
 ## Task priority
 
-\`P0\` (highest) … \`P4\` (lowest), default \`P3\`; the board sorts by it. \`dev3 task update --priority P0..P4\` sets it for this task only (\`task create\` takes it too).
+\`P0\` (highest) … \`P4\` (lowest), default \`P3\`; the board sorts by it. \`dev3 task update --priority P0..P4\` sets it for this task only.
 
 **Do NOT set or change a priority on your own initiative** — only when the user explicitly asks. Same protected class as user-edited titles.
 
@@ -394,7 +394,7 @@ Reading the SCREEN of a pane you did not start ("look at the error on the right"
 const SKILL_SCRATCH_TASK = `
 ## Scratch tasks
 
-A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder title. It launches parked in **Has Questions** on purpose: wait until someone writes, and do not move it yourself. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
+A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder. It waits in **Has Questions** on purpose: do not move it. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
 
 If a peer **agent** started you instead, your first message says so, names the task, and names the directory for your reports. Your description is the brief; you own the how. Write progress and the final result as a file there and send only its absolute path plus one line on what it is, with the \`dev3 message --task seq:<N> --subject "..."\` command in that message. Questions go straight in a message.
 `;
@@ -421,7 +421,7 @@ You may ask the user to start another task; you never launch anything yourself. 
 
 It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → a shown dialog may be approved later, an unseen one is withdrawn. An unanswered dialog **approves itself** (1 min default); a retry joins it.
 
-Use it only for work that needs its own session — never to escape your scope, never several at once: each interrupts the user.
+Only for work that needs its own session, never to escape your scope or several at once.
 
 **If you coordinate:** children request their own completion. Never tell one not to close, to stay open or to wait for you: name the check or report still due. Withdraw such holds, never a user's. Request only for finished children that never asked. This wins over a role brief that mentions "no-self-close"; a user's hold wins over both.
 
@@ -436,12 +436,12 @@ const SKILL_EXTRA_AGENT = `**Extra agent in an existing task** → \`dev3 agent 
 // Only a terminal is typed into one read at a time; a dev3 conversation's inbox takes any message whole.
 const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.\n";
 
-const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
+const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), everywhere you write; never \`#N\` or "seq N".
 
 **Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder unless its final reply lands first.
 
 - **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
-- For real dependencies only: hand over, ask for a result, report back. Never nag.
+- For real dependencies only. Never nag.
 - \`<final-reply-with>\` ends the sender's reminder: use it once, only to deliver the result asked for. Progress, questions, acks: \`<reply-with>\`.
 ${lands}
 - A peer on ANOTHER project needs \`--project <id>\`, else \`seq:<N>\` is looked up on your own board ("task not found"). Printed reply commands include it.

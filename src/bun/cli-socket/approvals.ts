@@ -10,6 +10,10 @@ import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
+import { harnessConversationKey } from "../../shared/harness-chats";
+import { harnessTaskDataDir } from "../../shared/project-storage";
+import { primaryChat } from "../harness-sender";
+import { DEV3_HOME } from "../paths";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalPending, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
 import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
@@ -107,8 +111,8 @@ async function unparkAfterDecline(project: Project, task: Task, askerWaiting: bo
 /** A dev3 conversation that did not wait may still be in the turn it asked in. */
 async function dev3TurnRuns(project: Project, task: Task): Promise<boolean> {
 	if (!isDev3Variant(task) && !task.primaryChatId) return false;
-	const { harnessWakeState } = await import("../task-watch-wake-live");
-	return harnessWakeState(project, task) === "busy";
+	const { runLockLive } = await import("../harness/lock");
+	return runLockLive(harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null)));
 }
 
 /** Declines whose merge check already started: every waiter of one request runs this path. */

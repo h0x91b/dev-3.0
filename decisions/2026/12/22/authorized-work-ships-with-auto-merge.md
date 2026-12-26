@@ -55,3 +55,7 @@ The wording is paid for by cuts elsewhere, so neither the Windows body cap nor t
 - **Arm after green.** Rejected: it costs a turn and adds nothing where checks are required.
 - **Make `dev3 pr create` arm it by default.** Rejected: opening a PR is not permission to merge.
 - **Refuse `--auto-merge` in the CLI on an unprotected base.** Left as a follow-up: it changes a public command.
+
+## Amended 2026-12-26: Actions cannot run at all
+
+The maintainer decided that his own order to merge is enough when no GitHub Actions run can start (billing or an outage) and the local lint and tests are green on the exact head. The merge still uses `--match-head-commit`, never `--admin`, and the agent says that CI did not run. A red or pending run is not this case, and a coordinator's word is not enough. `main` has required checks, so GitHub may refuse such a merge there; the agent then stops and tells the user.

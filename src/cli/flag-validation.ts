@@ -31,7 +31,8 @@ function editDistance(a: string, b: string): number {
 
 /** The flag that was meant, when one is close enough; otherwise every flag the command takes. */
 function flagHint(flag: string, allowed: readonly string[]): string {
-	const known = OTHER_NAMES[flag]?.find((name) => allowed.includes(name));
+	const shortened = flag.length > 2 ? allowed.filter((name) => name.startsWith(flag)) : [];
+	const known = OTHER_NAMES[flag]?.find((name) => allowed.includes(name)) ?? (shortened.length === 1 ? shortened[0] : undefined);
 	const [closest] = allowed.map((name) => ({ name, distance: editDistance(flag, name) })).sort((a, b) => a.distance - b.distance);
 	const meant = known ?? (closest && closest.distance <= Math.max(1, Math.floor(flag.length / 3)) ? closest.name : null);
 	if (meant) return `Did you mean --${meant}?`;
