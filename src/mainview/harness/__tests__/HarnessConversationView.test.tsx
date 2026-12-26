@@ -1773,6 +1773,120 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 		});
 	});
 
+	describe("a message still on its way", () => {
+		const short = [said("u1", "old prompt"), reply("a1", "done")];
+		const view = (taskId: string) => (
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+			</I18nProvider>
+		);
+		/** Holds the send's answer until the test gives it. */
+		function holdSend() {
+			let answer!: () => Promise<void>;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = () => act(async () => resolve({ runId: "run-1" })))));
+			return answer;
+		}
+		const leaveAndReturn = async (rerender: (ui: ReturnType<typeof view>) => void) => {
+			rerender(view("t2"));
+			await screen.findByText("done");
+			expect(input().value).toBe("");
+			rerender(view("t1"));
+			await screen.findByText("done");
+		};
+		beforeEach(() => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: short }));
+		});
+
+		it("cannot send a message twice from a chat left and shown again before the answer", async () => {
+			const answer = holdSend();
+			const { rerender } = render(view("t1"));
+			await screen.findByText("done");
+			type("hello");
+			key("Enter");
+			await leaveAndReturn(rerender);
+			await waitFor(() => expect(input().value).toBe("hello"));
+			expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+			await answer();
+			await waitFor(() => expect(input().value).toBe(""));
+		});
+
+		it("gives back a message whose turn never ran to a chat left and shown again", async () => {
+			const answer = holdSend();
+			const { rerender } = render(view("t1"));
+			await screen.findByText("done");
+			type("raced");
+			key("Enter");
+			await leaveAndReturn(rerender);
+			await waitFor(() => expect(input().value).toBe("raced"));
+			push({ runId: "run-1", kind: "turn-started", prompt: "raced", at: "" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await answer();
+			await waitFor(() => expect(input().value).toBe("raced"));
+			await leaveAndReturn(rerender);
+			await waitFor(() => expect(input().value).toBe("raced"));
+		});
+
+		it("takes a sent message out of the draft behind a prompt recalled before the answer", async () => {
+			const answer = holdSend();
+			renderView();
+			await screen.findByText("done");
+			type("hello");
+			key("Enter");
+			key("ArrowUp");
+			expect(input().value).toBe("old prompt");
+			await answer();
+			expect(input().value).toBe("old prompt");
+			await flushFrames();
+			input().setSelectionRange(input().value.length, input().value.length);
+			key("ArrowDown");
+			expect(input().value).toBe("");
+		});
+
+		it("keeps what was typed after a recalled prompt was sent", async () => {
+			const answer = holdSend();
+			renderView();
+			await screen.findByText("done");
+			key("ArrowUp");
+			key("Enter");
+			type("old prompt and more");
+			await answer();
+			expect(input().value).toBe(" and more");
+		});
+
+		it("keeps what was added to a recalled prompt left for another before the answer", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u0", "older prompt"), ...short] }));
+			const answer = holdSend();
+			renderView();
+			await screen.findByText("done");
+			key("ArrowUp");
+			key("Enter");
+			type("old prompt and more");
+			key("ArrowUp");
+			await answer();
+			expect(input().value).toBe("older prompt");
+			await flushFrames();
+			input().setSelectionRange(input().value.length, input().value.length);
+			key("ArrowDown");
+			expect(input().value).toBe(" and more");
+		});
+
+		it("keeps a steer taken back while a message that starts the same is on its way", async () => {
+			const queue = { ...NO_QUEUE, items: [queueItem("s1", "go slower", { kind: "steer" })] };
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: short, runningRunId: "run-1", runningMessage: [], queue }));
+			let answer!: (value: unknown) => void;
+			request.steerHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			request.recallHarnessSteer.mockResolvedValue({ status: "recalled", message: { text: "go slower", pastes: [], images: [] } });
+			renderView();
+			await screen.findByTestId("harness-queue-tray");
+			type("go");
+			key("Enter");
+			fireEvent.click(screen.getByRole("button", { name: "Take back to edit" }));
+			await waitFor(() => expect(input().value).toBe("go\n\ngo slower"));
+			await act(async () => answer({ mode: "steered", id: "s2" }));
+			expect(input().value).toBe("go slower");
+		});
+	});
+
 	describe("⌃S stash", () => {
 		it("sets a draft aside, and the next sent message brings it back", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
