@@ -166,8 +166,8 @@ jobs:
   publish:
     needs: [decide, windows-proof, build-macos-arm64, build-macos-x64, build-linux-x64, build-linux-arm64, build-win-x64]
     runs-on: ubuntu-latest
-    # The largest file may take 39 minutes before its upload is given up (scripts/limited-command.ts).
-    timeout-minutes: 45
+    # The largest file (240 MB) may take 46 minutes before its upload is given up (scripts/limited-command.ts).
+    timeout-minutes: 55
     # Never cancelled mid-write. A run that lost the race finds a newer build in the feed and stops.
     concurrency:
       group: canary-publish
