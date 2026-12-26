@@ -23,6 +23,7 @@ import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
 import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
+import { newFlag, setFlag } from "./shared-flag";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import type { SubagentKind } from "../../shared/harness-subagent-kinds";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
@@ -547,8 +548,8 @@ export class SubagentDesk {
 			appendLedger(chat.dir, { type: "subagent-taken", at, id, pid: process.pid, instance: DEV3_INSTANCE });
 			const { route, spawn, wallMs, taskTruncated } = held;
 			if (route && !record.route) appendLedger(chat.dir, { type: "subagent-routed", at, id, route });
-			const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			Atomics.store(approvals, 0, Number(begin.approvals));
+			const approvals = newFlag();
+			setFlag(approvals, Number(begin.approvals));
 			const contextLimits = route ? begin.routes.contextLimits(route.accountId) : undefined;
 			const child = this.child({
 				chat, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}), ...(route ? { route } : {}), task: run ? agentMessages(held.request.prompt).join("\n\n") : held.request.prompt, taskTruncated, startedAt: at, wallMs, routes: begin.routes, spawn, lease: null, approvals,
@@ -700,7 +701,7 @@ export class SubagentDesk {
 
 	/** The user's change of permissions, for every child at work or queued. */
 	setApprovals(key: string, on: boolean): void {
-		for (const child of this.of(key)) Atomics.store(child.approvals, 0, Number(on));
+		for (const child of this.of(key)) setFlag(child.approvals, Number(on));
 	}
 
 	async abortTool(key: string, subagentId: string, toolCallId: string): Promise<HarnessToolAbortOutcome> {
@@ -905,9 +906,7 @@ export class SubagentDesk {
 const sameChoice = (one: SubagentKind["choice"] = null, other: SubagentKind["choice"]) => one?.model.provider === other?.model.provider && one?.model.id === other?.model.id && one?.thinkingLevel === other?.thinkingLevel;
 /** The user's own switch, shared with the child's worker from here on. */
 function approvalsOf({ approvals }: HarnessTurnRequest): Int32Array {
-	const own = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-	Atomics.store(own, 0, approvals instanceof Int32Array ? Atomics.load(approvals, 0) : Number(approvals === true));
-	return own;
+	return newFlag(approvals instanceof Int32Array ? Atomics.load(approvals, 0) : Number(approvals === true));
 }
 
 const startOf = ({ id, handle, label, role, own, run }: LiveChild) => ({ subagentId: id, handle, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}) });

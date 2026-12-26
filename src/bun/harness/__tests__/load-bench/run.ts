@@ -49,7 +49,7 @@ const HERE = import.meta.dir;
 export async function prepareApp(repo: string, layout: BenchLayout, limit: TimeLimit): Promise<string> {
 	for (const command of [
 		// As `scripts/build-cli.ts` builds them; a checkout from before the thin entry has the worker alone.
-		...[["harness-worker.ts", "bun"], ["harness-entry.ts", "node"]].filter(([name]) => existsSync(join(repo, "src/bun/workers", name))).map(([name, target]) => ["build", join(repo, "src/bun/workers", name), "--target", target, "--outdir", join(layout.app, "workers")]),
+		...[["harness-worker.ts", "bun"], ["harness-link-worker.ts", "bun"], ["harness-process.ts", "bun"], ["background-commands-worker.ts", "bun"], ["harness-entry.ts", "node"]].filter(([name]) => existsSync(join(repo, "src/bun/workers", name))).map(([name, target]) => ["build", join(repo, "src/bun/workers", name), "--target", target, "--outdir", join(layout.app, "workers")]),
 		[join(repo, "scripts/build-harness-chunk.ts"), join(layout.app, "harness")],
 	]) {
 		requireTime(limit);
@@ -118,7 +118,7 @@ export async function runOnce(options: RunOptions): Promise<BenchResult> {
 	const layout = { ...benchLayout(root), app: benchLayout(options.root).app };
 	for (const dir of [layout.home, layout.tmp, layout.testRoot, join(root, "logs")]) mkdirSync(dir, { recursive: true });
 	const plan = planChats(load);
-	const env = { ...benchEnv(layout, process.env.PATH!), ...(options.maxHttp ? { BUN_CONFIG_MAX_HTTP_REQUESTS: String(options.maxHttp) } : {}) };
+	const env = { ...benchEnv(layout, process.env.PATH!, process.env.DEV3_HARNESS_PROCESS === "1"), ...(options.maxHttp ? { BUN_CONFIG_MAX_HTTP_REQUESTS: String(options.maxHttp) } : {}) };
 	const profile = join(root, "sandbox.sb");
 	writeFileSync(profile, sandboxProfile(options.root, options.userHome));
 

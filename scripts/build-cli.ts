@@ -39,6 +39,8 @@ export const WORKER_ENTRIES = [
 	"src/bun/workers/clipboard-image-worker.ts",
 	"src/bun/workers/worktree-cleanup-worker.ts",
 	"src/bun/workers/harness-worker.ts",
+	"src/bun/workers/harness-link-worker.ts",
+	"src/bun/workers/harness-process.ts",
 	"src/bun/workers/harness-search-worker.ts",
 	"src/bun/workers/agent-usage-worker.ts",
 	"src/bun/workers/background-commands-worker.ts",

@@ -1,11 +1,11 @@
 /**
- * How much of dev3's own process is the dev3 Agent engine. Its workers are threads there, not processes, so no process
- * table shows them; the OS counts the CPU time of each named thread.
+ * How much of dev3's own process is the dev3 Agent engine. What of it runs there is threads, not processes, so no process
+ * table shows it (the harness process is counted whole, `engineProcesses`); the OS counts the CPU time of each named thread.
  */
 import type { ProcessFacts } from "./process-facts";
 
-/** The names the workers are started with (`account-worker.ts`, `command-thread.ts`). */
-const ENGINE_THREADS: ReadonlySet<string> = new Set(["dev3-harness", "dev3-commands"]);
+/** The names the workers are started with (`account-worker.ts`, `process-link.ts`, `command-thread.ts`). */
+const ENGINE_THREADS: ReadonlySet<string> = new Set(["dev3-harness", "dev3-harness-link", "dev3-commands"]);
 
 export class EngineShare {
 	private last: Map<string, number> | null = null;

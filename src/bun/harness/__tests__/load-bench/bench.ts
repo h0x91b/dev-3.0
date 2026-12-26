@@ -18,7 +18,7 @@ const { values, positionals } = parseArgs({
 	options: {
 		chats: { type: "string", default: "50" }, repo: { type: "string", default: resolve(import.meta.dir, "../../../../..") }, out: { type: "string" }, label: { type: "string", default: "" },
 		"max-workers": { type: "string" }, "max-http": { type: "string" }, "quiet-minutes": { type: "string", default: "0" }, "max-seconds": { type: "string", default: String(DEFAULT_LIMIT_S) }, "memory-gb": { type: "string", default: "64" }, "min-free": { type: "string", default: "15" },
-		profile: { type: "string" }, compare: { type: "boolean", default: false }, keep: { type: "boolean", default: false }, help: { type: "boolean", default: false },
+		profile: { type: "string" }, compare: { type: "boolean", default: false }, keep: { type: "boolean", default: false }, "harness-process": { type: "boolean", default: false }, help: { type: "boolean", default: false },
 		...(Object.fromEntries(Object.keys(DEFAULT_WORKLOAD).map((key) => [key, { type: "string" }])) as Record<keyof typeof DEFAULT_WORKLOAD, { type: "string" }>),
 	},
 });
@@ -53,7 +53,7 @@ const layout = benchLayout(root);
 for (const dir of [layout.home, layout.tmp, layout.testRoot, layout.app]) mkdirSync(dir, { recursive: true });
 // Before anything of dev3 is imported: its paths are fixed at load.
 for (const key of Object.keys(process.env)) delete process.env[key];
-Object.assign(process.env, benchEnv(layout, `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`));
+Object.assign(process.env, benchEnv(layout, `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`, values["harness-process"]));
 
 const { prepareApp, runOnce, sourceName, killOwn, SLEPT } = await import("./run");
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
