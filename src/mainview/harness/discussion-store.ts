@@ -27,7 +27,7 @@ export const topicDraftKey = (topicKey: string, discussion?: HarnessDiscussion) 
 export const isThread = (discussion: HarnessDiscussion, id: string) => discussion.id === id || !!discussion.absorbed?.includes(id);
 
 /** Drafts whose card action is under way: a card opened anew must not send the same words. */
-const sendingDrafts = new Set<string>();
+const busyCards = new Set<string>();
 /** Why a card's last action failed: it shows in a card opened anew too. */
 const draftFailures = new Map<string, string>();
 const draftReaders = new Set<() => void>();
@@ -38,10 +38,10 @@ export function subscribeReplyDrafts(onChange: () => void): () => void {
 	draftReaders.add(onChange);
 	return () => draftReaders.delete(onChange);
 }
-export const cardBusy = (taskId: string, discussionId: string): boolean => sendingDrafts.has(replyKey(taskId, discussionId));
-export function setCardBusy(taskId: string, discussionId: string, sending: boolean): void {
-	if (sending) sendingDrafts.add(replyKey(taskId, discussionId));
-	else sendingDrafts.delete(replyKey(taskId, discussionId));
+export const cardBusy = (taskId: string, discussionId: string): boolean => busyCards.has(replyKey(taskId, discussionId));
+export function setCardBusy(taskId: string, discussionId: string, busy: boolean): void {
+	if (busy) busyCards.add(replyKey(taskId, discussionId));
+	else busyCards.delete(replyKey(taskId, discussionId));
 	draftsChanged();
 }
 
@@ -123,7 +123,7 @@ export function forgetDiscussion(taskId: string, discussionId: string): void {
 }
 
 /** Whether words of this thread, or of one merged into it, are on their way out: until they settle no draft moves. */
-export const mergedSending = (taskId: string, discussion: HarnessDiscussion): boolean =>
+export const mergedBusy = (taskId: string, discussion: HarnessDiscussion): boolean =>
 	[discussion.id, ...(discussion.absorbed ?? [])].some((id) => cardBusy(taskId, id) || cardBusy(taskId, id + TOPICS_DRAFT));
 
 /** Moves the unsent words of the topics merged into this one below its own. */
@@ -139,7 +139,8 @@ export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion)
 			const own = replies.get(into)?.text;
 			replies.delete(old);
 			// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
-			replies.set(into, own ? { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() } : draft);
+			if (!own?.trim()) replies.set(into, draft);
+			else if (draft.text.trim()) replies.set(into, { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() });
 		}
 	}
 	draftsChanged();
@@ -199,7 +200,7 @@ function tellHost(projectId: string, taskId: string, discussion: HarnessDiscussi
 export function _resetDiscussionStore(): void {
 	opening.clear();
 	replies.clear();
-	sendingDrafts.clear();
+	busyCards.clear();
 	draftFailures.clear();
 	draftsChanged();
 	readHere.clear();

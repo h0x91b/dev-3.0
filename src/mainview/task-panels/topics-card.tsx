@@ -9,7 +9,7 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedSending, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
@@ -223,7 +223,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 
 	// A topic merged into this one brings its unsent words along.
 	const merged = discussion?.absorbed?.join(" ");
-	const held = useSyncExternalStore(subscribeReplyDrafts, () => !!discussion && mergedSending(taskId, discussion));
+	const held = useSyncExternalStore(subscribeReplyDrafts, () => !!discussion && mergedBusy(taskId, discussion));
 	useEffect(() => {
 		if (discussion && !held) absorbReplyDrafts(taskId, discussion);
 	}, [taskId, draftKey, merged, held]);
