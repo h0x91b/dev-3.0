@@ -7,7 +7,7 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skill-catalog";
-import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput } from "./recovery";
+import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput, untoldDecision } from "./recovery";
 import type { LongRetryPlan } from "./long-retry";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
@@ -25,6 +25,7 @@ import { promptStored, requeuePrompt, requeueUnsentInput } from "./unsent-prompt
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { knownAnswerTopics, type ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
+import { approvedCallId } from "./approvals";
 import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
@@ -270,7 +271,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const inboxIds = planned ? previous?.start.inbox ?? [] : turn.inboxIds ?? [];
 		const { taken } = inboxLedgerState(records);
 		if (!planned && inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
-		const decision = planned ? undefined : await turn.decide?.(records);
+		const said = planned ? undefined : await turn.decide?.(records);
+		const untold = said || planned || turn.edit || !previous?.start.decided ? undefined : untoldDecision(records, (await readHarnessTranscript(dir, sessionId)).messages);
+		const decision = said ?? (untold && { decision: untold.decision, calls: untold.calls });
+		const clicked = said ? said.decision === "run" || said.decision === "deny" : !!retry && !!untold?.clicked;
 		if (!planned) records = adoptLegacyQuestion(dir, records);
 		const question = (planned ? undefined : turn.question?.(records)) ?? {};
 		if (!planned && !retry && !goOn) await requeueUnsentInput(dir, turn.task.id, turn.input);
@@ -278,7 +282,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch() || (expected && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== expected.runId))) throw new Error("This turn no longer owns the conversation");
 		const at = new Date().toISOString();
 		let checkpoint = planned || goOn ? previous?.start.checkpoint : retry?.checkpoint;
-		if (!planned && !retry && !goOn && turn.input && turn.binding && !decision && !question.note?.dismissed.length) {
+		if (!planned && !retry && !goOn && turn.input && turn.binding && !question.note?.dismissed.length) {
 			checkpoint = { ...saveInput(dir, turn.input, turn.binding, at), worktree: identity };
 		} else if (!retry && !planned && !goOn) clearInput(dir);
 		if (acquired.tookOver) {
@@ -306,7 +310,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			syncFile(join(dir, LEDGER_FILE));
 		};
 		// A click on Run or Don't run is no message, and a run that goes on has its message behind it already.
-		const opens = turn.userWrote && !planned && !goOn && !turn.compact && !retry?.entryId && !retry?.continuation && decision?.decision !== "run" && decision?.decision !== "deny";
+		const opens = turn.userWrote && !planned && !goOn && !turn.compact && !retry?.entryId && !retry?.continuation && !clicked;
 		const levels = opens ? levelNote(records, turn.profileTopics, { fresh: true, ...(turn.edit || retry ? { resent: previous?.start.runId } : {}) }) : undefined;
 		if (planned) consume();
 		else appendLedger(dir, {
@@ -328,6 +332,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
 			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
+			...(decision ? { decided: { ...decision, at: untold?.at ?? at, ...(clicked ? { clicked: true as const } : {}) } } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
@@ -339,6 +344,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		turn.cancel?.addEventListener("abort", resume);
 		if (turn.cancel?.aborted) cancelled();
 		let observedWork = false;
+		const approvedCalls = new Set(decision?.decision === "run" ? decision.calls.map((call) => approvedCallId(call.toolCallId)) : []);
 		// Read as the turn starts; every call checks the setting again. Unreadable is off.
 		const imageGen = turn.imageGen && !turn.task.foreignCode && !turn.compact && (await turn.imageGen.enabled().catch(() => false)) ? turn.imageGen : undefined;
 		// Every call checks again, so a terminal that closes during the turn is a plain refusal.
@@ -402,7 +408,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 					log.warn("A chat did not resume in place after a restart", { taskId: turn.task.id.slice(0, 8), runId: runId.slice(0, 8), how: event.how, why: event.why });
 					return;
 				}
-				if (event.type === "tool_execution_start" || (event.type === "message_update" && (event.assistantMessageEvent as { delta?: string })?.delta)) observedWork = true;
+				// An approved call is the user's decision at work, which the run-start tells: not a step of the agent's.
+				if ((event.type === "tool_execution_start" && !approvedCalls.has(String(event.toolCallId))) || (event.type === "message_update" && (event.assistantMessageEvent as { delta?: string })?.delta)) observedWork = true;
 				turn.onEvent?.(event);
 			},
 			turn.deadlines,

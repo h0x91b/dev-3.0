@@ -516,7 +516,7 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 	);
 
 /** What the user decided about a parked batch, or why it could not run. */
-export type HarnessApprovalDecision = "run" | "deny" | "replaced" | "expired" | "changed";
+export type HarnessApprovalDecision = "run" | "deny" | "replaced" | "expired" | "changed" | "unknown";
 
 /** One call of a batch parked for the user's approval (H4b-2a). */
 export interface HarnessParkedCall {

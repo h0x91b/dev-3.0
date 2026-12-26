@@ -372,18 +372,23 @@ export interface ApprovedRun {
 	durationMs?: number;
 }
 
+/** An approved call runs beside the parked one, under an id of its own. */
+export const approvedCallId = (toolCallId: string): string => `${toolCallId}:approved`;
+
 export interface ApprovalDetails {
 	decision: HarnessApprovalDecision;
 	parked: string[];
 	ran: ApprovedRun[];
 }
 
-const NOT_RUN: Record<Exclude<HarnessApprovalDecision, "run">, string> = {
+const NOTHING_TO_SHOW: Record<Exclude<HarnessApprovalDecision, "run">, string> = {
 	deny: "The user did not approve the calls of your last message, so none of them ran.",
 	replaced: "The user wrote a new message instead of approving the calls of your last message, so none of them ran.",
 	expired:
 		"The approval of the calls in your last message expired (the worktree's commit changed or a day passed), so none of them ran. Ask again if they are still needed.",
 	changed: "The calls of your last message no longer match what was parked, so dev3 ran none of them.",
+	unknown:
+		"The user approved the calls of your last message, and dev3 stopped while it ran them. Their results above say they were not run, but any of them may have run, fully or in part. Check what actually happened before you go on. The approval is used up: a call that still has to run needs a new one.",
 };
 
 function outputText(content: unknown): string {
@@ -401,7 +406,7 @@ export function approvalMessage(details: ApprovalDetails): { customType: string;
 					"The user approved the calls of your last message, and dev3 ran them for you. Their results above say they were not run; these replace them:",
 					...details.ran.map((run) => `\n${run.name} (${run.isError ? "failed" : "done"}):\n${outputText(run.result.content)}`),
 				].join("\n")
-			: NOT_RUN[details.decision];
+			: NOTHING_TO_SHOW[details.decision];
 	return { customType: APPROVAL_MESSAGE_TYPE, content, display: true, details };
 }
 

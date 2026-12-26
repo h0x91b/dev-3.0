@@ -8,7 +8,7 @@ import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
-import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type TurnCheckpoint } from "./ledger";
+import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type RunDecision, type TurnCheckpoint } from "./ledger";
 import { MAX_HELD_WAIT_MS, MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
@@ -96,6 +96,18 @@ function knownTurn(dir: string, inbox: string[], steers: string[], point: Contin
 	return true;
 }
 
+/**
+ * What the newest run was to tell the agent about its parked batch, while the session does not hold it. A batch the user
+ * approved may have run before the crash: it is never run again, and the agent hears that nobody knows.
+ */
+export function untoldDecision(records: LedgerRecord[], messages: readonly HarnessTranscriptMessage[]): RunDecision | undefined {
+	const run = latestRun(records);
+	const decided = run?.start.decided;
+	// A run that settled told it, wherever a compaction put that since.
+	if (!decided || run?.end?.outcome === "settled" || messages.some((m) => m.role === "approval" && Date.parse(m.at) >= Date.parse(decided.at) && decided.calls.some((call) => m.parked.includes(call.toolCallId)))) return undefined;
+	return decided.decision === "run" ? { ...decided, decision: "unknown" } : decided;
+}
+
 /** Its worker fell silent before the model was asked anything: nothing the next try would do differently. */
 const hungEarly = (end: Extract<LedgerRecord, { type: "run-end" }> | undefined): boolean => end?.stopCause === "unresponsive-worker" && end.stats?.modelCalls === 0;
 
@@ -128,20 +140,20 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		storedText(user) !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);
-	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records) || (user && untoldDecision(records, recent));
+	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && m.role !== "approval" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const ambiguous = needsUser || steers.length || start.inbox?.length || answered;
 	const reason = failureReason(end, marked("shutdown"));
 	const failure = readProviderFailure(end?.failure);
 	// Only a run that ended in order can say so.
-	const nothingRan = end?.outcome === "error" && !end.stopCause && !answered && !start.continuation;
+	const nothingRan = end?.outcome === "error" && !end.stopCause && !answered && !start.continuation && start.decided?.decision !== "run";
 	// A provider that refused before it said anything: the stored message can go again, however it was sent or pi stored it.
 	const untouched = nothingRan && failure?.phase === "before-reply" && !!user && !steers.length && !start.reviewOnly && !start.question && !pendingApproval(records);
 	const repeatable = !ambiguous && !!(user || input);
 	const action = repeatable || untouched ? "retry" : "review";
 	// The session never got the message. A direct one lives only in the saved input; a queued one waits in the queue again.
 	// A long run's prompt can be older than `messages`: its replies say it was stored.
-	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation ? input || undefined : undefined;
+	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation && !start.decided?.clicked ? input || undefined : undefined;
 	const returned = !!start.inbox?.length && (end?.promptSent === false || returnedSteers(records, runId).some((id) => start.inbox?.includes(id)));
 	const kept = returned || (!!unsentInput && action === "review");
 	const hungTwice = action === "retry" && !answered && hungEarly(end) && hungBefore(records, start);

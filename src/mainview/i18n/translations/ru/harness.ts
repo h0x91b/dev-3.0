@@ -363,6 +363,7 @@ const harness = {
 	"harness.approvalReplaced": "Не запущено: вы отправили сообщение",
 	"harness.approvalExpired": "Не запущено: разрешение истекло",
 	"harness.approvalChanged": "Не запущено: вызовы изменились до запуска",
+	"harness.approvalUnknown": "Разрешено, но dev3 остановился во время запуска: агент проверит, что произошло",
 	"harness.agent": "Агент",
 	"harness.working": "Работает…",
 	"harness.replyFailed": "Ответ не удался: {error}",

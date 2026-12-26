@@ -347,6 +347,7 @@ const harness = {
 	"harness.approvalReplaced": "Not run: you sent a message instead",
 	"harness.approvalExpired": "Not run: the approval expired",
 	"harness.approvalChanged": "Not run: the calls changed before they could run",
+	"harness.approvalUnknown": "Approved, but dev3 stopped while it ran: the agent checks what happened",
 	"harness.agent": "Agent",
 	"harness.working": "Working…",
 	"harness.replyFailed": "This reply failed: {error}",

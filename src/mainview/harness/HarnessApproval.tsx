@@ -190,6 +190,7 @@ const DECISION_KEY = {
 	replaced: "harness.approvalReplaced",
 	expired: "harness.approvalExpired",
 	changed: "harness.approvalChanged",
+	unknown: "harness.approvalUnknown",
 } as const satisfies Record<HarnessApprovalDecision, string>;
 
 /** What came of a parked batch: the calls dev3 ran after the user's Run, or one line saying none ran. */

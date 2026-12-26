@@ -19,8 +19,13 @@ those stopped at a crash and waited for a click. The user wants interrupted work
 
 ## Limits kept
 
-- A turn that began with the user's Run or Don't run on an approval, and a prompt whose large image pi resized
-  (`decisions/2026/12/23/chat-images-of-a-mixed-turn.md`), still wait for the user.
+- A prompt whose large image pi resized (`decisions/2026/12/23/chat-images-of-a-mixed-turn.md`) still waits for the user.
+
+## After Run or Don't run
+
+- The run-start keeps the decision (`decided`), so a turn that began with the user's click goes on too, and any later turn still tells the agent a decision the crash swallowed.
+- An approved call is never run a second time by dev3. When the crash came before its result was stored, the agent hears that it was approved and may have run (`unknown`), checks, and needs a new approval to run it again. Don't run is told again as it was.
+- The click's own sentence is never handed back to the composer or the queue as the user's message.
 
 ## Alternatives considered
 
