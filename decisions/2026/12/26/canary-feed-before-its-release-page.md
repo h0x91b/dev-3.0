@@ -18,8 +18,8 @@ On 2026-12-26 Canary run 51970055682 had every platform built, then hung for 22 
 
 - A failed or cancelled page leaves an older or mixed Canary page until the job is run again or the next Canary comes out. On Windows people update Canary from that page.
 - Below 0.25 MB/s an upload that would have ended is stopped. For Canary that costs only the page; for stable it costs a rerun of one job.
-- The largest file (205 MB) can use 39 minutes before it is given up, so the publish jobs got 45 minutes for Canary and 60 for stable. Several bad files can still add up to more. The job is then stopped, which is safe at any point.
-- Canary publishes run one at a time, so a page that uses all its attempts also holds back the next Canary, for up to 45 minutes.
+- The largest file (240 MB) can use 46 minutes before it is given up, so the publish jobs got 55 minutes for Canary and 60 for stable. Several bad files can still add up to more. The job is then stopped, which is safe at any point.
+- Canary publishes run one at a time, so a page that uses all its attempts also holds back the next Canary, for up to 55 minutes.
 
 ## Alternatives considered
 
