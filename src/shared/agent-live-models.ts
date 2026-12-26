@@ -114,7 +114,7 @@ function compareVersionsDesc(a: number[], b: number[]): number {
 const DIRECT_CLAUDE_PROVIDER = "anthropic";
 /** The only models a direct Claude sign-in may default to, best first. Any other, Fable included, is the user's pick. */
 export const DIRECT_CLAUDE_DEFAULTS: readonly string[] = ["claude-opus-5-6", "claude-opus-5-5"];
-/** Direct Claude models newer than the GPT an account may default to: offered, but no reason to move its default. */
+/** Claude models, direct or on Bedrock, newer than the GPT an account may default to: offered, but no reason to move its default. */
 const NOT_NEWEST: ReadonlySet<string> = new Set(["claude-opus-5-6", "claude-sonnet-5-6"]);
 
 /** `unlisted`: the account's own API answered with a model list that lacks it (`anthropic-catalog.ts`). */
@@ -130,7 +130,7 @@ export function dev3DefaultModel<T extends Dev3Model>(models: readonly T[], star
 	const own = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
 	if (own) return own;
 	const direct = (id: string) => models.find((model) => model.provider === DIRECT_CLAUDE_PROVIDER && model.id === id);
-	const settled = models.filter((model) => model.provider !== DIRECT_CLAUDE_PROVIDER || !NOT_NEWEST.has(model.id));
+	const settled = models.filter((model) => (model.provider !== DIRECT_CLAUDE_PROVIDER && model.provider !== BEDROCK_PROVIDER) || !NOT_NEWEST.has(bedrockParts(model).base));
 	const newest = (sortLiveModelsNewestFirst(settled.length > 0 ? settled : models) as T[])[0];
 	if (!newest || newest.provider !== DIRECT_CLAUDE_PROVIDER) return newest ?? null;
 	return DIRECT_CLAUDE_DEFAULTS.map(direct).find((model) => model && !model.unlisted) ?? null;
