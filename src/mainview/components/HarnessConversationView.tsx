@@ -1450,9 +1450,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && shownLive !== null && !livePrompt;
+	// A run that goes on for one that died has no prompt of its own: the dead run's calls do not run in it.
+	const beganAt = (running && runStarts.get(running)) || "";
+	const beforeRun = Math.max(lastPrompt, messages.map((message) => message.at < beganAt).lastIndexOf(true));
 	const openStoredTools = storedToolsRun
 		? messages
-				.slice(lastPrompt + 1)
+				.slice(beforeRun + 1)
 				.flatMap((message) => (message.role === "assistant" ? message.blocks : []))
 				.filter((block) => block.kind === "tool" && !block.result && !tools[block.id]?.result)
 		: [];
@@ -1606,7 +1609,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 						<span aria-hidden className="h-px flex-1 bg-edge" />
 					</div>
 				)}
-				<ToolAbortRunContext.Provider value={storedToolsRun && index > lastPrompt ? running : null}>
+				<ToolAbortRunContext.Provider value={storedToolsRun && index > beforeRun ? running : null}>
 				<AgentMessage
 					entries={[...messages.slice(index, (run?.last ?? index) + 1).map((shown) => shown.id), ...(answeredBy.has(index) ? [answeredBy.get(index)] : [])].join(" ")}
 					blocks={blocks}
@@ -1614,7 +1617,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					batches={run?.batches}
 					streaming={joinedHere !== null && !!liveTurn?.open && liveSegments.length === 1 && joined === firstSegment?.blocks.length}
 					tools={tools}
-					toolsRun={storedToolsRun && index > lastPrompt}
+					toolsRun={storedToolsRun && index > beforeRun}
 					heldIds={heldIds}
 					waitingIds={waitingIds}
 					error={superseded ? undefined : failureText(t, message)}

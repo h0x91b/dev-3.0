@@ -110,7 +110,7 @@ function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type
 	return previous?.checkpoint?.origin === origin && hungEarly(records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === previous.runId));
 }
 
-export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], bootFile?: string | null) {
+export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], sessionFile?: string | null) {
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;
@@ -154,13 +154,15 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const orphan = !end && last?.state !== "failed";
 	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
 	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
-	// A partial reply is never a manual Retry. Only a boot scan can claim a verified model boundary.
+	// A partial reply is never a manual Retry. Only dev3 itself, at boot or once the worker died, can claim a verified model boundary.
 	const { boundary, pulse } = run;
 	const point = boundary?.point;
 	const idle = Date.now() - Math.max(since, pulse ? Date.parse(pulse) : since, boundary ? Date.parse(boundary.at) : since);
-	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
-		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
-		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
+	// What the dead worker never took waits in the queue again.
+	const taken = steers.filter((id) => !end?.steersUndelivered?.includes(id));
+	const continuation = sessionFile && (orphan || workerLost) && !needsUser && marked("partial") && !marked("failed") &&
+		point?.file && sessionStamp(sessionFile) === point.file && (!user || user.id === point.entryId) &&
+		humanTurn(dir, start.inbox ?? [], taken, point, recent) ? point : undefined;
 	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !hungTwice && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= MAX_HELD_WAIT_MS && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {

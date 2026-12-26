@@ -2959,14 +2959,14 @@ export class HarnessConversations {
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, records));
 		if (!automatic && longRetryPlan(records, messages)) return this.goOn(project, task, expected, true);
 		if (automatic && task.foreignCode) return false;
-		const bootFile = automatic && !previous ? findHarnessSessionFile(dir, harnessSessionId(task.id, records)) : null;
-		const target = recoveryFor(dir, records, messages, bootFile);
+		const sessionFile = automatic ? findHarnessSessionFile(dir, harnessSessionId(task.id, records)) : null;
+		const target = recoveryFor(dir, records, messages, sessionFile);
 		if (!target || (!target.plan.continuation && target.view.action !== "retry") || (automatic && !target.plan.automatic)) return false;
 		const { entryId, checkpoint } = target.plan;
 		const { input } = target;
 		if (!input && (!entryId || (checkpoint && !target.plan.untouched))) return false;
 		const live = await this.deps.liveTask({ projectId: project.id, taskId: task.id });
-		if (!live?.worktreePath || live.id !== task.id || (automatic && live.foreignCode) || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
+		if (!live?.worktreePath || live.id !== task.id || (automatic && live.foreignCode) || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || (previous?.steers.size && !target.plan.continuation)) return false;
 		if (latestRun(readLedger(dir))?.start.runId !== expected) return false;
 		// Transfer the in-process reservation straight to send (it claims synchronously). The disk lock arbitrates other hosts.
 		if (previous) this.turns.delete(task.id);
@@ -3598,7 +3598,9 @@ export class HarnessConversations {
 					if (entry.runId && (result.outcome === "interrupted" || result.outcome === "error")) this.commands.endUnknown(task.id, entry.runId);
 					const drainNext = after(result.outcome === "settled" && result.promptSent !== false);
 					resultsNext = drainNext && this.resultsWait(project, task);
-					const recover = !entry.stoppedBy && !entry.goOn && !entry.steers.size && (result.outcome === "interrupted" || result.outcome === "error");
+					const recover = !entry.stoppedBy && !entry.goOn && (result.outcome === "interrupted" || result.outcome === "error");
+					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
+					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
 						stream.close();
 						progress.close();
@@ -3610,8 +3612,6 @@ export class HarnessConversations {
 					const retrying = !entry.stoppedBy && entry.runId !== null && result.outcome !== "settled" && (await this.waitToGoOn(project, task, entry.runId).catch(() => false));
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
-					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);

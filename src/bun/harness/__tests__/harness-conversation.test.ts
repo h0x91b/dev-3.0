@@ -635,6 +635,27 @@ describe("harness conversations", () => {
 			return { target, runId, file };
 		}
 
+		it("goes on once with half-done work when its worker dies, and never repeats the message", async () => {
+			const target = { ...task, worktreePath: dev3Home };
+			liveTask = target;
+			const { conversations } = service({}, undefined, null, { deltas: [], result: lost });
+			const { runId } = await conversations.send(project, target, text, { images, pastes });
+			const file = join(taskDir(), "stream_dev3-t1.jsonl");
+			const at = new Date().toISOString();
+			writeFileSync(file, `${JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: at, message: { role: "user", content: [{ type: "text", text: requests[0].prompt }, { type: "image", ...images[0] }] } })}\n`);
+			appendLedger(taskDir(), { type: "recovery", runId, at, state: "partial" });
+			appendLedger(taskDir(), { type: "continuation-point", runId, at, point: { entryId: "u", leaf: "u", file: sessionStamp(file)!, worktree: worktreeIdentity(dev3Home)! } });
+			release();
+			// The session file is read for real, which fake timers do not wait for.
+			await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 5_000 });
+			expect(requests[1]).toMatchObject({ prompt: "", continuation: { entryId: "u" } });
+			release();
+			await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+			await tick(8000);
+			expect(requests).toHaveLength(2);
+			expect((await conversations.conversation(project, target)).recovery?.action).toBe("review");
+		});
+
 		it.each(["human", "unattributed", "changed"] as const)("checks inbox provenance before continuation: %s", async state => {
 			const body = composePrompt(text, pastes).prompt;
 			const id = enqueueInbox(taskDir(), state === "changed" ? "other" : body, state === "unattributed" ? {} : { user: {} }).id;

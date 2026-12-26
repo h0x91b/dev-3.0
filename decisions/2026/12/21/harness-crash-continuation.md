@@ -1,5 +1,7 @@
 # Continue interrupted work with a message, not a replay
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/resume-after-a-harness-crash.md`: a worker lost in a running dev3 continues too.
+
 ## Context
 
 A dead host can leave a direct request half finished. A missing tool result does not tell us whether the action ran.
