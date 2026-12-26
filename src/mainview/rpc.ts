@@ -10,6 +10,7 @@ import { createBridgeSendGate } from "./bridge-send-gate";
 import { UPLOAD_ROUTE } from "../shared/uploads";
 import { reloadPage } from "./tab-close-guard";
 import { RPC_GZIP_PARAM } from "../shared/remote-rpc-wire";
+import { AnswerLostError } from "./rpc-answer-lost";
 import { createPacketReader } from "./rpc-packet-reader";
 
 // ── Transport connection state ──────────────────────────────────────
@@ -241,7 +242,9 @@ function enrichRequest(rawRequest: RequestProxy): RequestProxy {
 				return promise.catch((err: unknown) => {
 					const msg = err instanceof Error ? err.message : String(err);
 					if (/timed?\s*out/i.test(msg)) {
-						throw new Error(`RPC "${String(prop)}" timed out (${RPC_TIMEOUT_MS} ms)`);
+						const timedOut = `RPC "${String(prop)}" timed out (${RPC_TIMEOUT_MS} ms)`;
+						// Electrobun's own words: any other timeout is the host's answer.
+						throw msg === "RPC request timed out." ? new AnswerLostError(timedOut) : new Error(timedOut);
 					}
 					throw err;
 				});
@@ -529,7 +532,8 @@ function initBrowserApi(): ApiShape {
 		onServerSpan?: (serverMs: number | null) => void;
 	}>();
 
-	function rejectSentRequests(error: Error) {
+	function rejectSentRequests(reason: string) {
+		const error = new AnswerLostError(reason);
 		for (const [id, entry] of pending.entries()) {
 			if (!entry.sent) continue;
 			pending.delete(id);
@@ -571,7 +575,7 @@ function initBrowserApi(): ApiShape {
 
 	const readPacket = createPacketReader(handlePacket, (err) => {
 		console.error("[browser-rpc] Could not unpack a packet:", err);
-		rejectSentRequests(new Error(`Could not read the server's answer: ${String(err)}`));
+		rejectSentRequests(`Could not read the server's answer: ${String(err)}`);
 	});
 
 	function mapSessionState(state: RemoteSessionState): RpcConnectionState {
@@ -608,7 +612,7 @@ function initBrowserApi(): ApiShape {
 				activeSocket = null;
 				console.warn("[browser-rpc] WS CLOSED", { code, reason });
 				rejectSentRequests(
-					new Error(`RPC connection closed (code ${code}${reason ? `: ${reason}` : ""})`),
+					`RPC connection closed (code ${code}${reason ? `: ${reason}` : ""})`,
 				);
 				recordDiagnostic({
 					kind: "rpc",
@@ -621,7 +625,7 @@ function initBrowserApi(): ApiShape {
 				activeSocket = null;
 				// The session detaches the socket before closing it, so no close event
 				// reaches onSocketClosed — reject here or these wait out the full timeout.
-				rejectSentRequests(new Error("RPC session expired"));
+				rejectSentRequests("RPC session expired");
 				console.warn("[browser-rpc] Session expired — scan a fresh QR", detail);
 				dispatchAuthFailed(detail);
 			},
@@ -637,7 +641,7 @@ function initBrowserApi(): ApiShape {
 	// Soft reconnect for the bootstrap "Retry": replace the (possibly dead)
 	// socket without a full page reload.
 	reconnectImpl = () => {
-		rejectSentRequests(new Error("RPC connection restarted"));
+		rejectSentRequests("RPC connection restarted");
 		session.kick();
 	};
 
@@ -655,7 +659,7 @@ function initBrowserApi(): ApiShape {
 		// A CONNECTING socket created before mobile suspension can remain stuck
 		// indefinitely, and an apparently OPEN socket may already be dead underneath.
 		// Replace either one after a real background/pageshow/online transition.
-		rejectSentRequests(new Error("RPC connection replaced after resume"));
+		rejectSentRequests("RPC connection replaced after resume");
 		session.kick();
 	}
 	document.addEventListener("visibilitychange", reconnectOnResume);
@@ -675,7 +679,8 @@ function initBrowserApi(): ApiShape {
 					message: `Request "${method}" timed out (${Math.round(RPC_TIMEOUT_MS / 1000)}s) — the server may be unreachable`,
 					source: "rpc",
 				});
-				reject(new Error(`RPC request "${method}" timed out`));
+				const timedOut = `RPC request "${method}" timed out`;
+				reject(entry.sent ? new AnswerLostError(timedOut) : new Error(timedOut));
 			}, RPC_TIMEOUT_MS);
 
 			const packet = JSON.stringify({ type: "request", id, method, params });

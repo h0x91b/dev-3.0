@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { findDev3AgentLimits } from "../../shared/rate-limits";
 import { type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TFunction, type TranslationKey } from "../i18n";
-import { api, getRpcConnectionState } from "../rpc";
+import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, harnessModelLists, loadHarnessModelLists, loadHarnessModels, useHarnessModelLists, useHarnessModels } from "./model-lists";
 import { type CurrentRoute, directRoute, modelEntries, modelKey, type ModelRoute } from "./model-routes";
@@ -27,6 +27,7 @@ import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChi
 import { type CarriedEffort, carriedEffort } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, isPromptImage, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import { DeliveryUnknownError, reconnectPause, sendOnce } from "./send-delivery";
 import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
@@ -145,14 +146,39 @@ const attaching = new Map<string, number>();
 registerUnsentDraftSource(function* () {
 	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
 	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
+	for (const chatKey of heldCopies.keys()) yield { chatKey, kind: "text" as const };
 	for (const chatKey of attaching.keys()) yield { chatKey, kind: "attachments" as const };
 	for (const [chatKey, browse] of browses) {
 		for (const copy of browse.copies.values()) if (copyChanged(copy)) yield { chatKey, kind: "text" as const };
 	}
 });
 
-/** Chats with a send under way. Kept outside the composer: a chat left and shown again must not send twice. */
-const sendingChats = new Set<string>();
+/** Chats with a send under way, with the recalled prompt it left from. Outside the composer: a chat shown again must not send twice. */
+const sendingChats = new Map<string, HistoryCopy | null>();
+/** A changed recalled prompt that is being sent while an edit has the box: set aside only if it did not go out. */
+const heldCopies = new Map<string, HistoryCopy>();
+
+/** Why a chat's last send did not go through, until the user types or sends again: it may have failed while he was elsewhere. */
+interface SendFailure {
+	key: TranslationKey;
+	error: string;
+	/** The connection lost the answer, and dev3 is being asked for it. */
+	checking?: true;
+	/** Of an edit: a draft's failure waits while an edit has the box. */
+	edit?: true;
+}
+const sendFailures = new Map<string, SendFailure>();
+
+function noteFailure(taskId: string, failure: SendFailure | null): void {
+	if (failure) sendFailures.set(taskId, failure);
+	else if (!sendFailures.delete(taskId)) return;
+	for (const watch of watchers) watch();
+}
+const noteLost = (taskId: string) => noteFailure(taskId, { key: "harness.sendChecking", error: "", checking: true });
+const failureOf = (err: unknown, refused: TranslationKey, unknown: TranslationKey = "harness.sendUnknown"): SendFailure => ({
+	key: err instanceof DeliveryUnknownError ? unknown : refused,
+	error: String((err as Error)?.message ?? err),
+});
 
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
@@ -206,23 +232,6 @@ const STEER_LANDED_GRACE_MS = 1_000;
 const recallKey = (taskId: string, id: string) => `${taskId}\u0000${id}`;
 const recallingOf = (taskId: string) => new Set([...recalls.keys()].filter((key) => key.startsWith(`${taskId}\u0000`)).map((key) => key.slice(taskId.length + 1)));
 
-/** Waits `ms`, then for the connection to come back (up to five minutes): a retry into a dead socket only fails again. */
-function recallPause(ms: number): Promise<void> {
-	return new Promise((resolve) => {
-		setTimeout(() => {
-			if (getRpcConnectionState() === "connected") return resolve();
-			const done = () => {
-				clearTimeout(timer);
-				window.removeEventListener(RPC_STATUS_EVENT, onStatus);
-				resolve();
-			};
-			const onStatus = (event: Event) => (event as CustomEvent<{ state: string }>).detail?.state === "connected" && done();
-			const timer = setTimeout(done, 5 * 60_000);
-			window.addEventListener(RPC_STATUS_EVENT, onStatus);
-		}, ms);
-	});
-}
-
 /**
  * Puts recalled steer `id` in its task's box once, and only then releases it on the host; with the task off screen it
  * stays on the host until the task shows (or the release is lost), and a second hand-back only releases again.
@@ -273,7 +282,7 @@ function recallSteer(projectId: string, taskId: string, id: string): Promise<{ o
 					unsettledRecalls.add(taskId);
 					return { outcome: "failed", error: String((err as Error)?.message ?? err) };
 				}
-				await recallPause(RECALL_RETRY_MS[attempt]);
+				await reconnectPause(RECALL_RETRY_MS[attempt]);
 			}
 		}
 	})();
@@ -294,9 +303,17 @@ function countAttaching(taskId: string, by: number): void {
 	for (const watch of watchers) watch();
 }
 
-function markSending(taskId: string, on: boolean): void {
-	if (on) sendingChats.add(taskId);
-	else sendingChats.delete(taskId);
+function markSending(taskId: string, on: boolean, from: HistoryCopy | null = null): void {
+	if (on) {
+		sendingChats.set(taskId, from);
+		sendFailures.delete(taskId);
+	} else {
+		sendingChats.delete(taskId);
+		const held = heldCopies.get(taskId);
+		heldCopies.delete(taskId);
+		if (held && (held.text.trim() || held.images.length || held.pastes.length)) stashDraft(taskId, { text: held.text, images: held.images, pastes: held.pastes, caret: held.caret }, { keep: true });
+		unsentDraftsChanged();
+	}
 	for (const watch of watchers) watch();
 }
 
@@ -381,6 +398,8 @@ export function _resetComposerMemory(): void {
 	attaching.clear();
 	uploadTargets.clear();
 	sendingChats.clear();
+	heldCopies.clear();
+	sendFailures.clear();
 	clearTargets.clear();
 	_resetHarnessModels();
 	_resetSkillList();
@@ -495,6 +514,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const failed = sendFailures.get(taskId);
+	const failure = failed && (failed.edit || !editing) ? failed : null;
+	const shownError = error ?? (failure && t(failure.key, { error: failure.error }));
 	const skills = useHarnessSkills(projectId, taskId);
 	/** What `/reload-skills` found, under the box until the user types or leaves the chat. */
 	const [skillsNote, setSkillsNote] = useState<string | null>(null);
@@ -570,6 +592,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const endedHere = useRef(false);
 	const endEdit = () => {
 		endedHere.current = true;
+		if (sendFailures.get(taskId)?.edit) noteFailure(taskId, null);
 		onEditEnd?.();
 	};
 	useEffect(() => {
@@ -579,7 +602,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				// Editing borrows the box from the pre-browse draft; a recalled copy the user changed is stashed, not lost.
 				browses.delete(taskId);
 				const copy = browse.copies.get(browse.shown);
-				if (copy && !copy.loading && copyChanged(copy) && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
+				if (copy && copyChanged(copy) && sendingChats.get(taskId) === copy) heldCopies.set(taskId, copy);
+				else if (copy && !copy.loading && copyChanged(copy) && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
 			}
 			stash.current ??= textDraft(taskId);
 			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
@@ -592,6 +616,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			updatePastes([]);
 			setRefused([]);
 			setError(null);
+			if (sendFailures.get(taskId)?.edit) noteFailure(taskId, null);
 			const entryId = editing.entryId;
 			const storedImages = editing.images ?? [];
 			const storedPastes = editing.pastes ?? [];
@@ -1126,15 +1151,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const runCommand = async (name: ComposerCommandName, args: string) => {
 		if (name === "reload-skills") return reloadSkills(args);
-		markSending(taskId, true);
+		markSending(taskId, true, from);
 		setError(null);
 		try {
 			if (name === "compact") {
 				try {
-					await api.request.compactHarnessConversation({ projectId, taskId, instructions: args });
+					await sendOnce({ projectId, taskId }, (sendId) => api.request.compactHarnessConversation({ projectId, taskId, instructions: args, sendId }), () => noteLost(taskId));
 					clearDraft();
 				} catch (err) {
-					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
+					noteFailure(taskId, failureOf(err, "harness.compactFailed", "harness.compactUnknown"));
 				}
 			} else if (name === "find") {
 				updateText("");
@@ -1169,7 +1194,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		// Its own turn may start before the answer lands: that end is a send, not an interruption.
 		endedHere.current = true;
 		try {
-			const { runId } = await api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload() });
+			const { runId } = await sendOnce({ projectId, taskId }, (sendId) => api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload(), sendId }), () => noteFailure(taskId, { key: "harness.sendChecking", error: "", checking: true, edit: true }));
+			noteFailure(taskId, null);
 			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
@@ -1179,7 +1205,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			sent.delete(taskId);
 			endedHere.current = false;
 			// Still editing: the edited text is not lost.
-			setError(t("harness.editFailed", { error: String((err as Error)?.message ?? err) }));
+			noteFailure(taskId, { ...failureOf(err, "harness.editFailed"), edit: true });
 		} finally {
 			markSending(taskId, false);
 			returnToBox();
@@ -1233,6 +1259,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	/** `text`, `images` and `pastes` are what this render sent; the composer now showing the chat takes them out. */
 	const clearDraft = () => {
 		const gone = { text, images, pastes, from };
+		noteFailure(taskId, null);
+		const held = heldCopies.get(taskId);
+		if (held && held === from) Object.assign(held, cutSnapshot(held, gone));
 		const target = clearTargets.get(taskId);
 		if (target) target(gone);
 		else cutStored(taskId, gone);
@@ -1250,6 +1279,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (refusal) return setError(refusal === "full" ? t("harness.stashFull", { max: String(MAX_STASHED_DRAFTS), keys: stashKeys }) : t("harness.stashTooBig"));
 		setStashed(stashedDrafts(taskId));
 		setError(null);
+		noteFailure(taskId, null);
 		if (!endBrowse()) {
 			updateText("");
 			updateImages([]);
@@ -1290,11 +1320,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const steer = async () => {
 		if (!canSteer) return;
 		const landed = onSending?.();
-		markSending(taskId, true);
+		markSending(taskId, true, from);
 		setError(null);
 		try {
 			sent.set(taskId, { text, images, pastes, runId: null });
-			const request = api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
+			const request = sendOnce({ projectId, taskId }, (sendId) => api.request.steerHarnessMessage({ projectId, taskId, text, ...payload(), sendId }), () => noteLost(taskId));
 			trackSteers(request.then((result) => (result.mode === "steered" ? [result.id] : [])));
 			const result = await request;
 			clearDraft();
@@ -1306,7 +1336,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			} else sent.delete(taskId);
 		} catch (err) {
 			sent.delete(taskId);
-			setError(t("harness.steerFailed", { error: String((err as Error)?.message ?? err) }));
+			noteFailure(taskId, failureOf(err, "harness.steerFailed"));
 		} finally {
 			markSending(taskId, false);
 			returnToBox();
@@ -1315,13 +1345,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const enqueue = async () => {
 		if (!canSteer) return;
-		markSending(taskId, true);
+		markSending(taskId, true, from);
 		setError(null);
 		try {
-			await api.request.queueHarnessMessage({ projectId, taskId, text, ...payload() });
+			await sendOnce({ projectId, taskId }, (sendId) => api.request.queueHarnessMessage({ projectId, taskId, text, ...payload(), sendId }), () => noteLost(taskId));
 			clearDraft();
 		} catch (err) {
-			setError(t("harness.queueFailed", { error: String((err as Error)?.message ?? err) }));
+			noteFailure(taskId, failureOf(err, "harness.queueFailed"));
 		} finally {
 			markSending(taskId, false);
 			returnToBox();
@@ -1397,7 +1427,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [queue, projectId, taskId]);
 	const [, setWatchTick] = useState(0);
 	useEffect(() => {
-		const watch = () => setWatchTick((tick) => tick + 1);
+		const watch = () => {
+			setWatchTick((tick) => tick + 1);
+			if (shownTask.current) setStashed(stashedDrafts(shownTask.current));
+		};
 		watchers.add(watch);
 		return () => void watchers.delete(watch);
 	}, []);
@@ -1442,7 +1475,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		if (!canSend) return;
 		const landed = onSending?.();
-		markSending(taskId, true);
+		markSending(taskId, true, from);
 		setError(null);
 		// Enter right after a model or account pick sends on that pick: never ahead of its save, never after it failed.
 		const picking = pendingPicks.get(taskId);
@@ -1452,7 +1485,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}) });
+			const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}), sendId }), () => noteLost(taskId));
 			clearDraft();
 			// A turn this view missed has it, or a restart holds it: the fresh read shows which.
 			if ("queued" in result) {
@@ -1468,7 +1501,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		} catch (err) {
 			sent.delete(taskId);
 			// The draft stays: a refused message is not lost.
-			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+			noteFailure(taskId, failureOf(err, "harness.sendFailed"));
 		} finally {
 			markSending(taskId, false);
 			returnToBox();
@@ -1748,6 +1781,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						onChange={(e) => {
 							uploadCaret.current = null;
 							typedSinceAttach.current = true;
+							if (!failure?.checking) noteFailure(taskId, null);
 							updateText(e.target.value);
 							setCaret(e.target.selectionStart);
 						}}
@@ -1761,7 +1795,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						}}
 						onPaste={onPaste}
 						aria-label={t("harness.composerLabel")}
-						aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
+						aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", shownError ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
 						aria-autocomplete="list"
 						aria-controls={suggesting ? listId : undefined}
 						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
@@ -1911,7 +1945,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</div>
 				</div>
 				{/* Lies in the composer's own bottom padding, one line, so its coming and going moves nothing. */}
-				{steering && choice && !error && !skillsNote && (
+				{steering && choice && !shownError && !skillsNote && (
 					<p className="absolute inset-x-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
@@ -1940,9 +1974,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						</span>
 					</span>
 				)}
-				{error && (
-					<p id="harness-send-error" role="alert" className="text-sm text-danger-strong [overflow-wrap:anywhere]" data-testid="harness-send-error">
-						{error}
+				{shownError && (
+					<p id="harness-send-error" role="alert" className={`text-sm ${!error && failure?.checking ? "text-fg-2" : "text-danger-strong"} [overflow-wrap:anywhere]`} data-testid="harness-send-error">
+						{shownError}
 					</p>
 				)}
 			</div>

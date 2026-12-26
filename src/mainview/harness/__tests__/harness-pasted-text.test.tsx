@@ -101,7 +101,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		paste(lines(25).replaceAll("\n", "\r\n"));
 		fireEvent.click(screen.getByTestId("harness-send"));
 		// One newline convention: the chip counts lines, and the host fences the text, as the user sees it.
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "/compact", pastes: [lines(25)] }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "/compact", pastes: [lines(25)] })));
 		expect(request.compactHarnessConversation).not.toHaveBeenCalled();
 		await waitFor(() => expect(chips()).toHaveLength(0));
 	});
@@ -112,7 +112,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		fireEvent.change(screen.getByTestId("harness-composer-input"), { target: { value: "after the update" } });
 		paste(lines(25));
 		fireEvent.click(screen.getByTestId("harness-send"));
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "after the update", pastes: [lines(25)] }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "after the update", pastes: [lines(25)] })));
 		await waitFor(() => expect(screen.getByTestId("harness-composer-input")).toHaveValue(""));
 		expect(chips()).toHaveLength(0);
 		expect(screen.queryByText(/Not sent:/)).not.toBeInTheDocument();
@@ -153,7 +153,7 @@ describe("editing a message with pastes (A2)", () => {
 		expect(screen.getByTestId("harness-composer-input")).toHaveValue("look");
 		fireEvent.click(within(chips()[0]).getByTestId("harness-tray-remove"));
 		fireEvent.click(screen.getByTestId("harness-send"));
-		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u1", text: "look", pastes: [`stored paste 1\n${lines(PASTE_CHIP_MIN_LINES)}`] }));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, entryId: "u1", text: "look", pastes: [`stored paste 1\n${lines(PASTE_CHIP_MIN_LINES)}`] })));
 	});
 });
 

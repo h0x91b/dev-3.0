@@ -113,7 +113,7 @@ describe("attaching images to a message (A1)", () => {
 		expect(send).toBeEnabled();
 		fireEvent.click(send);
 		const data = await base64Of(file);
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "", images: [{ data, mimeType: "image/png" }] })));
 		await waitFor(() => expect(trayImages()).toHaveLength(0));
 		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", images: 1 });
 		const shown = await screen.findByTestId("harness-message-image");
@@ -150,7 +150,7 @@ describe("attaching images to a message (A1)", () => {
 		await waitFor(() => expect(trayImages()).toHaveLength(2));
 		fireEvent.click(screen.getAllByTestId("harness-tray-remove")[0]);
 		fireEvent.click(screen.getByTestId("harness-send"));
-		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u1", text: "look", images: [{ data: "c3RvcmVk1", mimeType: "image/png" }] }));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, entryId: "u1", text: "look", images: [{ data: "c3RvcmVk1", mimeType: "image/png" }] })));
 	});
 });
 

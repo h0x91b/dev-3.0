@@ -52,6 +52,7 @@ import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
+import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
 
@@ -434,7 +435,7 @@ const wakingSends = new Set<string>();
 /** One waking send per task at a time: the first wakes it, the next finds it awake. */
 const wakeChains = new Map<string, Promise<unknown>>();
 
-interface UserSend { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; later?: true }
+interface UserSend { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; later?: true; sendId?: string }
 
 /** Wakes `owner` for a message to `task`, refusing first whatever would leave it awake with nothing sent. */
 async function wakeForSend(project: Project, owner: Task, task: Task, params: UserSend): Promise<void> {
@@ -621,21 +622,30 @@ export const harnessConversationHandlers = {
 	},
 	/** `wake`: the user sent this from a sleeping chat, so it may wake the task. Without it a hibernated task refuses. */
 	async sendHarnessMessage(params: UserSend & { wake?: true }) {
-		// A message sent right after an account, model or effort pick runs on that pick, never the one it replaced.
-		await afterChoices(params);
-		return params.wake === true ? inWakeOrder(params, () => wakeAndSend(params)) : sendAwake(params);
+		return trackDelivery(params, async () => {
+			// A message sent right after an account, model or effort pick runs on that pick, never the one it replaced.
+			await afterChoices(params);
+			return params.wake === true ? inWakeOrder(params, () => wakeAndSend(params)) : sendAwake(params);
+		});
 	},
-	async steerHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		conversations.reopen(task.id);
-		return conversations.steer(project, task, params.text, { images: params.images, pastes: params.pastes });
+	async steerHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			conversations.reopen(task.id);
+			return conversations.steer(project, task, params.text, { images: params.images, pastes: params.pastes });
+		});
 	},
-	async queueHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		conversations.reopen(task.id);
-		return conversations.queue(project, task, params.text, { images: params.images, pastes: params.pastes });
+	async queueHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			conversations.reopen(task.id);
+			return conversations.queue(project, task, params.text, { images: params.images, pastes: params.pastes });
+		});
+	},
+	async getHarnessDelivery(params: { projectId: string; taskId: string; sendId: string }) {
+		return deliveryOf(params);
 	},
 	async getQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string }) {
 		const { project, task } = await harnessTask(params);
@@ -683,12 +693,14 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return { steered: await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined) };
 	},
-	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
-		conversations.reopen(task.id);
-		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
+	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			if (typeof params.entryId !== "string" || params.entryId === "" || typeof params.text !== "string") throw new Error("An edit names a message and its new text");
+			conversations.reopen(task.id);
+			return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
+		});
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] }) {
 		const { project, task } = await harnessTask(params);
@@ -808,11 +820,13 @@ export const harnessConversationHandlers = {
 		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : task.description);
 		return data.getTask(project, task.id);
 	},
-	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		conversations.reopen(task.id);
-		return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
+	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			conversations.reopen(task.id);
+			return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
+		});
 	},
 	async getHarnessContextChoices(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);

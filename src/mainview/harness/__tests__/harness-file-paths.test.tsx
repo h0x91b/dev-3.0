@@ -109,7 +109,7 @@ describe("attaching a file that is not a picture", () => {
 		expect(request.uploadFileBase64).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", filename: "brief.pdf" }));
 		expect(screen.queryByTestId("harness-attachment-tray")).toBeNull();
 		fireEvent.click(send());
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "read /wt/uploads/brief.pdf please" }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", taskId: "t1", text: "read /wt/uploads/brief.pdf please" })));
 	});
 
 	it("uploads a picture over the model's limit as a file and keeps a smaller one in the tray", async () => {
@@ -163,7 +163,7 @@ describe("attaching a file that is not a picture", () => {
 		await act(async () => sent());
 		await waitFor(() => expect(input().value).toBe(` ${PATH} summari`));
 		expect(input().selectionStart).toBe(5);
-		expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "hello" });
+		expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", taskId: "t1", text: "hello" }));
 	});
 
 	it("puts a path that lands mid-word at the end and leaves the caret in the word", async () => {
