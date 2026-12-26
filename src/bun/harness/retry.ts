@@ -20,6 +20,30 @@ export function retryDelay(used: number, minimum = 0, random = Math.random()): n
 	return Math.max(backoff, minimum) + Math.floor(backoff * random);
 }
 
+/** After a crash every chat goes on at once: so many start together, then the next ones this much later. */
+export const RESUME_BATCH = 4;
+export const RESUME_BATCH_MS = 1_500;
+/** A turn that waits longer is not held (`MAX_HELD_WAIT_MS`), so past this they start together again. */
+const RESUME_SPREAD_MS = 45_000;
+
+export class ResumeLane {
+	private opensAt = 0;
+	private taken = 0;
+
+	/** How much later than now the next chat goes on. */
+	next(now = Date.now()): number {
+		if (now >= this.opensAt + RESUME_BATCH_MS) {
+			this.opensAt = now;
+			this.taken = 0;
+		} else if (this.taken === RESUME_BATCH) {
+			this.opensAt += RESUME_BATCH_MS;
+			this.taken = 0;
+		}
+		this.taken += 1;
+		return Math.min(RESUME_SPREAD_MS, Math.max(0, this.opensAt - now));
+	}
+}
+
 export function permanentFailure(error: string): boolean {
 	return /\b(?:40[0134]|422|unauthorized|forbidden|authentication|validation|billing|quota exceeded|insufficient[_ ]quota|out of budget|invalid[_ ](?:request|api[_ ]?key)|not signed in|context length|usage limit)\b/i.test(error);
 }

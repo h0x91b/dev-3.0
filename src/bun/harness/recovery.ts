@@ -80,22 +80,20 @@ const storedText = (user: UserMessage) => user.text + (user.imageNotes ?? "");
 /** `send` trimmed a wordless message off the batch's start or end: the stored prompt does not prove it was there. */
 const trimmedBatch = (records: readonly InboxLogRecord[]) => records.length > 1 && (!records[0].chars || !records[records.length - 1].chars);
 
-/** A mixed batch can continue only as stored history. Never infer authorship from prompt text. */
-function humanTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
+/** Whether the stored turn is what the run was given, whoever wrote it: it goes on as stored history, so nobody's words become another's. */
+function knownTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
 	const delivered = point.steers ?? [];
 	if (delivered.length !== steers.length || delivered.some((id, i) => id !== steers[i])) return false;
 	if (!inbox.length && !steers.length) return true;
 	const users = recent.filter((m): m is UserMessage => m.role === "user");
 	if (users.length !== steers.length + 1 || users[0].id !== point.entryId) return false;
 	const log = readInboxLog(dir);
-	let human = !inbox.length;
 	for (const [index, ids] of [inbox, ...steers.map(id => [id])].entries()) {
 		if (!ids.length) continue;
 		const records = ids.flatMap(id => log.get(id) ?? []);
 		if (records.length !== ids.length || trimmedBatch(records) || !splitRecordedPrompt(storedText(users[index]), records)) return false;
-		if (records.some(r => !r.origin && (r.user === true || r.human === true))) human = true;
 	}
-	return human;
+	return true;
 }
 
 /** Its worker fell silent before the model was asked anything: nothing the next try would do differently. */
@@ -162,7 +160,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const taken = steers.filter((id) => !end?.steersUndelivered?.includes(id));
 	const continuation = sessionFile && (orphan || workerLost) && !needsUser && marked("partial") && !marked("failed") &&
 		point?.file && sessionStamp(sessionFile) === point.file && (!user || user.id === point.entryId) &&
-		humanTurn(dir, start.inbox ?? [], taken, point, recent) ? point : undefined;
+		knownTurn(dir, start.inbox ?? [], taken, point, recent) ? point : undefined;
 	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !hungTwice && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= MAX_HELD_WAIT_MS && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
