@@ -19,7 +19,7 @@ A `bash` call holds the agent's turn until its command ends. In 374 real chats w
 ## Risks
 - Every `bash` call starts about 15 ms later, and one failure of the command thread ends all of them.
 - A restart the user asks for does not wait for a background command, so a long build that has moved is ended by it, where a turn's own call was waited for. The agent hears of it. Once such a restart waits, nothing moves any more: it would only be killed.
-- On Windows every `bash` call now goes through the job object, which has no test on a real machine.
+- On Windows every `bash` call now goes through the job object. `agent-commands.bun-e2e.ts` proves output, exit code, timeout, stop, the move and dev3's death there, in the packaged proof workflow (a `windows-latest` runner with Git Bash). A real user's machine, and the old WSL `bash`, have not been tried.
 - The watchdog of a command must not carry the command's text in its arguments: `while pgrep -f name` in the command would find it for ever. The text goes in a variable.
 
 ## Alternatives considered

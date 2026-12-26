@@ -21,7 +21,7 @@ The `bash` tool of dev3 Agent was synchronous. Agents worked around it with `noh
 ## Risks
 - A process that starts a session of its own (`setsid`) escapes the group.
 - A flood slows the other background commands' output, since they share the thread.
-- The Windows path has no test on a real machine.
+- The Windows path was untested until `agent-commands.bun-e2e.ts` ran it on a Windows runner (2026-12-26).
 
 ## Alternatives considered
 - **The chat's worker owns the command:** it stops when idle, and its watchdog ends what it runs.
