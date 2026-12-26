@@ -46,13 +46,14 @@ interface PendingPick {
 	from: "main" | "model";
 }
 
+/** A Bedrock model is one row in whatever region it stands: a new region changes the row in place. */
+const rowKey = (row: ModelEntry): string => bedrockModelRegion(row.option)?.base ?? row.key;
+
 /** Keeps rows where they were first shown since the panel opened: a list that arrives late only adds below, never under a click. */
 function useSteadyRows(rows: readonly ModelEntry[], known: readonly ModelEntry[], opens: number, keep: boolean): ModelEntry[] {
 	const seen = useRef<{ opens: number; keys: string[] }>({ opens: -1, keys: [] });
 	if (seen.current.opens !== opens) seen.current = { opens, keys: [] };
 	const { keys } = seen.current;
-	// A Bedrock model is one row in whatever region it stands: a new region changes the row in place.
-	const rowKey = (row: ModelEntry) => bedrockModelRegion(row.option)?.base ?? row.key;
 	for (const row of rows) if (!keys.includes(rowKey(row))) keys.push(rowKey(row));
 	const source = keep ? [...rows, ...known] : rows;
 	return keys.flatMap((key) => source.find((row) => rowKey(row) === key) ?? []);
@@ -187,7 +188,10 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
 	const allRows = useSteadyRows(rows, rows, opens, false);
 	const quick = quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null);
-	const shortlist = useSteadyRows(currentEntry && !quick.some((entry) => entry.key === currentEntry.key) ? [...quick, currentEntry] : quick.map((entry) => (entry.key === currentEntry?.key ? currentEntry : entry)), entries, opens, true);
+	const isCurrentRow = (entry: ModelEntry) => !!currentEntry && rowKey(entry) === rowKey(currentEntry);
+	const quickRows = quick.map((entry) => (currentEntry && isCurrentRow(entry) ? currentEntry : entry));
+	// A row that left the quick ones comes from the grouped rows, so it stays in the chat's region.
+	const shortlist = useSteadyRows(currentEntry && !quick.some(isCurrentRow) ? [...quickRows, currentEntry] : quickRows, rows, opens, true);
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
