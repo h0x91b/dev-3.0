@@ -1510,8 +1510,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
 			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
 			const lowest = [await launch([variant("auto")]), wire()];
-			// Usage it cannot rely on: six hours old, every window reset since, then none kept at all.
-			const rewrite = (change: (reading: { capturedAt: number; windows: { resetsAt: number | null }[] }) => void) => {
+			// Six hours old, every window reset since, a week still full, then nothing kept at all.
+			const rewrite = (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
 				for (const id of [one, two]) {
 					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
 					const reading = JSON.parse(readFileSync(file, "utf8"));
@@ -1527,6 +1527,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
 			});
 			const reset = [await launch([variant("auto")]), wire()];
+			rewrite((reading) => {
+				reading.capturedAt = Date.now() - 20 * HOUR;
+				reading.windows = [{ id: "five_hour", usedPercent: 5, resetsAt: Date.now() - HOUR, windowMinutes: 300 }, { id: "seven_day", usedPercent: 100, resetsAt: Date.now() + 48 * HOUR, windowMinutes: 10_080 }];
+			});
+			const weekFull = [await launch([variant("auto")]), wire()];
 			for (const id of [one, two]) forgetUsageReadings(id);
 			tracking = false;
 			await launch([variant(one), variant(two)]);
@@ -1577,7 +1582,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, childSaid, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, byAge: { old, reset, weekFull, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, childSaid, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();
