@@ -100,12 +100,20 @@ console.log(readFileSync(notesPath, "utf8"));
 // `gh release create --target` only creates a tag that does not exist yet; an existing tag
 // would keep the release pinned to whatever commit it was first cut from, so the page would
 // show an ever-staler source commit while the assets moved on.
-if ((await gh(["api", `repos/${repo}/git/ref/tags/${CANARY_RELEASE_TAG}`], "reading the Canary tag")).ok) {
-	await ghOrDie(
+//
+// A REFUSED MOVE DOES NOT STOP THE PAGE: the tag only names the source link, every row of the body names
+// its own commit, and the next Canary moves the tag anyway. GitHub answered 403 when a repeated publish
+// "moved" it to where it already was: decisions/2026/12/26/canary-feed-before-its-release-page.md.
+const tag = await gh(["api", `repos/${repo}/git/ref/tags/${CANARY_RELEASE_TAG}`, "--jq", ".object.sha"], "reading the Canary tag");
+if (tag.ok && tag.stdout === sha) {
+	console.log(`Tag ${CANARY_RELEASE_TAG} is already at ${sha.slice(0, 9)}`);
+} else if (tag.ok) {
+	const moved = await gh(
 		["api", "-X", "PATCH", `repos/${repo}/git/refs/tags/${CANARY_RELEASE_TAG}`, "-f", `sha=${sha}`, "-F", "force=true"],
 		`moving the ${CANARY_RELEASE_TAG} tag to ${sha.slice(0, 9)}`,
 	);
-	console.log(`Moved tag ${CANARY_RELEASE_TAG} → ${sha.slice(0, 9)}`);
+	if (moved.ok) console.log(`Moved tag ${CANARY_RELEASE_TAG} → ${sha.slice(0, 9)}`);
+	else console.log(`::warning title=Canary tag::the ${CANARY_RELEASE_TAG} tag stays at ${tag.stdout.slice(0, 9)}, only the files are refreshed: ${moved.stderr}`);
 }
 
 // ── Create or refresh the release ───────────────────────────────────────────

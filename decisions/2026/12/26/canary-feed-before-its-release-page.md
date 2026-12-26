@@ -10,6 +10,8 @@ On 2026-12-26 Canary run 51970055682 had every platform built, then hung for 22 
 
 **Canary order:** CLI archives, all update archives, all manifests, then the page. A failed page still turns the job red, because the next tick sees a current feed and will not repair it. `gh run rerun --job <publish job>` finishes the page from the kept artifacts, without a build; the run's own page prints that command. The next Canary also replaces the whole page.
 
+**The `canary` tag is moved only when it stands elsewhere, and a refused move is a warning.** Run 51976047740 repeated a commit whose tag an earlier, cancelled run had already moved, and GitHub answered 403 to that no-op. Workflow files changed on `main` in the meantime are not enough to explain it: of 201 moves in December, three others went through with such a difference (one with all 12 files), but none of those was a no-op. The exact rule is unknown. A stale tag costs only the page's source link until the next Canary.
+
 **Stable order is unchanged:** archive, release page, tap, feed. The page and Homebrew are how people install a stable version, and clients must not be offered one that has no public release. A stable release that stops half-way is finished by "Re-run failed jobs" with its archived bytes.
 
 ## Risks

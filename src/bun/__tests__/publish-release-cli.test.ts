@@ -143,6 +143,14 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 		expect(tapGit("show", "main:Casks/dev3.rb")).toContain(`sha256 "${digest(archived)}"`);
 	}, 60_000);
 
+	it("fills the Canary page although GitHub refuses to move its tag", () => {
+		const fixture: ReleaseFixture = { channel: "canary", version: `1.67.0+canary.${SHA.slice(0, 8)}`, sha: SHA, buildOrder: 200, build: "first" };
+		const result = publish(fixture, SHA, { failOn: "-X PATCH" });
+		expect(result.code, result.output).toBe(0);
+		expect(result.output).toContain("::warning title=Canary tag::");
+		expect(readdirSync(join(world, "github/canary/assets"))).toContain("canary-win-x64-dev-3.0-canary.zip");
+	}, 60_000);
+
 	it("decides once for all platforms, and leaves a healthy older run alone", () => {
 		const decide = (minutesAgo: number) => {
 			const output = join(world, "output");
