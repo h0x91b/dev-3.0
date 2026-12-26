@@ -12,6 +12,7 @@ const output = (text = ""): CommandOutput => ({ text, bytes: text.length, droppe
 let dir: string;
 let ends: Map<string, (end: Partial<CommandEnd>) => void>;
 let stopped: string[];
+let detached: string[];
 let startError: Error | null;
 let releases: number;
 let runner: CommandRunner;
@@ -21,6 +22,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "command-desk-"));
 	ends = new Map();
 	stopped = [];
+	detached = [];
 	startError = null;
 	releases = 0;
 	runner = {
@@ -30,7 +32,10 @@ beforeEach(() => {
 		},
 		stop: (id) => void stopped.push(id),
 		read: async () => output("so far"),
-		detach: () => {},
+		detach: (id, moved) => {
+			detached.push(id);
+			moved(output("so far"));
+		},
 	};
 	chat = { projectId: "p", key: "t", dir, lease: () => ({ release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
 });
@@ -60,6 +65,16 @@ describe("CommandDesk", () => {
 		it.endUnknown("t", "broken");
 		expect(it.active("t", dir).filter((each) => each.state === "stopping").map((each) => each.command)).toEqual(["unknown"]);
 		expect(stopped).toHaveLength(1);
+	});
+
+	it("moves no call to the background while a restart waits for it, since that restart would kill it", async () => {
+		const it = desk({ foregroundLimitMs: 5 });
+		it.restartChanged("now");
+		const call = it.run(chat, "run", { action: "run", id: "00000000-long", toolCallId: "t1", command: "long", cwd: "/", env: {}, shell: { shell: "sh", args: ["-c"] }, feed: { channel: "c", unread: new Int32Array(1) } });
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(detached).toEqual([]);
+		it.restartChanged("none");
+		expect(await call).toMatchObject({ ok: true, text: expect.stringContaining("goes on in the background") });
 	});
 
 	it("keeps the end of a long output, and its words cannot pass for dev3's", async () => {
