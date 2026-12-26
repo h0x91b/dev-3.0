@@ -5,6 +5,7 @@ import { plainRefs } from "../../shared/task-refs";
 import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { ActiveCommandRow } from "./BackgroundCommands";
+import { useDockTabIcon } from "../task-panels/dock-store";
 import { HARNESS_COLUMN } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
 import { childItemId, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
@@ -21,6 +22,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 	const t = useT();
 	const { subagentId, label, role, own, state, elsewhere, route } = child;
 	const asTab = useItemTabsAvailable(taskId);
+	const tabIcon = useDockTabIcon();
 	const itemId = childItemId(subagentId);
 	const inFront = useItemInFront(taskId, itemPanelId(taskId, itemId)) && asTab;
 	const shown = open && !asTab;
@@ -58,7 +60,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 					onClick={onDetails}
 					data-testid="harness-active-details"
 				>
-					<HarnessIcon name={asTab ? "panel-right-open" : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
+					<HarnessIcon name={asTab ? tabIcon : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
 					<span className="hidden [@container(min-width:34rem)]:inline">{t("harnessSubagent.details")}</span>
 				</button>
 				{!elsewhere && <StopSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={label} stopping={state === "stopping"} compact />}

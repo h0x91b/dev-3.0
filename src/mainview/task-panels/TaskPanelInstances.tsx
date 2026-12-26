@@ -21,10 +21,11 @@ function presentationOf(taskId: string, panelId: string, active: string | null, 
 	return { presentation: active === panelId ? "docked" : "inactive", seat };
 }
 
-function PanelInstance({ taskId, task, project, entry, presentation, seat, parking, openDiff }: {
+function PanelInstance({ taskId, task, project, tasks, entry, presentation, seat, parking, openDiff }: {
 	taskId: string;
 	task: Task | undefined;
 	project: Project | undefined;
+	tasks: readonly Task[];
 	entry: SlotEntry<TaskPanelDef>;
 	presentation: TaskPanelPresentation;
 	seat: HTMLElement | null;
@@ -53,7 +54,7 @@ function PanelInstance({ taskId, task, project, entry, presentation, seat, parki
 	return createPortal(
 		<SlotErrorBoundary slot="taskPanels" resetKey={panelId} fallback={() => (isBuiltinItem(panelId) ? <PanelCrashed onClose={() => closeTaskPanel(taskId, panelId)} /> : <DropPanel taskId={taskId} panelId={panelId} />)}>
 			<CordisContext.Provider value={entry.ctx}>
-				<Component ctx={entry.ctx} taskId={taskId} task={task} project={project} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} openDiff={openDiff} />
+				<Component ctx={entry.ctx} taskId={taskId} task={task} project={project} tasks={tasks} presentation={presentation} close={() => closeTaskPanel(taskId, panelId)} openDiff={openDiff} />
 			</CordisContext.Provider>
 		</SlotErrorBoundary>,
 		host,
@@ -125,7 +126,7 @@ export default function TaskPanelInstances({ tasks, projects = [], diffTaskId, o
 			if (!entry) continue;
 			const { presentation, seat } = presentationOf(taskId, panelId, active, dock.floating.includes(panelId));
 			instances.push(
-				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={ownerTaskId === diffTaskId ? onOpenDiff : undefined} />,
+				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} tasks={tasks} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={ownerTaskId === diffTaskId ? onOpenDiff : undefined} />,
 			);
 		}
 	}

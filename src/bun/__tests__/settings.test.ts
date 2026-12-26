@@ -239,6 +239,7 @@ describe("saveSettings", () => {
 			experimentalOwnHarness: true,
 			harnessResponseStyle: "rich",
 			harnessAutoCopySelection: false,
+			coordinatorQuestions: "both",
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			claudeLifecycleShadow: true,

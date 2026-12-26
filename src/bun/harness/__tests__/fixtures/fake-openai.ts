@@ -296,7 +296,7 @@ function isMeter(message: ChatMessage): boolean {
 
 /** dev3's note on the agent's questions beside a run's prompt (`question-note.ts`): never the prompt itself. */
 function isQuestionNote(message: ChatMessage): boolean {
-	return /^\[dev3\] (Your questions the user has not answered yet|The user dismissed these questions)/.test(messageText(message));
+	return /^\[dev3\] (Your questions the user has not answered yet|The user dismissed these questions|The user's message opened topics? d-)/.test(messageText(message));
 }
 
 /** The user's answer as dev3 brings it in a message of its own. */

@@ -45,3 +45,34 @@ describe("ask_user", () => {
 	});
 });
 
+describe("ask_user in a coordinator's chat", () => {
+	const loadTopics = () => {
+		const tools: Tool[] = [];
+		const host = vi.fn(async (_call: HarnessAskCall): Promise<HarnessAskReply> => ({ ok: true, status: "pending", questionId: "q-1" }));
+		(askUserExtension(host, { topics: true }) as unknown as (api: unknown) => void)({ registerTool: (tool: Tool) => tools.push(tool), on: () => {} });
+		return { ask: tools[0], host };
+	};
+	const params = { question: "Allow the PR?", options: ["Yes", "No"], context: "The build fix is done and waits for a PR.", task: 4 };
+
+	it("refuses a coordinator's question that names no task, and takes 0 as none", async () => {
+		const { ask, host } = loadTopics();
+		const { task: _task, ...unnamed } = params;
+		for (const over of [{}, { topicId: "d-1" }, { task: -1 }, { task: 1.5 }]) {
+			await expect(ask.execute("c1", { ...unnamed, ...over })).rejects.toThrow("task is required");
+		}
+		expect(host).not.toHaveBeenCalled();
+		await ask.execute("c2", { ...unnamed, task: 0 });
+		expect(host.mock.calls[0][0]).toMatchObject({ context: params.context });
+		expect(host.mock.calls[0][0]).not.toHaveProperty("task");
+	});
+
+	it("refuses a question without context, a consequence missing or an advice that is no option", async () => {
+		const { ask, host } = loadTopics();
+		await expect(ask.execute("c1", { ...params, context: " " })).rejects.toThrow("context is required");
+		await expect(ask.execute("c1", { ...params, context: "x".repeat(1_501) })).rejects.toThrow("1500");
+		await expect(ask.execute("c1", { ...params, consequences: ["Only one"] })).rejects.toThrow("each option");
+		await expect(ask.execute("c1", { ...params, recommended: "Maybe" })).rejects.toThrow("word for word");
+		expect(host).not.toHaveBeenCalled();
+	});
+});
+

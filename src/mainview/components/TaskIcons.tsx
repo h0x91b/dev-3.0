@@ -331,7 +331,6 @@ export function PanelLeftIcon({ className, open }: TaskIconProps & { open?: bool
 	);
 }
 
-// 13b — The same toggle mirrored, for the task dock on the right: its pane is filled while the dock shows.
 export function PopupIcon({ className }: TaskIconProps) {
 	return (
 		<svg {...svgBase(className)}>
@@ -341,6 +340,7 @@ export function PopupIcon({ className }: TaskIconProps) {
 	);
 }
 
+// 13b — The same toggle mirrored, for the task dock (flipped when the dock stands on the left): its pane is filled while the dock shows.
 export function PanelRightIcon({ className, open }: TaskIconProps & { open?: boolean }) {
 	return (
 		<svg {...svgBase(className)}>

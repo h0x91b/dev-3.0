@@ -1,0 +1,427 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { Context } from "cordis";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
+import type { HarnessConversation, HarnessQuestion, HarnessQuestions } from "../../../shared/harness-conversation";
+import type { HarnessDiscussion } from "../../../shared/harness-discussions";
+import type { Project, Task } from "../../../shared/types";
+import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount } from "../../harness/decision-count";
+import { _resetDiscussionStore, discussionUnread, keepReplyDraft, markDiscussionSeen, replyDraftOf } from "../../harness/discussion-store";
+import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harness/topic-store";
+import { coordinatorTopics, deriveTopics, topicPlace, turnSince, waitingTopicCount } from "../../harness/topics";
+import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
+import { I18nProvider } from "../../i18n";
+import { AnswerLostError } from "../../rpc-answer-lost";
+import { toast } from "../../toast";
+import { TopicsPanel } from "../topics-panel";
+
+const request = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (made, name: string) => (made[name] ??= vi.fn(async () => undefined)) }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
+vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+
+const at = (minute: number) => `2026-12-24T10:${String(minute).padStart(2, "0")}:00.000Z`;
+const TASK = { id: "t1", projectId: "p1", seq: 1, agentId: DEV3_AGENT_ID, taskType: "coordinator", title: "Coordinator" } as Task;
+const OTHER = { id: "t2", projectId: "p1", seq: 116, title: "Dev#116 Keep the right panel" } as Task;
+const PROJECT = { id: "p1" } as Project;
+
+const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", startedBy: "chat", turn: "user", at: at(1), messages: [{ id: "m1", at: at(1), from: "user", text: "What about our PRs?" }, { id: "m2", at: at(2), from: "agent", text: "None merged yet" }], ...over });
+const question = (over: Partial<HarnessQuestion> = {}): HarnessQuestion => ({ id: "q1", toolCallId: "c1", question: "Open the PR?", options: ["Open it", "Not yet"], topicId: "d-1", at: at(3), ...over });
+
+/** A topic the user closed. */
+const done = (over: Partial<HarnessDiscussion> = {}) => thread({ turn: "none", resolvedAt: at(5), turnAt: at(5), ...over });
+const page = (topics: HarnessDiscussion[], next: { at: string; id: string } | null = null) => ({ topics, settled: [], next });
+
+const conversation = (discussions: HarnessDiscussion[], questions: HarnessQuestions = { open: [], settled: [] }, finishedTopics?: number) =>
+	({ messages: [], truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0, queue: { items: [], together: true, held: false, waitsFor: null }, questions, approval: null, extensionFailure: null, unsentTurn: null, composer: {}, discussions, finishedTopics }) as unknown as HarnessConversation;
+
+function panel(task: Task = TASK) {
+	return (
+		<I18nProvider>
+			<TopicsPanel ctx={{} as Context} taskId="t1" task={task} project={PROJECT} tasks={[TASK, OTHER]} presentation="docked" close={() => {}} />
+		</I18nProvider>
+	);
+}
+
+async function show(discussions: HarnessDiscussion[], questions?: HarnessQuestions, finishedTopics?: number) {
+	request.getHarnessConversation.mockResolvedValue(conversation(discussions, questions, finishedTopics));
+	const view = render(panel());
+	await screen.findByTestId("topic-list");
+	await waitFor(() => expect(screen.queryAllByTestId(/^topic-(card|empty)$/)).not.toHaveLength(0));
+	return view;
+}
+
+const card = (id: string) => screen.getAllByTestId("topic-card").find((each) => each.dataset.topic === id)!;
+const shownCards = () => screen.queryAllByTestId("topic-card").map((each) => each.dataset.topic);
+const emit = (event: object) => act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "", ...event } })));
+const push = (discussions: HarnessDiscussion[], finishedTopics?: number) => emit({ kind: "discussions", discussions, finishedTopics });
+
+beforeEach(() => {
+	for (const name of ["answerHarnessQuestion", "dismissHarnessQuestion", "replyHarnessDiscussion", "resolveHarnessDiscussion", "getHarnessConversation", "readFinishedHarnessTopics"]) request[name].mockReset();
+	request.readFinishedHarnessTopics.mockResolvedValue(page([]));
+	request.listExtensions.mockResolvedValue({ enabled: false, extensions: [] });
+	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+	request.dismissHarnessQuestion.mockResolvedValue({ dismissed: true });
+	request.replyHarnessDiscussion.mockResolvedValue({ ok: true });
+	request.resolveHarnessDiscussion.mockResolvedValue({ ok: true });
+	localStorage.clear();
+	_resetDiscussionStore();
+	_resetTopicStore();
+	setCoordinatorQuestions("topics");
+	resetDecisionCounts();
+	vi.mocked(toast.success).mockClear();
+	return () => vi.restoreAllMocks();
+});
+
+describe("a topic's place and order", () => {
+	const only = (discussions: HarnessDiscussion[], questions: Partial<HarnessQuestions> = {}) => deriveTopics(discussions, { open: [], settled: [], ...questions });
+
+	it("puts a topic where its turn is", () => {
+		const news = thread({ turn: "none", turnAt: at(2) });
+		const failed = thread({ messages: [{ id: "m1", at: at(1), from: "user", text: "Why?", state: "failed" }] });
+		for (const [discussion, unread, place] of [
+			[thread(), false, "user"],
+			[thread({ turn: "agent" }), true, "agent"],
+			[news, false, "none"],
+			[news, true, "user"],
+			[done({ resolvedBy: "agent" }), true, "user"],
+			[done(), true, "none"],
+			[failed, false, "user"],
+		] as const) expect(topicPlace(only([discussion])[0], unread)).toBe(place);
+		// A question without a thread is the user's while it is open.
+		expect(topicPlace(only([], { open: [question({ topicId: undefined })] })[0], false)).toBe("user");
+	});
+
+	it("keeps news read in another window out of For you", () => {
+		const news = thread({ turn: "none", turnAt: at(2) });
+		const place = (discussion: HarnessDiscussion) => topicPlace(only([discussion])[0], discussionUnread("t1", discussion));
+		expect(place(news)).toBe("user");
+		expect(place({ ...news, readTo: at(2) })).toBe("none");
+	});
+
+	it("tells the host once how far a thread was read", () => {
+		request.readHarnessDiscussion.mockClear();
+		markDiscussionSeen("p1", "t1", thread());
+		markDiscussionSeen("p1", "t1", thread());
+		expect(request.readHarnessDiscussion).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at(2), merges: 0 });
+	});
+
+	it("dates a turn by the host's word, and unread news by the agent's", () => {
+		const said = (id: string, minute: number) => ({ id, at: at(minute), from: "agent" as const, text: id });
+		const messages = [said("a", 1), said("b", 3)];
+		expect(turnSince(only([thread({ turnAt: at(2), messages })])[0], "user")).toBe(at(2));
+		expect(turnSince(only([thread({ turn: "none", turnAt: at(5), messages })])[0], "user")).toBe(at(3));
+		// A question without a thread has its own topic, dated by the question.
+		const [alone] = only([], { open: [question({ id: "q9", topicId: undefined, at: at(10) })] });
+		expect(alone.key).toBe("question:q9");
+		expect(turnSince(alone, "user")).toBe(at(10));
+	});
+});
+
+describe("who gets the Topics tab", () => {
+	it("is a coordinator's own primary dev3 chat only", () => {
+		expect(coordinatorTopics(TASK, "t1")).toBe(true);
+		expect(coordinatorTopics(TASK, "t1_chat_extra")).toBe(false);
+		expect(coordinatorTopics({ ...TASK, taskType: null }, "t1")).toBe(false);
+		expect(coordinatorTopics({ ...TASK, foreignCode: true }, "t1")).toBe(false);
+	});
+
+	it("has the tab and its count only while the setting has topics on", () => {
+		const waiting = conversation([thread()]);
+		setCoordinatorQuestions("chat");
+		expect([coordinatorTopics(TASK, "t1"), waitingTopicCount("t1", waiting)]).toEqual([false, 0]);
+		setCoordinatorQuestions("topics");
+		expect([coordinatorTopics(TASK, "t1"), waitingTopicCount("t1", waiting)]).toEqual([true, 1]);
+	});
+});
+
+describe("replying to a question", () => {
+	it("answers with the picked option and the user's words", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question()], settled: [] });
+		await user.click(screen.getByRole("radio", { name: /Open it/ }));
+		await user.type(screen.getByTestId("topic-field"), "as a draft{Enter}");
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, text: "as a draft", sendId: expect.any(String) }));
+		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
+		await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Answer sent: Open it. as a draft", expect.anything()));
+	});
+
+	it("writes in the topic and leaves the question open when no option is picked", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question()], settled: [] });
+		await user.type(screen.getByTestId("topic-field"), "Why now?{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "Why now?", messageId: expect.any(String), sendId: expect.any(String) }));
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		expect(toast.success).not.toHaveBeenCalled();
+		await waitFor(() => expect(shownCards()).toEqual([]));
+		await user.click(screen.getByTestId("topic-filter-agent"));
+		expect(screen.getAllByRole("radio")).toHaveLength(2);
+	});
+
+	it("waits for a pick before words answer a question with options and no thread", async () => {
+		const user = userEvent.setup();
+		await show([], { open: [question({ topicId: undefined })], settled: [] });
+		await user.type(screen.getByTestId("topic-field"), "Why now?{Enter}");
+		expect(screen.getByTestId("topic-send")).toBeDisabled();
+		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("radio", { name: /Open it/ }));
+		expect(screen.getByTestId("topic-send")).toBeEnabled();
+	});
+
+	it("takes the words as the answer of a question without options", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question({ options: [] })], settled: [] });
+		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Tomorrow", sendId: expect.any(String) }));
+	});
+
+	it("keeps no words to send twice when the connection lost the answer's reply", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question({ options: [] })], settled: [] });
+		request.answerHarnessQuestion.mockRejectedValueOnce(new AnswerLostError("RPC connection closed"));
+		request.getHarnessDelivery.mockResolvedValueOnce({ status: "delivered", answer: { answered: true } });
+		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
+		await waitFor(() => expect(replyDraftOf("t1", "d-1")?.text ?? "").toBe(""));
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(1);
+		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
+	});
+
+	it("labels an answer recorded from chat and opens the message it came from", async () => {
+		const user = userEvent.setup();
+		const other = thread({ id: "d-2", at: at(4) });
+		const recorded = { toolCallId: "c1", outcome: "answered" as const, answer: "Yes", question: "Open the PR?", at: at(3), fromChat: true as const };
+		// The second one's source is a topic nothing here holds any more.
+		await show([thread(), other], { open: [], settled: [{ ...recorded, id: "q1", topicId: "d-1", sourceTopicId: "d-2" }, { ...recorded, id: "q2", topicId: "d-2", sourceTopicId: "gone" }] });
+		expect(within(card("d-2")).queryByTestId("question-source")).toBeNull();
+		expect(within(card("d-1")).getByTestId("question-recorded")).toBeInTheDocument();
+		await user.click(within(card("d-1")).getByTestId("question-source"));
+		await waitFor(() => expect(card("d-2")).toHaveFocus());
+	});
+
+	it("closes a waiting question only after a second click", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question()], settled: [] });
+		await user.click(screen.getByTestId("topic-close"));
+		expect(request.dismissHarnessQuestion).not.toHaveBeenCalled();
+		await user.click(screen.getByTestId("topic-dismiss"));
+		await waitFor(() => expect(request.resolveHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", resolved: true }));
+		expect(request.dismissHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1" });
+	});
+});
+
+describe("the list", () => {
+	it("writes in a finished topic opened from its row", async () => {
+		const user = userEvent.setup();
+		// The live topic lacks the older question the page still has.
+		request.readFinishedHarnessTopics.mockResolvedValue({ ...page([done()]), settled: [{ id: "q0", toolCallId: "c0", outcome: "answered", answer: "Ship it", at: at(4), topicId: "d-1", question: "Ship?" }] });
+		await show([done()]);
+		await user.click(screen.getByTestId("topic-filter-finished"));
+		expect(await screen.findByTestId("topic-row")).toHaveTextContent("Ship it");
+		await user.click(screen.getByTestId("topic-row"));
+		await user.type(screen.getByTestId("topic-field"), "One more thing{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith(expect.objectContaining({ discussionId: "d-1", text: "One more thing" })));
+	});
+
+	it("keeps a card in place when the agent takes the turn while the user looks", async () => {
+		const user = userEvent.setup();
+		const said = (id: string, minute: number) => thread({ id, at: at(minute), messages: [{ id: `${id}-m`, at: at(minute), from: "user", text: `About ${id}` }] });
+		await show([said("d-1", 1), said("d-2", 4)]);
+		push([{ ...said("d-1", 1), turn: "agent" }, said("d-2", 4)]);
+		expect(shownCards()).toEqual(["d-1", "d-2"]);
+		expect(within(card("d-1")).getByTestId("topic-state")).toHaveTextContent("In progress");
+		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you1");
+		const closed: HarnessDiscussion = { ...said("d-1", 1), turn: "none", resolvedAt: at(5), resolvedBy: "agent", turnAt: at(5) };
+		push([closed, said("d-2", 4)], 1);
+		expect(shownCards()).toEqual(["d-1", "d-2"]);
+		expect(within(card("d-1")).getByTestId("topic-state")).toHaveTextContent("Finished");
+		expect(within(card("d-1")).getByTestId("topic-field")).toBeInTheDocument();
+		expect(screen.getByTestId("topic-filter-finished")).toHaveTextContent("Archive1");
+		// Another list, or the same one again, is a new visit: only what is there now.
+		await user.click(screen.getByTestId("topic-filter-agent"));
+		await user.click(screen.getByTestId("topic-filter-user"));
+		expect(shownCards()).toEqual(["d-2"]);
+		push([{ ...said("d-2", 4), turn: "agent" }]);
+		expect(shownCards()).toEqual(["d-2"]);
+		await user.click(screen.getByTestId("topic-filter-user"));
+		expect(shownCards()).toEqual([]);
+	});
+
+	it("lets a card go when the user wrote or picked, and brings it back with the agent's next question", async () => {
+		const user = userEvent.setup();
+		const docs = thread({ id: "d-2", at: at(4), messages: [{ id: "n", at: at(4), from: "agent", text: "Docs are ready" }] });
+		await show([thread(), docs], { open: [question()], settled: [] });
+		await user.click(screen.getByRole("radio", { name: /Open it/ }));
+		await user.click(within(card("d-1")).getByTestId("topic-send"));
+		await waitFor(() => expect(shownCards()).toEqual(["d-2"]));
+		await user.type(screen.getByTestId("topic-field"), "Thanks{Enter}");
+		await waitFor(() => expect(shownCards()).toEqual([]));
+		// The list as the host had it before either act brings nothing back.
+		push([thread(), docs]);
+		expect(shownCards()).toEqual([]);
+		expect(screen.getByTestId("topic-filter-agent")).toHaveTextContent("In progress2");
+		emit({ kind: "questions", questions: { open: [question({ id: "q2", toolCallId: "c2" })], settled: [] } });
+		expect(shownCards()).toEqual(["d-1"]);
+	});
+
+	it("keeps a question without a thread as a card once it is settled elsewhere, with its words", async () => {
+		await show([], { open: [question({ topicId: undefined })], settled: [] });
+		emit({ kind: "questions", questions: { open: [], settled: [{ id: "q1", toolCallId: "c1", outcome: "answered", answer: "Open it", at: at(6) }] } });
+		expect(shownCards()).toEqual(["question:q1"]);
+		expect(screen.getByTestId("topic-settled")).toHaveTextContent("Open the PR?");
+		expect(screen.getByTestId("topic-answer")).toHaveTextContent("Open it");
+		expect(screen.getByTestId("topic-state")).toHaveTextContent("Finished");
+	});
+
+	it("appends the next page of finished topics and keeps an opened card", async () => {
+		const user = userEvent.setup();
+		const next = { at: at(5), id: "d-3" };
+		request.readFinishedHarnessTopics.mockResolvedValueOnce(page([done({ id: "d-3" })], next)).mockResolvedValueOnce(page([done({ id: "d-2" })]));
+		await show([], undefined, 2);
+		await user.click(screen.getByTestId("topic-filter-finished"));
+		await user.click(await screen.findByTestId("topic-row"));
+		expect(screen.getByTestId("topic-shown")).toHaveTextContent("1 of 2");
+		await user.click(screen.getByTestId("topic-more"));
+		await waitFor(() => expect(screen.getByTestId("topic-row")).toHaveAttribute("data-topic", "d-2"));
+		expect(request.readFinishedHarnessTopics).toHaveBeenLastCalledWith({ projectId: "p1", taskId: "t1", after: next });
+		expect(shownCards()).toEqual(["d-3"]);
+		expect(screen.queryByTestId("topic-more")).toBeNull();
+		await user.click(screen.getByTestId("topic-close"));
+		expect(shownCards()).toEqual([]);
+		expect(screen.getAllByTestId("topic-row").map((each) => each.dataset.topic)).toEqual(["d-3", "d-2"]);
+		expect(request.resolveHarnessDiscussion).not.toHaveBeenCalled();
+	});
+
+	it("drops the archive's rows when the conversation was restarted", async () => {
+		const user = userEvent.setup();
+		request.readFinishedHarnessTopics.mockResolvedValueOnce(page([done({ id: "d-gone" })]));
+		await show([], undefined, 1);
+		await user.click(screen.getByTestId("topic-filter-finished"));
+		expect(await screen.findByTestId("topic-row")).toHaveAttribute("data-topic", "d-gone");
+		request.getHarnessConversation.mockResolvedValue({ ...conversation([]), sessionId: "s2" });
+		emit({ kind: "restarted" });
+		await waitFor(() => expect(screen.queryByTestId("topic-row")).toBeNull());
+	});
+
+	it("picks on one card without letting go of another card's pick", async () => {
+		const user = userEvent.setup();
+		const other = thread({ id: "d-2", at: at(4), messages: [{ id: "n", at: at(4), from: "user", text: "And the docs?" }] });
+		await show([thread(), other], { open: [question(), question({ id: "q2", toolCallId: "c2", topicId: "d-2", options: ["Write them", "Later"] })], settled: [] });
+		await user.click(screen.getByRole("radio", { name: /Open it/ }));
+		await user.click(screen.getByRole("radio", { name: /Write them/ }));
+		expect(screen.getByRole("radio", { name: /Open it/ })).toBeChecked();
+		expect(screen.getByRole("radio", { name: /Write them/ })).toBeChecked();
+	});
+
+	it("does not count a card as read while its newest answer is off screen", async () => {
+		// Everything but the agent's message is on screen: a sliver of a tall card.
+		const seen = (onScreen: (target: Element) => boolean) =>
+			vi.stubGlobal("IntersectionObserver", class {
+				private readonly callback: IntersectionObserverCallback;
+				constructor(callback: IntersectionObserverCallback) {
+					this.callback = callback;
+				}
+				observe(target: Element) {
+					this.callback([{ isIntersecting: onScreen(target), target } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+				}
+				unobserve() {}
+				disconnect() {}
+			});
+		vi.spyOn(document, "hasFocus").mockReturnValue(true);
+		const closed = done({ resolvedBy: "agent" });
+		seen((target) => target.getAttribute("data-testid") === "topic-card");
+		(await show([closed])).unmount();
+		const still = await show([closed]);
+		expect(screen.getByTestId("topic-state")).toHaveTextContent("New answer");
+		still.unmount();
+		seen((target) => target.getAttribute("data-testid") === "topic-message");
+		(await show([closed])).unmount();
+		await show([closed]);
+		expect(screen.queryByTestId("topic-card")).toBeNull();
+		vi.unstubAllGlobals();
+	});
+
+	it("keeps the words typed in Topics apart from the same thread's margin card", async () => {
+		const user = userEvent.setup();
+		keepReplyDraft("t1", "d-1", "In the margin");
+		const margin = replyDraftOf("t1", "d-1");
+		await show([thread({ anchor: { entryId: "a1", quote: "q", before: "", after: "", nth: 0 } })]);
+		expect(screen.getByTestId("topic-field")).toHaveValue("");
+		await user.type(screen.getByTestId("topic-field"), "From Topics{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith(expect.objectContaining({ text: "From Topics" })));
+		expect(request.replyHarnessDiscussion.mock.calls[0][0].messageId).not.toBe(margin?.messageId);
+		expect(replyDraftOf("t1", "d-1")).toEqual(margin);
+	});
+
+	it("sends changed words as a new message after a send nobody can account for, and keeps the warning", async () => {
+		const user = userEvent.setup();
+		const first = await show([thread()]);
+		request.replyHarnessDiscussion.mockRejectedValueOnce(new AnswerLostError("RPC connection closed"));
+		request.getHarnessDelivery.mockResolvedValueOnce({ status: "unknown" });
+		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
+		await screen.findByRole("alert");
+		first.unmount();
+		await show([thread()]);
+		expect(screen.getByRole("alert")).toBeInTheDocument();
+		await user.type(screen.getByTestId("topic-field"), " at ten{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2));
+		const [lost, changed] = request.replyHarnessDiscussion.mock.calls.map(([params]) => params.messageId);
+		expect(changed).not.toBe(lost);
+	});
+
+	it("moves a merged topic's unsent words into the one that took it, and opens that one by the old id", async () => {
+		const user = userEvent.setup();
+		await show([thread(), thread({ id: "d-2", at: at(4), messages: [{ id: "n", at: at(4), from: "user", text: "And the docs?" }] })]);
+		const field = (id: string) => within(card(id)).getByTestId("topic-field");
+		await user.type(field("d-1"), "Mine");
+		await user.type(field("d-2"), "Theirs");
+		push([thread({ absorbed: ["d-2"] })]);
+		await waitFor(() => expect(field("d-1")).toHaveValue("Mine\nTheirs"));
+		await waitFor(() => expect(field("d-1")).toHaveFocus());
+		act(() => openTopic("t1", "d-2"));
+		await waitFor(() => expect(card("d-1")).toHaveFocus());
+	});
+
+	it("lines up For you by when the turn came to the user: a topic that comes back goes last", async () => {
+		const user = userEvent.setup();
+		const said = (id: string, minute: number, from: "user" | "agent") => ({ id, at: at(minute), from, text: id });
+		// `d-old` began first and has waited the shortest.
+		const old = thread({ id: "d-old", at: at(1), turnAt: at(9), messages: [said("old-1", 9, "agent")] });
+		const late = thread({ id: "d-late", at: at(2), turnAt: at(3), messages: [said("late-1", 3, "agent")] });
+		await show([old, late]);
+		expect(shownCards()).toEqual(["d-late", "d-old"]);
+		await user.type(within(card("d-late")).getByTestId("topic-field"), "Go{Enter}");
+		await waitFor(() => expect(shownCards()).toEqual(["d-old"]));
+		push([old, { ...late, turnAt: at(12), messages: [...late.messages, said("late-2", 11, "user"), said("late-3", 12, "agent")] }]);
+		expect(shownCards()).toEqual(["d-old", "d-late"]);
+		await user.click(screen.getByTestId("topic-filter-user"));
+		expect(shownCards()).toEqual(["d-old", "d-late"]);
+	});
+
+	it("counts a topic with two open questions once, and takes them off the Session tab's count", async () => {
+		setTopicsChat("t1", true);
+		await show([thread()], { open: [question(), question({ id: "q2" })], settled: [] });
+		await waitFor(() => expect(topicCount("t1")).toBe(1));
+		expect(decisionCount("t1")).toBe(0);
+	});
+
+	it("keeps unsent words while the tab is away, and pending ones cannot be sent twice", async () => {
+		const user = userEvent.setup();
+		const first = await show([thread()]);
+		await user.type(screen.getByTestId("topic-field"), "half a thought");
+		first.unmount();
+		const second = await show([thread()]);
+		expect(screen.getByTestId("topic-field")).toHaveValue("half a thought");
+
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockReturnValueOnce(new Promise((done) => (deliver = () => done({ ok: true }))));
+		await user.type(screen.getByTestId("topic-field"), "{Enter}");
+		second.unmount();
+		await show([thread()]);
+		await user.type(screen.getByTestId("topic-field"), "{Enter}");
+		expect(screen.getByTestId("topic-send")).toBeDisabled();
+		act(() => deliver());
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
+	});
+});

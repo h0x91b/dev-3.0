@@ -40,6 +40,8 @@ export interface ScheduledMessage {
 	 * fire time could tell who did. Additive and optional in `tasks.json`.
 	 */
 	origin?: AgentMessageOrigin;
+	/** dev3 wrote the text; the user only sent it. A dev3 conversation reads none of it as their words. */
+	composed?: true;
 	/**
 	 * The file the real body was written to when it was too large to type, leaving
 	 * {@link text} a pointer to it. Carried so the message log can say a row holds a

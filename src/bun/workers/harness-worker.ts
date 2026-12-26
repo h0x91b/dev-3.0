@@ -43,6 +43,7 @@ import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image
 import { type HarnessTerminalCall, TerminalCalls } from "../harness/terminal-tool";
 import { type HarnessCardCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
+import { type HarnessTopicCall, type HarnessTopicReply, TOPIC_CALL_TIMEOUT_MS } from "../harness/topic-tool";
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "../harness/background-bash";
@@ -65,6 +66,7 @@ const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 );
 const offerCalls = new HostCalls<HarnessCardCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
+const topicCalls = new HostCalls<HarnessTopicCall, HarnessTopicReply>("topic", (message) => post({ type: "topic", ...message }), (error) => ({ ok: false, error }), TOPIC_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
 const commandCalls = new HostCalls<HarnessCommandCall, HarnessCommandReply>("command", (message) => post({ type: "background-command", ...message }), (error) => ({ ok: false, error }));
 /** One live confirm open at a time across a conversation's runs here: its turn's and its subagents'. */
@@ -365,6 +367,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		discussionCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "topic-reply") {
+		topicCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "subagent-reply") {
 		subagentCalls.reply(request.callId, request.reply);
 		return;
@@ -462,6 +468,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(subagent ? {} : {
 				askUser: (call: HarnessAskCall) => askCalls.call(runId, call),
 				replyInDiscussion: (call: HarnessDiscussionCall) => discussionCalls.call(runId, call),
+				callTopic: (call: HarnessTopicCall) => topicCalls.call(runId, call),
 				launchSubagent: (call: HarnessSubagentCall) => subagentCalls.call(runId, call),
 			}),
 			...(request.request.hostCommands ? { runCommand: (call: HarnessCommandCall) => commandCalls.call(runId, call) } : {}),
@@ -487,6 +494,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	imageGenCalls.endRun(runId);
 	terminalCalls.endRun(runId);
 	discussionCalls.endRun(runId);
+	topicCalls.endRun(runId);
 	subagentCalls.endRun(runId);
 	commandCalls.endRun(runId);
 	shared.runs -= 1;

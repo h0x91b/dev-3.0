@@ -1,4 +1,5 @@
 import type { HarnessDiscussion, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import { api } from "../rpc";
 
 /** What this window keeps about discussions: unsent words, which cards are folded, and which answers were seen. */
 
@@ -19,11 +20,46 @@ export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): 
 	else opening.delete(taskId);
 }
 
+/** An anchored thread also has a margin card: its Topics card keeps words and a message id of its own. */
+const TOPICS_DRAFT = "\u0000topics";
+export const topicDraftKey = (topicKey: string, discussion?: HarnessDiscussion) => (discussion?.anchor ? topicKey + TOPICS_DRAFT : topicKey);
+/** Whether `id` names this thread: a topic merged into it answers to its old id. */
+export const isThread = (discussion: HarnessDiscussion, id: string) => discussion.id === id || !!discussion.absorbed?.includes(id);
+
+/** Drafts whose card action is under way: a card opened anew must not send the same words. */
+const busyCards = new Set<string>();
+/** Why a card's last action failed: it shows in a card opened anew too. */
+const draftFailures = new Map<string, string>();
+const draftReaders = new Set<() => void>();
+const draftsChanged = () => {
+	for (const reader of draftReaders) reader();
+};
+export function subscribeReplyDrafts(onChange: () => void): () => void {
+	draftReaders.add(onChange);
+	return () => draftReaders.delete(onChange);
+}
+export const cardBusy = (taskId: string, discussionId: string): boolean => busyCards.has(replyKey(taskId, discussionId));
+export function setCardBusy(taskId: string, discussionId: string, busy: boolean): void {
+	if (busy) busyCards.add(replyKey(taskId, discussionId));
+	else busyCards.delete(replyKey(taskId, discussionId));
+	draftsChanged();
+}
+
+export const cardFailure = (taskId: string, discussionId: string): string | null => draftFailures.get(replyKey(taskId, discussionId)) ?? null;
+export function setCardFailure(taskId: string, discussionId: string, failure: string | null): void {
+	if (failure === null) draftFailures.delete(replyKey(taskId, discussionId));
+	else draftFailures.set(replyKey(taskId, discussionId), failure);
+	draftsChanged();
+}
+
 export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyKey(taskId, discussionId));
+/** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyKey(taskId, discussionId);
-	if (text) replies.set(key, { text, messageId: replies.get(key)?.messageId ?? crypto.randomUUID() });
+	const before = replies.get(key);
+	if (text) replies.set(key, { text, messageId: before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID() });
 	else replies.delete(key);
+	draftsChanged();
 }
 
 interface Kept {
@@ -79,21 +115,95 @@ export function keepDiscussionOpen(taskId: string, discussion: HarnessDiscussion
 export function forgetDiscussion(taskId: string, discussionId: string): void {
 	const key = replyKey(taskId, discussionId);
 	replies.delete(key);
+	replies.delete(key + TOPICS_DRAFT);
+	draftFailures.delete(key);
+	draftFailures.delete(key + TOPICS_DRAFT);
+	draftsChanged();
 	if (all().delete(key)) store();
 }
 
-/** Whether the agent wrote in the thread since its card was last on screen. */
-export function discussionUnread(taskId: string, discussion: HarnessDiscussion): boolean {
-	const seen = all().get(replyKey(taskId, discussion.id))?.seen ?? 0;
-	return discussion.messages.slice(seen).some((message) => message.from === "agent");
+/** Whether words of this thread, or of one merged into it, are on their way out: until they settle no draft moves. */
+export const mergedBusy = (taskId: string, discussion: HarnessDiscussion): boolean =>
+	[discussion.id, ...(discussion.absorbed ?? [])].some((id) => cardBusy(taskId, id) || cardBusy(taskId, id + TOPICS_DRAFT));
+
+/** Moves the unsent words of the topics merged into this one below its own. */
+export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): void {
+	const into = replyKey(taskId, topicDraftKey(discussion.id, discussion));
+	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
+		const old = replyKey(taskId, from);
+		// Both warnings stay: either may say that words have already arrived.
+		const failures = [draftFailures.get(into), draftFailures.get(old)].filter((each) => each !== undefined);
+		if (draftFailures.delete(old)) draftFailures.set(into, failures.join("\n"));
+		const draft = replies.get(old);
+		if (draft) {
+			const own = replies.get(into)?.text;
+			replies.delete(old);
+			// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
+			if (!own?.trim()) replies.set(into, draft);
+			else if (draft.text.trim()) replies.set(into, { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() });
+		}
+	}
+	draftsChanged();
 }
-export function markDiscussionSeen(taskId: string, discussion: HarnessDiscussion): void {
-	const key = replyKey(taskId, discussion.id);
-	if ((all().get(key)?.seen ?? 0) < discussion.messages.length) keep(key, { seen: discussion.messages.length });
+
+/** A merge can move the host's mark back, so what this window read before one counts no longer. */
+const readKey = (taskId: string, discussion: HarnessDiscussion) => `${replyKey(taskId, discussion.id)}\u0000${discussion.absorbed?.length ?? 0}`;
+/** The newest message this window showed, and what the host was told of it. In memory only. */
+const readHere = new Map<string, string>();
+const told = new Map<string, { to: string; busy: boolean }>();
+
+/** Up to when the user has read the thread: here or elsewhere. */
+function readMark(taskId: string, discussion: HarnessDiscussion): string | undefined {
+	const here = readHere.get(readKey(taskId, discussion));
+	return here && !(discussion.readTo && discussion.readTo > here) ? here : discussion.readTo;
+}
+
+/** Whether the agent wrote in the thread since the user last saw it. */
+export function discussionUnread(taskId: string, discussion: HarnessDiscussion): boolean {
+	const to = readMark(taskId, discussion);
+	if (to !== undefined) return discussion.messages.some((message) => message.from === "agent" && message.at > to);
+	// Read before the host kept marks: the count saved here then.
+	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some((message) => message.from === "agent");
+}
+
+const readers = new Set<() => void>();
+/** A thread was read further: what waits for the user may have changed. */
+export function subscribeReads(onRead: () => void): () => void {
+	readers.add(onRead);
+	return () => readers.delete(onRead);
+}
+export function markDiscussionSeen(projectId: string, taskId: string, discussion: HarnessDiscussion): void {
+	const last = discussion.messages[discussion.messages.length - 1]?.at;
+	if (!last || (discussion.readTo ?? "") >= last) return;
+	const further = (readMark(taskId, discussion) ?? "") < last;
+	if (further) readHere.set(readKey(taskId, discussion), last);
+	tellHost(projectId, taskId, discussion);
+	if (further) for (const reader of readers) reader();
+}
+
+/** One request per thread at a time. A failed one is silent, and the next showing sends again. */
+function tellHost(projectId: string, taskId: string, discussion: HarnessDiscussion): void {
+	const key = readKey(taskId, discussion);
+	const to = readHere.get(key);
+	const last = told.get(key);
+	if (!to || last?.busy || (last && last.to >= to)) return;
+	told.set(key, { to, busy: true });
+	api.request.readHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, to, merges: discussion.absorbed?.length ?? 0 }).then(
+		() => {
+			told.set(key, { to, busy: false });
+			tellHost(projectId, taskId, discussion);
+		},
+		() => told.delete(key),
+	);
 }
 
 export function _resetDiscussionStore(): void {
 	opening.clear();
 	replies.clear();
+	busyCards.clear();
+	draftFailures.clear();
+	draftsChanged();
+	readHere.clear();
+	told.clear();
 	kept = null;
 }

@@ -5,7 +5,7 @@
  * one a turn could not deliver (refused, failed before the prompt) waits for the next turn.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, HarnessSubagentWaitsPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
@@ -38,10 +38,14 @@ export const QUEUE_FILE = "queue.json";
 export interface InboxMessage {
 	id: string;
 	at: string;
+	/** When the user last reworded it while it waited; `at` stays the time it was queued. */
+	edited?: string;
 	/** What goes to the model: for the user's own message, the typed text and its pastes as `composePrompt` built them. */
 	text: string;
 	/** The user typed it (a queued message or a steer); absent for traffic dev3 delivers. */
 	from?: "user";
+	/** dev3 wrote the text and the user only sent it, so none of it counts as their words. An edit drops this. */
+	composed?: true;
 	images?: HarnessPromptImage[];
 	/** How `text` was built from typed and pasted text, when it carries pastes. */
 	pieces?: PromptPiece[];
@@ -99,15 +103,53 @@ export function inboxTextHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
-/** The recorded messages by id; a torn or unknown line is skipped. */
-export function readInboxLog(dir: string): Map<string, InboxLogRecord> {
-	return traceBlocking("harness inbox read", () => readRecords(dir));
+interface ParsedLog {
+	/** The file's inode, size and write time: the parse holds while they are these. */
+	stamp: string;
+	bytes: number;
+	records: Map<string, InboxLogRecord>;
 }
 
-function readRecords(dir: string): Map<string, InboxLogRecord> {
+/** Log file bytes whose records stay in memory, over all chats; the least recently read go first, never the one just read. */
+const KEPT_LOG_BYTES = 8 * 1024 * 1024;
+const parsedLogs = new Map<string, ParsedLog>();
+let keptLogBytes = 0;
+
+function forgetLog(path: string): void {
+	keptLogBytes -= parsedLogs.get(path)?.bytes ?? 0;
+	parsedLogs.delete(path);
+}
+
+function keepLog(path: string, log: ParsedLog, limit: number): void {
+	forgetLog(path);
+	parsedLogs.set(path, log);
+	keptLogBytes += log.bytes;
+	for (const oldest of parsedLogs.keys()) {
+		if (keptLogBytes <= limit || oldest === path) return;
+		forgetLog(oldest);
+	}
+}
+
+/** The recorded messages by id; a torn or unknown line is skipped. Shared between callers: read only. */
+export function readInboxLog(dir: string, limit = KEPT_LOG_BYTES): Map<string, InboxLogRecord> {
+	return traceBlocking("harness inbox read", () => readRecords(dir, limit));
+}
+
+function readRecords(dir: string, limit: number): Map<string, InboxLogRecord> {
 	const path = join(dir, INBOX_LOG_FILE);
 	const records = new Map<string, InboxLogRecord>();
-	if (!existsSync(path)) return records;
+	// Before the read: what is written meanwhile changes the stamp and is read next time.
+	const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+	if (!stat) {
+		forgetLog(path);
+		return records;
+	}
+	const stamp = `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+	const known = parsedLogs.get(path);
+	if (known?.stamp === stamp) {
+		keepLog(path, known, limit);
+		return known.records;
+	}
 	for (const line of readFileSync(path, "utf8").split("\n")) {
 		if (!line.trim()) continue;
 		try {
@@ -117,6 +159,7 @@ function readRecords(dir: string): Map<string, InboxLogRecord> {
 			// Torn by a crash mid-append.
 		}
 	}
+	keepLog(path, { stamp, bytes: Number(stat.size), records }, limit);
 	return records;
 }
 
@@ -177,7 +220,7 @@ let lastStamp = 0;
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; sent?: boolean; now?: boolean; read?: ReadonlySet<string> } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; composed?: true; sent?: boolean; now?: boolean; read?: ReadonlySet<string> } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -202,7 +245,7 @@ export function enqueueInbox(
 		id: options.id ?? randomUUID(),
 		at: now.toISOString(),
 		text,
-		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.sent ? { sent: true as const } : {}), ...(options.user?.now ? { now: true as const } : {}) } : {}),
+		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.composed ? { composed: true as const } : {}), ...(options.user?.sent ? { sent: true as const } : {}), ...(options.user?.now ? { now: true as const } : {}) } : {}),
 	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.
@@ -215,15 +258,20 @@ export function enqueueInbox(
 
 /**
  * Files a notice under its own id, whatever the queue holds: the user's answer never bounces off a full inbox.
- * Filing it again changes nothing.
+ * Filing it again changes nothing unless its text did: then the same file holds the new one.
  */
 export function fileNotice(dir: string, id: string, text: string, part: HarnessNoticePart, now = new Date()): InboxMessage {
 	const filed = readInboxMessage(dir, id);
-	if (filed) return filed;
-	const message: InboxMessage = { id, at: now.toISOString(), text };
+	if (filed?.text === text) return filed;
+	const message: InboxMessage = { id, at: filed?.at ?? now.toISOString(), text };
 	mkdirSync(inboxPath(dir), { recursive: true });
 	const record: InboxLogRecord = { ...logRecord(message), ...noticeRecord(part) };
 	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(record)}\n`);
+	const path = filed && inboxFileOf(dir, id);
+	if (path) {
+		writeFileSync(path, JSON.stringify(message));
+		return message;
+	}
 	const stamp = (lastStamp = Math.max(now.getTime(), lastStamp + 1));
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, id)), JSON.stringify(message), { flag: "wx" });
 	return message;
@@ -295,7 +343,7 @@ export function inQueueOrder<T extends { id: string }>(messages: readonly T[], o
  * to a turn that has ended, so their files can go. A run with no `run-end` may still be running, or
  * died with dev3 not knowing whether pi had them: taken, at most once, until `returnLostSteers` finds pi never did.
  */
-export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
+export function inboxLedgerState(records: readonly LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
 	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((id) => `${record.runId} ${id}`) : [])));
@@ -331,7 +379,7 @@ export type InboxDrop = { id: string | null; reason: "unreadable" | "oversized" 
  */
 export function readInbox(
 	dir: string,
-	records: LedgerRecord[],
+	records: readonly LedgerRecord[],
 	options: { maxChars?: number; now?: number; onDrop?: (drop: InboxDrop) => void } = {},
 ): InboxMessage[] {
 	const { taken, settled } = inboxLedgerState(records);

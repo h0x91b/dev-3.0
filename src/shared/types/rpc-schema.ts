@@ -45,8 +45,8 @@ import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
-	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
-import type { HarnessDiscussionAnchor } from "../harness-discussions";
+	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -1210,8 +1210,9 @@ export type AppRPCSchema = {
 				/**
 				 * `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses.
 				 * `later`: sent with Tab, so it waits for the end of a turn the view did not know of; Enter steers that turn.
+				 * `composed`: dev3 wrote the text and the user only sent it.
 				 */
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true; sendId?: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true; composed?: true; sendId?: string };
 				/** `queued`: a turn already runs, or a restart is under way: the message steers that turn or waits in the queue. */
 				response: { runId: string } | { queued: string };
 			};
@@ -1228,7 +1229,7 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
 				response: { id: string };
 			};
-			/** What became of the send, steer, queue, edit or compact the view named `sendId`, once its own answer was lost. */
+			/** What became of the send, steer, queue, edit, compact, answer or topic reply the view named `sendId`, once its own answer was lost. */
 			getHarnessDelivery: {
 				params: { taskId: string; projectId: string; sendId: string };
 				response: HarnessDelivery;
@@ -1284,7 +1285,7 @@ export type AppRPCSchema = {
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
@@ -1302,7 +1303,7 @@ export type AppRPCSchema = {
 			};
 			/** The user's follow-up in a discussion; it opens a resolved one again. */
 			replyHarnessDiscussion: {
-				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string };
+				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string; sendId?: string };
 				response: { ok: true };
 			};
 			/** Resolves a discussion, or opens it again. It stops no turn: a late answer still arrives in it. */
@@ -1310,10 +1311,25 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; discussionId: string; resolved: boolean };
 				response: { ok: true };
 			};
+			/** The user has seen the thread up to the message sent at `to`; `merges`: how many topics it had absorbed then. */
+			readHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; to: string; merges: number };
+				response: { ok: true };
+			};
 			/** Resolves a discussion and removes it for good: it leaves every view now, and the agent's context at the next compaction. */
 			removeHarnessDiscussion: {
 				params: { taskId: string; projectId: string; discussionId: string };
 				response: { ok: true };
+			};
+			/** One page of a coordinator's finished topics, newest first, each with its settled questions; `next` is null on the last. */
+			readFinishedHarnessTopics: {
+				params: { taskId: string; projectId: string; after?: FinishedTopicsCursor };
+				response: { topics: HarnessDiscussion[]; settled: HarnessSettledQuestion[]; next: FinishedTopicsCursor | null };
+			};
+			/** The stored message a discussion began at, for the chat to scroll to; null when it left the conversation. */
+			locateHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string };
+				response: { entryId: string | null };
 			};
 			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
 			retryHarnessDiscussion: {
@@ -2213,7 +2229,8 @@ export type AppRPCSchema = {
 			 */
 			sendAgentMessageNow: {
 				/** `conversation`: the dev3 Agent chat it is for (`harnessConversationKey`), while the task still has it; else the main agent. */
-				params: { taskId: string; projectId: string; text: string; conversation?: string };
+				/** `composed`: dev3 wrote the text and the user only sent it. */
+				params: { taskId: string; projectId: string; text: string; conversation?: string; composed?: true };
 				response: SentAgentMessage;
 			};
 			/**

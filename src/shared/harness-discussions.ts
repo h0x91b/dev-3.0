@@ -1,7 +1,8 @@
 /**
  * Discussions beside a dev3 Agent reply: the user selects part of a reply, asks about it, and the agent answers in that
- * thread. The host derives them from the ledger (`src/bun/harness/discussions.ts`); the view only paints them.
- * decisions/2026/12/22/margin-discussions.md
+ * thread. In a coordinator's chat a thread may also stand on its own: a topic, in the Topics panel.
+ * The host derives them from the ledger (`src/bun/harness/discussions.ts`); the view only paints them.
+ * decisions/2026/12/22/margin-discussions.md, decisions/2026/12/24/coordinator-topics.md
  */
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 import { REVIEW_CHAT_EXCERPT_LIMIT } from "./review";
@@ -45,14 +46,48 @@ export interface HarnessDiscussionMessage {
 	failure?: HarnessProviderFailure;
 }
 
+/**
+ * Whose turn it is in a coordinator's thread. `user`: the agent asked, or its turn ended without an answer. `agent`: the
+ * user wrote or decided, or the agent said it goes on. `none`: nobody owes anything; an unread answer still shows once.
+ */
+export type TopicTurn = "user" | "agent" | "none";
+
+export const MAX_TOPIC_TITLE_CHARS = 120;
+/** Finished topics a page of the history holds, and the newest ones the live list carries. */
+export const FINISHED_TOPICS_PAGE = 50;
+
+/** Where the next page of finished topics goes on: after this one, newest first. */
+export interface FinishedTopicsCursor {
+	at: string;
+	id: string;
+}
+
 export interface HarnessDiscussion {
 	id: string;
-	anchor: HarnessDiscussionAnchor;
+	/** The text it hangs on; a topic has none. */
+	anchor?: HarnessDiscussionAnchor;
+	/** A topic's origin: the user's message in the chat, or the agent. Absent with an `anchor`. */
+	startedBy?: "chat" | "agent";
+	at: string;
+	/** What the agent named it; without one it goes by its first message. */
+	title?: string;
+	/** The task it is about, by its number on this board. */
+	taskSeq?: number;
 	messages: HarnessDiscussionMessage[];
-	/** When the user resolved it; a late answer still arrives, and it stays resolved. */
+	/** When it was resolved; a late answer still arrives, and it stays resolved. */
 	resolvedAt?: string;
 	/** The agent has a message of it in hand, or work it began with one: it cannot be removed yet. */
 	busy?: true;
+	/** The agent closed it, not the user: an answer they have not read keeps it in sight. */
+	resolvedBy?: "agent";
+	/** Whose turn it is; only in a coordinator's chat, the host's word. */
+	turn?: TopicTurn;
+	/** Since when the topic is on `turn`'s side, set with it. With `none` it dates its place in the Archive. */
+	turnAt?: string;
+	/** The ids of the topics merged into this one: what a view kept under them is now this one's. */
+	absorbed?: string[];
+	/** The `at` of the newest message the user has seen: an agent message after it is unread. */
+	readTo?: string;
 }
 
 /** A thread's message as the agent read it: only the host makes this part, from its own record. */
@@ -61,7 +96,8 @@ export interface HarnessDiscussionPart {
 	/** The thread and the user's message in it. */
 	id: string;
 	messageId: string;
-	entryId: string;
+	/** The reply it hangs on; a topic has none, and `quote` is then its title. */
+	entryId?: string;
 	quote: string;
 	text: string;
 	/** The user removed the thread: the part says only that a message of one was here. */

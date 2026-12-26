@@ -4,7 +4,7 @@ import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import TaskDock, { DEV3_CHAT_MIN } from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
+import { getTaskDock, getTaskDockSide, isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, setTaskDockSide, toggleTaskDockHiddenFor } from "../dock-store";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
@@ -135,6 +135,55 @@ describe("dev3 dock across pane widths", () => {
 			expect(screen.getByTestId("task-dock-pinned")).toBeTruthy();
 			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe("1360");
 		});
+	});
+});
+
+describe("the dock's side", () => {
+	function twoTabs() {
+		act(() => {
+			openTaskPanel("t1", "ext:open");
+			openTaskPanel("t1", "ext:addable", { activate: false });
+		});
+		render(<Screen dev3 paneWidth={1400} />);
+		const pane = screen.getByTestId("task-dock").parentElement as HTMLElement;
+		pane.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
+		return screen.getByRole("tab", { name: "Addable" });
+	}
+	const press = (on: Element) => fireEvent.pointerDown(on, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 900, clientY: 10 });
+	const moveTo = (on: Element, clientX: number) => fireEvent.pointerMove(on, { pointerId: 1, clientX, clientY: 10 });
+	const release = (on: Element) => {
+		fireEvent.pointerUp(on, { pointerId: 1 });
+		fireEvent.click(on, { detail: 1 });
+	};
+
+	it("is the right one until the user moves the dock, and that choice survives a reload", async () => {
+		expect(getTaskDockSide()).toBe("right");
+		act(() => setTaskDockSide("left"));
+		vi.resetModules();
+		const reloaded = await import("../dock-store");
+		expect(reloaded.getTaskDockSide()).toBe("left");
+	});
+
+	it("follows a drag of the tab strip past the middle, without picking the tab it started on", () => {
+		const tab = twoTabs();
+		press(tab);
+		moveTo(tab, 200);
+		release(tab);
+		expect(getTaskDockSide()).toBe("left");
+		expect(getTaskDock("t1").active).toBe("ext:open");
+	});
+});
+
+describe("the tab a task's dock comes back to", () => {
+	it("is what the user opened, never what an agent opened or a tab that will not come back", () => {
+		openTaskPanel("t1", "ext:open", { reveal: true });
+		openTaskPanel("t1", "ext:addable");
+		openTaskPanel("t1", "ext:badged", { reveal: true, remember: false });
+		resetTaskDocksForTests();
+		openTaskPanel("t1", "ext:addable", { activate: false });
+		openTaskPanel("t1", "ext:open", { activate: false });
+		openTaskPanel("t1", "ext:badged", { activate: false });
+		expect(getTaskDock("t1").active).toBe("ext:open");
 	});
 });
 

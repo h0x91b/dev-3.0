@@ -322,7 +322,7 @@ async function deliverInTurn(
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
 		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
-		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(landed ? { landed } : {}), ...(harness ? { messageId: message.id } : {}) });
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(landed ? { landed } : {}), ...(harness ? { messageId: message.id } : {}), ...(message.composed ? { composed: true as const } : {}) });
 	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
 	const kept = mod && bodyPath && answer.status !== "delivered";
 	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
@@ -1017,6 +1017,8 @@ export async function sendMessageImmediately(
 		fromCli?: boolean;
 		/** Sent from a live page in a browser tab: a conversation takes it like the user's Enter, no record calls it theirs. */
 		fromPage?: boolean;
+		/** dev3 wrote the text; the user only sent it. */
+		composed?: true;
 	} = {},
 ): Promise<SentMessage> {
 	const { resolves, reminder } = opts;
@@ -1079,6 +1081,7 @@ async function sendNow(
 		...(source && !external ? { source } : {}),
 		...(opts.selfReminder && !source && !external ? { selfReminder: true as const } : {}),
 		...(origin ? { origin } : {}),
+		...(opts.composed ? { composed: true as const } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 		...(startsReminder ? { startsReminder } : {}),
 		...(opts.resolves ? { resolves: opts.resolves.id } : {}),

@@ -3,7 +3,7 @@
  * session does not hold exists only here: it goes back to the queue, never away.
  */
 import { enqueueInbox, type InboxMessage } from "./inbox";
-import { harnessSessionId, readLedger } from "./ledger";
+import { appendLedger, harnessSessionId, readLedger, runStartOf } from "./ledger";
 import { composePrompt } from "./prompt-pastes";
 import { clearInput, recoveryFor, type RetryInput } from "./recovery";
 import { readHarnessTranscript } from "./transcript";
@@ -19,9 +19,14 @@ export async function promptStored(dir: string, sessionId: string, since: string
 }
 
 /** Files a message at the head of the queue as the user's own, pasted text and images included. */
-export function requeuePrompt(dir: string, { text, images, pastes }: RetryInput): InboxMessage {
+export function requeuePrompt(dir: string, { text, images, pastes, composed }: RetryInput): InboxMessage {
 	const { prompt, pieces } = pastes.length ? composePrompt(text, pastes) : { prompt: text, pieces: undefined };
-	return enqueueInbox(dir, prompt, { first: true, user: { images, pieces, now: true } });
+	return enqueueInbox(dir, prompt, { first: true, user: { images, pieces, composed, now: true } });
+}
+
+/** The topics run `runId` opened wait for the turn that takes its words again. */
+export function noteRequeued(dir: string, runId: string): void {
+	if (runStartOf(readLedger(dir), runId)?.topics) appendLedger(dir, { type: "input-requeued", at: new Date().toISOString(), runId });
 }
 
 /**
@@ -32,8 +37,14 @@ export async function requeueUnsentInput(dir: string, taskId: string, next?: Ret
 	const records = readLedger(dir);
 	const { messages, broken } = await readHarnessTranscript(dir, harnessSessionId(taskId, records));
 	const target = broken ? null : recoveryFor(dir, records, messages);
-	if (!target?.unsentInput || (next && JSON.stringify(next) === JSON.stringify(target.unsentInput))) return null;
+	if (!target?.unsentInput) return null;
+	// The same words again are not filed twice, and the new send opens their topic.
+	if (next && JSON.stringify(next) === JSON.stringify(target.unsentInput)) {
+		noteRequeued(dir, target.plan.runId);
+		return null;
+	}
 	const filed = requeuePrompt(dir, target.unsentInput);
 	clearInput(dir);
+	noteRequeued(dir, target.plan.runId);
 	return filed;
 }

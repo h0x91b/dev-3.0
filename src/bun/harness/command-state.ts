@@ -50,7 +50,7 @@ export interface CommandState {
 	notices: EndedCommand[];
 }
 
-export function commandState(records: LedgerRecord[]): CommandState {
+export function commandState(records: readonly LedgerRecord[]): CommandState {
 	const current = currentConversation(records);
 	// Most chats never start one.
 	if (!current.some((record) => record.type === "command-started")) return { commands: [], notices: [] };
@@ -111,7 +111,7 @@ export const COMMAND_SILENCE_MS = 30 * 60_000;
  * The running commands whose end the agent waits for: the card stays in Agent is Working for them. Every one has a
  * bound, so nothing can hold a card for ever (decisions/2026/12/26/background-work-holds-the-card.md).
  */
-export function awaitedCommands(records: LedgerRecord[], now = Date.now()): CommandRecord[] {
+export function awaitedCommands(records: readonly LedgerRecord[], now = Date.now()): CommandRecord[] {
 	return commandState(records).commands.filter((command) => !command.end && !command.service && now - Date.parse(command.startedAt) < (command.timeoutMs ?? COMMAND_WAIT_MS) + STOP_MARGIN_MS && commandAlive(command, now));
 }
 /** From a command's time limit to its recorded end. */
@@ -124,7 +124,7 @@ export function commandsStartedAfter(records: readonly LedgerRecord[], at: strin
 }
 
 /** Results only failed runs took: `again` when the session never got one, `told` when it did. See `lostSubagentResults`. */
-export function lostCommandResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
+export function lostCommandResults(records: readonly LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
 	const { commands, notices } = commandState(records);
 	const untold = new Set(notices.map((command) => command.id));
 	const current = currentConversation(records);

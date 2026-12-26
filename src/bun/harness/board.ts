@@ -180,7 +180,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
  * Ledger first, lock second (review 2573 W1): a turn takes the lock before its `run-start`, so any
  * start read here has its lock in place by the check, even one another dev3 is beginning right now.
  */
-export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
+export function harnessIdleState(dir: string, read: (dir: string) => readonly LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
 	if (latestRun(records)?.planned || openRetryWait(records) || runLockLive(dir) || workBeside(records, dir)) return null;
 	const open = questionState(records).open.map((each) => each.question);

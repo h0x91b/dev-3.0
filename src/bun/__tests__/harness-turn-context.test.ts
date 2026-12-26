@@ -3,13 +3,14 @@ import type { Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../user-profile-store", () => ({ loadTurnProfile: vi.fn(async () => ({ section: "", topics: [] })) }));
-vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
+vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({ coordinatorQuestions: "both" })) }));
 vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })), harnessClaudeDir: vi.fn(async () => "/pinned-claude") }));
 
 vi.mock("../harness/subagent-kind-store", () => ({ readSubagentKinds: vi.fn(() => ({ status: "ok", kinds: [], unknown: [] })) }));
 
 import * as data from "../data";
 import { dev3TaskEnv } from "../harness-task-env";
+import { loadSettings } from "../settings";
 import { harnessTurnContext } from "../harness-turn-context";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -48,6 +49,26 @@ describe("a dev3 harness turn's context", () => {
 		expect((await harnessTurnContext(ids)).messageOffers).toBeDefined();
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
 		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
+	});
+
+	it("gives no topics while the user keeps a coordinator's questions in the chat", async () => {
+		vi.mocked(loadSettings).mockResolvedValueOnce({} as never);
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, agentId: "builtin-dev3", taskType: "coordinator" } as unknown as Task);
+		expect(await harnessTurnContext(ids)).not.toHaveProperty("topics");
+	});
+
+	it("gives topics to a coordinator's primary conversation only, never an added chat or somebody else's code", async () => {
+		setOwnHarnessEnabled(true);
+		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
+		const topicsOf = async (over: Record<string, unknown>, chatId?: string) => {
+			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
+			return (await harnessTurnContext(chatId ? { ...ids, taskId: harnessConversationKey("t1", chatId) } : ids)).topics;
+		};
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator" })).toBe(true);
+		expect(await topicsOf({ taskType: "coordinator", harnessChats: [chat], primaryChatId: "c1" }, "c1")).toBe(true);
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator", harnessChats: [chat] }, "c1")).toBeUndefined();
+		expect(await topicsOf({ agentId: "builtin-dev3", taskType: "coordinator", foreignCode: true })).toBeUndefined();
+		expect(await topicsOf({})).toBeUndefined();
 	});
 
 	describe("a coordinator's own rules", () => {

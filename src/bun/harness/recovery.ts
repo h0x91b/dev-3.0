@@ -15,6 +15,8 @@ export interface RetryInput {
 	text: string;
 	images: HarnessPromptImage[];
 	pastes: string[];
+	/** dev3 wrote the text; the user only sent it. */
+	composed?: true;
 }
 
 export interface RetryPlan {
@@ -100,7 +102,7 @@ function knownTurn(dir: string, inbox: string[], steers: string[], point: Pick<C
  * What the newest run was to tell the agent about its parked batch, while the session does not hold it. A batch the user
  * approved may have run before the crash: it is never run again, and the agent hears that nobody knows.
  */
-export function untoldDecision(records: LedgerRecord[], messages: readonly HarnessTranscriptMessage[]): RunDecision | undefined {
+export function untoldDecision(records: readonly LedgerRecord[], messages: readonly HarnessTranscriptMessage[]): RunDecision | undefined {
 	const run = latestRun(records);
 	const decided = run?.start.decided;
 	// A run that settled told it, wherever a compaction put that since.
@@ -112,7 +114,7 @@ export function untoldDecision(records: LedgerRecord[], messages: readonly Harne
 const hungEarly = (end: Extract<LedgerRecord, { type: "run-end" }> | undefined): boolean => end?.stopCause === "unresponsive-worker" && end.stats?.modelCalls === 0;
 
 /** The runs before `start` that tried the same message and hung the same way, unbroken. */
-function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type: "run-start" }>): boolean {
+function hungBefore(records: readonly LedgerRecord[], start: Extract<LedgerRecord, { type: "run-start" }>): boolean {
 	const origin = start.checkpoint?.origin;
 	if (!origin) return false;
 	const runs = records.filter((record): record is typeof start => record.type === "run-start");
@@ -120,7 +122,7 @@ function hungBefore(records: LedgerRecord[], start: Extract<LedgerRecord, { type
 	return previous?.checkpoint?.origin === origin && hungEarly(records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === previous.runId));
 }
 
-export function recoveryFor(dir: string, records: LedgerRecord[], messages: HarnessTranscriptMessage[], sessionFile?: string | null) {
+export function recoveryFor(dir: string, records: readonly LedgerRecord[], messages: HarnessTranscriptMessage[], sessionFile?: string | null) {
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;

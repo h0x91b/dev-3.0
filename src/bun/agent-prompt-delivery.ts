@@ -135,10 +135,12 @@ export async function deliverAgentPrompt(
 		landed?: () => void;
 		/** The message's own id: a conversation files it once, however often its delivery is repeated. */
 		messageId?: string;
+		/** dev3 wrote the text; the user only sent it. Only a conversation records it. */
+		composed?: true;
 	} = {},
 ): Promise<AgentPromptDelivery> {
 	const chatId = targetChatId(task, target);
-	if (opts.harness ?? routesToHarness(task, target)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId, opts.messageId);
+	if (opts.harness ?? routesToHarness(task, target)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId, opts.messageId, opts.composed);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -195,13 +197,14 @@ async function deliverHarnessPrompt(
 	origin: HarnessInboxOrigin | undefined,
 	chatId?: string,
 	messageId?: string,
+	composed?: true,
 ): Promise<AgentPromptDelivery> {
 	if (chatId && !hasChat(task, chatId)) return { status: "not-delivered", reason: "pane-absent", detail: "this dev3 conversation is unavailable on this task" };
 	if (!chatId && target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
 		// The user's own words go bare, as typed: they can take them back into the message field.
-		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}) });
+		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}), ...(composed ? { composed } : {}) });
 		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
 	} catch (error) {
 		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };

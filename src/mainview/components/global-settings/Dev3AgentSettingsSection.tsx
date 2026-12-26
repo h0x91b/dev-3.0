@@ -1,13 +1,21 @@
 import type { GlobalSettings } from "../../../shared/types";
+import { COORDINATOR_QUESTIONS, type CoordinatorQuestions, coordinatorQuestions } from "../../../shared/coordinator-questions";
 import { ownHarnessOn } from "../../../shared/own-harness";
 import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
-import type { TFunction } from "../../i18n";
+import type { TFunction, TranslationKey } from "../../i18n";
 import { SubagentRoleList } from "../../harness/SubagentRoleList";
 import HarnessImageGenSetting from "./HarnessImageGenSetting";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
 import SettingsEntry from "./SettingsEntry";
+import SettingsRadioCards from "./SettingsRadioCards";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
+
+const QUESTIONS_LABELS: Record<CoordinatorQuestions, { title: TranslationKey; description: TranslationKey }> = {
+	chat: { title: "settings.coordinatorQuestionsChat", description: "settings.coordinatorQuestionsChatDesc" },
+	topics: { title: "settings.coordinatorQuestionsTopics", description: "settings.coordinatorQuestionsTopicsDesc" },
+	both: { title: "settings.coordinatorQuestionsBoth", description: "settings.coordinatorQuestionsBothDesc" },
+};
 
 /**
  * dev3 Agent's own settings, apart from the terminal agents' defaults and presets.
@@ -18,11 +26,13 @@ export default function Dev3AgentSettingsSection({
 	globalSettings,
 	onResponseStyleChange,
 	onAutoCopyToggle,
+	onCoordinatorQuestionsChange,
 }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
 	onResponseStyleChange: (level: HarnessResponseStyle) => void;
 	onAutoCopyToggle: (enabled: boolean) => void;
+	onCoordinatorQuestionsChange: (value: CoordinatorQuestions) => void;
 }) {
 	if (!ownHarnessOn(globalSettings)) return null;
 	const autoCopy = globalSettings.harnessAutoCopySelection !== false;
@@ -50,6 +60,16 @@ export default function Dev3AgentSettingsSection({
 						onToggle={() => onAutoCopyToggle(!autoCopy)}
 					/>
 				</div>
+			</SettingsEntry>
+			<SettingsEntry anchor="harness-coordinator-questions">
+				<SettingsRadioCards
+					title={t("settings.coordinatorQuestions")}
+					description={t("settings.coordinatorQuestionsDesc")}
+					options={COORDINATOR_QUESTIONS.map((value) => ({ value, title: t(QUESTIONS_LABELS[value].title), description: t(QUESTIONS_LABELS[value].description) }))}
+					selected={coordinatorQuestions(globalSettings.coordinatorQuestions)}
+					testId="harness-coordinator-questions"
+					onChange={onCoordinatorQuestionsChange}
+				/>
 			</SettingsEntry>
 			<HarnessImageGenSetting t={t} />
 		</SettingsSection>

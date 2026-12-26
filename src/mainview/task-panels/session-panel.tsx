@@ -25,6 +25,8 @@ import { revealWaitingCard, useWaitingCards } from "../harness/waiting-cards";
 import type { WaitingCard } from "../../shared/waiting-cards";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
+import { openTopic, useCoordinatorQuestions } from "../harness/topic-store";
+import { coordinatorTopics, questionTopicKey } from "../harness/topics";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
 import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
@@ -52,14 +54,14 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
-/** A dev3 task's joined terminal may cover its conversation; a hidden card takes no focus. */
-function bringChatForward(taskId: string): void {
+/** A dev3 task's joined terminal may cover its conversation: brings it in front. An added chat's is the one selected. */
+export function showConversation(taskId: string): void {
 	if (harnessOwnerTaskId(taskId) === taskId) flushSync(() => focusHarnessChat(taskId, DEV3_CONVERSATION_TAB));
 }
 
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
-	bringChatForward(taskId);
+	showConversation(taskId);
 	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : decision.kind === "payment" ? PAYMENT_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);
@@ -85,6 +87,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const cards = useWaitingCards(task.projectId, taskId);
 	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length > 0;
+	useCoordinatorQuestions();
+	const topics = coordinatorTopics(task, taskId);
 	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
@@ -94,7 +98,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} />
+					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} topics={topics} />
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
@@ -225,7 +229,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
-function WaitingSection({ projectId, taskId, conversation, running, cards }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[] }) {
+function WaitingSection({ projectId, taskId, conversation, running, cards, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; topics: boolean }) {
 	const t = useT();
 	if (!conversation) {
 		return (
@@ -245,7 +249,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards }: { p
 			testId="session-waiting-card"
 			title={card.task.title}
 			onClick={() => {
-				bringChatForward(taskId);
+				showConversation(taskId);
 				revealWaitingCard(taskId, card);
 			}}
 		>
@@ -270,7 +274,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards }: { p
 				</RowLink>
 			)}
 			{questions.open.map((question) => (
-				<RowLink key={question.id} onClick={() => revealDecision(taskId, { kind: "question", questionId: question.id })} icon="question" testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
+				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} icon="question" testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
 						<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
