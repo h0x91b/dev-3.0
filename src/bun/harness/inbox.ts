@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { join } from "node:path";
 import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessPromptImage, type HarnessCommandPart, type HarnessSubagentPart, type HarnessSubagentRestartPart, HarnessSubagentWaitsPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
+import { traceBlocking } from "../stall-breadcrumbs";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
 export const INBOX_DIR = "inbox";
@@ -99,6 +100,10 @@ export function inboxTextHash(text: string): string {
 
 /** The recorded messages by id; a torn or unknown line is skipped. */
 export function readInboxLog(dir: string): Map<string, InboxLogRecord> {
+	return traceBlocking("harness inbox read", () => readRecords(dir));
+}
+
+function readRecords(dir: string): Map<string, InboxLogRecord> {
 	const path = join(dir, INBOX_LOG_FILE);
 	const records = new Map<string, InboxLogRecord>();
 	if (!existsSync(path)) return records;

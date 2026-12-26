@@ -6,6 +6,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPictureRead, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { traceJob } from "../stall-breadcrumbs";
 import { withoutTopicLine } from "../../shared/harness-answer-topics";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
@@ -390,7 +391,7 @@ export async function readHarnessTranscript(
 	limit = TRANSCRIPT_MESSAGE_LIMIT,
 ): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean; broken?: true }> {
 	const file = findHarnessSessionFile(dir, sessionId);
-	return file ? readHarnessTranscriptFile(file, limit) : { messages: [], truncated: false };
+	return file ? traceJob("harness transcript", () => readHarnessTranscriptFile(file, limit)) : { messages: [], truncated: false };
 }
 
 /** What entries newer than a page say about the messages in it: they were written after it, so its own lines never do. */

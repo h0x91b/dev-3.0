@@ -32,6 +32,7 @@ import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
+import { traceBlocking } from "./stall-breadcrumbs";
 
 const log = createLogger("data");
 
@@ -64,7 +65,7 @@ export function onBoardChanged(listener: BoardChangeListener): () => void {
 function notifyBoardChanged(projectId: string | null): void {
 	for (const listener of boardChangeListeners) {
 		try {
-			listener(projectId);
+			traceBlocking("board change", () => listener(projectId));
 		} catch (err) {
 			log.warn("Board change listener failed", { error: String(err) });
 		}

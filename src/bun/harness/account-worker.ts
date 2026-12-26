@@ -16,6 +16,7 @@ import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from 
 import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import { SUBAGENT_CONFIRM_WAIT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
+import { traceBlocking } from "../stall-breadcrumbs";
 import { WorkerCommands } from "./worker-commands";
 import { forgetStartedProcess, noteStartedProcess } from "../started-processes";
 import type { HarnessSubagentCall, HarnessSubagentHost, HarnessSubagentReply } from "./subagents";
@@ -316,7 +317,7 @@ export class HarnessAccountWorker {
 			workerData,
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
 		});
-		this.worker.on("message", (message: WorkerToHost) => {
+		this.worker.on("message", (message: WorkerToHost) => traceBlocking(message.type === "event" ? "harness event" : "harness message", () => {
 			this.heard();
 			if (message.type === "heartbeat") this.heapMb = message.heapMb;
 			else if (message.type === "command") {
@@ -367,7 +368,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
 			else if (message.type === "sign-in-done") this.settleSignIn(message.loginId, { ok: message.ok, cancelled: message.cancelled, error: message.error });
-		});
+		}));
 		this.worker.on("error", (error) => {
 			this.exitReason = `the harness worker failed: ${String((error as Error)?.stack ?? error)}`;
 		});

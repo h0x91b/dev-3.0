@@ -17,6 +17,8 @@ export interface StallCrumbs {
 	blocking?: Crumb[];
 	/** Asynchronous jobs open at some point of the stall. They overlap it; that alone does not make them its cause. */
 	inFlight?: Crumb[];
+	/** Requests answered since the last tick, newest first: what they did after their first `await`, and packing the answer, has no crumb. */
+	answered?: string[];
 }
 
 const MAX_CRUMBS = 8;
@@ -26,6 +28,7 @@ const MIN_BLOCKING_MS = 5;
 const blocked = new Map<string, { ms: number; count: number }>();
 const running = new Set<{ name: string; startedAt: number }>();
 const finished = new Map<string, { ms: number; count: number }>();
+const answered = new Set<string>();
 
 /** Times synchronous work on this thread. */
 export function traceBlocking<T>(name: string, work: () => T): T {
@@ -40,6 +43,24 @@ export function traceBlocking<T>(name: string, work: () => T): T {
 			seen.count++;
 		} else blocked.set(name, { ms, count: 1 });
 	}
+}
+
+/** One request from a window or the CLI. `name` holds the method a handler exists for, never what the caller sent. */
+export function traceRequest<T>(name: string, answer: () => T): T {
+	const note = () => {
+		answered.delete(name);
+		answered.add(name);
+	};
+	let result: T;
+	try {
+		result = traceBlocking(name, answer);
+	} catch (error) {
+		note();
+		throw error;
+	}
+	if (result instanceof Promise) return result.finally(note) as T;
+	note();
+	return result;
 }
 
 /** Keeps an asynchronous job in the list of what is in flight until it settles. */
@@ -73,13 +94,17 @@ export function stallCrumbs(): StallCrumbs {
 	const now = performance.now();
 	const jobs = new Map(finished);
 	for (const { name, startedAt } of running) addJob(jobs, name, now - startedAt);
-	return { blocking: longestFirst(blocked, MIN_BLOCKING_MS), inFlight: longestFirst(jobs, 0) };
+	return {
+		blocking: longestFirst(blocked, MIN_BLOCKING_MS), inFlight: longestFirst(jobs, 0),
+		...(answered.size > 0 ? { answered: [...answered].reverse().slice(0, MAX_CRUMBS) } : {}),
+	};
 }
 
 /** Called on every tick of the loop monitor, so a crumb lives a quarter of a second in a healthy app. */
 export function forgetCrumbs(): void {
 	blocked.clear();
 	finished.clear();
+	answered.clear();
 }
 
 const KNOWN_PROGRAMS = new Set(["bash", "bun", "claude", "codex", "cp", "gh", "git", "launchctl", "log", "lsof", "mkdir", "osascript", "pgrep", "ps", "rm", "sh", "sysctl", "test", "tmux", "which", "zsh"]);

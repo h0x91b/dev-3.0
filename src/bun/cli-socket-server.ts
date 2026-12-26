@@ -35,6 +35,7 @@ import { taskHandlers } from "./cli-socket/task-commands";
 import { withQualifiedTaskRef } from "./cli-socket/task-resolution";
 import { uiHandlers } from "./cli-socket/ui-commands";
 import { secretCliHandlers } from "./cli-socket/secret-commands";
+import { traceRequest } from "./stall-breadcrumbs";
 import { taskWatchMemoryHandlers } from "./cli-socket/task-watch-memory-commands";
 
 const SOCKETS_DIR = `${DEV3_HOME}/sockets`;
@@ -109,7 +110,10 @@ export async function handleRequest(req: CliRequest, signal?: AbortSignal): Prom
 	}
 
 	try {
-		const result = await runAsCliCall(signal, async () => handler(await withQualifiedTaskRef(req.params), { signal }));
+		const result = await runAsCliCall(signal, async () => {
+			const params = await withQualifiedTaskRef(req.params);
+			return traceRequest(`cli ${req.method}`, () => handler(params, { signal }));
+		});
 		return { id: req.id, ok: true, data: result };
 	} catch (err) {
 		logCodeError(req.method, err);

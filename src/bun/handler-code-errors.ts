@@ -1,4 +1,5 @@
 import { createLogger } from "./logger";
+import { traceRequest } from "./stall-breadcrumbs";
 
 const log = createLogger("handlers");
 
@@ -23,7 +24,7 @@ export function withCodeErrorLog<T extends Handlers>(handlers: T): T {
 		};
 		return [name, (...args: never[]) => {
 			try {
-				const result = handler(...args);
+				const result = traceRequest(`rpc ${name}`, () => handler(...args));
 				return result instanceof Promise ? result.catch(fail) : result;
 			} catch (error) {
 				return fail(error);

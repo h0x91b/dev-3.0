@@ -45,10 +45,11 @@ The fixture copies the packaged worker resources into a temporary directory, blo
 
 ## Event loop stalls
 
-One thread serves every click, terminal byte and CLI call of the desktop app. When it is stuck for half a second or more, the daily log gets a `[loop] Event loop stall detected` line, written once the thread moves again. Two of its fields say what dev3 was doing:
+One thread serves every click, terminal byte and CLI call of the desktop app. When it is stuck for 0.2 seconds or more, the daily log gets a `[loop] Event loop stall detected` line, written once the thread moves again. Three of its fields say what dev3 was doing:
 
-- `blocking`: synchronous work that held the thread, with its total time in the stall and how often it ran. `start git status` is the time macOS took to start that process, `sync tmux` a call that waited for a process, `log write` appending to this log, `board parse` / `board encode` the JSON of `tasks.json`.
+- `blocking`: synchronous work that held the thread, with its total time in the stall and how often it ran. `start git status` is the time macOS took to start that process, `sync tmux` a call that waited for a process, `log write` appending to this log, `board parse` / `board encode` the JSON of `tasks.json`, `rpc getTasks` / `cli task.show` a request up to its first wait, `push taskUpdated` telling every window, `harness event` one step of a dev3 Agent chat.
 - `inFlight`: asynchronous jobs open during the stall, such as `worktree clone`, `board write`, `git worktree` or `rate-limit poll`, with how long the longest had been going. They ran beside the stall; that alone does not make them its cause.
+- `answered`: requests that were answered around the stall, newest first. Packing a large answer for the window has no name of its own, so a stall with an empty `blocking` right after `rpc getTasks` is a lead.
 
 Names are fixed words from the code. A program that is not on a short list is `other`, and no path, argument, project or title is written.
 

@@ -12,6 +12,7 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { traceBlocking } from "../stall-breadcrumbs";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
@@ -286,7 +287,7 @@ export function appendLedger(dir: string, record: LedgerRecord): void {
 	// After a torn line, start a fresh one, or this record would be glued to it and lost with it.
 	const lead = endsTorn(path) ? "\n" : "";
 	// One write per line with O_APPEND: two writers never interleave inside a line.
-	appendFileSync(path, `${lead}${JSON.stringify(record)}\n`);
+	traceBlocking("harness log write", () => appendFileSync(path, `${lead}${JSON.stringify(record)}\n`));
 }
 
 const isLedgerRecord = (value: unknown): value is LedgerRecord => typeof (value as { type?: unknown } | null)?.type === "string";
