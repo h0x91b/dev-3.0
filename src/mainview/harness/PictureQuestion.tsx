@@ -59,6 +59,7 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 	const hint = useQuestionHint(question, running);
 	const items = pictureItems(projectId, taskId, question.id, question.options);
 	const chosen = pick.options[0];
+	const choice = chosen === undefined ? undefined : t("harness.pictureChoose", { option: items[chosen].label });
 	const remark = pick.text?.trim() ?? "";
 	const send = () => {
 		if (chosen !== undefined) void state.send({ option: chosen, ...(remark ? { text: remark } : {}) });
@@ -82,9 +83,12 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 					<div className="flex min-w-0 basis-full">
 						<AnswerField value={pick.text ?? ""} onChange={(text) => change(0, { text })} onKeyDown={onKeyDown} label={t("harness.pictureRemarkLabel")} describedBy={hint ? questionHintId(question) : undefined} placeholder={t("harness.pictureRemark")} testId="harness-picture-remark" />
 					</div>
-					<button type="button" disabled={state.sending || (chosen === undefined && !remark)} onClick={send} className={`max-w-[min(100%,24rem)] ${ANSWER_CONTROL}`} data-testid="harness-picture-send">
-						<span className="truncate">{chosen === undefined ? t("harness.questionSendAnswer") : t("harness.pictureChoose", { option: items[chosen].label })}</span>
-					</button>
+					{/* Takes the row up to Dismiss from zero width, so a long label is cut short instead of pushing Dismiss to a new row. */}
+					<div className="flex min-w-0 flex-1">
+						<button type="button" disabled={state.sending || (chosen === undefined && !remark)} title={choice} onClick={send} className={`flex min-w-0 items-center ${ANSWER_CONTROL}`} data-testid="harness-picture-send">
+							<span className="truncate">{choice ?? t("harness.questionSendAnswer")}</span>
+						</button>
+					</div>
 				</>
 			}
 		>
