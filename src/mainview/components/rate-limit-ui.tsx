@@ -121,12 +121,12 @@ export function useSpendLimitDetail(): (spend: SpendLimit | null | undefined) =>
 	};
 }
 
-/** A live Claude reading whose plan reports no limits: say so, with its age, and
- *  never draw a bar. */
-export function LimitsNotReported({ capturedAt, now, className }: { capturedAt: number; now: number; className: string }) {
+/** A live reading whose plan reports no limits: say so, with its age, and never draw a bar. `hint` explains it for
+ *  a login other than Claude Code's. */
+export function LimitsNotReported({ capturedAt, now, className, hint }: { capturedAt: number; now: number; className: string; hint?: string }) {
 	const t = useT();
 	return (
-		<span className={className} title={t("rateLimits.claudeLimitsNotReportedHint")}>
+		<span className={className} title={hint ?? t("rateLimits.claudeLimitsNotReportedHint")}>
 			{t("rateLimits.claudeLimitsNotReported")}
 			<CapturedAgeSuffix capturedAt={capturedAt} now={now} />
 		</span>

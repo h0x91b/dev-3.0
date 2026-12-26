@@ -945,7 +945,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const nextModel = nextModelOf(choice, models, composer.accounts);
 	const limitsReport = useAgentRateLimitsReport();
 	/** Only Claude's are shown here, so a chat whose next turn runs another provider shows none. */
-	const accountLimits = (nextModel ?? choice?.model)?.provider === "anthropic" ? findDev3AgentLimits(limitsReport, choice?.accountId, "anthropic") : null;
+	const claudeLimits = (nextModel ?? choice?.model)?.provider === "anthropic" ? findDev3AgentLimits(limitsReport, choice?.accountId, "anthropic") : null;
+	const accountLimits = claudeLimits?.windows.length ? claudeLimits : null;
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;

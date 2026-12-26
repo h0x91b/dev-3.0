@@ -24,7 +24,11 @@ const fileOf = (accountId: string, root: string) => join(harnessAccountDir(root,
 /** Claude's reading is the file itself, which the usage panel shows; `others` holds every other provider's. */
 interface UsageFile extends Partial<HarnessUsageReading> {
 	others?: Readings;
+	/** Provider id → when it last answered and named no limits. An older dev3 drops it; the next answer writes it again. */
+	silent?: Record<string, number>;
 }
+/** An answer without limits says the same each time, so the file is not rewritten for every reply. */
+const SILENT_REWRITE_MS = 10 * 60_000;
 
 function reading(value: unknown): HarnessUsageReading | null {
 	const { capturedAt, windows } = (value ?? {}) as { capturedAt?: unknown; windows?: unknown };
@@ -45,10 +49,20 @@ export function readUsageReadings(accountId: string, root: string = defaultHarne
 	}
 }
 
-function writeUsageReadings(accountId: string, root: string, { [CLAUDE]: claude, ...others }: Readings): void {
+/** Subscriptions that answered and never named a limit, as some ChatGPT plans do, with the time of that answer. */
+export function readSilentProviders(accountId: string, root: string = defaultHarnessAccountsRoot()): Record<string, number> {
+	try {
+		const { silent } = JSON.parse(readFileSync(fileOf(accountId, root), "utf8")) as UsageFile;
+		return Object.fromEntries(Object.entries(silent ?? {}).filter(([, at]) => typeof at === "number"));
+	} catch {
+		return {};
+	}
+}
+
+function writeUsageReadings(accountId: string, root: string, { [CLAUDE]: claude, ...others }: Readings, silent: Record<string, number>): void {
 	const target = fileOf(accountId, root);
 	const tmp = `${target}.${process.pid}.tmp`;
-	writeFileSync(tmp, JSON.stringify({ ...claude, ...(Object.keys(others).length ? { others } : {}) } satisfies UsageFile), { mode: 0o600 });
+	writeFileSync(tmp, JSON.stringify({ ...claude, ...(Object.keys(others).length ? { others } : {}), ...(Object.keys(silent).length ? { silent } : {}) } satisfies UsageFile), { mode: 0o600 });
 	renameSync(tmp, target);
 }
 
@@ -122,9 +136,12 @@ export function usageSink(accountId: string, deps: UsageSinkDeps): (event: Harne
 				if (event.answered === true) refusals.delete(key);
 			}
 			const windows = parseUsageWindows(event.windows);
-			if (windows.length && deps.tracking()) {
+			if ((windows.length || event.answered === true) && deps.tracking()) {
 				const readings = readUsageReadings(accountId, root);
-				writeUsageReadings(accountId, root, { ...readings, [provider]: mergeUsageWindows(readings[provider], windows, Date.now()) });
+				const { [provider]: silentAt = 0, ...silent } = readSilentProviders(accountId, root);
+				const now = Date.now();
+				if (windows.length) writeUsageReadings(accountId, root, { ...readings, [provider]: mergeUsageWindows(readings[provider], windows, now) }, silent);
+				else if (!readings[provider] && now - silentAt > SILENT_REWRITE_MS) writeUsageReadings(accountId, root, readings, { ...silent, [provider]: now });
 			} else {
 				// Nothing is kept with tracking off, but an account past its plan still takes no new work by itself.
 				const spent = spentUntil({ capturedAt: Date.now(), windows }, Date.now());

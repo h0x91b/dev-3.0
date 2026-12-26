@@ -680,10 +680,9 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	return report;
 }
 
+/** At any age: an account that is still signed in shows its last reading and how old it is. */
 function dev3AgentSnapshots(now: number): AgentRateLimitSnapshot[] {
-	return readAllAccountLimits()
-		.filter((snapshot) => isRateLimitSnapshotRecent(snapshot, now))
-		.map((snapshot) => withElapsedResets(snapshot, now));
+	return readAllAccountLimits().map((snapshot) => withElapsedResets(snapshot, now));
 }
 
 /** Shows a change in the dev3 Agent accounts' stored limits now, not at the next poll. */
