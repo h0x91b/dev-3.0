@@ -72,11 +72,18 @@ describe("a Bedrock model in several regions", () => {
 	const entries = modelEntries([C, list("aws", [key("amazon-bedrock")], models)], null);
 
 	it("takes one row, stays in the region the user is in, and loses no region", () => {
-		const ids = (current: string | null) => onePerRegionModel(entries, current ? find(entries, current) : null).map(({ option: { id } }) => id);
+		const ids = (current: string | null) => onePerRegionModel(entries, current ? find(entries, current) : null, null).map(({ option: { id } }) => id);
 		expect(ids(null)).toEqual(["claude-opus-5-6", "global.anthropic.claude-opus-5-5", "global.anthropic.claude-sonnet-5-5"]);
 		expect(ids("us.anthropic.claude-opus-5-5")).toEqual(["claude-opus-5-6", "us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-5-5"]);
 		expect(regionEntries(entries, find(entries, "us.anthropic.claude-opus-5-5")).map(({ geo }) => geo)).toEqual(["global", "us", null]);
 		expect(regionEntries(entries, find(entries, "claude-opus-5-6"))).toEqual([]);
+	});
+
+	it("shows the region the account starts on, and tells a Bedrock model from the direct one of the same name", () => {
+		const start = { ...bedrock("us.anthropic.claude-opus-5-6", "Claude Opus 5.6 (US)"), isDefault: true as const };
+		const lists = [list("claude", [oauth("anthropic")], [option("anthropic/claude-opus-5-6", "Claude Opus 5.6")]), list("aws", [key("amazon-bedrock")], [bedrock("global.anthropic.claude-opus-5-6", "Claude Opus 5.6 (Global)"), start])];
+		const rows = onePerRegionModel(modelEntries(lists, null), null, "aws");
+		expect(rows.map(({ option: { id }, hint }) => [id, hint])).toEqual([["claude-opus-5-6", expect.any(String)], ["us.anthropic.claude-opus-5-6", expect.any(String)]]);
 	});
 
 	it("offers a refused model's other regions, never another model", () => {

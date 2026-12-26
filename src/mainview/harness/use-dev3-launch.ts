@@ -77,7 +77,7 @@ function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerA
 	const answered = signedIn.some((list) => list.status === "ready");
 	return {
 		accounts: state && accounts, lists, current, entries, model, entry, route,
-		models: answered ? onePerRegionModel(entries, entry).map(liveModel) : null,
+		models: answered ? onePerRegionModel(entries, entry, current.account?.id ?? null).map(liveModel) : null,
 		everyModel: answered ? entries.map(liveModel) : null,
 		settled: !!state && signedIn.every((list) => list.status !== "loading"),
 	};
