@@ -24,12 +24,13 @@ not. A child with IPC can be started from a worker thread, also by the compiled 
 - It starts with the first worker, ends after a minute with none, and starts again with the next one after a crash. When it
   ends twice before it ran anything, dev3 hosts the workers itself until it restarts.
 - When dev3 goes, by quit, crash, kill or update, the pipe closes and the child kills itself. An old child never outlives its dev3, so it never meets a new one.
+- A crash cannot be pinned on a chat: Bun's crash report names no thread. So for ten minutes after one, each new worker gets a process (and link) of its own, which ends with it. The chats go on there, and one that crashes again ends only its own worker, at most four chats, not everybody's one automatic try. An idle process costs about 12 MB.
 - Silent for a minute (twelve pings), it is killed, as a worker is.
 - For CPU and memory figures the child is dev3's engine; what it starts is the task's (`process-owners.ts`).
 
 ## Risks
 
-- One crash still ends every running chat, not only the one that caused it. They go on by themselves, once (`resume-after-a-harness-crash.md`).
+- One crash ends every running chat, not only the one that caused it. They go on by themselves, once (`resume-after-a-harness-crash.md`).
 - A change of permission mode reaches a turn a message later, about a millisecond, not at once.
 - `ps e` shows the child the app's own environment, as it shows the app's. Account keys travel over the pipe, never as arguments.
 

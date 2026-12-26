@@ -8,6 +8,8 @@ interface Report {
 	shared: boolean;
 	reasons: string[];
 	restarted: boolean;
+	spared: boolean;
+	ends: boolean;
 	stopped: string;
 	bytes: number;
 	mostUnread: number;
@@ -37,6 +39,11 @@ it("loses every worker of a process that crashed, keeps dev3, and starts the nex
 	expect(report.reasons).toHaveLength(2);
 	for (const reason of report.reasons) expect(reason).toContain("the harness process ended");
 	expect(report.restarted).toBe(true);
+});
+
+it("runs each next worker in a process of its own, so a second crash takes no other with it, and ends it with its worker", () => {
+	expect(report.spared).toBe(true);
+	expect(report.ends).toBe(true);
 });
 
 it("reaches a blocked worker with the host's stop", () => {
