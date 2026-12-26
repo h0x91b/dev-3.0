@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 
 /** About 10 ms of clonefile(2) on a free machine. */
 export const MAX_ENTRIES_PER_CLONE = 1_000;
@@ -18,13 +19,18 @@ function fits(dir: string, limit: number): boolean {
 
 type Clone = (src: string, dst: string) => void;
 
+/** In a worktree while its folders are cloned. After a kill it goes with the worktree, or when that is prepared again. */
+export const CLONE_DRAFTS = ".dev3-clone-drafts";
+
 /**
  * Clones the folder `src` as `dst`, which must not exist. `dst` appears only when it is complete: an app that is killed
- * halfway leaves a draft beside it, which the next try removes, and never a folder that a setup script takes for whole.
+ * halfway leaves a draft in `drafts` and never a folder that a setup script takes for whole.
  */
-export function cloneFolder(src: string, dst: string, clone: Clone, limit = MAX_ENTRIES_PER_CLONE): void {
-	const draft = `${dst}.dev3-draft`;
-	rmSync(draft, { recursive: true, force: true });
+export function cloneFolder(src: string, dst: string, drafts: string, clone: Clone, limit = MAX_ENTRIES_PER_CLONE): void {
+	mkdirSync(drafts, { recursive: true });
+	// Hides the folder from git: an untracked draft would pass for the user's work and keep a failed worktree alive.
+	writeFileSync(`${drafts}/.gitignore`, "*\n");
+	const draft = `${drafts}/${randomUUID()}`;
 	try {
 		cloneInParts(src, draft, clone, limit);
 		renameSync(draft, dst);

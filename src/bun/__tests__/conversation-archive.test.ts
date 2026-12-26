@@ -4,7 +4,7 @@
  * "wrote nothing and said nothing" is the failure to guard against.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Project, Task } from "../../shared/types";
@@ -18,7 +18,9 @@ vi.mock("../git", () => ({
 	virtualWorkDir: () => join(container, "work"),
 }));
 
-import { dumpTerminalTaskConversations } from "../conversation-archive";
+import { dumpTerminalTaskConversations, retryPendingArchives } from "../conversation-archive";
+import { configureHandoffWorker } from "../conversation-handoff-runner";
+import { DEV3_HOME } from "../paths";
 
 const PROJECT = { id: "p1", path: "/code/dev-3.0", kind: "git" } as Project;
 
@@ -69,5 +71,20 @@ describe("dumpTerminalTaskConversations", () => {
 		expect(existsSync(written[0])).toBe(true);
 		const dump = JSON.parse(readFileSync(written[0], "utf-8")) as { title: string };
 		expect(dump.title).toBe("Archived work");
+	});
+
+	it("archives at the next start what a dead worker left, although the worktree is gone by then", async () => {
+		seedTranscript(join(container, "worktree"));
+		const dying = join(home, "dying.mjs");
+		writeFileSync(dying, "process.exit(1);\n");
+		configureHandoffWorker(dying);
+		expect(await dumpTerminalTaskConversations(PROJECT, task())).toEqual([]);
+		configureHandoffWorker(null);
+		rmSync(join(container, "worktree"), { recursive: true });
+
+		await retryPendingArchives();
+
+		expect(existsSync(join(container, "conversations", "claude-sess-1.json"))).toBe(true);
+		expect(readdirSync(join(DEV3_HOME, "pending-archives")).filter((name) => name.startsWith("abcd1234"))).toEqual([]);
 	});
 });

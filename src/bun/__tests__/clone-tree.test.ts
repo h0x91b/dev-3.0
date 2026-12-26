@@ -17,7 +17,7 @@ it("copies a tree whole while no single clone holds more entries than the limit"
 
 		const cloned: string[] = [];
 		const dst = join(root, "dst");
-		cloneFolder(src, dst, (from, to) => {
+		cloneFolder(src, dst, join(root, "drafts"), (from, to) => {
 			cloned.push(from.slice(src.length + 1));
 			if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
 			else cpSync(from, to, { recursive: true, verbatimSymlinks: true });
@@ -27,7 +27,7 @@ it("copies a tree whole while no single clone holds more entries than the limit"
 		expect(readFileSync(join(dst, "big/deep/8.js"), "utf8")).toBe("8");
 		expect(readlinkSync(join(dst, ".bin/tool"))).toBe("../big/deep/1.js");
 		expect(lstatSync(join(dst, "broken")).isSymbolicLink()).toBe(true);
-		expect(existsSync(`${dst}.dev3-draft`)).toBe(false);
+		expect(readdirSync(join(root, "drafts"))).toEqual([".gitignore"]);
 		expect(statSync(join(dst, "big")).mode).toBe(statSync(join(src, "big")).mode);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -39,12 +39,13 @@ it("leaves nothing that looks complete when it fails halfway", () => {
 	try {
 		for (const name of ["a", "b"]) mkdirSync(join(root, "src", name), { recursive: true });
 		let calls = 0;
-		expect(() => cloneFolder(join(root, "src"), join(root, "dst"), (_from, to) => {
+		expect(() => cloneFolder(join(root, "src"), join(root, "dst"), join(root, "drafts"), (_from, to) => {
 			if (++calls === 2) throw new Error("no space");
 			mkdirSync(to);
 			expect(existsSync(join(root, "dst"))).toBe(false);
 		})).toThrow("no space");
-		expect(readdirSync(root)).toEqual(["src"]);
+		expect(readdirSync(root).sort()).toEqual(["drafts", "src"]);
+		expect(readdirSync(join(root, "drafts"))).toEqual([".gitignore"]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

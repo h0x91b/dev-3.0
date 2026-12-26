@@ -1,26 +1,29 @@
 import type { HandoffPreview } from "../shared/conversation-handoff-model";
 import type { ParsedConversation } from "../shared/conversation-model";
 import { renderHandoffFile, type RenderTarget } from "../shared/conversation-render";
-import { newestWorktreeConversation, type TranscriptFingerprint } from "./conversation-parse";
+import { conversationDumpName, newestWorktreeConversation, parseWorktreeConversations, type TranscriptFingerprint, writeConversationDump } from "./conversation-parse";
 
 /**
  * The CPU- and memory-heavy half of a handoff: find the worktree's newest
  * transcript, parse it whole, and either summarise it or render the retelling.
  *
- * Pure synchronous filesystem work with a structured-cloneable result, so it runs
+ * Pure filesystem work with a structured-cloneable result, so it runs
  * unchanged inside the handoff worker (`workers/conversation-handoff-worker.ts`)
  * and inline as the fallback. Nothing here may touch the host's RPC or PTY state.
  */
 
 export type HandoffJob =
 	| { kind: "preview"; worktreePath: string; home: string; known?: TranscriptFingerprint | null; sessionIds?: string[] | null }
-	| { kind: "render"; worktreePath: string; home: string; target: RenderTarget; sessionIds?: string[] | null };
+	| { kind: "render"; worktreePath: string; home: string; target: RenderTarget; sessionIds?: string[] | null }
+	/** Writes every conversation of the worktree into `dir`, before the worktree goes. */
+	| { kind: "archive"; worktreePath: string; home: string; dir: string; sessionIds?: string[] | null };
 
 export type HandoffJobResult =
 	| { kind: "none" }
 	| { kind: "unchanged" }
 	| { kind: "preview"; preview: HandoffPreview; fingerprint: TranscriptFingerprint }
-	| { kind: "render"; preview: HandoffPreview; text: string; partial: boolean };
+	| { kind: "render"; preview: HandoffPreview; text: string; partial: boolean }
+	| { kind: "archive"; files: string[] };
 
 function previewOf(conversation: ParsedConversation): HandoffPreview {
 	return {
@@ -36,7 +39,14 @@ function sameFingerprint(a: TranscriptFingerprint, b: TranscriptFingerprint): bo
 	return a.path === b.path && a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
 
-export function executeHandoffJob(job: HandoffJob): HandoffJobResult {
+export async function executeHandoffJob(job: HandoffJob): Promise<HandoffJobResult> {
+	if (job.kind === "archive") {
+		const files: string[] = [];
+		for (const { conversation } of parseWorktreeConversations(job.worktreePath, { home: job.home, sessionIds: job.sessionIds })) {
+			files.push(await writeConversationDump(job.dir, conversationDumpName(conversation), conversation));
+		}
+		return { kind: "archive", files };
+	}
 	const known = job.kind === "preview" ? job.known : null;
 	const newest = newestWorktreeConversation(job.worktreePath, {
 		home: job.home,

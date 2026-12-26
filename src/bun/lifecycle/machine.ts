@@ -627,6 +627,8 @@ function bootTransition(
 			effect({ type: "killDevServer" }),
 			effect({ type: "runCleanupScript", toStatus: terminalStatus, allowDerivedPath: true }),
 			effect({ type: "captureCompletedDiffStats", allowDerivedPath: true }),
+			// The app may have quit while this archive waited for others.
+			effect({ type: "dumpTaskConversations", allowDerivedPath: true }),
 			effect({ type: "reapWorktreeProcesses", allowDerivedPath: true }),
 			...(state.facts.usesWorktrees
 				? [effect({ type: "removeWorktree", allowDerivedPath: true }, "abort", teardownFailed)]
