@@ -1229,7 +1229,7 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
 				response: { id: string };
 			};
-			/** What became of the send, steer, queue, edit or compact the view named `sendId`, once its own answer was lost. */
+			/** What became of the send, steer, queue, edit, compact, answer or topic reply the view named `sendId`, once its own answer was lost. */
 			getHarnessDelivery: {
 				params: { taskId: string; projectId: string; sendId: string };
 				response: HarnessDelivery;
@@ -1285,7 +1285,7 @@ export type AppRPCSchema = {
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
@@ -1303,7 +1303,7 @@ export type AppRPCSchema = {
 			};
 			/** The user's follow-up in a discussion; it opens a resolved one again. */
 			replyHarnessDiscussion: {
-				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string };
+				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string; sendId?: string };
 				response: { ok: true };
 			};
 			/** Resolves a discussion, or opens it again. It stops no turn: a late answer still arrives in it. */

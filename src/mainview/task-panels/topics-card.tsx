@@ -16,6 +16,7 @@ import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { useQuestionHint } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import type { HarnessAnswerChoice } from "../harness/question-answer";
+import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { revealTopicEntry, type TopicView } from "../harness/topic-store";
@@ -241,7 +242,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		try {
 			await action();
 		} catch (cause) {
-			setError(t(failed, { error: String((cause as Error)?.message ?? cause) }));
+			setError(t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) }));
 		} finally {
 			inFlight.current = false;
 			setSending(false);
@@ -265,7 +266,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const answer = async (questionId: string, choice: HarnessAnswerChoice) => {
 		// With another question still open the topic stays with the user.
 		const to = open.every((each) => each.id === questionId) ? "agent" : null;
-		const { answered } = await moving(to, () => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice }));
+		const { answered } = await moving(to, () => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId })));
 		if (answered) {
 			// The card may leave the list with the answer: the toast says it went.
 			const question = open.find((each) => each.id === questionId);
@@ -300,7 +301,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 				if (!(await answer(target.id, choice))) return setError(t("topics.gone"));
 				view.picks.delete(target.id);
 			} else if (discussion) {
-				await moving("agent", () => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId: replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID() }));
+				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
+				await moving("agent", () => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId, sendId })));
 				acted("agent");
 			}
 			write("");

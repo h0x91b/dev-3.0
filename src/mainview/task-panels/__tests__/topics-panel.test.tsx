@@ -12,6 +12,7 @@ import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harn
 import { coordinatorTopics, deriveTopics, topicPlace, turnSince, waitingTopicCount } from "../../harness/topics";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { I18nProvider } from "../../i18n";
+import { AnswerLostError } from "../../rpc-answer-lost";
 import { toast } from "../../toast";
 import { TopicsPanel } from "../topics-panel";
 
@@ -140,7 +141,7 @@ describe("replying to a question", () => {
 		await show([thread()], { open: [question()], settled: [] });
 		await user.click(screen.getByRole("radio", { name: /Open it/ }));
 		await user.type(screen.getByTestId("topic-field"), "as a draft{Enter}");
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, text: "as a draft" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, text: "as a draft", sendId: expect.any(String) }));
 		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Answer sent: Open it. as a draft", expect.anything()));
 	});
@@ -149,7 +150,7 @@ describe("replying to a question", () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question()], settled: [] });
 		await user.type(screen.getByTestId("topic-field"), "Why now?{Enter}");
-		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "Why now?", messageId: expect.any(String) }));
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "Why now?", messageId: expect.any(String), sendId: expect.any(String) }));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
 		expect(toast.success).not.toHaveBeenCalled();
 		await waitFor(() => expect(shownCards()).toEqual([]));
@@ -171,7 +172,19 @@ describe("replying to a question", () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question({ options: [] })], settled: [] });
 		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Tomorrow" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Tomorrow", sendId: expect.any(String) }));
+	});
+
+	it("keeps no words to send twice when the connection lost the answer's reply", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question({ options: [] })], settled: [] });
+		request.answerHarnessQuestion.mockRejectedValueOnce(new AnswerLostError("RPC connection closed"));
+		request.getHarnessDelivery.mockResolvedValueOnce({ status: "delivered", answer: { answered: true } });
+		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
+		await waitFor(() => expect(replyDraftOf("t1", "d-1")?.text ?? "").toBe(""));
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(1);
+		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
 	});
 
 	it("labels an answer recorded from chat and opens the message it came from", async () => {

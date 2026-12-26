@@ -709,14 +709,16 @@ export const harnessConversationHandlers = {
 			return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 		});
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		const text = typeof params.text === "string" ? { text: params.text } : null;
-		const choice = Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
-		if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option, its text or a pick for each item");
-		conversations.reopen(task.id);
-		return conversations.answer(project, task, params.questionId, choice);
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			const text = typeof params.text === "string" ? { text: params.text } : null;
+			const choice = Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
+			if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option, its text or a pick for each item");
+			conversations.reopen(task.id);
+			return conversations.answer(project, task, params.questionId, choice);
+		});
 	},
 	async dismissHarnessQuestion(params: { projectId: string; taskId: string; questionId: string }) {
 		const { project, task } = await harnessTask(params);
@@ -731,12 +733,14 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.discuss(project, task, params);
 	},
-	async replyHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; text: string; messageId: string }) {
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		conversations.reopen(task.id);
-		await conversations.discussionMessage(project, task, params);
-		return { ok: true as const };
+	async replyHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; text: string; messageId: string; sendId?: string }) {
+		return trackDelivery(params, async () => {
+			const { project, task } = await harnessTask(params);
+			assertAwake(task);
+			conversations.reopen(task.id);
+			await conversations.discussionMessage(project, task, params);
+			return { ok: true as const };
+		});
 	},
 	async resolveHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; resolved: boolean }) {
 		const { project, task } = await harnessTask(params);
