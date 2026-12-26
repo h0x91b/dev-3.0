@@ -443,6 +443,7 @@ const kanban = {
 	"launch.modelNeedsCliUpdateToast": "This model needs Codex {required} or newer, and {installed} is installed. Update Codex, then try again.",
 	"launch.mode": "Mode",
 	"launch.awsProfile": "AWS profile",
+	"launch.awsAccounts": "Your Amazon Bedrock accounts",
 	"launch.awsProfilesFound": "Found in your AWS files",
 	"launch.awsProfileSaveFailed": "Couldn't save the AWS profile on this agent. Try again.",
 	"launch.awsProfileNone": "None (project env)",

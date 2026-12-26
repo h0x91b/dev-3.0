@@ -1,6 +1,6 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentCheckResult, AgentConfiguration, BedrockGeo, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
+import type { AgentCheckResult, AgentConfiguration, BedrockGeo, BedrockProfile, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import AwsProfileField, { useAwsProfiles } from "./AwsProfileField";
@@ -46,7 +46,6 @@ import {
 } from "../../shared/recommended-models";
 import { resolveModelRate } from "../../shared/agent-pricing";
 import { randomUUID } from "../uuid";
-import type { AwsProfile } from "../../shared/aws-profiles";
 import { api } from "../rpc";
 import { agentAwsProvider, awsRegionFitsGeo, bedrockModelServedInGeo, normalizeBedrockGeo, preselectBedrockProfile } from "../../shared/llm-provider";
 
@@ -226,7 +225,7 @@ interface AgentConfigPickerProps {
 	 *  pick). Set → the picker never seeds a remembered value. */
 	bedrockProfileInheritLabel?: string;
 	/** Settings only: takes a profile picked from the AWS files, which it saves with its own agent list. */
-	onFoundAwsProfile?: (profile: AwsProfile) => void;
+	onFoundAwsProfile?: (profile: BedrockProfile) => void;
 	/** Settings only: the model region is the agent's own there. A launch keeps its pick in `configId` instead. */
 	onBedrockGeoChange?: (geo: BedrockGeo) => void;
 	/** dev3's own harness: the effort the task starts on (see LaunchVariant). The row appears only with

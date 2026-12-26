@@ -6,7 +6,9 @@
 import type { AwsProfileList } from "../../shared/aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
+import type { BedrockAccount } from "../../shared/bedrock-accounts";
 import { listAwsProfiles } from "../aws-profiles";
+import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { fillProfiles } from "../harness/account-profile";
 import {
@@ -104,6 +106,14 @@ function changed(): HarnessAccountsState {
 	return listHarnessAccounts(deps.root);
 }
 
+async function dropAccount(accountId: string): Promise<void> {
+	requireAccount(accountId);
+	await signIns.closeForAccount(accountId);
+	await stopHarnessAccountWorker(accountId, "its dev3 harness account was removed");
+	removeHarnessAccount(accountId, deps.root);
+	forgetUsageReadings(accountId, deps.root);
+}
+
 export const harnessAccountsHandlers = {
 	async listHarnessAccounts(): Promise<HarnessAccountsState> {
 		requireOn();
@@ -134,11 +144,7 @@ export const harnessAccountsHandlers = {
 	},
 	async removeHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();
-		requireAccount(params.accountId);
-		await signIns.closeForAccount(params.accountId);
-		await stopHarnessAccountWorker(params.accountId, "its dev3 harness account was removed");
-		removeHarnessAccount(params.accountId, deps.root);
-		forgetUsageReadings(params.accountId, deps.root);
+		await dropAccount(params.accountId);
 		return changed();
 	},
 	/**
@@ -180,6 +186,24 @@ export const harnessAccountsHandlers = {
 	},
 	async listAwsProfiles(params: { configFile?: string | null }): Promise<AwsProfileList> {
 		return listAwsProfiles(params.configFile);
+	},
+	async listBedrockAccounts(): Promise<BedrockAccount[]> {
+		return listBedrockAccounts(deps.root);
+	},
+	async addBedrockAccount(params: NewBedrockAccount): Promise<BedrockAccount> {
+		const account = addBedrockAccount(params, deps.root);
+		getPushMessage()?.("harnessAccountsChanged", {});
+		return account;
+	},
+	/** Takes only the Bedrock sign-in from an account that holds others: they are not this list's to delete. */
+	async removeBedrockAccount(params: { accountId: string }): Promise<void> {
+		const account = listHarnessAccounts(deps.root).accounts.find(({ id }) => id === params.accountId);
+		if (account && account.signIns.length > 1) {
+			await harnessAccountsHandlers.signOutHarnessProvider({ accountId: account.id, providerId: "amazon-bedrock" });
+			return;
+		}
+		await dropAccount(params.accountId);
+		changed();
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {
 		signIns.cancel(params.sessionId);

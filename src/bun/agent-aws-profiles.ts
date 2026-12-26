@@ -1,4 +1,5 @@
 import type { BedrockProfile, CodingAgent, LlmProvider } from "../shared/types";
+import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../shared/aws-profiles";
 import { agentAwsProvider, agentBedrockProfiles, withAwsProfile } from "../shared/llm-provider";
 import { getAllAgents, saveAllAgents, updateStoredAgent } from "./agents";
 
@@ -35,6 +36,12 @@ export async function listAgentAwsProfiles(agentId?: string): Promise<AgentAwsPr
 	});
 }
 
+function pickAwsFiles(files: unknown): BedrockProfile["awsFiles"] {
+	const env = bedrockProfileEnv(files);
+	const picked = Object.fromEntries(AWS_FILE_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+	return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
 /** Check a profile list a caller wants stored; returns the cleaned list. */
 export function validateAwsProfiles(profiles: unknown, defaultProfile: unknown): { profiles: BedrockProfile[]; defaultProfile: string | undefined } {
 	if (!Array.isArray(profiles)) throw new Error("profiles must be an array.");
@@ -47,7 +54,8 @@ export function validateAwsProfiles(profiles: unknown, defaultProfile: unknown):
 		if (!name || !awsProfile) throw new Error(`Profile #${i + 1} needs both a name and an AWS profile.`);
 		if (seen.has(name)) throw new Error(`Profile name "${name}" is listed twice.`);
 		seen.add(name);
-		return { name, awsProfile, ...(region ? { region } : {}) };
+		const awsFiles = pickAwsFiles(entry?.awsFiles);
+		return { name, awsProfile, ...(region ? { region } : {}), ...(awsFiles ? { awsFiles } : {}) };
 	});
 	if (defaultProfile !== undefined && defaultProfile !== null && typeof defaultProfile !== "string") throw new Error("defaultProfile must be a string.");
 	const def = typeof defaultProfile === "string" && defaultProfile.trim() ? defaultProfile.trim() : undefined;
@@ -79,7 +87,8 @@ export async function setAgentAwsProfiles(agentId: string, profiles: unknown, de
 }
 
 /** Offer a profile from the user's AWS files on an agent. Returns the entry's name, which a launch picks it by; one already listed is kept. */
-export async function addAgentAwsProfile(agentId: string, awsProfile: string, region?: string): Promise<string> {
+export async function addAgentAwsProfile(agentId: string, profile: BedrockProfile): Promise<string> {
+	const [wanted] = validateAwsProfiles([profile], undefined).profiles;
 	// Says why when the agent is unknown or not on Bedrock.
 	await listAgentAwsProfiles(agentId);
 	let added: string | undefined;
@@ -88,7 +97,7 @@ export async function addAgentAwsProfile(agentId: string, awsProfile: string, re
 		if (!provider) return undefined;
 		// The stored list, not the offered one: a row Settings holds half filled in stays.
 		const listed = agent.providerConfig?.[provider]?.profiles ?? [];
-		const { profiles, name } = withAwsProfile(listed, { name: awsProfile, region });
+		const { profiles, name } = withAwsProfile(listed, wanted);
 		added = name;
 		if (profiles === listed) return undefined;
 		return { ...agent, providerConfig: { ...agent.providerConfig, [provider]: { ...agent.providerConfig?.[provider], profiles } } };

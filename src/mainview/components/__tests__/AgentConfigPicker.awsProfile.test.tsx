@@ -14,6 +14,7 @@ vi.mock("../../rpc", () => ({
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
 			getRememberedBedrockProfile: vi.fn(async () => remembered.value),
 			listAwsProfiles: vi.fn(async () => ({ profiles: [{ name: "sandbox-aws-claude-code" }, { name: "team", region: "eu-west-1" }], source: { kind: "default" } })),
+			listBedrockAccounts: vi.fn(async () => []),
 			addAgentAwsProfile: vi.fn(async () => ({ name: "team" })),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null }),
 		},
@@ -97,7 +98,7 @@ describe("AgentConfigPicker — AWS profile", () => {
 		fireEvent.click(awsSelect()!);
 		fireEvent.click(await screen.findByRole("option", { name: /^team/ }));
 		await waitFor(() => expect(onPick).toHaveBeenLastCalledWith("team"));
-		expect(api.request.addAgentAwsProfile).toHaveBeenCalledWith({ agentId: "claude-bedrock", awsProfile: "team", region: "eu-west-1" });
+		expect(api.request.addAgentAwsProfile).toHaveBeenCalledWith({ agentId: "claude-bedrock", profile: { name: "team", awsProfile: "team", region: "eu-west-1" } });
 		// The agent list that carries it has not arrived, and the pick stays.
 		expect(awsSelect()?.textContent).toContain("team");
 		expect(api.request.listAgentAccounts).not.toHaveBeenCalled();

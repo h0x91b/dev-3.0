@@ -442,6 +442,7 @@ const kanban = {
 	"launch.modelNeedsCliUpdateToast": "Este modelo requiere Codex {required} o posterior, y está instalado {installed}. Actualiza Codex y vuelve a intentarlo.",
 	"launch.mode": "Modo",
 	"launch.awsProfile": "Perfil de AWS",
+	"launch.awsAccounts": "Tus cuentas de Amazon Bedrock",
 	"launch.awsProfilesFound": "Encontrados en tus archivos de AWS",
 	"launch.awsProfileSaveFailed": "No se pudo guardar el perfil de AWS en este agente. Inténtalo de nuevo.",
 	"launch.awsProfileNone": "Ninguno (entorno del proyecto)",

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { AwsProfile } from "../../shared/aws-profiles";
-import { agentBedrockProfiles } from "../../shared/llm-provider";
+import { accountProfile } from "../../shared/bedrock-accounts";
+import { agentBedrockProfiles, sameAwsProfile } from "../../shared/llm-provider";
 import type { BedrockProfile, CodingAgent } from "../../shared/types";
+import { useBedrockAccounts } from "../hooks/useBedrockAccounts";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -11,14 +13,17 @@ const NONE = "none";
 const INHERIT = "inherit";
 const SAVED = "saved:";
 const FOUND = "found:";
+const ACCOUNT = "account:";
 
 export interface AwsProfiles {
 	/** What the agent already offers. */
 	saved: BedrockProfile[];
+	/** The user's Amazon Bedrock accounts this agent has no entry for yet. */
+	accounts: BedrockProfile[];
 	/** The rest of the profiles in this computer's AWS files. */
-	found: AwsProfile[];
-	/** Puts a found profile on the agent and answers the name a launch picks it by. */
-	save: (profile: AwsProfile) => Promise<string>;
+	found: BedrockProfile[];
+	/** Puts an account or a found profile on the agent and answers the name a launch picks it by. */
+	save: (profile: BedrockProfile) => Promise<string>;
 }
 
 /** The profiles in this computer's AWS files, read once while `wanted`. */
@@ -41,20 +46,25 @@ export function useAwsFileProfiles(wanted: boolean): AwsProfile[] {
 	return files;
 }
 
+const fileProfile = ({ name, region }: AwsProfile): BedrockProfile => ({ name, awsProfile: name, ...(region ? { region } : {}) });
+
 /** The AWS profiles a Bedrock agent can run on: its own list, then those in the AWS files. No agent, no profiles. */
 export function useAwsProfiles(agent: CodingAgent | undefined): AwsProfiles {
 	const files = useAwsFileProfiles(!!agent);
+	const known = useBedrockAccounts(!!agent);
 	// A profile saved here counts at once: the agent list that carries it arrives by its own push.
 	const [added, setAdded] = useState<{ agentId: string; entry: BedrockProfile }[]>([]);
 	const listed = agentBedrockProfiles(agent);
 	const saved = [...listed, ...added.filter(({ agentId, entry }) => agentId === agent?.id && !listed.some(({ name }) => name === entry.name)).map(({ entry }) => entry)];
+	const accounts = agent ? (known ?? []).map(accountProfile).filter((account) => !saved.some((entry) => sameAwsProfile(entry, account))) : [];
 	return {
 		saved,
-		found: agent ? files.filter(({ name }) => !saved.some(({ awsProfile }) => awsProfile.trim() === name)) : [],
-		save: async ({ name: awsProfile, region }) => {
+		accounts,
+		found: agent ? files.filter(({ name }) => ![...saved, ...accounts].some(({ awsProfile, awsFiles }) => !awsFiles && awsProfile.trim() === name)).map(fileProfile) : [],
+		save: async (profile) => {
 			if (!agent) throw new Error("No agent to save an AWS profile on");
-			const { name } = await api.request.addAgentAwsProfile({ agentId: agent.id, awsProfile, region });
-			setAdded((all) => [...all, { agentId: agent.id, entry: { name, awsProfile, region } }]);
+			const { name } = await api.request.addAgentAwsProfile({ agentId: agent.id, profile });
+			setAdded((all) => [...all, { agentId: agent.id, entry: { ...profile, name } }]);
 			return name;
 		},
 	};
@@ -69,7 +79,7 @@ export default function AwsProfileField({ id, profiles, value, inheritLabel, onC
 	inheritLabel?: string;
 	onChange: (profile: string | null | undefined) => void;
 	/** Takes a found profile itself: Settings saves its whole agent list, and would write over one saved here. */
-	onPickFound?: (profile: AwsProfile) => void;
+	onPickFound?: (profile: BedrockProfile) => void;
 }) {
 	const t = useT();
 	// The newest pick. One still being saved shows only once a launch would send it, and never over a later pick.
@@ -85,7 +95,9 @@ export default function AwsProfileField({ id, profiles, value, inheritLabel, onC
 		if (picked === INHERIT) return onChange(undefined);
 		if (picked === NONE) return onChange(null);
 		if (picked.startsWith(SAVED)) return onChange(picked.slice(SAVED.length));
-		const profile = profiles.found.find(({ name }) => name === picked.slice(FOUND.length));
+		const profile = picked.startsWith(ACCOUNT)
+			? profiles.accounts[Number(picked.slice(ACCOUNT.length))]
+			: profiles.found.find(({ name }) => name === picked.slice(FOUND.length));
 		if (!profile) return;
 		if (onPickFound) return onPickFound(profile);
 		profiles.save(profile).then(
@@ -109,9 +121,10 @@ export default function AwsProfileField({ id, profiles, value, inheritLabel, onC
 						...profiles.saved.map((entry) => ({ value: `${SAVED}${entry.name}`, label: details(entry.name, entry.awsProfile, entry.region) })),
 						// A default whose entry is gone: shown as it is stored, never as None.
 						...(value && !profiles.saved.some(({ name }) => name === value) ? [{ value: `${SAVED}${value}`, label: value }] : []),
+						...profiles.accounts.map((account, index) => ({ value: `${ACCOUNT}${index}`, label: details(account.name, account.awsProfile, account.region), section: t("launch.awsAccounts") })),
 						...profiles.found.map((profile) => ({ value: `${FOUND}${profile.name}`, label: details(profile.name, profile.region), section: t("launch.awsProfilesFound") })),
 					]}
-					searchable={profiles.saved.length + profiles.found.length > 7}
+					searchable={profiles.saved.length + profiles.accounts.length + profiles.found.length > 7}
 					searchLabel={t("launch.awsProfile")}
 					renderOption={(option) => <span className={option.value === NONE || option.value === INHERIT ? "" : "streamer-private"}>{option.label}</span>}
 					privateValues

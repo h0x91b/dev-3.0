@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
-import type { AgentCheckResult, AgentModelAvailability, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
+import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
@@ -656,8 +656,8 @@ async function getAgentsStoreNotice() {
 	return agents.getAgentsStoreNotice();
 }
 
-async function addAgentAwsProfile(params: { agentId: string; awsProfile: string; region?: string }): Promise<{ name: string }> {
-	const name = await (await import("../agent-aws-profiles")).addAgentAwsProfile(params.agentId, params.awsProfile, params.region);
+async function addAgentAwsProfile(params: { agentId: string; profile: BedrockProfile }): Promise<{ name: string }> {
+	const name = await (await import("../agent-aws-profiles")).addAgentAwsProfile(params.agentId, params.profile);
 	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
 	return { name };
 }

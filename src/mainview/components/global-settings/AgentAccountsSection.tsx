@@ -15,7 +15,9 @@ import { api, isElectrobun } from "../../rpc";
 import AccountLoginModal, { AGENT_NAMES, loginPhaseTitle } from "./AccountLoginModal";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
+import BedrockAccountsBlock from "./BedrockAccountsBlock";
 import HarnessAccountsBlock from "./HarnessAccountsBlock";
+import type { CodingAgent } from "../../../shared/types";
 import type { TFunction } from "../../i18n";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, notifyAgentAccountsChanged, usePinnedClaudeLogins } from "../AgentAccountIndicator";
 import Tooltip from "../Tooltip";
@@ -826,7 +828,12 @@ function LoginInProgressRow({ login, reloginLabel, onOpen, onCancel, t }: { logi
 	);
 }
 
-export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFunction; ownHarness?: boolean }) {
+export default function AgentAccountsSection({ t, ownHarness = false, agents, onAgentsChange }: {
+	t: TFunction;
+	ownHarness?: boolean;
+	agents: CodingAgent[];
+	onAgentsChange: (agents: CodingAgent[]) => void;
+}) {
 	const [state, setState] = useState<AgentAccountsState | null>(null);
 	const pinnedLogins = usePinnedClaudeLogins();
 	const [logins, setLogins] = useState<Record<AgentAccountKind, AccountLoginState | null>>({ claude: null, codex: null, omp: null, pi: null, agy: null });
@@ -1355,6 +1362,7 @@ export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFu
 			>
 			{/* Own harness off = hidden, like harness tasks: its accounts stay on disk. */}
 			{ownHarness ? <HarnessAccountsBlock t={t} /> : null}
+			<BedrockAccountsBlock agents={agents} onAgentsChange={onAgentsChange} t={t} />
 			{renderAgentBlock(
 				"claude",
 				"Claude Code",

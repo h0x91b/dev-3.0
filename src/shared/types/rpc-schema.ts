@@ -37,6 +37,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
+import type { BedrockAccount } from "../bedrock-accounts";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
@@ -660,7 +661,7 @@ export type AppRPCSchema = {
 			};
 			/** Offer an AWS profile found on this computer on a Bedrock agent; answers the entry's name. */
 			addAgentAwsProfile: {
-				params: { agentId: string; awsProfile: string; region?: string };
+				params: { agentId: string; profile: import("./model-routing").BedrockProfile };
 				response: { name: string };
 			};
 			/** Which of an agent's preset models the signed-in account cannot select,
@@ -1113,6 +1114,19 @@ export type AppRPCSchema = {
 			listAwsProfiles: {
 				params: { configFile?: string | null };
 				response: AwsProfileList;
+			};
+			/** The accounts that name an AWS profile, for terminal agents too: answered with dev3 Agent off. */
+			listBedrockAccounts: {
+				params: {};
+				response: BedrockAccount[];
+			};
+			addBedrockAccount: {
+				params: { awsProfile: string; env?: Record<string, string>; name?: string };
+				response: BedrockAccount;
+			};
+			removeBedrockAccount: {
+				params: { accountId: string };
+				response: void;
 			};
 			cancelHarnessSignIn: {
 				params: { sessionId: string };

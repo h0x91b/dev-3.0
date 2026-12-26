@@ -474,6 +474,7 @@ const kanban = {
 	"launch.modelNeedsCliUpdateToast": "Этой модели нужен Codex {required} или новее, а установлен {installed}. Обновите Codex и попробуйте снова.",
 	"launch.mode": "Режим",
 	"launch.awsProfile": "Профиль AWS",
+	"launch.awsAccounts": "Ваши аккаунты Amazon Bedrock",
 	"launch.awsProfilesFound": "Найдены в ваших файлах AWS",
 	"launch.awsProfileSaveFailed": "Не удалось сохранить профиль AWS у этого агента. Попробуйте ещё раз.",
 	"launch.awsProfileNone": "Нет (окружение проекта)",
