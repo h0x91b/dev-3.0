@@ -1,5 +1,7 @@
 # Discussions beside a reply: a tool answers them, the ledger holds them
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/coordinator-topics.md`: a coordinator's chat lists its threads in a side panel, a thread there needs no selected text, and the agent may close one.
+
 ## Context
 
 A comment on part of a dev3 Agent reply went to the main conversation, so a side question and its answer pushed the work out of sight. The user chose the "discussion in the margin" prototype: the thread stands beside the text it is about.
@@ -12,7 +14,7 @@ A comment on part of a dev3 Agent reply went to the main conversation, so a side
 
 ## Decision
 
-- **Threads live in the run ledger** (`src/bun/harness/ledger.ts`) as appended `discussion-*` records. `discussionThreads` and `discussionsView` in `src/bun/harness/discussions.ts` derive every state. An older dev3 skips the records it does not know, and a chat without them has no threads.
+- **Threads live in the run ledger** (`src/bun/harness/ledger.ts`) as appended `discussion-*` records. `discussionThreads` and `shownDiscussions` in `src/bun/harness/discussions.ts` derive every state. An older dev3 skips the records it does not know, and a chat without them has no threads.
 - **The host makes every thread id.** A message id from the window makes a repeated send one message.
 - **The user's message reaches the agent as a host notice**, the way an answer to `ask_user` does: into the running turn at its next step, or as a turn of its own. It waits behind a pending approval and never decides it. Each quoted line is prefixed and named as context, not an instruction.
 - **Only `reply_in_discussion` answers** (`src/bun/harness/discussion-tool.ts`). The host accepts it for a thread of this conversation only. It ends the turn once the main conversation is owed nothing: the turn began with discussions alone, or its reply there is already written, and no message or thread waits. The model then has no message in which to repeat itself. pi ends a turn only when every call of a message asks for it, so each call names the threads the same message answers after it (`next`). Subagents do not get the tool.

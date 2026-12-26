@@ -21,12 +21,12 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { returnLostSteers } from "./lost-steers";
-import { promptStored, requeuePrompt, requeueUnsentInput } from "./unsent-prompt";
+import { noteRequeued, promptStored, requeuePrompt, requeueUnsentInput } from "./unsent-prompt";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { knownAnswerTopics, type ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
 import { approvedCallId } from "./approvals";
-import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
+import { LEDGER_FILE, type LedgerTopic, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -39,6 +39,7 @@ import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
+import type { HarnessTopicCall, HarnessTopicReply } from "./topic-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -141,11 +142,15 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[] };
+	question?: (records: readonly LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[]; topics?: LedgerTopic[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
+	/** A coordinator's primary conversation: its user messages open topics, and the turn gets the topic tools. */
+	topics?: true;
+	/** Answers the turn's `manage_topic` and `settle_question` calls. */
+	onTopic?: (runId: string, call: HarnessTopicCall) => Promise<HarnessTopicReply>;
 	/** Starts what the turn's `subagent` call asks for, beside it, from the turn's own request. */
 	onSubagent?: (request: HarnessTurnRequest, call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
 	/** Starts, shows or stops a background command of the chat. */
@@ -174,7 +179,7 @@ export interface HarnessTaskTurn {
 	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
 	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
 	 */
-	decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>;
+	decide?: (records: readonly LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>;
 	/** The worktree's commit: recorded with a parked batch, which expires once it moves. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 }
@@ -335,6 +340,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
 			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
+			...(question.topics?.length ? { topics: question.topics } : {}),
+			...(turn.topics ? { showsTopics: true as const } : {}),
 			...(decision ? { decided: { ...decision, at: untold?.at ?? at, ...(clicked ? { clicked: true as const } : {}) } } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
@@ -397,6 +404,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.note ? { questionNote: question.note } : {}),
 			...(levels ? { levelNote: levels.text } : {}),
 			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
+			...(turn.topics && !turn.task.foreignCode && !turn.compact ? { topics: true as const } : {}),
 			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
 			...(imageGen ? { imageGen: true as const } : {}),
 			...(terminal ? { terminal: true as const } : {}),
@@ -432,7 +440,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 					const { size } = statSync(file);
 					const point: PlannedRestart = {
 						format: 1, runId, leaf, file: sessionDigest(file, size), size, binding, worktree: directory,
-						piVersion: turn.worker.piVersion, steers, steerDigest: steerDigest(dir, steers),
+						piVersion: turn.worker.piVersion, steers, steerDigest: steerDigest(dir, steers), ...(turn.topics ? { topics: true as const } : {}),
 					};
 					appendLedger(dir, { type: "planned-restart", runId, at: new Date().toISOString(), point });
 					committed = true;
@@ -455,6 +463,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			imageGen ? (call, signal) => imageGen.call({ runId, worktreePath: turn.task.worktreePath, dir, attachments: request.images ?? [] }, call, signal) : undefined,
 			turn.onCommand ? (call) => turn.onCommand!(runId, call) : undefined,
 			terminal?.call,
+			turn.onTopic ? (call) => turn.onTopic!(runId, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;
@@ -496,7 +505,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		// Queued messages wait again, and a stopped one returns to the composer. A direct one that failed stays in the
 		// saved input, for its Retry. An edit has no saved input: its text goes to the queue.
 		if (lost && (inboxIds.length || stoppedBy || result.outcome === "aborted")) result = { ...result, promptSent: false };
-		else if (lost && turn.edit && turn.unsentEdit) requeuePrompt(dir, turn.unsentEdit);
+		else if (lost && turn.edit && turn.unsentEdit) {
+			requeuePrompt(dir, turn.unsentEdit);
+			noteRequeued(dir, runId);
+		}
 		try {
 			// A worker can exit with its progress write missing. The host may still have observed output.
 			if (observedWork && (result.outcome === "interrupted" || result.outcome === "error") && !latestRun(readLedger(dir))?.marked("partial")) {

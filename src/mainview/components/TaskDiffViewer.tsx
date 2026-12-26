@@ -2648,7 +2648,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	function sendThreadToAgent(thread: PRReviewThread) {
 		const prompt = buildThreadFixPrompt(thread, locateThread(visibleFiles, thread));
 		setThreadSendStates((current) => ({ ...current, [thread.id]: "sending" }));
-		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: prompt })
+		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: prompt, composed: true })
 			.then((result) => {
 				setThreadSendStates((current) => ({ ...current, [thread.id]: "sent" }));
 				// Held behind the agent's open prompt: the host's toast says so instead.

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import type { HarnessActiveCommand, HarnessCommandPart } from "../../shared/harness-conversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { useDockTabIcon } from "../task-panels/dock-store";
 import { ToolCard, type ToolCardProps, ToolDetail } from "./HarnessBlocks";
 import { HarnessIcon } from "./HarnessIcon";
 import { ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
@@ -56,6 +57,7 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 	const itemId = commandItemId(commandId);
 	const panelId = itemPanelId(taskId, itemId);
 	const asTab = useItemTabsAvailable(taskId);
+	const tabIcon = useDockTabIcon();
 	const tabOpen = useItemTabOpen(taskId, panelId);
 	const inFront = useItemInFront(taskId, panelId) && asTab;
 	const shown = open && !asTab;
@@ -100,7 +102,7 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 							onClick={onDetails}
 							data-testid="harness-command-details"
 						>
-							<HarnessIcon name={asTab ? "panel-right-open" : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
+							<HarnessIcon name={asTab ? tabIcon : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
 							<span className="hidden [@container(min-width:34rem)]:inline">{t("harness.toolOutput")}</span>
 						</button>
 						<StopCommandButton projectId={projectId} taskId={taskId} commandId={commandId} command={line} stopping={state === "stopping"} compact />

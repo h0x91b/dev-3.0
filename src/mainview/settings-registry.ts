@@ -140,6 +140,8 @@ export type SettingsEntry = {
 	readonly section: BuiltinSettingsSectionId;
 	readonly titleKey: TranslationKey;
 	readonly descriptionKey: TranslationKey;
+	/** More of the row's own words that search matches. */
+	readonly searchKeys?: readonly TranslationKey[];
 	readonly anchor?: string;
 	readonly globalField?: keyof GlobalSettings;
 	/** `sidecar` = its own versioned file under ~/.dev3.0, outside settings.json. */
@@ -887,6 +889,18 @@ export const SETTINGS_ENTRIES = [
 		requiresFlag: "experimentalOwnHarness",
 	},
 	{
+		id: "harness-coordinator-questions",
+		category: "agents",
+		section: "dev3-agent",
+		titleKey: "settings.coordinatorQuestions",
+		descriptionKey: "settings.coordinatorQuestionsDesc",
+		searchKeys: ["settings.coordinatorQuestionsChatDesc", "settings.coordinatorQuestionsBothDesc"],
+		anchor: "harness-coordinator-questions",
+		globalField: "coordinatorQuestions",
+		storage: "global",
+		requiresFlag: "experimentalOwnHarness",
+	},
+	{
 		id: "harness-image-gen",
 		category: "agents",
 		section: "dev3-agent",
@@ -1160,6 +1174,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"experimentalOwnHarness",
 	"harnessResponseStyle",
 	"harnessAutoCopySelection",
+	"coordinatorQuestions",
 	"agentTrafficExperiment",
 	"playSoundOnTaskComplete",
 	"playSoundOnTaskQuestions",
@@ -1292,7 +1307,9 @@ export function filterSettingsEntries(
 	const normalized = query.trim().toLocaleLowerCase();
 	if (!normalized) return entries;
 	return entries.filter((entry) => {
-		const haystack = `${localizedText(entry.titleKey)} ${localizedText(entry.descriptionKey)}`
+		const haystack = [entry.titleKey, entry.descriptionKey, ...(entry.searchKeys ?? [])]
+			.map((key) => localizedText(key))
+			.join(" ")
 			.toLocaleLowerCase();
 		return haystack.includes(normalized);
 	});

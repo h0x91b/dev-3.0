@@ -32,6 +32,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { clampBeigeTone } from "../shared/beige-palette";
 import { harnessResponseStyleSetting } from "../shared/harness-response-style";
+import { coordinatorQuestions, topicsOn } from "../shared/coordinator-questions";
 import { ownHarnessOptedOut, recordOwnHarnessChoice } from "../shared/own-harness-opt-out";
 
 const log = createLogger("settings");
@@ -376,6 +377,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
 		// Default-on: only an explicit false stops copying a finished chat selection.
 		harnessAutoCopySelection: d.harnessAutoCopySelection === false ? false : undefined,
+		// "chat" is the default and stays absent, as does an unknown value.
+		coordinatorQuestions: topicsOn(d.coordinatorQuestions) ? coordinatorQuestions(d.coordinatorQuestions) : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment

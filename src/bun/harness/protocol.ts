@@ -11,6 +11,7 @@ import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool
 import type { HarnessTerminalCall, HarnessTerminalReply } from "./terminal-tool";
 import type { HarnessCardCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessTopicCall, HarnessTopicReply } from "./topic-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
@@ -147,6 +148,8 @@ export interface HarnessTurnRequest {
 	taskWatch?: HarnessTaskWatchTurn;
 	/** A dev3 chat's own turn: the `offer_task_message` and `show_permission_requests` tools, answered by the host. */
 	messageOffers?: true;
+	/** A coordinator's primary conversation: topics, their tools and the `ask_user` fields that go with them. */
+	topics?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
 	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */
@@ -345,6 +348,8 @@ export type HostToWorker =
 	| { op: "terminal-reply"; callId: string; reply: HarnessTerminalReply }
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
+	/** The host's answer to the turn's `topic` call `callId`. */
+	| { op: "topic-reply"; callId: string; reply: HarnessTopicReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
 	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply }
 	/** The host's answer to the turn's `background-command` call `callId`. */
@@ -446,6 +451,8 @@ export type WorkerToHost =
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessCardCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
 	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
+	/** A `manage_topic` or `settle_question` call; the host answers with `topic-reply`. */
+	| { type: "topic"; runId: string; callId: string; call: HarnessTopicCall }
 	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */
 	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall }
 	/** A `bash` call for the background, or a `background_command` one; the host answers with `background-command-reply`. */

@@ -19,9 +19,12 @@ import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useContainerWidth } from "../hooks/useContainerWidth";
 import TaskDock from "../task-panels/TaskDock";
-import { openTaskPanel } from "../task-panels/dock-store";
+import { closeTaskPanel, openTaskPanel } from "../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { CONTEXT_PANEL_ID } from "../task-panels/context-panel";
+import { setTopicsChat } from "../harness/decision-count";
+import { TOPICS_PANEL_ID, useCoordinatorQuestions } from "../harness/topic-store";
+import { coordinatorTopics } from "../harness/topics";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
 import { catchStrayFileDrag } from "../harness/stray-drop";
@@ -143,6 +146,19 @@ function TaskWorkspacePane({
 		openTaskPanel(conversationKey, CONTEXT_PANEL_ID, { activate: false });
 	}, [harness, conversationKey]);
 
+	// A coordinator's chat adds its Topics tab, which takes its questions off the dock above the composer.
+	// A phone viewport and fullscreen show no task dock, so there they stay above the composer.
+	useCoordinatorQuestions();
+	const coordinator = coordinatorTopics(task, conversationKey);
+	const topics = coordinator && !isNarrow && !immersive;
+	useEffect(() => {
+		if (!harness) return;
+		// Its tab is in front until the user picks another one here.
+		if (coordinator) openTaskPanel(conversationKey, TOPICS_PANEL_ID, { activate: false, front: true });
+		else closeTaskPanel(conversationKey, TOPICS_PANEL_ID);
+	}, [harness, conversationKey, coordinator]);
+	useEffect(() => setTopicsChat(conversationKey, topics), [conversationKey, topics]);
+
 	// The diff is an in-place overlay, so closing it reveals the already-mounted
 	// terminal instead of remounting it. Restore DOM focus explicitly; otherwise
 	// keyboard shortcuts such as Cmd+V stay on <body> and never reach ghostty.
@@ -230,6 +246,7 @@ function TaskWorkspacePane({
 									task={task}
 									onWake={wake}
 									shown={!joined.selected}
+									topics={topics}
 								/>
 							</TerminalCompanion>
 						)}
@@ -303,6 +320,7 @@ function TaskWorkspacePane({
 										onWake={wake}
 										terminalAgents
 										handoffSource={handoffSourceName(task, agents)}
+										topics={topics}
 									/>
 								)}
 							</div>

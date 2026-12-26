@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
 import { type AnswerChoice, composeAnswer } from "./question-answer";
 import { type LoadedPicture, pictureChanged, samePictures, storePictures } from "./question-pictures";
@@ -65,11 +66,16 @@ export class QuestionDesk {
 		return new Date(this.deps.clock.now()).toISOString();
 	}
 
-	/** The question is stored before the reply, so the id the agent gets is always one the user can answer. */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = []): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
+	/**
+	 * The question is stored before the reply, so the id the agent gets is always one the user can answer. `topic`, in a
+	 * coordinator's chat: the topic and task the call names, and the topic the stored question goes into.
+	 */
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string }): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
-		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures));
+		// The same words about another task, or in another named topic, are another question.
+		const sameSubject = (topicId = "") => !topic || ((!topic.id || topicId === topic.id) && threadOf(records, topicId)?.taskSeq === topic.task);
+		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures) && sameSubject(each.topicId));
 		if (same) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: same.id, repeated: true }) };
 		if (open.length >= MAX_OPEN_QUESTIONS) {
 			return { reply: Promise.resolve({ ok: false, error: `Not asked: ${open.length} of your questions already wait for the user (${open.map((each) => each.id).join(", ")}). Go on with what does not depend on them, or withdraw one that is no longer needed.` }) };
@@ -78,7 +84,9 @@ export class QuestionDesk {
 		// Before the record: a question is never open without what it shows.
 		const stored = storePictures(chat.dir, id, pictures);
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
-		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}) });
+		// Only for a question that is really asked: a repeated or refused one opens no topic.
+		const about = topic ? { topicId: topic.open(), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
+		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...about });
 		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);
@@ -111,6 +119,21 @@ export class QuestionDesk {
 		const { text, picks } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
 		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...(picks ? { picks } : {}) })) ? open.question : null;
+	}
+
+	/**
+	 * The agent records what the user decided in their own words; the question's text when this counts. No notice reaches
+	 * the agent: a waiting call gets it as its result, otherwise it is marked told.
+	 */
+	settleFromChat(chat: QuestionChat, id: string, text: string, quotedFrom?: string): string | null {
+		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
+		if (!open) return null;
+		const waited = this.waits.has(keyOf(chat.key, id));
+		let told = "";
+		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice: (told = notice), fromChat: true, ...(quotedFrom ? { quotedFrom } : {}) }));
+		if (!settled) return null;
+		if (!waited) appendLedger(chat.dir, { type: "question-told", at: this.at(), notice: told });
+		return open.question;
 	}
 
 	/** The user closes the question unanswered; its text when this did it. */
@@ -303,7 +326,7 @@ export class QuestionDesk {
 		return questionState(readLedger(dir));
 	}
 
-	private read(chat: QuestionChat): LedgerRecord[] {
+	private read(chat: QuestionChat): readonly LedgerRecord[] {
 		return adoptLegacyQuestion(chat.dir, readLedger(chat.dir));
 	}
 }

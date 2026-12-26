@@ -12,7 +12,8 @@ import { parseDelay } from "../shared/duration";
 import { parseScheduleAt } from "../shared/schedule-at";
 import { DIGEST_MAX_ENTRIES, type TaskWatchItem, unhandledWatchChanges, unseenEntries, type WatchSighting } from "../shared/task-watch-attention";
 import { renderObligations } from "../shared/task-watch-obligations";
-import { isCoordinatorTask, type Task } from "../shared/types";
+import { isCoordinatorTask, type GlobalSettings, type Task } from "../shared/types";
+import { topicsOn } from "../shared/coordinator-questions";
 import type { HarnessTaskWatchCall, HarnessTaskWatchDigestCall, HarnessTaskWatchHost, HarnessTaskWatchReply } from "./harness/task-watch-tool";
 import { createLogger } from "./logger";
 
@@ -40,6 +41,11 @@ export type LiveTaskLookup = () => Promise<Task | null>;
 /** Whether a conversation of `task` may watch its delegated tasks: a coordinator's own code, its primary chat. */
 export function taskWatchAllowed(task: Task, speaksForTask: boolean): boolean {
 	return isCoordinatorTask(task) && !task.foreignCode && speaksForTask;
+}
+
+/** Whether that conversation has topics too: the user keeps them on. `settings` is read for a coordinator's only. */
+export function topicsAllowed(task: Task, speaksForTask: boolean, settings: () => GlobalSettings): boolean {
+	return taskWatchAllowed(task, speaksForTask) && topicsOn(settings().coordinatorQuestions);
 }
 
 /** `30m`, `2h`, `14:00`, `06:00Z` or an ISO time, as an ISO instant; the grammar of `dev3 message --at` plus delays. */

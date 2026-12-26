@@ -508,3 +508,24 @@ export function splitDev3Envelopes(text: string): Dev3Segment[] {
 	if (textFrom < text.length) segments.push({ kind: "text", text: text.slice(textFrom) });
 	return segments;
 }
+
+/**
+ * What the user wrote now in `text`, piece by piece: the words around the envelopes, the newest part of each review
+ * thread when it is theirs (the rest travelled before), and their artifact message.
+ */
+export function userOwnWords(text: string): string[] {
+	return splitDev3Envelopes(text)
+		.flatMap((segment) => {
+			// An envelope that did not parse is text to the split: nobody can say whose words are in it.
+			if (segment.kind === "text") return /^<(?:reviews>|dev3-)/m.test(segment.text) ? [] : [segment.text];
+			if (segment.kind === "artifact-message") return [segment.body];
+			if (segment.kind !== "reviews") return [];
+			return segment.reviews.flatMap(({ github, comment, replies }) => {
+				const last = replies[replies.length - 1];
+				if (last) return last.author === "user" ? [last.body] : [];
+				return github ? [] : [comment];
+			});
+		})
+		.map((each) => each.trim())
+		.filter(Boolean);
+}

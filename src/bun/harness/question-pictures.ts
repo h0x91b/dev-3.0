@@ -56,13 +56,13 @@ function recorded(records: readonly LedgerRecord[], id: string): LedgerPicture[]
 }
 
 /** Whether question `id` shows these very pictures: the same names over new images are a new question. */
-export function samePictures(records: LedgerRecord[], id: string, pictures: readonly LoadedPicture[]): boolean {
+export function samePictures(records: readonly LedgerRecord[], id: string, pictures: readonly LoadedPicture[]): boolean {
 	const shown = recorded(currentConversation(records), id);
 	return shown.length === pictures.length && shown.every((each, index) => each.sha256 === pictures[index].sha256);
 }
 
 /** The file of picture `index`, and where dev3's copy of what the user saw is, or why it is gone, when that file is not it any more. */
-export function pictureChanged(dir: string, records: LedgerRecord[], id: string, index: number): { path: string; changed?: string } | null {
+export function pictureChanged(dir: string, records: readonly LedgerRecord[], id: string, index: number): { path: string; changed?: string } | null {
 	const picture = recorded(currentConversation(records), id)[index];
 	if (!picture) return null;
 	let same = false;
@@ -78,10 +78,10 @@ export function pictureChanged(dir: string, records: LedgerRecord[], id: string,
 }
 
 /** The file the agent named for picture `index`. */
-export const questionPictureFile = (records: LedgerRecord[], id: string, index: number): string | undefined => recorded(currentConversation(records), id)[index]?.file;
+export const questionPictureFile = (records: readonly LedgerRecord[], id: string, index: number): string | undefined => recorded(currentConversation(records), id)[index]?.file;
 
 /** Picture `index` as a `data:` URL; null when the question has none there or the copy is gone, `removed` when dev3 took it. */
-export async function readQuestionPicture(dir: string, records: LedgerRecord[], id: unknown, index: unknown): Promise<HarnessPictureRead> {
+export async function readQuestionPicture(dir: string, records: readonly LedgerRecord[], id: unknown, index: unknown): Promise<HarnessPictureRead> {
 	if (typeof id !== "string" || !Number.isInteger(index) || !recorded(currentConversation(records), id)[index as number]) return null;
 	try {
 		const bytes = await readFile(copyPath(dir, id, index as number));

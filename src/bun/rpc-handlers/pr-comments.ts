@@ -243,14 +243,14 @@ function addressedChat(task: Task, conversation: string | undefined): { to: Task
  * in and run while they watch. Holding it for a quiet pane made the button look
  * broken — nothing appeared, and people re-clicked or pasted by hand (#1495 fallout).
  */
-async function sendAgentMessageNow(params: { taskId: string; projectId: string; text: string; conversation?: string }): Promise<SentAgentMessage> {
+async function sendAgentMessageNow(params: { taskId: string; projectId: string; text: string; conversation?: string; composed?: true }): Promise<SentAgentMessage> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 	const { to, target } = addressedChat(task, params.conversation);
 	// `origin: "user"` is provable here and only here-and-alike: this handler exists
 	// solely to serve a click in the app's own UI. Nothing infers it from the null
 	// sender, which dev3 hand-offs also have.
-	return sentAgentMessage(await sendMessageImmediately(to, params.text, target, null, { hold: false, origin: "user" }));
+	return sentAgentMessage(await sendMessageImmediately(to, params.text, target, null, { hold: false, origin: "user", ...(params.composed === true ? { composed: true } : {}) }));
 }
 
 export const prCommentsHandlers = {

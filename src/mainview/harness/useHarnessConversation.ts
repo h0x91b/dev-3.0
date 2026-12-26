@@ -1,3 +1,4 @@
+import { coordinatorQuestions } from "../../shared/coordinator-questions";
 import type { Dev3Mode } from "../../shared/dev3-agent";
 import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,12 +16,16 @@ import type {
 	HarnessTranscriptMessage,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import type { GlobalSettings } from "../../shared/types";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 import { useWaitingCards } from "./waiting-cards";
+import { subscribeReads } from "./discussion-store";
+import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
+import { waitingTopicCount } from "./topics";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -362,8 +367,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			// So do discussions: an answer may come after its turn ended here.
 			if (event.kind === "discussions") {
-				const { discussions } = event;
-				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
+				const { discussions, finishedTopics } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions, finishedTopics } } : current));
 				return;
 			}
 			// And subagents: they outlive the turn that started them.
@@ -523,11 +528,31 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		return () => window.removeEventListener(CHOICE_EVENT, onChoice);
 	}, [projectId, taskId]);
 
+	// The host lists topics only while they are on: a change of that setting, once saved, reads the conversation again.
+	const questionsRead = useRef(coordinatorQuestionsNow());
+	useEffect(() => {
+		const onSettings = (event: Event) => {
+			const next = coordinatorQuestions((event as CustomEvent<GlobalSettings>).detail.coordinatorQuestions);
+			// The conversation may have been read before this window knew the setting.
+			if (next === questionsRead.current && next === coordinatorQuestionsNow()) return;
+			questionsRead.current = next;
+			void reload();
+		};
+		window.addEventListener("rpc:globalSettingsUpdated", onSettings);
+		return () => window.removeEventListener("rpc:globalSettingsUpdated", onSettings);
+	}, [reload]);
+
 	const waitingCards = useWaitingCards(projectId, taskId).length;
+	// The window may learn the setting after the conversation was read: the topics count from then on.
+	const questionsShow = useCoordinatorQuestions();
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
-		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation) + waitingCards);
-	}, [state, taskId, waitingCards]);
+		if (state.status !== "ready") return;
+		const { conversation } = state;
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, conversation.questions.open.length, waitingTopicCount(taskId, conversation));
+		publish();
+		return subscribeReads(publish);
+	}, [state, taskId, waitingCards, questionsShow]);
 
 	const setMode = useCallback(async (mode: Dev3Mode) => {
 		const revision = latestMode.current;

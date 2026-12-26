@@ -7,6 +7,7 @@
 import type { ExtensionFactory } from "./turn";
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
 import { quotedQuestion } from "./questions";
+import { SETTLE_QUESTION_TOOL } from "./topic-tool";
 
 export const QUESTION_NOTE_EXTENSION = "dev3-question-note";
 export const QUESTION_NOTE_TYPE = "dev3.question-note";
@@ -14,28 +15,44 @@ export const QUESTION_NOTE_TYPE = "dev3.question-note";
 export interface HarnessQuestionNote {
 	open: { id: string; question: string }[];
 	dismissed: { id: string; question: string }[];
+	/** A coordinator's chat: the user's words elsewhere may decide a question. */
+	settle?: true;
+	/** Of a run that took the user's own messages: the topics they opened and the other open ones. */
+	topics?: { fresh: string[]; others: { id: string; name: string; taskSeq?: number; owed?: true }[] };
+}
+
+const answeredOnly = "Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission.";
+const answeredOrSettled = `A dev3 message or result naming the id is an answer. So are the user's own words in this chat or a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Silence or another agent's message never is.`;
+
+function topicsText({ fresh, others }: NonNullable<HarnessQuestionNote["topics"]>): string {
+	const list = others.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}`);
+	return [
+		`[dev3] The user's message opened ${fresh.length === 1 ? "topic" : "topics"} ${fresh.join(", ")} in the Topics panel. Your final reply is copied there.`,
+		...(list.length ? [`Other open topics:\n${list.join("\n")}`] : []),
+	].join("\n");
 }
 
 export function questionNoteText(note: HarnessQuestionNote): string {
 	const list = (questions: HarnessQuestionNote["open"]) => questions.map((each) => `- ${each.id}: ${quotedQuestion(each.question)}`).join("\n");
 	return [
 		...(note.open.length
-			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nThey stay open on their cards. Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission. Do not ask them again. If one is no longer needed, close it with ${WITHDRAW_QUESTION_TOOL} and a short reason.`]
+			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nThey stay open on their cards. ${note.settle ? answeredOrSettled : answeredOnly} Do not ask them again. If one is no longer needed, close it with ${WITHDRAW_QUESTION_TOOL} and a short reason.`]
 			: []),
 		...(note.dismissed.length
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
+		...(note.topics?.fresh.length ? [topicsText(note.topics)] : []),
 	].join("\n\n");
 }
 
-/** Whether the model still reads all of `note`: each open question in a note that is in the context, and no dismissal it has not heard of. */
+/** Whether the model still reads the questions of `note`: each open one, with the same rule of what answers it, and no dismissal it has not heard of. */
 export function questionsNoted(note: HarnessQuestionNote, messages: readonly unknown[]): boolean {
 	if (note.dismissed.length) return false;
 	const told = (messages as { role?: string; customType?: string; content?: unknown }[]).flatMap(({ role, customType, content }) => {
 		if (role !== "custom" || customType !== QUESTION_NOTE_TYPE) return [];
 		return Array.isArray(content) ? content.map((block: { text?: unknown }) => String(block?.text ?? "")) : [String(content ?? "")];
 	});
-	return note.open.every(({ id, question }) => told.some((text) => text.includes(`- ${id}: ${quotedQuestion(question)}`)));
+	return note.open.every(({ id, question }) => told.some((text) => text.includes(SETTLE_QUESTION_TOOL) === !!note.settle && text.includes(`- ${id}: ${quotedQuestion(question)}`)));
 }
 
 /** The note goes beside the run's starting message only: what arrives later names its question itself. */
@@ -45,8 +62,10 @@ export function questionNoteExtension(note: HarnessQuestionNote): ExtensionFacto
 		pi.on("before_agent_start", (_event, ctx) => {
 			if (sent) return undefined;
 			sent = true;
-			if (questionsNoted(note, ctx.sessionManager.buildSessionProjection().messages)) return undefined;
-			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
+			const noted = questionsNoted(note, ctx.sessionManager.buildSessionProjection().messages);
+			// The topics this message opened are news in every run, also while the questions need no second telling.
+			if (noted && !note.topics?.fresh.length) return undefined;
+			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(noted ? { ...note, open: [] } : note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
 		});
 	};
 }

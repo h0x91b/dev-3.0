@@ -8,6 +8,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
+import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
 
@@ -36,12 +37,13 @@ export interface OpenQuestion extends HarnessQuestion {
 	deadline?: string;
 }
 
+/** Shared between callers: read only. */
 export interface QuestionState {
 	/** Oldest first. */
-	open: OpenQuestion[];
-	settled: HarnessSettledQuestion[];
+	readonly open: readonly OpenQuestion[];
+	readonly settled: readonly HarnessSettledQuestion[];
 	/** What the agent has not been told. */
-	notices: QuestionNotice[];
+	readonly notices: readonly QuestionNotice[];
 }
 
 interface Entry extends OpenQuestion {
@@ -49,10 +51,19 @@ interface Entry extends OpenQuestion {
 	recorded?: true;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[] };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; fromChat?: true };
 }
 
-export function questionState(records: LedgerRecord[]): QuestionState {
+/** The last state of each records array: a reader hands out the same one until the ledger changes. */
+const states = new WeakMap<readonly LedgerRecord[], QuestionState>();
+
+export function questionState(records: readonly LedgerRecord[]): QuestionState {
+	let state = states.get(records);
+	if (!state) states.set(records, (state = buildState(records)));
+	return state;
+}
+
+function buildState(records: readonly LedgerRecord[]): QuestionState {
 	const current = currentConversation(records);
 	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 	const entries = new Map<string, Entry>();
@@ -73,7 +84,7 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}) });
+			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}) });
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) entry.settled.notice = record.notice;
@@ -84,14 +95,16 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.fromChat ? { fromChat: true as const } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
 	}
-	const state: QuestionState = { open: [], settled: [], notices: [] };
+	const state = { open: [] as OpenQuestion[], settled: [] as HarnessSettledQuestion[], notices: [] as QuestionNotice[] };
+	const topicOf = topicResolver(records);
 	for (const entry of entries.values()) {
 		if (dropped.has(entry.id)) continue;
+		if (entry.topicId) entry.topicId = topicOf(entry.topicId);
 		const { recorded: _recorded, waited, timeout, settled, ...question } = entry;
 		const about = { id: entry.id, toolCallId: entry.toolCallId, question: entry.question, waited };
 		if (!settled) {
@@ -107,6 +120,8 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 			...(entry.items ? { items: entry.items } : {}),
 			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
 			...(settled.picks ? { picks: settled.picks } : {}),
+			...(entry.topicId ? { topicId: entry.topicId, question: entry.question } : {}),
+			...(settled.fromChat ? { fromChat: true as const } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
 		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}) });
@@ -115,7 +130,7 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 }
 
 /** The question an older dev3 left waiting gets a record of its own, so any later run may go beside it. */
-export function adoptLegacyQuestion(dir: string, records: LedgerRecord[]): LedgerRecord[] {
+export function adoptLegacyQuestion(dir: string, records: readonly LedgerRecord[]): readonly LedgerRecord[] {
 	const waiting = legacyQuestion(records);
 	if (!waiting) return records;
 	const current = currentConversation(records);
@@ -140,7 +155,7 @@ function answerOpening(id: string): string {
  * Answers the newest run took and died with, while pi's session never got them: they must go again, under a new notice
  * id. Any other message is delivered at most once; the user's answer is not theirs to lose.
  */
-export function lostAnswers(records: LedgerRecord[], sessionFile: string | null): string[] {
+export function lostAnswers(records: readonly LedgerRecord[], sessionFile: string | null): string[] {
 	const run = latestRun(records);
 	if (!run || run.planned || (run.end && run.end.outcome !== "interrupted" && run.end.outcome !== "error")) return [];
 	const taken = new Set([...(run.start.inbox ?? []), ...run.steers]);
@@ -154,7 +169,7 @@ export function lostAnswers(records: LedgerRecord[], sessionFile: string | null)
 }
 
 /** A notice whose last run never reached the model: sending it again by itself would end the same way. */
-export function noticeRefused(records: LedgerRecord[], notice: string): boolean {
+export function noticeRefused(records: readonly LedgerRecord[], notice: string): boolean {
 	const run = latestRun(records);
 	return !!run?.end && (run.end.promptSent === false || run.end.outcome === "refused") && !!run.start.inbox?.includes(notice);
 }

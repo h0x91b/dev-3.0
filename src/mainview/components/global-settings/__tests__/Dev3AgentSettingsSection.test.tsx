@@ -19,7 +19,7 @@ const baseSettings: GlobalSettings = {
 
 function renderSection(settings: Partial<GlobalSettings>, onChange = vi.fn(), onAutoCopy = vi.fn()) {
 	const view = render(
-		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} />,
+		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} onCoordinatorQuestionsChange={vi.fn()} />,
 		{ wrapper: I18nProvider },
 	);
 	return { onChange, onAutoCopy, ...view };

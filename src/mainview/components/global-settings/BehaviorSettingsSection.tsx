@@ -164,7 +164,7 @@ interface BehaviorSettingsSectionProps {
 	globalSettings: GlobalSettings;
 	tipsResetDone: boolean;
 	onDefaultDiffViewModeChange: (mode: "split" | "unified" | "auto") => void;
-	/** True = centred popup, false = the docked right-hand artifact panel. */
+	/** True = centred popup, false = the docked artifact panel. */
 	onOpenArtifactsInPopupToggle: (enabled: boolean) => void;
 	onArtifactTemplateChange: (mode: ArtifactTemplateMode) => void;
 	/** Blank string = the default `~/.dev3.0` folder. */

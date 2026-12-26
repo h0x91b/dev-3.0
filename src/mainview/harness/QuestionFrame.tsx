@@ -21,13 +21,16 @@ export interface QuestionCardProps {
 	taskId: string;
 	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
 	docked?: boolean;
+	/** Nothing can be answered here: the controls are disabled, with no Send and no Dismiss. */
+	readOnly?: boolean;
 }
 
 export const ANSWER_CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 const ANSWER_FIELD_MAX_PX = 128;
 
-export const questionHeadingId = (question: HarnessQuestion): string => `harness-question-${question.toolCallId}`;
-export const questionHintId = (question: HarnessQuestion): string => `${questionHeadingId(question)}-wait`;
+/** `id`: the card's own `useId`, as one question may be drawn twice. */
+export const questionHeadingId = (id: string): string => `${id}-heading`;
+export const questionHintId = (id: string): string => `${id}-wait`;
 
 /** What answering now means for the agent: it waits until a time, went on already, or works meanwhile. */
 export function useQuestionHint(question: HarnessQuestion, running: boolean): string | null {
@@ -40,7 +43,7 @@ export function useQuestionHint(question: HarnessQuestion, running: boolean): st
 }
 
 /** One line that grows with the text: the kit's tall textarea would push the question out of the docked card. */
-export function AnswerField({ value, onChange, onKeyDown, label, describedBy, placeholder, testId, inputRef }: { value: string; onChange: (value: string) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void; label: string; describedBy?: string; placeholder: string; testId: string; inputRef?: Ref<HTMLTextAreaElement | null> }) {
+export function AnswerField({ value, onChange, onKeyDown, label, describedBy, placeholder, testId, inputRef, disabled }: { disabled?: boolean; value: string; onChange: (value: string) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void; label: string; describedBy?: string; placeholder: string; testId: string; inputRef?: Ref<HTMLTextAreaElement | null> }) {
 	const field = useRef<HTMLTextAreaElement>(null);
 	useImperativeHandle<HTMLTextAreaElement | null, HTMLTextAreaElement | null>(inputRef, () => field.current, []);
 	useLayoutEffect(() => {
@@ -60,6 +63,7 @@ export function AnswerField({ value, onChange, onKeyDown, label, describedBy, pl
 			aria-label={label}
 			aria-describedby={describedBy}
 			placeholder={placeholder}
+			disabled={disabled}
 			className="!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none"
 			data-testid={testId}
 		/>
@@ -67,9 +71,9 @@ export function AnswerField({ value, onChange, onKeyDown, label, describedBy, pl
 }
 
 /** What every open question's card shares: its kind, the question, the actions pinned in the dock, Dismiss and the hint. */
-export function QuestionFrame({ question, projectId, taskId, docked = false, hint, actions, state, children }: Pick<QuestionCardProps, "question" | "projectId" | "taskId" | "docked"> & { hint: string | null; actions: ReactNode; state: ReturnType<typeof useQuestionActions>; children?: ReactNode }) {
+export function QuestionFrame({ id, question, projectId, taskId, docked = false, readOnly = false, hint, actions, state, children }: Pick<QuestionCardProps, "question" | "projectId" | "taskId" | "docked" | "readOnly"> & { id: string; hint: string | null; actions: ReactNode; state: ReturnType<typeof useQuestionActions>; children?: ReactNode }) {
 	const t = useT();
-	const headingId = questionHeadingId(question);
+	const headingId = questionHeadingId(id);
 	const { sending, error, dismiss } = state;
 	const failure = error && (
 		<p role="alert" className="mt-2 text-xs text-danger">
@@ -84,6 +88,12 @@ export function QuestionFrame({ question, projectId, taskId, docked = false, hin
 				{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
 				{t("harness.questionHeading")}
 			</h4>
+			{/* A Topics card, which is not docked, already shows the context where the question was asked. */}
+			{docked && question.context && (
+				<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2 text-pretty" data-testid="harness-question-context">
+					<TaskRefText text={question.context} pathLinks={false} />
+				</p>
+			)}
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
 				<TaskRefText text={question.question} pathLinks={false} />
 			</p>
@@ -91,14 +101,14 @@ export function QuestionFrame({ question, projectId, taskId, docked = false, hin
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}
 			<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
-				{actions}
-				{dismiss && (
+				{!readOnly && actions}
+				{!readOnly && dismiss && (
 					<button type="button" disabled={sending} title={t("harness.questionDismissHint")} onClick={() => void dismiss()} className={`ghost ms-auto ${ANSWER_CONTROL}`} data-testid="harness-question-dismiss">
 						{t("harness.questionDismiss")}
 					</button>
 				)}
 				{hint && (
-					<p id={questionHintId(question)} className="basis-full text-xs text-fg-3 text-pretty" data-testid="harness-question-wait">
+					<p id={questionHintId(id)} className="basis-full text-xs text-fg-3 text-pretty" data-testid="harness-question-wait">
 						{hint}
 					</p>
 				)}

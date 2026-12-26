@@ -38,6 +38,7 @@ import { toast } from "../toast";
 import type { UpdateChannel } from "../../shared/update-channel";
 import { LOG_RETENTION_CHANGED_MESSAGE, type LogRetentionChoice } from "../../shared/log-retention";
 import type { SettingsPresetTarget } from "../state";
+import type { CoordinatorQuestions } from "../../shared/coordinator-questions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { applySimplifyViewPreset, unapplySimplifyViewPreset } from "../hidden-controls";
 import {
@@ -864,6 +865,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleCoordinatorQuestionsChange = useCallback(
+		(value: CoordinatorQuestions) => {
+			persistSettingChange({ coordinatorQuestions: value });
+		},
+		[persistSettingChange],
+	);
+
 	const handleTelemetryToggle = useCallback(
 		(disabled: boolean) => {
 			// Silence the live channels before anything else, so the write that
@@ -1194,6 +1202,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleInstallDev3Cli,
 		handleHarnessResponseStyleChange,
 		handleHarnessAutoCopyToggle,
+		handleCoordinatorQuestionsChange,
 		handleLogRetentionChange,
 		handleNewTaskTerminalBackendChange,
 		handleOpenArtifactsInPopupToggle,

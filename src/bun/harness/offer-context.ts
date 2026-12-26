@@ -16,7 +16,7 @@ export interface ChatOfferContext {
 	approval: string | null;
 }
 
-export function chatOfferContext(taskId: string, records: LedgerRecord[]): ChatOfferContext {
+export function chatOfferContext(taskId: string, records: readonly LedgerRecord[]): ChatOfferContext {
 	const unreached = new Set<string>();
 	for (const record of records) {
 		if (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused")) unreached.add(record.runId);
@@ -36,7 +36,7 @@ export function chatOfferContext(taskId: string, records: LedgerRecord[]): ChatO
 }
 
 /** The questions a message could answer, by the id its card answers with. */
-export function openQuestions(records: LedgerRecord[]): { id: string; text: string }[] {
+export function openQuestions(records: readonly LedgerRecord[]): { id: string; text: string }[] {
 	return questionState(records).open.map(({ id, question }) => ({ id, text: question }));
 }
 

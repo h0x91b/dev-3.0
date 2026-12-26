@@ -5,6 +5,7 @@ import type { ShellFlavor } from "../posix-shell";
 import type { FavoriteAgentConfig } from "./coding-agents";
 import type { LogRetentionValue } from "../log-retention";
 import type { HarnessResponseStyle } from "../harness-response-style";
+import type { CoordinatorQuestions } from "../coordinator-questions";
 
 // ---- External Apps ("Open in...") ----
 
@@ -183,6 +184,8 @@ export interface GlobalSettings {
 	harnessResponseStyle?: HarnessResponseStyle;
 	/** A finished selection of dev3 conversation text goes on the clipboard as plain text; absent = on. */
 	harnessAutoCopySelection?: boolean;
+	/** Where a coordinator's questions show; absent = "chat", with no topics. Read it through `topicsOn`. */
+	coordinatorQuestions?: CoordinatorQuestions;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

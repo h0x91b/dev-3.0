@@ -592,8 +592,9 @@ export interface ReviewPromptEntry {
 	replies?: Pick<ReviewReply, "author" | "body">[];
 }
 
+/** On one line: a tag that breaks over lines is read as plain text (`splitDev3Envelopes`). */
 function escapeAttribute(value: string): string {
-	return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+	return value.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
 /**

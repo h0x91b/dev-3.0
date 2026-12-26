@@ -14,6 +14,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
+2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.
+
 2026-12-25 — The user's own terminal in a dev3 task opens from the Session bar; its tabs join the one row, which stays hidden without one. Rejected: a row always visible, a dock tab. `user-terminal-in-dev3-tasks`.
 
 2026-12-25 — In a dev3 Agent task an artifact opens as the popup; its button docks it for all of them (§5). Record `artifacts-open-as-popup-in-dev3-agent`.
@@ -728,3 +730,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-25 — Permission cards and unsent task messages stay inline; while one is out of view, the question dock names it on one line (request above the question, message under it). A click goes there, never answers; only a message can be put away. The Session panel lists the same. Rejected: a second bar, the cards themselves in the dock. `waiting-cards-in-the-question-bar`.
 2026-12-26 — dev3 chat: a run of work is a story, one line per step in the thought's first sentence, instead of a row per thought and a tool group. Rejected: one summary block, a flat log, a time strip. `agent-runs-as-a-story`.
 2026-12-26 — Any picture a dev3 chat holds (replies, questions, sent, generated) opens in the task's media viewer and is filed in Media unannounced; comments go to the chat that showed it. Rejected: marker tools in a second, chat-only viewer. `inline-media-in-the-media-viewer`.
+2026-12-24 — Coordinator chat: a Topics tab holds its questions and the user's own threads; a card is headed by its task, one Reply. Off by default; a setting picks cards, Topics or both; an answer recorded from chat says so. Rejected: a full-width messenger. `coordinator-topics`.

@@ -6,7 +6,9 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
 import { CONTEXT_PANEL_ID, ContextPanel } from "./context-panel";
-import { decisionCount, subscribeDecisionCounts } from "../harness/decision-count";
+import { decisionCount, subscribeDecisionCounts, topicCount } from "../harness/decision-count";
+import { coordinatorTopics } from "../harness/topics";
+import { TOPICS_PANEL_ID, TopicsPanel } from "./topics-panel";
 import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
@@ -38,6 +40,16 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: ContextPanel,
 					closable: false,
 					openable: isDev3Variant,
+				});
+				// A coordinator's threads with the user, right after Context.
+				pluginCtx.taskPanels.register({
+					id: TOPICS_PANEL_ID,
+					order: -4,
+					title: (t) => t("topics.title"),
+					component: TopicsPanel,
+					closable: false,
+					openable: coordinatorTopics,
+					badge: { count: topicCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("topics.badge", count) },
 				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({

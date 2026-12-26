@@ -1007,6 +1007,8 @@ const common = {
 	"taskDock.openPanel": "Abrir un panel",
 	"taskDock.hide": "Ocultar los paneles laterales",
 	"taskDock.show": "Mostrar los paneles laterales",
+	"taskDock.moveLeft": "Mover los paneles a la izquierda",
+	"taskDock.moveRight": "Mover los paneles a la derecha",
 	"taskDock.showUnseen": "Mostrar paneles laterales: hay algo nuevo",
 	"taskDock.showWaiting_one": "{count} en espera",
 	"taskDock.showWaiting_many": "{count} en espera",

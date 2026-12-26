@@ -80,7 +80,7 @@ function noticesOf(ids: ReadonlySet<string>, { records, log }: DiscussionSource)
  * or as dev3 writes them now, which also finds one inside a longer text. Nothing is told from what a text looks like.
  */
 function wordsFinder(ids: ReadonlySet<string>, source: DiscussionSource): (text: string) => string[] {
-	const exact = threadsIn(source.records).filter((thread) => ids.has(thread.id)).flatMap((thread) => thread.messages.flatMap((message, index) => (message.from === "user" ? [discussionText(thread, index).trim()] : [])));
+	const exact = threadsIn(source.records).filter((thread) => ids.has(thread.id)).flatMap((thread) => thread.messages.flatMap((message, index) => (message.from === "user" ? [discussionText(thread, index).trim(), discussionText(thread, index, [], false).trim()] : [])));
 	const notices = noticesOf(ids, source);
 	const recorded = (sent: readonly string[]): InboxLogRecord[][] => {
 		const found = sent.map((id) => source.log.get(id));
@@ -113,7 +113,12 @@ export function planErase(entries: readonly StoredEntry[], source: DiscussionSou
 	const plan = new Map<string, Erasure>();
 	if (ids.size === 0) return plan;
 	const find = wordsFinder(ids, source);
-	const known = new Set(source.records.flatMap((record) => (record.type === "discussion-opened" ? [record.id] : [])));
+	// Topics are threads too: an answer in one is no stray call.
+	const known = new Set(source.records.flatMap((record) => {
+		if (record.type === "discussion-opened" || record.type === "topic-opened") return [record.id];
+		if (record.type === "run-start") return (record.topics ?? []).map((topic) => topic.id);
+		return record.type === "steer" && record.topic ? [record.topic.id] : [];
+	}));
 	const starts = source.records.flatMap((record) => (record.type === "run-start" ? [{ runId: record.runId, at: Date.parse(record.at) }] : []));
 	const set = (entry: StoredEntry, erasure: Erasure) => entry.id && plan.set(entry.id, erasure);
 	const names = (call: Block, stray: boolean) => call.name === DISCUSSION_TOOL && (ids.has(String(call.arguments?.discussionId)) || (stray && !known.has(String(call.arguments?.discussionId))));
@@ -404,4 +409,4 @@ export function hideRemovedWords(dir: string): (text: string) => string {
 }
 
 /** The current conversation's removed threads whose text is still stored. */
-export const waitingToErase = (records: LedgerRecord[]): string[] => [...removedDiscussions(currentConversation(records))].flatMap(([id, { erased }]) => (erased ? [] : [id]));
+export const waitingToErase = (records: readonly LedgerRecord[]): string[] => [...removedDiscussions(currentConversation(records))].flatMap(([id, { erased }]) => (erased ? [] : [id]));
