@@ -81,6 +81,23 @@ export function parseAwsProfiles(text: string, style: "config" | "credentials"):
 	return profiles;
 }
 
+/**
+ * What `aws sso login` needs for `profile`: the profile itself, or the one its `source_profile` chain gets its credentials
+ * from, and the SSO session behind it, which profiles share. Null when no SSO is involved.
+ */
+export function awsSsoLogin(configText: string, profile: string): { profile: string; session: string } | null {
+	const all = sections(configText);
+	const seen = new Set<string>();
+	for (let name: string | undefined = profile; name && !seen.has(name); ) {
+		seen.add(name);
+		const keys: Map<string, string> | undefined = all.find(({ header }) => (name === "default" && header === "default") || /^profile\s+(.+)$/.exec(header)?.[1].trim() === name)?.keys;
+		const session = keys?.get("sso_session") ?? keys?.get("sso_start_url");
+		if (session) return { profile: name, session };
+		name = keys?.get("source_profile");
+	}
+	return null;
+}
+
 /** How a user-chosen file is read: `[profile x]` headers or any `region`/`sso_*` key make it a config file. */
 export function awsFileStyle(text: string): "config" | "credentials" {
 	const all = sections(text);

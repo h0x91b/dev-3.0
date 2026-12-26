@@ -1,0 +1,152 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readAwsSignInOutput } from "../../../shared/aws-sign-in";
+import { type AwsSignInDeps, AwsSignIns } from "../aws-sign-in";
+
+const CONFIG = `
+[profile bedrock]
+sso_session = corp
+[profile role]
+source_profile = bedrock
+role_arn = arn:aws:iam::111111111111:role/x
+[profile other]
+sso_session = elsewhere
+[profile static]
+region = us-west-2
+[sso-session corp]
+sso_start_url = https://corp.invalid/start
+`;
+const DEVICE = "Browser will not be automatically opened.\nPlease visit the following URL:\n\nhttps://corp.invalid/device\n\nThen enter the code:\n\nABCD-EFGH\n\nAlternatively:\nhttps://corp.invalid/device?user_code=ABCD-EFGH\n";
+
+let home: string;
+beforeEach(() => {
+	home = mkdtempSync(join(tmpdir(), "dev3-aws-sign-in-"));
+	mkdirSync(join(home, ".aws"));
+	writeFileSync(join(home, ".aws", "config"), CONFIG);
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+/** Accounts are named after their profile. Each started `aws` prints what it is told and ends when the test says so. */
+function signIns(over: Partial<AwsSignInDeps> = {}) {
+	const started: { command: string[]; print: (text: string) => void; end: (exit: number) => void; killed: boolean }[] = [];
+	const resumed: string[] = [];
+	const host = new AwsSignIns({
+		profile: (accountId) => ({ name: accountId }),
+		findCli: async () => "/bin/aws",
+		spawn: (command) => {
+			let out!: ReadableStreamDefaultController<Uint8Array>;
+			const stdout = new ReadableStream<Uint8Array>({ start: (controller) => void (out = controller) });
+			const stderr = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+			let exit!: (code: number) => void;
+			const exited = new Promise<number>((resolve) => (exit = resolve));
+			const run = { command, killed: false, print: (text: string) => out.enqueue(new TextEncoder().encode(text)), end: (code: number) => (out.close(), exit(code)) };
+			started.push(run);
+			return { stdout, stderr, exited, kill: () => ((run.killed = true), run.end(143)) };
+		},
+		resume: async ({ taskId }) => resumed.push(taskId) > 0,
+		changed: () => {},
+		hasBrowser: () => true,
+		userIdleSeconds: async () => 3,
+		home,
+		...over,
+	});
+	return { host, started, resumed };
+}
+const chat = (taskId: string) => ({ projectId: "p1", taskId, runId: `run-${taskId}` });
+
+describe("signing in to AWS for chats whose session ended", () => {
+	it("opens one sign-in for every chat on the session, and lets only those go on once it succeeds", async () => {
+		const { host, started, resumed } = signIns();
+		await host.sessionEnded(chat("a"), "bedrock", false);
+		await host.sessionEnded(chat("b"), "role", false);
+		await host.sessionEnded(chat("c"), "other", false);
+		expect(started.map(({ command }) => command)).toEqual([["/bin/aws", "sso", "login", "--profile", "bedrock"], ["/bin/aws", "sso", "login", "--profile", "other"]]);
+		started[0].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["a", "b"]));
+		expect(host.state("bedrock")).toBeNull();
+		expect(host.state("other")).toMatchObject({ phase: "running" });
+	});
+
+	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
+		const { host, started } = signIns();
+		await host.sessionEnded(chat("a"), "bedrock", true);
+		const away = signIns({ userIdleSeconds: async () => 3_600 });
+		await away.host.sessionEnded(chat("a"), "bedrock", false);
+		const headless = signIns({ hasBrowser: () => false });
+		await headless.host.sessionEnded(chat("a"), "bedrock", false);
+		expect([started, away.started, headless.started]).toEqual([[], [], []]);
+	});
+
+	it("gives another device a link and a code, also with an AWS CLI that knows no device flag", async () => {
+		const { host, started, resumed } = signIns();
+		await host.start(chat("a"), "bedrock", false);
+		expect(started[0].command.slice(-2)).toEqual(["--no-browser", "--use-device-code"]);
+		started[0].print("Unknown options: --use-device-code\n");
+		started[0].end(252);
+		await vi.waitFor(() => expect(started).toHaveLength(2));
+		expect(started[1].command.slice(-1)).toEqual(["--no-browser"]);
+		started[1].print(DEVICE);
+		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "running", onHost: false, url: "https://corp.invalid/device?user_code=ABCD-EFGH", code: "ABCD-EFGH" }));
+		started[1].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["a"]));
+	});
+
+	it("sends nothing after a cancel, a failure or a sign-in nobody finished", async () => {
+		const { host, started, resumed } = signIns({ limitMs: 20 });
+		await host.start(chat("a"), "bedrock", true);
+		host.cancel("bedrock");
+		expect(started[0].killed).toBe(true);
+		expect(host.state("bedrock")).toBeNull();
+		await host.start(chat("a"), "bedrock", true);
+		started[1].end(1);
+		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error: "failed" }));
+		await host.start(chat("a"), "bedrock", true);
+		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error: "timeout" }));
+		expect(started[2].killed).toBe(true);
+		await host.start(chat("a"), "static", true);
+		expect(host.state("static")).toEqual({ phase: "failed", error: "no-sso-profile" });
+		expect(started).toHaveLength(3);
+		expect(resumed).toEqual([]);
+	});
+
+	it("starts no second attempt after a cancel, and opens none by itself for the next chat", async () => {
+		const { host, started } = signIns();
+		await host.start(chat("a"), "bedrock", false);
+		started[0].print("Unknown options: --use-device-code\n");
+		host.cancel("bedrock");
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(started).toHaveLength(1);
+		await host.sessionEnded(chat("b"), "bedrock", false);
+		expect(started).toHaveLength(1);
+		await host.start(chat("b"), "bedrock", true);
+		expect(started).toHaveLength(2);
+	});
+
+	it("goes on when the command ended though the browser it opened still holds its output", async () => {
+		const { host, resumed } = signIns({ spawn: () => ({ stdout: new ReadableStream(), stderr: new ReadableStream(), exited: Promise.resolve(0), kill: () => {} }) });
+		await host.start(chat("a"), "bedrock", true);
+		await vi.waitFor(() => expect(resumed).toEqual(["a"]), { timeout: 3_000 });
+	});
+
+	it("opens nothing after a cancel that came while it checked for the user, and forgets an old failure", async () => {
+		let answer!: (seconds: number) => void;
+		const { host, started } = signIns({ userIdleSeconds: () => new Promise((resolve) => (answer = resolve)) });
+		await host.start(chat("a"), "bedrock", true);
+		const next = host.sessionEnded(chat("b"), "bedrock", false);
+		host.cancel("bedrock");
+		answer(3);
+		await next;
+		expect(started).toHaveLength(1);
+		await host.start(chat("a"), "bedrock", true);
+		started[1].end(1);
+		await vi.waitFor(() => expect(host.state("bedrock")).toMatchObject({ phase: "failed" }));
+		await host.sessionEnded(chat("a"), "bedrock", true);
+		expect(host.state("bedrock")).toBeNull();
+	});
+
+	it("offers only the sign-in's own link, not one named in another notice", () => {
+		expect(readAwsSignInOutput(`${DEVICE}InsecureRequestWarning, see: https://example.org/usage.html\n`).url).toBe("https://corp.invalid/device?user_code=ABCD-EFGH");
+	});
+});

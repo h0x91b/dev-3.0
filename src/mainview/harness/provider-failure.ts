@@ -3,6 +3,7 @@ import type { TFunction } from "../i18n";
 
 /** One line for what went wrong, the same on the card, in the history and to a screen reader. */
 export function providerFailureTitle(t: TFunction, failure: HarnessProviderFailure): string {
+	if (failure.session === "aws-sso") return t("harness.awsSession");
 	const provider = failedProviderName(failure);
 	switch (failure.kind) {
 		case "sign-in": return failure.credential === "api_key" ? t("harness.failureKey", { provider }) : t("harness.failureSignIn", { provider });
@@ -16,6 +17,7 @@ export function providerFailureTitle(t: TFunction, failure: HarnessProviderFailu
 
 /** What the user can do about it. A time is named only when the provider gave one. */
 export function providerFailureHint(t: TFunction, locale: string, failure: HarnessProviderFailure, now = new Date()): string {
+	if (failure.session === "aws-sso") return t("harness.awsSessionHint");
 	const provider = failedProviderName(failure);
 	if (failure.retryAt) {
 		const at = new Date(failure.retryAt);

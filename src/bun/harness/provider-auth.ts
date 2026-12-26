@@ -127,6 +127,9 @@ export function catalogAuth(pi: Pi, runtime: Runtime, state: ProviderAuthState):
 	};
 }
 
+/** The AWS SDK's words, before any request goes out, for an SSO session that ended or never began; the last is AWS's own for one it closed. */
+const AWS_SESSION_ENDED = /\baws sso login\b|Session token not found or invalid/i;
+
 /** What one attempt showed of the provider's answer. */
 interface Seen {
 	status?: number;
@@ -239,7 +242,8 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 			const text = message.errorMessage ?? "";
 			const status = seen.status ?? (Number(/^(?:\D{0,40}\()?([45]\d\d)\b/.exec(text)?.[1]) || undefined);
 			const limit = limitKind({ ...seen, status }, text, api);
-			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected ? "sign-in" : status === 403 ? "access" : undefined));
+			const awsSession = api === "bedrock-converse-stream" && AWS_SESSION_ENDED.test(text);
+			const kind = awsSession ? "sign-in" : renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected ? "sign-in" : status === 403 ? "access" : undefined));
 			if (message.stopReason === "error" && kind) {
 				const at = kind === "rate-limit" || kind === "usage-limit" ? retryAt(seen) : undefined;
 				last = {
@@ -250,6 +254,7 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 					phase: output ? "during-reply" : "before-reply",
 					...(event ? { transport: api !== CODEX_API ? "http" : wsFailed(message) ? "websocket, then sse" : seen.headers ? "sse" : "websocket" } : {}),
 					...(renewal?.ok ? { renewal: "accepted" } : renewal && renewal.why !== "changed" ? { renewal: renewal.why } : {}),
+					...(awsSession ? { session: "aws-sso" } : {}),
 					...(at ? { retryAt: at } : {}),
 				};
 				message.diagnostics = [...(message.diagnostics ?? []), { type: DIAGNOSTIC, timestamp: Date.now(), details: { ...last } }];

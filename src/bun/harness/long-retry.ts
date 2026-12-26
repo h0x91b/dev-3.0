@@ -38,6 +38,8 @@ export interface LongRetryPlan {
 	/** When the turn that goes on began: its messages are all newer. */
 	origin: string;
 	notBefore?: number;
+	/** It goes on once the user has signed in to AWS again, never by the clock. */
+	afterSignIn?: true;
 }
 
 /** How the newest run goes on later, or null when it did not fail that way or holds nothing to go on from. */
@@ -52,12 +54,14 @@ export function longRetryPlan(records: readonly LedgerRecord[], messages: readon
 	// A `/compact` stores no message, and a message pi never stored waits in its own way (`unsent-prompt.ts`).
 	if (since(origin).length === 0) return null;
 	const worked = since(start.at).some((message) => message.role === "user" || (message.role === "assistant" && (!message.error || message.blocks.length > 0)));
-	const failed = end?.outcome === "error" && !end.stopCause && passesByItself(end.error ?? "", end.failure);
+	const errored = end?.outcome === "error" && !end.stopCause;
+	const afterSignIn = errored && end.failure?.session === "aws-sso";
+	const failed = errored && (afterSignIn || passesByItself(end.error ?? "", end.failure));
 	// A try that died with its worker or with dev3 before it did anything is one more failed try.
 	const lost = longRetry && !worked && (end ? end.outcome === "interrupted" && (end.stopCause === "unresponsive-worker" || end.stopCause === "worker-stopped") : !pidAlive(start.pid));
 	if (!failed && !lost) return null;
 	const notBefore = Date.parse(end?.failure?.retryAt ?? "");
-	return { runId: start.runId, origin, attempt: longRetry && !worked ? longRetry.attempt + 1 : 1, ...(notBefore ? { notBefore } : {}) };
+	return { runId: start.runId, origin, attempt: longRetry && !worked ? longRetry.attempt + 1 : 1, ...(notBefore ? { notBefore } : {}), ...(afterSignIn ? { afterSignIn } : {}) };
 }
 
 /** This computer's own addresses; empty while it has no network. It asks no one. */
