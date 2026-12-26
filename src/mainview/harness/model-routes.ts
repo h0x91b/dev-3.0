@@ -1,6 +1,6 @@
 import { type AccountLabelWords, accountLabel, type NamedAccount, signInOf } from "../../shared/harness-account-label";
 import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
-import { bedrockTwin, dev3ModelOrder } from "../../shared/agent-live-models";
+import { bedrockGeoRank, bedrockModelRegion, bedrockTwin, dev3ModelOrder, withoutRegionName } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
 import { compareVersions, gptClassOf, newestPerClaudeFamily, newestPerGptClass } from "./model-quick-list";
@@ -81,6 +81,39 @@ export function modelEntries(lists: readonly AccountModelList[], current: Curren
 		if (twins.length > 1) entry.hint = twins.some((other) => other !== entry && other.section === entry.section) ? entry.option.id : entry.section;
 	}
 	return all;
+}
+
+/** The same Bedrock model in every region the accounts list it for, `global` first; empty when there is no choice. */
+export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry | null): { geo: string | null; entry: ModelEntry }[] {
+	const base = entry && bedrockModelRegion(entry.option)?.base;
+	if (!base) return [];
+	const same = entries.flatMap((other) => {
+		const region = bedrockModelRegion(other.option);
+		return region?.base === base ? [{ geo: region.geo, entry: other }] : [];
+	});
+	return same.length > 1 ? same.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo)) : [];
+}
+
+/** The other regions one account lists this Bedrock model for. The bare id is left out: AWS refuses current models by it. */
+export function otherModelRegions<T extends HarnessModelRef>(listed: readonly T[], model: HarnessModelRef): { geo: string; model: T }[] {
+	const base = bedrockModelRegion(model)?.base;
+	return listed
+		.flatMap((other) => {
+			const region = bedrockModelRegion(other);
+			return region?.geo && region.base === base && other.id !== model.id ? [{ geo: region.geo, model: other }] : [];
+		})
+		.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
+}
+
+/** One row per Bedrock model, its region picked apart: the row is the current model's own, else in the region it runs in, else the first. */
+export function onePerRegionModel(entries: readonly ModelEntry[], current: ModelEntry | null): ModelEntry[] {
+	const geo = current && bedrockModelRegion(current.option)?.geo;
+	return entries.flatMap((entry) => {
+		const regions = regionEntries(entries, entry);
+		if (regions.length === 0) return [entry];
+		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? regions.find((region) => region.geo === geo) : undefined) ?? regions[0];
+		return shown.entry.key === entry.key ? [{ ...entry, label: withoutRegionName(entry.label) }] : [];
+	});
 }
 
 /**

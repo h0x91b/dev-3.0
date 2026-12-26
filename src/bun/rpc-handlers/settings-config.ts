@@ -593,10 +593,10 @@ async function setLogRetentionNow(params: LogRetentionRequest): Promise<GlobalSe
 /** Add or remove an (agentId, configId) pair in the global favorites list,
  *  applying the cap + LFU-then-LRU eviction server-side (single source of truth),
  *  then persist. Returns the updated settings so the renderer can sync. */
-async function toggleFavoriteAgent(params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null }): Promise<GlobalSettings> {
+async function toggleFavoriteAgent(params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null; account?: string | null }): Promise<GlobalSettings> {
 	log.info("→ toggleFavoriteAgent", { agentId: params.agentId, configId: params.configId, effort: params.harnessThinkingLevel ?? null });
 	const settings = await loadSettings();
-	const favorites = toggleFavorite(settings.favorites ?? [], params.agentId, params.configId, Date.now(), params.harnessThinkingLevel);
+	const favorites = toggleFavorite(settings.favorites ?? [], params.agentId, params.configId, Date.now(), params.harnessThinkingLevel, params.account);
 	const next: GlobalSettings = { ...settings, favorites };
 	await saveSettings(next);
 	// Every other surface keeps its own copy of the settings — the Settings

@@ -6,6 +6,7 @@ import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice,
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import type { AgentRateLimitsReport } from "../../shared/rate-limits";
 import { useT } from "../i18n";
+import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
@@ -17,7 +18,7 @@ import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
 import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, quickEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import HarnessAccountName from "./HarnessAccountName";
@@ -179,8 +180,10 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	})();
 	const entries = currentEntry ? (known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known]) : known;
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
-	const allRows = useSteadyRows(entries, entries, opens, false);
-	const quick = quickEntries(known, account?.id ?? null);
+	const regions = regionEntries(entries, currentEntry);
+	const rows = useMemo(() => onePerRegionModel(entries, currentEntry), [entries, currentEntry]);
+	const allRows = useSteadyRows(rows, rows, opens, false);
+	const quick = quickEntries(onePerRegionModel(known, currentEntry), account?.id ?? null);
 	const shortlist = useSteadyRows(currentEntry && !quick.some((entry) => entry.key === currentEntry.key) ? [...quick, currentEntry] : quick.map((entry) => (entry.key === currentEntry?.key ? currentEntry : entry)), entries, opens, true);
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
@@ -398,12 +401,28 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						<button type="button" data-popover-keep-open data-settings-row="model" onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
 							<span className="text-fg-2">{t("harness.allModels")}</span>
 							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
-								{entries.length > shortlist.length ? entries.length : null}
+								{rows.length > shortlist.length ? rows.length : null}
 								<span aria-hidden className="w-3 text-center">›</span>
 							</span>
 						</button>
 						{/* Any account still read or unreadable may add models above, whatever the chat runs now. */}
 						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} onSignIn={signIn.open} />
+						{regions.length > 0 && (
+							<>
+								<hr />
+								<div className="popover-title" id={`${panelId}-region`}>{t("launch.modelRegion")}</div>
+								<div role="radiogroup" aria-labelledby={`${panelId}-region`} onKeyDownCapture={moveRadioFocus} className="flex flex-wrap gap-1 px-2.5 pb-1" data-testid="harness-model-region">
+									{regions.map(({ geo, entry }) => {
+										const checked = entry.key === currentEntry?.key;
+										return (
+											<button key={entry.key} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} data-popover-keep-open disabled={switching} onClick={() => !checked && choose(entry, "main")} className={`!w-auto !min-h-[28px] !px-2 !py-1 text-xs ${checked ? "!bg-accent/15 font-medium text-accent" : "text-fg-2"} ${POPOVER_TOUCH_TARGET}`}>
+												{bedrockGeoLabel(geo)}
+											</button>
+										);
+									})}
+								</div>
+							</>
+						)}
 						{account?.label != null && (
 							<>
 								<hr />

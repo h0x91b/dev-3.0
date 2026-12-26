@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { api } from "../rpc";
-import type { FavoriteEffort } from "../../shared/favorites";
+import type { FavoriteAccount, FavoriteEffort } from "../../shared/favorites";
 import type { GlobalSettings } from "../../shared/types";
 
 /**
@@ -12,9 +12,9 @@ import type { GlobalSettings } from "../../shared/types";
  */
 export function useToggleFavorite(applySettings?: (settings: GlobalSettings) => void) {
 	return useCallback(
-		async (agentId: string, configId: string, effort?: FavoriteEffort) => {
+		async (agentId: string, configId: string, effort?: FavoriteEffort, account?: FavoriteAccount) => {
 			try {
-				const updated = await api.request.toggleFavoriteAgent({ agentId, configId, ...(effort ? { harnessThinkingLevel: effort } : {}) });
+				const updated = await api.request.toggleFavoriteAgent({ agentId, configId, ...(effort ? { harnessThinkingLevel: effort } : {}), ...(account ? { account } : {}) });
 				applySettings?.(updated);
 			} catch {
 				// Favorites are a convenience; never surface a toggle failure.

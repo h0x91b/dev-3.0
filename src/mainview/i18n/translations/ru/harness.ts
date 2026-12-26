@@ -781,6 +781,8 @@ const harness = {
 	"harness.failureChanged": "Вход изменился, пока отправлялось сообщение",
 	"harness.failureChangedHint": "dev3 не отправил сообщение через новый вход. Проверьте аккаунт и повторите.",
 	"harness.failureAccess": "{provider} не даёт доступ этому аккаунту",
+	"harness.failureBedrockAccessHint": "AWS отказала в этой модели в этом регионе модели. Политика организации может запрещать один регион и разрешать другой.",
+	"harness.failureTryRegion": "Выбрать «{region}» и повторить",
 	"harness.failureAccessHint": "Проверьте тариф и доступ к рабочему пространству или выберите другую модель. Повторный вход может не помочь.",
 	"harness.failureRate": "{provider} ограничивает частоту запросов",
 	"harness.failureUsage": "Лимит {provider} исчерпан",

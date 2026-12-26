@@ -201,6 +201,14 @@ function bedrockParts(model: LiveModel): { base: string; geo: string | null } {
 	return match ? { base: match[2], geo: match[1] ?? null } : { base: model.id, geo: null };
 }
 
+/** A Bedrock model apart from its region: one `base` in every region it is listed for. Null for another provider's model. */
+export function bedrockModelRegion(model: { provider: string; id: string }): { base: string; geo: string | null } | null {
+	return model.provider === BEDROCK_PROVIDER ? bedrockParts({ ...model, name: model.id, selector: model.id }) : null;
+}
+
+/** pi names a Bedrock model with its region at the end. */
+export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|Canada)\)$/, "");
+
 /** A Claude id without its release date and Bedrock version: `claude-haiku-4-5-20251001-v1:0` is `claude-haiku-4-5`. */
 function undated(id: string): string {
 	return id.replace(/-v\d+(:\d+)?$/, "").replace(/-\d{8}$/, "");
@@ -217,7 +225,7 @@ export function bedrockTwin<T extends { provider: string; id: string }>(model: {
  * dev3's geo order first (`global` leads), then any other geo, then the bare foundation-model id: current Claude
  * models refuse on-demand calls without an inference profile, and an SCP may allow only one geo.
  */
-function bedrockGeoRank(geo: string | null): number {
+export function bedrockGeoRank(geo: string | null): number {
 	if (geo === null) return BEDROCK_GEOS.length + 1;
 	const at = (BEDROCK_GEOS as readonly string[]).indexOf(geo);
 	return at >= 0 ? at : BEDROCK_GEOS.length;

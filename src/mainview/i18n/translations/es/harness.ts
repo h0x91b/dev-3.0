@@ -721,6 +721,8 @@ const harness = {
 	"harness.failureChanged": "La sesión cambió mientras se enviaba tu mensaje",
 	"harness.failureChangedHint": "dev3 no envió el mensaje con la nueva sesión. Revisa la cuenta y vuelve a intentarlo.",
 	"harness.failureAccess": "{provider} denegó el acceso a esta cuenta",
+	"harness.failureBedrockAccessHint": "AWS rechazó este modelo en esta región del modelo. Una política de la organización puede rechazar una región y permitir otra.",
+	"harness.failureTryRegion": "Usar {region} y reintentar",
 	"harness.failureAccessHint": "Revisa el plan y el acceso al espacio de trabajo, o elige otro modelo. Volver a iniciar sesión puede no servir.",
 	"harness.failureRate": "{provider} está limitando las solicitudes",
 	"harness.failureUsage": "Límite de uso de {provider} alcanzado",

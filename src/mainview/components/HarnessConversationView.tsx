@@ -1829,6 +1829,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 										focusComposer={focusComposer}
 										account={runAccounts[recovery.runId] ?? (composer.account?.label ? { accountId: composer.account.id, label: composer.account.label, provider: composer.choice?.model?.provider ?? null } : null)}
 										openAccounts={() => navigate({ screen: "settings", section: "accounts" })}
+										picked={composer.choice?.model ? { accountId: composer.choice.accountId, model: composer.choice.model } : null}
+										onModel={setModel}
 									/>
 								</StreamRow>
 							)}

@@ -800,4 +800,6 @@ export interface FavoriteAgentConfig {
 	lastUsedAt: number;
 	/** dev3's own harness only: the effort saved with the combo. Absent = Default. Part of the identity. */
 	harnessThinkingLevel?: HarnessThinkingLevel;
+	/** The account it runs on: a Bedrock agent's AWS profile entry by name, or a dev3 account's id. Absent = the launch's own. Part of the identity. */
+	account?: string;
 }

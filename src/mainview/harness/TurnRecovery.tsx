@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { HarnessRecovery, HarnessRunAccount } from "../../shared/harness-conversation";
+import type { HarnessModelRef, HarnessRecovery, HarnessRunAccount } from "../../shared/harness-conversation";
 import { RunAccountName } from "./HarnessAccountName";
 import { providerFailureDetails } from "../../shared/harness-provider-failure";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
+import { useHarnessModels } from "./model-lists";
+import { otherModelRegions } from "./model-routes";
 import { providerFailureHint, providerFailureTitle } from "./provider-failure";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -30,9 +33,12 @@ interface Props {
 	/** The account the failed run was sent on. */
 	account?: HarnessRunAccount | null;
 	openAccounts: () => void;
+	/** The model the retry runs, on the account it runs on, and how to change it. */
+	picked?: { accountId: string; model: HarnessModelRef } | null;
+	onModel?: (model: HarnessModelRef) => Promise<void>;
 }
 
-export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts }: Props) {
+export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, refresh, focusComposer, account, openAccounts, picked = null, onModel }: Props) {
 	const t = useT();
 	const [locale] = useLocale();
 	const sending = useRef(false);
@@ -64,14 +70,28 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		return t("harness.retryHint");
 	};
 	const next = hint();
+	// An organization can refuse one region and allow the next: only the user moves there, as AWS bills each its own way.
+	const refusedRegion = cause?.kind === "access" && cause.provider === "amazon-bedrock" && action === "retry" && onModel ? picked : null;
+	const listed = useHarnessModels(refusedRegion?.accountId ?? null);
+	const regions = refusedRegion && listed ? otherModelRegions(listed, refusedRegion.model) : [];
 	const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailure(t("harness.copyFailed")));
-	const recover = async () => {
+	const recover = async (model?: HarnessModelRef) => {
 		if (sending.current || blocked) return;
 		if (!signedIn) return setFailure(t("harness.retrySignIn"));
 		if (action === "review") return focusComposer();
 		sending.current = true;
 		setBusy(true);
 		setFailure("");
+		if (model) {
+			try {
+				await onModel?.(model);
+			} catch (error) {
+				sending.current = false;
+				if (!mounted.current) return;
+				setBusy(false);
+				return setFailure(t("harness.modelChangeFailed", { error: String((error as Error)?.message ?? error) }));
+			}
+		}
 		// A lost RPC response does not tell us whether the host started the turn. Reconcile without resending.
 		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId }).catch(() => ({ retried: false }));
 		if (mounted.current) {
@@ -93,9 +113,14 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 				</div>
 			</div>
 			<div className="dev3-ui flex flex-wrap items-center gap-2">
-				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={recover}>
+				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={() => void recover()}>
 					{action === "review" ? t("harness.writeFollowUp") : t("harness.retryTurn")}
 				</button>
+				{regions.map(({ geo, model }) => (
+					<button key={model.id} type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={() => void recover({ provider: model.provider, id: model.id })}>
+						{t("harness.failureTryRegion", { region: bedrockGeoLabel(geo) })}
+					</button>
+				))}
 				{aboutAccount && cause.kind !== "access" && <button type="button" className={TOUCH_TARGET} onClick={openAccounts}>{t("harness.openAccounts")}</button>}
 				{cause && <button type="button" className={`ghost ${TOUCH_TARGET}`} onClick={() => copy(providerFailureDetails(cause))}>{copied ? t("harness.copied") : t("harness.failureCopy")}</button>}
 			</div>

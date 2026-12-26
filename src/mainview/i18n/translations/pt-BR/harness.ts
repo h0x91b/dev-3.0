@@ -717,6 +717,8 @@ const harness = {
 	"harness.failureChanged": "O login mudou enquanto sua mensagem era enviada",
 	"harness.failureChangedHint": "O dev3 não enviou a mensagem com o novo login. Confira a conta e tente novamente.",
 	"harness.failureAccess": "{provider} negou o acesso desta conta",
+	"harness.failureBedrockAccessHint": "A AWS recusou este modelo nesta região do modelo. Uma política da organização pode recusar uma região e permitir outra.",
+	"harness.failureTryRegion": "Usar {region} e tentar de novo",
 	"harness.failureAccessHint": "Confira o plano e o acesso ao espaço de trabalho, ou escolha outro modelo. Entrar novamente pode não resolver.",
 	"harness.failureRate": "{provider} está limitando as solicitações",
 	"harness.failureUsage": "Limite de uso de {provider} atingido",

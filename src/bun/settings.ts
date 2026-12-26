@@ -549,11 +549,11 @@ export async function saveSettings(
  * which is acceptable for a best-effort usage counter.
  */
 export async function recordFavoriteUsages(
-	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined; harnessThinkingLevel?: FavoriteEffort }>,
+	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined; harnessThinkingLevel?: FavoriteEffort; bedrockProfile?: string | null; accountId?: string | null }>,
 ): Promise<void> {
 	try {
 		const clean = pairs.filter(
-			(p): p is { agentId: string; configId: string; harnessThinkingLevel?: FavoriteEffort } => !!p.agentId && !!p.configId,
+			(p): p is (typeof pairs)[number] & { agentId: string; configId: string } => !!p.agentId && !!p.configId,
 		);
 		if (clean.length === 0) return;
 		const settings = await loadSettings();
@@ -561,8 +561,9 @@ export async function recordFavoriteUsages(
 		if (favorites.length === 0) return;
 		const now = Date.now();
 		let changed = false;
-		for (const { agentId, configId, harnessThinkingLevel } of clean) {
-			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel);
+		for (const { agentId, configId, harnessThinkingLevel, bedrockProfile, accountId } of clean) {
+			const account = agentId === DEV3_AGENT_ID ? accountId : bedrockProfile;
+			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel, account);
 			if (next !== favorites) {
 				favorites = next;
 				changed = true;

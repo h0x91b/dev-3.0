@@ -705,6 +705,8 @@ const harness = {
 	"harness.failureChanged": "The sign-in changed while your message was being sent",
 	"harness.failureChangedHint": "dev3 didn’t send the message on the new sign-in. Check the account, then retry.",
 	"harness.failureAccess": "{provider} denied this account access",
+	"harness.failureBedrockAccessHint": "AWS refused this model in this model region. An organization policy can refuse one region and allow another.",
+	"harness.failureTryRegion": "Use {region} and try again",
 	"harness.failureAccessHint": "Check the plan and workspace access, or pick another model. Signing in again may not help.",
 	"harness.failureRate": "{provider} is limiting requests",
 	"harness.failureUsage": "{provider} usage limit reached",

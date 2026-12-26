@@ -239,7 +239,7 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 			const text = message.errorMessage ?? "";
 			const status = seen.status ?? (Number(/^(?:\D{0,40}\()?([45]\d\d)\b/.exec(text)?.[1]) || undefined);
 			const limit = limitKind({ ...seen, status }, text, api);
-			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected ? "sign-in" : status === 403 ? "access" : undefined));
+			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected ? "sign-in" : status === 403 || /^AccessDeniedException\b/.test(text) ? "access" : undefined));
 			if (message.stopReason === "error" && kind) {
 				const at = kind === "rate-limit" || kind === "usage-limit" ? retryAt(seen) : undefined;
 				last = {

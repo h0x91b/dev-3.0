@@ -596,7 +596,10 @@ export default function AgentSettingsSection({
 									config={selectedPreset}
 									isDefault={activeAgent.defaultConfigId === selectedPreset.id}
 									isFavorite={!!presetFavorite(activeAgent.id, selectedPreset.id)}
-									onToggleFavorite={() => toggleFavorite(activeAgent.id, presetFavorite(activeAgent.id, selectedPreset.id)?.configId ?? selectedPreset.id)}
+									onToggleFavorite={() => {
+										const saved = presetFavorite(activeAgent.id, selectedPreset.id);
+										void toggleFavorite(activeAgent.id, saved?.configId ?? selectedPreset.id, null, saved?.account);
+									}}
 									canDelete={activeAgent.configurations.length > 1}
 									onChange={(patch) => updateConfig(activeAgent.id, selectedPreset.id, patch)}
 									onDuplicate={() => addConfig(activeAgent.id, selectedPreset)}
