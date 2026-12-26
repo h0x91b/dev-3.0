@@ -1189,7 +1189,6 @@ const common = {
 	"contextPanel.skip.outsideCheckout": "Не загружен: он ссылается на файл вне папки задачи.",
 	"contextPanel.skip.userGlobalLink": "Здесь не загружен: это ваш глобальный AGENTS.md, он указан один раз среди ваших.",
 	"contextPanel.skip.dev3BlockOnly": "Не загружен: в нём только блок dev3 для терминальных агентов, а dev3 Agent его пропускает.",
-	"contextPanel.skip.claudeAppOnly": "Не загружен: этому навыку нужны инструменты, которые есть только в приложениях Claude.",
 	"contextPanel.cutDev3Block": "Блок dev3 для терминальных агентов пропущен, остальное загружено.",
 	"contextPanel.openFile": "Показать файл",
 	"contextPanel.linksTo": "Ссылка на",

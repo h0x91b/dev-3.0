@@ -939,7 +939,6 @@ export function startHarnessTurn(
 		const projectFiles = readClaudeProjectInstructions(request.cwd, request.foreignCode).map((file) => ({ path: file.path, content: scopedRuleText(file) }));
 		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
-		let leftOutSkills: { name: string; path: string }[] = [];
 		mcp = turnMcp(request);
 		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
 		let listAgain: () => void = () => {};
@@ -978,7 +977,7 @@ export function startHarnessTurn(
 				};
 			},
 			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
-			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir, (left) => { leftOutSkills = left; }) as typeof base.skills }),
+			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
@@ -1203,7 +1202,6 @@ export function startHarnessTurn(
 						skippedFiles: [
 							...(!userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason, scope: "user" as const }] : []),
 							...droppedFiles,
-							...leftOutSkills.map((skill) => ({ ...skill, reason: "claude-app-only" as const, scope: "user" as const })),
 						],
 						userFiles: userFiles.map((file) => ({ path: file.path, content: file.content, ...("cutDev3Block" in file && file.cutDev3Block ? { cutDev3Block: true } : {}) })),
 						userDirs: [agentDir, join(home, ".agents"), claudeDir],

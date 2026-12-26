@@ -18,7 +18,7 @@ dev3 Agent reads the skills in the user's Claude folder, including those the Cla
 | `import-memory` | Writes to Claude's own memory store |
 | `morning` | Builds on Claude's connectors, connector cards and scheduled tasks |
 
-Only a copy inside `skills/synced` of `~/.claude` or of the task's pinned Claude folder counts, by its path or its real path. A user's or project's own skill of the same name stays. The Context tab lists the dropped files under Instructions, with the other skipped files: the Skills section is replaced on each skill change and offers controls that would do nothing here.
+Only a copy inside `skills/synced` of `~/.claude` or of the task's pinned Claude folder counts, by its path or its real path. A user's or project's own skill of the same name stays. The Context tab does not mention the dropped files (changed on 2026-12-26 at the user's request: the rows took space and nobody could act on them). Lists older versions saved still hold those rows; `parseHarnessContextItems` drops them on read.
 
 ## Risks
 

@@ -22,8 +22,8 @@ export interface ContextManifestInput {
 	at: string;
 	model?: string;
 	foreignCode?: boolean;
-	/** Files left out, and why; `scope` defaults as for a loaded file, `name` as the file's own. */
-	skippedFiles?: readonly { path: string; name?: string; reason: string; scope?: HarnessContextScope; linkTarget?: string }[];
+	/** Instruction files left out, and why; `scope` defaults as for a loaded file. */
+	skippedFiles?: readonly { path: string; reason: string; scope?: HarnessContextScope; linkTarget?: string }[];
 	/** The files in the `user-global` part, each listed on its own; the part's wrapper text counts as pi's base. */
 	userFiles?: readonly { path: string; content: string; cutDev3Block?: boolean }[];
 	/** Folders whose instruction files are the user's own (the account dir, `~/.agents`). */
@@ -110,7 +110,7 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: scopeOf(file.path), chars: file.content.length });
 	}
 	for (const file of input.skippedFiles ?? []) {
-		items.push({ section: fileSection(file.path), name: file.name ?? basename(file.path), path: file.path, scope: file.scope ?? scopeOf(file.path), chars: 0, skipped: file.reason, ...(file.linkTarget ? { linkTarget: file.linkTarget } : {}) });
+		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: file.scope ?? scopeOf(file.path), chars: 0, skipped: file.reason, ...(file.linkTarget ? { linkTarget: file.linkTarget } : {}) });
 	}
 	for (const item of contextSkillItems(input.skills, input.fileSize)) {
 		known += item.chars;
