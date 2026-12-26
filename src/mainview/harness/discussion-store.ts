@@ -28,6 +28,8 @@ export const isThread = (discussion: HarnessDiscussion, id: string) => discussio
 
 /** Drafts whose card action is under way: a card opened anew must not send the same words. */
 const sendingDrafts = new Set<string>();
+/** Why a card's last action failed: it shows in a card opened anew too. */
+const draftFailures = new Map<string, string>();
 const draftReaders = new Set<() => void>();
 const draftsChanged = () => {
 	for (const reader of draftReaders) reader();
@@ -43,11 +45,19 @@ export function setReplySending(taskId: string, discussionId: string, sending: b
 	draftsChanged();
 }
 
+export const replyFailure = (taskId: string, discussionId: string): string | null => draftFailures.get(replyKey(taskId, discussionId)) ?? null;
+export function setReplyFailure(taskId: string, discussionId: string, failure: string | null): void {
+	if (failure === null) draftFailures.delete(replyKey(taskId, discussionId));
+	else draftFailures.set(replyKey(taskId, discussionId), failure);
+	draftsChanged();
+}
+
 export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyKey(taskId, discussionId));
+/** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyKey(taskId, discussionId);
-	if (text) replies.set(key, { text, messageId: replies.get(key)?.messageId ?? crypto.randomUUID() });
-	else replies.delete(key);
+	if (!text) replies.delete(key);
+	else if (replies.get(key)?.text !== text) replies.set(key, { text, messageId: crypto.randomUUID() });
 	draftsChanged();
 }
 
@@ -105,6 +115,8 @@ export function forgetDiscussion(taskId: string, discussionId: string): void {
 	const key = replyKey(taskId, discussionId);
 	replies.delete(key);
 	replies.delete(key + TOPICS_DRAFT);
+	draftFailures.delete(key);
+	draftFailures.delete(key + TOPICS_DRAFT);
 	draftsChanged();
 	if (all().delete(key)) store();
 }
@@ -120,6 +132,9 @@ export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion)
 		const draft = replyDraftOf(taskId, from);
 		if (!draft) continue;
 		const own = replies.get(into)?.text;
+		const failure = draftFailures.get(replyKey(taskId, from));
+		if (failure) draftFailures.set(into, failure);
+		draftFailures.delete(replyKey(taskId, from));
 		replies.delete(replyKey(taskId, from));
 		// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
 		replies.set(into, own ? { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() } : draft);
@@ -182,6 +197,7 @@ export function _resetDiscussionStore(): void {
 	opening.clear();
 	replies.clear();
 	sendingDrafts.clear();
+	draftFailures.clear();
 	draftsChanged();
 	readHere.clear();
 	told.clear();

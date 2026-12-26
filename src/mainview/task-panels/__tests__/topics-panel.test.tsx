@@ -353,6 +353,22 @@ describe("the list", () => {
 		expect(replyDraftOf("t1", "d-1")).toEqual(margin);
 	});
 
+	it("sends changed words as a new message after a send nobody can account for, and keeps the warning", async () => {
+		const user = userEvent.setup();
+		const first = await show([thread()]);
+		request.replyHarnessDiscussion.mockRejectedValueOnce(new AnswerLostError("RPC connection closed"));
+		request.getHarnessDelivery.mockResolvedValueOnce({ status: "unknown" });
+		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
+		await screen.findByRole("alert");
+		first.unmount();
+		await show([thread()]);
+		expect(screen.getByRole("alert")).toBeInTheDocument();
+		await user.type(screen.getByTestId("topic-field"), " at ten{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2));
+		const [lost, changed] = request.replyHarnessDiscussion.mock.calls.map(([params]) => params.messageId);
+		expect(changed).not.toBe(lost);
+	});
+
 	it("moves a merged topic's unsent words into the one that took it, and opens that one by the old id", async () => {
 		const user = userEvent.setup();
 		await show([thread(), thread({ id: "d-2", at: at(4), messages: [{ id: "n", at: at(4), from: "user", text: "And the docs?" }] })]);

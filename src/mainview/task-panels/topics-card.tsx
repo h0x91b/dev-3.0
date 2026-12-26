@@ -9,7 +9,7 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedSending, replyDraftOf, replySending, setReplySending, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedSending, replyDraftOf, replyFailure, replySending, setReplyFailure, setReplySending, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
@@ -182,7 +182,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const draftKey = topicDraftKey(key, discussion);
 	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeReplyDrafts, () => replySending(taskId, draftKey));
-	const [error, setError] = useState<string | null>(null);
+	const error = useSyncExternalStore(subscribeReplyDrafts, () => replyFailure(taskId, draftKey));
+	const setError = (failure: string | null) => setReplyFailure(taskId, draftKey, failure);
 	const [confirming, setConfirming] = useState(false);
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
