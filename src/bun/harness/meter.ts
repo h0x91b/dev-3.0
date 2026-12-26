@@ -349,10 +349,11 @@ function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
 	if (message.role === "user") return { kind: "user" };
 	if (message.role === "assistant") return message.stopReason === "error" || message.stopReason === "aborted" ? null : { kind: "reply", tokens: confirmedTokens(message) || null };
 	if (message.role !== "toolResult") return null;
-	const details = message.details as { drafts?: unknown; freedTokens?: unknown; editableTokens?: unknown; turns?: { tokens?: unknown }[] } | undefined;
+	const details = message.details as { drafts?: unknown; freedTokens?: unknown; editableTokens?: unknown; finishedTokens?: unknown; turns?: { tokens?: unknown }[] } | undefined;
 	if ((message.toolName === "context_edit" || message.toolName === "context_fold") && Array.isArray(details?.drafts)) return { kind: "edit", freed: count(details.freedTokens) };
 	if (message.toolName === "context_list" && typeof details?.editableTokens === "number") {
-		return { kind: "listed", clearable: details.editableTokens + (details.turns ?? []).reduce((sum, turn) => sum + count(turn.tokens), 0) };
+		const turns = typeof details.finishedTokens === "number" ? details.finishedTokens : (details.turns ?? []).reduce((sum, turn) => sum + count(turn.tokens), 0);
+		return { kind: "listed", clearable: details.editableTokens + turns };
 	}
 	return null;
 }

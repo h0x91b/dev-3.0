@@ -26,10 +26,10 @@ const history = (): ContextProjectedEntry[] => [
 ];
 const fold = { from: "t1", to: "t2", done: "Found and fixed the login bug: the session cookie expired at once (auth.ts).", decided: "Keep cookies HttpOnly.", open: "nothing", keep: ["t1"] };
 const drafts = (plan: ReturnType<typeof planTopicFold>) => {
-	if ("refused" in plan) throw new Error(plan.refused.join("\n"));
+	if (plan.refused.length) throw new Error(plan.refused.join("\n"));
 	return plan.drafts;
 };
-const refused = (plan: ReturnType<typeof planTopicFold>) => ("refused" in plan ? plan.refused : []);
+const refused = (plan: ReturnType<typeof planTopicFold>) => plan.refused;
 
 describe("folding a finished topic (request 2)", () => {
 	it("puts one marked summary in the first message's place and drops the rest of the range, neighbours untouched", () => {
@@ -63,17 +63,25 @@ describe("folding a finished topic (request 2)", () => {
 
 	it("refuses what is not a finished, closed range of whole turns", () => {
 		expect(refused(planTopicFold(history(), [], { ...fold, from: "a1" }))[0]).toMatch(/^\[a1\]: from must be a user message/);
-		expect(refused(planTopicFold(history(), [], { ...fold, from: "t2", to: "t1" }))).toEqual(["[t1]: to comes before from"]);
-		expect(refused(planTopicFold(history(), [], { ...fold, to: "t4" }))).toEqual(["[t4]: a topic must be finished, so it cannot reach into the turn you are in"]);
-		expect(refused(planTopicFold(history(), [], { ...fold, keep: ["t3"] }))).toEqual(["[t3]: keep takes user messages inside the topic"]);
+		expect(refused(planTopicFold(history(), [], { ...fold, from: "t2", to: "t1" }))).toEqual(["[t1]: to comes before from; swap them"]);
+		expect(refused(planTopicFold(history(), [], { ...fold, to: "t4" }))).toEqual(["[t4]: it starts the turn you are in; a topic ends with an earlier turn"]);
+		expect(refused(planTopicFold(history(), [], { ...fold, keep: ["typo"] }))[0]).toMatch(/^\[typo\]: keep takes ids of user messages/);
 		expect(refused(planTopicFold(history(), [], { from: "t1", to: "t2" }))).toEqual(["a topic fold needs a summary: done, decided or open"]);
-		expect(refused(planTopicFold(history(), [], { ...fold, done: "x".repeat(2_001) }))).toEqual(["done is at most 2000 characters"]);
+		expect(refused(planTopicFold(history(), [], { ...fold, done: "x".repeat(2_001) }))).toEqual(["done is 2001 characters, at most 2000: cut 1 and send it again"]);
 		// A tool call whose result sits outside the range.
 		const open = history().map((entry) => (entry.sourceEntry.id === "a5" ? message("a5", "assistant", [call("c9", "bash")]) : entry));
 		const withResult = [...open.slice(0, 10), message("r9", "toolResult", [{ type: "text", text: big("x") }], { toolCallId: "c9", toolName: "bash" }), ...open.slice(10)];
 		expect(refused(planTopicFold(withResult, [], { ...fold, from: "t3", to: "t3", keep: [] }))).toEqual([]);
 		const orphan = [...open.slice(0, 11), message("r9", "toolResult", [{ type: "text", text: "x" }], { toolCallId: "c9", toolName: "bash" }), ...open.slice(11)];
-		expect(refused(planTopicFold(orphan, [], { ...fold, from: "t3", to: "t3", keep: [] }))).toEqual(["a tool call in it has its result outside it, or the other way round"]);
+		expect(refused(planTopicFold(orphan, [], { ...fold, from: "t3", to: "t3", keep: [] }))).toEqual([
+			"[a5]: this tool call's result is [r9], outside the topic; its other half is in the turn you are in, so leave the turn of [t3] out for now",
+		]);
+	});
+
+	it("folds a turn whose tool call never got a result: it was stopped, so the call is closed", () => {
+		const stopped = history().filter((entry) => entry.sourceEntry.id !== "r2");
+		const edited = drafts(planTopicFold(stopped, [], fold)).flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
+		expect(edited).toEqual(["t1", "a1", "r1", "a2", "t2", "a3", "a4"]);
 	});
 
 	it("is ungated, and like context_edit runs only inside its own turn", () => {

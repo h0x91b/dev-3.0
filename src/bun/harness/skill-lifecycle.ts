@@ -597,6 +597,8 @@ export interface SkillLifecycle {
 	list: (ctx: ToolContext) => SkillListing[];
 	/** Entries holding a pinned skill's text, by id, with the skill's name: `context_edit` leaves them alone. */
 	held: (ctx: ToolContext) => ReadonlyMap<string, string>;
+	/** Entries holding the text of a skill the agent follows, with the names it may unload (none for dev3's own): `context_fold` leaves them where they are. */
+	inForce: (ctx: ToolContext) => ReadonlyMap<string, string>;
 }
 
 export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
@@ -790,6 +792,25 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 		return out;
 	};
 
+	const inForce = (ctx: ToolContext) => {
+		const view = viewOf(ctx);
+		const index = indexOf(view);
+		const invoked = new Set(index.steps.flatMap((each) => each.invoked || []));
+		const managed = managedSkills(view, options.catalog());
+		const named = new Set(managed.map((skill) => skill.name));
+		// A long chat times a long catalog is slow to replay: only a skill the chat can have met is.
+		const met = options.catalog().filter((skill) => !skill.aliasOf && !named.has(skill.name) && (skill.always || invoked.has(skill.filePath) || index.readsOf(skill.filePath, true).length > 0));
+		const out = new Map<string, string>();
+		for (const skill of [...managed, ...met.map((each) => (invoked.has(each.filePath) ? { ...each, byUser: true as const } : each))]) {
+			const history = skillHistory(view, skill, readSkillFile(skill, parse));
+			// dev3 replaces an outdated standing skill by itself, so that copy may go.
+			if (history.status !== "loaded" && (history.status !== "outdated" || history.standing)) continue;
+			const newest = history.copies.filter((copy) => copy.state !== "gone").pop();
+			if (newest) out.set(newest.id, [out.get(newest.id), history.standing ? "" : skill.name].filter(Boolean).join(", "));
+		}
+		return out;
+	};
+
 	const applyChoices: SkillLifecycle["applyChoices"] = (ctx, writer, choices) => {
 		const done = new Set((ctx.sessionManager.getBranch() as readonly SkillEntry[]).flatMap((entry) => choiceOf(entry)?.id ?? []));
 		const loads: { skill: string; sha256: string; block: string }[] = [];
@@ -890,7 +911,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			return [{ name: each.name, filePath: each.filePath, description: each.description ?? "", listed: !gone && !each.disableModelInvocation, state }];
 		});
 	};
-	return { factory, held, applyChoices, list };
+	return { factory, held, inForce, applyChoices, list };
 }
 
 /** Long enough that a line of a skill's text elsewhere is that skill's text. */

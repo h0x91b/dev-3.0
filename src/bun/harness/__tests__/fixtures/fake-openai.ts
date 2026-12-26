@@ -510,7 +510,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					: step < 0
 						? toolCalls([{ name: "bash", args: { command: FAKE_CONTEXT_LOOP_COMMAND } }])
 						: step === 0
-							? toolCalls([{ name: "context_list", args: {} }])
+							? toolCalls([{ name: "context_list", args: { limit: 50 } }])
 							: step === 1
 								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
 								: text(`edited: ${messageText(tools[tools.length - 1])}`);

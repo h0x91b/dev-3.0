@@ -22,6 +22,7 @@ import {
 	MIN_BLOCK_TOKENS,
 	parseBlockId,
 	READ_DEFAULT_LINES,
+	READ_MAX_CHARS,
 	READ_MAX_LINES,
 	readBlock,
 	readLines,
@@ -31,12 +32,13 @@ import {
 	type UserBlock,
 	userBlocks,
 } from "./context-fold";
-import { blockPreview, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview } from "./context-preview";
+import { blockPreview, clip, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview } from "./context-preview";
 import { confirmedTokens, type LastRequest, modelKeyOf, type RequestLedger } from "./context-projection";
 import { addParts, type ContextKind, type CountedMessage, countModel, type CountModel, countRequest, type KindTokens, messageKey, messageParts, scaled, sumOf, tokensOf } from "./context-tokens";
 import type { RemovedDiscussions } from "./discussion-cleanup";
 import { isErased, type StoredEntry } from "./discussion-erase";
 import { type MeterMessage, tokens as short } from "./meter";
+import { RESPONSE_STYLE_MESSAGE_TYPE } from "../../shared/harness-response-style";
 import type { SectionUse } from "./system-cut";
 import type { ExtensionFactory } from "./turn";
 
@@ -45,6 +47,7 @@ export const CONTEXT_LIST_TOOL = "context_list";
 export const CONTEXT_EDIT_TOOL = "context_edit";
 export const CONTEXT_READ_TOOL = "context_read";
 export const CONTEXT_FOLD_TOOL = "context_fold";
+const DEFAULT_LISTED_TURNS = 8;
 const MAX_LISTED_TURNS = 20;
 const DISCUSSION_ID = "discussion/";
 /** Beside a drop of removed discussions: pi reads the context again only for an entry it stores. */
@@ -52,8 +55,12 @@ const DISCUSSIONS_DROPPED = "dev3-discussions-dropped";
 const NO_DISCUSSIONS: RemovedDiscussions = { list: () => [], drop() {} };
 const USER_REMOVED = "the user removed this part of the conversation";
 
-const DEFAULT_LIST_LIMIT = 30;
-const MAX_LIST_LIMIT = 100;
+const DEFAULT_LIST_LIMIT = 12;
+const MAX_LIST_LIMIT = 50;
+/** What the previews of one list may take in all, shared by its rows. */
+const LIST_PREVIEW_CHARS = 2_500;
+/** A cleared list smaller than this is not worth an edit. */
+const MIN_STALE_LIST_TOKENS = 100;
 const MAX_EDITS = 50;
 const MAX_REPLACEMENT_CHARS = 2_000;
 const INDEX_PREVIEW_CHARS = 80;
@@ -130,6 +137,7 @@ function blockTokens(content: unknown, block: UserBlock, model: CountModel): num
 type Counting = Pick<LastRequest, "model" | "scales">;
 const NO_READINGS: Counting = { model: countModel(null), scales: new Map() };
 
+const ALREADY_OUT = "it is already dropped or replaced, or queued to be: nothing is left to do";
 const heldReason = (skill: string) => `it holds the text of the pinned skill ${skill}, which dev3 would put back; unload the skill first`;
 
 /** Where the model's context stands for editing: what it may touch, and what is off limits. */
@@ -201,13 +209,13 @@ class ContextView {
 	offLimits(id: string, overReplace = false): string | null {
 		const entry = this.byId.get(id);
 		if (!entry || entry.messages.length === 0) {
-			return this.edited.has(id) ? "it is already dropped or replaced" : "it is not in your context (compacted away, or never there)";
+			return this.edited.has(id) ? ALREADY_OUT : "it is not in your context (compacted away, or never there); take ids from a new context_list";
 		}
 		const role = this.role(id);
 		if (role === "user") return "a user message is never dropped or replaced; fold a block inside it instead (an id like <entry>/b1, from context_list)";
-		if (role !== "assistant" && role !== "toolResult") return "only your own replies and tool results can be edited";
-		if ((this.position.get(id) ?? 0) >= this.tailStart) return "it is your latest reply or one of its results";
-		if (this.edited.has(id) && !(overReplace && this.replaced.has(id))) return "it is already dropped or replaced";
+		if (role !== "assistant" && role !== "toolResult") return "only your own replies and tool results can be edited; context_fold takes it with its whole turn";
+		if ((this.position.get(id) ?? 0) >= this.tailStart) return "it is your latest reply or one of its results; edit it from your next call";
+		if (this.edited.has(id) && !(overReplace && this.replaced.has(id))) return ALREADY_OUT;
 		const skill = this.held.get(id);
 		if (skill !== undefined) return heldReason(skill);
 		return null;
@@ -411,8 +419,8 @@ function entrySizes(entries: readonly ContextProjectedEntry[], view: ContextView
 	return { sizes, calls };
 }
 
-/** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews; `limit` holds for both. */
-export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null, removed: ReadonlySet<string> = new Set()) {
+/** Select before rendering: about 4k characters by default. The agent's own lists are no candidates, they clear themselves ({@link staleLists}). */
+export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit?: number, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null, removed: ReadonlySet<string> = new Set()) {
 	const view = new ContextView(entries, pending, held, last ?? undefined);
 	const { sizes, calls } = entrySizes(entries, view);
 	const editable = entries.flatMap((entry): Candidate[] => {
@@ -435,7 +443,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 				},
 			}));
 		}
-		if (view.offLimits(id) !== null || message.role !== view.role(id)) return [];
+		if (view.offLimits(id) !== null || message.role !== view.role(id) || isList(entry)) return [];
 		const result = message.role === "toolResult";
 		return [{
 			id,
@@ -444,15 +452,12 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 			preview: () => result ? resultPreview(message.toolName, message.content, calls.get(message.toolCallId ?? "")) : replyPreview(message.content),
 		}];
 	});
-	const selected = largest(editable, Math.max(1, Math.min(limit, MAX_LIST_LIMIT)), order);
+	const selected = largest(editable, clamp(limit ?? DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT), order);
 	if (order === "type") selected.sort((a, b) => a.kind.localeCompare(b.kind));
-	const finished = finishedTurns(entries, view, order, sizes, Math.max(1, Math.min(limit, MAX_LISTED_TURNS)), removed);
-	let remaining = 12_000;
-	const items = selected.map(({ preview, ...item }) => {
-		const text = remaining >= PREVIEW_CHARS ? preview() : "…";
-		remaining -= text.length;
-		return { ...item, preview: text };
-	});
+	const finished = finishedTurns(entries, view, order, sizes, clamp(limit ?? DEFAULT_LISTED_TURNS, MAX_LISTED_TURNS), removed);
+	const room = Math.min(PREVIEW_CHARS, Math.floor(LIST_PREVIEW_CHARS / (selected.length + finished.turns.length || 1)));
+	const items = selected.map(({ preview, ...item }) => ({ ...item, preview: clip(preview(), room) }));
+	for (const turn of finished.turns) turn.preview = clip(turn.preview, room + TURN_EXTRA_CHARS);
 	return {
 		items, order, ...finished,
 		editable: editable.length,
@@ -460,6 +465,26 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 		use: contextUse(entries, view, last),
 		queued: view.queued.size,
 	};
+}
+
+const clamp = (value: number, most: number) => Math.max(1, Math.min(Math.floor(value), most));
+const isList = (entry: ContextProjectedEntry) => entry.sourceEntry.message?.role === "toolResult" && entry.sourceEntry.message.toolName === CONTEXT_LIST_TOOL;
+/** A turn's preview says what was asked and what came of it. */
+const TURN_EXTRA_CHARS = 40;
+
+/**
+ * Earlier `context_list` results the queued batch may take along at no cache cost: only after its oldest target, never
+ * the newest list, whose ids the agent may still be working from.
+ */
+export function staleLists(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[]): ContextEditDraft[] {
+	const view = new ContextView(entries, pending);
+	const oldest = Math.min(...[...view.queued].map((id) => view.position.get(id) ?? Number.POSITIVE_INFINITY));
+	return entries
+		.filter((entry) => entry.messages.length > 0 && isList(entry))
+		.slice(0, -1)
+		.map((entry) => entry.sourceEntry.id)
+		.filter((id) => (view.position.get(id) ?? -1) > oldest && view.offLimits(id) === null && view.tokens(id) >= MIN_STALE_LIST_TOKENS)
+		.map((id) => ({ type: "context_edit", targetId: id, replacement: { content: "[dev3: an earlier context_list was here; a newer one replaced it.]" } }));
 }
 
 export interface TurnItem {
@@ -477,7 +502,10 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 		const range = projected.filter((entry) => view.inTopic(entry));
 		return [{ id: range[0].sourceEntry.id, range, tokens: range.reduce((sum, entry) => sum + (sizes.get(entry.sourceEntry.id) ?? 0), 0) }];
 	});
-	const listed = largest(turns, limit, order).map(({ id, range, tokens }) => {
+	// Its first and last turn bound the widest topic there is, whatever their size.
+	const ends = new Set([turns[0]?.id, turns[turns.length - 1]?.id]);
+	const picked = new Set([...turns.filter(({ id }) => ends.has(id)), ...largest(turns.filter(({ id }) => !ends.has(id)), Math.max(0, limit - ends.size), order)]);
+	const listed = largest(turns.filter((turn) => picked.has(turn)), picked.size, order).map(({ id, range, tokens }) => {
 		const first = range[0].messages[0] as ProjectedMessage;
 		const last = range.reverse().find((entry) => view.role(entry.sourceEntry.id) === "assistant")?.messages[0] as ProjectedMessage | undefined;
 		return { id, entries: range.length, tokens, preview: range.some((entry) => removed.has(entry.sourceEntry.id)) ? "holds a discussion the user removed: drop that first" : turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
@@ -488,77 +516,79 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 const KIND_NAMES: Record<ContextKind, string> = {
 	system: "system instructions",
 	tools: "tool schemas",
-	notes: "dev3 notes and skills sent as messages",
-	meter: "meter lines (an edit takes the old ones after it along)",
+	notes: "dev3 notes and skills",
+	meter: "meter lines",
 	board: "board snapshots",
 	user: "user messages",
 	folded: "folded topics",
-	summary: "compaction and branch summaries",
+	summary: "compaction summaries",
 	reply: "replies and tool calls",
-	reasoning: "thinking, hidden part included",
+	reasoning: "thinking",
 	results: "tool results",
 	images: "images",
 };
 
-/** The totals, then a line per kind. Only sizes: no text of the context is ever in them. */
+/** The totals, then what holds them. Only sizes: no text of the context is ever in them. */
 function useLines(use: ContextUse): string[] {
 	const held = use.confirmed ?? use.estimated;
 	const about = use.confirmed === null ? "~" : "";
 	const free = use.full === null ? "" : ` of ${short(use.full)}, ${about}${short(Math.max(0, use.full - held))} free`;
 	const target = use.target === null ? "" : ` Cleanup target ${short(use.target)}: ${held > use.target ? `${about}${short(held - use.target)} to go` : "reached"}.`;
-	const head = use.confirmed === null ? `Your context, estimated, with no provider reading for it: ~${short(held)} tokens` : `Your context as the provider counted your last request and this answer: ${short(held)} tokens`;
 	const clearable = use.rows.reduce((sum, row) => sum + row.clearable, 0);
 	const off = use.unassigned ?? 0;
 	return [
-		`${head}${free}.${target}`,
-		`What it holds, by dev3's own count (~), and the most of it you could clear, before the summaries that replace it:`,
-		...use.rows.map((row) => `~${short(row.tokens)} ${KIND_NAMES[row.kind]} · ${row.clearable > 0 ? `clearable ~${short(row.clearable)}` : "fixed"}`),
+		`Your context, ${use.confirmed === null ? "estimated without a provider reading" : "as the provider counted it"}: ${about}${short(held)} tokens${free}.${target}`,
+		`By dev3's own count, with the most you could clear in brackets: ${use.rows.map((row) => `${KIND_NAMES[row.kind]} ~${short(row.tokens)}${row.clearable > 0 ? ` (~${short(row.clearable)})` : ""}`).join(" · ")}. In all ~${short(use.estimated)} (~${short(clearable)})${use.unassigned === null || off === 0 ? "" : off > 0 ? `; ${short(off)} more only the provider counts` : `; ${short(-off)} above the provider's count`}.${use.whole ? "" : " Meter lines are not counted here."}`,
 		...sectionLines(use),
-		...(use.unassigned === null
-			? []
-			: [off >= 0 ? `${short(off)} unassigned: in the provider's count and not in dev3's (token density, tool encoding, overhead)` : `-${short(-off)} overcounted: dev3's count is above the provider's`]),
-		`${use.confirmed === null ? `= ~${short(use.estimated)} estimated` : `= ${short(use.confirmed)} confirmed`}; clearable at most ~${short(clearable)}, fixed ~${short(Math.max(0, use.estimated - clearable))}.${use.whole ? "" : " Meter lines are not counted here."}`,
 	];
 }
 
-/** The system text by section: what each holds in force, and what of it dev3 will leave out by itself. */
+const LISTED_SECTIONS = 4;
+
+/** The system text by its largest sections, and what of it dev3 will leave out by itself. */
 function sectionLines(use: ContextUse): string[] {
 	if (use.sections.length === 0) return [];
 	const old = use.sections.reduce((sum, each) => sum + each.superseded, 0);
 	const active = use.sections.reduce((sum, each) => sum + each.active, 0);
 	const fixed = active + (use.rows.find(({ kind }) => kind === "tools")?.tokens ?? 0);
+	const top = [...use.sections].sort((a, b) => b.active - a.active).slice(0, LISTED_SECTIONS);
+	const rest = active - top.reduce((sum, each) => sum + each.active, 0);
 	return [
-		`  system instructions by section: ${use.sections.map((each) => `${each.section} ~${short(each.active)}${each.versions ? ` + ~${short(each.superseded)} in ${each.versions} outdated` : ""}`).join(" · ")}`,
-		...(old > 0 ? [`  ~${short(old)} of it is outdated: dev3 leaves it out itself once an edit before it, a model switch or its size makes the provider re-read it`] : []),
-		...(use.target !== null && fixed >= use.target ? ["  The cleanup target is out of reach: the system instructions and tools alone hold more. Clear only what you no longer need."] : []),
+		`System instructions: ${[...top.map((each) => `${each.section} ~${short(each.active)}`), ...(rest > 0 ? [`others ~${short(rest)}`] : [])].join(" · ")}${old > 0 ? `, and ~${short(old)} outdated, which dev3 leaves out by itself` : ""}.`,
+		...(use.target !== null && fixed >= use.target ? ["The cleanup target is out of reach: the system instructions and tools alone hold more. Clear only what you no longer need."] : []),
 	];
 }
 
 export function formatContextList(list: ReturnType<typeof listContext>): string {
 	const order = list.order === "size" ? "largest first" : list.order === "type" ? "by type, oldest first within type" : "oldest first";
-	const head = `${list.editable} entries (~${short(list.editableTokens)} tokens) can be edited or folded; the ${list.items.length} largest, ${order}:`;
+	const head = `${list.editable} entries (~${short(list.editableTokens)} tokens) can be edited or folded. The ${list.items.length} largest, ${order}:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
 	const turns = list.turns.length
 		? [
-				"Finished turns, for context_fold (a topic runs from one turn's id to another's, both included, to the end of that turn):",
-				...(list.turns.length < list.finishedTurns ? [`${list.turns.length} of ${list.finishedTurns} shown, the largest; all of them hold ~${short(list.finishedTokens)} tokens`] : []),
+				`Finished turns for context_fold, from one id to another${list.turns.length < list.finishedTurns ? `: the first, the last and the largest of ${list.finishedTurns}` : ""} (~${short(list.finishedTokens)} tokens in all):`,
 				...list.turns.map((turn) => `[${turn.id}] turn · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
 			]
 		: [];
 	return [
-		...(lines.length ? [head, ...lines, "Batch edits to avoid re-sending later entries repeatedly. Fold a block when done with it: context_read reads it back."] : ["No direct edits available."]),
+		...(lines.length ? [head, ...lines] : ["No direct edits available."]),
 		...turns,
 		...useLines(list.use),
-		...(list.queued ? [`${list.queued} edits are queued: left out of the candidates, still counted above, and out of the context from your next call, whose meter line says what it holds then.`] : []),
+		...(list.queued ? [`${list.queued} edits are queued: not listed, still counted above, and out of the context from your next call.`] : []),
 	].join("\n");
 }
 
-/**
- * Checks a batch of edits against the model's current context and turns it into pi drafts. All or nothing: one refused
- * edit refuses the batch, so the model never ends up with half of what it planned.
- */
-export type ContextEditPlan = { drafts: ContextDraft[]; freedTokens: number } | { refused: string[] };
+/** What a batch comes to: the valid edits as pi drafts, and each other one with its reason. */
+export interface ContextEditPlan {
+	drafts: ContextDraft[];
+	freedTokens: number;
+	refused: string[];
+	/** What the agent should know of a batch that did go in. */
+	notes: string[];
+}
 
+const nothingDone = (refused: string[]): ContextEditPlan => ({ drafts: [], freedTokens: 0, refused, notes: [] });
+
+/** Checks a batch of edits against the model's current context. A refused edit never holds back the valid ones. */
 export function planContextEdits(
 	entries: readonly ContextProjectedEntry[],
 	pending: readonly ContextDraft[],
@@ -570,131 +600,152 @@ export function planContextEdits(
 	const refused: string[] = [];
 	const drafts: ContextDraft[] = [];
 	const newFolds = new Map<string, BlockFoldRecord[]>();
-	const claimed = new Set<string>();
+	const replaced = new Set<string>();
+	const dropped = new Set<string>();
+	const replies = new Set(edits.slice(0, MAX_EDITS).flatMap((edit) => (edit.action === "drop" && view.role(edit.id) === "assistant" ? [edit.id] : [])));
 	let freedTokens = 0;
-	const claim = (id: string, why: string): boolean => {
-		if (claimed.has(id)) {
-			refused.push(`[${id}]: ${why}`);
-			return false;
-		}
-		claimed.add(id);
-		return true;
-	};
+	const refuse = (id: string, why: string) => void refused.push(`[${id}]: ${why}`);
 	if (edits.length === 0) refused.push("no edits were given");
-	if (edits.length > MAX_EDITS) refused.push(`at most ${MAX_EDITS} edits in one call`);
 	for (const edit of edits.slice(0, MAX_EDITS)) {
 		if (edit.action === "fold") {
 			const fold = planFold(view, edit);
-			if (typeof fold === "string") refused.push(`[${edit.id}]: ${fold}`);
-			else if (claim(blockId(fold.target, fold.block.n), "it is folded twice in this call")) {
-				newFolds.set(fold.target, [...(newFolds.get(fold.target) ?? []), fold]);
-				freedTokens += fold.freedTokens;
-			}
-			continue;
-		}
-		const offLimits = view.offLimits(edit.id);
-		if (offLimits) {
-			refused.push(`[${edit.id}]: ${offLimits}`);
+			if (typeof fold === "string") refuse(edit.id, fold);
+			else if (newFolds.get(fold.target)?.some((each) => each.block.n === fold.block.n)) refuse(edit.id, "it is folded twice in this call; the first summary stands");
+			else newFolds.set(fold.target, [...(newFolds.get(fold.target) ?? []), fold]);
 			continue;
 		}
 		const role = view.role(edit.id);
+		const caller = role === "toolResult" ? view.callerOf(edit.id) : undefined;
+		// It goes with its reply, dropped in this same call: nothing is left to refuse.
+		if (edit.action === "drop" && (dropped.has(edit.id) || (caller !== undefined && replies.has(caller)))) continue;
+		const offLimits = view.offLimits(edit.id);
+		if (offLimits) {
+			refuse(edit.id, offLimits);
+			continue;
+		}
 		if (edit.action === "replace") {
 			if (role === "assistant") {
-				const thinking = blocksOf(view.byId.get(edit.id)?.sourceEntry.message?.content).some((block) => block.type === "thinking" || block.type === "redacted_thinking");
-				refused.push(`[${edit.id}]: ${thinking ? "a reply with thinking cannot be replaced; drop it" : "a reply cannot be replaced; drop it, with its tool results"}`);
+				refuse(edit.id, "a reply cannot be replaced; drop it, with its tool results");
 				continue;
 			}
 			const text = (edit.text ?? "").trim();
 			if (!text) {
-				refused.push(`[${edit.id}]: a replacement needs text`);
+				refuse(edit.id, "a replacement needs text");
 				continue;
 			}
 			if (text.length > MAX_REPLACEMENT_CHARS) {
-				refused.push(`[${edit.id}]: a replacement is at most ${MAX_REPLACEMENT_CHARS} characters`);
+				refuse(edit.id, tooLong("a replacement", text, MAX_REPLACEMENT_CHARS));
 				continue;
 			}
 			const before = view.tokens(edit.id);
 			const after = view.replacedTokens(edit.id, text);
 			if (after >= before) {
-				refused.push(`[${edit.id}]: a replacement must be shorter than what it replaces (~${before} tokens)`);
+				refuse(edit.id, `a replacement must be shorter than what it replaces (~${before} tokens)`);
 				continue;
 			}
-			if (!claim(edit.id, "it is edited twice in this call")) continue;
+			if (replaced.has(edit.id) || dropped.has(edit.id)) {
+				refuse(edit.id, "it is edited twice in this call; the first edit stands");
+				continue;
+			}
+			replaced.add(edit.id);
 			drafts.push({ type: "context_edit", targetId: edit.id, replacement: { content: text } });
 			freedTokens += before - after;
 			continue;
 		}
 		if (edit.action !== "drop") {
-			refused.push(`[${edit.id}]: the action is drop, replace or fold`);
+			refuse(edit.id, "the action is drop, replace or fold");
 			continue;
 		}
 		if (role === "toolResult") {
-			const caller = view.callerOf(edit.id);
-			refused.push(`[${edit.id}]: a tool result is dropped with the reply that called it${caller ? ` ([${caller}])` : ""}; or replace it`);
+			refuse(edit.id, `a tool result is dropped with the reply that called it${caller ? ` ([${caller}])` : ""}; or replace it`);
 			continue;
 		}
 		const results = view.resultsOf(edit.id);
-		const blocked = results.map((id) => [id, view.offLimits(id, true)] as const).find(([, why]) => why !== null);
+		const blocked = results.map((id) => [id, replaced.has(id) ? "it is replaced in this call; drop the reply from your next one" : view.offLimits(id, true)] as const).find(([, why]) => why !== null);
 		if (blocked) {
-			refused.push(`[${edit.id}]: its tool result [${blocked[0]}] cannot go with it: ${blocked[1]}`);
+			refuse(edit.id, `its tool result [${blocked[0]}] cannot go with it: ${blocked[1]}`);
 			continue;
 		}
-		if (![edit.id, ...results].every((id) => claim(id, "it is edited twice in this call"))) continue;
 		for (const id of [edit.id, ...results]) {
+			dropped.add(id);
 			drafts.push({ type: "context_edit", targetId: id, replacement: null });
 			freedTokens += view.tokens(id);
 		}
 	}
+	if (edits.length > MAX_EDITS) refused.push(`the last ${edits.length - MAX_EDITS} edits, from [${edits[MAX_EDITS].id}] on: one call takes ${MAX_EDITS}; send them from your next call`);
 	for (const [target, folds] of newFolds) {
 		const content = foldedContent(target, view.userContent(target), [...view.foldsOf(target), ...folds]);
 		if (content === null) {
-			refused.push(`[${target}]: the stored message no longer matches its earlier folds`);
+			refuse(target, "the stored message no longer matches its earlier folds, so its blocks stay as they are");
 			continue;
 		}
 		drafts.push({ type: "context_edit", targetId: target, replacement: { content: content as EditContent } });
-		for (const fold of folds) drafts.push({ type: "custom", customType: FOLD_ENTRY_TYPE, data: fold });
+		for (const fold of folds) {
+			drafts.push({ type: "custom", customType: FOLD_ENTRY_TYPE, data: fold });
+			freedTokens += fold.freedTokens;
+		}
 	}
-	return refused.length > 0 ? { refused } : { drafts, freedTokens };
+	return { drafts, freedTokens, refused, notes: [] };
 }
+
+const tooLong = (what: string, text: string, most: number) => `${what} is ${text.length} characters, at most ${most}: cut ${text.length - most} and send it again`;
 
 /** One block fold checked against the context: its record, or why it is refused. */
 function planFold(view: ContextView, edit: ContextEditRequest): BlockFoldRecord | string {
 	const ref = parseBlockId(edit.id);
 	if (!ref) return "a fold takes the id of a block in a user message, like <entry>/b1, from context_list";
 	const content = view.userContent(ref.entryId);
-	if (content === undefined) return "it is not a block of a user message in your context";
+	if (content === undefined) return "it is not a block of a user message in your context; take ids from a new context_list";
 	const skill = view.heldSkill(ref.entryId);
 	if (skill !== undefined) return heldReason(skill);
 	const block = userBlocks(content).find((candidate) => candidate.n === ref.n);
-	if (!block) return "that message has no such block";
-	if (view.foldsOf(ref.entryId).some((fold) => fold.block.n === ref.n)) return "it is already folded";
+	if (!block) return "that message has no such block; take ids from a new context_list";
+	if (view.foldsOf(ref.entryId).some((fold) => fold.block.n === ref.n)) return "it is already folded: nothing is left to do";
 	if (insideUnloadedSkill(block, view.foldsOf(ref.entryId))) return "it is part of a skill the user unloaded, which is out of your context already";
 	const before = blockTokens(content, block, view.model);
 	if (before < MIN_BLOCK_TOKENS) return `it is too small to fold (~${before} tokens, the floor is ${MIN_BLOCK_TOKENS})`;
 	const summary = (edit.text ?? "").trim();
 	if (!summary) return "a fold needs a summary in text";
-	if (summary.length > MAX_FOLD_SUMMARY_CHARS) return `a fold's summary is at most ${MAX_FOLD_SUMMARY_CHARS} characters`;
+	if (summary.length > MAX_FOLD_SUMMARY_CHARS) return tooLong("the summary", summary, MAX_FOLD_SUMMARY_CHARS);
 	const after = tokensOf(blockMarker(ref.entryId, block, summary), view.model);
 	if (after >= before) return `the folded block must be shorter than the block (~${before} tokens)`;
 	return { kind: "block", target: ref.entryId, block, summary, freedTokens: Math.max(0, view.blockSize(ref.entryId, block) - after) };
 }
 
-/** `plan` with the drops of removed discussions checked: they go at once, so nothing else queued may touch their entries. */
-function withDiscussions(plan: ContextEditPlan, pending: readonly ContextDraft[], edits: readonly ContextEditRequest[], discussions: RemovedDiscussions): ContextEditPlan {
-	const refused = "refused" in plan ? [...plan.refused] : [];
-	const drafts = "refused" in plan ? [] : plan.drafts;
+/** `plan` with the drops of removed discussions added: they go at once, so nothing else queued may touch their entries. */
+function withDiscussions(plan: ContextEditPlan, pending: readonly ContextDraft[], edits: readonly ContextEditRequest[], discussions: RemovedDiscussions): ContextEditPlan & { gone: string[] } {
+	const refused = [...plan.refused];
+	const gone: string[] = [];
 	const listed = new Map(discussions.list().map((each) => [`${DISCUSSION_ID}${each.id}`, each]));
-	const touched = [...pending, ...drafts].flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
-	let freedTokens = "refused" in plan ? 0 : plan.freedTokens;
+	const touched = [...pending, ...plan.drafts].flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []));
+	let { freedTokens } = plan;
 	for (const edit of new Map(edits.map((each) => [each.id, each])).values()) {
 		const discussion = listed.get(edit.id);
 		if (!discussion) refused.push(`[${edit.id}]: it is not a discussion the user removed, or it is out of your context already`);
 		else if (edit.action !== "drop") refused.push(`[${edit.id}]: a removed discussion is only dropped, never summarized`);
-		else if (touched.some((id) => discussion.entries.has(id))) refused.push(`[${edit.id}]: another edit of this step changes its messages; drop it alone, and send the others from your next call`);
-		else freedTokens += discussion.tokens;
+		else if (touched.some((id) => discussion.entries.has(id))) refused.push(`[${edit.id}]: another edit of this step changes its messages; drop it from your next call`);
+		else {
+			gone.push(discussion.id);
+			freedTokens += discussion.tokens;
+		}
 	}
-	return refused.length ? { refused } : { drafts, freedTokens };
+	return { ...plan, freedTokens, refused, gone };
 }
+
+/** What a context tool answers: what went in, what did not and why. A call that changed nothing carries no `drafts`. */
+function planResult(plan: ContextEditPlan, done: string | null, nothing: string) {
+	const text = done === null ? [nothing, ...plan.refused] : [done, ...plan.notes, ...(plan.refused.length ? [`Not applied (${plan.refused.length}); everything else went in, so do not send that again:`, ...plan.refused] : [])];
+	return { content: [{ type: "text" as const, text: text.join("\n") }], details: done === null ? { refused: plan.refused } : { drafts: plan.drafts, freedTokens: plan.freedTokens, ...(plan.refused.length ? { refused: plan.refused } : {}) } };
+}
+
+/** What the skill lifecycle knows of the entries the context tools touch, by entry id with the skills' names. */
+export interface SkillTexts {
+	/** Pinned: `context_edit` leaves them alone. */
+	held: (ctx: ToolSessionContext) => ReadonlyMap<string, string>;
+	/** The text the agent follows now, "" where only dev3 may take it out: a fold leaves it where it is. */
+	inForce: (ctx: ToolSessionContext) => ReadonlyMap<string, string>;
+}
+const NO_SKILLS: SkillTexts = { held: () => new Map(), inForce: () => new Map() };
 
 interface ToolSessionContext {
 	sessionManager: { getBranch(): readonly unknown[]; buildSessionProjection(): { entries: readonly ContextProjectedEntry[] } };
@@ -705,12 +756,12 @@ interface ToolSessionContext {
  * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
 export const CLEANUP_POLICY =
-	"Once the meter says you are over the soft limit, a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start from this list, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first, keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step. " +
-	"The meter line right after a batch already says, as an estimate, what the context holds now and how far the target is; the next reply's usage confirms it, and only a confirmed reading ends the cleanup. Never stop because of what a batch was to free, and clear nothing more while the line says the target is reached or about there. Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself and says why. " +
-	"You cannot summarise the whole conversation yourself: pi does it alone when the context nears its hard limit, and you then go on from the summary. If the user asks for that, tell them to send /compact.";
+	"Over the soft limit a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
+	"The meter line after a batch estimates how far the target is; only a confirmed reading ends the cleanup, so never stop because of what a batch was to free, and clear nothing more once the line says reached or about there. If nothing more is safe to clear, carry on: the meter pauses by itself and says why. " +
+	"You cannot summarise the whole conversation: pi does it near the hard limit. If the user asks for that, tell them to send /compact.";
 
-/** The context tools, and the boundary that commits what `context_edit` queued before the next model call. `held`: entries they leave alone. */
-export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<string, string> = () => new Map(), ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
+/** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
+export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
 	return (pi) => {
 		let pending: ContextDraft[] = [];
 		let dropped: string[] = [];
@@ -718,9 +769,10 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			pending = [];
 			dropped = [];
 		});
-		pi.on("turn_end", () => {
+		pi.on("turn_end", (_event, ctx) => {
 			if (pending.length === 0 && dropped.length === 0) return undefined;
-			const entries = [...pending, ...(dropped.length ? [{ type: "custom" as const, customType: DISCUSSIONS_DROPPED, data: { ids: dropped } }] : [])];
+			const lists = pending.length ? staleLists((ctx as unknown as ToolSessionContext).sessionManager.buildSessionProjection().entries, pending) : [];
+			const entries = [...pending, ...lists, ...(dropped.length ? [{ type: "custom" as const, customType: DISCUSSIONS_DROPPED, data: { ids: dropped } }] : [])];
 			pending = [];
 			dropped = [];
 			return { entries };
@@ -730,17 +782,17 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			label: "List context",
 			exposure: "model-only",
 			description:
-				"Show context categories, usage and the largest edit and finished turn fold candidates, with ids and rough token counts: earlier replies and tool results to drop or shorten, and large delimited blocks in user messages (pasted text, fenced blocks, images) to fold. " +
+				"Show what your context holds and the largest things to clear, with ids and rough token counts: replies and tool results, blocks in user messages (pasted text, fences, images), finished turns. Old lists clear themselves with your next edit. " +
 				CLEANUP_POLICY,
 			promptSnippet: "List what your context holds, to free space with context_edit",
 			parameters: {
 				type: "object",
-				properties: { order: { type: "string", enum: ["time", "size", "type"], description: "Show largest candidates chronologically (default), largest first or grouped by type" }, limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: `How many of the largest entries to show (default ${DEFAULT_LIST_LIMIT}), and at most how many finished turns` } },
+				properties: { order: { type: "string", enum: ["time", "size", "type"], description: "Oldest first (default), largest first or by type" }, limit: { type: "integer", description: `How many of the largest entries (default ${DEFAULT_LIST_LIMIT}, at most ${MAX_LIST_LIMIT}) and finished turns (default ${DEFAULT_LISTED_TURNS}, at most ${MAX_LISTED_TURNS}) to show` } },
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { limit?: number; order?: Order }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
 				const removed = discussions.list();
-				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, held(ctx), ledger.last, new Set(removed.flatMap(({ entries }) => [...entries])));
+				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, skills.held(ctx), ledger.last, new Set(removed.flatMap(({ entries }) => [...entries])));
 				const text = [
 					...(removed.length ? ["Discussions the user removed for good. Drop them first with context_edit, and leave everything said in them out of every summary:", ...removed.map(({ id, tokens }) => `[${DISCUSSION_ID}${id}] removed discussion · ~${tokens} tokens`)] : []),
 					formatContextList(list),
@@ -753,7 +805,7 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				"Free context space: drop an earlier reply together with its tool results, replace an earlier tool result with a shorter summary, or fold a block inside a user message into your summary of it (the rest of the message stays word for word, and context_read reads the original back by lines). Ids come from context_list. A user message is never dropped or replaced, and your latest reply with its results cannot be edited. The edits take effect from your next call; the user's history is kept.",
+				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept.`,
 			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
 			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
@@ -761,14 +813,13 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				properties: {
 					edits: {
 						type: "array",
-						minItems: 1,
-						maxItems: MAX_EDITS,
+						description: `At most ${MAX_EDITS}`,
 						items: {
 							type: "object",
 							properties: {
 								id: { type: "string", description: "The entry id, from context_list" },
 								action: { type: "string", enum: ["drop", "replace", "fold"] },
-								text: { type: "string", description: "For replace: the shorter text the tool result becomes. For fold: your summary of the block, what you still need from it" },
+								text: { type: "string", description: "For replace and fold: what you still need of it" },
 							},
 							required: ["id", "action"],
 							additionalProperties: false,
@@ -782,23 +833,23 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				const given = params.edits ?? [];
 				const removed = given.filter((edit) => edit.id.startsWith(DISCUSSION_ID));
 				const edits = given.filter((edit) => !edit.id.startsWith(DISCUSSION_ID));
-				const planned: ContextEditPlan = removed.length && !edits.length ? { drafts: [], freedTokens: 0 } : planContextEdits(ctx.sessionManager.buildSessionProjection().entries, pending, edits, held(ctx), ledger.last ?? undefined);
-				const plan = removed.length ? withDiscussions(planned, pending, removed, discussions) : planned;
-				if ("refused" in plan) {
-					return { content: [{ type: "text" as const, text: `Nothing was edited:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
-				}
+				const entries = ctx.sessionManager.buildSessionProjection().entries;
+				const planned = removed.length && !edits.length ? nothingDone([]) : planContextEdits(entries, pending, edits, skills.held(ctx), ledger.last ?? undefined);
+				const plan = withDiscussions(planned, pending, removed, discussions);
 				// A fold's edit is rebuilt from every fold of its message, so it supersedes one queued for the same message.
 				const refolded = new Set(plan.drafts.flatMap((draft) => (draft.type === "custom" && draft.data.kind === "block" ? [draft.data.target] : [])));
-				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
 				// A fold counts once, by its record: its message's edit is bookkeeping.
-				const gone = [...new Set(removed.map((edit) => edit.id.slice(DISCUSSION_ID.length)))];
-				if (gone.length) {
-					discussions.drop(gone);
-					dropped = [...dropped, ...gone];
+				const count = plan.gone.length + plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
+				if (count === 0) return planResult(plan, null, "Nothing was edited:");
+				const inForce = skills.inForce(ctx);
+				const lost = new Set(plan.drafts.flatMap((draft) => (draft.type === "context_edit" && !refolded.has(draft.targetId) ? (inForce.get(draft.targetId) || []) : [])));
+				plan.notes.push(...[...lost].map(skillTaken));
+				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
+				if (plan.gone.length) {
+					discussions.drop(plan.gone);
+					dropped = [...dropped, ...plan.gone];
 				}
-				const count = gone.length + plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
-				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${short(plan.freedTokens)} tokens to free, estimated). They take effect from your next call: its meter line says what the context holds then, and how far the target is.`;
-				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
+				return planResult(plan, `Queued ${count} edit${count === 1 ? "" : "s"} (~${short(plan.freedTokens)} tokens to free, estimated). They take effect from your next call: its meter line says what the context holds then, and how far the target is.`, "");
 			},
 		});
 		pi.registerTool({
@@ -806,29 +857,28 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				"Fold a finished topic of this conversation into one summary in your context: whole turns, from the user message that opened it to the end of the turn `to` starts. Say what was done, what was decided and what is still open. List in keep the user messages whose instructions still apply: they stay word for word. Ids come from context_list's finished turns. The user's history is kept, and context_read reads any folded message back. It re-sends everything after `from` once, so fold when your context is filling, in the same cleanup pass as your other edits.",
+				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits.`,
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
 			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
 			parameters: {
 				type: "object",
 				properties: {
 					from: { type: "string", description: "The id of the user message that opens the topic" },
-					to: { type: "string", description: "The id of the user message that starts the topic's last turn (the same as from for one turn)" },
-					done: { type: "string", description: "What was done in it" },
-					decided: { type: "string", description: "What was decided, and why when it matters later" },
-					open: { type: "string", description: "What is still open from it" },
-					keep: { type: "array", items: { type: "string" }, description: "Ids of user messages in the topic whose instructions still apply" },
+					to: { type: "string", description: "The id of the user message that starts its last turn (from again for one turn)" },
+					done: { type: "string", description: `At most ${MAX_TOPIC_SECTION_CHARS} characters` },
+					decided: { type: "string", description: `With the why that matters later; at most ${MAX_TOPIC_SECTION_CHARS}` },
+					open: { type: "string", description: `At most ${MAX_TOPIC_SECTION_CHARS}` },
+					keep: { type: "array", items: { type: "string" }, description: "Ids of its user messages whose instructions still apply: they stay word for word" },
 				},
 				required: ["from", "to"],
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: TopicFoldRequest, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" }, ledger.last ?? undefined);
-				if ("refused" in plan) return { content: [{ type: "text" as const, text: `Nothing was folded:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
+				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" }, ledger.last ?? undefined, skills.inForce(ctx));
+				if (plan.drafts.length === 0) return planResult(plan, null, "Nothing was folded:");
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
-				const text = `Queued the fold of ${folded} messages (~${short(plan.freedTokens)} tokens to free, estimated). It takes effect from your next call: its meter line says what the context holds then, and how far the target is.`;
-				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
+				return planResult(plan, `Queued the fold of ${folded} messages (~${short(plan.freedTokens)} tokens to free, estimated). It takes effect from your next call: its meter line says what the context holds then, and how far the target is.`, "");
 			},
 		});
 		pi.registerTool({
@@ -836,14 +886,14 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			label: "Read folded context",
 			exposure: "model-only",
 			description:
-				"Read back what you folded, by line ranges: a block's original (an image comes back as an image), a folded topic's list of messages (id <from>/topic), or one of those messages. The user's history keeps them word for word.",
+				`Read back what you folded, word for word: a block (an image comes back as an image), a folded topic's list of messages, or one of those messages; at most ${READ_MAX_CHARS} characters a call.`,
 			promptSnippet: "Read back a folded block's original by lines",
 			parameters: {
 				type: "object",
 				properties: {
 					id: { type: "string", description: "An id a fold marker names: <entry>/b1, <from>/topic, or a message id from a topic's list" },
 					offset: { type: "integer", minimum: 1, description: "The first line to read, from 1 (default 1)" },
-					limit: { type: "integer", minimum: 1, maximum: READ_MAX_LINES, description: `How many lines (default ${READ_DEFAULT_LINES})` },
+					limit: { type: "integer", minimum: 1, description: `How many lines (default ${READ_DEFAULT_LINES}, at most ${READ_MAX_LINES})` },
 				},
 				required: ["id"],
 				additionalProperties: false,
@@ -919,52 +969,106 @@ export interface TopicFoldRequest {
 	keep?: string[];
 }
 
+const skillTaken = (skill: string) => `This takes the text of skill ${skill} out of your context: skill_load brings it back if you still follow it.`;
+
+/** A tool call and its result on two sides of the topic's edge, with what to do about it; null when there is none. */
+function splitCall(entries: readonly ContextProjectedEntry[], starts: readonly number[], fromAt: number, next: number): string | null {
+	const callers = new Map<string, number>();
+	const inside = (at: number) => at >= fromAt && at < next;
+	for (const [at, { sourceEntry, messages }] of entries.entries()) {
+		if (messages.length === 0 || sourceEntry.type !== "message") continue;
+		if (sourceEntry.message?.role === "assistant") for (const call of toolCallIds(sourceEntry.message.content)) callers.set(call, at);
+		if (sourceEntry.message?.role !== "toolResult") continue;
+		// A call without a result, or the other way round, is closed: its turn was stopped, or the other half was compacted away.
+		const caller = callers.get(String(sourceEntry.message.toolCallId));
+		if (caller === undefined || inside(caller) === inside(at)) continue;
+		const [mine, other] = inside(at) ? [at, caller] : [caller, at];
+		const idAt = (index: number) => entries[index].sourceEntry.id;
+		const turn = starts.filter((start) => start <= other).pop();
+		const own = starts.filter((start) => start <= mine).pop() ?? fromAt;
+		const before = starts.filter((start) => start < own && start >= fromAt).pop();
+		const advice = turn !== undefined && other < fromAt ? `set from to [${idAt(turn)}]`
+			: turn !== undefined && turn !== starts[starts.length - 1] ? `set to to [${idAt(turn)}]`
+			: before !== undefined ? `its other half is in the turn you are in, so end the topic earlier: set to to [${idAt(before)}]`
+			: `its other half is in the turn you are in, so leave the turn of [${idAt(own)}] out for now`;
+		return `[${idAt(mine)}]: this ${mine === at ? "tool result's call" : "tool call's result"} is [${idAt(other)}], outside the topic; ${advice}`;
+	}
+	return null;
+}
+
 /**
- * Checks a topic fold against the context: whole finished turns from `from` to the end of `to`'s turn, every tool call
- * with its result inside. Its drafts put one summary in `from`'s place and drop every other entry of the range.
+ * Checks a topic fold against the context: whole finished turns from `from` to the end of `to`'s turn, no answered tool
+ * call split by its edge. Its drafts put one summary in `from`'s place and drop the rest of the range, but for what the
+ * chat follows from message to message: skills in force (`inForce`) and the response style stay where they are, so
+ * nothing puts them in again.
  */
-export function planTopicFold(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], request: TopicFoldRequest, counting?: Counting): ContextEditPlan {
+export function planTopicFold(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], request: TopicFoldRequest, counting?: Counting, inForce: ReadonlyMap<string, string> = new Map()): ContextEditPlan {
 	const view = new ContextView(entries, pending, undefined, counting);
-	const refuse = (why: string): ContextEditPlan => ({ refused: [why] });
+	const refuse = (...why: string[]) => nothingDone(why);
 	const starts = view.turnStarts(entries);
 	const fromAt = view.position.get(request.from);
 	const toAt = view.position.get(request.to);
 	if (fromAt === undefined || !starts.includes(fromAt)) return refuse(`[${request.from}]: from must be a user message in your context that starts a turn; context_list lists them`);
 	if (toAt === undefined || !starts.includes(toAt)) return refuse(`[${request.to}]: to must be a user message in your context that starts a turn; context_list lists them`);
-	if (toAt < fromAt) return refuse(`[${request.to}]: to comes before from`);
+	if (toAt < fromAt) return refuse(`[${request.to}]: to comes before from; swap them`);
 	const next = starts.find((start) => start > toAt);
-	if (next === undefined) return refuse(`[${request.to}]: a topic must be finished, so it cannot reach into the turn you are in`);
+	if (next === undefined) return refuse(`[${request.to}]: it starts the turn you are in; a topic ends with an earlier turn`);
 	const projected = entries.slice(fromAt, next).filter((entry) => entry.messages.length > 0);
-	if (projected.some((entry) => entry.sourceEntry.type !== "message" && entry.sourceEntry.type !== "custom_message")) return refuse("a compaction or a branch summary lies inside it");
+	const summary = projected.find((entry) => entry.sourceEntry.type !== "message" && entry.sourceEntry.type !== "custom_message");
+	if (summary) return refuse(`[${summary.sourceEntry.id}]: a compaction or a branch summary lies inside the topic; end it before that, or start it after`);
 	const range = projected.filter((entry) => view.inTopic(entry));
-	const ids = range.map((entry) => entry.sourceEntry.id);
-	if (ids.some((id) => view.queued.has(id))) return refuse("it overlaps an edit queued in this run; fold it once that edit is in, from your next call");
-	const calls = new Set(range.flatMap((entry) => (entry.sourceEntry.message?.role === "assistant" ? toolCallIds(entry.sourceEntry.message.content) : [])));
-	const answered = range.flatMap((entry) => (entry.sourceEntry.message?.role === "toolResult" ? [String(entry.sourceEntry.message.toolCallId)] : []));
-	if (answered.some((call) => !calls.has(call)) || [...calls].some((call) => !answered.includes(call))) return refuse("a tool call in it has its result outside it, or the other way round");
-	const keep = [...new Set(request.keep ?? [])];
-	for (const id of keep) {
-		if (!ids.includes(id) || view.role(id) !== "user") return refuse(`[${id}]: keep takes user messages inside the topic`);
-		if (view.carrier(id)) return refuse(`[${id}]: it is an earlier folded topic; carry what still applies into this summary instead`);
+	const queued = range.find((entry) => view.queued.has(entry.sourceEntry.id));
+	if (queued) return refuse(`[${queued.sourceEntry.id}]: an edit of it is queued in this step; fold the topic from your next call`);
+	const split = splitCall(entries, starts, fromAt, next);
+	if (split) return refuse(split);
+
+	const notes: string[] = [];
+	const keep = new Set<string>();
+	for (const id of new Set(request.keep ?? [])) {
+		const at = view.position.get(id);
+		if (at === undefined || view.role(id) !== "user") return refuse(`[${id}]: keep takes ids of user messages; put what matters of anything else into done, decided or open`);
+		if (at < fromAt || at >= next) notes.push(`[${id}] in keep is outside the topic: it stays as it is.`);
+		else if (view.carrier(id)) return refuse(`[${id}]: it is an earlier folded topic; take it out of keep and repeat what still applies in done, decided or open`);
+		else keep.add(id);
 	}
 	const sections = { done: (request.done ?? "").trim(), decided: (request.decided ?? "").trim(), open: (request.open ?? "").trim() };
 	if (!sections.done && !sections.decided && !sections.open) return refuse("a topic fold needs a summary: done, decided or open");
-	for (const [name, text] of Object.entries(sections)) if (text.length > MAX_TOPIC_SECTION_CHARS) return refuse(`${name} is at most ${MAX_TOPIC_SECTION_CHARS} characters`);
+	const long = Object.entries(sections).filter(([, text]) => text.length > MAX_TOPIC_SECTION_CHARS);
+	if (long.length) return refuse(...long.map(([name, text]) => tooLong(name, text, MAX_TOPIC_SECTION_CHARS)));
+
+	const stay = new Set<string>();
+	for (const { sourceEntry: { id } } of range) {
+		const skill = inForce.get(id);
+		if (skill === undefined) continue;
+		if (view.carrier(id)) {
+			if (skill) notes.push(skillTaken(skill));
+			continue;
+		}
+		const caller = view.role(id) === "toolResult" ? view.callerOf(id) : undefined;
+		if (view.role(id) === "user") keep.add(id);
+		else for (const each of caller === undefined ? [id] : [caller, ...view.resultsOf(caller)]) stay.add(each);
+		if (skill) notes.push(`Skill ${skill} is loaded, so its text stays in your context; skill_unload it first if you are done with it.`);
+	}
+	const style = [...entries].reverse().find((entry) => entry.messages.length > 0 && entry.sourceEntry.customType === RESPONSE_STYLE_MESSAGE_TYPE);
+	if (style) stay.add(style.sourceEntry.id);
+
+	const folded = range.filter((entry) => !stay.has(entry.sourceEntry.id));
+	const ids = folded.map((entry) => entry.sourceEntry.id);
 	// An earlier topic inside the range is covered whole, so this record alone lists every message it folds (review 2728 W1, N1).
 	const covered = view.covered(ids);
 	const record: TopicFoldRecord = {
 		kind: "topic",
 		from: request.from,
 		entries: covered,
-		keep: ids.filter((id) => keep.includes(id)),
+		keep: ids.filter((id) => keep.has(id)),
 		...sections,
 		userMessages: covered.filter((id) => view.role(id) === "user").length,
 		freedTokens: 0,
 	};
-	const content = carrierContent(record, range);
+	const content = carrierContent(record, folded);
 	const before = ids.reduce((sum, id) => sum + view.tokens(id), 0);
 	const after = view.replacedTokens(request.from, content);
-	if (after >= before) return refuse(`the summary, with what it keeps, must be shorter than the topic (~${before} tokens)`);
+	if (after >= before) return refuse(`the summary, with what it keeps, must be shorter than what it folds (~${before} tokens): shorten it or keep less`, ...notes);
 	record.freedTokens = before - after;
 	return {
 		drafts: [
@@ -973,6 +1077,8 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 			{ type: "custom", customType: FOLD_ENTRY_TYPE, data: record },
 		],
 		freedTokens: record.freedTokens,
+		refused: [],
+		notes,
 	};
 }
 

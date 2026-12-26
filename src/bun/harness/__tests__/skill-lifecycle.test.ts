@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isGatedTool, runsOnlyInItsTurn } from "../approvals";
-import { type ContextProjectedEntry } from "../context-edit";
-import { type CatalogSkill, MAX_SKILL_CHARS, planSkillRestore, readSkillFile, skillHistory, SKILLS_EXTENSION, type SkillView } from "../skill-lifecycle";
+import { type ContextProjectedEntry, planTopicFold } from "../context-edit";
+import { type CatalogSkill, MAX_SKILL_CHARS, planSkillRestore, readSkillFile, skillHistory, skillLifecycle, SKILLS_EXTENSION, type SkillView } from "../skill-lifecycle";
 
 let root = "";
 beforeEach(() => {
@@ -78,6 +78,30 @@ describe("the file a load may read", () => {
 		const linked = write("h");
 		symlinkSync(linked.baseDir, join(root, "link"));
 		expect(refusal({ ...linked, filePath: join(root, "link", "SKILL.md") })).toBeUndefined();
+	});
+});
+
+describe("a topic fold over skills", () => {
+	it("leaves the text the agent follows in its place, dev3's own with it, and takes an unloaded one", () => {
+		const [alpha, beta, own] = [write("alpha"), write("beta"), { ...write("own"), source: "dev3" as const }];
+		const reply = (id: string) => message(`a-${id}`, "assistant", [{ type: "toolCall", id: `call-${id}`, name: "skill_load", arguments: {} }]);
+		const file = blockOf(own);
+		const branch = [
+			message("t1", "user", "do the work ".repeat(600)),
+			{ id: "own", type: "custom_message", customType: "dev3.skills", content: file.block, details: { restored: [{ skill: "own", sha256: file.sha256 }], told: [] } },
+			reply("alpha"), loaded("alpha", alpha), reply("beta"), loaded("beta", beta),
+			result("off", "skill_unload", "beta is unloaded", { skill: { op: "unload", skill: "beta", body: false, pinned: false } }),
+			message("t2", "user", "next"),
+		];
+		const shown = view(branch);
+		const skills = skillLifecycle({ catalog: () => [alpha, beta, own], always: ["own"], parse, cwd: root });
+		const inForce = skills.inForce({ sessionManager: { getBranch: () => branch, buildSessionProjection: () => ({ entries: shown.projection }) } });
+		const plan = planTopicFold(shown.projection, [], { from: "t1", to: "t1", done: "done" }, undefined, inForce);
+		expect(plan.refused).toEqual([]);
+		expect(plan.drafts.flatMap((draft) => (draft.type === "context_edit" ? [draft.targetId] : []))).toEqual(["t1", "a-beta", "beta", "off"]);
+		expect(plan.notes).toHaveLength(1);
+		const gone = view(branch, ["a-beta", "beta", "off"]);
+		expect([stateOf(alpha, gone), planSkillRestore(gone, [alpha, beta, { ...own, always: true }], parse, 128_000)]).toEqual(["loaded", null]);
 	});
 });
 

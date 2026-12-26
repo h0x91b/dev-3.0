@@ -1,5 +1,7 @@
 # The dev3 harness agent edits its own context through pi's context_edit entries
 
+> **Partly superseded by `decisions/2026/12/26/context-tools-partial-batches-and-kept-skills.md`:** a batch is no longer all or nothing, and `context_list` is much shorter.
+
 Partly superseded on 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edits.md`: tokens are no longer counted as chars / 4, and the meter no longer overstates for one call after an edit.
 
 Partly superseded on 2026-12-20 by `decisions/2026/12/20/harness-context-folds.md`: a delimited block inside a user message can now be folded; a whole user message is still never edited.
