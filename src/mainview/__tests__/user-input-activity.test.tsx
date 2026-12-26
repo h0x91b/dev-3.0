@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, noteAgentRequestInput, resetUserInputActivity, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, OPTION_HOLD_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilDictationQuiet, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, userInput } from "../user-input-activity";
 import { resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -157,6 +157,35 @@ describe("a held key's age and release", () => {
 		act(() => { noteAgentRequestInput(answer); });
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+});
+
+describe("the window after an Option hold", () => {
+	it("opens only for a page Option hold of 3 s or more, not for 2.9 s or for another key", () => {
+		down("AltLeft", { altKey: true });
+		advance(2_900);
+		up("AltLeft");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
+
+		down("KeyA");
+		advance(5_000);
+		up("KeyA");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
+
+		down("AltRight", { altKey: true });
+		advance(3_000);
+		up("AltRight");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
+	});
+
+	it("holds on the host's word like a key, keeps the first press time for the cap, and opens the window on a live release", () => {
+		noteHostOptionDown(true, Date.now());
+		advance(OPTION_HOLD_MAX_MS - 1_000);
+		noteHostOptionDown(true, Date.now());
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+
+		noteHostOptionDown(false, Date.now());
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
 	});
 });
 

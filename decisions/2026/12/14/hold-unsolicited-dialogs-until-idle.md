@@ -1,6 +1,8 @@
 # Hold unsolicited dialogs until the user is idle
 
-Partly superseded on 2026-12-20 by `decisions/2026/12/20/bound-launch-dialog-quiet-wait.md`: a launch request waits for 15 s of quiet only during its first 15 s, then a 2 s pause is enough, and at 45 s it opens regardless. Secrets and destructive asks keep the rule below.
+Partly superseded on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: while a client is connected a launch never shown is not auto-approved at its deadline, and a launch never shown that every CLI caller has given up on is withdrawn. A shown dialog stays when its CLI callers have gone: its countdown stops at once and it waits for an explicit answer like a touched one, and a retry that joins just waits on it, so a held launch no longer self-approves with nobody waiting. A remote tab that vanishes without a goodbye stops counting as a client when its socket closes.
+
+Partly superseded on 2026-12-20 by `decisions/2026/12/20/bound-launch-dialog-quiet-wait.md`: a launch request waits for 15 s of quiet only during its first 15 s, then a 2 s pause is enough, and at 45 s it opens regardless, unless Option is held. Secrets and destructive asks keep the rule below.
 
 Partly superseded on 2026-12-19 by `decisions/2026/12/19/hold-unsolicited-dialogs-under-full-screen-viewers.md`: a full-screen viewer also holds every new turn, queued launch ids stay held under it whatever the input clock says, and the lone merge-completion offer now waits for the viewer too.
 

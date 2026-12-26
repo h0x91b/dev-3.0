@@ -4,6 +4,7 @@ import { _resetPendingToastsForTests, _setToastArmDelayForTests } from "./toast"
 import { storageIsWritable } from "./utils/storage";
 import { ATTENTION_BADGES_KEY } from "./attention-badge-storage";
 import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
+import { resetHostOptionPoll } from "./host-option-poll";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { resetUserInputActivity } from "./user-input-activity";
 import { skipOwnerStacks, stepSharedClockFinely } from "../../test-render-speed";
@@ -37,6 +38,7 @@ afterEach(() => {
 beforeEach(() => {
 	_setToastArmDelayForTests(0);
 	resetUnsolicitedDialogTurn(0);
+	resetHostOptionPoll();
 	// Input an earlier test left behind (some fake the clock forward) must not hold the next one's dialogs.
 	resetUserInputActivity();
 });

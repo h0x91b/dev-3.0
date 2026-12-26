@@ -1133,7 +1133,7 @@ async function createScratchAndRun(
 		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
 			exitError(
 				"Timed out waiting for the user's decision",
-				"The approval dialog may still be open in the app — if the user approves later, the scratch task starts anyway.",
+				"A shown dialog may still be open and a later approval starts the scratch task anyway; one never shown is withdrawn once every waiting CLI has gone.",
 			);
 		}
 		throw err;
@@ -1476,7 +1476,7 @@ async function sendSessionAction(socketPath: string, method: string, params: Rec
 		return await withWaitHeartbeat(sendRequest(socketPath, method, params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
 		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			exitError(`Timed out waiting for the ${what}`, "The approval dialog may still be open; a later approval still goes ahead. Running the same command again waits on that same request.");
+			exitError(`Timed out waiting for the ${what}`, "A shown dialog may still be open and a later approval still goes ahead; one never shown is withdrawn once every waiting CLI has gone. Running the same command again waits on that same request.");
 		}
 		throw err;
 	}

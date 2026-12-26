@@ -91,6 +91,7 @@ import { escapesRoot } from "../remote-access-server";
 import { startRemoteAccessServer, resetRemoteAccessStartState } from "../remote-access-server";
 import { win32 } from "node:path";
 import { hasPtyAccessToken } from "../pty-server-access";
+import { forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog } from "../renderer-watchdog";
 
 describe("PTY proxy upstream hop", () => {
 	it("dials the loopback PTY server with its access token and the viewer's watermark", async () => {
@@ -123,6 +124,81 @@ describe("PTY proxy upstream hop", () => {
 			Bun.serve = originalServe;
 			globalThis.WebSocket = OriginalWebSocket;
 			resetRemoteAccessStartState();
+		}
+	});
+});
+
+describe("a remote page's heartbeat client", () => {
+	const beat = (clientId: string) => ({ clientId, sinceLastBeatMs: 2_000, visible: true, hiddenSinceLastBeat: false, terminals: 0, frameErrorPanes: 0 });
+	const request = (id: number, method: string, params: unknown) => JSON.stringify({ type: "request", id, method, params });
+	const socket = () => ({ data: { type: "rpc" }, send: vi.fn(() => 1), getBufferedAmount: () => 0 });
+
+	/** Serves with the app's own heartbeat handlers, minus the watchdog sweep that only the desktop runs. */
+	async function serveWithHeartbeats(): Promise<any> {
+		let handlers: any;
+		(Bun as any).serve = (options: any) => {
+			handlers = options.websocket;
+			return { port: 12345 };
+		};
+		await startRemoteAccessServer({
+			rpcHandler: async (method: string, params: any) => {
+				if (method === "rendererHeartbeat") recordRendererHeartbeat(params);
+				if (method === "rendererHeartbeatStop") forgetRendererClient(params.clientId);
+				return {};
+			},
+			getPtyPort: () => 12346,
+			registerBackpressureProbe: () => () => {},
+		});
+		return handlers;
+	}
+
+	it("stops counting as a client when its socket closes without a goodbye, while another live page still counts", async () => {
+		const originalServe = Bun.serve;
+		resetRendererWatchdog();
+		try {
+			const handlers = await serveWithHeartbeats();
+			const phone = socket();
+			const laptop = socket();
+			handlers.open(phone);
+			handlers.open(laptop);
+			handlers.message(phone, request(1, "rendererHeartbeat", beat("phone-page")));
+			handlers.message(laptop, request(2, "rendererHeartbeat", beat("laptop-page")));
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+
+			handlers.close(phone);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+			handlers.close(laptop);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
+		} finally {
+			Bun.serve = originalServe;
+			resetRemoteAccessStartState();
+			resetRendererWatchdog();
+		}
+	});
+
+	it("keeps a client that a replacement socket reports too, when the old socket closes late", async () => {
+		const originalServe = Bun.serve;
+		resetRendererWatchdog();
+		try {
+			const handlers = await serveWithHeartbeats();
+			const before = socket();
+			const after = socket();
+			handlers.open(before);
+			handlers.message(before, request(1, "rendererHeartbeat", beat("same-page")));
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+			handlers.open(after);
+			handlers.message(after, request(2, "rendererHeartbeat", beat("same-page")));
+			await vi.waitFor(() => expect((after.data as any).heartbeatClientIds?.has("same-page")).toBe(true));
+
+			handlers.close(before);
+			await Promise.resolve();
+			expect(hasRendererClient()).toBe(true);
+			handlers.close(after);
+			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
+		} finally {
+			Bun.serve = originalServe;
+			resetRemoteAccessStartState();
+			resetRendererWatchdog();
 		}
 	});
 });

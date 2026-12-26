@@ -22,6 +22,8 @@ import { bootstrapScrollSpeed } from "./scroll-speed";
 import { bootstrapTerminalFont } from "./terminal-font";
 import { startViewportDiagnostics } from "./viewport-diagnostics";
 import { startRendererHeartbeat } from "./renderer-heartbeat";
+import { setHostOptionProbe } from "./host-option-poll";
+import { setHeldKeyLog } from "./user-input-activity";
 import { startPageMemoryReports } from "./page-memory-report";
 import { adoptHostBeigeTone, applyThemeToDocument, getInitialThemeState, getWindowInjectedThemeState } from "./theme-bootstrap";
 import { initThemeColorSync } from "./theme-color";
@@ -140,6 +142,11 @@ startViewportDiagnostics();
 // Beat into the backend log so a window that freezes leaves a record — the
 // backend outlives the freeze and names it (see bun/renderer-watchdog.ts).
 startRendererHeartbeat();
+// Option holds the page may miss: the host's answer, and the `[held-key]` lines for reading the next incident.
+setHostOptionProbe(() => api.request.isOptionKeyDown({}));
+setHeldKeyLog((message, extra) => {
+	void api.request.logRendererDiagnostic({ level: "info", tag: "held-key", message, extra })?.catch(() => {});
+});
 // Counters for the host's page-memory log (h0x91b/dev-3.0#2370); desktop only.
 startPageMemoryReports();
 

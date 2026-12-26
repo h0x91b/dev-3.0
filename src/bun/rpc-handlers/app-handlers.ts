@@ -43,6 +43,7 @@ import { listFilesystemRoots } from "../../shared/filesystem-roots";
 import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
+import { isOptionKeyDown } from "../modifier-state";
 import { permissionRegistry } from "../permission-requests/registry";
 import { getActiveContext, getPushMessage, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
 import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
@@ -1207,6 +1208,7 @@ export const appHandlers = {
 	interfaceOnboarding,
 	logRendererError,
 	logRendererDiagnostic,
+	isOptionKeyDown,
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);

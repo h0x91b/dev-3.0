@@ -139,6 +139,7 @@ vi.mock("../logger", () => ({
 }));
 
 import { createAppWindow, broadcastToAllWindows, sendToFocusedWindow, getAllWindows, getWindowCount, __resetForTests } from "../window-manager";
+import { forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog } from "../renderer-watchdog";
 
 beforeEach(() => {
 	createdWindows.length = 0;
@@ -187,3 +188,34 @@ describe("window-manager", () => {
 	});
 });
 
+describe("heartbeat clients of a closed window", () => {
+	const hiddenBeat = (clientId: string) => ({ clientId, sinceLastBeatMs: 0, visible: false, hiddenSinceLastBeat: true, terminals: 0, frameErrorPanes: 0 });
+
+	function spawnBeating(clientId: string) {
+		createAppWindow({
+			title: "dev-3.0",
+			url: "views://mainview/index.html",
+			// The app's own heartbeat handlers, without the watchdog sweep (which skips hidden windows).
+			handlers: {
+				rendererHeartbeat: (beat: any) => recordRendererHeartbeat(beat),
+				rendererHeartbeatStop: ({ clientId: id }: { clientId: string }) => forgetRendererClient(id),
+			} as any,
+		});
+		const win = createdWindows[createdWindows.length - 1];
+		win.rpcRequests.rendererHeartbeat(hiddenBeat(clientId));
+		return win;
+	}
+
+	beforeEach(resetRendererWatchdog);
+
+	it("forgets a hidden window's client when it closes without a goodbye, and keeps another open window's client", () => {
+		const closing = spawnBeating("hidden-window");
+		const staying = spawnBeating("other-window");
+		expect(hasRendererClient()).toBe(true);
+
+		closing.handlers.close();
+		expect(hasRendererClient()).toBe(true);
+		staying.handlers.close();
+		expect(hasRendererClient()).toBe(false);
+	});
+});

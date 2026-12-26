@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { msUntilQuiet } from "./user-input-activity";
-import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
+import { isOptionHeld, msUntilQuiet, msUntilDictationQuiet } from "./user-input-activity";
+import { hostOptionAnswerPending, setHostOptionPolling } from "./host-option-poll";
+import { LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS, LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
-export { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS };
+export { LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS, LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS };
 
 /**
  * Dialogs nobody asked for — an agent asking to launch, resume, hibernate, complete
@@ -30,12 +31,10 @@ let viewerHolds = 0;
 const releaseListeners = new Set<() => void>();
 const viewerHoldListeners = new Set<() => void>();
 /** Dialogs asking for a turn now, with when they started asking; `bounded` ones need less quiet the longer they wait. */
-const waiters = new Map<string, { since: number; bounded: boolean }>();
-let clock: () => number = () => Date.now();
-
-/** Test seam: drive the idle window with a fake clock. */
-export function setUnsolicitedDialogClock(next: (() => number) | null): void {
-	clock = next ?? (() => Date.now());
+const waiters = new Map<string, { since: number; boundFrom: number; bounded: boolean; waitsForQuiet: boolean }>();
+/** While a dialog waits for quiet, the host is asked whether Option is down: see `host-option-poll.ts`. */
+function syncHostOptionPoll(): void {
+	setHostOptionPolling([...waiters.values()].some((waiter) => waiter.waitsForQuiet));
 }
 
 /** Test seam: no dialog holds the screen, and the quiet window is `ms` (the shared setup uses 0). */
@@ -44,43 +43,57 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	ownerHoldsQueue = false;
 	viewerHolds = 0;
 	waiters.clear();
+	syncHostOptionPoll();
 	queuedAgentRequests.ids = [];
 	queuedAgentRequests.batchIds = [];
 	idleMs = ms;
 }
 
 /** Milliseconds until the user has been quiet long enough; 0 = now. See {@link msUntilQuiet}. */
-export function msUntilUserIdle(now: number = clock(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
+export function msUntilUserIdle(now: number = Date.now(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
 	return msUntilQuiet(idleMs, now, { includeAnswers });
 }
 
 /**
- * Milliseconds until a dialog that started asking at `since` may take a free turn; 0 = now.
+ * Milliseconds until a dialog that started asking at `since` (its request arrived at `boundFrom`) may take a free turn; 0 = now.
  * Unbounded: the full quiet window. Bounded: the full window first, then a short pause once
- * it has waited that long, then nothing at all past {@link LAUNCH_DIALOG_MAX_WAIT_MS}.
+ * it has waited that long, then nothing at all past {@link LAUNCH_DIALOG_MAX_WAIT_MS} — except
+ * that Option held keeps it off, and after an Option hold of 3 s or more (the host's too) is
+ * released the full window applies from it. A bounded dialog takes its turn at once {@link LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS} after `boundFrom`.
  * A non-zero answer is also when to look again: the next step can come before the quiet.
  */
-export function msUntilTurn(since: number, bounded: boolean, now: number = clock()): number {
+export function msUntilTurn(since: number, bounded: boolean, boundFrom: number, now: number): number {
 	if (!bounded) return msUntilUserIdle(now);
 	const waited = now - since;
-	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return 0;
+	const untilBound = LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - (now - boundFrom);
+	if (untilBound <= 0) return 0;
+	// Dictation pastes its text a few seconds after the key is let go: the full window, short step and cap included.
+	const afterRelease = msUntilDictationQuiet(idleMs, now);
+	// A dictation of 15-30 s must not be cut by the cap; asking again every 500 ms (the host poll) starts the release window promptly.
+	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return Math.min(isOptionHeld(now) ? 500 : afterRelease, untilBound);
 	const shortStep = waited >= idleMs;
-	const untilQuiet = msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now, { includeAnswers: false });
+	const untilQuiet = Math.max(afterRelease, msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now, { includeAnswers: false }));
 	if (untilQuiet === 0) return 0;
-	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited));
+	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited), untilBound);
 }
 
-/** The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window. */
+/**
+ * The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window.
+ * A waiter past its absolute bound is left out: it opens on its own, and a bound it
+ * cannot use (a dialog on screen, a viewer) must not release the requests behind it.
+ */
 function msUntilAnyTurn(now: number): number {
-	if (waiters.size === 0) return msUntilUserIdle(now);
 	let soonest = Number.POSITIVE_INFINITY;
-	for (const { since, bounded } of waiters.values()) soonest = Math.min(soonest, msUntilTurn(since, bounded, now));
-	return soonest;
+	for (const { since, boundFrom, bounded } of waiters.values()) {
+		if (bounded && now - boundFrom >= LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS) continue;
+		soonest = Math.min(soonest, msUntilTurn(since, bounded, boundFrom, now));
+	}
+	return Number.isFinite(soonest) ? soonest : msUntilUserIdle(now);
 }
 
 /**
  * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
- * `ids` current, `AgentBatchRequestModal` the launch rows of batches not on screen.
+ * `ids` current, `AgentBatchRequestModal` `batchIds`, the launch rows of batches not on screen.
  */
 export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids: [], batchIds: [] };
 
@@ -91,28 +104,31 @@ export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids:
  * Answering that stack counts as being active here, though it opens no turn.
  * A request waiting behind another dialog — one the user may have walked away from —
  * keeps its deadline, so an absent user's launches still approve themselves.
+ * A queued request that was never shown is held whatever its age, and the host never
+ * auto-approves a launch that was never shown: it is withdrawn once its callers give up.
  */
-export function agentRequestsHeldForInput(now: number = clock()): string[] {
+export function agentRequestsHeldForInput(now: number = Date.now()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
+	const queued = [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
 	// A viewer holds them whether or not the user is active: a launch must not approve itself unseen behind it.
-	if (owner === null && viewerHolds > 0) return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
+	if (owner === null && viewerHolds > 0) return queued;
 	const untilTurn = owner !== null ? msUntilUserIdle(now, { includeAnswers: true }) : msUntilAnyTurn(now);
-	if (untilTurn === 0) return [];
-	return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
+	return untilTurn === 0 ? [] : queued;
 }
 
 function tryTakeTurn(id: string, holdsQueue: boolean, waitForQuiet = true): boolean {
 	if (owner === id) return true;
-	if (owner !== null || viewerHolds > 0 || (waitForQuiet && msUntilTurnFor(id) > 0)) return false;
+	if (owner !== null || viewerHolds > 0 || (waitForQuiet && (hostOptionAnswerPending() || msUntilTurnFor(id) > 0))) return false;
 	owner = id;
 	ownerHoldsQueue = holdsQueue;
 	waiters.delete(id);
+	syncHostOptionPoll();
 	return true;
 }
 
 function msUntilTurnFor(id: string): number {
 	const waiter = waiters.get(id);
-	return waiter ? msUntilTurn(waiter.since, waiter.bounded) : msUntilUserIdle();
+	return waiter ? msUntilTurn(waiter.since, waiter.bounded, waiter.boundFrom, Date.now()) : msUntilUserIdle();
 }
 
 function notifyTurnFree(): void {
@@ -182,13 +198,14 @@ export function useHoldUnsolicitedDialogs(active: boolean): void {
  * answers in place: see {@link agentRequestsHeldForInput}. `waitForQuiet: false` takes a
  * free turn at once, as the single dialog it replaces did (the merged-branch list).
  * `boundedWait` shortens the quiet it waits for the longer it has waited ({@link msUntilTurn}):
- * for launch requests, whose agent blocks on the answer and which nothing destroys.
+ * for launch requests, whose agent blocks on the answer and which nothing destroys. `boundFrom`
+ * is when the request arrived, which its absolute bound counts from (default: now).
  */
 export function useUnsolicitedDialogTurn(
 	id: string | null,
 	enabled = true,
 	holdsQueue = false,
-	{ waitForQuiet = true, boundedWait = false }: { waitForQuiet?: boolean; boundedWait?: boolean } = {},
+	{ waitForQuiet = true, boundedWait = false, boundFrom }: { waitForQuiet?: boolean; boundedWait?: boolean; boundFrom?: number } = {},
 ): boolean {
 	const [granted, setGranted] = useState<string | null>(null);
 	const enabledRef = useRef(enabled);
@@ -199,7 +216,11 @@ export function useUnsolicitedDialogTurn(
 	useEffect(() => {
 		if (id === null) return;
 		// The wait belongs to this showing of `id`: kept across re-renders, restarted if `id` comes back later.
-		if (owner !== id && !waiters.has(id)) waiters.set(id, { since: clock(), bounded: boundedWait });
+		if (owner !== id && !waiters.has(id)) {
+			const startedAt = Date.now();
+			waiters.set(id, { since: startedAt, boundFrom: boundFrom ?? startedAt, bounded: boundedWait, waitsForQuiet: waitForQuiet });
+			syncHostOptionPoll();
+		}
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const attempt = () => {
 			clearTimeout(timer);
@@ -226,6 +247,7 @@ export function useUnsolicitedDialogTurn(
 		if (id === null) return;
 		return () => {
 			waiters.delete(id);
+			syncHostOptionPoll();
 			releaseTurn(id);
 			setGranted(null);
 		};

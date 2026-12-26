@@ -246,6 +246,9 @@ function findVisibleSearchInput(): HTMLElement | null {
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
 
+/** A queued request with when it reached this page; a refused launch put back keeps it. Renderer-only. */
+type QueuedAgentRequest = (AgentLaunchRequest | SecretRequest) & { arrivedAt: number };
+
 /** A launch-kind request as a row of its batch dialog; only a hibernate is accepted there. */
 function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
 	return {
@@ -441,15 +444,17 @@ function App() {
 
 	// Pending agent requests; only the head is ever on screen, and only once the
 	// user has stopped typing and clicking (see unsolicited-dialog-turn.ts).
-	const [agentRequests, setAgentRequests] = useState<(AgentLaunchRequest | SecretRequest)[]>([]);
+	const [agentRequests, setAgentRequests] = useState<QueuedAgentRequest[]>([]);
 	const [confirmBusy, setConfirmBusy] = useState(false);
 	const pendingAgentRequest = agentRequests[0];
 	// These modals draw below a full-screen viewer, so one already up gives its turn back while
 	// a viewer covers it: queued again, its auto-approval is held, and it re-arms when shown.
 	const viewerHoldsDialogs = useViewerHoldsUnsolicitedDialogs();
 	// A launch waits for the user's pause only so long: its agent blocks on the answer. A secret keeps the full rule.
+	// A launch's absolute bound counts from its arrival, not from reaching the head: its CLI has waited since then.
 	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy, false, {
 		boundedWait: pendingAgentRequest !== undefined && !("env" in pendingAgentRequest),
+		boundFrom: pendingAgentRequest?.arrivedAt,
 	});
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
@@ -2997,7 +3002,7 @@ function App() {
 			if (resolvedRequestIds.has(request.requestId)) return;
 			if (request.batch && addBatchRow(launchBatchRow(request, request.batch))) return;
 			setAgentRequests((queue) => (
-				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, request]
+				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, { ...request, arrivedAt: Date.now() }]
 			));
 		}
 		// Someone answered on another window / the remote browser: drop the request
@@ -3013,7 +3018,7 @@ function App() {
 				if (cancelled) return;
 				const fresh = requests.filter((r) => !resolvedRequestIds.has(r.requestId));
 				const single = fresh.filter((r) => !r.batch || !addBatchRow(launchBatchRow(r, r.batch)));
-				setAgentRequests((queue) => [...queue, ...single.filter((r) => !queue.some((q) => q.requestId === r.requestId))]);
+				setAgentRequests((queue) => [...queue, ...single.filter((r) => !queue.some((q) => q.requestId === r.requestId)).map((r) => ({ ...r, arrivedAt: Date.now() }))]);
 			}).catch(ignoreStartupReadFailure);
 		}
 		window.addEventListener(RPC_STATUS_EVENT, restoreLaunchRequests);
@@ -3032,7 +3037,7 @@ function App() {
 		let cancelled = false;
 		const resolved = new Set<string>();
 		const add = (requests: SecretRequest[]) => setAgentRequests((queue) => [
-			...queue, ...requests.filter((request) => !resolved.has(request.requestId) && !queue.some((item) => item.requestId === request.requestId)),
+			...queue, ...requests.filter((request) => !resolved.has(request.requestId) && !queue.some((item) => item.requestId === request.requestId)).map((request) => ({ ...request, arrivedAt: Date.now() })),
 		]);
 		const restore = () => {
 			void startupRead("pending secret requests", () => api.request.listSecretRequests({}), { isCancelled: () => cancelled })
@@ -3085,7 +3090,7 @@ function App() {
 	}, [dispatch, navigate]);
 
 	const respondToLaunchRequest = useCallback((
-		request: AgentLaunchRequest,
+		request: AgentLaunchRequest & { arrivedAt: number },
 		approved: boolean,
 		launch?: AgentLaunchChoice,
 	) => {

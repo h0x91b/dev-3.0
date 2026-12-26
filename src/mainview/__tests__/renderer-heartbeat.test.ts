@@ -11,7 +11,7 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { startRendererHeartbeat } from "../renderer-heartbeat";
 import { resetUserInputActivity } from "../user-input-activity";
 import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
@@ -128,6 +128,16 @@ describe("startRendererHeartbeat", () => {
 			vi.advanceTimersByTime(2_000);
 			expect(lastHeld()).toEqual([]);
 			onScreenDialog.unmount();
+		});
+
+		it("keeps naming a launch past its 45 s limit while Option is held", () => {
+			queuedAgentRequests.ids = ["req-1"];
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
+			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
+			stop = startRendererHeartbeat("win-a");
+			act(() => { vi.advanceTimersByTime(70_000); });
+			expect(lastHeld()).toEqual(["req-1"]);
+			launch.unmount();
 		});
 	});
 

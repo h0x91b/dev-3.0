@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { startAutoClock } from "../../../test-auto-clock";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
-import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
+import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer, resetUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import App from "../App";
 import { I18nProvider } from "../i18n";
 import type { SecretRequest } from "../../shared/secret-request";
@@ -995,11 +995,11 @@ describe("App keyboard shortcuts", () => {
 			});
 		});
 
-		async function requestLaunch() {
+		async function requestLaunch(requestId = "launch-under-viewer") {
 			await act(async () => {
 				window.dispatchEvent(new CustomEvent("rpc:agentLaunchRequested", {
 					detail: {
-						requestId: "launch-under-viewer",
+						requestId,
 						taskId: "t9",
 						projectId: "p1",
 						taskTitle: "Peer task",
@@ -1029,6 +1029,32 @@ describe("App keyboard shortcuts", () => {
 			await waitFor(() => expect(launchDialog()).toBeInTheDocument());
 			// Shown again: the host re-arms its full countdown, in front of the user this time.
 			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(2);
+		});
+
+		it("opens a second queued launch no later than 9 minutes after it arrived, under a held Option, though the first was answered late", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				resetUnsolicitedDialogTurn(UNSOLICITED_DIALOG_IDLE_MS);
+				await renderApp();
+				await requestLaunch("launch-first");
+				await requestLaunch("launch-second");
+				expect(launchDialog()).toBeInTheDocument();
+				expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(1);
+
+				await act(async () => { await vi.advanceTimersByTimeAsync(8.5 * 60_000); });
+				act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+				await userEvent.click(screen.getByRole("button", { name: "Decline" }), { advanceTimers: vi.advanceTimersByTime });
+				expect(launchDialog()).toBeNull();
+				expect(agentRequestsHeldForInput()).toEqual(["launch-second"]);
+
+				await act(async () => { await vi.advanceTimersByTimeAsync(0.4 * 60_000); });
+				expect(launchDialog()).toBeNull();
+				await act(async () => { await vi.advanceTimersByTimeAsync(0.2 * 60_000); });
+				expect(launchDialog()).toBeInTheDocument();
+				expect(vi.mocked(api.request.markAgentRequestShown).mock.calls.map(([arg]) => arg)).toEqual([{ requestId: "launch-first" }, { requestId: "launch-second" }]);
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 	});
 

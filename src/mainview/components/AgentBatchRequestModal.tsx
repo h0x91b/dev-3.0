@@ -51,21 +51,22 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 	const current = batches[0] ?? null;
 	const [settledId, setSettledId] = useState<string | null>(null);
 	const complete = current !== null && current.rows.length >= current.size;
+	const firstArrivedAt = current ? Math.min(...current.rows.map((r) => r.arrivedAt)) : undefined;
 	useEffect(() => {
-		if (!current || settledId === current.id) return;
+		if (!current || firstArrivedAt === undefined || settledId === current.id) return;
 		// Sticky once settled: a row answered elsewhere must not close a dialog the user is reading.
 		if (complete) {
 			setSettledId(current.id);
 			return;
 		}
-		const firstAt = Math.min(...current.rows.map((r) => r.arrivedAt));
-		const timer = setTimeout(() => setSettledId(current.id), Math.max(0, firstAt + BATCH_SETTLE_MS - Date.now()));
+		const timer = setTimeout(() => setSettledId(current.id), Math.max(0, firstArrivedAt + BATCH_SETTLE_MS - Date.now()));
 		return () => clearTimeout(timer);
-	}, [current, complete, settledId]);
+	}, [current, complete, settledId, firstArrivedAt]);
 	const ready = current !== null && (complete || settledId === current.id);
 	// An all-launch batch waits for a pause only so long, like a lone launch; one that destroys work keeps the full rule.
 	const onScreen = useUnsolicitedDialogTurn(ready ? `batch:${current.id}` : null, !held, true, {
 		boundedWait: current !== null && current.rows.every((r) => r.kind === "launch"),
+		boundFrom: firstArrivedAt,
 	});
 
 	// Launch rows still waiting for the turn are held for an active user, like the launch queue.
@@ -159,6 +160,18 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		const timer = setInterval(() => setNow(Date.now()), 1_000);
 		return () => clearInterval(timer);
 	}, [autoApproveAt]);
+
+	// The host stopped counting down for one row: hold the others too, or they could still approve themselves.
+	useEffect(() => {
+		const onHeld = (e: Event) => {
+			if (heldRef.current || !launchRows.some((row) => row.requestId === (e as CustomEvent<{ requestId: string }>).detail?.requestId)) return;
+			heldRef.current = true;
+			setAutoApproveAt(null);
+			for (const row of launchRows) api.request.holdAgentLaunchAutoApprove({ requestId: row.requestId }).catch(() => {});
+		};
+		window.addEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+		return () => window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+	}, [launchRows]);
 
 	/** Someone is reading: no row in this batch may approve itself behind their back. */
 	function takeOver() {

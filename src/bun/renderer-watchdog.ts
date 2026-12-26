@@ -200,6 +200,11 @@ export function forgetRendererClient(clientId: string): void {
 	if (clients.delete(clientId)) log.info("renderer heartbeat stopped", { client: clientId });
 }
 
+/** Whether any window or remote tab is beating and so could show a dialog now. */
+export function hasRendererClient(): boolean {
+	return [...clients.values()].some((state) => state.lostReportedAt == null);
+}
+
 /** Test seam: each suite starts from an empty registry. */
 export function resetRendererWatchdog(): void {
 	clients.clear();

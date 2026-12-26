@@ -14,11 +14,15 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: () => push,
 }));
 
-import { createAgentRequest, resolveAgentRequest, holdAgentRequestAutoApprove, getAgentRequestState, voidAgentRequestsForTask, recordHeldAgentRequests, isAgentRequestHeld, _resetAgentRequestsForTests } from "../agent-requests";
+const renderer = vi.hoisted(() => ({ connected: false }));
+vi.mock("../renderer-watchdog", () => ({ hasRendererClient: () => renderer.connected }));
+
+import { createAgentRequest, resolveAgentRequest, holdAgentRequestAutoApprove, getAgentRequestState, voidAgentRequestsForTask, recordHeldAgentRequests, isAgentRequestHeld, markAgentRequestShown, pendingLaunchTarget, runAsCliCall, AGENT_REQUEST_ABANDON_GRACE_MS, _resetAgentRequestsForTests } from "../agent-requests";
 
 beforeEach(() => {
 	_resetAgentRequestsForTests();
 	push.mockClear();
+	renderer.connected = false;
 });
 
 afterEach(() => {
@@ -147,6 +151,128 @@ describe("a user taking the dialog over", () => {
 		await Promise.resolve();
 
 		expect(settled).toBe(false);
+	});
+});
+
+// Only a launch the user could have seen may approve itself while a window is connected to show it.
+describe("a launch no client has drawn", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		renderer.connected = true;
+	});
+
+	it("is approved at its deadline when no client is connected to show it", async () => {
+		renderer.connected = false;
+		const { decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		vi.advanceTimersByTime(60_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+
+	it("is not approved when its deadline passes, and counts the full delay from the moment it is shown", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		vi.advanceTimersByTime(10 * 60_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		expect(markAgentRequestShown(requestId)! - Date.now()).toBe(60_000);
+		vi.advanceTimersByTime(59_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		vi.advanceTimersByTime(2_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+});
+
+describe("a launch every waiting CLI has given up on", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	const asCaller = (controller: AbortController) => runAsCliCall(controller.signal, async () =>
+		createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 }));
+
+	it("is withdrawn when its only caller disconnects: removed, pushed to the clients, declined as stale", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+		expect(push).toHaveBeenCalledWith("agentRequestResolved", expect.objectContaining({ requestId, kind: "launch", taskId: "task-1" }));
+		expect(getAgentRequestState("launch", "task-1")).toMatchObject({ state: "answered", approved: false, stale: true });
+		expect(pendingLaunchTarget(requestId)).toBeNull();
+	});
+
+	it("is kept when a retry joins within the grace period after the socket dropped", async () => {
+		const first = new AbortController();
+		const { requestId, decision } = await asCaller(first);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		first.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS - 1_000);
+		const retry = new AbortController();
+		await asCaller(retry);
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+	});
+
+	it("stops the countdown of a shown, untouched dialog once its last caller has left, and keeps the dialog for an explicit answer", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		vi.advanceTimersByTime(5_000);
+		caller.abort();
+		vi.advanceTimersByTime(5 * 60_000);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
+		expect(resolveAgentRequest(requestId, { approved: true })).toBe(true);
+	});
+
+	it("does not let a short countdown fire on a dialog shown after its last caller left unseen", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await runAsCliCall(caller.signal, async () =>
+			createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 5_000 }));
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		caller.abort();
+		vi.advanceTimersByTime(1_000);
+		expect(markAgentRequestShown(requestId)).toBeNull();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+	});
+
+	it("is withdrawn, never approved, when its deadline falls in the grace with no client to show it", async () => {
+		const caller = new AbortController();
+		const { decision } = await runAsCliCall(caller.signal, async () =>
+			createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 5_000 }));
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+	});
+
+	it("never withdraws a request an in-process caller waits on", async () => {
+		const caller = new AbortController();
+		const { requestId } = await asCaller(caller);
+		createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
 	});
 });
 

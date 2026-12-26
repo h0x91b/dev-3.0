@@ -8,11 +8,17 @@ import { resetUserInputActivity } from "../user-input-activity";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { resetArtifactActivity } from "../artifact-activity";
-import { LAUNCH_DIALOG_MAX_WAIT_MS, UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS, LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useHoldUnsolicitedDialogs, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
-function Probe({ id, enabled = true, waitForQuiet = true, boundedWait = false }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean; boundedWait?: boolean }) {
-	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet, boundedWait });
+function Probe({ id, enabled = true, waitForQuiet = true, boundedWait = false, boundFrom }: { id: string | null; enabled?: boolean; waitForQuiet?: boolean; boundedWait?: boolean; boundFrom?: number }) {
+	const turn = useUnsolicitedDialogTurn(id, enabled, false, { waitForQuiet, boundedWait, boundFrom });
 	return turn ? <div role="dialog">{id}</div> : null;
+}
+
+/** A stack of agent requests the user answers in place: it holds the queue behind it. */
+function StackProbe({ id }: { id: string }) {
+	const turn = useUnsolicitedDialogTurn(id, true, true);
+	return turn ? <div role="dialog" data-agent-request-dialog="">{id}</div> : null;
 }
 
 /** A full-screen viewer as the lightbox and the modal artifact viewer hold the turn. */
@@ -343,11 +349,139 @@ describe("a launch request while the user keeps working in the app", () => {
 	});
 
 	it("treats a held key as no pause at all, so it opens under the key only at 45 s", () => {
-		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
 		render(<Probe id="launch" boundedWait />);
 		advance(LAUNCH_DIALOG_MAX_WAIT_MS - 100);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(100);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+});
+
+/** Dictation pastes its text a few seconds after Option is let go, so a launch dialog must not open under it. */
+describe("a launch request while Option is held for dictation", () => {
+	const OPTION = { key: "Alt", code: "AltLeft", altKey: true, bubbles: true };
+
+	function holdOption() {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", OPTION)); });
+	}
+
+	function releaseOption() {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { ...OPTION, altKey: false })); });
+	}
+
+	function runUntilShown(onStep: (elapsed: number) => void, limitMs: number, stepMs = 100): number {
+		let elapsed = 0;
+		while (elapsed < limitMs && !screen.queryByRole("dialog")) {
+			onStep(elapsed);
+			advance(stepMs);
+			elapsed += stepMs;
+		}
+		return elapsed;
+	}
+
+	function optionCycle(periodMs: number, holdMs: number): (elapsed: number) => void {
+		return (elapsed) => {
+			if (elapsed < 44_000 && elapsed % 1_000 === 0) click();
+			if (elapsed % periodMs === 0) holdOption();
+			if (elapsed % periodMs === holdMs) releaseOption();
+		};
+	}
+
+	it("waits the full 15 s from the release, not the 2 s step, after Option was held for 30 s", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(30_000);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(100 + 100);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is kept off past the 45 s cap while Option is held, and opens 15 s after its release", () => {
+		holdOption();
+		queuedAgentRequests.ids = ["launch"];
+		render(<Probe id="launch" boundedWait />);
+		advance(70_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(300);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("gives up on a stuck Option at the launch's absolute bound", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(1_000 + 600);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("counts the absolute bound from the request's arrival, not from when its dialog started waiting", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait boundFrom={Date.now() - (LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 5_000)} />);
+		advance(4_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(1_500);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is not held off past the cap by Option holds of 2.9 s repeated every 10 s", () => {
+		click();
+		render(<Probe id="launch" boundedWait />);
+		const elapsed = runUntilShown(optionCycle(10_000, 2_900), 10 * 60_000);
+		expect(elapsed).toBeGreaterThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS - 500);
+		expect(elapsed).toBeLessThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS + LAUNCH_DIALOG_SHORT_PAUSE_MS);
+	});
+
+	it("keeps every queued launch held after an older launch's 9 minute bound while the user keeps dictating, and lets go once the user is quiet", () => {
+		const startedAt = Date.now();
+		queuedAgentRequests.ids = ["a", "b"];
+		render(<Probe id="a" boundedWait enabled={false} boundFrom={startedAt} />);
+		const dictateUntil = (elapsed: number) => {
+			while (Date.now() - startedAt < elapsed) {
+				holdOption();
+				advance(5_000);
+				releaseOption();
+				advance(2_000);
+			}
+		};
+		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
+		expect(agentRequestsHeldForInput()).toEqual(["a", "b"]);
+		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 5_000);
+		expect(agentRequestsHeldForInput()).toEqual(["a", "b"]);
+		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 60_000);
+		expect(agentRequestsHeldForInput()).toEqual(["a", "b"]);
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("keeps a launch and a batch row queued behind a secret held past 9 and 9.5 minutes under typing every 5 s", () => {
+		queuedAgentRequests.ids = ["secret", "launch"];
+		queuedAgentRequests.batchIds = ["batch-launch"];
+		typeInTerminal();
+		render(<Probe id="secret" />);
+		const keepTyping = (ms: number) => { for (let elapsed = 0; elapsed < ms; elapsed += 5_000) { typeInTerminal(); advance(5_000); } };
+		keepTyping(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 5_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "launch", "batch-launch"]);
+		keepTyping(10_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "launch", "batch-launch"]);
+		keepTyping(30_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "launch", "batch-launch"]);
+	});
+
+	it("keeps naming a launch queued behind a stack the user answers, past its 9 minute bound, while the user keeps clicking in it", () => {
+		queuedAgentRequests.ids = ["launch"];
+		render(<StackProbe id="stack" />);
+		for (let elapsed = 0; elapsed < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 60_000; elapsed += 5_000) {
+			press(screen.getByRole("dialog"));
+			advance(5_000);
+			expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+		}
 	});
 });
