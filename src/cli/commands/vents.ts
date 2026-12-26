@@ -2,12 +2,8 @@ import { sendRequest } from "../socket-client";
 import { exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { rejectUnknownFlags } from "../flag-validation";
-import type { VentAgentFamily } from "../../shared/vents";
-
-/** Only dev3's own harness puts a proof in its agents' environment; which chat or task it names stays here. */
-function ventAgentFamily(): VentAgentFamily {
-	return process.env.DEV3_AGENT_PROOF || process.env.DEV3_CHAT_PROOF ? "dev3 Agent" : "terminal";
-}
+import { isVentKind } from "../../shared/failure-counts";
+import { ventAgentFamily } from "../failure-exit";
 
 /**
  * `dev3 vents <name> <markdown>` — file a local, anonymous "vent" about the
@@ -20,7 +16,7 @@ function ventAgentFamily(): VentAgentFamily {
  * platform friction. dev3 adds only its version and the agent family.
  */
 export async function handleVents(args: ParsedArgs, socketPath: string): Promise<void> {
-	rejectUnknownFlags(args, ["name", "content"]);
+	rejectUnknownFlags(args, ["name", "content", "kind"]);
 
 	const name = (args.positional[0] || args.flags.name || "").trim();
 	const content = (args.positional[1] || args.flags.content || "").trim();
@@ -29,7 +25,7 @@ export async function handleVents(args: ParsedArgs, socketPath: string): Promise
 		exitUsage('Usage: dev3 vents "short name" "markdown body" (anonymous dev3-platform feedback; no PII, no project specifics)');
 	}
 
-	const resp = await sendRequest(socketPath, "vent.add", { name, content, agent: ventAgentFamily() });
+	const resp = await sendRequest(socketPath, "vent.add", { name, content, agent: ventAgentFamily(), ...(isVentKind(args.flags.kind) ? { kind: args.flags.kind } : {}) });
 	if (!resp.ok) exitError(resp.error || "Failed to record vent");
 
 	const data = resp.data as { fileName?: string; similar?: { titles: string[]; count: number } };

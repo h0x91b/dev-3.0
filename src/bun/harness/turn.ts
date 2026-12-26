@@ -63,6 +63,9 @@ import { systemSections, systemSectionsExtension, withdrawnProfileExtension } fr
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
+import { AddedTextCounts, countToolOutcome, ventReminderExtension } from "./failure-watch";
+import { countAddedText, flushFailureCounts } from "../failure-counts";
+import { VENT_REMINDER_ENV } from "../vent-reminder";
 import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder, responseStyleUsesBlocks } from "../../shared/harness-response-style";
@@ -547,6 +550,7 @@ export function startHarnessTurn(
 		finished = true;
 		markStopped();
 		unsubscribe?.();
+		flushFailureCounts();
 		// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
 		let undone = false;
 		try {
@@ -712,6 +716,7 @@ export function startHarnessTurn(
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
 			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
+			countToolOutcome(call.name, { ...outcome.result, isError: outcome.isError });
 			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError, ...timed });
 			const details = outcome.result.details as { patch?: unknown; imageGen?: unknown } | undefined;
 			const kept = { ...(typeof details?.patch === "string" ? { patch: details.patch } : {}), ...(details?.imageGen ? { imageGen: details.imageGen } : {}) };
@@ -950,12 +955,13 @@ export function startHarnessTurn(
 		mcp = turnMcp(request);
 		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
 		let listAgain: () => void = () => {};
+		const asksBeforeCommands = () => request.approvals !== undefined && request.approvals !== false && approvedCalls.asks;
 		const tools = new ToolDiscovery({
 			ranker: pi,
 			launches: mcp?.launches ?? [],
 			recorder: mcp?.recorder,
 			secrets: request.mcpSecrets,
-			asks: () => request.approvals !== undefined && request.approvals !== false && approvedCalls.asks,
+			asks: asksBeforeCommands,
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
@@ -1055,8 +1061,9 @@ export function startHarnessTurn(
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
+				{ name: "dev3-vent-reminder", factory: ventReminderExtension(request.sessionId, () => asksBeforeCommands() || (request.subagent !== undefined && READ_ONLY_ROLES.has(request.subagent.role))) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, full: fullOn, ledger, stamp: async (branch, call, cleaning = false) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, full: fullOn, ledger, onLine: (chars) => countAddedText("meter", chars, false), stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
 					const delegation = hintDelegation(branch, chatTokens(branch as readonly ProjectionEntry[], call));
 					const progress = remind(branch, cleaning);
@@ -1082,7 +1089,7 @@ export function startHarnessTurn(
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
 			return;
 		}
-		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: bashEnv(context.env, request) }) };
+		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: { ...bashEnv(context.env, request), ...(asksBeforeCommands() ? { [VENT_REMINDER_ENV]: "off" } : {}) } }) };
 		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent }) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
@@ -1299,6 +1306,7 @@ export function startHarnessTurn(
 		};
 		/** dev3's own skill text is on its way into the session: pi stores it after its event, so the next one lists it. */
 		let skillsArrive = false;
+		const addedTexts = new AddedTextCounts(() => sessionManager.getBranch());
 		unsubscribe = session.subscribe((event) => {
 			if (skillsArrive && session) {
 				skillsArrive = false;
@@ -1313,7 +1321,11 @@ export function startHarnessTurn(
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
-			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
+			else if (event.type === "tool_execution_end") {
+				aborts.ended(event.toolCallId);
+				countToolOutcome(event.toolName, { ...event.result, isError: event.isError });
+			}
+			if (event.type === "message_end") addedTexts.message(event.message as Parameters<AddedTextCounts["message"]>[0]);
 			// pi stores the call before tool_execution_start and the results before turn_end.
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			if (event.type === "turn_end" && tools.changed) listAgain();

@@ -1,5 +1,7 @@
 # dev3 Agent vents eagerly, and a vent says which dev3 wrote it
 
+> Superseded in part by `decisions/2026/12/26/dev3-counts-its-own-failures.md`: every agent now gets one short vent section, read-only subagents name problems in their answer, and a vent may also carry the kind of failure it reports.
+
 ## Context
 
 `dev3 vents` worked, but agents rarely used it: the protocol framed a vent as an exception, at most once per message. Subagents had no instruction at all. The vents that did arrive did not say which version they were about, and about 50 of 70 described one bug.

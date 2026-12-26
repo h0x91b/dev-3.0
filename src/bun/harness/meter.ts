@@ -885,6 +885,8 @@ export interface MeterOptions {
 	stamp?: (branch: readonly unknown[], call?: CallCount, cleaning?: boolean) => Promise<void>;
 	/** Where the request just counted is left for `context_list`. */
 	ledger?: RequestLedger;
+	/** The size of each call's fresh line. */
+	onLine?: (chars: number) => void;
 }
 
 /**
@@ -954,6 +956,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			}
 			await options.stamp?.(branch, call, cleaning);
 			const { messages, whole } = lines(options.stamp ? (ctx.sessionManager.getBranch() as unknown as BranchEntry[]) : branch);
+			options.onLine?.((messages[messages.length - 1] as MeterLine).content.length);
 			// A model that takes one prompt gets the newest whole version of each section from pi.
 			return { messages: (appends ? asChanges(messages, whole) : messages) as unknown as typeof event.messages };
 		});

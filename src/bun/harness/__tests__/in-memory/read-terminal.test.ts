@@ -18,7 +18,7 @@ describe("dev3 Agent reads its task's terminal", () => {
 	it("reads through the host, and has the tool back once a terminal opens again", () => {
 		expect(out().read.lastText).toBe("terminal got: 3 tests passed");
 		expect(out().reopened.tools).toContain("read_terminal");
-		expect(out().reopened.lastText).toBe("terminal got: Not read: no tab 9");
+		expect(out().reopened.lastText).toMatch(/^terminal got: Not read: no tab 9$/m);
 		expect(out().calls).toEqual([{ tab: "2", lines: 5 }, { tab: "9" }, { lines: 5 }]);
 	});
 

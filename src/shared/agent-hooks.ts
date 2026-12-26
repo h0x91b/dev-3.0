@@ -890,7 +890,7 @@ export const DEV3_AUTO_APPROVED_SUBCOMMANDS = [
 	"vents", "user-profile", "subagent propose", "pr", "config show", "config export", "automations list", "automations show",
 	"automations templates", "agent list", "agent resume", "agent exit", "agent promote", "dev-server status", "dev-server logs",
 	"dev-server stop", "pane list", "pane logs", "pane close", "ui state",
-	"stats productivity", "stats usage", "stats limits", "stats memory", "stats prices", "approvals list",
+	"stats productivity", "stats usage", "stats limits", "stats memory", "stats prices", "stats failures", "approvals list",
 ] as const;
 
 /**

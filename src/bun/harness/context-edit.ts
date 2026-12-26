@@ -903,7 +903,7 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 				if (read.kind === "image") {
 					return { content: [{ type: "text" as const, text: `The original image of [${params.id}]:` }, { type: "image" as const, data: read.data, mimeType: read.mimeType }], details: { id: params.id } };
 				}
-				return { content: [{ type: "text" as const, text: read.text }], details: { id: params.id } };
+				return { content: [{ type: "text" as const, text: read.text }], details: { id: params.id, ...(read.kind === "refused" ? { refused: true } : {}) } };
 			},
 		});
 	};

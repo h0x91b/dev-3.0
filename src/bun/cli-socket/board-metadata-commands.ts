@@ -14,6 +14,7 @@ import { boardPorts } from "../board-operations/runtime";
 import { AGENT_ACTOR } from "../board-operations/types";
 import { getPushMessage } from "../rpc-handlers";
 import { addVent } from "../vents";
+import { isVentKind } from "../../shared/failure-counts";
 import { isVentAgentFamily } from "../../shared/vents";
 import { conversationImport, log, type Handler } from "./shared";
 import { findByIdPrefix, findTaskByRef, resolveReviewTask, resolveTaskAcrossProjects, resolveTaskFromParams, scopedTaskNotFoundError, taskNotFoundError, writerProjectIdFor } from "./task-resolution";
@@ -353,7 +354,7 @@ export const boardMetadataHandlers: Record<string, Handler> = {
 
 		// Loaded on demand: the updater pulls Electrobun in. A vent without a version is still worth keeping.
 		const version = await import("../updater").then(({ getLocalVersion }) => getLocalVersion()).then((local) => local.version, () => undefined);
-		const { fileName, similar } = addVent(name, content, { version, agent: isVentAgentFamily(params.agent) ? params.agent : undefined });
+		const { fileName, similar } = addVent(name, content, { version, agent: isVentAgentFamily(params.agent) ? params.agent : undefined, kind: isVentKind(params.kind) ? params.kind : undefined });
 		return { fileName, similar };
 	},
 

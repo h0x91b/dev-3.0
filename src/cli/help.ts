@@ -607,6 +607,18 @@ const COMMANDS: CommandHelp[] = [
 					"--json prints { schemaVersion: 1, ... }; new fields may appear, a removed or renamed one bumps schemaVersion.",
 				],
 			},
+			{
+				name: "failures",
+				usage: "dev3 stats failures [--json]",
+				summary: "dev3's own failures per kind, today against the last 7 days, beside the vents filed.",
+				details: [
+					"Failed dev3 commands by exit code, refused or lost tool calls of dev3 Agent, and the text dev3 adds to its chats (count, average size, how often it equalled the one before).",
+					"Read from daily counters in ~/.dev3.0/failure-counts, kept 90 days and never sent. They hold fixed words and numbers only: no arguments, paths, titles, ids or error text. Works with the app closed.",
+					"A declined approval and a check that reports a problem (doctor, extension status) are not failures.",
+					"VENTS counts only vents filed with --kind; the last line counts all of them.",
+					"--json prints { schemaVersion: 1, ... }; new fields may appear, a removed or renamed one bumps schemaVersion.",
+				],
+			},
 		],
 	},
 	{
@@ -1290,8 +1302,9 @@ const COMMANDS: CommandHelp[] = [
 		name: "vents",
 		summary: "File anonymous dev3-platform feedback. No PII, no project specifics.",
 		subcommands: [],
-		usage: 'dev3 vents "short name" "markdown body"',
+		usage: 'dev3 vents "short name" "markdown body" [--kind <kind>]',
 		details: [
+			"--kind <kind>   The counted failure it reports, as dev3's reminder names it (e.g. pr-create:1); an unknown form is left out.",
 			"Writes one local markdown file for the dev3 maintainer. dev3 adds its version and the agent family (dev3 Agent or terminal), nothing else.",
 			"Prints similar recent vents by title: if yours is among them, do not report that problem again.",
 			"Describe ONLY dev3 the tool — never include code, paths, or task content.",

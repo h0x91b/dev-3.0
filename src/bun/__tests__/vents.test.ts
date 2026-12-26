@@ -47,6 +47,12 @@ describe("addVent", () => {
 		expect(body.trim()).toBe("# anon check\n\n_2026-06-15 14:30 · dev3 1.70.0 · dev3 Agent_\n\njust platform feedback".trim());
 	});
 
+	it("names the failure it reports where the reminder and the stats look for it", async () => {
+		const { readVentHeads } = await import("../vent-reminder");
+		addVent("fold refused", "x", { version: "1.70.0", agent: "terminal", kind: "context_fold:refused" }, FIXED);
+		expect(readVentHeads("2026-06-15")).toContainEqual({ day: "2026-06-15", title: "fold refused", kind: "context_fold:refused" });
+	});
+
 	it("takes paths, home folders and web addresses out of the title, the body and the file name", () => {
 		const res = addVent(
 			"open /Users/jane/acme-nda/a.ts fails",
