@@ -317,7 +317,7 @@ const settings = {
 	"settings.completionOfferStyleDialog": "Diálogo",
 	"settings.completionOfferStyleDialogDesc": "Una ventana se abre sobre la app y espera tu respuesta.",
 	"settings.completionOfferStyleInline": "En la tarea",
-	"settings.completionOfferStyleInlineDesc": "Una barra en el panel del agente. Sigues trabajando; el agente espera tu respuesta.",
+	"settings.completionOfferStyleInlineDesc": "Botones flotantes en la parte inferior de la tarea. Sigues trabajando; el agente espera tu respuesta.",
 	"settings.autoHibernate": "Sugerir hibernar tareas inactivas",
 	"settings.autoHibernateDesc": "Propone hibernar tareas en espera sin cambios de estado, entrada en el terminal, eventos del agente ni salida del terminal. Ver una tarea no cuenta como actividad. Solo sesiones del agente con un panel; los servidores de desarrollo, otras instancias de dev3, Keep alive y la actividad desconocida impiden sugerencias. Activado por defecto.",
 	"settings.autoHibernateAfter": "Sugerir tras inactividad",

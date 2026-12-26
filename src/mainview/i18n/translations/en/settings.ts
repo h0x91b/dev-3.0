@@ -317,7 +317,7 @@ const settings = {
 	"settings.completionOfferStyleDialog": "Dialog",
 	"settings.completionOfferStyleDialogDesc": "A window opens over the app and waits for your answer.",
 	"settings.completionOfferStyleInline": "On the task",
-	"settings.completionOfferStyleInlineDesc": "A bar in the agent's pane. You keep working; the agent waits for your answer.",
+	"settings.completionOfferStyleInlineDesc": "Floating buttons at the bottom of the task. You keep working; the agent waits for your answer.",
 	"settings.autoHibernate": "Suggest hibernating inactive tasks",
 	"settings.autoHibernateDesc": "Offer to hibernate waiting tasks after no status changes, terminal input, agent hooks, or terminal output. Viewing does not count as activity. Only single-pane agent sessions qualify; running dev servers, other dev3 instances, Keep alive tasks, and unknown activity prevent suggestions. On by default.",
 	"settings.autoHibernateAfter": "Suggest after inactivity",
