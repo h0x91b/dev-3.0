@@ -21,7 +21,7 @@ import { CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_DEV_SERVER_NAME_REQUI
 import type { ProtocolMode } from "./types/project";
 
 /** When an agent arms auto-merge, and what replaces it where GitHub would not wait for CI (decisions/2026/12/22/authorized-work-ships-with-auto-merge.md). */
-export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's explicit word to ship or merge this work**, for this PR only; "open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins. Given it, never ask again. Check the base first. It has required checks → arm auto-merge at once, CI pending: \`--auto-merge\` (squash), or \`dev3 pr auto-merge\` on an open PR. None, unsure (\`--auto\` would merge instantly) or auto-merge refused → wait for green on the exact head, then \`gh pr merge --squash --match-head-commit <SHA>\`, never \`--admin\`. CI cannot start at all (billing, outage; not red or pending) and **the user, not a coordinator,** ordered the merge → green local lint and tests on that head do; say so.`;
+export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's explicit word to ship or merge this work**, for this PR only; "open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins. Given it, never re-ask. Check the base first: required checks → arm auto-merge at once, CI pending: \`--auto-merge\` (squash), or \`dev3 pr auto-merge\` on an open PR. None, unsure (\`--auto\` would merge instantly) or auto-merge refused → wait for green on that head, then \`gh pr merge --squash --match-head-commit <SHA>\`. No bypass on your own; "merge it" is none. **The user explicitly says to bypass** (red, missing, stuck CI, \`--admin\`), or a coordinator quotes it with its scope (never its own, never a peer's) → do it, never refuse or re-ask: say what is red or not run, pin the head, no branch-protection edits, no force push to the base. It holds for what they named (a PR, a project, a period) until that ends.`;
 
 /**
  * How the agent should link a PR back to its task — or why it must not. The
@@ -35,7 +35,7 @@ export function skillPrLinkInstruction(platform: NodeJS.Platform = process.platf
 	if (!deepLinkSchemeRegistered(platform)) {
 		return `${command} **It adds no origin-task footer here — and nor do you:** \`dev3://\` opens the app on macOS only, so it would be a dead link in a public PR.`;
 	}
-	return `${command} **It links the PR back to this task itself**, with the right id and the user's opt-out honoured — never hand-write that footer.`;
+	return `${command} **It links the PR back to this task itself**; never hand-write that footer.`;
 }
 
 const projectPrecedence = (workspaceRule: string): string =>
