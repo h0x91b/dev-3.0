@@ -37,6 +37,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
+import type { AwsSignInState } from "../aws-sign-in";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
@@ -1425,6 +1426,20 @@ export type AppRPCSchema = {
 			retryHarnessTurn: {
 				params: { taskId: string; projectId: string; runId: string };
 				response: { retried: boolean };
+			};
+			/** The AWS sign-in a failed reply waits for; null when none runs. All three refuse a run that is not the chat's newest or failed otherwise. */
+			getAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: AwsSignInState | null;
+			};
+			/** `onHost`: the page opens on the computer dev3 runs on; otherwise a link and a code for any device. */
+			startAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string; onHost: boolean };
+				response: AwsSignInState | null;
+			};
+			cancelAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: null;
 			};
 			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */
 			stopHarnessRetry: {
@@ -3067,6 +3082,8 @@ export type AppRPCSchema = {
 			permissionCardChanged: { taskId: string; projectId: string; cardId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** An AWS sign-in moved on: a card that shows one reads it again. */
+			awsSignInChanged: Record<string, never>;
 			/** A dev3 account's own limits were read, or it was turned away over them. */
 			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */

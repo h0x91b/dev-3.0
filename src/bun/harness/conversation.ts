@@ -724,6 +724,8 @@ export interface ConversationDeps {
 	questionClock?: QuestionClock;
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
+	/** A turn ended because its AWS session had; `again`: it had already gone on from a failed one. */
+	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
 	/** Overrides of the subagents' own limits, for tests. */
@@ -3293,6 +3295,12 @@ export class HarnessConversations {
 		return true;
 	}
 
+	/** The account to sign in to AWS for, while `runId` is the chat's newest run and ended because its AWS session had. */
+	awsSignInAccount(project: StorageProject, task: ConversationTask, runId: string): string | null {
+		const run = latestRun(readLedger(this.dir(project, task.id)));
+		return run?.start.runId === runId && run.end?.failure?.session === "aws-sso" && !run.end.stoppedBy ? (run.start.route?.accountId ?? null) : null;
+	}
+
 	/** One try at the run that failed, from what its session holds. `early`: the next wait begins at the first step again. */
 	private async goOn(project: StorageProject & { id: string }, task: ConversationTask, runId: string, early: boolean): Promise<boolean> {
 		const dir = this.dir(project, task.id);
@@ -3314,7 +3322,7 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		if (latestRun(records)?.start.runId !== runId || this.closing.has(task.id)) return false;
 		const plan = longRetryPlan(records, (await readHarnessTranscript(dir, harnessSessionId(task.id, records))).messages);
-		if (!plan) return false;
+		if (!plan || plan.afterSignIn) return false;
 		const { attempt, notBefore } = plan;
 		appendLedger(dir, { type: "retry-wait", runId, at: new Date().toISOString(), attempt, due: longRetryDue(attempt, Date.now(), notBefore), ...(notBefore ? { notBefore } : {}) });
 		this.longRetries.delete(task.id);
@@ -3950,6 +3958,8 @@ export class HarnessConversations {
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
+					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !!(entry.goOn || entry.retry) });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);

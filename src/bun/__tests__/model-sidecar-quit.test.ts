@@ -40,6 +40,15 @@ describe("global quit proxy cleanup", () => {
 		expect(kill).toHaveBeenCalledExactlyOnceWith();
 	});
 
+	it("stops a running AWS sign-in before cleanup returns", () => {
+		const imported = source.statements.filter(ts.isImportDeclaration).find((node) =>
+			ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "./rpc-handlers/harness-conversation");
+		expect(imported?.getText()).toContain("closeAwsSignIns");
+		const closeAwsSignIns = vi.fn();
+		loadGlobalQuitCleanup({ closeAwsSignIns })();
+		expect(closeAwsSignIns).toHaveBeenCalledOnce();
+	});
+
 	it("does not make app quit depend on managed OpenCode servers", () => {
 		const stopSocketServer = vi.fn();
 		const kill = vi.fn();

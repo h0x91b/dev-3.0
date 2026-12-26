@@ -29,8 +29,14 @@ import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../h
 import { topicsAllowed } from "../harness-task-watch";
 import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
-import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
+import { BEDROCK_PROVIDER } from "../harness/bedrock-catalog";
+import { bedrockWorkerEnv, harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
+import { type AwsSignInDeps, AwsSignIns } from "../harness/aws-sign-in";
+import { spawn } from "../spawn";
+import { getUserIdleSeconds } from "../user-activity";
+import { which } from "../which";
+import type { AwsSignInState } from "../../shared/aws-sign-in";
 import { imageGenHost, readGeneratedOriginal } from "./harness-image-gen";
 import { harnessTerminalHost } from "../harness-terminal";
 import { harnessClaudeDir } from "../harness-task-env";
@@ -254,6 +260,9 @@ const defaultDeps: ConversationDeps = {
 	},
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
 	workBeside: ({ taskId }, work) => noteBackgroundWork(taskId, work, getPushMessage()),
+	awsSessionEnded: (ids, { runId, accountId, again }) => {
+		awsSignIns.sessionEnded({ ...ids, runId }, accountId, again).catch((error) => log.warn("An AWS sign-in could not start by itself", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
+	},
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
@@ -284,6 +293,33 @@ const defaultDeps: ConversationDeps = {
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
+
+const awsSignIns = new AwsSignIns({
+	profile: (accountId) => {
+		const root = defaultHarnessAccountsRoot();
+		const signIn = readHarnessSignIns(root, accountId).find(({ provider }) => provider === BEDROCK_PROVIDER);
+		return { name: signIn?.awsProfile ?? "default", configFile: bedrockWorkerEnv(harnessAccountDir(root, accountId)).AWS_CONFIG_FILE };
+	},
+	findCli: () => which("aws"),
+	spawn: (command, env) => spawn(command, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }) as unknown as ReturnType<AwsSignInDeps["spawn"]>,
+	resume: async ({ runId, ...ids }) => {
+		const { project, task } = await harnessTask(ids);
+		return harnessTaskTakesMessages(task) && conversations.retry(project, task, runId);
+	},
+	changed: () => getPushMessage()?.("awsSignInChanged", {}),
+	hasBrowser: () => process.env.DEV3_HEADLESS !== "1",
+	userIdleSeconds: getUserIdleSeconds,
+});
+
+export function closeAwsSignIns(): void {
+	awsSignIns.closeAll();
+}
+
+/** The account whose AWS session ended the chat's newest reply, or null when `runId` is not that reply. */
+async function awsSignInChat(params: { projectId: string; taskId: string; runId: string }) {
+	const { project, task } = await harnessTask(params);
+	return { task, accountId: conversations.awsSignInAccount(project, task, params.runId) };
+}
 
 let deps: ConversationDeps = defaultDeps;
 let conversations = new HarnessConversations(deps);
@@ -908,6 +944,22 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
 		return { retried: await conversations.retry(project, task, params.runId) };
+	},
+	async getAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<AwsSignInState | null> {
+		const { accountId } = await awsSignInChat(params);
+		return accountId ? awsSignIns.state(accountId) : null;
+	},
+	async startAwsSignIn(params: { projectId: string; taskId: string; runId: string; onHost: boolean }): Promise<AwsSignInState | null> {
+		const { task, accountId } = await awsSignInChat(params);
+		if (!accountId || !harnessTaskTakesMessages(task)) return null;
+		const { projectId, taskId, runId } = params;
+		await awsSignIns.start({ projectId, taskId, runId }, accountId, params.onHost === true);
+		return awsSignIns.state(accountId);
+	},
+	async cancelAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<null> {
+		const { accountId } = await awsSignInChat(params);
+		if (accountId) awsSignIns.cancel(accountId);
+		return null;
 	},
 	async stopHarnessRetry(params: { projectId: string; taskId: string; runId: string }) {
 		const { project, task } = await harnessTask(params);

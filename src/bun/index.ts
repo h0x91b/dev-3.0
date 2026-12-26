@@ -70,6 +70,7 @@ import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./rem
 import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
 import { killModelSidecarNow } from "./model-sidecar";
+import { closeAwsSignIns } from "./rpc-handlers/harness-conversation";
 import { installAgentSkills } from "./agent-skills";
 import { installAgentKillGuard } from "./agent-kill-guard";
 import { retireLowBattery } from "./low-battery";
@@ -935,6 +936,8 @@ function runGlobalQuitCleanup(): void {
 	try { stopTunnel(); } catch (err) { log.warn("stopTunnel failed", { error: String(err) }); }
 	// A sign-in terminal is ours alone: stop it and release its staged dir.
 	import("./account-login-terminal").then(({ accountLogins }) => accountLogins.closeAll()).catch(() => { /* shutdown — best-effort */ });
+	// Sync: the runtime exits without returning to JS, so nothing awaited here would run.
+	try { closeAwsSignIns(); } catch (err) { log.warn("closeAwsSignIns failed", { error: String(err) }); }
 	// The model-catalog proxy dies with the app — an orphan would keep holding a
 	// loopback port and the user's provider keys in memory.
 	try { killModelSidecarNow(); } catch (err) { log.warn("killModelSidecarNow failed", { error: String(err) }); }

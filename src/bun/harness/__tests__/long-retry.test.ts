@@ -190,6 +190,26 @@ describe("a chat that failed on something that passes", () => {
 		expect(requests[1]).toMatchObject({ goOn: {}, prompt: "" });
 	});
 
+	it("waits for the user where the AWS session ended, and then goes on after the finished tools", async () => {
+		const ended: { runId: string; accountId: string; again: boolean }[] = [];
+		const host = dev3({ awsSessionEnded: (_ids, run) => void ended.push(run) });
+		const failure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } as const;
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure, tools: 2 });
+		await host.send(project, task(), "Cut the film");
+		await tick(60 * MIN);
+		expect(requests).toHaveLength(1);
+		const { runId } = requests[0];
+		expect(ended).toEqual([{ runId, accountId: "acc-1", again: false }]);
+		expect(harnessBoardMove(lastEnd(), "in-progress")).toMatchObject({ status: "user-questions" });
+		expect(await view(host)).toMatchObject({ action: "retry", goesOn: true, failure });
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure });
+		expect(await host.retry(project, task(), runId)).toBe(true);
+		await tick();
+		expect(requests[1]).toMatchObject({ goOn: {}, prompt: "" });
+		expect(ended[1]).toMatchObject({ again: true });
+		expect(host.awsSignInAccount(project, task(), runId)).toBeNull();
+	});
+
 	it("starts at once with a new message, from the user or an agent, and never sends the old one twice", async () => {
 		const host = dev3();
 		await host.send(project, task(), "Cut the film");

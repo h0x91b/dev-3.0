@@ -30,6 +30,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
+import { closeAwsSignIns } from "./rpc-handlers/harness-conversation";
 import { createLogger, getLogPath, writeLogOffThread } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
@@ -681,6 +682,7 @@ function shutdown(signal: string): void {
 	clearRemoteStateIfOwnedBy(process.pid);
 	cleanupAllTunnels();
 	accountLogins.closeAll();
+	closeAwsSignIns();
 	stopTunnel();
 	// Give the focus tracker's last write a moment; never let a stuck disk hold the exit.
 	const focusDone = Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {});

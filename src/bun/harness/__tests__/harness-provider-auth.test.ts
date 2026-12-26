@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { providerAuthState, renewSignIn } from "../provider-auth";
+import { guardProviderAuth, providerAuthState, renewSignIn } from "../provider-auth";
 import { RENEWALS_FILE, renewalsOf } from "../renewal-lineage";
 
 let agentDir = "";
@@ -86,5 +86,35 @@ describe("the renewal notes", () => {
 		} finally {
 			chmodSync(agentDir, 0o700);
 		}
+	});
+});
+
+describe("an AWS session that ended", () => {
+	/** What one Bedrock request that fails with `errorMessage` is noted as. */
+	const failureFor = async (errorMessage: string) => {
+		const message = { role: "assistant", content: [], stopReason: "error", errorMessage };
+		const ended = Promise.withResolvers<void>();
+		const runtime = {
+			credentials: { read: async () => undefined },
+			streamSimple: () => (async function* () { yield { type: "error", reason: "error", error: message }; })(),
+		};
+		const pi = { isVirtualModel: () => false, createAssistantMessageEventStream: () => ({ push: () => {}, end: () => ended.resolve() }) };
+		const guard = guardProviderAuth(pi as never, runtime as never, providerAuthState(agentDir));
+		runtime.streamSimple.call(runtime, ...([{ provider: "amazon-bedrock", api: "bedrock-converse-stream", id: "m" }, {}, {}] as unknown as []));
+		await ended.promise;
+		return guard.last();
+	};
+
+	// The first four are the AWS SDK's own, from profiles with an expired, missing or closed session.
+	it.each([
+		"The SSO session associated with this profile has expired. To refresh this SSO session run aws sso login with the corresponding profile.",
+		"The SSO session token associated with profile=x was not found or is invalid. To refresh this SSO session run 'aws sso login' with the corresponding profile.",
+		"Value not present for 'clientId' in SSO Token. Cannot refresh. To refresh this SSO session run 'aws sso login' with the corresponding profile.",
+		"Session token not found or invalid",
+	])("is told from other failures: %s", async (text) => expect(await failureFor(text)).toMatchObject({ kind: "sign-in", session: "aws-sso", phase: "before-reply" }));
+
+	it("is not what a denied model or a profile without credentials is", async () => {
+		expect(await failureFor("Could not load credentials from any providers")).toBeUndefined();
+		expect(await failureFor("AccessDeniedException: explicit deny in a service control policy")).not.toMatchObject({ session: "aws-sso" });
 	});
 });

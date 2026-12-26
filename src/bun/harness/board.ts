@@ -123,6 +123,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
+		if (change.failure?.session === "aws-sso") return "Your AWS session has expired: sign in to AWS from the chat";
 		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
