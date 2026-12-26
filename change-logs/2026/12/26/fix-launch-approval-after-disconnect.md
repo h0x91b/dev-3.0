@@ -1,0 +1,1 @@
+A page that reloads or loses its connection for a few seconds still counts as open for about 10 seconds, so an agent's overdue launch no longer starts before you have seen it. When an agent's command dies and is run again, an untouched launch dialog starts its countdown afresh instead of waiting forever.

@@ -201,10 +201,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 			.then(({ autoApproveAt: deadline }) => {
 				if (cancelled || heldRef.current) return;
 				// Null: the bun side has no countdown — answered, never armed, or stopped while this dialog was away.
-				if (deadline === null && request.autoApproveAt !== null) {
-					heldRef.current = true;
-					setHeld(true);
-				}
+				if (deadline === null && request.autoApproveAt !== null) setHeld(true);
 				setAutoApproveAt(deadline);
 			})
 			.catch(() => {});
@@ -216,12 +213,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	 * somebody is reading this dialog, and starting a task behind their back while
 	 * they pick a model is the bug this exists to prevent. The bun process owns
 	 * the timer that actually launches, so this has to travel there — hiding the
-	 * countdown alone would leave the launch armed.
+	 * countdown alone would leave the launch armed. It travels with no countdown
+	 * running too: a retrying CLI must not restart one on a dialog a user touched.
 	 */
 	function takeOver() {
-		if (heldRef.current || !autoApproveAt) return;
+		if (heldRef.current) return;
 		heldRef.current = true;
-		setHeld(true);
+		if (autoApproveAt) setHeld(true);
 		setAutoApproveAt(null);
 		api.request.holdAgentLaunchAutoApprove({ requestId: request.requestId }).catch(() => {});
 	}
@@ -239,8 +237,19 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 			setHeld(true);
 			setAutoApproveAt(null);
 		};
+		// The CLIs waiting on it left, or one came back: nobody touched it, so the countdown may start again.
+		const onCountdownChanged = (e: Event) => {
+			const change = (e as CustomEvent<{ requestId: string; autoApproveAt: number | null }>).detail;
+			if (heldRef.current || change?.requestId !== request.requestId) return;
+			setHeld(change.autoApproveAt === null);
+			setAutoApproveAt(change.autoApproveAt);
+		};
 		window.addEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
-		return () => window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+		window.addEventListener("rpc:agentLaunchCountdownChanged", onCountdownChanged);
+		return () => {
+			window.removeEventListener("rpc:agentLaunchAutoApproveHeld", onHeld);
+			window.removeEventListener("rpc:agentLaunchCountdownChanged", onCountdownChanged);
+		};
 	}, [request.requestId]);
 
 	const [secondsLeft, setSecondsLeft] = useState(() => (autoApproveAt ? secondsUntil(autoApproveAt) : 0));

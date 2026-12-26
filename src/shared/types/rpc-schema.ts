@@ -3124,6 +3124,8 @@ export type AppRPCSchema = {
 			 * otherwise keep counting down to a launch that can no longer happen.
 			 */
 			agentLaunchAutoApproveHeld: { requestId: string };
+			/** Nobody touched the dialog, but its countdown stopped (null: every CLI waiting on it left) or started again (one joined). */
+			agentLaunchCountdownChanged: { requestId: string; autoApproveAt: number | null };
 			portsUpdated: { taskId: string; ports: PortInfo[] };
 			/**
 			 * Dev-server state for one task, pushed only when it changes. Feeds the

@@ -94,6 +94,7 @@ vi.mock("../rpc", () => ({
 			// The launch dialog reports itself on screen on mount so the bun side
 			// restarts its countdown; null means there is no timer to restart.
 			markAgentRequestShown: vi.fn().mockResolvedValue({ autoApproveAt: null }),
+			holdAgentLaunchAutoApprove: vi.fn().mockResolvedValue(undefined),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
 			getRemoteAccessQR: vi.fn().mockResolvedValue({
 				qrDataUrl: "data:image/png;base64,test",

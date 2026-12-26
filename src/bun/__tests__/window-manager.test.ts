@@ -139,7 +139,7 @@ vi.mock("../logger", () => ({
 }));
 
 import { createAppWindow, broadcastToAllWindows, sendToFocusedWindow, getAllWindows, getWindowCount, __resetForTests } from "../window-manager";
-import { forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog } from "../renderer-watchdog";
+import { CLIENT_GONE_GRACE_MS, forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog, startRendererWatchdog } from "../renderer-watchdog";
 
 beforeEach(() => {
 	createdWindows.length = 0;
@@ -206,7 +206,11 @@ describe("heartbeat clients of a closed window", () => {
 		return win;
 	}
 
-	beforeEach(resetRendererWatchdog);
+	let now = 0;
+	beforeEach(() => {
+		resetRendererWatchdog();
+		startRendererWatchdog({ now: () => now, setInterval: () => 0, clearInterval: () => {} });
+	});
 
 	it("forgets a hidden window's client when it closes without a goodbye, and keeps another open window's client", () => {
 		const closing = spawnBeating("hidden-window");
@@ -214,8 +218,10 @@ describe("heartbeat clients of a closed window", () => {
 		expect(hasRendererClient()).toBe(true);
 
 		closing.handlers.close();
+		now += CLIENT_GONE_GRACE_MS;
 		expect(hasRendererClient()).toBe(true);
 		staying.handlers.close();
+		now += CLIENT_GONE_GRACE_MS;
 		expect(hasRendererClient()).toBe(false);
 	});
 });

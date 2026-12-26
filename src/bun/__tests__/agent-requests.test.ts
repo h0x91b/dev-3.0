@@ -235,9 +235,39 @@ describe("a launch every waiting CLI has given up on", () => {
 
 		expect(settled).toBe(false);
 		expect(pendingLaunchTarget(requestId)).not.toBeNull();
-		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+		expect(push).toHaveBeenCalledWith("agentLaunchCountdownChanged", { requestId, autoApproveAt: null });
 		expect(push).not.toHaveBeenCalledWith("agentRequestResolved", expect.anything());
 		expect(resolveAgentRequest(requestId, { approved: true })).toBe(true);
+	});
+
+	it("counts down in full again when a retry joins the untouched dialog, and never once a user touched it", async () => {
+		const first = new AbortController();
+		const { requestId, decision } = await asCaller(first);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		markAgentRequestShown(requestId);
+		first.abort();
+		vi.advanceTimersByTime(5 * 60_000);
+
+		const second = new AbortController();
+		const retry = await asCaller(second);
+		expect(retry.autoApproveAt! - Date.now()).toBe(60_000);
+		expect(push).toHaveBeenCalledWith("agentLaunchCountdownChanged", { requestId, autoApproveAt: retry.autoApproveAt });
+		second.abort();
+		holdAgentRequestAutoApprove(requestId);
+		expect((await asCaller(new AbortController())).autoApproveAt).toBeNull();
+		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		expect(settled).toBe(false);
+	});
+
+	it("approves itself at the restarted deadline", async () => {
+		const first = new AbortController();
+		const { requestId, decision } = await asCaller(first);
+		markAgentRequestShown(requestId);
+		first.abort();
+		await asCaller(new AbortController());
+		vi.advanceTimersByTime(60_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
 	});
 
 	it("does not let a short countdown fire on a dialog shown after its last caller left unseen", async () => {
@@ -254,7 +284,7 @@ describe("a launch every waiting CLI has given up on", () => {
 
 		expect(settled).toBe(false);
 		expect(pendingLaunchTarget(requestId)).not.toBeNull();
-		expect(push).toHaveBeenCalledWith("agentLaunchAutoApproveHeld", { requestId });
+		expect(push).toHaveBeenCalledWith("agentLaunchCountdownChanged", { requestId, autoApproveAt: null });
 	});
 
 	it("is withdrawn, never approved, when its deadline falls in the grace with no client to show it", async () => {

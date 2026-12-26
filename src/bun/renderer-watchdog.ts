@@ -68,6 +68,11 @@ export const CHECK_INTERVAL_MS = 2_000;
 /** A window lost this long is closed or reloaded, not frozen — stop tracking it. */
 export const FORGET_MS = 60_000;
 /**
+ * A client that has just gone still counts as connected this long: a reload says the same goodbye
+ * as a close, and a dropped socket comes back in seconds.
+ */
+export const CLIENT_GONE_GRACE_MS = 10_000;
+/**
  * Hard ceiling on stall reports per window. A healthy session costs exactly one
  * line ("started"); everything else is a real symptom. A window that stalls over
  * and over has said what it has to say in a handful of lines, and the log must stay
@@ -131,6 +136,8 @@ export interface RendererWatchdogOptions {
 }
 
 const clients = new Map<string, ClientState>();
+/** Clients that left within {@link CLIENT_GONE_GRACE_MS}, by when. Never judged for a freeze. */
+const recentlyGone = new Map<string, number>();
 let getContext: NonNullable<RendererWatchdogOptions["context"]> = () => ({});
 let clock: () => number = Date.now;
 let onEvidence: (evidence: FreezeEvidence) => void = () => {};
@@ -180,6 +187,7 @@ export function recordRendererHeartbeat(beat: RendererBeat): void {
 		}
 	}
 
+	recentlyGone.delete(beat.clientId);
 	clients.set(beat.clientId, {
 		lastBeatAt: at,
 		firstBeatAt: known?.firstBeatAt ?? at,
@@ -197,17 +205,28 @@ export function recordRendererHeartbeat(beat: RendererBeat): void {
  * like the very symptom we recover from.
  */
 export function forgetRendererClient(clientId: string): void {
-	if (clients.delete(clientId)) log.info("renderer heartbeat stopped", { client: clientId });
+	const state = clients.get(clientId);
+	if (!state) return;
+	clients.delete(clientId);
+	// One already reported lost had its silence counted; it gets no second grace.
+	if (state.lostReportedAt == null) recentlyGone.set(clientId, clock());
+	log.info("renderer heartbeat stopped", { client: clientId });
 }
 
-/** Whether any window or remote tab is beating and so could show a dialog now. */
+/** Whether any window or remote tab is beating, or left so recently that it may be back in a moment. */
 export function hasRendererClient(): boolean {
+	const now = clock();
+	for (const [clientId, goneAt] of recentlyGone) {
+		if (now - goneAt >= CLIENT_GONE_GRACE_MS) recentlyGone.delete(clientId);
+	}
+	if (recentlyGone.size > 0) return true;
 	return [...clients.values()].some((state) => state.lostReportedAt == null);
 }
 
 /** Test seam: each suite starts from an empty registry. */
 export function resetRendererWatchdog(): void {
 	clients.clear();
+	recentlyGone.clear();
 	getContext = () => ({});
 	clock = Date.now;
 	onEvidence = () => {};

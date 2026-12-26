@@ -91,7 +91,8 @@ import { escapesRoot } from "../remote-access-server";
 import { startRemoteAccessServer, resetRemoteAccessStartState } from "../remote-access-server";
 import { win32 } from "node:path";
 import { hasPtyAccessToken } from "../pty-server-access";
-import { forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog } from "../renderer-watchdog";
+import { _resetAgentRequestsForTests, createAgentRequest, recordHeldAgentRequests } from "../agent-requests";
+import { CLIENT_GONE_GRACE_MS, forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog, startRendererWatchdog } from "../renderer-watchdog";
 
 describe("PTY proxy upstream hop", () => {
 	it("dials the loopback PTY server with its access token and the viewer's watermark", async () => {
@@ -142,7 +143,10 @@ describe("a remote page's heartbeat client", () => {
 		};
 		await startRemoteAccessServer({
 			rpcHandler: async (method: string, params: any) => {
-				if (method === "rendererHeartbeat") recordRendererHeartbeat(params);
+				if (method === "rendererHeartbeat") {
+					recordRendererHeartbeat(params);
+					recordHeldAgentRequests(params.clientId, params.heldRequestIds);
+				}
 				if (method === "rendererHeartbeatStop") forgetRendererClient(params.clientId);
 				return {};
 			},
@@ -152,33 +156,50 @@ describe("a remote page's heartbeat client", () => {
 		return handlers;
 	}
 
-	it("stops counting as a client when its socket closes without a goodbye, while another live page still counts", async () => {
+	it("does not let a socket that drops for 4 s start an overdue launch nobody saw, and starts it soon after the page is gone for good", async () => {
 		const originalServe = Bun.serve;
 		resetRendererWatchdog();
+		_resetAgentRequestsForTests();
 		try {
 			const handlers = await serveWithHeartbeats();
-			const phone = socket();
-			const laptop = socket();
-			handlers.open(phone);
-			handlers.open(laptop);
-			handlers.message(phone, request(1, "rendererHeartbeat", beat("phone-page")));
-			handlers.message(laptop, request(2, "rendererHeartbeat", beat("laptop-page")));
-			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
+			vi.useFakeTimers();
+			startRendererWatchdog({ now: () => Date.now(), setInterval: () => 0, clearInterval: () => {} });
+			const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+			let started = false;
+			void decision.then(() => { started = true; });
+			const connect = async () => {
+				const page = socket();
+				handlers.open(page);
+				handlers.message(page, request(1, "rendererHeartbeat", { ...beat("page"), heldRequestIds: [requestId] }));
+				await vi.advanceTimersByTimeAsync(0);
+				return page;
+			};
 
-			handlers.close(phone);
-			await vi.waitFor(() => expect(hasRendererClient()).toBe(true));
-			handlers.close(laptop);
-			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
+			const first = await connect();
+			await vi.advanceTimersByTimeAsync(90_000);
+			handlers.close(first);
+			await vi.advanceTimersByTimeAsync(4_000);
+			const second = await connect();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(started).toBe(false);
+
+			handlers.close(second);
+			await vi.advanceTimersByTimeAsync(CLIENT_GONE_GRACE_MS + 2_000);
+			expect(started).toBe(true);
 		} finally {
+			vi.useRealTimers();
 			Bun.serve = originalServe;
 			resetRemoteAccessStartState();
 			resetRendererWatchdog();
+			_resetAgentRequestsForTests();
 		}
 	});
 
 	it("keeps a client that a replacement socket reports too, when the old socket closes late", async () => {
 		const originalServe = Bun.serve;
 		resetRendererWatchdog();
+		let now = 0;
+		startRendererWatchdog({ now: () => now, setInterval: () => 0, clearInterval: () => {} });
 		try {
 			const handlers = await serveWithHeartbeats();
 			const before = socket();
@@ -192,8 +213,11 @@ describe("a remote page's heartbeat client", () => {
 
 			handlers.close(before);
 			await Promise.resolve();
+			now += CLIENT_GONE_GRACE_MS;
 			expect(hasRendererClient()).toBe(true);
 			handlers.close(after);
+			await Promise.resolve();
+			now += CLIENT_GONE_GRACE_MS;
 			await vi.waitFor(() => expect(hasRendererClient()).toBe(false));
 		} finally {
 			Bun.serve = originalServe;

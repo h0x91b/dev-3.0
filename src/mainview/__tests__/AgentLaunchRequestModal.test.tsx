@@ -319,6 +319,24 @@ describe("AgentLaunchRequestModal — auto-approve countdown", () => {
 		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
 	});
 
+	it("counts down again when a CLI comes back, and reports a touch made while the countdown was stopped", async () => {
+		const user = userEvent.setup();
+		renderModal(makeRequest({ autoApproveAt: Date.now() + 5 * 60_000 }));
+		await screen.findByTestId("agent-launch-countdown");
+		const change = (autoApproveAt: number | null) => act(() => {
+			window.dispatchEvent(new CustomEvent("rpc:agentLaunchCountdownChanged", { detail: { requestId: "req-1", autoApproveAt } }));
+		});
+
+		change(null);
+		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
+		change(Date.now() + 60_000);
+		expect(screen.getByTestId("agent-launch-countdown")).toBeInTheDocument();
+		change(null);
+		await user.click(screen.getByText("Fix the parser"));
+		// Without this report the next retry would start a countdown under the user's hands.
+		expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-1" });
+	});
+
 	it("stops its countdown when another window takes the request over", async () => {
 		renderModal(makeRequest({ autoApproveAt: Date.now() + 5 * 60_000 }));
 		await screen.findByTestId("agent-launch-countdown");
