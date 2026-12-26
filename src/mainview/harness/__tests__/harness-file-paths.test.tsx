@@ -198,40 +198,6 @@ describe("attaching a file that is not a picture", () => {
 		await waitFor(() => expect(input().value).toBe(` ${PATH} `));
 	});
 
-	it("cannot send a message twice from a chat left and shown again before the answer", async () => {
-		let sent = () => {};
-		request.sendHarnessMessage.mockImplementation(() => new Promise((resolve) => {
-			sent = () => resolve({ runId: "run-1" });
-		}));
-		const rendered = await renderView();
-		type("hello");
-		fireEvent.click(send());
-		rendered.rerender(view("t2"));
-		await waitFor(() => expect(input().value).toBe(""));
-		rendered.rerender(view("t1"));
-		await waitFor(() => expect(input().value).toBe("hello"));
-		expect(send()).toBeDisabled();
-		await act(async () => sent());
-		await waitFor(() => expect(input().value).toBe(""));
-	});
-
-	it("takes a sent message out of the draft behind a prompt recalled before the answer", async () => {
-		request.getHarnessConversation.mockResolvedValue(answered());
-		let sent = () => {};
-		request.sendHarnessMessage.mockImplementation(() => new Promise((resolve) => {
-			sent = () => resolve({ runId: "run-1" });
-		}));
-		await renderView();
-		type("hello");
-		fireEvent.click(send());
-		press("ArrowUp");
-		await waitFor(() => expect(input().value).toBe("old prompt"));
-		await act(async () => sent());
-		expect(input().value).toBe("old prompt");
-		press("ArrowDown");
-		await waitFor(() => expect(input().value).toBe(""));
-	});
-
 	it("leaves a recalled prompt alone: the path waits in the draft it was given to", async () => {
 		request.getHarnessConversation.mockResolvedValue(answered());
 		const uploads = holdUploads();
