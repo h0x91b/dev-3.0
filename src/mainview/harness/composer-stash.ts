@@ -75,12 +75,12 @@ export function stashedDrafts(chatId: string): readonly StashedDraft[] {
 
 const imageBytes = (draft: StashedDraft) => draft.images.reduce((sum, image) => sum + image.bytes, 0);
 
-/** Sets the draft aside, newest last; refused, nothing changes and nothing is dropped. */
-export function stashDraft(chatId: string, draft: StashedDraft): StashRefusal | null {
+/** Sets the draft aside, newest last; refused, nothing changes and nothing is dropped. `keep`: never refused, for text with no other place. */
+export function stashDraft(chatId: string, draft: StashedDraft, { keep = false }: { keep?: boolean } = {}): StashRefusal | null {
 	const drafts = [...stashedDrafts(chatId)];
-	if (drafts.length >= MAX_STASHED_DRAFTS) return "full";
+	if (!keep && drafts.length >= MAX_STASHED_DRAFTS) return "full";
 	const held = [...stashes.values()].flat().reduce((sum, each) => sum + imageBytes(each), 0);
-	if (held + imageBytes(draft) > MAX_STASHED_IMAGE_BYTES) return "tooBig";
+	if (!keep && held + imageBytes(draft) > MAX_STASHED_IMAGE_BYTES) return "tooBig";
 	drafts.push(draft);
 	stashes.set(chatId, drafts);
 	persist(chatId, drafts);

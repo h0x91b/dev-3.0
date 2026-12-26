@@ -899,6 +899,9 @@ export interface HarnessQueue {
 export const QUEUE_ROW_CHARS = 500;
 
 /** How the host took a message sent while a turn may be running. */
+/** What became of a send whose answer the view lost; `answer` is what the lost one said. */
+export type HarnessDelivery = { status: "delivered"; answer: unknown } | { status: "refused"; error: string } | { status: "unknown" };
+
 export type HarnessSteerResult = { mode: "steered"; id: string } | { mode: "queued"; id: string } | { mode: "sent"; runId: string };
 
 /** A queued message of the user's own, whole, to edit or take back into the composer. */

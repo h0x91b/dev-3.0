@@ -159,7 +159,7 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	const restored = mount();
 	expect(await composer()).toHaveValue("second draft");
 	await user.click(screen.getByTestId("harness-send"));
-	expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: ids.projectId, taskId: second, text: "second draft" });
+	expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ projectId: ids.projectId, taskId: second, text: "second draft" }));
 	expect(request.setPrimaryChat).not.toHaveBeenCalled();
 	restored.unmount();
 	_resetComposerMemory();
@@ -263,7 +263,7 @@ describe("a hibernated task", () => {
 		expect(request.wakeDev3Task).not.toHaveBeenCalled();
 		await user.type(await composer(), "carry on");
 		await user.click(screen.getByRole("button", { name: "Wake and send" }));
-		expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, taskId: second, text: "carry on", wake: true });
+		expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, taskId: second, text: "carry on", wake: true }));
 		expect(screen.queryByTestId("tmux")).toBeNull();
 	});
 

@@ -14,6 +14,7 @@ import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
 import { activeSubagentItem, subagentEndWord, SubagentResultCard, subagentResultItem } from "../harness/SubagentCard";
 import { CommandResultCard, useCommandEndWords } from "../harness/BackgroundCommands";
 import { SubagentStrip } from "../harness/SubagentStrip";
+import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
@@ -1423,10 +1424,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		send: async (text) => {
 			const landed = onSending();
 			try {
-				const result = await api.request.sendHarnessMessage({ projectId, taskId, text });
+				const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, sendId }));
 				if ("runId" in result) landed();
 			} catch (err) {
-				toast.error(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+				toast.error(t(err instanceof DeliveryUnknownError ? "harness.sendUnknown" : "harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 			}
 		},
 	}), [projectId, taskId, canRewrite, working, focusComposer, onSending, t]);

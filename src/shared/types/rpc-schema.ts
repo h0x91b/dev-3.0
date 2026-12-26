@@ -45,7 +45,7 @@ import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
-	HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1211,7 +1211,7 @@ export type AppRPCSchema = {
 				 * `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses.
 				 * `later`: sent with Tab, so it waits for the end of a turn the view did not know of; Enter steers that turn.
 				 */
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true; sendId?: string };
 				/** `queued`: a turn already runs, or a restart is under way: the message steers that turn or waits in the queue. */
 				response: { runId: string } | { queued: string };
 			};
@@ -1220,13 +1220,18 @@ export type AppRPCSchema = {
 			 * runs, queued when the turn cannot take it now. Progress arrives as `harnessConversationEvent`.
 			 */
 			steerHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
 				response: HarnessSteerResult;
 			};
 			/** The composer's Tab while a turn runs: the message waits in the queue and goes after the run; idle, it goes now. */
 			queueHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
 				response: { id: string };
+			};
+			/** What became of the send, steer, queue, edit or compact the view named `sendId`, once its own answer was lost. */
+			getHarnessDelivery: {
+				params: { taskId: string; projectId: string; sendId: string };
+				response: HarnessDelivery;
 			};
 			/** The user's own queued message, whole, to edit in place; null once it went or for another agent's message. */
 			getQueuedHarnessMessage: {
@@ -1367,12 +1372,12 @@ export type AppRPCSchema = {
 			};
 			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
 			editHarnessMessage: {
-				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
 				response: { runId: string };
 			};
 			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
 			compactHarnessConversation: {
-				params: { taskId: string; projectId: string; instructions: string };
+				params: { taskId: string; projectId: string; instructions: string; sendId?: string };
 				response: { runId: string };
 			};
 			/** Text search over the chat's whole saved history (its current session, active branch), a page of hits at a time. */

@@ -9,6 +9,7 @@ import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { AnswerLostError } from "../../rpc-answer-lost";
 import { _resetComposerMemory } from "../HarnessComposer";
 import userEvent from "@testing-library/user-event";
 
@@ -43,6 +44,7 @@ const request = vi.hoisted(() => ({
 	editHarnessMessage: vi.fn(),
 	steerHarnessMessage: vi.fn(),
 	queueHarnessMessage: vi.fn(),
+	getHarnessDelivery: vi.fn(),
 	getQueuedHarnessMessage: vi.fn(),
 	takeQueuedHarnessMessage: vi.fn(),
 	updateQueuedHarnessMessage: vi.fn(),
@@ -338,7 +340,7 @@ describe("HarnessConversationView", () => {
 		fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "hello" }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "hello" })));
 		await waitFor(() => expect(input().value).toBe(""));
 
 		push({ runId: "run-1", kind: "turn-started", prompt: "hello", at: "" });
@@ -485,7 +487,7 @@ describe("HarnessConversationView", () => {
 			expect(screen.getByTestId("harness-send")).toHaveTextContent("Waking…");
 			await act(async () => answer({ runId: "run-1" }));
 			expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
-			expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "carry on", wake: true });
+			expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "carry on", wake: true }));
 			expect(onWake).not.toHaveBeenCalled();
 			expect(input()).toHaveValue("");
 		});
@@ -813,7 +815,7 @@ describe("HarnessConversationView run states", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-stop")).toBeInTheDocument();
 		expect(input().value).toBe("");
-		expect(request.sendHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", text: "one more thing" });
+		expect(request.sendHarnessMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: "p1", taskId: "t1", text: "one more thing" }));
 	});
 });
 
@@ -974,7 +976,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		// The text of an option, typed in the composer, is still a message to the agent, not a pick.
 		fireEvent.change(input(), { target: { value: "SQLite" } });
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "SQLite" }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "SQLite" })));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
 		// The turn runs beside the question: the card stays, to answer or dismiss.
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
@@ -1213,7 +1215,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await screen.findByTestId("harness-composer");
 		type("/compact keep the plan");
 		fireEvent.keyDown(input(), { key: "Enter" });
-		await waitFor(() => expect(request.compactHarnessConversation).toHaveBeenCalledWith({ ...ids, instructions: "keep the plan" }));
+		await waitFor(() => expect(request.compactHarnessConversation).toHaveBeenCalledWith(expect.objectContaining({ ...ids, instructions: "keep the plan" })));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		await waitFor(() => expect(input().value).toBe(""));
 	});
@@ -1249,7 +1251,7 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(input()).toHaveAccessibleDescription(expect.stringContaining("Files the agent changed stay changed."));
 		fireEvent.change(input(), { target: { value: "second ask, fixed" } });
 		fireEvent.click(screen.getByTestId("harness-send"));
-		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith({ ...ids, entryId: "u2", text: "second ask, fixed" }));
+		await waitFor(() => expect(request.editHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, entryId: "u2", text: "second ask, fixed" })));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		// The draft comes back once the edit is sent.
 		await waitFor(() => expect(input().value).toBe("a draft"));
@@ -1456,13 +1458,13 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(screen.getByTestId("harness-queue")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-stop")).toHaveAccessibleName("Stop");
 		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
-		await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "use a fake clock" }));
+		await waitFor(() => expect(request.steerHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "use a fake clock" })));
 		await waitFor(() => expect(input().value).toBe(""));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 
 		type("then open a PR");
 		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
-		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "then open a PR" }));
+		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "then open a PR" })));
 		await waitFor(() => expect(input().value).toBe(""));
 	});
 
@@ -1810,6 +1812,58 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			await waitFor(() => expect(input().value).toBe(""));
 		});
 
+		it("shows on return why a send failed while another chat was open", async () => {
+			let refuse!: (error: Error) => void;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+			const { rerender } = render(view("t1"));
+			await screen.findByText("done");
+			type("hello");
+			key("Enter");
+			rerender(view("t2"));
+			await screen.findByText("done");
+			await act(async () => refuse(new Error("boom")));
+			expect(screen.queryByTestId("harness-send-error")).toBeNull();
+			rerender(view("t1"));
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: boom");
+			expect(input().value).toBe("hello");
+		});
+
+		it.each([
+			{ delivery: { status: "delivered", answer: { runId: "run-1" } }, left: "", says: null },
+			{ delivery: { status: "unknown" }, left: "hello", says: "may already have arrived" },
+		])("asks dev3 about a send whose answer was lost and never sends it again: $delivery.status", async ({ delivery, left, says }) => {
+			const asked = Promise.withResolvers<unknown>();
+			request.sendHarnessMessage.mockRejectedValueOnce(new AnswerLostError("RPC connection closed"));
+			request.getHarnessDelivery.mockReturnValueOnce(asked.promise);
+			renderView();
+			await screen.findByText("done");
+			type("hello");
+			key("Enter");
+			await waitFor(() => expect(request.getHarnessDelivery).toHaveBeenCalledWith({ ...ids, sendId: request.sendHarnessMessage.mock.calls[0][0].sendId }));
+			key("Enter");
+			await act(async () => asked.resolve(delivery));
+			expect(input().value).toBe(left);
+			if (says) expect(screen.getByTestId("harness-send-error")).toHaveTextContent(says);
+			else expect(screen.queryByTestId("harness-send-error")).toBeNull();
+			expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
+		});
+
+		it.each(["sent", "refused"])("sets a changed recalled prompt aside for an edit only when it was not sent: %s", async (outcome) => {
+			const answer = Promise.withResolvers<{ runId: string }>();
+			request.sendHarnessMessage.mockReturnValueOnce(answer.promise);
+			renderView();
+			await screen.findByText("done");
+			key("ArrowUp");
+			type("old prompt, changed");
+			key("Enter");
+			fireEvent.click(screen.getAllByRole("button", { name: /edit/i })[0]);
+			await waitFor(() => expect(input().value).toBe("old prompt"));
+			await act(async () => (outcome === "sent" ? answer.resolve({ runId: "run-1" }) : answer.reject(new Error("boom"))));
+			key("Escape");
+			ctrlS();
+			expect(input().value).toBe(outcome === "sent" ? "" : "old prompt, changed");
+		});
+
 		it("gives back a message whose turn never ran to a chat left and shown again", async () => {
 			const answer = holdSend();
 			const { rerender } = render(view("t1"));
@@ -1903,7 +1957,7 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			expect(screen.getByTestId("harness-stash-after-send")).toHaveTextContent("returns to the box after you send");
 			expect(screen.queryByTestId("harness-stash-restore")).toBeNull();
 			key("Enter");
-			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "quick question" }));
+			await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ ...ids, text: "quick question" })));
 			await waitFor(() => expect(input().value).toBe("long thought\nsecond line"));
 			expect(input()).toHaveFocus();
 			expect(screen.queryByTestId("harness-stash-strip")).toBeNull();
