@@ -104,12 +104,11 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.equal(said(), 1);
 			assert.equal(await queued(), 0);
 		};
-		// The user's own message waits for the resumed run to end; an agent's goes into it.
-		const total = scenario === "user-steer-pending" ? 3 : 2;
+		const total = 2;
 		if (phase === "send") {
 			await conversations.send(project, task, sent);
 			while (!existsSync(join(dir, "worktree/counter"))) await Bun.sleep(5);
-			if (scenario === "user-steer-pending") assert.equal((await conversations.steer(project, task, reminder)).mode, "steered");
+			if (scenario === "user-steer-pending") conversations.enqueueUser(project, task, reminder);
 			else {
 				const from = scenario === "peer-steer-pending" ? { kind: "task" as const, ref: "<seq:12>" } : { kind: "reminder" as const, label: "Own reminder" };
 				conversations.enqueue(project, task, reminder, { origin: { kind: "agent-message", from, body: reminder } });
@@ -220,7 +219,8 @@ async function host(root: string, scenario: Scenario, phase: string) {
 				});
 			}
 			if (rpc) await rpc.sendAgentMessageNow({ ...ids, text: sent });
-			else if (review) conversations.enqueue(project, task, sent, { origin: "user" });
+			else if (scenario === "mixed") conversations.queue(project, task, sent);
+			else if (review) conversations.enqueueUser(project, task, sent);
 			else if (scenario === "queued") conversations.queue(project, task, sent, attachments);
 			else if (scenario !== "peer" && scenario !== "reminder-peer") await conversations.send(project, task, sent);
 			if (scenario === "steer") assert.equal((await conversations.steer(project, task, "follow up", attachments)).mode, "steered");
@@ -244,7 +244,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			if (scenario === "annotation" || scenario === "peer") {
 				const { readInboxLog } = await import("../../inbox");
 				const logged = readInboxLog(data).get(run.start.inbox![0]);
-				assert.equal(logged?.human, scenario === "annotation" ? true : undefined);
+				assert.equal(logged?.user, scenario === "annotation" ? true : undefined);
 				assert.equal(logged?.origin?.kind, scenario === "peer" ? "agent-message" : undefined);
 			}
 			assert.ok(run.start.checkpoint);

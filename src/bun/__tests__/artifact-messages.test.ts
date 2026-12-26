@@ -59,7 +59,7 @@ describe("sendArtifactMessageToAgent", () => {
 	// types nothing at all, which is exactly what "the button did nothing" looks like.
 	it("finds the owning task across projects and delivers the wrapped text, never held", async () => {
 		await artifactMessageHandlers.sendArtifactMessageToAgent(params);
-		expect(sendMessageImmediately).toHaveBeenCalledWith(task, ENVELOPE, null, null, { hold: false });
+		expect(sendMessageImmediately).toHaveBeenCalledWith(task, ENVELOPE, null, null, { hold: false, origin: "user" });
 	});
 
 	// A completed or cancelled task is refused one layer down; the point here is that

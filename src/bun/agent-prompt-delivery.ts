@@ -200,7 +200,8 @@ async function deliverHarnessPrompt(
 	if (!chatId && target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
-		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}) });
+		// The user's own words go bare, as typed: they can take them back into the message field.
+		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}) });
 		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
 	} catch (error) {
 		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };

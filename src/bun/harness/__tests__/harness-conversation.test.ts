@@ -6,6 +6,7 @@ import { useAutoClock } from "../../../../test-auto-clock";
 import { wrapReminderMessage } from "../../../shared/agent-message-envelope";
 import { type HarnessComposerAccount, type HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
+import { buildReviewPrompt } from "../../../shared/review";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { composePrompt } from "../prompt-pastes";
 import { sessionStamp, worktreeIdentity } from "../continuation";
@@ -635,7 +636,7 @@ describe("harness conversations", () => {
 
 		it.each(["human", "unattributed", "changed"] as const)("checks inbox provenance before continuation: %s", async state => {
 			const body = composePrompt(text, pastes).prompt;
-			const id = enqueueInbox(taskDir(), state === "changed" ? "other" : body, state === "unattributed" ? {} : { origin: "user" }).id;
+			const id = enqueueInbox(taskDir(), state === "changed" ? "other" : body, state === "unattributed" ? {} : { user: {} }).id;
 			const { target, runId } = await interruptedStream([id]);
 			const { conversations } = service();
 			expect(await conversations.retry(project, target, runId)).toBe(false);
@@ -1212,6 +1213,58 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(view.queue.items.map((item) => [item.kind, item.text])).toEqual([["you", "too late"]]);
 		expect(view.queue.waitsFor).toBe("approval");
 		expect(requests.map((request) => request.runId)).toEqual([runId]);
+	});
+});
+
+describe("the user's review, sent from outside the message field", () => {
+	const ledger = () => readLedger(taskDir());
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+	const review = (words: string) => buildReviewPrompt([{ id: words, anchor: { kind: "image", path: "a.png", caption: "" } as never, comment: words, origin: "local", author: null }]);
+
+	it("joins the running turn whole and in the order it was sent, and leaves the Tab queue for after", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		conversations.queue(project, task, "after: mine");
+		const first = conversations.enqueueUser(project, task, review("move the logo"), { id: "m1" }).id;
+		// dev3 delivers one again when it dies between filing it and noting that.
+		conversations.enqueueUser(project, task, review("move the logo"), { id: "m1" });
+		const typed = ((await conversations.steer(project, task, "typed between")) as { id: string }).id;
+		const second = conversations.enqueueUser(project, task, review("wrong blue")).id;
+		// No `from`: the worker takes them as the user's own.
+		expect(steered).toEqual([{ runId, id: first, text: review("move the logo") }, { runId, id: typed, text: "typed between" }, { runId, id: second, text: review("wrong blue") }]);
+		const { queue } = await conversations.conversation(project, task);
+		expect(queue.items.map((item) => [item.kind, item.text])).toEqual([["you", "after: mine"], ["steer", "move the logo"], ["steer", "typed between"], ["steer", "wrong blue"]]);
+		takeSteer(first);
+		takeSteer(typed);
+		expect(await conversations.recallSteer(project, task, second)).toEqual({ status: "recalled", message: { text: review("wrong blue"), pastes: [], images: [] } });
+		release();
+		await ended(1);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toBe("after: mine");
+		release();
+		await ended(2);
+		expect(requests).toHaveLength(2);
+	});
+
+	it("starts a turn at once when idle, past a queue a Stop holds, and takes the next review sent while it starts", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		conversations.queue(project, task, "after: mine");
+		conversations.abort(task.id);
+		release();
+		await ended(1);
+		conversations.enqueueUser(project, task, review("move the logo"));
+		const second = conversations.enqueueUser(project, task, review("wrong blue")).id;
+		await vi.waitFor(() => expect(steered.map((steer) => steer.id)).toEqual([second]));
+		expect(requests[1].prompt).toBe(review("move the logo"));
+		// Ended before pi took it: it starts the next turn, once, with what waited before it.
+		release();
+		await ended(2);
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		expect(requests[2].prompt).toBe(`after: mine\n\n${review("wrong blue")}`);
+		release();
+		await ended(3);
+		expect(ledger().filter((record) => record.type === "run-start")).toHaveLength(3);
 	});
 });
 

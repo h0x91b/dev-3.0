@@ -331,19 +331,22 @@ export async function showLevelGuess(ids: { projectId: string; taskId: string },
 
 /**
  * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn.
- * `first` is the task's description, which goes ahead of anything queued while it started.
+ * `first` is the task's description, which goes ahead of anything queued while it started. The user's own words (`origin`)
+ * go as their Enter would.
  */
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
 	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string } = {},
 ): Promise<{ id: string }> {
-	const { chatId, ...delivery } = options;
+	const { chatId, origin, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
 	const hold = harnessTaskParked(fresh);
 	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
-	return conversations.enqueue(project, fresh, text, { ...delivery, hold: hold || !!preparing });
+	const waits = hold || !!preparing;
+	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits });
+	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
 
 /** An inline task button's recipient chat, as it is now. Refuses a chat that takes no messages. */

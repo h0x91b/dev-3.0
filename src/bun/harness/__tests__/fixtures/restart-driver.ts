@@ -158,8 +158,9 @@ async function host(root: string, scenario: string, phase: string) {
 					assert.equal(readLedger(data(t.id)).filter(r => r.type === "steer").length, 1);
 					continue;
 				}
-				const result = await conversations.steer(project, t, "follow-up for " + t.id);
-				assert.equal(result.mode, "steered");
+				if (t === task) assert.equal((await conversations.steer(project, t, "follow-up for " + t.id)).mode, "steered");
+				else conversations.enqueueUser(project, t, "follow-up for " + t.id);
+				assert.equal(readLedger(data(t.id)).filter(r => r.type === "steer").length, 1);
 			}
 		}
 		if (scenario === "crash") {
@@ -262,7 +263,7 @@ async function host(root: string, scenario: string, phase: string) {
 		if (t !== task || rpc) assert.ok(starts[0].inbox);
 		if (t === task && rpc) {
 			const { readInboxLog } = await import("../../inbox");
-			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.human);
+			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.user);
 		}
 		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || stop || cancels ? 0 : 1);
 		if (paused) assert.ok(run.planned);

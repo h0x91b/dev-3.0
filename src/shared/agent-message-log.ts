@@ -50,7 +50,7 @@ export type AgentMessageLogKind = "immediate" | "scheduled";
  *
  * `"user"` is stamped at the call site by the few paths that are provably a human
  * acting in this app — never derived from a row's shape. A null sender is NOT the
- * user: it is also a dev3 hand-off, an artifact form submit, and a `dev3 message`
+ * user: it is also a dev3 hand-off, a live page in a browser tab, and a `dev3 message`
  * run outside a worktree, which are three different things wearing the same face.
  * Absent therefore means unknown, and a reader must treat it as unknown. `"dev3"` is
  * the app itself speaking on a subscription an agent made (`dev3 pr watch`).
