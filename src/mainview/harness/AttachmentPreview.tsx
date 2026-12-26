@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import { clampTransform, IDENTITY, MAX_SCALE, MIN_SCALE, usePinchZoom, useSharedZoom, zoomAt } from "../hooks/usePinchZoom";
+import { IDENTITY, MAX_SCALE, MIN_SCALE, stepZoom, usePinchZoom, useSharedZoom, ZOOM_STEP } from "../hooks/usePinchZoom";
 import { useT } from "../i18n";
 import { toast } from "../toast";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -121,7 +121,6 @@ export function AttachmentPreviewHost() {
 	return <AttachmentPreview key={state.opened} items={state.items} initialIndex={state.index} trigger={state.trigger} fallback={state.fallback} resume={state.resume} />;
 }
 
-const ZOOM_STEP = 1.5;
 const ICON_BUTTON = "ghost flex size-8 shrink-0 items-center justify-center rounded-lg p-0 text-fg-2 hover:text-fg disabled:opacity-40";
 
 const ICON_LINK = "flex size-8 shrink-0 items-center justify-center rounded-lg border border-edge text-fg-2 hover:text-fg";
@@ -143,7 +142,6 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 	const showsImage = loadedImage !== null || (!!item.remote && remoteState === "shown");
 	const zoomState = useSharedZoom();
 	const zoom = usePinchZoom(showsImage, zoomState);
-	const stage = useRef<HTMLDivElement | null>(null);
 	const trapRef = useFocusTrap<HTMLDivElement>({ shouldRestoreFocus: () => !trigger?.isConnected });
 
 	const area = useRef<HTMLTextAreaElement>(null);
@@ -208,6 +206,7 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 	}, [items]);
 
 	useEffect(() => {
+		zoom.dropGesture();
 		zoomState.setAnimated(false);
 		zoomState.setT(IDENTITY);
 	}, [index]);
@@ -217,17 +216,8 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 		setResume(null);
 		setIndex((at) => Math.min(items.length - 1, Math.max(0, at + step)));
 	};
-	const zoomBy = (factor: number) => {
-		const box = stage.current?.getBoundingClientRect();
-		if (!box || !showsImage) return;
-		const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoomState.t.scale * factor));
-		zoomState.setAnimated(true);
-		zoomState.setT(clampTransform(zoomAt(zoomState.t, 0, 0, scale), box.width, box.height));
-	};
-	const fit = () => {
-		zoomState.setAnimated(true);
-		zoomState.setT(IDENTITY);
-	};
+	const zoomBy = (factor: number) => { if (showsImage) stepZoom(zoomState, factor); };
+	const fit = () => stepZoom(zoomState, null);
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		// The text's own keys: the caret moves, no attachment does.
@@ -369,7 +359,6 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 						item={item}
 						value={value}
 						onRetry={item.remote ? () => setRemote({ key: item.key, state: "loading", attempt: remote.attempt + 1 }) : retry}
-						stage={stage}
 						zoom={zoom}
 						remote={{ state: remoteState, attempt: remote.attempt, set: (state) => setRemote({ key: item.key, state, attempt: remote.attempt }) }}
 					/>
@@ -386,12 +375,11 @@ interface PreviewBodyProps {
 	item: PreviewItem;
 	value: AttachmentRead | undefined;
 	onRetry: () => void;
-	stage: React.MutableRefObject<HTMLDivElement | null>;
 	zoom: ReturnType<typeof usePinchZoom>;
 	remote: { state: RemoteState; attempt: number; set: (state: RemoteState) => void };
 }
 
-function PreviewBody({ item, value, onRetry, stage, zoom, remote }: PreviewBodyProps) {
+function PreviewBody({ item, value, onRetry, zoom, remote }: PreviewBodyProps) {
 	const t = useT();
 	const message = (text: string) => (
 		<div className="flex min-h-[12rem] flex-1 items-center justify-center p-6 text-center text-sm text-fg-2 text-pretty" data-testid="harness-attachment-preview-state">
@@ -416,10 +404,7 @@ function PreviewBody({ item, value, onRetry, stage, zoom, remote }: PreviewBodyP
 	const style = { transform: zoom.transform, transition: zoom.animated ? "transform 150ms cubic-bezier(0.2, 0, 0, 1)" : "none" };
 	return (
 		<div
-			ref={(node) => {
-				stage.current = node;
-				zoom.setNode(node);
-			}}
+			ref={zoom.setNode}
 			className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden bg-base p-3"
 			data-testid="harness-attachment-preview-stage"
 		>

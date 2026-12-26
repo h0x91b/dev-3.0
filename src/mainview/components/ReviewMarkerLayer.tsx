@@ -296,6 +296,34 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 	const strokeRef = useRef<{ id: number; samples: { x: number; y: number }[] } | null>(null);
 	const [, setStrokeTick] = useState(0);
 
+	// Two fingers are a pinch, wherever on the stage they land: no marker may start or finish.
+	const touchesRef = useRef(new Set<number>());
+	useEffect(() => {
+		if (!placing) return;
+		const touches = touchesRef.current;
+		const down = (e: PointerEvent) => {
+			if (e.pointerType !== "touch") return;
+			// A primary finger starts a new touch, so a lift that was never reported cannot linger.
+			if (e.isPrimary) touches.clear();
+			touches.add(e.pointerId);
+			if (touches.size < 2) return;
+			tapRef.current = null;
+			strokeRef.current = null;
+			setDrag(null);
+			setStrokeTick((n) => n + 1);
+		};
+		const up = (e: PointerEvent) => { touches.delete(e.pointerId); };
+		window.addEventListener("pointerdown", down, { capture: true });
+		window.addEventListener("pointerup", up, { capture: true });
+		window.addEventListener("pointercancel", up, { capture: true });
+		return () => {
+			touches.clear();
+			window.removeEventListener("pointerdown", down, { capture: true });
+			window.removeEventListener("pointerup", up, { capture: true });
+			window.removeEventListener("pointercancel", up, { capture: true });
+		};
+	}, [placing]);
+
 	const pointIn = (el: HTMLElement, clientX: number, clientY: number) => {
 		const rect = el.getBoundingClientRect();
 		if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
@@ -320,6 +348,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 			// The point tool leaves one-finger panning to the browser; a deliberately picked drag tool needs the finger.
 			style={{ left: box.left, top: box.top, width: box.width, height: box.height, touchAction: placing ? (tool === "point" ? "pan-x pan-y" : "none") : undefined }}
 			onPointerDown={placing ? (e) => {
+				if (touchesRef.current.size > 1) return;
 				if (e.button !== 0 || e.target !== e.currentTarget) return;
 				const start = normalisedSpot(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 				if (!start) return;

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SharedImage } from "../../shared/types";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
-import { usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
+import { clampTransform, MIN_SCALE, usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
+import { zoomedBox } from "../hooks/useStageZoom";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
 import ReviewMarkerLayer, { containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
@@ -148,6 +149,8 @@ export interface CompareMarking {
 	visible: boolean;
 	/** A gesture on a version adds a marker of `tool` to it. */
 	placing: boolean;
+	/** The next marker opens the comments, which narrows the panes. */
+	opensAside: boolean;
 	tool: ReviewMarkerKind;
 	/** Free-hand line width, as a fraction of the picture's longer side. */
 	stroke?: number;
@@ -212,10 +215,48 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	// URLs the engine could not play: a black pane would read as a black frame. Keyed by URL,
 	// so a re-minted URL for the same clip gets its chance.
 	const [undecodable, setUndecodable] = useState<ReadonlySet<string>>(() => new Set());
-	// Markers are drawn on the unzoomed picture, so zoom is off while any are shown.
-	const markersShown = Boolean(marking?.visible);
-	const zoomA = usePinchZoom(!markersShown, zoom);
-	const zoomB = usePinchZoom(!markersShown, zoom);
+	const press = !marking?.placing ? "pan" : marking.tool === "point" ? "touch-pan" : "none";
+	const zoomA = usePinchZoom(true, zoom, press);
+	const zoomB = usePinchZoom(true, zoom, press);
+	const { dropGesture: dropA } = zoomA;
+	const { dropGesture: dropB } = zoomB;
+	useLayoutEffect(() => { dropA(); dropB(); }, [a.id, b.id, dropA, dropB]);
+	// The comments panel, the layout switch and fullscreen resize the panes: keep the zoom within their edges.
+	const surface = layout === "side" ? paneA : frame;
+	const surfaceRef = useRef(surface);
+	const anchorRef = useRef<{ side: CompareSide; x: number; y: number; left: number; top: number } | null>(null);
+	const drawnBox = (side: CompareSide, size: { width: number; height: number }) => (
+		zoomedBox(containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null), zoom.t, size.width, size.height)
+	);
+	/** Where a spot (0..1) of one version is drawn now. */
+	const placeOf = (side: CompareSide, spot: { x: number; y: number }) => {
+		const box = drawnBox(side, surface);
+		return { left: box.left + spot.x * box.width, top: box.top + spot.y * box.height };
+	};
+	useLayoutEffect(() => {
+		const before = surfaceRef.current;
+		const resized = before.width !== surface.width || before.height !== surface.height;
+		surfaceRef.current = surface;
+		const anchor = anchorRef.current;
+		anchorRef.current = null;
+		if (zoom.t.scale <= MIN_SCALE || surface.width === 0) return;
+		let { x, y } = zoom.t;
+		if (anchor && resized) {
+			const now = placeOf(anchor.side, anchor);
+			x += anchor.left - now.left;
+			y += anchor.top - now.top;
+		} else if (resized && before.width > 0) {
+			// Keep the same part of the picture in the middle.
+			const fitted = (size: { width: number; height: number }) => containedPictureBox({ left: 0, top: 0, ...size }, natural.a ?? null).width;
+			const grown = fitted(surface) / fitted(before);
+			x *= grown;
+			y *= grown;
+		}
+		const next = (zoom.clamp ?? clampTransform)({ scale: zoom.t.scale, x, y }, surface.width, surface.height);
+		if (next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);
+	// `placeOf` only reads what is listed here and the pictures' fixed sizes.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [surface.width, surface.height, zoom]);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
 		attachMaster(node);
@@ -237,7 +278,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		};
 	}, [master, follower]);
 
-	const mediaStyle = { transform: zoomA.transform, transition: zoomA.animated ? "transform 150ms ease-out" : "none" };
+	const mediaStyle = { transform: zoomA.transform, transition: zoomA.animated && !marking?.visible ? "transform 150ms ease-out" : "none" };
 	const mediaClass = "absolute inset-0 h-full w-full object-contain select-none will-change-transform";
 	const renderMedia = (side: CompareSide) => {
 		const item = side === "a" ? a : b;
@@ -291,7 +332,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 
 	const markerLayer = (side: CompareSide, size: { width: number; height: number }, clipPath?: string) => {
 		if (!marking?.visible) return null;
-		const box: StageBox = containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null);
+		const box: StageBox = drawnBox(side, size);
 		return (
 			<div
 				data-compare-markers={side}
@@ -309,7 +350,10 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 					strokeColor={marking.strokeColor}
 					selected={marking.selected}
 					onSelect={marking.onSelect}
-					onAdd={(shape) => marking.onAdd(side, shape)}
+					onAdd={(shape) => {
+						if (marking.opensAside) anchorRef.current = { side, x: shape.x, y: shape.y, ...placeOf(side, shape) };
+						marking.onAdd(side, shape);
+					}}
 					onRemove={marking.onRemove}
 				/>
 			</div>
@@ -398,10 +442,8 @@ function WipeFrame({ fraction, onFraction, zoomed, frameDrag, setNode, onFrameNo
 	});
 	const pct = Math.round(fraction * 100);
 	return (
-		<div ref={(node) => { frameRef.current = node; onFrameNode(node); }} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
+		<div ref={(node) => { frameRef.current = node; onFrameNode(node); setNode(node); }} style={{ touchAction: "none" }} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
 			<div
-				ref={setNode}
-				style={{ touchAction: "none" }}
 				className={`absolute inset-0 ${zoomed ? "cursor-grab" : frameDrag ? "cursor-ew-resize" : ""}`}
 				{...dragHandlers(false)}
 			>
@@ -459,8 +501,6 @@ interface MediaCompareToolbarProps {
 	onPickA: (id: string) => void;
 	onPickB: (id: string) => void;
 	onSwap: () => void;
-	zoomed: boolean;
-	onResetZoom: () => void;
 	/** Both durations once known, for the "lengths differ" note. */
 	durations: { a: number; b: number } | null;
 }
@@ -486,7 +526,7 @@ function VersionPicker({ item, choices, onPick, label, testId }: { item: SharedI
 
 /** The strip above the compare stage: layout, which versions are A and B, swap, sound and loop. */
 export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
-	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, zoomed, onResetZoom, durations } = props;
+	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, durations } = props;
 	const t = useT();
 	const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
 	const withKeys = (text: string, id: string) => {
@@ -560,11 +600,6 @@ export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
 				</>
 			)}
 
-			{zoomed && (
-				<button type="button" onClick={onResetZoom} data-testid="compare-reset-zoom" className={iconBtn}>
-					{t("imageViewer.compareResetZoom")}
-				</button>
-			)}
 			{lengthsDiffer && (
 				<span data-testid="compare-lengths" className="text-fg-3 tabular-nums">
 					{t("imageViewer.compareLengths", { a: formatCompareTime(durations.a), b: formatCompareTime(durations.b) })}

@@ -54,6 +54,7 @@ this page and the website all read from it.
 | Media viewer, marker tool: free-hand outline (switches annotating on) | D | D |
 | Media viewer, free-hand: thinner / thicker line | [ / ] | [ / ] |
 | Media viewer: undo the last marker of the comment being written | ⌘Z | Ctrl+Z |
+| Media viewer: zoom in / out / reset (also while annotating or comparing) | + / - / 0 | + / - / 0 |
 | Media viewer: compare two versions A/B (on / off) | V | V |
 | Media viewer, comparing: side by side ↔ wipe / swap A and B | W / X | W / X |
 | Media viewer, comparing video: hear A or B / loop 4 s around the playhead | S / O | S / O |
