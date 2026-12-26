@@ -979,11 +979,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
 	useComposerEntryFocus(taskId, composerInput, state.status === "ready", shown);
-	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
+	const dropFiles = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
 	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
 	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
 	useEffect(() => registerStrayDrop((files, place) => {
-		dropImages.current?.(files, place);
+		dropFiles.current?.(files, place);
 		if (place === "drawer") setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
 	}), [taskId]);
 	const escapeTurn = useRef<(() => void) | null>(null);
@@ -1636,12 +1636,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			data-conversation={`${projectId}/${taskId}`}
 			aria-label={t("harness.conversationLabel")}
 			className="harness-chat relative flex h-full w-full min-h-0 flex-col bg-base"
-			// Images dropped on the stream go to the composer's tray: never the browser opening the file.
+			// Files dropped on the stream go to the composer: never the browser opening the file.
 			onDragOver={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
 			onDrop={(e) => {
 				if (!hasFiles(e.dataTransfer)) return;
 				e.preventDefault();
-				dropImages.current?.(filesOf(e.dataTransfer.files));
+				dropFiles.current?.(filesOf(e.dataTransfer.files));
 			}}
 		>
 			<div className="relative min-h-0 flex-1">
@@ -1782,7 +1782,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onEditEnd={() => setEditing(null)}
 				onSending={paging.onSending}
 				onBehind={reload}
-				dropRef={dropImages}
+				dropRef={dropFiles}
 				escapeRef={escapeTurn}
 				findRef={openSearch}
 				history={history}

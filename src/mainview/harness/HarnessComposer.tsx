@@ -3,8 +3,8 @@ import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { findDev3AgentLimits } from "../../shared/rate-limits";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
-import { useT, type TranslationKey } from "../i18n";
+import { type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { useT, type TFunction, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, harnessModelLists, loadHarnessModelLists, loadHarnessModels, useHarnessModelLists, useHarnessModels } from "./model-lists";
@@ -26,11 +26,14 @@ import { useComposerMenuRequest } from "./open-composer-menu";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import { type CarriedEffort, carriedEffort } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
-import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import { admitImages, base64Bytes, hasFiles, filesOf, isPromptImage, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
+import { selectingElsewhere } from "./composer-entry-focus";
+import { uploadOrHostPath } from "../utils/droppedFiles";
+import { quoteForShell } from "../utils/quoteForShell";
 import { trapCovers } from "../utils/useFocusTrap";
 import { chipText, editedPaste, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
@@ -135,10 +138,14 @@ interface Browse {
 }
 const browses = new Map<string, Browse>();
 
+/** Attaches under way in each chat (pictures read, files uploaded): its Send waits, and so does a pending restart. */
+const attaching = new Map<string, number>();
+
 // What every chat of this page holds unsent: a pending restart waits for it (`unsent-drafts.ts`).
 registerUnsentDraftSource(function* () {
 	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
 	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
+	for (const chatKey of attaching.keys()) yield { chatKey, kind: "attachments" as const };
 	for (const [chatKey, browse] of browses) {
 		for (const copy of browse.copies.values()) if (copyChanged(copy)) yield { chatKey, kind: "text" as const };
 	}
@@ -164,7 +171,8 @@ function overAttachmentLimits({ images, pastes }: Attachments): TrayRefusal[] {
 
 /** Steers being taken back, by task and id: a recall outlives a task switch, and lands in that task's box. */
 const recalls = new Map<string, Promise<{ outcome: SteerRecallOutcome; error?: string }>>();
-const recallWatchers = new Set<() => void>();
+/** The composers on screen, to render again when a recall or an upload starts or ends. */
+const watchers = new Set<() => void>();
 /** The composer showing a task, to take a recalled steer straight into its box. */
 const recallTargets = new Map<string, (message: HarnessQueuedMessage) => void>();
 /** What came of a recall that ended while its task was not on screen: said once the task shows again. */
@@ -253,12 +261,53 @@ function recallSteer(projectId: string, taskId: string, id: string): Promise<{ o
 		}
 	})();
 	recalls.set(key, recall);
-	for (const watch of recallWatchers) watch();
+	for (const watch of watchers) watch();
 	void recall.then(() => {
 		recalls.delete(key);
-		for (const watch of recallWatchers) watch();
+		for (const watch of watchers) watch();
 	});
 	return recall;
+}
+
+function countAttaching(taskId: string, by: number): void {
+	const left = (attaching.get(taskId) ?? 0) + by;
+	if (left > 0) attaching.set(taskId, left);
+	else attaching.delete(taskId);
+	unsentDraftsChanged();
+	for (const watch of watchers) watch();
+}
+
+/** The message a file was given to: the draft (null), this one edit, or a recalled prompt's copy; compared by identity. */
+type UploadPlace = HistoryCopy | HarnessEdit | null;
+/** The composer showing a chat: types the paths when its box holds that message, else says no. */
+type UploadTarget = (place: UploadPlace, paths: string) => boolean;
+const uploadTargets = new Map<string, UploadTarget>();
+
+const appendText = (text: string, more: string) => (text && !/\s$/.test(text) ? `${text} ${more}` : text + more);
+
+/** A path stays with its message: out of sight it waits there; an ended edit or browse takes it along. */
+function landPaths(taskId: string, place: UploadPlace, paths: string): void {
+	if (uploadTargets.get(taskId)?.(place, paths)) return;
+	const browse = browses.get(taskId);
+	if (place === null) {
+		if (browse) browse.origin.text = appendText(browse.origin.text, paths);
+		rememberText(taskId, appendText(textDraft(taskId), paths));
+	} else if (browse && [...browse.copies.values()].some((copy) => copy === place)) {
+		place.text = appendText(place.text, paths);
+		unsentDraftsChanged();
+	}
+}
+
+/** Uploads together, then lands every path that came back at once, in the files' order. */
+async function uploadIntoChat(projectId: string, taskId: string, place: UploadPlace, files: File[], dropped: boolean, t: TFunction): Promise<void> {
+	const owner = harnessOwnerTaskId(taskId);
+	const results = await Promise.all(files.map(async (file) => {
+		const result = await uploadOrHostPath(projectId, file, dropped, t, owner);
+		if (result.kind === "empty") toast.error(t("harness.attachmentRefusedUnreadable"), { taskId: owner });
+		return result;
+	}));
+	const paths = results.flatMap((result) => (result.kind === "uploaded" ? [quoteForShell(result.path)] : result.kind === "host" ? [result.path] : []));
+	if (paths.length) landPaths(taskId, place, `${paths.join(" ")} `);
 }
 
 /** Tests only: what the composer remembers lives for the app, so each test starts without it. */
@@ -276,6 +325,8 @@ export function _resetComposerMemory(): void {
 	landedRecalls.clear();
 	unsettledRecalls.clear();
 	pickUps.clear();
+	attaching.clear();
+	uploadTargets.clear();
 	_resetHarnessModels();
 	_resetSkillList();
 	_resetUsageLive();
@@ -362,7 +413,7 @@ interface HarnessComposerProps {
 	onBehind?: () => void;
 	/** Opens the search over this chat. */
 	findRef?: RefObject<OpenChatSearch | null>;
-	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
+	/** Set by the composer: files dropped anywhere on the conversation are attached here. */
 	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
 	/** Set by the composer while a turn runs: the view's Escape stops it as Stop does, or cuts in with a pending steer. */
 	escapeRef?: MutableRefObject<(() => void) | null>;
@@ -383,6 +434,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [refused, setRefused] = useState<TrayRefusal[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
+	const attachButton = useRef<HTMLButtonElement>(null);
+	const isAttaching = attaching.has(taskId);
 	const [sending, setSending] = useState(false);
 	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
@@ -494,7 +547,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					setLoadingAttachments(false);
 					// The stored ones first; what was attached meanwhile only where the limits leave room (review 2693 n4).
 					const meanwhile = imagesRef.current;
-					const admitted = admitImages(loaded.images, meanwhile.map((image) => ({ type: image.mimeType, size: image.bytes })));
+					const admitted = admitImages(loaded.images, meanwhile.map((image) => ({ size: image.bytes })));
 					updateImages([...loaded.images, ...admitted.admitted.map((index) => meanwhile[index])]);
 					const kept = [...loadedPastes.pastes];
 					const pasteRefused: TrayRefusal[] = [];
@@ -572,11 +625,29 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (copy) copy.pastes = next;
 		else if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
 	};
-	const attach = async (files: File[]) => {
+	/** What the box holds now, as a place a file can be given to. */
+	const boxPlace = (): UploadPlace => (editingRef.current ?? shownCopy() ?? null);
+	const typedSinceAttach = useRef(false);
+	const attach = async (files: File[], dropped: boolean) => {
 		if (files.length === 0) return;
-		const { images: added, refused: why } = await readImageFiles(imagesRef.current, files);
-		updateImages([...imagesRef.current, ...added]);
-		setRefused(why);
+		// An earlier file still on its way keeps what was typed since: it must not split that word either.
+		if (!attaching.has(taskId)) typedSinceAttach.current = false;
+		setRefused([]);
+		// Decided now: the box may hold another message by the time an upload lands. A send in flight already left.
+		const place = sending ? null : boxPlace();
+		const pictures = files.filter(isPromptImage);
+		const others = files.filter((file) => !isPromptImage(file));
+		const readPictures = async () => {
+			const { images: added, refused: why } = await readImageFiles(imagesRef.current, pictures);
+			updateImages([...imagesRef.current, ...added]);
+			setRefused((current) => [...new Set([...current, ...why])]);
+		};
+		countAttaching(taskId, 1);
+		try {
+			await Promise.all([others.length > 0 && uploadIntoChat(projectId, taskId, place, others, dropped, t), pictures.length > 0 && readPictures()]);
+		} finally {
+			countAttaching(taskId, -1);
+		}
 	};
 	const removeImage = (key: string) => {
 		updateImages(imagesRef.current.filter((image) => image.key !== key));
@@ -605,7 +676,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!dropRef) return;
 		dropRef.current = (files, place) => {
 			if (!attachable) return void refuseFiles(files);
-			if (place !== "drawer") return void attach(files);
+			if (place !== "drawer") return void attach(files, true);
 			if (files.length > 0) setRefused(["drawer"]);
 		};
 		return () => {
@@ -733,7 +804,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const draft = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 		const why: TrayRefusal[] = [];
 		if (mine.images.length) {
-			const admitted = admitImages(mine.images, draft.images.map((image) => ({ type: image.mimeType, size: image.bytes })));
+			const admitted = admitImages(mine.images, draft.images.map((image) => ({ size: image.bytes })));
 			updateImages([...mine.images, ...admitted.admitted.map((index) => draft.images[index])]);
 			why.push(...admitted.refused);
 		}
@@ -793,16 +864,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const writable = !!choice && !newerVersion;
 	const pickModel = writable && mustPickModel(choice, models);
 
-	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
-	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
-	const insertPath = useRef<(inserted: string) => void>(() => {});
-	insertPath.current = (inserted) => {
-		const input = inputRef.current;
-		if (!input) return;
-		if (!writable) return void toast.info(t("harness.insertPathBlocked"));
+	/** Types a path over `start`..`end`, spaced from the words around it, and returns where the caret belongs now. */
+	const typePath = (inserted: string, start: number, end: number): number => {
 		const current = textRef.current;
-		const start = Math.min(input.selectionStart ?? current.length, current.length);
-		const end = Math.min(input.selectionEnd ?? start, current.length);
 		const before = current.slice(0, start);
 		const after = current.slice(end);
 		const body = /^\s/.test(after) ? inserted.trimEnd() : inserted;
@@ -810,8 +874,58 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const caretAt = start + piece.length;
 		updateText(before + piece + after);
 		setCaret(caretAt);
+		return caretAt;
+	};
+	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
+	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
+	const insertPath = useRef<(inserted: string) => void>(() => {});
+	insertPath.current = (inserted) => {
+		const input = inputRef.current;
+		if (!input) return;
+		if (!writable) return void toast.info(t("harness.insertPathBlocked"));
+		const { length } = textRef.current;
+		// A send in flight removes what it sent from the front of the box: anything new goes after it.
+		const start = sending ? length : Math.min(input.selectionStart ?? length, length);
+		const caretAt = typePath(inserted, start, sending ? length : Math.min(input.selectionEnd ?? start, length));
 		requestAnimationFrame(() => returnToBox(caretAt));
 	};
+	/** Where the next upload goes while the DOM caret is stale: it holds only for the text it was taken from. */
+	const uploadCaret = useRef<{ text: string; caret: number } | null>({ text, caret: text.length });
+	const takeUpload: UploadTarget = (place, paths) => {
+		if (boxPlace() !== place) {
+			// The draft an edit borrowed the box from comes back with the path.
+			if (place === null && stash.current !== null) stash.current = appendText(stash.current, paths);
+			return false;
+		}
+		const current = textRef.current;
+		const known = uploadCaret.current?.text === current ? uploadCaret.current.caret : inputRef.current?.selectionEnd;
+		const caret = Math.min(known ?? current.length, current.length);
+		// Typed since the pick and now inside a word: the path goes to the end, the caret stays.
+		const midWord = typedSinceAttach.current && /\S$/.test(current.slice(0, caret));
+		const at = sending || midWord ? current.length : caret;
+		// In the page at once: React moves the caret to the end, and a key could be pressed before a later frame.
+		const afterPath = flushSync(() => typePath(paths, at, at));
+		const caretAt = midWord ? caret : afterPath;
+		if (midWord) setCaret(caretAt);
+		uploadCaret.current = { text: textRef.current, caret: caretAt };
+		// The next file must not take this path for a word being typed.
+		typedSinceAttach.current = midWord;
+		// An upload ends on its own time: it takes the keyboard only from the box, its button or an idle page.
+		const box = inputRef.current;
+		const active = document.activeElement;
+		const idle = active === document.body && !!box && !isTouchPrimary() && !selectingElsewhere(box);
+		if (active === box || active === attachButton.current || idle) returnToBox(caretAt);
+		return true;
+	};
+	const takeUploadRef = useRef(takeUpload);
+	takeUploadRef.current = takeUpload;
+	useEffect(() => {
+		const target: UploadTarget = (place, paths) => takeUploadRef.current(place, paths);
+		uploadTargets.set(taskId, target);
+		return () => {
+			if (uploadTargets.get(taskId) === target) uploadTargets.delete(taskId);
+		};
+	}, [taskId]);
 	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
 	const wake = async () => {
@@ -842,7 +956,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
 	// An edit rewrites the conversation, which a sleeping task does not do: it waits in the box for the wake.
-	const canSend = !handoffPending && writable && !(editing && hibernated) && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	const canSend = !handoffPending && writable && !(editing && hibernated) && !running && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
 	const typedCommand = editing ? null : parseComposerCommand(text);
 	// `/reload-skills` never becomes a message: what is attached stays in the tray for the next one.
@@ -850,7 +964,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const hasDraft = text.trim().length > 0 || images.length > 0 || pastes.length > 0;
 	// While the agent works a message steers it (Enter) or waits for after this run (Tab).
 	const steering = running && !editing && !command && hasDraft;
-	const canSteer = !handoffPending && steering && writable && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
+	const canSteer = !handoffPending && steering && writable && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
 	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
 	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
@@ -861,7 +975,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
 	});
 	// Reading usage or picking a model or effort touches no turn, so they work while one runs.
-	const canRun = !handoffPending && command !== null && writable && !sending && (command.name !== "compact" || !running);
+	const canRun = !handoffPending && command !== null && writable && !sending && !isAttaching && (command.name !== "compact" || !running);
 
 	const token = writable ? suggestionToken(text, caret) : null;
 	const suggestions = token && dismissedAt !== text ? composerSuggestions(token.query, skills, { commands: token.start === 0 }) : [];
@@ -899,6 +1013,19 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			reload.changed.length ? t("harness.skillsChanged", { names: skillNames(reload.changed) }) : "",
 		].filter(Boolean);
 		return [...(parts.length ? parts : [t("harness.skillsSame")]), t.plural("harness.skillsReloaded", reload.count)].join(" ");
+	};
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	/** Takes what went out off the front of the box: whatever arrived behind it meanwhile stays. */
+	const cutFromBox = (gone: string) => {
+		// A chat left mid-send: a path may have landed in the stored draft, which this box never saw.
+		const now = mounted.current ? textRef.current : textDraft(taskId);
+		updateText(now.startsWith(gone) ? now.slice(gone.length) : now);
 	};
 	/** Touches no turn and holds nothing up: the box is free at once, and words typed after the command stay in it. */
 	const reloadSkills = async (rest: string) => {
@@ -939,7 +1066,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			return;
 		}
 		if (!found.entry) return setError(t("harness.modelNoMatch", { query }));
-		updateText("");
+		cutFromBox(text);
 		const route = directRoute(found.entry, found.current);
 		if (route) chooseRoute(route).catch(() => {});
 		else openChip("route", { entry: found.entry });
@@ -953,7 +1080,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			if (name === "compact") {
 				try {
 					await api.request.compactHarnessConversation({ projectId, taskId, instructions: args });
-					updateText("");
+					cutFromBox(text);
 				} catch (err) {
 					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
 				}
@@ -1012,20 +1139,25 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const clearDraft = () => {
 		// In the page at once: a key pressed before a later commit would bring the sent text back.
 		const browsing = flushSync(endBrowse);
+		const box = inputRef.current;
+		const selected = box && document.activeElement === box ? ([box.selectionStart, box.selectionEnd, box.selectionDirection] as const) : null;
+		const { length } = textRef.current;
 		if (!browsing) flushSync(() => {
 			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
-			const now = textRef.current;
-			updateText(now.startsWith(text) ? now.slice(text.length) : now);
+			cutFromBox(text);
 			updateImages(imagesRef.current.filter((image) => !images.includes(image)));
 			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
 		});
+		// The caret, or what is selected, stays in the text still being typed behind the sent one.
+		const cut = length - textRef.current.length;
+		if (!browsing && box && selected && cut > 0) box.setSelectionRange(Math.max(0, selected[0] - cut), Math.max(0, selected[1] - cut), selected[2]);
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
 
 	/** ⌃S with a draft: it is set aside whole and the box is free; on an empty box the newest one comes back. */
 	const stashOrRestore = () => {
-		if (editing || sending || loadingAttachments) return;
+		if (editing || sending || isAttaching || loadingAttachments) return;
 		const box = snapshotNow();
 		if (!box.text.trim() && !box.images.length && !box.pastes.length) {
 			if (stashedDrafts(taskId).length) restoreStashed();
@@ -1179,11 +1311,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	useEffect(() => {
 		if (unsettledRecalls.has(taskId)) void pickUpRecalled(projectId, taskId);
 	}, [queue, projectId, taskId]);
-	const [, setRecallTick] = useState(0);
+	const [, setWatchTick] = useState(0);
 	useEffect(() => {
-		const watch = () => setRecallTick((tick) => tick + 1);
-		recallWatchers.add(watch);
-		return () => void recallWatchers.delete(watch);
+		const watch = () => setWatchTick((tick) => tick + 1);
+		watchers.add(watch);
+		return () => void watchers.delete(watch);
 	}, []);
 	const recallMessage = ({ outcome, error }: { outcome: SteerRecallOutcome; error?: string }) =>
 		outcome === "delivered" ? t("harness.steerRecallTooLate") : outcome === "gone" ? t("harness.steerRecallGone") : outcome === "failed" ? t("harness.steerRecallFailed", { error: error ?? "" }) : null;
@@ -1360,7 +1492,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
 		if (!composing && !e.repeat && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
 			const sendable = !running && (command ? canRun : canSend);
-			if (steering || sendable || (sending && hasDraft)) {
+			if (steering || sendable || ((sending || isAttaching) && hasDraft)) {
 				e.preventDefault();
 				pressSpent.current = true;
 				if (steering) void enqueue();
@@ -1403,7 +1535,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
 		const names = new Set(files.map((file) => file.name));
 		if (!pasted || pasted.split(/\r?\n/).every((line) => names.has(line.trim()))) e.preventDefault();
-		void attach(files);
+		void attach(files, false);
 	};
 	// A long paste becomes a chip instead of filling the box (A2); a short one types as always.
 	const pasteText = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1416,7 +1548,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		updatePastes([...pastesRef.current, trayPaste(pasted)]);
 		setRefused([]);
 	};
-	// Its own drop: never the worktree upload the terminal does, and never the browser opening the file.
+	// Its own drop: `attach` decides what each file becomes, and the browser never opens it.
 	const onDragOver = (e: DragEvent<HTMLDivElement>) => {
 		if (!hasFiles(e.dataTransfer)) return;
 		e.preventDefault();
@@ -1428,7 +1560,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		e.preventDefault();
 		e.stopPropagation();
 		setDragging(false);
-		if (attachable) void attach(filesOf(e.dataTransfer.files));
+		if (attachable) void attach(filesOf(e.dataTransfer.files), true);
 		else refuseFiles(filesOf(e.dataTransfer.files));
 	};
 
@@ -1531,10 +1663,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						value={text}
 						disabled={!writable}
 						onChange={(e) => {
+							uploadCaret.current = null;
+							typedSinceAttach.current = true;
 							updateText(e.target.value);
 							setCaret(e.target.selectionStart);
 						}}
-						onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+						onSelect={(e) => {
+							uploadCaret.current = null;
+							setCaret(e.currentTarget.selectionStart);
+						}}
 						onKeyDown={onKeyDown}
 						onBlur={() => {
 							pressSpent.current = false;
@@ -1554,29 +1691,34 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						{choice && (
 							<>
 								<button
+									ref={attachButton}
 									type="button"
 									disabled={!attachable}
 									onClick={() => fileInput.current?.click()}
-									aria-label={t("harness.attachImages")}
-									title={t("harness.attachImages")}
+									aria-label={t("images.attachFiles")}
+									title={t("images.attachFiles")}
+									aria-busy={isAttaching}
 									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 text-fg-2 hover:text-fg ${ROUND_HIT_TARGET}`}
 									data-testid="harness-attach"
 								>
-									<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-										<path d="M8 3v10M3 8h10" />
-									</svg>
+									{isAttaching ? (
+										<span aria-hidden="true" className="size-3.5 rounded-full border-2 border-fg-muted/30 border-t-accent motion-safe:animate-spin" data-testid="harness-attach-uploading" />
+									) : (
+										<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-4 ${HIT_ICON}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+											<path d="M8 3v10M3 8h10" />
+										</svg>
+									)}
 								</button>
 								<input
 									ref={fileInput}
 									type="file"
-									accept={HARNESS_PROMPT_IMAGE_TYPES.join(",")}
 									multiple
 									hidden
 									tabIndex={-1}
 									onChange={(e) => {
 										const files = filesOf(e.currentTarget.files);
 										e.currentTarget.value = "";
-										void attach(files);
+										void attach(files, false);
 									}}
 									data-testid="harness-attach-input"
 								/>

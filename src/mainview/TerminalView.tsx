@@ -62,7 +62,7 @@ import type { SplitDirection } from "../shared/split-tree";
 import { matchesShortcut } from "./keymap";
 import { closeFocusedPane } from "./close-pane-shortcut";
 import { uploadDroppedFile } from "./utils/uploadDroppedFile";
-import { oversizedDropPath } from "./utils/droppedFiles";
+import { uploadOrHostPath } from "./utils/droppedFiles";
 import { writeClipboardText } from "./utils/clipboard-write";
 import { isLargeTextPaste, uploadPastedText } from "./utils/uploadPastedText";
 import { imageFilesFromClipboard } from "./utils/clipboardImageFiles";
@@ -2911,17 +2911,9 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 
 		const paths = await Promise.all(
 			files.map(async (f) => {
-				try {
-					const uploadedPath = await uploadDroppedFile(projectId, f);
-					return uploadedPath ? uploadedPath.replace(/ /g, "\\ ") : null;
-				} catch (err) {
-					console.error(`[TerminalView] file upload failed for "${f.name}":`, err);
-					const hostPath = await oversizedDropPath(f);
-					toast.error(hostPath
-						? t("fileDrop.tooLargePathInserted", { name: f.name })
-						: t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
-					return hostPath;
-				}
+				const dropped = await uploadOrHostPath(projectId, f, true, t, taskId);
+				if (dropped.kind === "uploaded") return dropped.path.replace(/ /g, "\\ ");
+				return dropped.kind === "host" ? dropped.path : null;
 			}),
 		);
 		const text = paths.filter((path): path is string => Boolean(path)).join(" ");

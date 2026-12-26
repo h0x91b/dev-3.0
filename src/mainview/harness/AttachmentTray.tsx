@@ -11,12 +11,9 @@ import { formatBytes } from "../utils/formatBytes";
 import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
-	type: "harness.imageRefusedType",
-	pdf: "harness.fileRefusedPdf",
 	unavailable: "harness.fileRefusedUnavailable",
 	drawer: "harness.fileRefusedDrawer",
 	count: "harness.imageRefusedCount",
-	size: "harness.imageRefusedSize",
 	total: "harness.imageRefusedTotal",
 	unreadable: "harness.attachmentRefusedUnreadable",
 	gone: "harness.attachmentRefusedGone",
@@ -29,7 +26,7 @@ const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 function refusalParams(reason: TrayRefusal): Record<string, string> {
 	if (reason === "pasteCount") return { max: String(MAX_PROMPT_PASTES) };
 	if (reason === "pasteTotal" || reason === "messageTotal") return { max: new Intl.NumberFormat(currentLocale()).format(MAX_MESSAGE_CHARS) };
-	return { max: String(IMAGE_LIMITS.count), size: String(reason === "total" ? IMAGE_LIMITS.totalMb : IMAGE_LIMITS.eachMb) };
+	return { max: String(IMAGE_LIMITS.count), size: String(IMAGE_LIMITS.totalMb) };
 }
 
 function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {

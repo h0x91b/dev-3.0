@@ -58,7 +58,7 @@ function overlayOpen(): boolean {
 	return getTabbableOverlayLayerElements().length > 0 || !!document.querySelector("[aria-modal='true'], [role='alertdialog'], [role='menu']");
 }
 
-function selectingElsewhere(box: HTMLElement): boolean {
+export function selectingElsewhere(box: HTMLElement): boolean {
 	const selection = document.getSelection();
 	return !!selection && !selection.isCollapsed && !box.contains(selection.anchorNode);
 }
