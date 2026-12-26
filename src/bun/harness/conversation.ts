@@ -191,8 +191,6 @@ interface TaskTurn {
 	retry?: RetryPlan;
 	goOn?: LongRetryPlan;
 	planned?: PlannedRestart;
-	/** Started by what waited outside the composer alone: the user's words in cards, or subagents' results. */
-	fromCards?: boolean;
 	/** Started by messages in discussions alone: its answers go to their cards, so nothing in the chat itself is due. */
 	discussing?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
@@ -307,7 +305,8 @@ function queueItem(message: InboxMessage, record: InboxLogRecord | undefined): H
 	return {
 		id: message.id,
 		kind: "agent",
-		text: clip(origin?.body ?? message.text.trim(), QUEUE_ROW_CHARS),
+		// dev3's own notices come in a tag of their own, which says nothing to the user.
+		text: clip(origin?.body ?? message.text.replace(/^<\/?dev3-[a-z-]+>$/gm, "").trim(), QUEUE_ROW_CHARS),
 		images: 0,
 		pastes: 0,
 		...(origin ? { from: origin.from, ...(origin.subject ? { subject: origin.subject } : {}) } : {}),
@@ -1339,7 +1338,7 @@ export class HarnessConversations {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
 		const filed = this.file(project, task, message, { quiet: true });
-		this.steerSent(project, task);
+		this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		return this.turns.get(task.id)?.steers.has(filed.id) ? { mode: "steered", id: filed.id } : { mode: "queued", id: filed.id };
 	}
@@ -1418,8 +1417,8 @@ export class HarnessConversations {
 	}
 
 	/** The user's message while dev3 restarts or waits to: it stays in the queue, which goes once turns start again. */
-	private queueForRestart(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage): InboxMessage {
-		const filed = this.file(project, task, message, { sent: true });
+	private queueForRestart(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, later?: true): InboxMessage {
+		const filed = this.file(project, task, message, { sent: true, later });
 		this.drainAfterRestart(project, task);
 		return filed;
 	}
@@ -1449,23 +1448,22 @@ export class HarnessConversations {
 
 	/**
 	 * `send` for the composer's Send: refused by a restart under way, the message is queued instead of lost. A turn the
-	 * user's own words in a card started takes it as Enter would: the composer may not know of that turn yet. So does
-	 * one another dev3 runs, which queues it. Any other turn here answers `busy`: the user picks Steer or Queue.
+	 * composer did not know of takes it as Enter would; `later`, the user's Tab, waits for that turn to end.
 	 */
-	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<{ runId: string } | { queued: string } | { busy: true }> {
+	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown; later?: true } = {}): Promise<{ runId: string } | { queued: string }> {
+		const { later } = options;
 		try {
-			return (await this.sendBehindKept(project, task, text, options)) ?? (await this.send(project, task, text, options));
+			return (await this.sendBehindKept(project, task, text, options)) ?? (await this.send(project, task, text, { images: options.images, pastes: options.pastes }));
 		} catch (error) {
 			if (error instanceof HarnessTaskBusyError) {
-				const entry = this.turns.get(task.id);
-				if (entry && !entry.fromCards) return { busy: true };
+				if (later) return { queued: this.queue(project, task, text, options).id };
 				const taken = await this.steer(project, task, text, options);
 				return taken.mode === "sent" ? { runId: taken.runId } : { queued: taken.id };
 			}
 			// Kept in the queue, which goes once the user answers who pays.
-			if (error instanceof HarnessPaymentQuestionError) return { queued: this.file(project, task, userMessage(text, options.images, options.pastes), { sent: true }).id };
+			if (error instanceof HarnessPaymentQuestionError) return { queued: this.file(project, task, userMessage(text, options.images, options.pastes), { sent: true, later }).id };
 			if (!(error instanceof RestartSealedError)) throw error;
-			return { queued: this.queueForRestart(project, task, userMessage(text, options.images, options.pastes)).id };
+			return { queued: this.queueForRestart(project, task, userMessage(text, options.images, options.pastes), later).id };
 		}
 	}
 
@@ -1519,17 +1517,31 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * What the user sent for now (Enter, a review) and no turn took yet goes into the running one, in the order they sent
-	 * it. One it cannot take holds the ones behind it. Their Tab queue stays for after.
+	 * The one way from the inbox into the running turn: everything that waits goes at its next step, in arrival order,
+	 * whoever wrote it. Only what the user queued with Tab stays for after. One that cannot go holds back the later ones of
+	 * its own kind; other senders' go as one turn's traffic at a time, the rest once pi took those. Whether any went.
 	 */
-	private steerSent(project: StorageProject & { id: string }, task: ConversationTask): boolean {
+	private steerWaiting(project: StorageProject & { id: string }, task: ConversationTask): boolean {
 		const entry = this.turns.get(task.id);
-		if (!entry || !this.takesSteers(entry)) return false;
+		if (!entry || !this.steersNow(project, task, entry)) return false;
+		const log = readInboxLog(this.dir(project, task.id));
+		let traffic = [...entry.steers.values()].reduce((sum, steer) => sum + (steer.agent && !steer.delivered && !steer.recalled ? steer.typed.length : 0), 0);
+		const held = { own: false, traffic: false };
 		let handed = false;
 		for (const message of this.ordered(project, task)) {
-			if (message.from !== "user" || !message.now) continue;
-			if (entry.window && overContextWindow(message.text.length, entry.window.contextWindow)) break;
-			if (!this.steerFiled(project, task, entry, message)) break;
+			const kind = message.from === "user" ? "own" : "traffic";
+			if (held[kind] || (kind === "own" && !message.now)) continue;
+			const sent = message.text.trim();
+			// Past the model's window: it waits, and the drain after the run says why it cannot go.
+			const fits = !(entry.window && overContextWindow(sent.length, entry.window.contextWindow));
+			if (!fits || (kind === "traffic" && traffic > 0 && traffic + sent.length > MAX_INBOX_MESSAGE_CHARS)) {
+				held[kind] = true;
+				continue;
+			}
+			const taken = kind === "own" ? this.steerFiled(project, task, entry, message)
+				: this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...queueItem(message, log.get(message.id)), steering: true } });
+			if (!taken) break;
+			if (kind === "traffic") traffic += sent.length;
 			handed = true;
 		}
 		return handed;
@@ -1551,7 +1563,7 @@ export class HarnessConversations {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
 		const filed = this.file(project, task, message, { id, hold, quiet: true, sent: !hold && !entry });
-		if (!hold && entry) this.steerSent(project, task);
+		if (!hold && entry) this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!hold && !entry) void this.sendFiled(project, task, filed).catch((error) => log.warn("A user's message waits in the queue", { taskId: task.id.slice(0, 8), error: String(error) }));
 		return { id: filed.id };
@@ -1562,12 +1574,17 @@ export class HarnessConversations {
 		// What cannot be sent now is said on the card by the drain, which keeps it.
 		const behind = await this.sendBehindKept(project, task, filed.text, { filed }).catch(() => null);
 		if (!behind) await this.drain(project, task, { only: filed.id });
-		if (this.steerSent(project, task)) this.pushQueued(project, task);
 	}
 
 	/** The run takes steers now: started, and not compacting, stopping or ending. */
 	private takesSteers(entry: TaskTurn): boolean {
 		return !this.gate.isSealed() && !!entry.runId && !!entry.worker && !entry.compact && !entry.backoff && !entry.stoppedBy && !entry.closed;
+	}
+
+	/** `takesSteers`, and a restart that is called off after all hands over what came meanwhile. */
+	private steersNow(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn): boolean {
+		if (this.gate.isSealed()) this.drainAfterRestart(project, task);
+		return this.takesSteers(entry);
 	}
 
 	private handSteer(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage, steer: TurnSteer): boolean {
@@ -1583,33 +1600,6 @@ export class HarnessConversations {
 		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}), ...(levels ? { levelNote: levels.text } : {}) });
 		if (!steer.agent) this.commands.userSpoke(task.id);
 		return true;
-	}
-
-	/**
-	 * Waiting messages of other agents, and reminders this one set, go into the running turn at its next step, in queue order
-	 * and as one turn's traffic at a time: what does not fit waits for pi to take the ones before it. Only a message dev3
-	 * recorded a sender for; the user's own queue and other traffic still go after the run. Returns whether any went.
-	 */
-	private steerAgentMessages(project: StorageProject & { id: string }, task: ConversationTask): boolean {
-		const entry = this.turns.get(task.id);
-		if (!entry || !this.takesSteers(entry)) return false;
-		const log = readInboxLog(this.dir(project, task.id));
-		let pending = 0;
-		for (const steer of entry.steers.values()) if (steer.agent && !steer.delivered && !steer.recalled) pending += steer.typed.length;
-		let handed = false;
-		for (const message of this.ordered(project, task)) {
-			const origin = message.from === "user" ? undefined : log.get(message.id)?.origin;
-			if (!origin) continue;
-			const sent = message.text.trim();
-			if (pending > 0 && pending + sent.length > MAX_INBOX_MESSAGE_CHARS) break;
-			// Past the model's window: it waits, and the drain after the run says why it cannot go.
-			if (entry.window && overContextWindow(sent.length, entry.window.contextWindow)) break;
-			const row = queueItem(message, log.get(message.id));
-			if (!this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...row, steering: true } })) break;
-			pending += sent.length;
-			handed = true;
-		}
-		return handed;
 	}
 
 	/** The user's message for after the running turn (Tab): it waits in the queue; with no turn running it goes now. */
@@ -1746,8 +1736,8 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * Send now: while a turn runs, the user's own queued messages (or just `id`) are steered into it; agent messages stay
-	 * for after. Idle, the queue goes now, a held one included: the user asked. Returns the ids the running turn took.
+	 * Send now: while a turn runs, the user's own queued messages (or just `id`) are steered into it, or as soon as it takes
+	 * steers. Idle, the queue goes now, a held one included: the user asked. Returns the ids the running turn took.
 	 */
 	async flushQueue(project: StorageProject & { id: string }, task: ConversationTask, id?: string): Promise<string[]> {
 		this.assertEnabled();
@@ -1759,18 +1749,16 @@ export class HarnessConversations {
 			await this.drain(project, task, id ? { only: id } : {});
 			return [];
 		}
-		const steered: string[] = [];
-		for (const message of this.ordered(project, task)) {
-			if (message.from !== "user" || (id && message.id !== id)) continue;
-			if (this.steerFiled(project, task, entry, message)) steered.push(message.id);
-		}
+		const asked = this.ordered(project, task).filter((message) => message.from === "user" && (!id || message.id === id));
+		for (const message of asked) if (!message.now) rewriteInboxMessage(this.dir(project, task.id), { ...message, now: true });
+		this.steerWaiting(project, task);
 		this.pushQueued(project, task);
-		return steered;
+		return asked.filter((message) => entry.steers.has(message.id)).map((message) => message.id);
 	}
 
 	/**
 	 * Queues a message dev3 delivers to the agent (`dev3 message`, a hand-off, the task's description)
-	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
+	 * and hands it to the running turn, or drains the inbox now if none runs here.
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 * `hold` only files it: a hibernated task answers it when it wakes.
 	 * `id` is the sender's own: a delivery repeated after a crash, or by another dev3, files nothing twice.
@@ -1791,8 +1779,7 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
 		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin }).id;
-		// Another agent's message steers a running turn; idle, it goes as the next one.
-		const steered = !options.hold && this.steerAgentMessages(project, task);
+		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
 		return { id };
@@ -1802,7 +1789,8 @@ export class HarnessConversations {
 	 * Sends every queued message as one turn, when the task takes messages and this dev3 can take its
 	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
 	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for). `answersOnly` sends
-	 * nothing but the user's answers and their messages in discussions, which go even past a Stop.
+	 * nothing but the user's answers and their messages in discussions, which go even past a Stop. A turn that runs here
+	 * takes it all as steers instead.
 	 */
 	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean; only?: string; answersOnly?: true } = {}): Promise<void> {
 		// Taken before the first await: a turn's end hands its queue on without a moment where nothing works.
@@ -1813,6 +1801,9 @@ export class HarnessConversations {
 		}
 		try {
 			await this.drainHeld(project, task, options);
+			if (!this.turns.has(task.id)) return;
+			if (this.steerWaiting(project, task)) this.pushQueued(project, task);
+			await this.steerNotices(project, task);
 		} finally {
 			lease.release();
 		}
@@ -2761,7 +2752,7 @@ export class HarnessConversations {
 
 	private async steerNotices(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
 		const entry = this.turns.get(task.id);
-		if (!entry || !this.takesSteers(entry)) return;
+		if (!entry || !this.steersNow(project, task, entry)) return;
 		let due = this.outstandingNotices(project, task);
 		let idle: number | null = null;
 		if (due.some((notice) => notice.kind === "timeout")) {
@@ -3105,7 +3096,6 @@ export class HarnessConversations {
 		const newMessage = !compact && !approval && !options.retry && !options.goOn && !options.planned;
 		if (!inboxIds && newMessage) this.deps.subagentRoutes?.userSpoke(task.id);
 		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
-		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || isResult(part.kind));
 		const resumed = options.retry?.runId ?? options.goOn?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);
 		entry.discussing = resumed ? this.discussionsOnly(dir, readLedger(dir), resumed) : !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion");
@@ -3364,8 +3354,8 @@ export class HarnessConversations {
 				entry.backoff = false;
 				entry.stats?.tracker.setPhase(undefined);
 				entry.stats?.push.now();
-				// What the user and other agents sent during the backoff steers the retried turn.
-				if ([this.steerSent(project, task), this.steerAgentMessages(project, task)].includes(true)) this.pushQueued(project, task);
+				// What arrived during the backoff steers the retried turn.
+				if (this.steerWaiting(project, task)) this.pushQueued(project, task);
 				void this.deliverNotices(project, task);
 			} else if (event.type === STEER_DELIVERED) {
 				const steerId = text(event.steerId);
@@ -3377,8 +3367,8 @@ export class HarnessConversations {
 				if (!pendingUserSteers(entry).length) delete entry.interrupting;
 				if (!steer.parts?.length || steer.parts.some((part) => part.kind !== "discussion")) entry.replied = false;
 				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clipPrompt(steer.typed), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
-				// pi took one: what another agent sent past this step's share goes at the next.
-				if (steer.agent) this.steerAgentMessages(project, task);
+				// pi took one: what other senders sent past this step's share goes at the next.
+				if (steer.agent) this.steerWaiting(project, task);
 				if (steer.notice) {
 					this.pushQuestions(project, task);
 					this.pushDiscussions(project, task);
@@ -3411,8 +3401,7 @@ export class HarnessConversations {
 				const arrived = now.some((id) => !seen.has(id) && !entry.steers.has(id));
 				seen = new Set(now);
 				if (!arrived || this.turns.get(task.id) !== entry) return;
-				this.steerSent(project, task);
-				this.steerAgentMessages(project, task);
+				this.steerWaiting(project, task);
 				this.pushQueued(project, task);
 			}, INBOX_WATCH_MS);
 			inboxWatch.unref?.();
@@ -3548,9 +3537,9 @@ export class HarnessConversations {
 				if (entry.stoppedBy) worker.abort(runId);
 				// A worker that answered before the turn was handed back to us: its first events are not lost.
 				for (const event of early.splice(0)) forward(runId, event);
-				// What the user and other agents sent while it started, or what still waits from before, steers it from its first step.
+				// What arrived while it started, or still waits from before, steers it from its first step.
 				// A queue a Stop held is held no longer: an open tray hears it now goes after this run.
-				if ([this.steerSent(project, task), this.steerAgentMessages(project, task)].includes(true) || this.waiting(project, task).length > 0) this.pushQueued(project, task);
+				if (this.steerWaiting(project, task) || this.waiting(project, task).length > 0) this.pushQueued(project, task);
 				void this.deliverNotices(project, task);
 				watchInbox();
 				started(runId);

@@ -1205,13 +1205,13 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				/** `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses. */
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true };
 				/**
-				 * `queued`: an app restart is under way, or another dev3 runs the turn, so the message waits in the queue.
-				 * `busy`: a turn already runs here and the view did not know: nothing was sent or queued. Never with `wake`: that turn takes it.
+				 * `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses.
+				 * `later`: sent with Tab, so it waits for the end of a turn the view did not know of; Enter steers that turn.
 				 */
-				response: { runId: string } | { queued: string } | { busy: true };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true };
+				/** `queued`: a turn already runs, or a restart is under way: the message steers that turn or waits in the queue. */
+				response: { runId: string } | { queued: string };
 			};
 			/**
 			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none

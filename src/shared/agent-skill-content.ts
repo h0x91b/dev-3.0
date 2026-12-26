@@ -454,7 +454,7 @@ const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMes
 
 const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
 	"- It lands in that task's main agent. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
-	"- A dev3 task like yours gets a message as its next turn once the current one ends; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
+	"- A dev3 task like yours gets it at its running turn's next step, or as a turn; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
 );
 
 // Manual status management, named per agent so none has to guess whether its hooks

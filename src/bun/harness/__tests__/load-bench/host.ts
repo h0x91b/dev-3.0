@@ -242,11 +242,7 @@ if (import.meta.main) {
 			state.turn = turn;
 			liveTurns++;
 			try {
-				let answer = await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
-				while ("busy" in answer) {
-					await Bun.sleep(250);
-					answer = await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
-				}
+				const answer = await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
 				record.acked = Date.now();
 				// It goes by itself once the chat is free: the turn is waited for like any other.
 				if ("queued" in answer) sample.queued.push(record.id);

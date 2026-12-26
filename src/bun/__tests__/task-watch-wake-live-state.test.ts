@@ -49,17 +49,20 @@ beforeEach(() => {
 });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-describe("a dev3 conversation takes a wake only while idle, read from its real ledger and run lock", () => {
-	it("is busy while a live dev3 holds the run lock, and never interrupts that turn", () => {
+describe("a dev3 conversation takes a wake while its turn runs, read from its real ledger and run lock", () => {
+	it("is told during a run, and not while an approval waits with none", () => {
 		markDev3HostThread();
+		appendLedger(chatDir(), start("r1"));
+		appendLedger(chatDir(), end("r1", { parked }));
+		expect(wakeParentLiveState(project, dev3Task())).toBe("waiting-on-user");
 		const taken = acquireRunLock(chatDir(), "r2");
 		expect(taken.ok).toBe(true);
 		try {
-			expect(wakeParentLiveState(project, dev3Task())).toBe("busy");
+			expect(wakeParentLiveState(project, dev3Task())).toBe("receivable");
 		} finally {
 			if (taken.ok) taken.lock.release();
 		}
-		expect(wakeParentLiveState(project, dev3Task())).toBe("receivable");
+		expect(wakeParentLiveState(project, dev3Task())).toBe("waiting-on-user");
 	});
 });
 

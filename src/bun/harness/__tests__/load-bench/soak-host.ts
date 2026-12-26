@@ -80,11 +80,7 @@ if (import.meta.main) {
 		openMs = null;
 		lateSince();
 		const sentAt = Date.now();
-		let answer = await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
-		while ("busy" in answer) {
-			await Bun.sleep(20);
-			answer = await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
-		}
+		await conversation.harnessConversationHandlers.sendHarnessMessage({ ...ids, text });
 		const outcome = await over;
 		const endedAt = Date.now();
 		const opened = performance.now();

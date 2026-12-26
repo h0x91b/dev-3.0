@@ -8,6 +8,7 @@ import { type HarnessComposerAccount, type HarnessConversationEvent } from "../.
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import { buildReviewPrompt } from "../../../shared/review";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { RestartGate } from "../../restart-gate";
 import { composePrompt } from "../prompt-pastes";
 import { sessionStamp, worktreeIdentity } from "../continuation";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
@@ -1265,6 +1266,51 @@ describe("the user's review, sent from outside the message field", () => {
 		release();
 		await ended(3);
 		expect(ledger().filter((record) => record.type === "run-start")).toHaveLength(3);
+	});
+});
+
+describe("whoever wrote it, what is filed steers the running turn", () => {
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+	const peer = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:7>" }, body: "result" };
+
+	it("in arrival order, never as the user's when it is not, and by any path that files it; only Tab waits", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		conversations.queue(project, task, "tab one");
+		conversations.enqueue(project, task, "Commit the changes.");
+		await conversations.steer(project, task, "typed");
+		conversations.enqueue(project, task, "from a peer", { origin: peer });
+		// A path that knows nothing of turns, such as another dev3 process.
+		enqueueInbox(taskDir(), "filed directly");
+		await vi.waitFor(() => expect(steered).toHaveLength(4));
+		expect(steered.map(({ text, from }) => [text, from])).toEqual([["Commit the changes.", "agent"], ["typed", undefined], ["from a peer", "agent"], ["filed directly", "agent"]]);
+		conversations.queue(project, task, "tab two");
+		for (const { id } of steered) takeSteer(id);
+		release();
+		await ended(1);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toBe("tab one\n\ntab two");
+		release();
+		await ended(2);
+		expect(steered).toHaveLength(4);
+	});
+
+	it("once a restart that held it is called off", async () => {
+		const gate = new RestartGate();
+		const { conversations } = service({ restartGate: gate });
+		await conversations.send(project, task, "work");
+		const sealed = vi.spyOn(gate, "isSealed").mockReturnValue(true);
+		const refuses = vi.spyOn(gate, "refusesTurns").mockReturnValue(true);
+		gate.requestRestart({ source: "update", perform: async () => ({ restarting: false }) });
+		conversations.enqueue(project, task, "CI is red");
+		await conversations.steer(project, task, "typed");
+		expect(steered).toEqual([]);
+		sealed.mockRestore();
+		refuses.mockRestore();
+		gate.cancel();
+		await vi.waitFor(() => expect(steered.map(({ text }) => text)).toEqual(["CI is red", "typed"]));
+		release();
+		await ended(1);
 	});
 });
 

@@ -98,10 +98,10 @@ describe("taking a pending steer back against a real pi", () => {
 		expect(between.stored).toEqual(["work on it"]);
 	});
 
-	it("keeps the other steer and the peer's message going, only the recalled one stays away", () => {
+	it("keeps the other steer and the peer's message going in the order they came, only the recalled one stays away", () => {
 		const { adjacent } = out();
 		expect(adjacent.recall).toBe("recalled");
-		expect(adjacent.delivered).toEqual(["steer: keep this one"]);
+		expect(adjacent.delivered).toEqual(["after: from a peer", "steer: keep this one"]);
 		expect(adjacent.keptReached).toBe(true);
 		expect(adjacent.peerReached).toBe(true);
 		expect(adjacent.awayReached).toBe(false);

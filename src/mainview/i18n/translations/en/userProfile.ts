@@ -27,7 +27,6 @@ const userProfile = {
 	"userProfile.answer.only": "Only this answer",
 	"userProfile.answer.simpler": "Rewrite simpler",
 	"userProfile.answer.deeper": "Rewrite deeper",
-	"userProfile.answer.running": "You can rewrite once the agent finishes.",
 	"userProfile.answer.unavailable": "This chat cannot take a message right now.",
 	"userProfile.answer.hide": "Don't show under answers",
 	"userProfile.answer.open": "Open profile",

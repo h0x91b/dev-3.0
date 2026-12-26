@@ -176,13 +176,12 @@ describe("what never wakes a sleeping task", () => {
 		expect(inbox()).toHaveLength(1);
 	});
 
-	it("joins a turn already running when it carries wake, while an ordinary Send is told busy and sends nothing", async () => {
+	it("joins a turn the view did not know of, and only one sent with Tab waits for its end", async () => {
 		await send({ text: "first" });
-		await expect(send({ text: "unaware", wake: undefined })).resolves.toEqual({ busy: true });
-		expect(steers).toEqual([]);
-		expect(inbox()).toEqual([]);
+		await expect(send({ text: "tabbed", wake: undefined, later: true })).resolves.toEqual({ queued: expect.any(String) });
+		await expect(send({ text: "unaware", wake: undefined })).resolves.toEqual({ queued: expect.any(String) });
 		await expect(send({ text: "second" })).resolves.toEqual({ queued: expect.any(String) });
-		expect(steers).toEqual(["second"]);
+		expect(steers).toEqual(["unaware", "second"]);
 		expect(turns).toHaveLength(1);
 	});
 });

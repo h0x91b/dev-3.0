@@ -1,5 +1,7 @@
 # The agent's own reminders steer a running harness turn
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/everything-but-tab-steers.md`: `dev3 pr watch` notices, hand-offs and unsigned messages no longer wait for the run to end.
+
 Superseded in part on 2026-12-26 by `decisions/2026/12/26/user-reviews-steer-a-running-turn.md`: the user's "Send later" steers once it is due, and a message of theirs that a crash returned goes into the resumed run.
 
 ## Context

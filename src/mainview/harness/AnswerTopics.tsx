@@ -25,8 +25,9 @@ import { TOUCH_TARGET } from "./touch-target";
 export interface AnswerActions {
 	projectId: string;
 	taskId: string;
-	/** Whether a rewrite can go now. */
-	rewrite: "ready" | "running" | "unavailable";
+	canRewrite: boolean;
+	/** A turn runs, so its own text would pass for the last answer: a rewrite then names the answer it means. */
+	working: boolean;
 	send: (text: string) => Promise<void>;
 	/** The labels just left the chat, the pressed button with them. */
 	onHidden: () => void;
@@ -294,16 +295,16 @@ function TopicsCard({ shown, newest, opening, changes, setChanges, trigger, onCl
 	onCloseRef.current = onClose;
 
 	const rewrite = (how: "simpler" | "deeper") => {
-		if (actions?.rewrite !== "ready") return;
+		if (!actions?.canRewrite) return;
 		close();
-		void actions.send(newest || !opening ? t(`userProfile.answer.prompt.${how}`) : t(`userProfile.answer.promptOlder.${how}`, { opening }));
+		void actions.send((newest && !actions.working) || !opening ? t(`userProfile.answer.prompt.${how}`) : t(`userProfile.answer.promptOlder.${how}`, { opening }));
 	};
 	const hide = () => save(async () => {
 		showUserProfile(await api.request.editUserProfile({ edit: { type: "answerLabels", shown: false } }));
 		actions?.onHidden();
 		toast.info(t("userProfile.answer.hidden"), { onClick: openProfile, clickLabel: t("userProfile.answer.open") });
 	});
-	const blocked = actions?.rewrite !== "ready";
+	const blocked = !actions?.canRewrite;
 
 	return createPortal(
 		<div
@@ -359,7 +360,7 @@ function TopicsCard({ shown, newest, opening, changes, setChanges, trigger, onCl
 						</button>
 					))}
 				</div>
-				{blocked && <p id="answer-topics-blocked" className="mt-2 text-xs text-fg-3">{t(actions?.rewrite === "running" ? "userProfile.answer.running" : "userProfile.answer.unavailable")}</p>}
+				{blocked && <p id="answer-topics-blocked" className="mt-2 text-xs text-fg-3">{t("userProfile.answer.unavailable")}</p>}
 			</section>
 			<div className="-mx-2 mt-3 flex flex-wrap justify-between border-t border-edge/50 pt-2">
 				<button type="button" onClick={() => void hide()} className={`${GHOST} text-fg-3`}>{t("userProfile.answer.hide")}</button>

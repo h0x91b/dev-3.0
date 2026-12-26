@@ -277,8 +277,8 @@ export async function handleMessage(
 		}
 		if (data.queuedForHarness) {
 			process.stdout.write(
-				`Message queued for task ${shortId}: its harness agent answers it in its next turn, at once if it is ` +
-					`idle; while it works, the message steers the running turn at its next step. If the agent is waiting ` +
+				`Message queued for task ${shortId}: it starts a turn of its dev3 Agent at once if that is idle; ` +
+					`while it works, the message steers the running turn at its next step. If the agent is waiting ` +
 					`for the user's answer to its question, it still gets the message, which never answers that question: ` +
 					`only the user does. Do not send it again.\n${reminderLine}`,
 			);

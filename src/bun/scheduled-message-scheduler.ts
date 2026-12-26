@@ -740,7 +740,7 @@ async function fireQueuedMessage(
 			delivery.status !== "held"
 				? "delivered late"
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
-					? "fired late, queued for the agent's next turn"
+					? "fired late, handed to dev3 Agent"
 					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
 						? "fired late, waiting for Claude's current tool call or turn to end"
 					: "fired late, landing once the terminal is quiet";

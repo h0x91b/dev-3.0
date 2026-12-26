@@ -6,8 +6,8 @@
  * Delivery is `dev3 message`'s own path with `origin: "dev3"` and `hold: true`:
  *  - a terminal coordinator gets it through the pane hold, which types nothing into a
  *    permission menu, question picker or the user's half-written line (#1495, #2342);
- *  - a dev3 conversation gets it in its on-disk inbox, which never drains past a parked
- *    approval batch (`HarnessConversations.drain`). An open `ask_user` question holds nothing.
+ *  - a dev3 conversation gets it in its on-disk inbox: it joins the running turn at its next
+ *    step, or starts one, and never goes past a parked approval batch (`HarnessConversations.drain`). An open `ask_user` question holds nothing.
  */
 
 import { randomUUID } from "node:crypto";
@@ -63,32 +63,27 @@ async function loadParent(ref: WakeParentRef): Promise<{ project: Project; task:
 }
 
 /**
- * A dev3 conversation takes a wake only while it is idle and nothing waits: no run (a
- * live run lock in any dev3 process), no parked approval batch, no queue the user
- * stopped. The agent's open questions do not count: it goes on beside them. Everything here is on disk, so it holds across processes.
- * Enqueued into an idle conversation, the wake starts its turn at once and never sits
- * in the inbox where a later opt-out could not reach it.
+ * A dev3 conversation takes a wake while its turn runs, in any dev3 process, or while it is idle and nothing waits: no
+ * parked approval batch, no queue the user stopped. So a wake never sits in the inbox where a later opt-out could not
+ * reach it. The agent's open questions do not count: it goes on beside them. All of it is read from disk.
  */
-export function harnessWakeState(project: Project, task: Task): "idle" | "busy" | "waiting-on-user" | "unknown" {
+export function harnessWakeState(project: Project, task: Task): "receivable" | "waiting-on-user" | "unknown" {
 	try {
 		const dir = harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null));
-		if (runLockLive(dir)) return "busy";
+		if (runLockLive(dir)) return "receivable";
 		const ledger = readLedger(dir);
 		if (pendingApproval(ledger) || lastRunHeld(ledger, dir)) return "waiting-on-user";
-		return "idle";
+		return "receivable";
 	} catch {
 		return "unknown";
 	}
 }
 
-/** The parent's state with its turn taken into account: a running turn is never interrupted. */
+/** The parent's state with its turn taken into account: a terminal agent's running turn is never interrupted. */
 export function wakeParentLiveState(project: Project, task: Task): WakeParentState {
 	const state = wakeParentStateOf(task);
 	if (state !== "receivable") return state;
-	if (isDev3Variant(task) || primaryChat(task)) {
-		const harness = harnessWakeState(project, task);
-		return harness === "idle" ? "receivable" : harness;
-	}
+	if (isDev3Variant(task) || primaryChat(task)) return harnessWakeState(project, task);
 	// A terminal agent's last turn hook, where this process saw one; without one the pane hold's quiet window decides.
 	const main = mainPaneEntry(task.sessionState?.panes ?? [])?.paneId;
 	return main && paneTurnReport(task.id, main)?.event === "UserPromptSubmit" ? "busy" : "receivable";
@@ -119,7 +114,7 @@ export async function deliverWake(
 	subject: string,
 	attempt: { wakeId: string; onDropped: (why: string) => void },
 ): Promise<WakeDeliveryResult> {
-	// Last look before handing over, from disk: still opted in, still idle and reachable.
+	// Last look before handing over, from disk: still opted in, still reachable.
 	const refusal = await wakeReleaseRefusal(ref);
 	if (refusal) throw new Error(refusal);
 	const loaded = await loadParent(ref);

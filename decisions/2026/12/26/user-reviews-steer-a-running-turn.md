@@ -1,5 +1,7 @@
 # The user's reviews steer a running dev3 Agent turn
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/everything-but-tab-steers.md`: dev3's own text, the Commit, Create PR and Rebase buttons included, steers too, through one `steerWaiting`.
+
 ## Context
 
 A review comment sent while dev3 Agent worked waited in the queue until the turn ended, as if queued with Tab. Text typed with

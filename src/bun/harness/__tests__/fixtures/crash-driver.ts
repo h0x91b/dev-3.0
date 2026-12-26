@@ -23,7 +23,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "images-small", "images-large", "images-stopped"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "images-small", "images-large", "images-stopped"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
 const hasReminder = (scenario: Scenario) => scenario.startsWith("reminder");
@@ -109,6 +109,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			await conversations.send(project, task, sent);
 			while (!existsSync(join(dir, "worktree/counter"))) await Bun.sleep(5);
 			if (scenario === "user-steer-pending") conversations.enqueueUser(project, task, reminder);
+			else if (scenario === "unsigned-steer-pending") conversations.enqueue(project, task, reminder);
 			else {
 				const from = scenario === "peer-steer-pending" ? { kind: "task" as const, ref: "<seq:12>" } : { kind: "reminder" as const, label: "Own reminder" };
 				conversations.enqueue(project, task, reminder, { origin: { kind: "agent-message", from, body: reminder } });

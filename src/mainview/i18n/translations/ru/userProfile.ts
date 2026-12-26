@@ -29,7 +29,6 @@ const userProfile = {
 	"userProfile.answer.only": "Только этот ответ",
 	"userProfile.answer.simpler": "Переписать проще",
 	"userProfile.answer.deeper": "Переписать глубже",
-	"userProfile.answer.running": "Переписать можно, когда агент закончит.",
 	"userProfile.answer.unavailable": "Сейчас этот чат не может принять сообщение.",
 	"userProfile.answer.hide": "Не показывать под ответами",
 	"userProfile.answer.open": "Открыть профиль",

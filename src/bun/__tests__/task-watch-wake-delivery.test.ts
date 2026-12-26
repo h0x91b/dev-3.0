@@ -147,7 +147,7 @@ describe("Task Watch wake reaches a coordinator through dev3 message's own path"
 		const [, text, opts] = vi.mocked(enqueueHarnessPrompt).mock.calls[0] as unknown as [Task, string, { origin?: unknown }];
 		expect(text).toContain("<dev3-task-watch>");
 		expect(text).toContain("- <seq:3088> its agent exited while the task is still open [agent-exited@2026-12-21T11:59:00.000Z]");
-		// Not an agent-to-agent part: it is never steered into a running turn, and it waits behind a question.
+		// Not an agent-to-agent part: the view shows dev3's own block.
 		expect(opts.origin).toBeUndefined();
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 		const read = await readWakeFile(PARENT);

@@ -28,8 +28,8 @@ describe("a model whose provider the account no longer has", () => {
 	});
 
 	it("stops a running chat, its restart and its retry until the sign-in is back, and asks before a key at that provider pays", () => {
-		// `keyAllowed`: the user said yes. The message sent now goes, and the one a refused restart had left in the queue.
-		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: asksAboutKey, keyAllowed: ["claudeKey", "claudeKey"] });
+		// `keyAllowed`: the user said yes. The message sent now goes, and the one a refused restart had left in the queue joins its first request.
+		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: asksAboutKey, keyAllowed: ["claudeKey"] });
 	});
 
 	it("keeps Auto on a subscription at every turn, even at the same provider, until the user picks the key by hand", () => {

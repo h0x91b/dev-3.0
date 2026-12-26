@@ -106,7 +106,7 @@ async function host(root: string, scenario: string, phase: string) {
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
 	}));
 	const ended = new Map(tasks.map(t => [t.id, Promise.withResolvers<string>()]));
-	/** What a chat opened before the resume hears of the first task's run, and what its stale Send gets. */
+	/** What a chat opened before the resume hears of the first task's run, and what its stale Tab gets. */
 	const heard: { kind: string; runId: string }[] = [];
 	let staleSend: Promise<unknown> | undefined;
 	const deps: ConversationDeps = {
@@ -118,7 +118,8 @@ async function host(root: string, scenario: string, phase: string) {
 		worker: workers.place,
 		push: (event) => {
 			if (event.taskId === task.id && event.runId) heard.push({ kind: event.kind, runId: event.runId });
-			if (!rpc && phase === "recover" && event.taskId === task.id && event.kind === "turn-started") staleSend = conversations.sendOrQueue(project, task, "typed in a chat that missed the resume");
+			if (!rpc && phase === "recover" && event.taskId === task.id && event.kind === "turn-started") staleSend = conversations.sendOrQueue(project, task, "tabbed in a chat that missed the resume", { later: true })
+				.then((sent) => conversations.takeQueued(project, task, (sent as { queued: string }).queued).text);
 			if (event.kind === "assistant-delta") deltas.add(event.taskId);
 			if (event.kind === "turn-ended") ended.get(event.taskId)?.resolve(event.error ?? event.outcome);
 		},
@@ -274,7 +275,7 @@ async function host(root: string, scenario: string, phase: string) {
 			assert.ok(opened.resumingRunId);
 			assert.equal(heard.find(event => event.kind === "turn-started")?.runId, opened.resumingRunId);
 			assert.ok(heard.some(event => event.kind === "assistant-delta" && event.runId === opened.resumingRunId));
-			assert.deepEqual(await staleSend, { busy: true });
+			assert.equal(await staleSend, "tabbed in a chat that missed the resume");
 			const now = await conversations.conversation(project, task, { limit: 50 });
 			assert.equal(now.runningRunId ?? now.resumingRunId ?? null, null);
 			assert.equal(now.queued, 0);
