@@ -22,7 +22,7 @@ interface NotifyStatus {
 
 /** Said every time notices are turned on: each one costs the coordinator a model turn. */
 export const NOTIFY_COST_WARNING =
-	"Heads-up: every notice starts a turn of this coordinator's agent, which uses model tokens. dev3 sends one per new event, at most one a minute, and never on a timer alone.";
+	"Heads-up: a notice to an idle coordinator starts a turn, which uses model tokens; a running dev3 Agent turn takes it at its next step. dev3 sends one per new event, at most one a minute, and never on a timer alone.";
 
 const PARENT_STATE: Record<string, string> = {
 	receivable: "can be told now",

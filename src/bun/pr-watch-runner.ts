@@ -49,7 +49,7 @@ function isTerminal(task: Task): boolean {
 
 /** Can the agent be typed into right now? Not while it waits on a question, sleeps, or has no pane. */
 function agentCanReceive(task: Task): boolean {
-	// A dev3 task has no panes: its inbox holds the message, even past a question, until the agent's next turn.
+	// A dev3 task has no panes: its inbox takes the message, even past a question, and the running turn reads it at its next step.
 	if (isDev3Variant(task) || primaryChat(task) || task.prWatches?.some((watch) => watch.chatId && hasChat(task, watch.chatId))) return !task.hibernated;
 	return !task.hibernated && task.status !== "user-questions" && (task.sessionState?.panes?.length ?? 0) > 0;
 }

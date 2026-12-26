@@ -1371,21 +1371,21 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [messages, discussed, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
 
 	// What the card under an answer may do: it writes as the user, so only where the composer could.
-	const rewriteNow: AnswerActions["rewrite"] = runningNow !== null || readyConversation?.runningPrompt ? "running" : !readyConversation?.composer.choice || readyConversation.newerVersion || hibernated || payment || dockedApproval || readyConversation.handoff?.state === "preparing" ? "unavailable" : "ready";
+	const canRewrite = !!readyConversation?.composer.choice && !readyConversation.newerVersion && !hibernated && !payment && !dockedApproval && readyConversation.handoff?.state !== "preparing";
+	const working = runningNow !== null || !!readyConversation?.runningPrompt;
 	const { onSending } = paging;
 	const answerActions = useMemo<AnswerActions>(() => ({
-		projectId, taskId, rewrite: rewriteNow, onHidden: focusComposer,
+		projectId, taskId, canRewrite, working, onHidden: focusComposer,
 		send: async (text) => {
 			const landed = onSending();
 			try {
 				const result = await api.request.sendHarnessMessage({ projectId, taskId, text });
-				if ("busy" in result) toast.info(t("userProfile.answer.running"));
-				else if ("runId" in result) landed();
+				if ("runId" in result) landed();
 			} catch (err) {
 				toast.error(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 			}
 		},
-	}), [projectId, taskId, rewriteNow, focusComposer, onSending, t]);
+	}), [projectId, taskId, canRewrite, working, focusComposer, onSending, t]);
 
 	if (state.status === "loading") {
 		return (

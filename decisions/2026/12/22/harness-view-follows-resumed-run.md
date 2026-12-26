@@ -1,5 +1,7 @@
 # A dev3 Agent view follows a run that resumes under the same ID
 
+Superseded in part on 2026-12-26 by `decisions/2026/12/26/everything-but-tab-steers.md`: a Send that meets a running turn steers it instead of answering `busy`.
+
 ## Context
 
 A planned restart ends the process but not the run: `recoverAtBoot` resumes it under the same run ID. A chat reopened between boot and resume showed Send while the agent worked, and Send failed with "already running a turn".

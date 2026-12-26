@@ -805,20 +805,17 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
-	it("keeps the draft and brings Steer and Queue when a Send meets a turn this view missed", async () => {
+	it("hands a Send to a turn this view missed, and shows that turn", async () => {
 		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored }))
 			.mockResolvedValue(conversation({ messages: stored, runningRunId: "missed" }));
-		request.sendHarnessMessage.mockResolvedValueOnce({ busy: true });
+		request.sendHarnessMessage.mockResolvedValueOnce({ queued: "m1" });
 		renderView();
 		await screen.findByRole("button", { name: "Send" });
-		fireEvent.change(input(), { target: { value: "do not lose me" } });
+		fireEvent.change(input(), { target: { value: "one more thing" } });
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
-		expect(await screen.findByTestId("harness-steer")).toBeEnabled();
-		expect(screen.getByTestId("harness-send-error")).toHaveTextContent("Your message is still in the box");
-		expect(screen.getByTestId("harness-send-error")).not.toHaveTextContent("pid");
-		expect(input().value).toBe("do not lose me");
-		expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
-		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
+		expect(await screen.findByTestId("harness-stop")).toBeInTheDocument();
+		expect(input().value).toBe("");
+		expect(request.sendHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", text: "one more thing" });
 	});
 });
 

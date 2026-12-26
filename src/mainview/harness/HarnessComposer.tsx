@@ -1208,7 +1208,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		requestAnimationFrame(() => returnToBox());
 	};
 
-	const send = async () => {
+	/** `later`: sent with Tab, so a turn this view missed takes it only after its end. */
+	const send = async (later = false) => {
 		if (steering) {
 			await steer();
 			return;
@@ -1235,18 +1236,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}) });
-			// A turn this view missed: nothing left the box, and the fresh read brings Steer and Queue.
-			if ("busy" in result) {
-				sent.delete(taskId);
-				setError(t("harness.sendBusy"));
-				onBehind?.();
-				return;
-			}
+			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}) });
 			clearDraft();
-			// dev3 restarts for an update: the message waits in the queue and goes once it is back.
+			// A turn this view missed has it, or a restart holds it: the fresh read shows which.
 			if ("queued" in result) {
 				sent.delete(taskId);
+				onBehind?.();
 				return;
 			}
 			const { runId } = result;
@@ -1369,7 +1364,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				e.preventDefault();
 				pressSpent.current = true;
 				if (steering) void enqueue();
-				else if (sendable) void send();
+				else if (sendable) void send(true);
 				return;
 			}
 		}

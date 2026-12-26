@@ -21,7 +21,7 @@ export async function promptStored(dir: string, sessionId: string, since: string
 /** Files a message at the head of the queue as the user's own, pasted text and images included. */
 export function requeuePrompt(dir: string, { text, images, pastes }: RetryInput): InboxMessage {
 	const { prompt, pieces } = pastes.length ? composePrompt(text, pastes) : { prompt: text, pieces: undefined };
-	return enqueueInbox(dir, prompt, { first: true, user: { images, pieces } });
+	return enqueueInbox(dir, prompt, { first: true, user: { images, pieces, now: true } });
 }
 
 /**

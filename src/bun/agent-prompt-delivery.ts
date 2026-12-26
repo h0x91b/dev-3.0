@@ -184,8 +184,8 @@ export async function deliverAgentPrompt(
 }
 
 /**
- * A harness task has no pane: the text joins its on-disk inbox and its next turn answers it
- * (H4a-2). `held`, since nothing reached the agent yet; the trailer is built now, as on native.
+ * A harness task has no pane: the text joins its on-disk inbox, for the running turn's next step or a turn of
+ * its own (H4a-2). `held`, since nothing reached the agent yet; the trailer is built now, as on native.
  */
 async function deliverHarnessPrompt(
 	task: Task,

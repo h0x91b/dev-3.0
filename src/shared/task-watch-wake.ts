@@ -82,7 +82,7 @@ export interface WakeTargetMemory {
  */
 export type WakeParentState =
 	| "receivable"
-	/** Its agent's turn is running: a wake would interrupt it, so it waits for the turn's end. */
+	/** A terminal agent's turn is running: a wake would interrupt it, so it waits for the turn's end. */
 	| "busy"
 	| "waiting-on-user"
 	| "hibernated"

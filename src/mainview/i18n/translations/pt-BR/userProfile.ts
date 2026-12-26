@@ -28,7 +28,6 @@ const userProfile = {
 	"userProfile.answer.only": "Só esta resposta",
 	"userProfile.answer.simpler": "Mais simples",
 	"userProfile.answer.deeper": "Mais profunda",
-	"userProfile.answer.running": "Você poderá reescrever quando o agente terminar.",
 	"userProfile.answer.unavailable": "Este chat não pode receber mensagens agora.",
 	"userProfile.answer.hide": "Não mostrar abaixo das respostas",
 	"userProfile.answer.open": "Abrir perfil",

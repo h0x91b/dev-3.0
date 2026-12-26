@@ -73,7 +73,7 @@ describe("Tab in the dev3 Agent composer while no run works", () => {
 		["the first message of an empty chat", {}, {}],
 		["a message in an existing chat", { messages: chat }, {}],
 		["a message that wakes a sleeping task", { messages: chat }, { hibernated: true }],
-	])("sends %s with the very request Enter makes", async (_name, over, props) => {
+	])("sends %s as Enter does, marked to wait for a run the view missed", async (_name, over, props) => {
 		await renderView(over, props);
 		type("go on");
 		expect(tab()).toBe(false);
@@ -82,8 +82,9 @@ describe("Tab in the dev3 Agent composer while no run works", () => {
 		fireEvent.keyDown(box(), { key: "Enter", code: "Enter" });
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledTimes(2));
 		const [[byTab], [byEnter]] = request.sendHarnessMessage.mock.calls;
-		expect(byTab).toEqual({ projectId: "p1", taskId: "t1", text: "go on", ...("hibernated" in props ? { wake: true } : {}) });
-		expect(byEnter).toEqual(byTab);
+		const expected = { projectId: "p1", taskId: "t1", text: "go on", ...("hibernated" in props ? { wake: true } : {}) };
+		expect(byTab).toEqual({ ...expected, later: true });
+		expect(byEnter).toEqual(expected);
 		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
 	});
 
@@ -122,21 +123,6 @@ describe("one press of Tab delivers one draft", () => {
 		tab();
 		await waitFor(() => expect(box().value).toBe("later"));
 		expect(tab({ repeat: true })).toBe(false);
-		expect(request.sendHarnessMessage).toHaveBeenCalledOnce();
-	});
-
-	it("does not queue the draft a missed run refused while Tab is still held", async () => {
-		await renderView({ messages: chat });
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: chat, runningRunId: "missed" }));
-		request.sendHarnessMessage.mockResolvedValueOnce({ busy: true });
-		type("mine");
-		tab();
-		await screen.findByTestId("harness-queue");
-		expect(tab({ repeat: true })).toBe(false);
-		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
-		expect(box().value).toBe("mine");
-		tab();
-		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "t1", text: "mine" }));
 		expect(request.sendHarnessMessage).toHaveBeenCalledOnce();
 	});
 });

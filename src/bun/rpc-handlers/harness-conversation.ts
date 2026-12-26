@@ -330,7 +330,7 @@ export async function showLevelGuess(ids: { projectId: string; taskId: string },
 }
 
 /**
- * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn.
+ * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox: it steers the running turn, or starts one.
  * `first` is the task's description, which goes ahead of anything queued while it started. The user's own words (`origin`)
  * go as their Enter would.
  */
@@ -395,7 +395,7 @@ const wakingSends = new Set<string>();
 /** One waking send per task at a time: the first wakes it, the next finds it awake. */
 const wakeChains = new Map<string, Promise<unknown>>();
 
-interface UserSend { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }
+interface UserSend { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; later?: true }
 
 /** Wakes `owner` for a message to `task`, refusing first whatever would leave it awake with nothing sent. */
 async function wakeForSend(project: Project, owner: Task, task: Task, params: UserSend): Promise<void> {
@@ -416,7 +416,7 @@ async function wakeAndSend(params: UserSend): Promise<Sent> {
 			const owner = harnessChatId(task.id) ? await data.getTask(project, harnessOwnerTaskId(task.id)) : task;
 			await wakeForSend(project, owner, task, params);
 		}
-		return await sendAwake(params, true);
+		return await sendAwake(params);
 	} catch (error) {
 		// What this send held back goes as a plain wake would send it; a task still asleep keeps it.
 		void drainHarnessInbox(params).catch((reason) => log.warn("Could not send a woken harness task's queued messages", { taskId: params.taskId.slice(0, 8), error: String(reason) }));
@@ -439,21 +439,12 @@ function inWakeOrder<T>(ids: { projectId: string; taskId: string }, run: () => P
 
 type Sent = { runId: string } | { queued: string };
 
-/** `joins`: a turn that started first, e.g. from another window's wake, takes the message instead of answering `busy`. */
-function sendAwake(params: UserSend, joins: true): Promise<Sent>;
-function sendAwake(params: UserSend): Promise<Sent | { busy: true }>;
-async function sendAwake(params: UserSend, joins?: true): Promise<Sent | { busy: true }> {
+async function sendAwake(params: UserSend): Promise<Sent> {
 	const { project, task } = await harnessTask(params);
 	assertAwake(task);
 	// The user's own message: a task they still write to is not being torn down.
 	conversations.reopen(task.id);
-	const attached = { images: params.images, pastes: params.pastes };
-	let sent = await conversations.sendOrQueue(project, task, params.text, attached);
-	if ("busy" in sent) {
-		if (!joins) return sent;
-		const joined = await conversations.steer(project, task, params.text, attached);
-		sent = joined.mode === "sent" ? { runId: joined.runId } : { queued: joined.id };
-	}
+	const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes, ...(params.later === true ? { later: true } : {}) });
 	const id = harnessChatId(task.id);
 	if (id && chatOf(task, id).continuationError) {
 		await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));

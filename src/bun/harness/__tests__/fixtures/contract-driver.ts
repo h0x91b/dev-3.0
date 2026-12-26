@@ -2548,7 +2548,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stored: await storedUser(between),
 		};
 
-		// Two steers and a peer's message: only the recalled one stays away, the other steer still lands in this run.
+		// Two steers and a peer's message: only the recalled one stays away, the others still land in this run, in order.
 		const adjacent = taskFor("t-recall-adjacent");
 		from = fake.requests.length;
 		const adjacentRun = await conversations.send(project, adjacent, "work on it");
@@ -2557,7 +2557,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await conversations.steer(project, adjacent, "steer: keep this one");
 		const away = (await conversations.steer(project, adjacent, "steer: take this back")) as { id: string };
 		const adjacentRecall = await conversations.recallSteer(project, adjacent, away.id);
-		await waitFor(() => runsOf(adjacent.id).length === 2 && ended(runsOf(adjacent.id)[1]), "the peer message's turn");
+		await waitFor(() => ended(adjacentRun.runId), "the adjacent turn's end");
 		const adjacentOut = {
 			recall: adjacentRecall.status,
 			delivered: delivered(adjacent.id),
