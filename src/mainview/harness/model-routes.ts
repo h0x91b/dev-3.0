@@ -117,7 +117,9 @@ export function onePerRegionModel(entries: readonly ModelEntry[], current: Model
 	return withTwinHints(entries.flatMap((entry) => {
 		const regions = regionEntries(entries, entry);
 		if (regions.length === 0) return [entry];
-		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? regions.find((region) => region.geo === geo) : undefined) ?? regions.find((region) => startsOn(region.entry)) ?? regions[0];
+		const own = regions.filter((region) => region.entry.routes.some((route) => route.account.id === accountId));
+		const offered = own.length > 0 ? own : regions;
+		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? offered.find((region) => region.geo === geo) : undefined) ?? offered.find((region) => startsOn(region.entry)) ?? offered[0];
 		if (shown.entry.key !== entry.key) return [];
 		return [{ ...entry, label: withoutRegionName(entry.label), ...(regions.some((region) => startsOn(region.entry)) ? { startsHere: true as const } : {}) }];
 	}));
