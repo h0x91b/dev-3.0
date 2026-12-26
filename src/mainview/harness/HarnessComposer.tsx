@@ -1140,7 +1140,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		// In the page at once: a key pressed before a later commit would bring the sent text back.
 		const browsing = flushSync(endBrowse);
 		const box = inputRef.current;
-		const caret = box && document.activeElement === box ? box.selectionStart : null;
+		const selected = box && document.activeElement === box ? ([box.selectionStart, box.selectionEnd, box.selectionDirection] as const) : null;
 		const { length } = textRef.current;
 		if (!browsing) flushSync(() => {
 			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
@@ -1149,11 +1149,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
 		});
-		// The caret stays in what is still being typed behind the sent text.
-		if (!browsing && box && caret !== null) {
-			const at = Math.max(0, caret - (length - textRef.current.length));
-			box.setSelectionRange(at, at);
-		}
+		// The caret, or what is selected, stays in the text still being typed behind the sent one.
+		const cut = length - textRef.current.length;
+		if (!browsing && box && selected && cut > 0) box.setSelectionRange(Math.max(0, selected[0] - cut), Math.max(0, selected[1] - cut), selected[2]);
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
 
