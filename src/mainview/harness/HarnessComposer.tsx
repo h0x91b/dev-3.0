@@ -151,6 +151,9 @@ registerUnsentDraftSource(function* () {
 	}
 });
 
+/** Chats with a send under way. Kept outside the composer: a chat left and shown again must not send twice. */
+const sendingChats = new Set<string>();
+
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
 
@@ -162,6 +165,16 @@ const joinDraft = (back: string, typed: string) => (typed.trim() ? `${back}\n\n$
  * the tray says which and Send waits until the user removes some.
  */
 const joinAttachments = (back: Attachments, draft: Attachments): Attachments => ({ images: [...back.images, ...draft.images], pastes: [...back.pastes, ...draft.pastes] });
+
+/** What a message took out of the box. */
+interface SentDraft extends Attachments {
+	text: string;
+	/** Sent from a recalled prompt: the draft behind it holds none of it. */
+	recalled: boolean;
+}
+const cutSent = (now: string, gone: string) => (now.startsWith(gone) ? now.slice(gone.length) : now);
+/** What stays once a message left: whatever was attached behind it. */
+const withoutSent = (held: Attachments, gone: Attachments): Attachments => ({ images: held.images.filter((image) => !gone.images.includes(image)), pastes: held.pastes.filter((paste) => !gone.pastes.includes(paste)) });
 
 /** Why the tray cannot go out as it is: what the limits count, said for as long as it holds. */
 function overAttachmentLimits({ images, pastes }: Attachments): TrayRefusal[] {
@@ -277,6 +290,15 @@ function countAttaching(taskId: string, by: number): void {
 	for (const watch of watchers) watch();
 }
 
+function markSending(taskId: string, on: boolean): void {
+	if (on) sendingChats.add(taskId);
+	else sendingChats.delete(taskId);
+	for (const watch of watchers) watch();
+}
+
+/** The composer showing a chat: it clears its own box after a send, one an unmounted composer made included. */
+const clearTargets = new Map<string, (gone: SentDraft) => void>();
+
 /** The message a file was given to: the draft (null), this one edit, or a recalled prompt's copy; compared by identity. */
 type UploadPlace = HistoryCopy | HarnessEdit | null;
 /** The composer showing a chat: types the paths when its box holds that message, else says no. */
@@ -327,6 +349,8 @@ export function _resetComposerMemory(): void {
 	pickUps.clear();
 	attaching.clear();
 	uploadTargets.clear();
+	sendingChats.clear();
+	clearTargets.clear();
 	_resetHarnessModels();
 	_resetSkillList();
 	_resetUsageLive();
@@ -436,7 +460,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const fileInput = useRef<HTMLInputElement>(null);
 	const attachButton = useRef<HTMLButtonElement>(null);
 	const isAttaching = attaching.has(taskId);
-	const [sending, setSending] = useState(false);
+	const sending = sendingChats.has(taskId);
+	const setSending = (on: boolean) => markSending(taskId, on);
 	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
@@ -1026,7 +1051,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const cutFromBox = (gone: string) => {
 		// A chat left mid-send: a path may have landed in the stored draft, which this box never saw.
 		const now = mounted.current ? textRef.current : textDraft(taskId);
-		updateText(now.startsWith(gone) ? now.slice(gone.length) : now);
+		updateText(cutSent(now, gone));
 	};
 	/** Touches no turn and holds nothing up: the box is free at once, and words typed after the command stay in it. */
 	const reloadSkills = async (rest: string) => {
@@ -1081,7 +1106,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			if (name === "compact") {
 				try {
 					await api.request.compactHarnessConversation({ projectId, taskId, instructions: args });
-					cutFromBox(text);
+					clearDraft();
 				} catch (err) {
 					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
 				}
@@ -1137,17 +1162,37 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 
 	/** After a message went out: the pre-browse draft comes back, else the box empties and takes back a stashed draft. */
-	const clearDraft = () => {
+	const clearSent = (gone: SentDraft) => {
+		// An edit borrowed the box: what went out leaves the draft waiting behind it, not the edit.
+		if (mounted.current && stash.current !== null) {
+			stash.current = cutSent(stash.current, gone.text);
+			rememberText(taskId, stash.current);
+			stashedAttachments.current = withoutSent(stashedAttachments.current ?? NO_ATTACHMENTS, gone);
+			rememberAttachmentDraft(taskId, stashedAttachments.current);
+			return;
+		}
+		const browse = browses.get(taskId);
+		if (browse && !gone.recalled) {
+			// ↑ pressed while the message travelled: it leaves the draft behind the prompt on show.
+			const left = withoutSent(browse.origin, gone);
+			browse.origin = { ...browse.origin, ...left, text: cutSent(browse.origin.text, gone.text) };
+			rememberText(taskId, browse.origin.text);
+			rememberAttachmentDraft(taskId, left);
+			return;
+		}
 		// In the page at once: a key pressed before a later commit would bring the sent text back.
 		const browsing = flushSync(endBrowse);
 		const box = inputRef.current;
 		const selected = box && document.activeElement === box ? ([box.selectionStart, box.selectionEnd, box.selectionDirection] as const) : null;
 		const { length } = textRef.current;
 		if (!browsing) flushSync(() => {
-			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
-			cutFromBox(text);
-			updateImages(imagesRef.current.filter((image) => !images.includes(image)));
-			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
+			// Off screen the refs are stale: the chat may have been shown and left again since.
+			if (!mounted.current) ({ images: imagesRef.current, pastes: pastesRef.current } = attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS);
+			// Added while the message travelled stays.
+			cutFromBox(gone.text);
+			const left = withoutSent({ images: imagesRef.current, pastes: pastesRef.current }, gone);
+			updateImages(left.images);
+			updatePastes(left.pastes);
 			setRefused([]);
 		});
 		// The caret, or what is selected, stays in the text still being typed behind the sent one.
@@ -1155,6 +1200,18 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!browsing && box && selected && cut > 0) box.setSelectionRange(Math.max(0, selected[0] - cut), Math.max(0, selected[1] - cut), selected[2]);
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
+	const clearSentRef = useRef(clearSent);
+	clearSentRef.current = clearSent;
+	useEffect(() => {
+		const target = (gone: SentDraft) => clearSentRef.current(gone);
+		clearTargets.set(taskId, target);
+		return () => {
+			if (clearTargets.get(taskId) === target) clearTargets.delete(taskId);
+		};
+	}, [taskId]);
+	const recalled = shownCopy() !== undefined;
+	/** `text`, `images` and `pastes` are what this render sent; the composer now showing the chat takes them out. */
+	const clearDraft = () => (clearTargets.get(taskId) ?? clearSent)({ text, images, pastes, recalled });
 
 	/** ⌃S with a draft: it is set aside whole and the box is free; on an empty box the newest one comes back. */
 	const stashOrRestore = () => {
@@ -1208,11 +1265,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const steer = async () => {
 		if (!canSteer) return;
 		const landed = onSending?.();
-		setSending(true);
-		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
 		const request = api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
 		trackSteers(request.then((result) => (result.mode === "steered" ? [result.id] : [])));
+		// Only past what can throw: a flag set with no `finally` would block the chat until a reload.
+		setSending(true);
+		setError(null);
 		try {
 			const result = await request;
 			clearDraft();
