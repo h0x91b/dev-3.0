@@ -1,6 +1,11 @@
 import type { PRReviewComment, PRReviewThread, PRReviewThreadSide, Project, Task, TaskPRCommentsPayload } from "../../shared/types";
 import { type SentAgentMessage, sentAgentMessage } from "../../shared/agent-prompt-delivery";
+import { chatAgentHandle } from "../../shared/agent-handle";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import { harnessChatId, harnessOwnerTaskId } from "../../shared/harness-chats";
+import type { ScheduledMessageTarget } from "../../shared/types";
 import * as data from "../data";
+import { hasChat } from "../harness-sender";
 import { runGitHubRead } from "../github-reader";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 import { createLogger } from "../logger";
@@ -219,6 +224,15 @@ async function getTaskPrComments(params: { taskId: string; projectId: string; fo
 	return payload;
 }
 
+/** Where a message for one dev3 Agent chat goes; a chat the task no longer has leaves it to the main agent. */
+function addressedChat(task: Task, conversation: string | undefined): { to: Task; target: ScheduledMessageTarget | null } {
+	if (!conversation || harnessOwnerTaskId(conversation) !== task.id) return { to: task, target: null };
+	const chatId = harnessChatId(conversation);
+	if (chatId) return { to: task, target: hasChat(task, chatId) ? { kind: "pane", paneId: chatAgentHandle(chatId) } : null };
+	// The task's own chat has no handle: it is where a dev3 task with no other primary sends.
+	return { to: isDev3Variant(task) ? { ...task, primaryChatId: null } : task, target: null };
+}
+
 /**
  * Type text into the task's live agent pane right now. A review too large to be
  * typed is spilled to a file by `sendMessageImmediately` itself, which reports the
@@ -229,13 +243,14 @@ async function getTaskPrComments(params: { taskId: string; projectId: string; fo
  * in and run while they watch. Holding it for a quiet pane made the button look
  * broken — nothing appeared, and people re-clicked or pasted by hand (#1495 fallout).
  */
-async function sendAgentMessageNow(params: { taskId: string; projectId: string; text: string }): Promise<SentAgentMessage> {
+async function sendAgentMessageNow(params: { taskId: string; projectId: string; text: string; conversation?: string }): Promise<SentAgentMessage> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
+	const { to, target } = addressedChat(task, params.conversation);
 	// `origin: "user"` is provable here and only here-and-alike: this handler exists
 	// solely to serve a click in the app's own UI. Nothing infers it from the null
 	// sender, which dev3 hand-offs also have.
-	return sentAgentMessage(await sendMessageImmediately(task, params.text, null, null, { hold: false, origin: "user" }));
+	return sentAgentMessage(await sendMessageImmediately(to, params.text, target, null, { hold: false, origin: "user" }));
 }
 
 export const prCommentsHandlers = {

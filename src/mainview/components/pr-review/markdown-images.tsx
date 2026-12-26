@@ -8,7 +8,7 @@ import {
 	type ReactNode,
 } from "react";
 import { api } from "../../rpc";
-import { isRelativeUrl } from "./markdown-urls";
+import { isRelativeUrl } from "../../../shared/relative-url";
 
 /**
  * Repo-relative images in a rendered markdown document (`![](docs/shot.png)`).

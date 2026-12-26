@@ -5,7 +5,7 @@
  */
 import { parseFragment } from "parse5";
 import { findRefsInText, parseRefUri, type TaskPrRef } from "../../../shared/task-refs";
-import { mediaKindOf, type MediaKind } from "./media-source";
+import { mediaKindOf, type MediaKind } from "../../../shared/inline-media-source";
 
 export const MAX_BLOCK_SOURCE_CHARS = 24_000;
 export const MAX_BLOCK_ELEMENTS = 2_000;

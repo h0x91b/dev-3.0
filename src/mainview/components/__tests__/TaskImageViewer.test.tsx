@@ -121,10 +121,11 @@ describe("TaskImageViewer comment mode", () => {
 		}
 	});
 
+	const CHAT = "t1_chat_c2";
 	function renderCommentable(task?: { id: string; review?: unknown[] }) {
 		render(
 			<I18nProvider>
-				<TaskImageViewer images={IMAGES} initialIndex={0} onClose={vi.fn()} taskId="t1" projectId="p1" task={task as never} />
+				<TaskImageViewer images={IMAGES} initialIndex={0} onClose={vi.fn()} taskId="t1" projectId="p1" task={task as never} from={{ conversation: CHAT, mediaIds: ["a"] }} />
 			</I18nProvider>,
 		);
 	}
@@ -199,8 +200,10 @@ describe("TaskImageViewer comment mode", () => {
 		await waitFor(() => expect(screen.getByTestId("image-review-send-all")).toBeEnabled());
 		await user.click(screen.getByTestId("image-review-send-all"));
 		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
-		const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
-		expect(text).toContain('<image src="/wt/shared-images/a.png" region="x 8%–77%, y 8%–85%" still="/up/one-markers.png">');
+		const { text, conversation } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string; conversation?: string };
+		// Opened from a second chat of the task: that chat hears of it, not the main agent.
+		expect(conversation).toBe(CHAT);
+		expect(text).toContain('<image src="/wt/shared-images/a.png" name="one.png" region="x 8%–77%, y 8%–85%" still="/up/one-markers.png">');
 		expect(text).toContain('<point n="1" x="25%" y="20%"/>\n<box n="2" left="50%" top="10%" width="25%" height="30%"/>\n<arrow n="3" from="10%,83.3%" to="30%,66.7%"/>\n</image>');
 	});
 
@@ -410,8 +413,8 @@ describe("TaskImageViewer video review", () => {
 		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 		const { taskId, text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { taskId: string; text: string };
 		expect(taskId).toBe("t1");
-		expect(text).toContain('<video src="/wt/shared-media/v.mp4" time="0:12.500" seconds="12.5"/>');
-		expect(text).toContain('<video src="/wt/shared-media/v.mp4" time="1:30.000" seconds="90"/>');
+		expect(text).toContain('<video src="/wt/shared-media/v.mp4" name="demo.mp4" time="0:12.500" seconds="12.5"/>');
+		expect(text).toContain('<video src="/wt/shared-media/v.mp4" name="demo.mp4" time="1:30.000" seconds="90"/>');
 		expect(text).not.toContain("Done");
 		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith(expect.objectContaining({ commentIds: ["m1", "m2"] })));
 	});
@@ -477,7 +480,7 @@ describe("TaskImageViewer video review", () => {
 			await user.click(screen.getByTestId("video-review-send-all"));
 			await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 			const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
-			expect(text).toContain('<video src="/wt/shared-media/v.mp4" time="1:10.250" seconds="70.25" still="/up/demo-70250ms-markers.png">');
+			expect(text).toContain('<video src="/wt/shared-media/v.mp4" name="demo.mp4" time="1:10.250" seconds="70.25" still="/up/demo-70250ms-markers.png">');
 			expect(text).toContain('<point n="1" x="25%" y="20%"/>\n<point n="2" x="50%" y="50%"/>\n<point n="3" x="90%" y="90%"/>');
 			expect(text).toContain("<comment>#1 is cut off</comment>");
 		});

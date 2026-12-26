@@ -3,6 +3,7 @@ import { copyFile, rename, stat, unlink } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { SharedImage } from "../shared/types";
 import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_MEDIA_BYTES, SHARED_AUDIO_EXTS, SHARED_IMAGE_EXTS, SHARED_MEDIA_EXTS, mediaTooLargeDetail } from "../shared/types";
+import { FILE_LINK_CONTENT_TYPES } from "../shared/file-link-types";
 import { DEV3_HOME } from "./paths";
 import { allProjectWorktreesRoots, projectWorktreesRoot, storesInProject, type StorageProject } from "../shared/project-storage";
 import { isFullyQualifiedPath } from "../shared/absolute-path";
@@ -28,7 +29,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 /** The `Content-Type` a stored shared file is served and recorded with. */
 export function sharedMediaMime(ext: string): string {
-	return MIME_BY_EXT[ext] ?? "application/octet-stream";
+	return MIME_BY_EXT[ext] ?? FILE_LINK_CONTENT_TYPES[`.${ext}`] ?? "application/octet-stream";
 }
 
 export function sharedImagesDir(project: StorageProject): string {
@@ -179,14 +180,14 @@ function checkSource(sourcePath: string): { ext: string; size: number } {
 	return { ext: imageExt(sourcePath), size: stat.size };
 }
 
-function newStoredPath(project: StorageProject, ext: string): string {
+export function newStoredPath(project: StorageProject, ext: string): string {
 	const dir = sharedImagesDir(project);
 	mkdirSync(dir, { recursive: true });
 	const hex = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0");
 	return `${dir}/shared-${Date.now()}-${hex}.${ext}`;
 }
 
-function sharedRecord(sourcePath: string, storedPath: string, ext: string, size: number, caption?: string): SharedImage {
+export function sharedRecord(sourcePath: string, storedPath: string, ext: string, size: number, caption?: string): SharedImage {
 	const name = sanitizeName(basename(sourcePath));
 	const trimmedCaption = caption?.trim();
 	return {

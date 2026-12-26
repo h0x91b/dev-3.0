@@ -227,6 +227,7 @@ function TaskWorkspacePane({
 									navigate={navigate}
 									hibernated={asleep}
 									review={task?.review}
+									task={task}
 									onWake={wake}
 									shown={!joined.selected}
 								/>
@@ -296,6 +297,7 @@ function TaskWorkspacePane({
 										taskId={conversationKey}
 										navigate={navigate}
 										review={task.review}
+										task={task}
 										chat={entry}
 										hibernated={asleep}
 										onWake={wake}

@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
-import { AttachmentPreviewHost, closeAttachmentPreview } from "../AttachmentPreview";
 
 const request = vi.hoisted(() => ({
-	readHarnessImage: vi.fn(async (_: { src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
+	readHarnessImage: vi.fn(async (_: { src: string }): Promise<{ dataUrl: string | null; version?: string }> => ({ dataUrl: null })),
 	getHarnessMediaUrl: vi.fn(async (_: { src: string }): Promise<{ url: string; path: string } | null> => null),
+	keepHarnessMedia: vi.fn(async (_: { taskId: string; items: { src: string; version?: string }[] }): Promise<{ task: unknown; ids: (string | null)[] }> => ({ task: {}, ids: [null] })),
 	resolveTaskPrRefs: vi.fn(async () => ({})),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -16,7 +16,6 @@ const fence = (html: string) => `Found:\n\n\`\`\`dev3\n${html}\n\`\`\`\n\nDone.`
 const view = (body: string, streaming = false) => (
 	<I18nProvider>
 		<HarnessReplyMarkdown projectId="p1" taskId="t1" body={body} streaming={streaming} />
-		<AttachmentPreviewHost />
 	</I18nProvider>
 );
 const media = (src: string, rest = "") => `<media src="${src}" ${rest}/>`;
@@ -34,11 +33,9 @@ beforeEach(() => {
 	resetPluginsForTests();
 	request.readHarnessImage.mockClear().mockResolvedValue({ dataUrl: null });
 	request.getHarnessMediaUrl.mockClear().mockResolvedValue(null);
-	HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
-	HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+	request.keepHarnessMedia.mockClear();
 });
 afterEach(() => {
-	act(() => closeAttachmentPreview());
 	vi.restoreAllMocks();
 });
 
@@ -106,3 +103,38 @@ describe("<media> from the web", () => {
 	});
 });
 
+describe("opening a file in the task's media viewer", () => {
+	const item = (id: string) => ({ id, storedPath: `/m/${id}.png`, originalPath: id, name: id, mime: "image/png", bytes: 1, createdAt: 1 });
+	const opened = () => {
+		const events: CustomEvent[] = [];
+		const listen = (event: Event) => void events.push(event as CustomEvent);
+		window.addEventListener("dev3:openImageViewer", listen);
+		return { events, stop: () => window.removeEventListener("dev3:openImageViewer", listen) };
+	};
+
+	it("opens on the clicked picture's own copy, for this chat", async () => {
+		request.readHarnessImage.mockImplementation(async ({ src }) => ({ dataUrl: `data:image/png;base64,${src}`, version: `image:${src}` }));
+		request.keepHarnessMedia.mockResolvedValue({ task: { sharedImages: [item("a"), item("other"), item("b")] }, ids: ["a", "b"] });
+		const { events, stop } = opened();
+		render(view(fence(media("a.png") + media("b.png"))));
+		await screen.findAllByTestId("harness-media-open");
+		await act(async () => { fireEvent.click(screen.getAllByTestId("harness-media-open")[0]); });
+		stop();
+		expect(request.keepHarnessMedia.mock.calls[0][0]).toMatchObject({ taskId: "t1", items: [{ src: "a.png", version: "image:a.png" }, { src: "b.png", version: "image:b.png" }] });
+		const { images, index, from } = events[0].detail;
+		expect(images.map((each: { id: string }) => each.id)).toEqual(["other", "a", "b"]);
+		expect(images[index].id).toBe("a");
+		expect(from).toEqual({ conversation: "t1", mediaIds: ["a", "b"] });
+	});
+
+	it("never asks for a web file's copy before the reader loaded and opened it", async () => {
+		request.readHarnessImage.mockResolvedValue({ dataUrl: "data:image/png;base64,AA", version: "image:a.png" });
+		request.keepHarnessMedia.mockResolvedValue({ task: { sharedImages: [item("a")] }, ids: ["a"] });
+		render(view(fence(media("a.png") + media(A))));
+		fireEvent.click(await screen.findByTestId("harness-media-open"));
+		await act(async () => {});
+		fireEvent.click(screen.getByTestId("harness-media-load"));
+		await act(async () => {});
+		expect(request.keepHarnessMedia.mock.calls.flatMap(([call]) => call.items.map((each) => each.src))).toEqual(["a.png"]);
+	});
+});

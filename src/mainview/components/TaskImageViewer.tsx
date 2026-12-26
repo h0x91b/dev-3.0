@@ -35,6 +35,7 @@ import { matchesShortcut, paletteShortcutKeys, shortcutById, slotDefaults } from
 import { hasOverride } from "../keymap-store";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
+import type { OpenedFromChat } from "../harness/reply-media";
 import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
 
 interface TaskImageViewerProps {
@@ -52,6 +53,8 @@ interface TaskImageViewerProps {
 	projectId?: string;
 	/** The live task record when the host has it — its `review` is what the regions are drawn from. */
 	task?: Pick<Task, "id" | "review">;
+	/** Set when a picture or clip in a dev3 Agent chat opened it. */
+	from?: OpenedFromChat;
 }
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
@@ -195,7 +198,7 @@ const TALL_RATIO = 2.2;
  * promoted to a hardware overlay plane that paints ABOVE any DOM scrim, so
  * without this the live terminal would shine through around the card.
  */
-export default function TaskImageViewer({ images, initialIndex, onClose, taskId, newIds, projectId, task }: TaskImageViewerProps) {
+export default function TaskImageViewer({ images, initialIndex, onClose, taskId, newIds, projectId, task, from }: TaskImageViewerProps) {
 	const t = useT();
 	const newSet = useMemo(() => new Set(newIds ?? []), [newIds]);
 	const [index, setIndex] = useState(() => Math.max(0, Math.min(images.length - 1, initialIndex)));
@@ -242,7 +245,18 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setVideoEl(node);
 	}, []);
 	/** `onLoadedMetadata`: resume the handed-off playhead (same clip, or any clip for the compare master), else paint frame one. */
-	const resumeVideo = useCallback((video: HTMLVideoElement, anyClip: boolean) => {
+	/** Where the clip was when a chat opened it; used once, by that clip. */
+	const startAtRef = useRef(from?.startAt);
+	const resumeVideo = useCallback((video: HTMLVideoElement, anyClip: boolean, id?: string) => {
+		const start = startAtRef.current;
+		if (start && start.id === id) {
+			startAtRef.current = undefined;
+			handoffRef.current = null;
+			if (start.time > FRESH_FRAME_TIME) {
+				video.currentTime = Number.isFinite(video.duration) ? Math.min(start.time, video.duration) : start.time;
+				return;
+			}
+		}
 		const handoff = handoffRef.current;
 		handoffRef.current = null;
 		if (!handoff || (!anyClip && handoff.src !== video.getAttribute("src"))) { primeFirstFrame(video); return; }
@@ -299,10 +313,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		clamp: (next, width, height) => clampTransform(next, width, height, MAX_SCALE, { width, height, below: CONTROLS_CLEARANCE }),
 	}), [compareBase]);
 
-	// Keep the active index valid when the image list changes (new arrivals).
-	useEffect(() => {
-		setIndex((i) => Math.max(0, Math.min(images.length - 1, i)));
-	}, [images.length]);
+	// A new list keeps the item on stage: an arrival may take over an older record and move it to the end.
+	const [listed, setListed] = useState(images);
+	if (listed !== images) {
+		const at = images.findIndex((item) => item.id === listed[index]?.id);
+		setListed(images);
+		setIndex(at >= 0 ? at : Math.max(0, Math.min(images.length - 1, index)));
+	}
 
 	const current = media[index];
 	// A `--vs` pair is one entry: the rail, the counter, prev/next and the new badge all step over entries.
@@ -414,7 +431,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		seenNewRef.current = new Set(ids);
 		if (seen === null) {
 			const entry = entries[entryIndex];
-			if (entry?.b) openPair(entry.a, entry.b);
+			// The chat asked for this one file, not for the pair it was compared in.
+			if (entry?.b && !from) openPair(entry.a, entry.b);
 			return;
 		}
 		const fresh = new Set(ids.filter((id) => !seen.has(id)));
@@ -938,7 +956,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setClipError(false);
 		zoom.reset();
 		if (stageRef.current) stageRef.current.scrollTop = 0;
-	}, [index, zoom.reset, clearMarks]);
+	}, [current?.id, zoom.reset, clearMarks]);
 
 	// While a still is on its way, its comment counts as sending and send-all waits,
 	// so no comment reaches the agent without the frame it points at.
@@ -1112,7 +1130,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 
 	// The comment shows at once; its still (a decode, an encode and an upload) is
 	// patched in after, and a send waits for it so the agent gets the picture too.
-	const addWithStill = async (comment: ReviewComment, andSend: boolean, saveStill: (() => Promise<string | null>) | null) => {
+	const addWithStill = async (written: ReviewComment, andSend: boolean, saveStill: (() => Promise<string | null>) | null) => {
+		// The chat that showed the picture hears of it; anything else in Media is the main agent's.
+		const conversation = from?.mediaIds.includes(current.id) ? from.conversation : current.conversation;
+		const comment = conversation ? { ...written, conversation } : written;
 		const added = review.add(comment);
 		setActiveCommentId(comment.id);
 		if (!saveStill) {
@@ -1418,8 +1439,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					</Tooltip>
 				</div>
 
-				{/* Stage (+ the review aside in comment mode) */}
-				<div className="flex flex-1 min-h-0">
+				{/* Stage (+ the review aside in comment mode). On a phone the aside goes under it: beside it, the opening
+				    aside pushed the next button under the finger that had just placed a marker. */}
+				<div className="flex flex-1 min-h-0 max-sm:flex-col max-sm:[&>aside]:h-[45%] max-sm:[&>aside]:w-full max-sm:[&>aside]:max-w-none max-sm:[&>aside]:border-l-0 max-sm:[&>aside]:border-t">
 				<div className="flex flex-1 min-w-0 min-h-0 flex-col bg-base">
 				{comparing && compareB && currentCompareKind && (
 					<MediaCompareToolbar
@@ -1507,7 +1529,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								playsInline
 								onClick={(e) => (e.currentTarget.paused ? void e.currentTarget.play().catch(() => {}) : e.currentTarget.pause())}
 								preload="metadata"
-								onLoadedMetadata={(e) => resumeVideo(e.currentTarget, false)}
+								onLoadedMetadata={(e) => resumeVideo(e.currentTarget, false, current.id)}
 								aria-label={current.name}
 								data-testid="viewer-main-video"
 								onError={() => setClipError(true)}

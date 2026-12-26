@@ -238,6 +238,12 @@ export interface SharedImage {
 	removedBytes?: number;
 	/** ms epoch when the user pinned it ("keep"): no automatic cleanup removes a pinned item. */
 	pinnedAt?: number;
+	/** A dev3 Agent reply showed it inline and dev3 filed it by itself; `dev3 show-image` of the same file clears this. */
+	fromReply?: true;
+	/** The dev3 Agent chat that showed it (`harnessConversationKey`): a comment on it goes there. */
+	conversation?: string;
+	/** What the chat calls the bytes it has on screen (`src/shared/reply-media.ts`), to find this copy again. */
+	versions?: string[];
 	/** On the B side of `dev3 show-media a --vs b`: the id of A, so the viewer opens the pair compared. */
 	compareWith?: string;
 }

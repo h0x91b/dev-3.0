@@ -124,6 +124,7 @@ import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } 
 import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { DISCUSSION_TOOL } from "../../shared/harness-discussions";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
 import { chatContextChange, chatOfferContext, type ChatOfferContext, OfferContextChangedError, openQuestions } from "./offer-context";
@@ -168,6 +169,14 @@ class HarnessApprovalHeldError extends Error {
 		super("A parked batch waits for the user");
 		this.name = "HarnessApprovalHeldError";
 	}
+}
+
+/** The words of a reply that ended by itself, one block a paragraph; null for one stopped or failed on the way. */
+function finishedText(message: unknown): string | null {
+	const { stopReason, content } = message as { stopReason?: unknown; content?: unknown };
+	if ((stopReason !== "stop" && stopReason !== "toolUse") || !Array.isArray(content)) return null;
+	const words = (content as { type?: unknown; text?: unknown; name?: unknown; arguments?: { text?: unknown } }[]).map((block) => (block.type === "text" ? block.text : block.type === "toolCall" && block.name === DISCUSSION_TOOL ? block.arguments?.text : null));
+	return words.filter((each): each is string => typeof each === "string").join("\n\n") || null;
 }
 
 /** Whether the agent's message is its answer: text it stopped at, with no call to go on from. */
@@ -594,6 +603,8 @@ export interface ConversationDeps {
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
 	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
+	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
+	replied?: (ids: TaskIds, text: string) => void;
 	/** A queued file that could not be sent was dropped (never its text). */
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Merge the requested field with the other half of configId under the task store lock. */
@@ -3333,6 +3344,8 @@ export class HarnessConversations {
 				entry.messagesEnded++;
 				if (endedWithReply(event.message)) entry.replied = true;
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
+				const said = finishedText(event.message);
+				if (said) this.deps.replied?.(ids, said);
 				entry.stats?.tracker.reply(event.message);
 				entry.stats?.usage.refresh();
 				entry.stats?.push.soon();

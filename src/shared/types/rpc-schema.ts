@@ -68,6 +68,7 @@ import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresS
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
+import type { ReplyMediaRequest } from "../reply-media";
 import type { LiveArtifact, SharedArtifact, SharedImage, SharedMediaDeleteSummary } from "./shared-media";
 import type { ScriptPlacement, ScriptRunner, ScriptSource, WorktreeScripts } from "./package-scripts";
 import type { NativeTaskAgent, TaskSessionState } from "./task-lifecycle";
@@ -1327,7 +1328,16 @@ export type AppRPCSchema = {
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {
 				params: { taskId: string; projectId: string; src: string };
-				response: { dataUrl: string | null };
+				/** `version` names these bytes, for `keepHarnessMedia`. */
+				response: { dataUrl: string | null; version?: string };
+			};
+			/**
+			 * Files a reply shows, put in the task's Media as the user sees them: worktree files, and a web file the user
+			 * loaded and then expanded, which dev3 downloads now. A null id: gone, changed since, or not downloadable.
+			 */
+			keepHarnessMedia: {
+				params: { taskId: string; projectId: string; items: ReplyMediaRequest[] };
+				response: { task: Task; ids: (string | null)[] };
 			};
 			/** Image generation as Settings shows it; null while dev3 Agent is off. */
 			getHarnessImageGen: { params: Record<string, never>; response: HarnessImageGenView | null };
@@ -1338,7 +1348,7 @@ export type AppRPCSchema = {
 			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
 			getHarnessMediaUrl: {
 				params: { taskId: string; projectId: string; src: string };
-				response: { url: string; path: string } | null;
+				response: { url: string; path: string; version?: string } | null;
 			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
@@ -2197,7 +2207,8 @@ export type AppRPCSchema = {
 			 * names the file for the toast; a dev3 conversation always gets the text itself.
 			 */
 			sendAgentMessageNow: {
-				params: { taskId: string; projectId: string; text: string };
+				/** `conversation`: the dev3 Agent chat it is for (`harnessConversationKey`), while the task still has it; else the main agent. */
+				params: { taskId: string; projectId: string; text: string; conversation?: string };
 				response: SentAgentMessage;
 			};
 			/**

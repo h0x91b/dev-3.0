@@ -6,6 +6,13 @@ import { toast } from "../toast";
 import { useT } from "../i18n";
 import type { TaskReviewApi } from "./useTaskReview";
 
+/** Items grouped by the chat they are for, in order. */
+export function byConversation<T extends { conversation?: string }>(items: readonly T[]): T[][] {
+	const groups = new Map<string | undefined, T[]>();
+	for (const item of items) groups.set(item.conversation, [...(groups.get(item.conversation) ?? []), item]);
+	return [...groups.values()];
+}
+
 /**
  * The one send path every review surface uses: prompt built from the shared
  * serializer, typed into the task's agent pane, comments marked sent — never
@@ -24,16 +31,21 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 			onDone?.();
 			return;
 		}
-		const text = buildReviewPrompt(comments.map((comment) => ({
-			id: comment.id,
-			anchor: comment.anchor,
-			comment: comment.body,
-			origin: "local",
-			author: null,
-		})));
-		api.request.sendAgentMessageNow({ taskId, projectId, text })
+		// Each chat gets its own comments: a batch may hold some on pictures two chats showed.
+		const send = (part: ReviewComment[]) => api.request.sendAgentMessageNow({
+			taskId,
+			projectId,
+			text: buildReviewPrompt(part.map((comment) => ({
+				id: comment.id,
+				anchor: comment.anchor,
+				comment: comment.body,
+				origin: "local",
+				author: null,
+			}))),
+			...(part[0].conversation && { conversation: part[0].conversation }),
+		})
 			.then((result) => {
-				review.markSent(comments.map((comment) => comment.id));
+				review.markSent(part.map((comment) => comment.id));
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
@@ -41,8 +53,8 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 			})
 			.catch((err) => {
 				toast.error(t("infoPanel.diffReviewSendCommentFailed", { error: String(err) }), { taskId });
-			})
-			.finally(() => onDone?.());
+			});
+		void Promise.all(byConversation(comments).map(send)).finally(() => onDone?.());
 	}, [projectId, review, t, taskId]);
 
 	const sendOne = useCallback((comment: ReviewComment) => {
@@ -93,7 +105,7 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 			let spilledPath: string | null = null;
 			let held = false;
 			try {
-				const result = await api.request.sendAgentMessageNow({ taskId, projectId, text });
+				const result = await api.request.sendAgentMessageNow({ taskId, projectId, text, ...(comment.conversation && { conversation: comment.conversation }) });
 				spilledPath = result?.spilledPath ?? null;
 				held = heldBehindPrompt(result);
 			} catch (err) {

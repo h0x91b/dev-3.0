@@ -15,7 +15,8 @@ import { useT } from "../../i18n";
 import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
 import { ReplyFilesContext, useReplyFiles } from "./reply-files";
 import { createSourceLineComponents } from "./markdown-source-lines";
-import { isDrivePath, isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
+import { isDrivePath, isRelativeUrl } from "../../../shared/relative-url";
+import { remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
 import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
 import { pathLinkLabel } from "../../text-path-links";
 import { parseRefUri } from "../../../shared/task-refs";
@@ -175,7 +176,7 @@ function WorktreeImage({ src, alt }: { src: string; alt: string | undefined }) {
 	useEffect(() => {
 		if (!images) return setDataUrl(null);
 		let current = true;
-		void images.readImage(src).then((url) => current && setDataUrl(url));
+		void images.readImage(src).then((image) => current && setDataUrl(image?.dataUrl ?? null));
 		return () => {
 			current = false;
 		};

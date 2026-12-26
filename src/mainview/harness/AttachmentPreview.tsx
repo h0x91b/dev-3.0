@@ -10,7 +10,6 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { HarnessIcon } from "./HarnessIcon";
 import { type AttachmentRead, READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { PastedTextArea, type PasteEditState } from "./PastedTextArea";
-import { RemoteMediaFrame, type RemoteMedia } from "./inline-blocks/RemoteMediaFrame";
 import { registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 /** One attachment the preview can show: a message's image or pasted text, read through the row's own cache. */
@@ -22,8 +21,6 @@ export interface PreviewItem {
 	/** What the card already says of it ("960 × 600 · 121 KB", "42 lines"). */
 	facts?: string;
 	read: () => Promise<AttachmentRead>;
-	/** A picture on the web, already loaded by the reader: shown through its own isolated frame, its bytes never read. */
-	remote?: RemoteMedia;
 	/** A draft's pasted text is edited here; without it the text is read-only. */
 	edit?: {
 		/** Puts the text in the draft in place of the old one; false when that paste is not in the draft to take it. */
@@ -123,8 +120,6 @@ export function AttachmentPreviewHost() {
 
 const ICON_BUTTON = "ghost flex size-8 shrink-0 items-center justify-center rounded-lg p-0 text-fg-2 hover:text-fg disabled:opacity-40";
 
-const ICON_LINK = "flex size-8 shrink-0 items-center justify-center rounded-lg border border-edge text-fg-2 hover:text-fg";
-
 /** Words, not glyphs, for what decides an edit's fate; `tabIndex` because WebKit's Tab skips plain buttons. */
 const EDIT_BUTTON = "shrink-0 px-3 py-1.5 text-xs [@media(pointer:coarse)]:min-h-[44px]";
 
@@ -134,12 +129,10 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 	const t = useT();
 	const [index, setIndex] = useState(initialIndex);
 	const item = items[index] ?? items[0];
-	const [value, retry] = useAttachmentRead(item.read, item.key, !item.remote);
+	const [value, retry] = useAttachmentRead(item.read, item.key, true);
 	const isImage = item.kind === "image";
 	const loadedImage = isImage && typeof value === "string" ? value : null;
-	const [remote, setRemote] = useState<{ key: string; state: RemoteState; attempt: number }>({ key: item.key, state: "loading", attempt: 0 });
-	const remoteState = remote.key === item.key ? remote.state : "loading";
-	const showsImage = loadedImage !== null || (!!item.remote && remoteState === "shown");
+	const showsImage = loadedImage !== null;
 	const zoomState = useSharedZoom();
 	const zoom = usePinchZoom(showsImage, zoomState);
 	const trapRef = useFocusTrap<HTMLDivElement>({ shouldRestoreFocus: () => !trigger?.isConnected });
@@ -202,7 +195,7 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 
 	// Every attachment is read at once: a live row's own records go once its turn ends, the session's copy stays.
 	useEffect(() => {
-		for (const each of items) if (!each.remote) void each.read();
+		for (const each of items) void each.read();
 	}, [items]);
 
 	useEffect(() => {
@@ -308,15 +301,9 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 							<button type="button" onClick={fit} disabled={!zoom.zoomed} aria-label={t("harness.previewFit")} title={t("harness.previewFit")} className={ICON_BUTTON}>
 								<HarnessIcon name="scan" className="size-4" />
 							</button>
-							{item.remote ? (
-								<a href={item.remote.url} target="_blank" rel="noopener noreferrer" aria-label={t("harness.mediaOpenLink")} title={t("harness.mediaOpenLink")} className={`ph-no-capture ${ICON_LINK}`} data-testid="harness-attachment-preview-link">
-									<HarnessIcon name="external-link" className="size-4" />
-								</a>
-							) : (
-								<button type="button" onClick={download} disabled={!loadedImage} aria-label={t("imageViewer.download")} title={t("imageViewer.download")} className={ICON_BUTTON}>
-									<HarnessIcon name="arrow-down-to-line" className="size-4" />
-								</button>
-							)}
+							<button type="button" onClick={download} disabled={!loadedImage} aria-label={t("imageViewer.download")} title={t("imageViewer.download")} className={ICON_BUTTON}>
+								<HarnessIcon name="arrow-down-to-line" className="size-4" />
+							</button>
 						</>
 					) : (
 						<button type="button" onClick={copy} disabled={typeof value !== "string"} aria-label={t("harness.previewCopy")} title={t("harness.previewCopy")} className={ICON_BUTTON} tabIndex={0} data-testid="harness-attachment-preview-copy">
@@ -358,9 +345,8 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 					<PreviewBody
 						item={item}
 						value={value}
-						onRetry={item.remote ? () => setRemote({ key: item.key, state: "loading", attempt: remote.attempt + 1 }) : retry}
+						onRetry={retry}
 						zoom={zoom}
-						remote={{ state: remoteState, attempt: remote.attempt, set: (state) => setRemote({ key: item.key, state, attempt: remote.attempt }) }}
 					/>
 				)}
 			</div>
@@ -369,31 +355,27 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 	);
 }
 
-type RemoteState = "loading" | "shown" | "failed";
-
 interface PreviewBodyProps {
 	item: PreviewItem;
 	value: AttachmentRead | undefined;
 	onRetry: () => void;
 	zoom: ReturnType<typeof usePinchZoom>;
-	remote: { state: RemoteState; attempt: number; set: (state: RemoteState) => void };
 }
 
-function PreviewBody({ item, value, onRetry, zoom, remote }: PreviewBodyProps) {
+function PreviewBody({ item, value, onRetry, zoom }: PreviewBodyProps) {
 	const t = useT();
 	const message = (text: string) => (
 		<div className="flex min-h-[12rem] flex-1 items-center justify-center p-6 text-center text-sm text-fg-2 text-pretty" data-testid="harness-attachment-preview-state">
 			{text}
 		</div>
 	);
-	const failed = item.remote ? remote.state === "failed" : value === READ_FAILED;
-	if (!item.remote && value === undefined) return message(t("images.loading"));
-	if (!item.remote && value === null) return message(t(item.kind === "image" ? "harness.imageGone" : "harness.pastedGone"));
-	if (!item.remote && value === READ_REMOVED) return message(t("harness.imageRemoved"));
-	if (failed) {
+	if (value === undefined) return message(t("images.loading"));
+	if (value === null) return message(t(item.kind === "image" ? "harness.imageGone" : "harness.pastedGone"));
+	if (value === READ_REMOVED) return message(t("harness.imageRemoved"));
+	if (value === READ_FAILED) {
 		return (
 			<div className="flex min-h-[12rem] flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-fg-2" data-testid="harness-attachment-preview-state">
-				<p className="max-w-prose text-center text-pretty">{t(item.remote ? "harness.mediaUnavailable" : "harness.readFailedPanel")}</p>
+				<p className="max-w-prose text-center text-pretty">{t("harness.readFailedPanel")}</p>
 				<button type="button" onClick={onRetry} className="flex items-center gap-1.5 px-2.5 py-1 text-xs">
 					<HarnessIcon name="refresh-cw" className="size-3.5" />
 					{t("harness.retry")}
@@ -408,26 +390,14 @@ function PreviewBody({ item, value, onRetry, zoom, remote }: PreviewBodyProps) {
 			className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden bg-base p-3"
 			data-testid="harness-attachment-preview-stage"
 		>
-			{item.remote ? (
-				<div className={`absolute inset-3 ${zoom.zoomed ? "cursor-grab" : "cursor-zoom-in"}`} style={style} data-testid="harness-attachment-preview-remote">
-					<RemoteMediaFrame
-						key={`${item.key}:${remote.attempt}`}
-						media={item.remote}
-						label={item.label}
-						passive
-						onEvent={(event) => event.state !== "escape" && event.state !== "ready" && remote.set(event.state === "loaded" ? "shown" : "failed")}
-						className="size-full border-0"
-					/>
-					{remote.state === "loading" && <p role="status" className="absolute inset-0 flex items-center justify-center text-sm text-fg-2">{t("images.loading")}</p>}
-				</div>
-			) : <img
+			<img
 				src={value as string}
 				alt={item.label}
 				draggable={false}
 				style={style}
 				className={`img-edge max-h-full max-w-full select-none rounded-md object-contain will-change-transform ${zoom.zoomed ? "cursor-grab" : "cursor-zoom-in"}`}
 				data-testid="harness-attachment-preview-image"
-			/>}
+			/>
 		</div>
 	);
 }
