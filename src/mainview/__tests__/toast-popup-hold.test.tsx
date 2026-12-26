@@ -1,4 +1,4 @@
-import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { act, render as rtlRender, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { useEscapeKey } from "../hooks/useEscapeKey";
@@ -14,6 +14,7 @@ function settle(ms = 400) {
 }
 
 const alerts = () => screen.queryAllByRole("alert");
+const cards = () => [...document.querySelectorAll("[data-toast-id]")].map((el) => el.textContent);
 const news = (message: string, opts = {}) => act(() => toast.info(message, { background: true, ...opts }));
 const modal = <div role="dialog" aria-modal="true"><textarea aria-label="Comment" /></div>;
 
@@ -26,18 +27,43 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ""; });
 
 describe("background toasts under a popup", () => {
-	it("holds a burst while a dialog is open, then shows one summary with the exact count", async () => {
-		const { rerender } = rtlRender(<Host>{modal}</Host>);
-		for (let i = 0; i < 4; i++) act(() => toast.agent(`message ${i}`, { background: true, burstKey: `#${i} → #9` }));
-		news("Task finished", { taskId: "t1" });
-		expect(alerts()).toHaveLength(0);
+	it("replays what waited in arrival order, with the usual limit, bells and agent deck", async () => {
+		const onTaskOverflow = vi.fn();
+		const { rerender } = rtlRender(<Host onTaskOverflow={onTaskOverflow}>{modal}</Host>);
+		for (let i = 0; i < 3; i++) act(() => toast.agent(`message ${i}`, { background: true, burstKey: `#${i} → #9` }));
+		for (let i = 0; i < 6; i++) news(`Task ${i} finished`, { taskId: `t${i}` });
+		act(() => toast.agent("message 3", { background: true, burstKey: "#3 → #9" }));
+		expect(cards()).toHaveLength(0);
+		expect(onTaskOverflow).not.toHaveBeenCalled();
 
+		rerender(<Host onTaskOverflow={onTaskOverflow} />);
+		await settle();
+		// The agent slot was pushed out by five newer cards, so the last message starts its own.
+		expect(cards()).toEqual([2, 3, 4, 5].map((i) => expect.stringContaining(`Task ${i} finished`)).concat(expect.stringContaining("message 3")));
+		expect(onTaskOverflow.mock.calls.map(([entry]) => entry.taskId)).toEqual(["t0", "t1"]);
+		await settle(29_000);
+		expect(cards()).toHaveLength(5);
+		await settle(1_000);
+		expect(cards()).toHaveLength(0);
+	});
+
+	it("brings a card the popup covered back once, with the time it had left", async () => {
+		const { rerender } = rtlRender(<Host />);
+		news("Seen before");
+		await settle(20_000);
+		rerender(<Host>{modal}</Host>);
+		await settle();
+		expect(cards()).toHaveLength(0);
+		news("Waited");
+		act(() => toast.error("Could not add the comment"));
+		await settle(60_000);
+		act(() => toast.error("Could not add it again"));
 		rerender(<Host />);
 		await settle();
-		expect(alerts()).toHaveLength(1);
-		expect(alerts()[0]).toHaveTextContent("5 new notifications");
-		await settle(5_000);
-		expect(alerts()).toHaveLength(1);
+		expect(cards()).toEqual(["Seen before", "Waited", "Could not add it again"].map((text) => expect.stringContaining(text)));
+		expect(alerts()).toHaveLength(2);
+		await settle(10_000);
+		expect(cards()).toEqual(["Waited", "Could not add it again"].map((text) => expect.stringContaining(text)));
 	});
 
 	it("shows the user's own result at once, over the popup", async () => {
@@ -48,18 +74,6 @@ describe("background toasts under a popup", () => {
 		expect(alerts()).toHaveLength(1);
 		expect(alerts()[0]).toHaveTextContent("Could not add the comment");
 		expect(document.querySelector("[data-toast-stack]")).toHaveAttribute("data-over-popup", "true");
-	});
-
-	it("keeps every held toast reachable from the summary", async () => {
-		const { rerender } = rtlRender(<Host>{modal}</Host>);
-		news("First");
-		news("Needs an answer", { durationMs: Infinity });
-		rerender(<Host />);
-		await settle(60_000);
-		// One of them waits for the user, so the summary may not time out either.
-		expect(alerts()).toHaveLength(1);
-		fireEvent.click(screen.getByText("Show"));
-		expect(alerts().map((el) => el.textContent)).toEqual([expect.stringContaining("Needs an answer"), expect.stringContaining("First")]);
 	});
 
 	it("does not let one popup handing over to the next leak a toast in between", async () => {

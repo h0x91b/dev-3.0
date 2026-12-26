@@ -378,7 +378,7 @@ Rules:
 - **Origin is resolved centrally, not composed per call site.** A caller passes one token — `taskId`, `projectId`, or `source` — and `ToastHost` composes the line and default click through a resolver from `App.tsx`. Explicit `context`/`onClick` always win.
 - **`contextDetail`** appends one segment after the origin (`dev-3.0 · Nightly digest`) for a named thing inside that scope.
 - **The clickable overlay's accessible name is `context — message`**, not the message alone: a screen reader must hear which task it opens.
-- **News waits under a popup.** While a viewer, dialog, menu or popover is open, `background` toasts (errors too) are held; closing it shows one card, `N new notifications` → Show. The user's own results show at once, clear of fields and buttons.
+- **News waits under a popup.** While a viewer, dialog, menu or popover is open, `background` toasts (errors too) are held; closing it replays them as ordinary toasts, in arrival order. The user's own results show at once, clear of fields and buttons.
 - **Pointer clicks arm 600 ms after a toast appears/moves** (keys exempt); a replacement keeps its slot and stacks covered messages as a ≤2-layer deck in the gap with an exact `+N earlier` tab (covered, not unread); X ends it.
 
 - **Documented exception to one origin / one click target: agent-to-agent traffic.** Source line `#7 Coordinator → #42 Receiver`, each an underlined link (`#seq` never truncates; projects named only across boards), plus one row: sent `#7` · `Agent traffic` · inbox `#42`. Card → **sender** (inert if unknown); traffic only via its action; links/actions never nested. Violet = identity; silent for human/failed sends.
