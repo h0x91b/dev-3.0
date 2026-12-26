@@ -26,7 +26,10 @@ interface EnsureArtifactTemplateOptions {
 	taskContainerDir?: string;
 }
 
+let bundledDir: string | null = null;
+
 function bundledArtifactTemplateDir(): string {
+	if (bundledDir && existsSync(join(bundledDir, ARTIFACT_TEMPLATE_FILES[0]))) return bundledDir;
 	const executableDir = dirname(process.execPath);
 	const moduleDir = import.meta.dir || import.meta.dirname || "";
 	const candidates = [
@@ -44,6 +47,7 @@ function bundledArtifactTemplateDir(): string {
 	if (!found) {
 		throw new Error(`Bundled dev3 artifact template not found (checked: ${candidates.join(", ")})`);
 	}
+	bundledDir = found;
 	return found;
 }
 
@@ -58,6 +62,18 @@ function taskContainerDir(project: Project, task: Task, worktreePath?: string): 
 
 export function artifactTemplateDir(project: Project, task: Task, worktreePath?: string): string {
 	return join(taskContainerDir(project, task, worktreePath), artifactTemplateDirName());
+}
+
+/** Each starter file as this process left it, with the bundled one it came from: every agent turn asks for the starter again. */
+const provisioned = new Map<string, string>();
+
+function fileStamp(path: string): string {
+	try {
+		const { ino, size, mtimeNs } = statSync(path, { bigint: true });
+		return `${ino}:${size}:${mtimeNs}`;
+	} catch {
+		return "";
+	}
 }
 
 /**
@@ -77,12 +93,15 @@ export function ensureArtifactTemplate(
 
 	for (const name of ARTIFACT_TEMPLATE_FILES) {
 		const source = join(sourceDir, name);
-		if (!existsSync(source)) throw new Error(`Bundled dev3 artifact template is missing ${name}`);
+		const bundled = fileStamp(source);
+		if (!bundled) throw new Error(`Bundled dev3 artifact template is missing ${name}`);
 		const target = join(targetDir, name);
+		if (provisioned.get(target) === `${bundled} ${fileStamp(target)}`) continue;
 		const temporary = `${target}.tmp-${process.pid}-${crypto.randomUUID()}`;
 		try {
 			copyFileSync(source, temporary);
 			renameSync(temporary, target);
+			provisioned.set(target, `${bundled} ${fileStamp(target)}`);
 		} catch (error) {
 			rmSync(temporary, { force: true });
 			throw error;

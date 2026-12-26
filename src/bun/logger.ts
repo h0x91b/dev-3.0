@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { appendFile, appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DEV3_HOME } from "./paths";
 import { traceBlocking } from "./stall-breadcrumbs";
@@ -334,6 +334,42 @@ function pruneLogFilesIfNeeded(): void {
 	}
 }
 
+/** Lines that wait for the write under way. Null while every line is written on the spot, as in the CLI and tests. */
+let waiting: string[] | null = null;
+/** The text another thread is writing now. */
+let underWay: string | null = null;
+
+/**
+ * For the app, whose main thread writes several lines per agent turn: a line goes to the file at once, but on another
+ * thread. A warning or an error is still on disk when the call returns, so it can come before the lines just ahead of
+ * it. Only a kill can lose lines: those of the last moment.
+ */
+export function writeLogOffThread(): void {
+	if (waiting) return;
+	waiting = [];
+	process.on("exit", () => {
+		// The write under way may not finish any more: twice is better than never.
+		const rest = [...(underWay === null ? [] : [underWay]), ...(waiting ?? [])];
+		waiting = null;
+		if (rest.length > 0) appendToFile(rest.join("\n"));
+	});
+}
+
+function writeNext(): void {
+	if (underWay !== null || !waiting?.length) return;
+	const text = waiting.splice(0).join("\n");
+	underWay = text;
+	const filePath = getLogFile();
+	ensureDir(filePath);
+	appendFile(filePath, `${text}\n`, (error) => {
+		underWay = null;
+		// Its fallback makes the folder again.
+		if (error) appendToFile(text);
+		else pruneLogFilesIfNeeded();
+		writeNext();
+	});
+}
+
 function appendToFile(line: string): void {
 	const filePath = getLogFile();
 	let wrote = false;
@@ -428,8 +464,12 @@ function log(
 			console.log(consoleLine);
 	}
 
-	// File output (synchronous append — no memory overhead)
-	traceBlocking("log write", () => appendToFile(fileLine));
+	if (waiting && LEVEL_ORDER[level] < LEVEL_ORDER.warn) {
+		waiting.push(fileLine);
+		return writeNext();
+	}
+	const line = waiting ? [...waiting.splice(0), fileLine].join("\n") : fileLine;
+	traceBlocking("log write", () => appendToFile(line));
 }
 
 export interface Logger {
