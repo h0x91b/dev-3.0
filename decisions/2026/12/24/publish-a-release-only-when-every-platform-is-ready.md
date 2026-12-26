@@ -1,5 +1,7 @@
 # Publish a release only when every platform is ready
 
+> Superseded in part on 2026-12-26 by `decisions/2026/12/26/canary-feed-before-its-release-page.md`: Canary now switches its feed before it refreshes the download page. All platforms or nothing, and the stable order, stand.
+
 ## Context
 
 Every build job used to publish its own platform, manifest included, while the others were still building. A failure in one job left the rest live: updater clients on some platforms were offered a version that had no GitHub release and no Homebrew entry. The user decided on 2026-12-24 that both channels are all or nothing: a failed linux-arm64 blocks a stable release, and a Canary comes out for everybody from one commit or for nobody.

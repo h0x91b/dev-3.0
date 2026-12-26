@@ -16,7 +16,6 @@
  */
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
 	CANARY_RELEASE_TAG,
@@ -25,7 +24,7 @@ import {
 	renderCanaryReleaseBody,
 	type CanaryAssetEntry,
 } from "../src/shared/canary-release";
-import { ciWarning, retryOnNetworkFailure } from "./network-retry";
+import { LIMIT_FLOOR_MS, runRepeatedly, type RepeatOptions } from "./limited-command";
 
 const artifactDir = process.env.DEV3_CANARY_ARTIFACT_DIR ?? "all-artifacts";
 const repo = process.env.GITHUB_REPOSITORY ?? "";
@@ -43,17 +42,13 @@ for (const [name, value] of Object.entries({ GITHUB_REPOSITORY: repo, GITHUB_RUN
 const repoUrl = `${serverUrl}/${repo}`;
 
 /** One `gh` invocation. Never throws on a non-zero exit — callers decide what a failure means. */
-function gh(args: string[], stdin?: string) {
-	const result = spawnSync("gh", args, { encoding: "utf8", input: stdin });
-	return {
-		ok: result.status === 0,
-		stdout: (result.stdout ?? "").trim(),
-		stderr: (result.stderr ?? "").trim() || `gh exited ${result.status}`,
-	};
+async function gh(args: string[], what: string, options: RepeatOptions = {}) {
+	const result = await runRepeatedly(what, "gh", args, { limitMs: LIMIT_FLOOR_MS, ...options });
+	return { ok: result.code === 0, stdout: result.stdout, stderr: result.stderr || `gh exited ${result.code}` };
 }
 
-function ghOrDie(args: string[], what: string) {
-	const result = gh(args);
+async function ghOrDie(args: string[], what: string, options: RepeatOptions = {}) {
+	const result = await gh(args, what, options);
 	if (!result.ok) {
 		console.error(`::error::${what} failed: ${result.stderr}`);
 		process.exit(1);
@@ -80,7 +75,11 @@ if (!manifest) {
 const { version } = JSON.parse(readFileSync(join(artifactDir, manifest), "utf8")) as { version: string };
 
 // ── Does the rolling release exist yet? ─────────────────────────────────────
-const existing = gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"]);
+const existing = await gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"], "reading the Canary release");
+if (!existing.ok && !/release not found/i.test(existing.stderr)) {
+	console.error(`::error::reading the Canary release failed: ${existing.stderr}`);
+	process.exit(1);
+}
 const releaseExists = existing.ok;
 
 const builtAt = new Date().toISOString();
@@ -101,8 +100,8 @@ console.log(readFileSync(notesPath, "utf8"));
 // `gh release create --target` only creates a tag that does not exist yet; an existing tag
 // would keep the release pinned to whatever commit it was first cut from, so the page would
 // show an ever-staler source commit while the assets moved on.
-if (gh(["api", `repos/${repo}/git/ref/tags/${CANARY_RELEASE_TAG}`]).ok) {
-	ghOrDie(
+if ((await gh(["api", `repos/${repo}/git/ref/tags/${CANARY_RELEASE_TAG}`], "reading the Canary tag")).ok) {
+	await ghOrDie(
 		["api", "-X", "PATCH", `repos/${repo}/git/refs/tags/${CANARY_RELEASE_TAG}`, "-f", `sha=${sha}`, "-F", "force=true"],
 		`moving the ${CANARY_RELEASE_TAG} tag to ${sha.slice(0, 9)}`,
 	);
@@ -111,7 +110,7 @@ if (gh(["api", `repos/${repo}/git/ref/tags/${CANARY_RELEASE_TAG}`]).ok) {
 
 // ── Create or refresh the release ───────────────────────────────────────────
 if (releaseExists) {
-	ghOrDie(
+	await ghOrDie(
 		[
 			"release", "edit", CANARY_RELEASE_TAG, "--repo", repo,
 			"--title", `Canary ${version}`,
@@ -124,7 +123,7 @@ if (releaseExists) {
 		`updating the ${CANARY_RELEASE_TAG} release`,
 	);
 } else {
-	ghOrDie(
+	await ghOrDie(
 		[
 			"release", "create", CANARY_RELEASE_TAG, "--repo", repo,
 			"--target", sha,
@@ -134,30 +133,20 @@ if (releaseExists) {
 			"--latest=false",
 		],
 		`creating the ${CANARY_RELEASE_TAG} release`,
+		{ repeatHung: false },
 	);
 }
 
 // ── Attach the files ────────────────────────────────────────────────────────
 // `--clobber` because the names are stable by design: one link in the app's own refusal
 // message, one link in a bug report, and they keep resolving to the current canary.
-// A 5xx from the upload API is GitHub's, not ours; `--clobber` makes a retry safe.
 for (const asset of uploads) {
-	const args = ["release", "upload", CANARY_RELEASE_TAG, join(artifactDir, asset), "--repo", repo, "--clobber"];
-	let lastError = "";
-	const code = await retryOnNetworkFailure(`uploading ${asset}`, async () => {
-		const result = gh(args);
-		lastError = result.stderr;
-		return { exitCode: result.ok ? 0 : 1, output: result.stderr };
-	}, { sleep: (ms) => Bun.sleep(ms), warn: (message) => console.log(ciWarning(message)) });
-	if (code !== 0) {
-		console.error(`::error::uploading ${asset} failed: ${lastError}`);
-		process.exit(1);
-	}
-	console.log(`Uploaded ${asset}`);
+	const path = join(artifactDir, asset);
+	await ghOrDie(["release", "upload", CANARY_RELEASE_TAG, path, "--repo", repo, "--clobber"], `uploading ${asset}`, { bytes: statSync(path).size });
 }
 
 for (const stale of existing.ok ? existing.stdout.split("\n").filter((name) => name && !uploads.includes(name)) : []) {
-	ghOrDie(["release", "delete-asset", CANARY_RELEASE_TAG, stale, "--repo", repo, "--yes"], `removing ${stale}`);
+	await ghOrDie(["release", "delete-asset", CANARY_RELEASE_TAG, stale, "--repo", repo, "--yes"], `removing ${stale}`);
 	console.log(`Removed ${stale}: this build does not carry it`);
 }
 

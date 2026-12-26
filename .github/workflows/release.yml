@@ -151,7 +151,8 @@ jobs:
   release:
     needs: [prepare, windows-proof, build-macos-arm64, build-macos-x64, build-win-x64, build-linux-x64, build-linux-arm64]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The largest file may take 39 minutes before its upload is given up (scripts/limited-command.ts).
+    timeout-minutes: 60
     # One release publishes at a time. A dry run publishes nothing, so it waits for nobody.
     concurrency:
       group: ${{ needs.prepare.outputs.publish == 'true' && 'release-publish' || format('release-dry-run-{0}', github.run_id) }}

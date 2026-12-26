@@ -35,7 +35,7 @@ async function readStatus(): Promise<CanaryStatus> {
 		const waiting = api<number>(`compare/${liveSha}...${head}`, ".ahead_by");
 		if (waiting > behind.waiting) behind = { liveSha, waiting };
 	}
-	const failed = api<CanaryStatus["failed"]>(`actions/runs/${runId}/jobs?per_page=100`, '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | {name, url: .html_url}]');
+	const failed = api<CanaryStatus["failed"]>(`actions/runs/${runId}/jobs?per_page=100`, '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | {id, name, url: .html_url}]');
 	const runs = api<WorkflowRun[]>("actions/workflows/canary-publish.yml/runs?per_page=50", "[.workflow_runs[] | {id, status, startedAt: .run_started_at}]");
 	const waitedFor = behind.waiting > 0 && failed.length === 0 ? runToWaitFor(runs, runId, Date.now()) : null;
 	return { ...behind, headSha: head, failed, waitedFor, repoUrl: `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repo}` };
