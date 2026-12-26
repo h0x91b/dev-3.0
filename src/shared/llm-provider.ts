@@ -76,7 +76,7 @@ export const DEFAULT_BEDROCK_GEO: BedrockGeo = "global";
  *  dropped on 2026-09-09: no current-generation model has an `apac.` profile,
  *  Bedrock serves that geography as `jp.` (only the 4.x generation, see
  *  `BEDROCK_GEO_GAPS`). */
-export const BEDROCK_GEOS: BedrockGeo[] = ["global", "us", "eu", "jp"];
+export const BEDROCK_GEOS: BedrockGeo[] = ["global", "us", "eu", "jp", "au", "ca"];
 
 /** A stored geo dev3 no longer offers (`apac`, saved before it was dropped)
  *  reads as the default — the settings file is rewritten in place, never moved. */
@@ -92,29 +92,30 @@ const BEDROCK_ANTHROPIC_IDS: Record<string, string> = {
 };
 
 /**
- * Families a geo does NOT serve, per provider — a snapshot of
- * `aws bedrock list-inference-profiles` on 2026-09-09. Advisory only: it marks
- * a row in Settings and never blocks a launch, but it also keeps a family out of
- * the alias-slot pinning below. A family absent from the table counts as served;
- * `global` and `us` carry every current model.
+ * Families a geo does NOT serve, per provider, or with `only` the ones it does. Advisory: it marks a row and never
+ * blocks a launch, but it also keeps a family out of the alias-slot pinning below. A family absent from the table counts
+ * as served. `bedrock-geo-table.test.ts` holds it to the model list dev3 Agent ships.
  */
-const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all">>>> = {
+const FABLE = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"];
+/** `global.` and `us.` only (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21). */
+const CLAUDE_5_6 = ["claude-opus-5-6", "claude-sonnet-5-6"];
+const BEDROCK_GEO_GAPS: Partial<Record<LlmProvider, Partial<Record<BedrockGeo, string[] | "all" | { only: string[] }>>>> = {
 	[LLM_PROVIDER.BedrockClaude]: {
-		// Fable 5.2 was not in that snapshot; it mirrors its family's gaps until re-listed.
-		// Opus 5.6 / Sonnet 5.6 have `global.` and `us.` profiles but none in the EU or Japan
-		// (Claude Code 2.1.354 changelog and Bedrock docs, read 2026-12-21).
-		eu: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"],
-		jp: ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-sonnet-5", "claude-opus-5-6", "claude-sonnet-5-6"],
+		eu: [...FABLE, ...CLAUDE_5_6],
+		jp: [...FABLE, ...CLAUDE_5_6, "claude-opus-4-6", "claude-opus-5", "claude-sonnet-5", "claude-sonnet-5-5"],
+		au: [...FABLE, ...CLAUDE_5_6],
+		ca: { only: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
 	},
-	[LLM_PROVIDER.BedrockCodex]: { eu: "all", jp: "all" },
+	[LLM_PROVIDER.BedrockCodex]: { eu: "all", jp: "all", au: "all", ca: "all" },
 };
 
 /** Whether the derived id for this alias is known to exist in the geo.
  *  True whenever dev3 has no data saying otherwise. */
 export function bedrockModelServedInGeo(provider: LlmProvider | undefined, model: string, geo: BedrockGeo): boolean {
 	const gaps = provider ? BEDROCK_GEO_GAPS[provider]?.[geo] : undefined;
-	if (!gaps) return true;
-	return gaps === "all" ? false : !gaps.includes(resolveFamily(model));
+	if (!gaps || gaps === "all") return !gaps;
+	const family = resolveFamily(model);
+	return Array.isArray(gaps) ? !gaps.includes(family) : gaps.only.includes(family);
 }
 
 /**
@@ -473,10 +474,10 @@ export const AWS_REGION_SUGGESTIONS = [
 	"ap-northeast-1", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2",
 ];
 
-/** Whether AWS takes a `<geo>.` model id from this AWS region: a US, EU or Japan profile is called from inside its
+/** Whether AWS takes a `<geo>.` model id from this AWS region: every profile but `global.` is called from inside its
  *  own geography, `global.` from anywhere. An unknown region counts as fine. */
 export function awsRegionFitsGeo(region: string | undefined, geo: BedrockGeo): boolean {
-	const own: Partial<Record<BedrockGeo, RegExp>> = { us: /^(us-(east|west)|ca)-/, eu: /^eu-/, jp: /^ap-northeast-[13]$/ };
+	const own: Partial<Record<BedrockGeo, RegExp>> = { us: /^(us-(east|west)|ca)-/, eu: /^eu-/, jp: /^ap-northeast-[13]$/, au: /^ap-southeast-[24]$/, ca: /^ca-/ };
 	return !region?.trim() || (own[geo]?.test(region.trim()) ?? true);
 }
 

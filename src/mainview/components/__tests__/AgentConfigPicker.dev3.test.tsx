@@ -164,7 +164,7 @@ describe("AgentConfigPicker — dev3", () => {
 			expect(await screen.findByLabelText("Effort")).toHaveTextContent("High");
 			await user.click(screen.getByRole("button", { name: "Favorites" }));
 			await user.click(await screen.findByRole("menuitem", { name: /Save as favorite/ }));
-			expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high");
+			expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high", "acct-work");
 			const saved = screen.getByRole("menuitemradio", { name: /Fable 5 · Never ask · Low/ });
 			expect(saved).toHaveAttribute("aria-checked", "false");
 			await user.click(saved);

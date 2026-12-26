@@ -26,7 +26,7 @@ export function providerFailureHint(t: TFunction, locale: string, failure: Harne
 		case "sign-in": return failure.credential === "api_key" ? t("harness.failureKeyHint") : t("harness.failureSignInHint");
 		case "renewal": return t("harness.failureRenewalHint");
 		case "account-changed": return t("harness.failureChangedHint");
-		case "access": return t("harness.failureAccessHint");
+		case "access": return failure.provider === "amazon-bedrock" ? t("harness.failureBedrockAccessHint") : t("harness.failureAccessHint");
 		case "rate-limit": return t("harness.failureRateHint");
 		case "usage-limit": return t("harness.failureUsageHint", { provider });
 	}

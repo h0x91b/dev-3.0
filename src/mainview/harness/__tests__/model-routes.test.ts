@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, onePerRegionModel, otherModelRegions, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -64,4 +64,22 @@ it("numbers accounts with one label even when their emails differ, as streamer m
 	const twin = (id: string) => ({ id, label: "ChatGPT", email: `${id}@example.test`, signedIn: true });
 	const accounts = [twin("1"), { ...twin("2"), label: "Work" }, twin("3")];
 	expect(accounts.map((account) => accountOrdinal(accounts, account))).toEqual([1, null, 2]);
+});
+
+describe("a Bedrock model in several regions", () => {
+	const bedrock = (id: string, name: string) => option(`amazon-bedrock/${id}`, name);
+	const models = [bedrock("anthropic.claude-opus-5-5", "Claude Opus 5.5"), bedrock("us.anthropic.claude-opus-5-5", "Claude Opus 5.5 (US)"), bedrock("global.anthropic.claude-opus-5-5", "Claude Opus 5.5 (Global)"), bedrock("global.anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5 (Global)"), bedrock("us.anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5 (US)")];
+	const entries = modelEntries([C, list("aws", [key("amazon-bedrock")], models)], null);
+
+	it("takes one row, stays in the region the user is in, and loses no region", () => {
+		const ids = (current: string | null) => onePerRegionModel(entries, current ? find(entries, current) : null).map(({ option: { id } }) => id);
+		expect(ids(null)).toEqual(["claude-opus-5-6", "global.anthropic.claude-opus-5-5", "global.anthropic.claude-sonnet-5-5"]);
+		expect(ids("us.anthropic.claude-opus-5-5")).toEqual(["claude-opus-5-6", "us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-5-5"]);
+		expect(regionEntries(entries, find(entries, "us.anthropic.claude-opus-5-5")).map(({ geo }) => geo)).toEqual(["global", "us", null]);
+		expect(regionEntries(entries, find(entries, "claude-opus-5-6"))).toEqual([]);
+	});
+
+	it("offers a refused model's other regions, never another model", () => {
+		expect(otherModelRegions(models, { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-5" }).map(({ model }) => model.id)).toEqual(["global.anthropic.claude-opus-5-5"]);
+	});
 });

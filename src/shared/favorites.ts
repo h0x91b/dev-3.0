@@ -18,8 +18,11 @@ export const MAX_FAVORITES = 10;
 /** A dev3 effort as a favorite keys it: `null`/`undefined` (Default, or not dev3) both mean none. */
 export type FavoriteEffort = HarnessThinkingLevel | null | undefined;
 
-function samePair(f: FavoriteAgentConfig, agentId: string, configId: string, effort: FavoriteEffort): boolean {
-	return f.agentId === agentId && f.configId === configId && (f.harnessThinkingLevel ?? null) === (effort ?? null);
+/** The account a favorite launches on (`FavoriteAgentConfig.account`); `null`/`undefined` leave it to the launch. */
+export type FavoriteAccount = string | null | undefined;
+
+function samePair(f: FavoriteAgentConfig, agentId: string, configId: string, effort: FavoriteEffort, account: FavoriteAccount): boolean {
+	return f.agentId === agentId && f.configId === configId && (f.harnessThinkingLevel ?? null) === (effort ?? null) && (f.account ?? null) === (account ?? null);
 }
 
 /** True when `(agentId, configId, effort)` is already a favorite. */
@@ -28,8 +31,9 @@ export function isFavorite(
 	agentId: string,
 	configId: string,
 	effort?: FavoriteEffort,
+	account?: FavoriteAccount,
 ): boolean {
-	return favorites.some((f) => samePair(f, agentId, configId, effort));
+	return favorites.some((f) => samePair(f, agentId, configId, effort, account));
 }
 
 /**
@@ -46,11 +50,12 @@ export function toggleFavorite(
 	configId: string,
 	now: number,
 	effort?: FavoriteEffort,
+	account?: FavoriteAccount,
 ): FavoriteAgentConfig[] {
-	if (isFavorite(favorites, agentId, configId, effort)) {
-		return favorites.filter((f) => !samePair(f, agentId, configId, effort));
+	if (isFavorite(favorites, agentId, configId, effort, account)) {
+		return favorites.filter((f) => !samePair(f, agentId, configId, effort, account));
 	}
-	const entry: FavoriteAgentConfig = { agentId, configId, uses: 0, lastUsedAt: now, ...(effort ? { harnessThinkingLevel: effort } : {}) };
+	const entry: FavoriteAgentConfig = { agentId, configId, uses: 0, lastUsedAt: now, ...(effort ? { harnessThinkingLevel: effort } : {}), ...(account ? { account } : {}) };
 	if (favorites.length < MAX_FAVORITES) return [...favorites, entry];
 
 	// Full: evict the weakest existing entry (min uses, tie min lastUsedAt).
@@ -77,11 +82,13 @@ function launchedFavorite(
 	agentId: string,
 	configId: string,
 	effort: FavoriteEffort,
+	account: FavoriteAccount,
 ): FavoriteAgentConfig | undefined {
-	return (
-		favorites.find((f) => samePair(f, agentId, configId, effort)) ??
-		orderFavorites(favorites).find((f) => samePair(f, agentId, f.configId, effort) && sameModelOtherProvider(f.configId, configId))
-	);
+	const on = (wanted: FavoriteAccount) =>
+		favorites.find((f) => samePair(f, agentId, configId, effort, wanted)) ??
+		orderFavorites(favorites).find((f) => samePair(f, agentId, f.configId, effort, wanted) && sameModelOtherProvider(f.configId, configId));
+	// One that names no account counts a launch on any; one that names another account does not.
+	return on(account) ?? (account ? on(null) : undefined);
 }
 
 /**
@@ -95,8 +102,9 @@ export function recordFavoriteUsage(
 	configId: string,
 	now: number,
 	effort?: FavoriteEffort,
+	account?: FavoriteAccount,
 ): FavoriteAgentConfig[] {
-	const launched = launchedFavorite(favorites, agentId, configId, effort);
+	const launched = launchedFavorite(favorites, agentId, configId, effort, account);
 	if (!launched) return favorites;
 	return favorites.map((f) => (f === launched ? { ...f, uses: f.uses + 1, lastUsedAt: now } : f));
 }
@@ -125,6 +133,7 @@ export function sanitizeFavorites(raw: unknown): FavoriteAgentConfig[] | undefin
 			uses: typeof r.uses === "number" && r.uses >= 0 ? r.uses : 0,
 			lastUsedAt: typeof r.lastUsedAt === "number" && r.lastUsedAt >= 0 ? r.lastUsedAt : 0,
 			...(isHarnessThinkingLevel(r.harnessThinkingLevel) ? { harnessThinkingLevel: r.harnessThinkingLevel } : {}),
+			...(typeof r.account === "string" && r.account ? { account: r.account } : {}),
 		});
 		if (out.length >= MAX_FAVORITES) break;
 	}

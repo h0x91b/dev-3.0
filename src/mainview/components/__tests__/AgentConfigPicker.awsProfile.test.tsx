@@ -104,6 +104,46 @@ describe("AgentConfigPicker — AWS profile", () => {
 		expect(api.request.listAgentAccounts).not.toHaveBeenCalled();
 	});
 
+	it("offers the user's Bedrock accounts, and puts the picked one on the agent with its own AWS files", async () => {
+		vi.mocked(api.request.listBedrockAccounts).mockResolvedValue([
+			{ id: "1", name: "Work", awsProfile: "work", region: "eu-west-1", awsFiles: { AWS_CONFIG_FILE: "/w" } },
+			{ id: "2", name: "Mine", awsProfile: "og-aws-claude-code" },
+		] as never);
+		vi.mocked(api.request.addAgentAwsProfile).mockResolvedValueOnce({ name: "Work" });
+		const onPick = vi.fn();
+		render(<Harness agentId="claude-bedrock" onPick={onPick} />);
+		await waitFor(() => expect(onPick).toHaveBeenLastCalledWith("sandbox"));
+		fireEvent.click(awsSelect()!);
+		fireEvent.click(await screen.findByRole("option", { name: /^Work/ }));
+		await waitFor(() => expect(onPick).toHaveBeenLastCalledWith("Work"));
+		expect(api.request.addAgentAwsProfile).toHaveBeenLastCalledWith({ agentId: "claude-bedrock", profile: { name: "Work", awsProfile: "work", region: "eu-west-1", awsFiles: { AWS_CONFIG_FILE: "/w" } } });
+		fireEvent.click(awsSelect()!);
+		// The agent has this account's profile already: one row, under the agent's own name for it.
+		expect(screen.queryByRole("option", { name: /^Mine/ })).toBeNull();
+		vi.mocked(api.request.listBedrockAccounts).mockResolvedValue([]);
+	});
+
+	it("puts a favorite's own AWS account on the launch, and leaves the account alone for one that is gone", async () => {
+		const onPick = vi.fn();
+		function Launch({ account }: { account: string }) {
+			return (
+				<I18nProvider>
+					<AgentConfigPicker idPrefix="t" agents={[bedrockAgent]} agentId="claude-bedrock" configId="auto" onChange={() => {}} bedrockProfile="sandbox" onBedrockProfileChange={onPick} showFavorites favorites={[{ agentId: "claude-bedrock", configId: "auto", uses: 1, lastUsedAt: 1, account }]} />
+				</I18nProvider>
+			);
+		}
+		const apply = async () => {
+			fireEvent.click(document.getElementById("t-favorites")!);
+			fireEvent.click(await screen.findByRole("menuitemradio"));
+		};
+		const { rerender } = render(<Launch account="gone" />);
+		await apply();
+		expect(onPick).not.toHaveBeenCalled();
+		rerender(<Launch account="og" />);
+		await apply();
+		expect(onPick).toHaveBeenLastCalledWith("og");
+	});
+
 	it("keeps the picked model region with the launch, saves it in a favorite, and drops it for a favorite without one", async () => {
 		const picks: string[] = [];
 		const toggled = vi.fn();
@@ -133,7 +173,7 @@ describe("AgentConfigPicker — AWS profile", () => {
 		expect(picks[picks.length - 1]).toBe("auto|geo=us");
 		fireEvent.click(document.getElementById("t-favorites")!);
 		fireEvent.click(await screen.findByText(/save/i));
-		expect(toggled).toHaveBeenLastCalledWith("claude-bedrock", "auto|geo=us", null);
+		expect(toggled).toHaveBeenLastCalledWith("claude-bedrock", "auto|geo=us", null, null);
 		if (!screen.queryByRole("menuitemradio")) fireEvent.click(document.getElementById("t-favorites")!);
 		fireEvent.click(await screen.findByRole("menuitemradio"));
 		expect(picks[picks.length - 1]).toBe("auto");

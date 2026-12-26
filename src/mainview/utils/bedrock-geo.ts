@@ -6,11 +6,14 @@ const LABEL_KEYS: Record<BedrockGeo, TranslationKey> = {
 	us: "bedrockGeo.us",
 	eu: "bedrockGeo.eu",
 	jp: "bedrockGeo.jp",
+	au: "bedrockGeo.au",
+	ca: "bedrockGeo.ca",
 };
 
 /** What the user reads for a Bedrock geography. */
-export function bedrockGeoLabel(geo: BedrockGeo): string {
-	return translate(LABEL_KEYS[geo]);
+export function bedrockGeoLabel(geo: string | null): string {
+	if (geo === null) return translate("bedrockGeo.none");
+	return geo in LABEL_KEYS ? translate(LABEL_KEYS[geo as BedrockGeo]) : geo.toUpperCase();
 }
 
 /** A preset's name, with the model region its launch picked. */
