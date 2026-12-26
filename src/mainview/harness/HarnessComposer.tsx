@@ -900,15 +900,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const current = textRef.current;
 		const known = uploadCaret.current?.text === current ? uploadCaret.current.caret : inputRef.current?.selectionEnd;
 		const caret = Math.min(known ?? current.length, current.length);
-		const at = sending ? current.length : caret;
 		// Typed since the pick and now inside a word: the path goes to the end, the caret stays.
-		const midWord = typedSinceAttach.current && /\S$/.test(current.slice(0, at));
-		const end = midWord ? current.length : at;
+		const midWord = typedSinceAttach.current && /\S$/.test(current.slice(0, caret));
+		const at = sending || midWord ? current.length : caret;
 		// In the page at once: React moves the caret to the end, and a key could be pressed before a later frame.
-		const afterPath = flushSync(() => typePath(paths, end, end));
+		const afterPath = flushSync(() => typePath(paths, at, at));
 		const caretAt = midWord ? caret : afterPath;
 		if (midWord) setCaret(caretAt);
 		uploadCaret.current = { text: textRef.current, caret: caretAt };
+		// The next file must not take this path for a word being typed.
+		typedSinceAttach.current = midWord;
 		// An upload ends on its own time: it takes the keyboard only from the box, its button or an idle page.
 		const box = inputRef.current;
 		const active = document.activeElement;
@@ -1138,6 +1139,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const clearDraft = () => {
 		// In the page at once: a key pressed before a later commit would bring the sent text back.
 		const browsing = flushSync(endBrowse);
+		const box = inputRef.current;
+		const caret = box && document.activeElement === box ? box.selectionStart : null;
+		const { length } = textRef.current;
 		if (!browsing) flushSync(() => {
 			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
 			cutFromBox(text);
@@ -1145,6 +1149,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
 		});
+		// The caret stays in what is still being typed behind the sent text.
+		if (!browsing && box && caret !== null) {
+			const at = Math.max(0, caret - (length - textRef.current.length));
+			box.setSelectionRange(at, at);
+		}
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
 

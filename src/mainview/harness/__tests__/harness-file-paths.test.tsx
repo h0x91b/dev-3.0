@@ -143,12 +143,16 @@ describe("attaching a file that is not a picture", () => {
 		}));
 		await renderView();
 		type("hello");
+		input().focus();
 		input().setSelectionRange(2, 2);
 		fireEvent.click(send());
 		pick(pdf());
 		await waitFor(() => expect(input().value).toBe(`hello ${PATH} `));
+		type(`hello ${PATH} summari`);
+		input().setSelectionRange(10, 10);
 		await act(async () => sent());
-		await waitFor(() => expect(input().value).toBe(` ${PATH} `));
+		await waitFor(() => expect(input().value).toBe(` ${PATH} summari`));
+		expect(input().selectionStart).toBe(5);
 		expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "hello" });
 	});
 
@@ -158,11 +162,11 @@ describe("attaching a file that is not a picture", () => {
 		input().focus();
 		pick(pdf());
 		type("please summari");
-		input().setSelectionRange(14, 14);
+		input().setSelectionRange(11, 11);
 		await waitFor(() => expect(uploads.count()).toBe(1));
 		await uploads.land();
 		expect(input().value).toBe(`please summari ${PATH} `);
-		expect(input().selectionStart).toBe(14);
+		expect(input().selectionStart).toBe(11);
 	});
 
 	it("keeps a path that landed while the chat was left during a send", async () => {
