@@ -82,7 +82,7 @@ describe("Tab in the dev3 Agent composer while no run works", () => {
 		fireEvent.keyDown(box(), { key: "Enter", code: "Enter" });
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledTimes(2));
 		const [[byTab], [byEnter]] = request.sendHarnessMessage.mock.calls;
-		const expected = { projectId: "p1", taskId: "t1", text: "go on", ...("hibernated" in props ? { wake: true } : {}) };
+		const expected = { projectId: "p1", taskId: "t1", text: "go on", sendId: expect.any(String), ...("hibernated" in props ? { wake: true } : {}) };
 		expect(byTab).toEqual({ ...expected, later: true });
 		expect(byEnter).toEqual(expected);
 		expect(request.queueHarnessMessage).not.toHaveBeenCalled();
