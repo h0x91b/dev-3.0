@@ -8,7 +8,7 @@ const CLONE_NOFOLLOW = 1;
 
 // clonefile(2) blocks its thread; here that is never the host's event loop.
 // Bundled to dist/workers by scripts/build-cli.ts.
-function run({ src, dst }: ClonefileJob): ClonefileReply {
+function run({ src, dst, drafts }: ClonefileJob): ClonefileReply {
 	const lib = dlopen("libSystem.B.dylib", {
 		clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
 	});
@@ -18,7 +18,7 @@ function run({ src, dst }: ClonefileJob): ClonefileReply {
 	};
 	try {
 		// A link given as the source stands for what it points to; one inside the tree stays a link.
-		if (statSync(src).isDirectory()) cloneFolder(src, dst, clone(CLONE_NOFOLLOW));
+		if (statSync(src).isDirectory()) cloneFolder(src, dst, drafts, clone(CLONE_NOFOLLOW));
 		else clone(0)(src, dst);
 		return { ok: true };
 	} finally {

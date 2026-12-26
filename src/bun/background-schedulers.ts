@@ -5,6 +5,7 @@ import { startScheduledMessageScheduler, stopScheduledMessageScheduler } from ".
 import { startAgentExitProbe, stopAgentExitProbe } from "./agent-exit-probe";
 import { startTaskKeepAliveScheduler, stopTaskKeepAliveScheduler } from "./task-keep-alive-scheduler";
 import { startWorktreeCleanupScheduler, stopWorktreeCleanupScheduler } from "./worktree-cleanup-scheduler";
+import { retryPendingArchives } from "./conversation-archive";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { startLeftoverSweepScheduler, stopLeftoverSweepScheduler } from "./leftover-sweep-scheduler";
 import { startLogArchiveScheduler, stopLogArchiveScheduler } from "./log-archive-scheduler";
@@ -29,6 +30,8 @@ export interface BackgroundSchedulerOptions {
 	hasPeers?: () => boolean;
 }
 
+const ARCHIVE_RETRY_DELAY_MS = 2 * 60_000;
+let archivesRetried = false;
 let clockJobsRunning = false;
 let ownershipTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -51,6 +54,11 @@ function startClockJobs(): void {
 	startLogArchiveScheduler();
 	// Removes temporary files a killed dev3 left behind. First pass ten minutes after boot.
 	startLeftoverSweepScheduler();
+	if (!archivesRetried) {
+		archivesRetried = true;
+		// Conversations of finished tasks that could not be archived before the last quit; off the startup path.
+		setTimeout(() => void retryPendingArchives(), ARCHIVE_RETRY_DELAY_MS).unref?.();
+	}
 	// Task Watch notices to opted-in coordinators; one process only, or every notice goes out twice.
 	startTaskWatchWake({ targets: wakeTargetsFromSnapshot, changeFeeds: [watchMemoryChangeFeed, onAgentTurnEnded] });
 }

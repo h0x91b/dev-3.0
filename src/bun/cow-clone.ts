@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Worker } from "node:worker_threads";
+import { CLONE_DRAFTS } from "./clone-tree";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { traceJob } from "./stall-breadcrumbs";
@@ -181,6 +182,8 @@ function describeFailure(cmd: string, outcome: RunOutcome): string {
 export interface ClonefileJob {
 	src: string;
 	dst: string;
+	/** Where a folder is put together before it becomes `dst`. */
+	drafts: string;
 }
 
 export type ClonefileReply = { ok: true } | { ok: false; error: string };
@@ -225,7 +228,7 @@ function runClonefileWorker(path: string, job: ClonefileJob): Promise<ClonefileR
 }
 
 /** clonefile(2) off the host thread; false means "fall through to cp -cR". */
-async function tryClonefile(src: string, dst: string): Promise<boolean> {
+async function tryClonefile(src: string, dst: string, drafts: string): Promise<boolean> {
 	const path = clonefileWorkerPath;
 	if (!path || !existsSync(path)) {
 		if (path && !warnedMissingWorker) {
@@ -234,7 +237,7 @@ async function tryClonefile(src: string, dst: string): Promise<boolean> {
 		}
 		return false;
 	}
-	const reply = await runClonefileWorker(path, { src, dst });
+	const reply = await runClonefileWorker(path, { src, dst, drafts });
 	if (!reply.ok) log.debug("clonefile failed, falling back", { error: reply.error });
 	return reply.ok;
 }
@@ -295,10 +298,10 @@ async function cloneSingle(
 		};
 	}
 
-	return withCloneSlot(() => traceJob("worktree clone", () => copyIntoPlace(src, dst, relativePath, start)));
+	return withCloneSlot(() => traceJob("worktree clone", () => copyIntoPlace(src, dst, `${destRoot}/${CLONE_DRAFTS}`, relativePath, start)));
 }
 
-async function copyIntoPlace(src: string, dst: string, relativePath: string, start: number): Promise<CloneResult> {
+async function copyIntoPlace(src: string, dst: string, drafts: string, relativePath: string, start: number): Promise<CloneResult> {
 	// Prepare destination
 	await ensureParent(dst);
 	await removePath(dst);
@@ -316,7 +319,7 @@ async function copyIntoPlace(src: string, dst: string, relativePath: string, sta
 
 	if (isMacOS()) {
 		// 1. Try clonefile(2), in a worker thread
-		if (await tryClonefile(src, dst)) {
+		if (await tryClonefile(src, dst, drafts)) {
 			const ms = Math.round(performance.now() - start);
 			log.info("Cloned via clonefile(2)", { path: relativePath, ms });
 			return { path: relativePath, method: "clonefile", durationMs: ms };
@@ -632,9 +635,13 @@ export async function clonePaths(
 	const uniquePaths = [...new Set(expandedPaths)];
 
 	const refusals = uniquePaths.length > 0 ? await findRefusals(sourceRoot, destRoot, uniquePaths) : new Map();
+	const forgetDrafts = () => rm(`${destRoot}/${CLONE_DRAFTS}`, { recursive: true, force: true }).catch(() => {});
+	// Those of an app that was killed here earlier.
+	if (isMacOS()) await forgetDrafts();
 	const results = await Promise.all(
 		uniquePaths.map((p) => cloneSingle(sourceRoot, destRoot, p, refusals)),
 	);
+	if (isMacOS()) await forgetDrafts();
 
 	const totalMs = results.reduce((sum, r) => Math.max(sum, r.durationMs), 0);
 	const failures = results.filter((r) => r.error);
