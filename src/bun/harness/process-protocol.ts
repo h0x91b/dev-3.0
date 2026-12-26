@@ -36,7 +36,8 @@ export type ToThread =
 	| { thread: number; op: "terminate" };
 export type FlagChange = { op: "flag" } & FlagRef;
 
-export type HostToLink = ToThread | FlagChange;
+/** `heard`: the main thread is through with the last batch. */
+export type HostToLink = ToThread | FlagChange | { op: "heard" };
 export type LinkToHost =
 	| { type: "thread"; thread: number; event: "message" | "error" | "exit"; value?: unknown }
 	/** `failed`: it ended before it ran anything. */

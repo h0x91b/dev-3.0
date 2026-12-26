@@ -295,7 +295,7 @@ export const METER_CUT = "dev3_meter_cut";
  */
 export type HarnessSteerCancelOutcome = "cancelled" | "taken" | "not-running";
 
-/** A pi session event, projected to plain data (`projectSessionEvent`). */
+/** A pi session event, as `host-event.ts` lets it out. */
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
