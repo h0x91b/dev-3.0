@@ -16,10 +16,10 @@ import {
 } from "../shared/terminal-backend-identity";
 import { createLogger } from "./logger";
 import { DEV3_HOME, OPS_DIR } from "./paths";
-import { serializeTaskIndex, taskIndexPath } from "../shared/task-context-index";
+import { stampTaskIndex, taskIndexOf, taskIndexPath } from "../shared/task-context-index";
 import { atomicWriteFile } from "./atomic-write";
 import { shareBoardWrite, type UnsavedBoard } from "./board-change-queue";
-import { readBoard, resetBoardCache, writeBoard } from "./board-file-cache";
+import { readBoard, resetBoardCache, tasksInMemory, writeBoard, type WrittenBoard } from "./board-file-cache";
 import { detectClonePaths } from "./cow-clone";
 import { withFileLock } from "./file-lock";
 import { persistTaskBlobs, splitTaskBlobs } from "./task-blobs";
@@ -156,24 +156,36 @@ interface FileCacheEntry<T> extends FileIdentity {
 
 const projectsCache = new Map<string, FileCacheEntry<Project>>();
 const virtualProjectsCache = new Map<string, FileCacheEntry<Project>>();
-const legacyHarnessCache = new Map<string, FileCacheEntry<Task>>();
+const legacyHarnessCache = new Map<string, FileIdentity & { legacy: LegacyHarnessFile }>();
+/** Boards as {@link writeTasks} left them: no task of theirs holds anything for its sidecar. */
+const splitBoards = new WeakSet<readonly Task[]>();
+/** Boards with no dev3 task to complete and no dangling column, by the columns they were checked against. */
+const soundBoards = new WeakMap<readonly Task[], string>();
+/** The CLI index of the board last saved to a file: a status change alters none of its rows. */
+const indexedBoards = new Map<string, { tasks: readonly Task[]; index: Buffer }>();
+/** The board whose dev3 tasks the push seam knows, per project. */
+const rememberedBoards = new Map<string, readonly Task[]>();
 
 function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
 }
 
 /** The stat is synchronous for the reason given at `identityOf` in board-file-cache.ts. */
+function fileIdentity(file: string): FileIdentity | null {
+	try {
+		const { mtimeNs, size, ino } = statSync(file, { bigint: true });
+		return { mtimeNs, size, ino };
+	} catch {
+		return null;
+	}
+}
+
 function cacheLookup<T>(
 	cache: Map<string, FileCacheEntry<T>>,
 	file: string,
 ): { hit: T[] | null; stat: FileIdentity | null } {
-	let fileStat: FileIdentity;
-	try {
-		const st = statSync(file, { bigint: true });
-		fileStat = { mtimeNs: st.mtimeNs, size: st.size, ino: st.ino };
-	} catch {
-		return { hit: null, stat: null };
-	}
+	const fileStat = fileIdentity(file);
+	if (!fileStat) return { hit: null, stat: null };
 	const entry = cache.get(file);
 	if (entry && sameFileIdentity(entry, fileStat)) {
 		return { hit: entry.value.map((item) => ({ ...item })), stat: fileStat };
@@ -186,6 +198,8 @@ export function _resetDataCaches(): void {
 	projectsCache.clear();
 	virtualProjectsCache.clear();
 	legacyHarnessCache.clear();
+	indexedBoards.clear();
+	rememberedBoards.clear();
 	resetBoardCache();
 }
 
@@ -842,13 +856,15 @@ function needsDev3ChoiceBackfill(task: Task): boolean {
 /** Replaces such rows by ones with the variant their legacy files describe; an account already on the task stays. */
 function backfillDev3Choices(tasks: Task[], choiceOf: (taskId: string) => LegacyHarnessChoice): number {
 	let count = 0;
-	tasks.forEach((task, i) => {
-		if (!needsDev3ChoiceBackfill(task)) return;
+	// A plain loop, as below: every change goes through all tasks here.
+	for (let i = 0; i < tasks.length; i++) {
+		const task = tasks[i];
+		if (!needsDev3ChoiceBackfill(task)) continue;
 		const { configId, accountId, accountLabel } = choiceOf(task.id);
 		const takesAccount = !task.accountId && accountId;
 		tasks[i] = { ...task, configId, ...(takesAccount ? { accountId, ...(accountLabel ? { accountLabel } : {}) } : {}) };
 		count++;
-	});
+	}
 	return count;
 }
 
@@ -867,6 +883,7 @@ export function importLegacyHarnessRecords(
 	choiceOf: (taskId: string) => LegacyHarnessChoice | null = () => null,
 ): { imported: Task[]; toStamp: string[] } {
 	const pending = legacy.filter((record) => record && typeof record.id === "string" && !record.importedAt);
+	if (pending.length === 0) return { imported: [], toStamp: [] };
 	const onBoard = new Set(board.map((task) => task.id));
 	const groupsBySeq = new Map<number, Set<string | null>>();
 	for (const task of board) groupsBySeq.set(task.seq, (groupsBySeq.get(task.seq) ?? new Set()).add(task.groupId ?? null));
@@ -913,18 +930,16 @@ function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
 	return { records: Array.isArray(records) ? (records as LegacyHarnessRecord[]) : [], needsEnvelope: false };
 }
 
-/**
- * The legacy harness file, or null without one. A pure read goes through the stat cache and never learns the shape
- * (it never writes); a mutator's read is fresh, so `needsEnvelope` is only meaningful there.
- */
-async function readLegacyHarnessFile(project: Project, fresh: boolean): Promise<LegacyHarnessFile | null> {
+/** The legacy harness file, or null without one. Parsed once per state of the file: every board change asks for it. */
+async function readLegacyHarnessFile(project: Project): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
-	const { hit, stat: st } = cacheLookup(legacyHarnessCache, file);
-	if (hit && !fresh) return { records: hit as LegacyHarnessRecord[], needsEnvelope: false };
-	if (!st) return null;
+	const stat = fileIdentity(file);
+	if (!stat) return null;
+	const known = legacyHarnessCache.get(file);
+	if (known && sameFileIdentity(known, stat)) return known.legacy;
 	try {
 		const legacy = parseLegacyHarnessFile(await readFile(file, "utf8"));
-		legacyHarnessCache.set(file, { ...st, value: legacy.records.map((record) => ({ ...record })) });
+		legacyHarnessCache.set(file, { ...stat, legacy });
 		return legacy;
 	} catch (err) {
 		// Never imported, never rewritten: the file stays as it is for the user to repair.
@@ -958,16 +973,18 @@ async function rawLoadTasks(
 ): Promise<Task[]> {
 	const unsaved = options?.unsaved;
 	const board = unsaved?.tasks ? { tasks: unsaved.tasks, dirty: false } : await readTaskFile(project, options);
-	const legacy = await readLegacyHarnessFile(project, !!options?.persistMigrations);
+	const legacy = await readLegacyHarnessFile(project);
 	const choiceOf = legacyHarnessChoiceReader(project);
 	const { imported, toStamp } = legacy
 		? importLegacyHarnessRecords(board.tasks, legacy.records, choiceOf)
 		: { imported: [], toStamp: [] };
 	backfillTaskFields(imported);
-	const tasks = [...board.tasks, ...imported];
+	const tasks = board.tasks.concat(imported);
 	let dirty = board.dirty || (imported.length > 0 && !!options?.persistMigrations);
 	// Persisted reads only: a pure read never transforms cached values. Done once, since a backfilled row parses.
-	if (options?.persistMigrations) {
+	const columns = Array.isArray(project.customColumns) ? project.customColumns.map((column) => column.id) : null;
+	const sound = imported.length === 0 && soundBoards.get(board.tasks) === String(columns);
+	if (options?.persistMigrations && !sound) {
 		const backfilled = backfillDev3Choices(tasks, choiceOf);
 		if (backfilled > 0) {
 			log.info("Gave dev3 tasks without a mode their legacy variant", { projectId: project.id, count: backfilled });
@@ -986,14 +1003,15 @@ async function rawLoadTasks(
 	// reads never transform a value; the renderer falls
 	// back defensively regardless. Guarded on a real customColumns array so a
 	// partially-built project object can never wipe valid assignments.
-	if (options?.persistMigrations && Array.isArray(project.customColumns)) {
-		const validCustomColumnIds = new Set(project.customColumns.map((c) => c.id));
+	if (options?.persistMigrations && !sound && columns) {
+		const validCustomColumnIds = new Set(columns);
 		let danglingCount = 0;
-		tasks.forEach((t, i) => {
-			if (t.customColumnId == null || validCustomColumnIds.has(t.customColumnId)) return;
+		for (let i = 0; i < tasks.length; i++) {
+			const t = tasks[i];
+			if (t.customColumnId == null || validCustomColumnIds.has(t.customColumnId)) continue;
 			tasks[i] = { ...t, customColumnId: null };
 			danglingCount++;
-		});
+		}
 		if (danglingCount > 0) {
 			log.info("Cleared dangling customColumnId on tasks", { projectId: project.id, count: danglingCount });
 			dirty = true;
@@ -1001,18 +1019,42 @@ async function rawLoadTasks(
 	}
 
 	if (dirty && options?.persistMigrations) await rawSaveTasks(project, tasks, unsaved);
+	else if (options?.persistMigrations) soundBoards.set(board.tasks, String(columns));
 	// tasks.json first: a crash in between finds the records already on the board and only stamps them.
 	if ((toStamp.length > 0 || legacy?.needsEnvelope) && options?.persistMigrations) {
 		await unsaved?.flush();
 		await stampLegacyHarnessRecords(project, toStamp);
 	}
-	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
+	// What a shared write has not saved yet is remembered by the save.
+	if (!unsaved?.tasks) rememberDev3Tasks(project, board.tasks, imported);
 	return tasks;
+}
+
+function rememberDev3Tasks(project: Project, board: readonly Task[], imported: readonly Task[] = []): void {
+	if (imported.length === 0 && rememberedBoards.get(project.id) === board) return;
+	rememberHarnessTaskIds(project.id, [...board, ...imported].filter(isDev3Variant).map((task) => task.id));
+	if (imported.length === 0) rememberedBoards.set(project.id, board);
+	else rememberedBoards.delete(project.id);
+}
+
+function isSound(task: Task, columns: string): boolean {
+	return !needsDev3ChoiceBackfill(task) && (task.customColumnId == null || columns.split(",").includes(task.customColumnId));
+}
+
+/** Notes who is on the board just saved, for the push seam, and answers the CLI's index of it. */
+function taskIndex(project: Project, file: string, { tasks, changed }: WrittenBoard, before: readonly Task[] | undefined): Buffer {
+	const known = indexedBoards.get(file);
+	const same = known && known.tasks === before && changed?.every((i) => tasks[i].seq === known.tasks[i].seq && tasks[i].agentId === known.tasks[i].agentId);
+	if (same && rememberedBoards.get(project.id) === before) rememberedBoards.set(project.id, tasks);
+	else rememberDev3Tasks(project, tasks);
+	const index = same ? known.index : taskIndexOf(tasks);
+	indexedBoards.set(file, { tasks, index });
+	return index;
 }
 
 async function rawSaveTasks(project: Project, tasks: Task[], unsaved?: UnsavedBoard): Promise<void> {
 	if (!unsaved) return writeTasks(project, tasks);
-	const saved = [...tasks];
+	const saved = tasks.slice();
 	unsaved.put(saved, () => writeTasks(project, saved));
 }
 
@@ -1026,22 +1068,26 @@ async function writeTasks(project: Project, tasks: Task[]): Promise<void> {
 
 	// Cold per-task payload goes to its sidecar BEFORE tasks.json loses it, so a
 	// crash between the two writes duplicates data rather than dropping it.
-	const split = splitTaskBlobs(tasks);
+	const known = tasksInMemory(file);
+	const split = splitTaskBlobs(tasks, known && splitBoards.has(known) ? known : undefined);
 	if (split.changed) await persistTaskBlobs(project, split.blobs);
 
 	// Compact, not pretty-printed: indentation alone was 3.5 MB of the largest
 	// 13.9 MB file. JSON.parse is indifferent to it, so every older app version
 	// reads the file exactly as before.
-	await writeBoard(file, split.tasks, normalizeTasks);
+	const written = await writeBoard(file, split.tasks, normalizeTasks);
+	splitBoards.add(written.tasks);
+	const columns = known && soundBoards.get(known);
+	if (columns !== undefined && written.changed?.every((i) => isSound(written.tasks[i], columns))) soundBoards.set(written.tasks, columns);
+	const index = taskIndex(project, file, written, known);
 	// Publish under the same board lock. A crash or older writer leaves a stale
 	// index that readers reject by file identity.
 	try {
-		await atomicWriteFile(taskIndexPath(file), serializeTaskIndex(file, split.tasks));
+		if (written.identity) await atomicWriteFile(taskIndexPath(file), stampTaskIndex(index, written.identity));
 	} catch (err) {
 		log.warn("Could not refresh CLI task index", { projectId: project.id, err });
 	}
-	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
-	log.info(`Saved ${tasks.length} task(s)`, { projectId: project.id });
+	log.debug(`Saved ${tasks.length} task(s)`, { projectId: project.id });
 	notifyBoardChanged(project.id);
 }
 
@@ -1079,7 +1125,8 @@ async function writeHourlyTasksBackup(project: Project, filePath: string, dirNam
  * {@link getTask} returns a copy of its own.
  */
 export async function loadTasks(project: Project): Promise<Task[]> {
-	return (await rawLoadTasks(project)).filter((task) => !isHiddenHarnessTask(task));
+	const tasks = await rawLoadTasks(project);
+	return isOwnHarnessEnabled() ? tasks : tasks.filter((task) => !isHiddenHarnessTask(task));
 }
 
 /** Every task, hidden dev3 tasks included. Only for the consumers classified as unfiltered. */

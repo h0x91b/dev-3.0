@@ -1,5 +1,8 @@
 # On APFS a board write clones the file and writes only its end
 
+> The two contents are no longer compared and the source is checked once, after the clone: see
+> `decisions/2026/12/26/board-kept-as-one-piece-per-task.md`.
+
 ## Context
 
 Every board save wrote the whole `tasks.json`. On a Mac with a 31.6 MB board that was 97 % of what dev3 wrote: 6,372

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Task } from "../shared/types";
 import { RPC_STATUS_EVENT, type RpcConnectionState } from "./diagnostics";
 import { api } from "./rpc";
@@ -51,8 +51,8 @@ function useReconnects(): number {
 }
 
 /**
- * Loads what a finished task shown in the browser came without (`Task.cardOnly`). Call it where one task is open;
- * true until the whole record is there. Always false in the desktop app, which never gets such a task.
+ * Loads what a finished task came without (`Task.cardOnly`). Call it where one task is open;
+ * true until the whole record is there.
  */
 export function useWholeTask(task: Task | undefined): boolean {
 	const t = useT();
@@ -91,18 +91,41 @@ export function useFinishedDescriptions(tasks: readonly Task[], needed: boolean)
 	return slow;
 }
 
-/** An extension's board view reads any field of any task (`ctx.board`), so it gets the board without the cards. */
-export function useWholeBoard(tasks: readonly Task[], needed: boolean, setTasks: (projectId: string, tasks: Task[]) => void): void {
+/** Finished tasks asked for at once: packing a whole large board would hold the app's main thread too long. */
+const WHOLE_TASKS_AT_ONCE = 400;
+
+async function loadWholeTasks(projectId: string, ids: readonly string[]): Promise<Map<string, Task>> {
+	const whole = new Map<string, Task>();
+	for (let from = 0; from < ids.length; from += WHOLE_TASKS_AT_ONCE) {
+		const taskIds = ids.slice(from, from + WHOLE_TASKS_AT_ONCE);
+		for (const task of await api.request.getTasks({ projectId, finishedTasks: "whole", taskIds })) whole.set(task.id, task);
+	}
+	return whole;
+}
+
+/** An extension reads any field of any task on the board (`ctx.board`), so while one may, the board is held without cards.
+ * True while it still holds some; false once loading them failed, which is said in a toast. */
+export function useWholeBoard(tasks: readonly Task[], needed: boolean, setTasks: (projectId: string, tasks: Task[]) => void): boolean {
 	const t = useT();
 	const reconnects = useReconnects();
+	const [failed, setFailed] = useState("");
+	const latest = useRef(tasks);
+	latest.current = tasks;
 	const missing = needed ? [...new Set(tasks.filter((task) => task.cardOnly).map((task) => task.projectId))].sort().join() : "";
 	useEffect(() => {
 		if (!missing) return;
 		let cancelled = false;
 		Promise.all(missing.split(",").map(async (projectId) => {
-			const whole = await once(`board:${projectId}`, () => api.request.getTasks({ projectId, finishedTasks: "whole" }));
-			if (!cancelled) setTasks(projectId, whole);
-		})).catch((err) => { if (!cancelled) toast.error(t("task.descriptionsLoadFailed", { error: String(err) })); });
+			const ofProject = () => latest.current.filter((task) => task.projectId === projectId);
+			const whole = await once(`board:${projectId}`, () => loadWholeTasks(projectId, ofProject().filter((task) => task.cardOnly).map((task) => task.id)));
+			// What changed or came meanwhile was pushed whole and stays as it is.
+			if (!cancelled) setTasks(projectId, ofProject().map((task) => (task.cardOnly ? whole.get(task.id) ?? task : task)));
+		})).then(() => setFailed(""), (err) => {
+			if (cancelled) return;
+			setFailed(missing);
+			toast.error(t("task.descriptionsLoadFailed", { error: String(err) }));
+		});
 		return () => { cancelled = true; };
 	}, [missing, reconnects]);
+	return !!missing && missing !== failed;
 }

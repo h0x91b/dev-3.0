@@ -1,5 +1,8 @@
 # A browser page gets finished tasks as cards, and large packets gzipped
 
+> The desktop app gets cards too since `decisions/2026/12/26/board-kept-as-one-piece-per-task.md`; only the gzip part is
+> still for the browser alone.
+
 ## Context
 
 With the outbox (`decisions/2026/12/24/remote-rpc-outbox.md`) a large board arrives in the browser UI, but whole: 68 MB at

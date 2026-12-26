@@ -150,6 +150,36 @@ describe("reading a change made by somebody else", () => {
 	});
 });
 
+describe("a large board, parsed part by part", () => {
+	const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+	/** Texts and nested lists that look exactly like the border between two tasks. */
+	const decoy = (n: number) => ({
+		description: `"},{"id":"${uuid(n)}","seq":1,` + "я🦊".repeat(1_500),
+		notes: Array.from({ length: 20 }, (_, i) => ({ id: uuid(9_000 + i), seq: i, content: "x".repeat(400) })),
+	});
+	const board = () => Array.from({ length: 250 }, (_, n) => ({ ...task("", n + 1, decoy(n)), id: uuid(n) }));
+
+	it("is what one parse of the whole file gives, and is written back byte for byte", async () => {
+		writeFileSync(file, JSON.stringify(board()));
+		expect(statSync(file).size).toBeGreaterThan(4_000_000);
+		const loaded = await loadTasks(project);
+		expect(loaded).toMatchObject(onDisk());
+		await updateTask(project, uuid(100), { overview: "ours" });
+		expect(readFileSync(file, "utf8")).toBe(JSON.stringify(onDisk()));
+		expect(onDisk().map(({ overview, relations: _r, history: _h, updatedAt: _u, ...rest }) => ({ ...rest, overview: overview ?? null })))
+			.toMatchObject(board().map(({ relations: _r, history: _h, updatedAt: _u, ...rest }) => ({ ...rest, overview: rest.id === uuid(100) ? "ours" : null })));
+	});
+
+	it("is refused when it is broken far from its start", async () => {
+		const text = JSON.stringify(board());
+		const at = text.indexOf('"notes":', 3_500_000);
+		writeFileSync(file, text.slice(0, at) + text.slice(at + 1));
+		await expect(updateTask(project, uuid(1), { overview: "x" })).rejects.toBeInstanceOf(DataFileReadError);
+		writeFileSync(file, text.replace(/]$/, ",]"));
+		await expect(updateTask(project, uuid(1), { overview: "x" })).rejects.toBeInstanceOf(DataFileReadError);
+	});
+});
+
 describe("a broken or missing file", () => {
 	it("refuses a change on a corrupt file, leaves it alone and recovers with it", async () => {
 		await updateTask(project, "aaa", { overview: "ours" });

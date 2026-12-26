@@ -90,6 +90,11 @@ export function getPluginsSnapshot(): RuntimeSnapshot {
 	return snapshot;
 }
 
+/** Whether third-party code runs in this window, or is about to: known before the first line of it does. */
+export function extensionsRun({ overview, loads }: RuntimeSnapshot): boolean {
+	return Object.values(loads).some(({ state }) => state === "loaded") || (!!overview?.enabled && overview.extensions.some(({ status }) => status === "active"));
+}
+
 function readCachedDisabledBuiltins(): string[] {
 	try {
 		const raw = JSON.parse(localStorage.getItem(DISABLED_BUILTINS_KEY) ?? "[]");

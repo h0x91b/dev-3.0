@@ -30,16 +30,17 @@ export interface AtomicWriteOptions {
  * byte content are identical to the old in-place writeFile, so older app
  * versions read/write these files unchanged. `beforeRename` sees the finished temp file.
  * `draft` may fill the temp file more cheaply; when it answers false, `content` is written whole. A retry never asks it.
+ * A `content` function writes the whole temp file itself, for content too large to build in one piece.
  *
  * Lives in its own module so every data-layer sibling (data.ts,
  * automations-data.ts, task-blobs.ts) can use it without importing each other.
  */
-export async function atomicWriteFile(filePath: string, content: string | Uint8Array, options: AtomicWriteOptions = {}): Promise<void> {
+export async function atomicWriteFile(filePath: string, content: string | Uint8Array | ((tmpPath: string) => Promise<unknown>), options: AtomicWriteOptions = {}): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
 		const tmpPath = `${filePath}.tmp-${process.pid}-${atomicWriteSeq++}`;
 		try {
 			const drafted = attempt === 0 && (await options.draft?.(tmpPath));
-			if (!drafted) await writeFile(tmpPath, content);
+			if (!drafted) await (typeof content === "function" ? content(tmpPath) : writeFile(tmpPath, content));
 			options.beforeRename?.(tmpPath);
 			await rename(tmpPath, filePath);
 			return;

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { serializeTaskIndex, taskIndexPath } from "../../shared/task-context-index";
-import { renameSync, existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { stampTaskIndex, taskIndexOf, taskIndexPath } from "../../shared/task-context-index";
+import { renameSync, existsSync, mkdirSync, writeFileSync, rmSync, statSync } from "node:fs";
 import { requireTestSandbox } from "../../../test-isolation";
 
 // The hooks below delete settings.json and projects.json under HOME, so HOME must be a sandbox.
@@ -91,7 +91,7 @@ describe("CLI task index", () => {
 
 	it("rejects both cached and on-disk identities after a same-size older-app save", async () => {
 		const { detectContext } = await import("../context");
-		writeFileSync(taskIndexPath(file), serializeTaskIndex(file, rows));
+		writeFileSync(taskIndexPath(file), stampTaskIndex(taskIndexOf(rows), statSync(file, { bigint: true })));
 		expect(detectContext(TEST_WORKTREE)?.taskId).toBe(TEST_TASK_ID);
 		writeFileSync(file + ".tmp", JSON.stringify([...rows].reverse()));
 		renameSync(file + ".tmp", file);
@@ -269,9 +269,9 @@ describe("dev3 tasks (agentId builtin-dev3 in tasks.json)", () => {
 	});
 
 	it("resolves a dev3 task only while the own-harness setting is on", async () => {
-		writeFileSync(taskIndexPath(TASKS_FILE), serializeTaskIndex(TASKS_FILE, [
+		writeFileSync(taskIndexPath(TASKS_FILE), stampTaskIndex(taskIndexOf([
 			{ id: TEST_TASK_ID }, { id: TASK_ID, seq: 7, agentId: "builtin-dev3" },
-		]));
+		]), statSync(TASKS_FILE, { bigint: true })));
 		const { detectContext, readTaskDirect, expandShortId } = await import("../context");
 		expect(detectContext(HARNESS_WORKTREE)).toBeNull();
 		expect(readTaskDirect(TEST_PROJECT_ID, TASK_ID)).toBeNull();

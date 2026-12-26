@@ -199,7 +199,7 @@ export async function writeHourlySnapshot(
 	backupDir: string,
 	retentionHours: number,
 	now: Date = new Date(),
-): Promise<string | null> {
+): Promise<Buffer | null> {
 	const backupFile = `${backupDir}/${hourlyBackupFileName(now)}`;
 
 	try {
@@ -209,9 +209,10 @@ export async function writeHourlySnapshot(
 		if (err.code !== "ENOENT") throw err;
 	}
 
-	let currentContent: string;
+	// Never as text: decoding and encoding a large board would hold the main thread for tens of milliseconds.
+	let currentContent: Buffer;
 	try {
-		currentContent = await readFile(sourceFile, "utf8");
+		currentContent = await readFile(sourceFile);
 	} catch (err: any) {
 		if (err.code === "ENOENT") return null;
 		throw err;
@@ -254,7 +255,7 @@ async function advanceLastKnownGood(entry: ProtectedStateFile, content: string):
 /** Snapshot one registered file and advance its good copy if the bytes qualify. */
 export async function snapshotStateFile(entry: ProtectedStateFile, now: Date = new Date()): Promise<void> {
 	const snapshotted = await writeHourlySnapshot(entry.file, entry.backupDir, entry.retentionHours, now);
-	if (snapshotted !== null) await advanceLastKnownGood(entry, snapshotted);
+	if (snapshotted !== null) await advanceLastKnownGood(entry, snapshotted.toString("utf8"));
 }
 
 /**

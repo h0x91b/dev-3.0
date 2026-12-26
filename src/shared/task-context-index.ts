@@ -11,16 +11,28 @@ export function taskIndexPath(file: string): string {
 // As in data.ts, atomic replacement changes the inode even for a same-size save.
 // Include ctime for in-place edits and the device for copied boards.
 export function taskFileIdentity(file: string): string {
-	const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+	return describeIdentity(statSync(file, { bigint: true }));
+}
+
+type FileStamp = Record<"dev" | "ino" | "size" | "mtimeNs" | "ctimeNs", bigint>;
+
+function describeIdentity({ dev, ino, size, mtimeNs, ctimeNs }: FileStamp): string {
 	return `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
 }
 
-export function serializeTaskIndex(file: string, tasks: TaskIdentity[]): string {
-	return JSON.stringify({
-		version: 1,
-		source: taskFileIdentity(file),
-		rows: tasks.map(({ id, seq, agentId }) => ({ id, seq, agentId })),
-	});
+/** Room for the start of the index, which names the board file: the rest rarely changes between two saves. */
+const INDEX_START = 256;
+
+/** The index of `tasks`, still without the board file it belongs to: {@link stampTaskIndex} adds it before each write. */
+export function taskIndexOf(tasks: readonly TaskIdentity[]): Buffer {
+	const rows = JSON.stringify(tasks.map(({ id, seq, agentId }) => ({ id, seq, agentId })));
+	return Buffer.from(`${" ".repeat(INDEX_START)}${rows}}`);
+}
+
+/** Names `source`, the board file the rows describe, in place. */
+export function stampTaskIndex(index: Buffer, source: FileStamp): Buffer {
+	index.write(`{"version":1,"source":${JSON.stringify(describeIdentity(source))},"rows":`.padEnd(INDEX_START), "latin1");
+	return index;
 }
 
 export function readTaskIndex(file: string, source: string): TaskIdentity[] | null {

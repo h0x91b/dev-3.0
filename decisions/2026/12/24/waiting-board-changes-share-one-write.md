@@ -1,5 +1,8 @@
 # Board changes that wait together share one write
 
+> The pause between holds is now 20 ms after 50 ms of close holds, also for changes that come one by one
+> (`decisions/2026/12/26/board-kept-as-one-piece-per-task.md`).
+
 ## Context
 
 Every task change took the lock of `tasks.json`, wrote the whole file (33 MB on the largest board) and let go. With 250

@@ -677,8 +677,8 @@ export type AppRPCSchema = {
 				response: AgentLiveModels;
 			};
 			getTasks: {
-				/** `finishedTasks` is obeyed only for a browser page; the desktop app always gets whole tasks. */
-				params: { projectId: string; finishedTasks?: FinishedTaskDetail };
+				/** Both transports of the UI ask for `card` unless a caller says otherwise; absent, as an extension asks, means `whole`. `taskIds` narrows the answer to those tasks. */
+				params: { projectId: string; finishedTasks?: FinishedTaskDetail; taskIds?: string[] };
 				response: Task[];
 			};
 			/** One whole task, or null once it is gone: what a `cardOnly` task lacks. */

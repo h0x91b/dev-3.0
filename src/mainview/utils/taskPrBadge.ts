@@ -49,7 +49,8 @@ export function taskPRBadgeFromStoredData(task: Task, identity?: PRIdentity): Ta
 		reviewDecision: cached?.reviewDecision ?? null,
 		unresolvedCount: cached?.unresolvedCount ?? null,
 		mergeState: cached?.mergeState ?? null,
-		checks: cached?.checks ?? [],
+		// A card came without them, which is not the same as having none.
+		checks: task.cardOnly ? undefined : cached?.checks ?? [],
 		prTitle: cached?.prTitle ?? null,
 		isDraft: cached?.isDraft ?? null,
 		authorLogin: cached?.authorLogin ?? null,

@@ -11,8 +11,24 @@ import type { Task } from "../shared/types";
 
 /** Other processes see a held lock: no further change joins a write after this long, however many still come in. */
 const JOIN_MS = 50;
-/** Between two holds, so that another process waiting for the lock gets a turn while changes keep coming. */
-const BREATHER_MS = 5;
+/**
+ * Holds that follow each other this closely leave other processes no gap to take the lock in: they look every 5-75 ms.
+ * After {@link JOIN_MS} of such holds this process stays away for a moment, whether its changes waited together or came
+ * one by one.
+ */
+const GAP_MS = 5;
+const BREATHER_MS = 20;
+const streaks = new Map<string, { since: number; until: number }>();
+
+async function leaveATurn(file: string): Promise<void> {
+	const streak = streaks.get(file);
+	const now = performance.now();
+	if (!streak || now - streak.until > GAP_MS) streaks.set(file, { since: now, until: now });
+	else if (now - streak.since >= JOIN_MS) {
+		await new Promise((resolve) => setTimeout(resolve, BREATHER_MS));
+		streaks.delete(file);
+	}
+}
 
 /** The board as the changes of the current hold left it, not in the file yet. */
 export class UnsavedBoard {
@@ -69,13 +85,15 @@ export function shareBoardWrite<T>(file: string, change: (board: UnsavedBoard) =
 
 async function drain(file: string, queue: Waiting[]): Promise<void> {
 	while (queue.length > 0) {
+		await leaveATurn(file);
 		try {
-			await withFileLock(file, () => runTogether(queue));
+			await withFileLock(file, () => runTogether(queue), { offThread: true });
 		} catch (error) {
 			// Nobody has run yet: each waiting change keeps its own time limit, but what is not a busy lock will not pass.
 			if (!(error instanceof FileLockTimeoutError)) for (const each of take(queue, queue.length)) each.reject(error);
 		}
-		if (queue.length > 0) await new Promise((resolve) => setTimeout(resolve, BREATHER_MS));
+		const streak = streaks.get(file);
+		if (streak) streak.until = performance.now();
 	}
 	queues.delete(file);
 }

@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { utimes } from "node:fs/promises";
+import { mkdir, rmdir, utimes } from "node:fs/promises";
 import * as path from "node:path";
 import { LOCK_RETRIES, LOCK_TIMEOUT_MS } from "./file-lock-limits";
 import { createLogger } from "./logger";
@@ -14,6 +14,8 @@ const MAX_HOLD_MS = 60_000;
 
 /** Locks held in this process, by when they were taken. */
 const heldSince = new Map<string, number>();
+/** Locks this process is taking off the main thread: one may already be ours without this thread knowing. */
+const taking = new Set<string>();
 
 /**
  * A disk can stop answering for longer than the stale threshold in the middle of a write (16 s seen for one rename), so
@@ -48,6 +50,11 @@ export interface FileLockOptions {
 	staleThreshold?: number;
 	/** Extra acquisition attempts after a timed-out one (default 2). */
 	retries?: number;
+	/**
+	 * Takes and frees the lock without blocking the main thread, for a file that is locked many times a second. Such a
+	 * caller sees to its own order: two that ask in one tick may get the lock in either order.
+	 */
+	offThread?: boolean;
 }
 
 /**
@@ -72,10 +79,11 @@ export async function withFileLock<T>(
 	const staleThreshold = options?.staleThreshold ?? DEFAULT_STALE_THRESHOLD;
 	const retries = Math.max(0, options?.retries ?? LOCK_RETRIES);
 	const lockDir = filePath + ".lock";
+	const offThread = !!options?.offThread;
 
 	for (let attempt = 0; ; attempt++) {
 		try {
-			await acquireLock(lockDir, timeout, staleThreshold);
+			await acquireLock(lockDir, timeout, staleThreshold, offThread);
 			break;
 		} catch (err) {
 			if (!(err instanceof FileLockTimeoutError) || attempt >= retries) {
@@ -91,8 +99,9 @@ export async function withFileLock<T>(
 	try {
 		return await fn();
 	} finally {
+		if (offThread) await rmdir(lockDir).catch((err) => log.warn("Lock already released", { lockDir, error: String(err) }));
+		else releaseLock(lockDir);
 		stop();
-		releaseLock(lockDir);
 	}
 }
 
@@ -100,13 +109,15 @@ async function acquireLock(
 	lockDir: string,
 	timeout: number,
 	staleThreshold: number,
+	offThread: boolean,
 ): Promise<void> {
 	const deadline = Date.now() + timeout;
 	let delay = INITIAL_RETRY_DELAY;
 
 	while (true) {
 		try {
-			fs.mkdirSync(lockDir);
+			if (offThread) await takeOffThread(lockDir);
+			else fs.mkdirSync(lockDir);
 			return; // Lock acquired
 		} catch (err: any) {
 			if (err.code === "ENOENT") {
@@ -138,6 +149,16 @@ async function acquireLock(
 		const jitter = Math.random() * delay * 0.5;
 		await new Promise((resolve) => setTimeout(resolve, delay + jitter));
 		delay = Math.min(delay * 2, MAX_RETRY_DELAY);
+	}
+}
+
+async function takeOffThread(lockDir: string): Promise<void> {
+	taking.add(lockDir);
+	try {
+		await mkdir(lockDir);
+		heldSince.set(lockDir, Date.now());
+	} finally {
+		taking.delete(lockDir);
 	}
 }
 
@@ -191,7 +212,7 @@ function tryBreakStaleLock(lockDir: string, staleThreshold: number): boolean {
 		return false;
 	}
 	// Ours and alive: only its renewal is late, as when this process was frozen or the Mac slept.
-	if (Date.now() - (heldSince.get(lockDir) ?? 0) <= MAX_HOLD_MS) return false;
+	if (taking.has(lockDir) || Date.now() - (heldSince.get(lockDir) ?? 0) <= MAX_HOLD_MS) return false;
 
 	// Looks stale. Atomically claim it by renaming aside to a unique graveyard.
 	const graveyard = `${lockDir}.stale.${process.pid}.${Date.now()}.${staleBreakSeq++}`;
