@@ -4,6 +4,8 @@ import {
 	type ProductivityStatEvent,
 	type ProjectFocusStat,
 } from "../../shared/types";
+import { parseGeoConfigId } from "../../shared/agent-live-models";
+import { bedrockGeoLabel } from "./bedrock-geo";
 import { computePeriodTime } from "./periodTime";
 
 /** "month" is a rolling 30 days; "mtd" is the calendar month to date. */
@@ -269,6 +271,8 @@ function modelConfigurationDisplayName(
 ): string {
 	if (!configId) return agentId ? `${agentDisplayName(agentId)} · Unknown` : "Unknown";
 
+	const { baseId, geo } = parseGeoConfigId(configId);
+	if (geo) return `${modelConfigurationDisplayName(agentId, baseId, modelConfigurationNames)} · ${bedrockGeoLabel(geo)}`;
 	const key = modelConfigurationKey(agentId, configId);
 	const legacyConfigId = agentId === "builtin-claude" ? DEPRECATED_DEFAULT_CONFIG_REMAP[configId] : undefined;
 	const name =

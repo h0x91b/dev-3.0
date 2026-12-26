@@ -16,6 +16,7 @@ vi.mock("../../rpc", () => ({
 			setTaskLaunchAfter: vi.fn(),
 			getTasks: vi.fn().mockResolvedValue([]),
 			addAttempts: vi.fn(),
+			listAwsProfiles: vi.fn().mockResolvedValue({ profiles: [] }),
 			toggleTaskWatch: vi.fn(),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
@@ -526,4 +527,19 @@ describe("LaunchVariantsModal — Launch later → After task", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent(/never start/);
 		expect(onClose).not.toHaveBeenCalled();
 	});
+});
+
+it("retries on AWS without the login of the native agent, whose own AWS env would pay instead", async () => {
+	const onAws: CodingAgent = { ...claudeAgent, id: "on-aws", name: "Claude · Bedrock", isDefault: undefined, llmProvider: "bedrock" };
+	mockedApi.request.addAttempts.mockResolvedValue([]);
+	for (const [agentId, accountId] of [["builtin-claude", undefined], ["on-aws", "acct-1"]] as const) {
+		mockedApi.request.addAttempts.mockClear();
+		const { unmount } = renderModal(makeProject(), { mode: "addAttempts", agents: [claudeAgent, onAws], globalSettings: makeGlobalSettings({ defaultAgentId: "on-aws" }), task: { ...baseTask, agentId, accountId: "acct-1" } });
+		await userEvent.click(screen.getByRole("button", { name: /^(Launch|Retry|Add|Run)(?!.*(later|variant))/i }));
+		await waitFor(() => expect(mockedApi.request.addAttempts).toHaveBeenCalled());
+		const [variant] = mockedApi.request.addAttempts.mock.calls[0][0].variants;
+		expect(variant, agentId).toMatchObject({ agentId: "on-aws" });
+		expect(variant.accountId, agentId).toBe(accountId);
+		unmount();
+	}
 });

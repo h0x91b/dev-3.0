@@ -147,6 +147,17 @@ describe("Dev3AccountField", () => {
 		expect(variant.accountId).toBe("unpicked");
 	});
 
+	it("runs a Claude model on a Bedrock account under the name that account has it by, once the account is picked by hand", async () => {
+		const aws = { id: "aws", label: "AWS", createdAt: 5, signIns: [signIn("amazon-bedrock", "api_key")] };
+		serveAccounts([claude, aws], "claude");
+		const onBedrock = (id: string) => ({ ...OPUS, provider: "amazon-bedrock", id, name: id });
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => (accountId === "aws" ? [onBedrock("us.anthropic.claude-opus-5-6"), onBedrock("global.anthropic.claude-opus-5-6")] : [OPUS]));
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await userEvent.click(await trigger());
+		await userEvent.click(await screen.findByTestId("dev3-account-row-bedrock"));
+		expect(variant).toMatchObject({ accountId: "aws", configId: "dev3-ask-changes|model=amazon-bedrock/global.anthropic.claude-opus-5-6" });
+	});
+
 	it("keeps the model when the pinned account is removed, and takes no other account for it", async () => {
 		render(<Launch start={start({ accountId: "claude", harnessThinkingLevel: "high" })} />);
 		await settled();
