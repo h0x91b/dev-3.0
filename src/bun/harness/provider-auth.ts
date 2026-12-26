@@ -127,6 +127,9 @@ export function catalogAuth(pi: Pi, runtime: Runtime, state: ProviderAuthState):
 	};
 }
 
+/** AWS's names for keys it does not know, that ended, or that do not match: it sends them as a 403, the region is not to blame. */
+const AWS_KEYS_REJECTED = /^(?:UnrecognizedClient|ExpiredToken|InvalidSignature|IncompleteSignature|InvalidClientTokenId|MissingAuthenticationToken)(?:Exception)?\b/;
+
 /** What one attempt showed of the provider's answer. */
 interface Seen {
 	status?: number;
@@ -239,7 +242,7 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 			const text = message.errorMessage ?? "";
 			const status = seen.status ?? (Number(/^(?:\D{0,40}\()?([45]\d\d)\b/.exec(text)?.[1]) || undefined);
 			const limit = limitKind({ ...seen, status }, text, api);
-			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected ? "sign-in" : status === 403 || /^AccessDeniedException\b/.test(text) ? "access" : undefined));
+			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected || AWS_KEYS_REJECTED.test(text) ? "sign-in" : status === 403 || /^AccessDeniedException\b/.test(text) ? "access" : undefined));
 			if (message.stopReason === "error" && kind) {
 				const at = kind === "rate-limit" || kind === "usage-limit" ? retryAt(seen) : undefined;
 				last = {
