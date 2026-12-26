@@ -69,6 +69,8 @@ async function host(root: string, scenario: string, phase: string) {
 		id: "task",
 		worktreePath: join(dir, "worktree"), foreignCode: false, projectTrusted: true,
 		accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, model),
+		// The user agreed that this key pays; without that dev3 asks before the first message goes.
+		...(signedOut ? { harnessPayment: { accountId: "contract", provider: model.provider, kind: "api" as const, at: new Date().toISOString() } } : {}),
 	};
 	const tasks = [task, { ...task, id: harnessConversationKey(task.id, "other") }];
 	const { RestartGate } = await import("../../../restart-gate");
