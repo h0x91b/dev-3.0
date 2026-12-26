@@ -8,6 +8,7 @@ import {
 	writeConversationDump,
 } from "./conversation-parse";
 import { createLogger } from "./logger";
+import { traceBlocking } from "./stall-breadcrumbs";
 import { taskSessionIds } from "./task-sessions";
 
 /**
@@ -43,7 +44,7 @@ export async function dumpTerminalTaskConversations(
 
 	const written: string[] = [];
 	try {
-		const parsed = parseWorktreeConversations(workingDir, { sessionIds: taskSessionIds(project, task, workingDir) });
+		const parsed = traceBlocking("conversation archive", () => parseWorktreeConversations(workingDir, { sessionIds: taskSessionIds(project, task, workingDir) }));
 		if (parsed.length === 0) return [];
 		const dir = conversationDumpDir(taskDir(project, task));
 		for (const { conversation } of parsed) {

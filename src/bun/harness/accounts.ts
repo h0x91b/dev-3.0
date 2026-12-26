@@ -8,6 +8,7 @@ import { type HarnessEffortDefaults, type HarnessModelOption, type HarnessModelR
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { modelContext } from "../../shared/harness-context-budget";
@@ -65,11 +66,32 @@ function loadRegistry(root: string): Registry {
 }
 
 function readRegistry(file: string): Registry {
+	let text: string;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		return withoutRegistry(file, error);
+	}
+	return parseRegistry(file, text);
+}
+
+function withoutRegistry(file: string, error: unknown): Registry {
+	if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { version: 1, defaultId: null, accounts: [] };
+	throw unreadableRegistry(file, error);
+}
+
+/** The registered accounts for a poll, read off this thread. Throws as {@link listHarnessAccounts} does. */
+export async function readHarnessAccountIds(root: string = defaultHarnessAccountsRoot()): Promise<string[]> {
+	const file = registryFile(root);
+	const { accounts } = await readFile(file, "utf8").then((text) => parseRegistry(file, text), (error) => withoutRegistry(file, error));
+	return accounts.map(({ id }) => id);
+}
+
+function parseRegistry(file: string, text: string): Registry {
 	let data: { version?: unknown; defaultId?: unknown; accounts?: unknown };
 	try {
-		data = JSON.parse(readFileSync(file, "utf8"));
+		data = JSON.parse(text);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { version: 1, defaultId: null, accounts: [] };
 		throw unreadableRegistry(file, error);
 	}
 	if (!data || typeof data !== "object" || data.version !== 1 || !Array.isArray(data.accounts)) throw unreadableRegistry(file, "unknown format");

@@ -103,6 +103,7 @@ import { ENV_KEY_RE } from "../shared/env-text";
 import { posixShellQuote } from "../shared/platform-launch";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
 import { syncCodexDev3Rules } from "./codex-rules";
+import { ChangedFiles, eachOf } from "./changed-files";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { spawn } from "./spawn";
@@ -264,25 +265,28 @@ function registryFile(paths: AccountPaths): string {
 	return join(paths.accountsDir, "accounts.json");
 }
 
+function parseRegistry(raw: string): Registry {
+	const data = JSON.parse(raw);
+	if (!data || typeof data !== "object") return emptyRegistry();
+	const norm = (v: any): { activeId: string | null; accounts: RegistryEntry[] } => ({
+		activeId: typeof v?.activeId === "string" ? v.activeId : null,
+		accounts: Array.isArray(v?.accounts)
+			? v.accounts.filter((a: any) => typeof a?.id === "string" && isSafeAccountId(a.id)).map((a: any) => ({
+					id: a.id,
+					label: typeof a.label === "string" ? a.label : a.id,
+					workspaceName: typeof a.workspaceName === "string" && a.workspaceName.trim() ? a.workspaceName.trim() : undefined,
+					auth: a.auth === "api" ? ("api" as const) : undefined,
+					autoLabel: a.autoLabel === true ? (true as const) : undefined,
+					createdAt: typeof a.createdAt === "number" ? a.createdAt : 0,
+				}))
+			: [],
+	});
+	return { version: 1, claude: norm(data.claude), codex: norm(data.codex) };
+}
+
 function loadRegistry(paths: AccountPaths): Registry {
 	try {
-		const raw = readFileSync(registryFile(paths), "utf-8");
-		const data = JSON.parse(raw);
-		if (!data || typeof data !== "object") return emptyRegistry();
-		const norm = (v: any): { activeId: string | null; accounts: RegistryEntry[] } => ({
-			activeId: typeof v?.activeId === "string" ? v.activeId : null,
-			accounts: Array.isArray(v?.accounts)
-				? v.accounts.filter((a: any) => typeof a?.id === "string" && isSafeAccountId(a.id)).map((a: any) => ({
-						id: a.id,
-						label: typeof a.label === "string" ? a.label : a.id,
-						workspaceName: typeof a.workspaceName === "string" && a.workspaceName.trim() ? a.workspaceName.trim() : undefined,
-						auth: a.auth === "api" ? ("api" as const) : undefined,
-						autoLabel: a.autoLabel === true ? (true as const) : undefined,
-						createdAt: typeof a.createdAt === "number" ? a.createdAt : 0,
-					}))
-				: [],
-		});
-		return { version: 1, claude: norm(data.claude), codex: norm(data.codex) };
+		return parseRegistry(readFileSync(registryFile(paths), "utf-8"));
 	} catch {
 		return emptyRegistry();
 	}
@@ -966,12 +970,51 @@ export function claudeAccountForIdentity(
 	paths: AccountPaths = defaultAccountPaths(),
 ): string | null {
 	if (!identity?.accountId && !savedDigest) return null;
-	const entry = loadRegistry(paths).claude.accounts.find((account) => {
+	return accountOf(identity, savedDigest, loadRegistry(paths), (id) => claudeAccountIdentity(id, paths));
+}
+
+function accountOf(identity: AgentAccountIdentity | null, savedDigest: string | undefined, registry: Registry, identityOf: (id: string) => AgentAccountIdentity | null): string | null {
+	const entry = registry.claude.accounts.find((account) => {
 		if (account.auth === "api") return false;
-		const managed = claudeAccountIdentity(account.id, paths);
+		const managed = identityOf(account.id);
 		return identity?.accountId ? sameClaudeLogin(managed, identity) : claudeLoginDigest(managed) === savedDigest;
 	});
 	return entry?.id ?? null;
+}
+
+const registries = new ChangedFiles<Registry>(parseRegistry);
+/** Claude's own state file can be megabytes: only who is signed in is kept of it. */
+const claudeIdentities = new ChangedFiles<AgentAccountIdentity>((text) => parseClaudeIdentity(JSON.parse(text)));
+
+/** What the rate-limit poll asks of the managed accounts, read off this thread and only when a file changed. */
+export interface AccountsReading {
+	/** As {@link listClaudeAccountDirs}. */
+	claudeDirs: string[];
+	/** As {@link listCodexAccountDirs}. */
+	codexDirs: string[];
+	/** As {@link claudeAccountDir}. */
+	claudeDir: (id: string) => string;
+	/** As {@link readClaudeConfigDirIdentity}. */
+	identityIn: (configDir: string) => Promise<AgentAccountIdentity | null>;
+	/** As {@link claudeAccountForIdentity}. */
+	claudeAccountFor: (identity: AgentAccountIdentity | null, savedDigest: string | undefined) => Promise<string | null>;
+}
+
+export async function readAccounts(paths: AccountPaths = defaultAccountPaths()): Promise<AccountsReading> {
+	const registry = (await registries.read(registryFile(paths))) ?? emptyRegistry();
+	const identityIn = (configDir: string) => claudeIdentities.read(join(configDir, ".claude.json"));
+	const claudeDir = (id: string) => claudeAccountDir(id, paths);
+	return {
+		claudeDirs: registry.claude.accounts.map(({ id }) => claudeDir(id)),
+		codexDirs: registry.codex.accounts.map(({ id }) => codexAccountDir(id, paths)),
+		claudeDir,
+		identityIn,
+		async claudeAccountFor(identity, savedDigest) {
+			if (!identity?.accountId && !savedDigest) return null;
+			const known = new Map(await eachOf(registry.claude.accounts, async ({ id }) => [id, await identityIn(claudeDir(id))] as const));
+			return accountOf(identity, savedDigest, registry, (id) => known.get(id) ?? null);
+		},
+	};
 }
 
 /** Whether `configDir` is signed in to this subscription account (same person, same org).

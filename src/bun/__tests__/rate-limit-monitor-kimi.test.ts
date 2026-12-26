@@ -14,15 +14,11 @@ vi.mock("../logger", () => ({
 }));
 
 vi.mock("../model-catalog-store", () => ({
-	loadModelCatalog: () => ({ providers: mocks.providers, models: [] }),
-	loadProviderKeys: () => mocks.keys,
+	readModelCatalog: async () => ({ providers: mocks.providers, models: [] }),
+	readProviderKeys: async () => mocks.keys,
 }));
 vi.mock("../settings", () => ({ loadSettings: async () => ({ agentRateLimitTracking: mocks.tracking }) }));
-vi.mock("../agent-accounts", () => ({
-	claudeAccountForIdentity: () => null,
-	listClaudeAccountDirs: () => [],
-	listCodexAccountDirs: () => [],
-}));
+vi.mock("../agent-accounts", () => ({ readAccounts: async () => ({ claudeDirs: [], codexDirs: [], claudeDir: () => "", identityIn: async () => null, claudeAccountFor: async () => null }) }));
 vi.mock("../codex-rate-limits", () => ({ fetchCodexRateLimitSnapshot: async () => null }));
 vi.mock("../data", () => ({ loadProjects: async () => [], loadTasks: async () => [], loadVirtualProjects: async () => [] }));
 

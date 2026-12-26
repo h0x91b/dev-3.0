@@ -5,7 +5,9 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { EMPTY_MODEL_CATALOG, type CatalogProvider, type ModelCatalog } from "../shared/model-catalog";
+import { ChangedFiles } from "./changed-files";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 
@@ -54,7 +56,10 @@ function writeJson(path: string, value: unknown, mode?: number): void {
 }
 
 export function loadModelCatalog(): ModelCatalog {
-	const raw = readJson<Partial<ModelCatalog>>(CATALOG_FILE, EMPTY_MODEL_CATALOG);
+	return catalogOf(readJson<Partial<ModelCatalog>>(CATALOG_FILE, EMPTY_MODEL_CATALOG));
+}
+
+function catalogOf(raw: Partial<ModelCatalog>): ModelCatalog {
 	return {
 		providers: Array.isArray(raw.providers) ? raw.providers : [],
 		models: Array.isArray(raw.models) ? raw.models : [],
@@ -63,6 +68,22 @@ export function loadModelCatalog(): ModelCatalog {
 
 export function saveModelCatalog(catalog: ModelCatalog): void {
 	writeJson(CATALOG_FILE, catalog);
+}
+
+const catalogs = new ChangedFiles<ModelCatalog>((text) => catalogOf(JSON.parse(text)));
+
+/** {@link loadModelCatalog} for a poll: read off this thread, and only when it changed. Shared: never change it. */
+export async function readModelCatalog(): Promise<ModelCatalog> {
+	return (await catalogs.read(CATALOG_FILE)) ?? EMPTY_MODEL_CATALOG;
+}
+
+/** {@link loadProviderKeys} read off this thread. */
+export async function readProviderKeys(): Promise<Record<string, string>> {
+	try {
+		return JSON.parse(await readFile(KEYS_FILE, "utf8")) as Record<string, string>;
+	} catch {
+		return {};
+	}
 }
 
 /** Provider id → upstream API key. Never sent to the renderer. */

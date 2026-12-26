@@ -13,6 +13,11 @@ export const MISSED_COOLDOWN_MS = 15_000;
 export const MAX_FILES = 30;
 export const MAX_FILE_BYTES = 1024 * 1024;
 
+/** The longest the watcher woke late since the last tick, ms. */
+export const WATCHER_LATE = 1;
+/** When it last woke, ms by the clock, cut to 32 bits; 0 before its first. */
+export const WATCHER_WOKE = 2;
+
 const FILE_RE = /^stall-\d{4}-\d{2}-\d{2}T[\d-]+Z-\d+\.txt$/;
 
 /** Decides from the host's beat counter when its thread is stuck. One stack per stall. */
