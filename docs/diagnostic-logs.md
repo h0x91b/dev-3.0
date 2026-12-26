@@ -92,6 +92,9 @@ Every five minutes, starting a minute after launch, dev3 (the desktop app and `d
 - `footprintMb`: the process's physical footprint, the number Activity Monitor shows. macOS only; elsewhere `rssMb` stands in, which also counts pages already given back.
 - `heapMb`, `externalMb`: the JavaScript heap of the thread that serves the UI, and the buffers it owns. Growing night after night means dev3 itself keeps something.
 - `workers`, `workerHeapMb`, `largestWorkerHeapMb`: the live dev3 Agent workers and their heaps, uncollected garbage included.
-- `otherMb`: the footprint without those heaps: native memory, compiled code, freed pages not given back.
+- `otherMb`: the footprint without those heaps: native memory, compiled code, freed pages not given back. It can be negative: macOS does not charge a page that Bun gave back and then used again.
+- `allocatorLiveMb`: the bytes in use in Bun's own allocator, all threads. Far below `footprintMb`: the memory was freed and not given back. As high as it: something still holds it.
+
+Between samples dev3 checks the footprint every ten seconds and writes an `[app-memory] jump` line, with `fromMb` and the same fields, when it grew by 100 MB or more. The lines around it say what was running (macOS only).
 
 Each turn of a stored chat also writes `[harness-worker] Opened a dev3 Agent session` with the file's size, its number of entries, the milliseconds it took to read and the worker's heap after it. Both lines hold sizes, counts and shortened task and run ids, never a title, a path or text.

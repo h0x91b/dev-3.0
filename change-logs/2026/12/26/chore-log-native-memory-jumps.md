@@ -1,0 +1,1 @@
+The local app-memory log now says how much of dev3's memory is really in use, and notes a jump of 100 MB or more within ten seconds, so memory that stays high after a burst of work can be traced to its cause.

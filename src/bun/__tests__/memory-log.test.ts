@@ -8,7 +8,7 @@ const usage = { rss: 7_000 * MB, heapTotal: 0, heapUsed: 130 * MB, external: 40 
 
 describe("the app's memory line", () => {
 	it("splits the footprint into this thread's heap, the chat workers' and the rest", () => {
-		expect(memoryFacts(1_016, usage, [80, 420], 39_600)).toEqual({ footprintMb: 1_016, heapMb: 130, externalMb: 40, workers: 2, workerHeapMb: 500, largestWorkerHeapMb: 420, otherMb: 386, uptimeMin: 660 });
+		expect(memoryFacts(1_016, usage, [80, 420], 39_600, 300 * MB)).toEqual({ allocatorLiveMb: 300, footprintMb: 1_016, heapMb: 130, externalMb: 40, workers: 2, workerHeapMb: 500, largestWorkerHeapMb: 420, otherMb: 386, uptimeMin: 660 });
 	});
 
 	it("falls back to the resident size where macOS does not answer, and claims no rest from it", () => {
