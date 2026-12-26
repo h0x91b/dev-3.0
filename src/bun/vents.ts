@@ -38,6 +38,8 @@ export interface VentResult {
 export interface VentOrigin {
 	version?: string;
 	agent?: VentAgentFamily;
+	/** The counted failure it reports (`ventKindOf`). */
+	kind?: string;
 }
 
 /** Titles of the vents written in the last {@link RECENT_DAYS} days, newest first. A file that cannot be read is skipped. */
@@ -103,7 +105,7 @@ export function addVent(name: string, content: string, origin: VentOrigin = {}, 
 		suffix++;
 	}
 
-	const header = `# ${cleanName}\n\n_${[`${date} ${time.replace("-", ":")}`, origin.version && `dev3 ${origin.version}`, origin.agent].filter(Boolean).join(" · ")}_\n\n`;
+	const header = `# ${cleanName}\n\n_${[`${date} ${time.replace("-", ":")}`, origin.version && `dev3 ${origin.version}`, origin.agent, origin.kind && `kind ${origin.kind}`].filter(Boolean).join(" · ")}_\n\n`;
 	const body = `${header}${cleanContent}\n`;
 	writeFileSync(path, body, "utf-8");
 

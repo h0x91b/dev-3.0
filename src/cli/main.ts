@@ -14,6 +14,7 @@ import { handleReview } from "./commands/review";
 import { handleEvents } from "./commands/events";
 import { handleApprovals, handleStats } from "./commands/stats";
 import { handleVents } from "./commands/vents";
+import { handleFailureStats } from "./commands/failure-stats";
 import { handleOverview } from "./commands/overview";
 import { handleKeepAlive } from "./commands/keep-alive";
 import { handleLabel } from "./commands/label";
@@ -77,6 +78,7 @@ import { CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED, CLI_EXIT_CODE_INSTANCE_N
 import { INSTANCE_FLAG, INSTANCE_SELECTOR_SYNTAX, parseInstanceSelector } from "../shared/cli-instance";
 import { codexSandboxRefusal } from "./codex-sandbox-guard";
 import { exitOnUnhandledError, installEpipeGuard } from "./epipe";
+import { recordExit } from "./failure-exit";
 import { resolveHelp } from "./help";
 
 const HELP = `dev3 — AI-facing CLI for the dev-3.0 Kanban board.
@@ -113,6 +115,7 @@ Commands:
   dev3 vents "name" "markdown"          File anonymous dev3-platform feedback
   dev3 events [--from <id|cursor|duration>] [--project <ref>|all] [--json]  Cross-task feed of notes and column moves
   dev3 stats productivity|usage|limits|memory|prices [--project <id>] [--since <dur|date>] [--json]  Read-only Stats page numbers
+  dev3 stats failures [--json]          dev3's own failures per kind against the vents filed (no app needed)
   dev3 approvals list [--project <id>] [--json]  Requests waiting for the user's answer (read only)
   dev3 sender inbox|ack --as-sender <id> [--json]  An outside agent reads or acknowledges task replies
   dev3 overview set "..." [--task <id>] Set task overview (one paragraph)
@@ -511,6 +514,10 @@ async function main(): Promise<void> {
 		// or not running, so it never touches the socket.
 		return await handleDoctor(args);
 	}
+	if (command === "stats" && subcommand === "failures") {
+		// Counter files only: it answers while the app is down, too.
+		return handleFailureStats(args);
+	}
 	if (command === "inline-html") {
 		// Pure local file transform (fold a multi-file report into one HTML) —
 		// runs before publishing an artifact and needs no app or socket.
@@ -728,4 +735,5 @@ function debugAppNotRunning(
 
 // A broken pipe that surfaced as a promise rejection (rather than the
 // uncaughtException the guard already handles) is still a clean stop.
+process.on("exit", (code) => recordExit(process.argv.slice(2), code));
 main().catch(exitOnUnhandledError);

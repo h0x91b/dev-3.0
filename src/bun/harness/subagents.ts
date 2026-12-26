@@ -14,7 +14,7 @@ import { type HarnessSpend, type HarnessSubagentRole, type HarnessTurnUsage, typ
 import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
-import { SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
+import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
@@ -190,7 +190,7 @@ export function subagentRequest(
 ): HarnessTurnRequest {
 	const sessionDir = join(parent.sessionDir, SUBAGENT_DIR);
 	// A role that only reads has no shell to run `dev3 vents` in.
-	const preamble = READ_ONLY_ROLES.has(params.role) ? SUBAGENT_PREAMBLE : `${SUBAGENT_PREAMBLE}\n${SUBAGENT_VENT_RULE}`;
+	const preamble = `${SUBAGENT_PREAMBLE}\n${READ_ONLY_ROLES.has(params.role) ? READ_ONLY_VENT_RULE : SUBAGENT_VENT_RULE}`;
 	return {
 		runId: `${parent.runId}:sub:${spawn}`,
 		taskId: parent.taskId,

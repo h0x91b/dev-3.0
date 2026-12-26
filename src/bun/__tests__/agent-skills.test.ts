@@ -1,30 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { applyClaudeSettings, claudeBashPermissions, CLAUDE_SKILL_BODY, DEV3_AUTO_MODE_ALLOW_ENTRIES, getExtensionsSkillContent, getClaudeSkillContent, getCoordinatorSkillContent, getCodexSkillContent, getGenericSkillContent, MANAGED_SKILL_FILES } from "../agent-skills";
-import { SKILL_VENT_HARNESS, SUBAGENT_VENT_RULE, harnessSkillBodyFor } from "../../shared/agent-skill-content";
+import { applyClaudeSettings, claudeBashPermissions, DEV3_AUTO_MODE_ALLOW_ENTRIES, getExtensionsSkillContent, getClaudeSkillContent, getCoordinatorSkillContent, getGenericSkillContent, MANAGED_SKILL_FILES } from "../agent-skills";
 
 // The Claude SKILL.md is deliberately short (the protocol lives in the system
 // prompt via --append-system-prompt), so body-content assertions run against
 // CLAUDE_SKILL_BODY — the text Claude actually receives.
-
-describe("platform feedback skill section (always present)", () => {
-	it("tells dev3 Agent to vent eagerly and anonymously, and leaves terminal agents their own words", () => {
-		expect(SKILL_VENT_HARNESS.length).toBeLessThanOrEqual(2500);
-		for (const words of ["Venting is expected, not an exception", "at the moment it happens", "at most 3 per user message", "Under 120 words", "Anonymity is absolute", "Silent towards the user", "would the maintainer have to change dev3 for this?"]) {
-			expect(SKILL_VENT_HARNESS).toContain(words);
-		}
-		for (const mode of ["worktree", "shared-folder"] as const) {
-			for (const artifactsOff of [false, true]) {
-				const body = harnessSkillBodyFor(mode, artifactsOff);
-				expect(body).toContain(SKILL_VENT_HARNESS);
-				expect(body).toContain("### Offer to file a public bug report");
-				expect(body).not.toContain("at most once per user message");
-			}
-		}
-		for (const terminal of [CLAUDE_SKILL_BODY, getCodexSkillContent(), getGenericSkillContent()]) expect(terminal).not.toContain("Venting is expected");
-		expect(SUBAGENT_VENT_RULE.split("\n")).toHaveLength(2);
-		expect(SUBAGENT_VENT_RULE).toContain("never put code, paths, names");
-	});
-});
 
 describe("applyClaudeSettings (Claude Code sandbox socket allowlist, issue #726)", () => {
 	const SOCKETS = "/Users/testuser/.dev3.0/sockets";

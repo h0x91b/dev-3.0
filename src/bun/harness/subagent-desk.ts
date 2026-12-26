@@ -27,6 +27,7 @@ import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRe
 import type { SubagentKind } from "../../shared/harness-subagent-kinds";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } from "./subagent-routing";
+import { countToolFailure, flushFailureCounts } from "../failure-counts";
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, parentMessage, type SubagentDetails, type SubagentMessage, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, type SubagentParams, subagentRequest, subagentRoleName, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
 import { ToolProgress } from "./tool-progress";
@@ -724,6 +725,11 @@ export class SubagentDesk {
 		const beganAt = child.beganAt ?? now;
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
 		const settled = result.outcome === "settled";
+		if (deadline && !child.stop) {
+			countToolFailure("subagent", deadline === "wall-deadline" ? "timed-out" : "went-silent");
+			// The app's own thread has no turn's end to write it.
+			flushFailureCounts();
+		}
 		const unread = child.messages.filter((message) => !message.read);
 		// They came as it finished. One that was stopped or failed starts nothing by itself: its parent decides.
 		const goesOn = settled && !child.stop && unread.length > 0 && !!child.route;
