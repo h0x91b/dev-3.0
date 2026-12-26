@@ -109,21 +109,22 @@ export function forgetDiscussion(taskId: string, discussionId: string): void {
 	if (all().delete(key)) store();
 }
 
-/** Moves the unsent words of the topics merged into this one below its own; true when there were any. */
-export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): boolean {
-	const into = topicDraftKey(discussion.id, discussion);
-	let moved = false;
+/** Whether words of this thread, or of one merged into it, are on their way out: until they settle no draft moves. */
+export const mergedSending = (taskId: string, discussion: HarnessDiscussion): boolean =>
+	[discussion.id, ...(discussion.absorbed ?? [])].some((id) => replySending(taskId, id) || replySending(taskId, id + TOPICS_DRAFT));
+
+/** Moves the unsent words of the topics merged into this one below its own. */
+export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): void {
+	const into = replyKey(taskId, topicDraftKey(discussion.id, discussion));
 	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
 		const draft = replyDraftOf(taskId, from);
-		// Words on their way out stay under the id they were sent from: that send clears them.
-		if (!draft || replySending(taskId, from)) continue;
-		const own = replyDraftOf(taskId, into)?.text;
-		keepReplyDraft(taskId, into, own ? `${own}\n${draft.text}` : draft.text);
+		if (!draft) continue;
+		const own = replies.get(into)?.text;
 		replies.delete(replyKey(taskId, from));
-		moved = true;
+		// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
+		replies.set(into, own ? { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() } : draft);
+		draftsChanged();
 	}
-	if (moved) draftsChanged();
-	return moved;
 }
 
 /** A merge can move the host's mark back, so what this window read before one counts no longer. */
