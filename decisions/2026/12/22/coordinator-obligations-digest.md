@@ -1,5 +1,7 @@
 # What a coordinator still owes outlives the ack: an obligations block, and a due check that wakes by itself
 
+> **Changed on 2026-12-26** (`decisions/2026/12/26/send-changes-not-whole-text.md`): in a dev3 Agent chat, whose context dev3 reads, unchanged facts no longer return after 6 hours.
+
 ## Context
 Task Watch showed a coordinator only unhandled events. After an ack nothing in its context said that a child still waits on the user, that another depends on it, or that a merged task is still open. The next-check wake existed, but could be lost.
 

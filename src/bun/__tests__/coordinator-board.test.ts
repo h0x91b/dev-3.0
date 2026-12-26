@@ -26,6 +26,7 @@ function snapshot(overrides: Partial<BoardSnapshot> = {}): BoardSnapshot {
 		projectName: "dev-3.0",
 		live: [row()],
 		finished: [],
+		finishedCount: 0,
 		omitted: 0,
 		...overrides,
 	};

@@ -75,7 +75,7 @@ No longer outstanding: <seq:19>
 
 - At most 8 tasks and 1400 characters, most urgent first; the rest follow on later turns. The counts cover every task.
 - It is added only to a turn that runs anyway, and only for tasks whose facts changed, that left the context (compaction,
-  a new session) or were last shown 6 hours ago. Ages and the agent's state alone never repeat a line. A resolved task is
+  a new session) or, at a terminal coordinator, whose context dev3 cannot see, were last shown 6 hours ago. Ages and the agent's state alone never repeat a line. A resolved task is
   named once.
 - A dev3 Agent coordinator gets it in its turn's digest. A terminal coordinator gets it as `<dev3-obligations>` at the end
   of a message delivered to its main agent, before the board, within what one terminal read holds; the board waits for the

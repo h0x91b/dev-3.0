@@ -165,6 +165,7 @@ const BOARD_ATTR = /([a-z][\w-]*)="([^"]*)"/g;
 const BOARD_ROW = new RegExp(String.raw`^(${SEQ_TOKEN})(?: v(\d{1,4}))?(?: \(([0-9a-f]{8})\))?\s{2,}(\S.*)$`);
 const FINISHED_HEADING = "Finished in the last 24 hours:";
 const OMITTED_LINE = /^\((\d+) more rows not shown\b.*\)$/;
+const OLDER_LINE = /^\(\d+ more finished earlier: .*\)$/;
 const AGE = /^(\d+)(s|m|h|d) ago$/;
 const AGE_UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
@@ -243,6 +244,8 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 			section = event.finished;
 			continue;
 		}
+		// The header already says how many finished.
+		if (OLDER_LINE.test(line)) continue;
 		const omitted = OMITTED_LINE.exec(line);
 		if (omitted) {
 			event.omitted = Number(omitted[1]);

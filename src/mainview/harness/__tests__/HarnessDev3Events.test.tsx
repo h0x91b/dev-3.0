@@ -65,6 +65,7 @@ const board = renderCoordinatorBoard(
 		projectName: "dev-3.0",
 		live: [row(3049, { priority: "P0", title: "Render dev3 events in chat" }), row(3050, { seqShared: true, variantIndex: 2 }), ...Array.from({ length: 26 }, (_, index) => row(3100 + index))],
 		finished: Array.from({ length: 72 }, (_, index) => row(2000 + index, { column: "Completed", finishedAt: "2026-12-21T08:42:00.000Z" })),
+		finishedCount: 72,
 		omitted: 0,
 	},
 	NOW,
@@ -101,7 +102,7 @@ describe("dev3 events in a user-role turn", () => {
 			{ id: "c1aaaaaa", anchor: { kind: "chat-text", excerpt: "the spacing under the header" }, comment: "Tighten this margin", origin: "local", author: null },
 			{ id: "c2aaaaaa", anchor: { kind: "image-region", imageId: "i", name: "shot.png", path: "/private/tmp/qa/shot.png", caption: null, x: 0.1, y: 0.1, w: 0.2, h: 0.2 } as never, comment: "And this <button> label", origin: "local", author: null },
 		]);
-		const wide = renderCoordinatorBoard({ at: NOW.toISOString(), projectName: "QA", live: Array.from({ length: 25 }, (_, i) => row(3100 + i, { title: `A long synthetic task title for row ${i} of the board` })), finished: Array.from({ length: 75 }, (_, i) => row(2000 + i, { column: "Completed", finishedAt: "2026-12-21T08:42:00.000Z", title: `A long synthetic finished title ${i}` })), omitted: 0 }, NOW);
+		const wide = renderCoordinatorBoard({ at: NOW.toISOString(), projectName: "QA", live: Array.from({ length: 25 }, (_, i) => row(3100 + i, { title: `A long synthetic task title for row ${i} of the board` })), finished: Array.from({ length: 75 }, (_, i) => row(2000 + i, { column: "Completed", finishedAt: "2026-12-21T08:42:00.000Z", title: `A long synthetic finished title ${i}` })), finishedCount: 75, omitted: 0 }, NOW);
 		expect(wide.length).toBeGreaterThan(8_000);
 		const text = `${reviews}\n\n${wide}`;
 		const clean = () => {

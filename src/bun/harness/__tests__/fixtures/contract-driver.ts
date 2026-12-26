@@ -19,6 +19,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
+import { harnessSkillBodyFor } from "../../../../shared/agent-skill-content";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
@@ -2671,6 +2672,55 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			writeFileSync(gate, "");
 			await Promise.all(workers.map((worker) => worker.terminate()));
 			own.stop();
+		}
+	},
+
+	/**
+	 * What dev3 says of itself in a long chat on a model that takes system text mid-conversation: a rule the user edits, a
+	 * question nobody answers, then a restart and a compaction. Each request as sent.
+	 */
+	async "resent-text"() {
+		const agents = join(process.env.HOME!, ".agents", "AGENTS.md");
+		mkdirSync(dirname(agents), { recursive: true });
+		const rules = (...said: string[]) => writeFileSync(agents, said.map((rule, n) => `## Rule ${n}\n\n${rule} ${"Keep it exactly so. ".repeat(60)}`).join("\n\n"));
+		rules("alpha", "beta", "gamma", "delta");
+		const workers: HarnessAccountWorker[] = [];
+		const world = askWorld("resent", { worker: () => workers[workers.length - 1] });
+		const accountDir = join(workDir, "ask-resent", "agent");
+		const models = JSON.parse(readFileSync(join(accountDir, "models.json"), "utf8")) as { providers: Record<string, { models: { compat?: object }[] }> };
+		for (const { models: each } of Object.values(models.providers)) for (const model of each) model.compat = { ...model.compat, supportsMidConvoSystemMessages: true };
+		writeFileSync(join(accountDir, "models.json"), JSON.stringify(models));
+		writeFileSync(join(accountDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const boot = () => {
+			workers.push(spawnWorker({}, {}, undefined, WORKER_PATH, accountDir));
+			return new HarnessConversations({ ...world.deps, turnContext: async () => ({ appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
+		};
+		let dev3 = boot();
+		const task = world.task("t-resent");
+		world.script.next = (n) => (n === 1 ? { calls: [askCall(ASK_DB)] } : { text: `reply ${n}` });
+		let turns = 0;
+		const turn = async (text: string) => {
+			await dev3.send(world.project, task, text);
+			await world.ends_(task.id, ++turns);
+			return world.provider.requests[world.provider.requests.length - 1].raw;
+		};
+		try {
+			await turn("set it up");
+			const noted = await turn("two");
+			const quiet = await turn("three");
+			rules("alpha", "beta", "gamma-new", "delta");
+			const changed = await turn("four");
+			await workers[0].terminate();
+			dev3 = boot();
+			const restarted = await turn("five");
+			await dev3.compact(world.project, task, "");
+			await world.ends_(task.id, ++turns);
+			const compacted = await turn("six");
+			const after = await turn("seven");
+			return { noted, quiet, changed, restarted, compacted, after, protocol: harnessSkillBodyFor("worktree").length };
+		} finally {
+			await Promise.all(workers.map((worker) => worker.terminate()));
+			await world.stop();
 		}
 	},
 

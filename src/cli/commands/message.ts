@@ -233,6 +233,7 @@ export async function handleMessage(
 			replyUnavailable?: string;
 			heldBehindPrompt?: boolean;
 			queuedForHarness?: boolean;
+			receiptKnown?: boolean;
 			queuedInClaude?: boolean;
 			takenByClaude?: boolean;
 			resolution?: ReminderResolution;
@@ -276,6 +277,10 @@ export async function handleMessage(
 			return;
 		}
 		if (data.queuedForHarness) {
+			if (data.receiptKnown) {
+				process.stdout.write(`Message queued for task ${shortId}. Do not send it again.\n${reminderLine}`);
+				return;
+			}
 			process.stdout.write(
 				`Message queued for task ${shortId}: its harness agent answers it in its next turn, at once if it is ` +
 					`idle; while it works, the message steers the running turn at its next step. If the agent is waiting ` +
