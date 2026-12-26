@@ -1,6 +1,6 @@
 # The harness runs in a process of its own
 
-Behind `DEV3_HARNESS_PROCESS=1` until it has run packaged on macOS, Linux and Windows.
+On in Canary builds since 2026-12-26, off in every other one. `DEV3_HARNESS_PROCESS=0` turns it off, `1` on. Stable is the user's decision.
 
 ## Context
 

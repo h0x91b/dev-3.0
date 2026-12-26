@@ -4,7 +4,7 @@
  */
 import { Outbox } from "./process-outbox";
 import { newFlag } from "./shared-flag";
-import { fedCall, type HostToLink, type LinkToHost, type LinkToProcess, type ProcessToLink } from "./process-protocol";
+import { fedCall, type HostToLink, type LinkToHost, type LinkToProcess, type ProcessEnd, type ProcessToLink } from "./process-protocol";
 
 const PING_MS = 5_000;
 /** As a worker's (`account-worker.ts`): silent this long, by checks and not by the clock, it is ended. */
@@ -35,7 +35,8 @@ interface Child {
 	silentPings: number;
 	watch: ReturnType<typeof setInterval>;
 	idle?: ReturnType<typeof setTimeout>;
-	hung?: true;
+	/** Set as dev3 ends it. */
+	why?: ProcessEnd;
 }
 
 interface OpenFeed {
@@ -62,6 +63,7 @@ export class HarnessRelay {
 			if (!this.child) this.deps.close();
 			else {
 				this.closing = true;
+				this.child.why = "worker-over";
 				this.child.handle.kill();
 			}
 			return;
@@ -90,7 +92,7 @@ export class HarnessRelay {
 			handle = this.deps.launch({ message: (message) => this.up(message), exit: (reason) => this.ended(child, reason) });
 		} catch (error) {
 			const reason = String((error as Error)?.message ?? error);
-			this.out.push({ type: "process", pid: 0, state: "ended", reason, failed: true });
+			this.out.push({ type: "process", pid: 0, state: "ended", reason, why: "crash", failed: true });
 			return reason;
 		}
 		const child: Child = { handle, ready: false, threads: new Set(), silentPings: 0, watch: setInterval(() => this.ping(child), PING_MS) };
@@ -102,7 +104,7 @@ export class HarnessRelay {
 	private ping(child: Child): void {
 		child.silentPings += 1;
 		if (child.silentPings > MAX_SILENT_PINGS) {
-			child.hung = true;
+			child.why = "hung";
 			child.handle.kill();
 		} else child.handle.send({ op: "ping" });
 	}
@@ -118,7 +120,10 @@ export class HarnessRelay {
 		} else if (message.type === "thread") {
 			if (message.event === "exit") {
 				child.threads.delete(message.thread);
-				if (child.threads.size === 0) child.idle = setTimeout(() => child.handle.kill(), IDLE_MS);
+				if (child.threads.size === 0) child.idle = setTimeout(() => {
+					child.why = "idle";
+					child.handle.kill();
+				}, IDLE_MS);
 			}
 			const fed = message.event === "message" ? fedCall(message.value) : null;
 			if (fed) fed.call.feed.unread = this.openFeed(fed.call.feed.channel, fed.callId);
@@ -165,8 +170,8 @@ export class HarnessRelay {
 			Atomics.store(unread, 0, 0);
 		}
 		this.feeds.clear();
-		const reason = child.hung ? "it stopped responding" : how;
-		this.out.push({ type: "process", pid: child.handle.pid, state: "ended", reason, failed: !child.ready });
+		const reason = child.why === "hung" ? "it stopped responding" : how;
+		this.out.push({ type: "process", pid: child.handle.pid, state: "ended", reason, why: child.why ?? "crash", failed: !child.ready });
 		this.lose(child.threads, `the harness process ended: ${reason}`);
 	}
 }

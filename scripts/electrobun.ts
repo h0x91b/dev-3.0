@@ -9,7 +9,9 @@
  * Every package script and workflow goes through here; a guard test refuses a bare call.
  */
 
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { channelMismatch } from "./build-channel";
 import { type AttemptResult, ciWarning, retryOnNetworkFailure } from "./network-retry";
 import { stripPowerShell7ModulePathsInPlace } from "./windows-powershell-env";
 
@@ -37,6 +39,12 @@ async function runOnce(): Promise<AttemptResult> {
 	return { exitCode: (await child.exited) ?? 1, output: tail.text };
 }
 
+const buildInfo = resolve(import.meta.dir, "../src/shared/build-info.generated.ts");
+const mismatch = existsSync(buildInfo) ? channelMismatch((await import(buildInfo)).BUILD_CHANNEL, process.argv.slice(2)) : null;
+if (mismatch) {
+	console.error(mismatch);
+	process.exit(1);
+}
 stripPowerShell7ModulePathsInPlace("electrobun");
 const exitCode = await retryOnNetworkFailure("electrobun", runOnce, {
 	sleep: (ms) => Bun.sleep(ms),
