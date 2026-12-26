@@ -39,6 +39,9 @@ function imageGenService(): ImageGenService {
 	return service;
 }
 
+/** A generated original, by the id its card names. */
+export const readGeneratedOriginal = (id: string) => imageGenService().readImage(id);
+
 export function imageGenHost(ids: { projectId: string; taskId: string }): HarnessImageGenHost {
 	return {
 		enabled: async () => isOwnHarnessEnabled() && imageGenService().host(ids).enabled(),

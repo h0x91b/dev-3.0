@@ -9,7 +9,7 @@ import { generatedImageUrl } from "./composer-images";
 import { StoredAccountName } from "./HarnessAccountName";
 import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import type { ToolCardProps } from "./HarnessBlocks";
-import { imageFacts, useNearScreen } from "./MessageImages";
+import { imageFacts, PictureComments, useNearScreen } from "./MessageImages";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -18,11 +18,11 @@ type Failed = Extract<HarnessImageGenResult, { state: "failed" }>;
 const FRAME = "mt-3 flex h-64 max-w-full items-center justify-center rounded-xl border border-edge bg-raised px-4 text-center text-sm text-fg-3";
 const text = (value: unknown): string => (typeof value === "string" ? visibleApprovalText(value) : "");
 
-/** The picture, from dev3's media library; opens in the app's own preview. */
-function Picture({ image, prompt }: { image: Extract<HarnessImageGenResult, { state: "done" }>["image"]; prompt: string }) {
+/** The picture, from dev3's media library; opens in the task's media viewer. */
+function Picture({ image, prompt, projectId, taskId }: { image: Extract<HarnessImageGenResult, { state: "done" }>["image"]; prompt: string; projectId: string; taskId: string }) {
 	const t = useT();
 	const [ref, near] = useNearScreen<HTMLDivElement>();
-	const item: PreviewItem = { key: `generated/${image.id}`, kind: "image", label: prompt || t("imageGen.heading"), facts: imageFacts(image), read: () => generatedImageUrl(image.id) };
+	const item: PreviewItem = { key: `generated/${image.id}`, kind: "image", label: prompt || t("imageGen.heading"), facts: imageFacts(image), inChat: { projectId, taskId, image: { of: "generated", imageId: image.id } }, read: () => generatedImageUrl(image.id) };
 	const [url, retry] = useAttachmentRead(item.read, item.key, near);
 	if (typeof url !== "string") {
 		return (
@@ -38,10 +38,11 @@ function Picture({ image, prompt }: { image: Extract<HarnessImageGenResult, { st
 				aria-haspopup="dialog"
 				aria-label={t("imageGen.open", { prompt: item.label })}
 				onClick={(event) => openAttachmentPreview([item], 0, event.currentTarget)}
-				className="ghost block max-w-full !p-0 rounded-xl"
+				className="ghost relative block max-w-full !p-0 rounded-xl"
 				data-testid="image-gen-open"
 			>
 				<img src={url} alt="" width={image.width} height={image.height} className="img-edge block h-auto max-h-96 w-auto max-w-full rounded-xl object-contain" />
+				<PictureComments item={item} />
 			</button>
 		</div>
 	);
@@ -71,7 +72,7 @@ export function ImageGenCard({ id, args, result, state, projectId, taskId, abort
 					<span className="flex items-center gap-2"><span aria-hidden="true" className="size-4 shrink-0 rounded-full border-2 border-accent border-t-transparent motion-safe:animate-spin" />{t("imageGen.running")}</span>
 				</div>
 			)}
-			{outcome?.state === "done" && <Picture image={outcome.image} prompt={prompt} />}
+			{outcome?.state === "done" && <Picture image={outcome.image} prompt={prompt} projectId={projectId} taskId={taskId} />}
 			{failure && <Failure failure={failure} locale={locale} />}
 			{sent && (
 				<p className="mb-0 mt-2.5 text-xs text-fg-3 [overflow-wrap:anywhere]" data-testid="image-gen-sent">

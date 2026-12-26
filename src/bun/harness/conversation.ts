@@ -91,7 +91,7 @@ import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
-import { loadPictures, readQuestionPicture } from "./question-pictures";
+import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
@@ -605,6 +605,8 @@ export interface ConversationDeps {
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
 	replied?: (ids: TaskIds, text: string) => void;
+	/** A question went out with one picture per option. */
+	asked?: (ids: TaskIds, questionId: string, options: readonly string[]) => void;
 	/** A queued file that could not be sent was dropped (never its text). */
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Merge the requested field with the other half of configId under the task store lock. */
@@ -2557,8 +2559,9 @@ export class HarnessConversations {
 		if ("error" in loaded) return { ok: false, error: loaded.error };
 		// Reading them took time: the turn may have ended meanwhile.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was asked" };
-		const { reply, asked } = this.desk.ask(chat, runId, call, loaded.pictures);
+		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures);
 		if (asked === undefined) return reply;
+		if (id && loaded.pictures.length) this.deps.asked?.(ids, id, call.options);
 		this.pushQuestions(project, task);
 		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "asked", question: asked }));
 		this.trackWait(task.id, entry);
@@ -2603,6 +2606,10 @@ export class HarnessConversations {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		return readQuestionPicture(dir, readLedger(dir), id, index);
+	}
+
+	questionPictureFile(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): string | undefined {
+		return questionPictureFile(readLedger(this.dir(project, task.id)), id, index);
 	}
 
 	/**

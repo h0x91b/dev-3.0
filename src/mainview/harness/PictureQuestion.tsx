@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { questionPictureUrl } from "./composer-images";
 import { HarnessIcon } from "./HarnessIcon";
-import { useNearScreen } from "./MessageImages";
+import { PictureComments, useNearScreen } from "./MessageImages";
 import { OptionButton, OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, questionHeadingId, questionHintId, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
 import { usePickDraft, useQuestionActions } from "./question-answer";
@@ -17,7 +17,7 @@ import { TOUCH_TARGET } from "./touch-target";
 const PICTURE_BUTTON = "!flex size-full !min-h-0 cursor-zoom-in items-center justify-center !rounded-md !border-0 !bg-transparent !p-0 !shadow-none !transform-none";
 
 function pictureItems(projectId: string, taskId: string, questionId: string, options: readonly string[]): PreviewItem[] {
-	return options.map((label, index) => ({ key: `${taskId}/question/${questionId}/${index}`, kind: "image", label: plainRefs(label), read: () => questionPictureUrl(projectId, taskId, questionId, index) }));
+	return options.map((label, index) => ({ key: `${taskId}/question/${questionId}/${index}`, kind: "image", label: plainRefs(label), inChat: { projectId, taskId, image: { of: "question", questionId, index } }, read: () => questionPictureUrl(projectId, taskId, questionId, index) }));
 }
 
 /** A picture that fills its frame whole, never cropped: what differs may sit at an edge. `onOpen`: a press on it opens the viewer. */
@@ -27,7 +27,8 @@ function Picture({ item, className, onOpen }: { item: PreviewItem; className: st
 	const [url, retry] = useAttachmentRead(item.read, item.key, near);
 	const image = typeof url === "string" && <img src={url} alt={item.label} draggable={false} className="img-edge max-h-full max-w-full object-contain" data-testid="harness-picture" />;
 	return (
-		<span ref={ref} className={`flex items-center justify-center overflow-hidden rounded-md bg-base ${className}`}>
+		<span ref={ref} className={`relative flex items-center justify-center overflow-hidden rounded-md bg-base ${className}`}>
+			<PictureComments item={item} />
 			{image && onOpen ? (
 				// The magnifier beside it is the keyboard's and screen reader's way in: one stop per picture.
 				<button type="button" tabIndex={-1} aria-haspopup="dialog" aria-label={t("harness.pictureOpen", { option: item.label })} onClick={(event) => onOpen(event.currentTarget)} className={PICTURE_BUTTON} data-testid="harness-picture-view">

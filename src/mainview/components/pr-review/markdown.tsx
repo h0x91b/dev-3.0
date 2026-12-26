@@ -1,5 +1,6 @@
 import { harnessOwnerTaskId } from "../../../shared/harness-chats";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { storedReplyMedia } from "../../../shared/reply-media";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
 import remarkBreaks from "remark-breaks";
@@ -13,7 +14,7 @@ import {
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
 import { useT } from "../../i18n";
 import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
-import { ReplyFilesContext, useReplyFiles } from "./reply-files";
+import { type ReplyFiles, ReplyFilesContext, useReplyFiles } from "./reply-files";
 import { createSourceLineComponents } from "./markdown-source-lines";
 import { isDrivePath, isRelativeUrl } from "../../../shared/relative-url";
 import { remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
@@ -24,6 +25,9 @@ import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
+import { CommentsChip } from "../../harness/MessageImages";
+import { openMediaComments, openReplyMedia, TaskMediaContext } from "../../harness/reply-media";
+import { toast } from "../../toast";
 import { CHART_RENDERERS } from "../../harness/inline-charts/renderers";
 import { parseGitHubRef } from "../../../shared/github-refs";
 import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
@@ -168,23 +172,43 @@ function ClickToLoadImage({ url, alt }: { url: URL; alt: string | undefined }) {
 	);
 }
 
+/** A picture inside a link stays the link's. */
+const InLinkContext = createContext(false);
+
 /** A file the reply names: the host reads it only from inside the task's worktree, symlinks resolved (review 2572 B1). */
 function WorktreeImage({ src, alt }: { src: string; alt: string | undefined }) {
 	const t = useT();
 	const images = useContext(ReplyFilesContext);
-	const [dataUrl, setDataUrl] = useState<string | null | undefined>(undefined);
+	const inLink = useContext(InLinkContext);
+	const { media, review } = useContext(TaskMediaContext);
+	const [opening, setOpening] = useState(false);
+	const [image, setImage] = useState<Awaited<ReturnType<ReplyFiles["readImage"]>> | undefined>(undefined);
 	useEffect(() => {
-		if (!images) return setDataUrl(null);
+		if (!images) return setImage(null);
 		let current = true;
-		void images.readImage(src).then((image) => current && setDataUrl(image?.dataUrl ?? null));
+		void images.readImage(src).then((read) => current && setImage(read));
 		return () => {
 			current = false;
 		};
 	}, [images, src]);
 	const label = <span>{t("harness.image", { label: alt || src })}</span>;
-	if (dataUrl === undefined) return <span className="text-fg-muted" data-testid="harness-worktree-image-loading">{label}</span>;
-	if (dataUrl === null) return label;
-	return <img src={dataUrl} alt={alt ?? ""} title={src} className="max-h-96 max-w-full rounded-md" data-testid="harness-worktree-image" />;
+	if (image === undefined) return <span className="text-fg-muted" data-testid="harness-worktree-image-loading">{label}</span>;
+	if (image === null) return label;
+	const picture = <img src={image.dataUrl} alt={alt ?? ""} title={src} className="max-h-96 max-w-full rounded-md" data-testid="harness-worktree-image" />;
+	if (!images || inLink) return picture;
+	const open = (trigger: HTMLElement) => {
+		setOpening(true);
+		openReplyMedia({ projectId: images.projectId, taskId: images.taskId, files: [{ src, alt, version: image.version }], at: 0, trigger })
+			.then(([id]) => id || toast.error(t("harness.mediaCopyFailed")))
+			.catch(() => toast.error(t("harness.mediaCopyFailed")))
+			.finally(() => setOpening(false));
+	};
+	return (
+		<button type="button" aria-haspopup="dialog" aria-label={t("harness.mediaOpenImage", { label: alt || src })} aria-busy={opening} onClick={(event) => !opening && open(event.currentTarget)} className="relative inline-block max-w-full cursor-zoom-in rounded-md align-middle" data-testid="harness-worktree-image-open">
+			{picture}
+			<CommentsChip count={openMediaComments(review, storedReplyMedia(media, image.version)?.id)} />
+		</button>
+	);
 }
 
 /**
@@ -282,9 +306,9 @@ export function MarkdownContent({
 				const { path, line } = parsePathLinkUrl(target);
 				const text = typeof children === "string" ? children : undefined;
 				const label = text ? pathLinkLabel(text) : undefined;
-				return <PathLink path={path} line={line} label={label === text ? undefined : label}>{children}</PathLink>;
+				return <PathLink path={path} line={line} label={label === text ? undefined : label}><InLinkContext.Provider value>{children}</InLinkContext.Provider></PathLink>;
 			}
-			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
+			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}><InLinkContext.Provider value>{children}</InLinkContext.Provider></ExternalMarkdownLink>;
 		},
 		img: ({ node: _node, src, ...props }) => gatedImages ? <GatedImage src={unprotect(src)} alt={props.alt} /> : (
 			<MarkdownImage
