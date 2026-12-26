@@ -7,17 +7,14 @@ export function rowsOf(stream: Element, id: string): HTMLElement[] {
 	return [...stream.querySelectorAll<HTMLElement>(`[data-entry-id~="${CSS.escape(id)}"]`)];
 }
 
-/** Each call of a row's merged step, with the message it is in; empty when an extension's card draws several elements. */
+/** Each step line and call of a row's run, with the message it is in. */
 export function callsOf(row: Element): { id: string; element: Element }[] {
-	return [...row.querySelectorAll("[data-call-entries]")].flatMap((body) => {
-		const ids = (body.getAttribute("data-call-entries") ?? "").split(" ");
-		return ids.length === body.children.length ? ids.map((id, index) => ({ id, element: body.children[index] })) : [];
-	});
+	return [...row.querySelectorAll("[data-step-entry]")].map((element) => ({ id: element.getAttribute("data-step-entry") ?? "", element }));
 }
 
 /**
- * The messages on screen. A folded step stands for all of its messages, so either end of it may go while one stays;
- * an open one keeps the calls that are in view. Null when nothing is laid out.
+ * The messages on screen. A run keeps the steps and calls that are in view; with none of them
+ * in view, either end of it may go while one stays. Null when nothing is laid out.
  */
 export function messagesInView(scroller: HTMLElement, stream: Element): InView | null {
 	const view = scroller.getBoundingClientRect();
@@ -36,7 +33,7 @@ export function messagesInView(scroller: HTMLElement, stream: Element): InView |
 		const ids = idsOf(row);
 		if (ids.length === 1) return { first: ids[0], last: ids[0] };
 		const calls = callsOf(row).filter((call) => call.id && seen(call.element.getBoundingClientRect()));
-		const step = [...row.querySelectorAll("[data-call-entries]")].pop()?.parentElement;
+		const step = [...row.querySelectorAll("[data-run-story]")].pop();
 		// A question's card shows its answer, a message of its own: neither goes without the other.
 		if (!step) return { first: ids[0], last: ids[ids.length - 1] };
 		const { top } = step.getBoundingClientRect();

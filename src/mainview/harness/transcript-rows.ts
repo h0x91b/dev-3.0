@@ -1,7 +1,8 @@
 import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
-import { type HarnessBlock, type HarnessQuestion, type HarnessSettledQuestion, type HarnessToolResult, SUBAGENT_TOOL, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { type HarnessBlock, type HarnessQuestion, type HarnessSettledQuestion, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { DISCUSSION_TOOL } from "../../shared/harness-discussions";
 import { storedItemScope } from "./item-tabs";
+import type { HarnessLiveBlock } from "./useHarnessConversation";
 
 export const ASK_USER_TOOL = "ask_user";
 
@@ -14,55 +15,72 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 
 type AssistantMessage = Extract<HarnessTranscriptMessage, { role: "assistant" }>;
 
-const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL && block.name !== DISCUSSION_TOOL && block.name !== IMAGE_GEN_TOOL && !block.result?.offerId;
+const stepTool = (block: HarnessBlock | HarnessLiveBlock) => block.kind === "tool" && block.name !== ASK_USER_TOOL && block.name !== DISCUSSION_TOOL && block.name !== IMAGE_GEN_TOOL && !("result" in block && block.result?.offerId);
+const blank = (block: { kind: string; text?: string }) => block.kind === "text" && !block.text;
+const isWork = (block: HarnessBlock | HarnessLiveBlock) => block.kind === "thinking" || stepTool(block);
 const plainReply = (message: HarnessTranscriptMessage | undefined): message is AssistantMessage => message?.role === "assistant" && !message.error && !message.stopped;
-// A thinking block ends a step, as everywhere: a reasoning model that thinks every round keeps one step per round.
-const toolOnly = (message: AssistantMessage) => message.blocks.some(stepTool) && message.blocks.every((block) => stepTool(block) || (block.kind === "text" && !block.text));
-const endsInStep = (message: AssistantMessage) => {
-	const last = [...message.blocks].reverse().find((block) => block.kind !== "text" || block.text);
-	return last !== undefined && stepTool(last);
+const workOnly = (message: AssistantMessage) => message.blocks.some(isWork) && message.blocks.every((block) => isWork(block) || blank(block));
+/** Whether a reply ends in work, so that what the agent does next goes on in the same run. */
+export const endsInWork = (blocks: readonly HarnessBlock[]): boolean => {
+	const last = [...blocks].reverse().find((block) => !blank(block));
+	return last !== undefined && isWork(last);
+};
+/** How many of a reply's first blocks are work: they are part of the run that led to its words. */
+export const leadingWork = (blocks: readonly (HarnessBlock | HarnessLiveBlock)[]): number => {
+	const words = blocks.findIndex((block) => !isWork(block) && !blank(block));
+	const end = words < 0 ? blocks.length : words;
+	return blocks.slice(0, end).some(isWork) ? end : 0;
 };
 
-/** One tool step spread over several messages: each block keeps its message's item scope, and each message is one parallel batch. */
-export interface MergedStep {
+/** One run of work spread over several messages: each block keeps its message's item scope, and each message is one batch. */
+export interface MergedRun {
 	blocks: HarnessBlock[];
 	scopes: string[];
 	batches: number[];
 	last: number;
 }
 
+export interface MergedRuns {
+	/** By the leading message. */
+	runs: ReadonlyMap<number, MergedRun>;
+	/** By message whose first blocks show at the end of the run before it: the blocks left for its own row. */
+	rest: ReadonlyMap<number, HarnessBlock[]>;
+}
+
 /**
- * Messages of tool calls alone that follow a message ending in tool calls join its step (review 2723 W3): pi
- * stores each round of calls as its own message, and mockup C shows the run as one "N tool calls" group. Keyed
- * by the leading message; a fold, a model change, a dropped reply or anything said in between starts a new row.
+ * Everything the agent thought and did between two things it said is one run (`decisions/2026/12/26/agent-runs-as-a-story.md`):
+ * pi stores each round as its own message. Keyed by the leading message; a question, a model change, a dropped reply
+ * or anything said in between starts a new row. An answer keeps its row, only what it did before its first word joins the run.
  */
-export function mergedToolSteps(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: { has: (index: number) => boolean }): ReadonlyMap<number, MergedStep> {
-	const runs = new Map<number, MergedStep>();
+export function mergedRuns(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: { has: (index: number) => boolean }): MergedRuns {
+	const runs = new Map<number, MergedRun>();
+	const rest = new Map<number, HarnessBlock[]>();
 	let lead = -1;
 	messages.forEach((message, index) => {
 		const prev = messages[index - 1];
-		const joins =
-			lead >= 0 && plainReply(message) && plainReply(prev) && toolOnly(message) && endsInStep(prev)
-			&& !folded.has(index) && !folded.has(index - 1) && !dividers.has(index) && !!prev.dropped === !!message.dropped;
-		if (!joins) {
-			lead = index;
-			return;
+		const follows = lead >= 0 && plainReply(message) && plainReply(prev) && endsInWork(prev.blocks) && !folded.has(index) && !folded.has(index - 1) && !dividers.has(index) && !!prev.dropped === !!message.dropped;
+		const whole = follows && workOnly(message);
+		const count = whole ? message.blocks.length : follows ? leadingWork(message.blocks) : 0;
+		if (count > 0) {
+			let run = runs.get(lead);
+			if (!run) {
+				const head = messages[lead] as AssistantMessage;
+				const blocks = rest.get(lead) ?? head.blocks;
+				run = { blocks: [...blocks], scopes: blocks.map(() => storedItemScope(head.id)), batches: blocks.map(() => 0), last: lead };
+				runs.set(lead, run);
+			}
+			const batch = (run.batches[run.batches.length - 1] ?? 0) + 1;
+			for (const block of (message as AssistantMessage).blocks.slice(0, count)) {
+				run.blocks.push(block);
+				run.scopes.push(storedItemScope(message.id));
+				run.batches.push(batch);
+			}
+			if (whole) run.last = index;
+			else rest.set(index, (message as AssistantMessage).blocks.slice(count));
 		}
-		let run = runs.get(lead);
-		if (!run) {
-			const head = messages[lead] as AssistantMessage;
-			run = { blocks: [...head.blocks], scopes: head.blocks.map(() => storedItemScope(head.id)), batches: head.blocks.map(() => 0), last: lead };
-			runs.set(lead, run);
-		}
-		const batch = (run.batches[run.batches.length - 1] ?? 0) + 1;
-		for (const block of message.blocks) {
-			run.blocks.push(block);
-			run.scopes.push(storedItemScope(message.id));
-			run.batches.push(batch);
-		}
-		run.last = index;
+		if (!whole) lead = index;
 	});
-	return runs;
+	return { runs, rest };
 }
 
 /** The user's message that answered a question: the next message after it, when it is the user's own text alone. */

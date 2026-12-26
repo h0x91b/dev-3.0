@@ -1,5 +1,7 @@
 # Harness stream rows and tool steps
 
+The tool steps are superseded on 2026-12-26 by `decisions/2026/12/26/agent-runs-as-a-story.md`: a thought no longer ends a step, the summary line and its fold are gone, and so is "open while running, folded once done" (also of the 2026-12-20 change): every call now starts folded. The rows, the gutter, "folded rows stay mounted" and the one-line excerpts stay.
+
 ## Context
 
 Direction C of the harness conversation turns the transcript from chat bubbles into a stream a long session can be scanned in, like a log. Each row needed to say when it happened and who spoke, and a turn of many tool calls should take one line until something in it needs a look.

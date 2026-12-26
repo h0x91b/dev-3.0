@@ -16,10 +16,6 @@
 	background-color: var(--chat-solid, rgb(var(--glass-card-rgb) / var(--glass-card-alpha)));
 }
 
-[data-theme="dark"] .harness-chat .harness-tools {
-	background-color: var(--chat-solid, rgb(var(--glass-card-rgb) / 0.025));
-}
-
 [data-theme="dark"] .harness-chat .dev3-reply-md :is(.dev3-reply-code:not(.dev3-chart), .dev3-reply-table) {
 	background-color: var(--chat-solid, rgb(var(--surface-raised) / 0.85));
 }

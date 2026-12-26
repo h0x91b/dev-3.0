@@ -20,6 +20,11 @@
 	position: relative;
 }
 
+/* As close as the figures that take its place when the turn ends. */
+.harness-row.harness-turn-status {
+	margin-block-start: calc(0.5rem - var(--row-gap));
+}
+
 .harness-row::before {
 	content: "";
 	position: absolute;
@@ -67,7 +72,7 @@
 @container harness-chat (min-width: 64rem) {
 	[data-reply-quote] > div > .dev3-reply-code:not(.dev3-chart),
 	[data-reply-quote] > div > div:not([class]) > .dev3-reply-code:not(.dev3-chart),
-	.harness-stream :is(.harness-prompt, .harness-tools) {
+	.harness-stream .harness-prompt {
 		width: 100%;
 		max-width: 100%;
 	}

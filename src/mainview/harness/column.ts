@@ -8,9 +8,7 @@ export const HARNESS_COLUMN = "w-full mx-auto max-w-[103.75rem] px-4 sm:px-6";
 export const HARNESS_MEASURE = "max-w-[48rem]";
 
 /**
- * A tool step, subagent card or the turn's status line: as wide as the prose, wider only for a line it SHOWS that
- * needs it (a long command, open output), never past the column. A folded row is display:none, so it adds nothing;
- * a line that changes as it runs opts out with `HARNESS_NO_FIT`, or the frame would jump with every output line.
+ * A subagent card or the turn's status line: as wide as the prose, wider only for a line it SHOWS that
+ * needs it (a long command, open output), never past the column. A folded row is display:none, so it adds nothing.
  */
 export const HARNESS_FIT = "w-fit min-w-[min(100%,48rem)] max-w-full";
-export const HARNESS_NO_FIT = "[contain:inline-size]";

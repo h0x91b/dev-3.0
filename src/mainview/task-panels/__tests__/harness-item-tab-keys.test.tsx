@@ -72,7 +72,7 @@ function renderScreen() {
 function row(command: string): HTMLButtonElement {
 	const card = screen.getAllByTestId("harness-tool-card").find((node) => node.textContent?.includes(command));
 	if (!card) throw new Error(`no row for ${command}`);
-	return within(card).getAllByRole("button")[0] as HTMLButtonElement;
+	return within(card).getAllByRole("button", { hidden: true })[0] as HTMLButtonElement;
 }
 
 beforeEach(async () => {
@@ -95,8 +95,8 @@ describe("item tab keys (review 2684 delta W1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation([reply("a1", [bash("call_0", "make one", "first")]), reply("a2", [bash("call_0", "make two", "second")])]));
 		renderScreen();
 		await screen.findAllByTestId("harness-tool-card");
-		// Both messages hold calls alone, so they share one step (review 2723 W3): unfold it first.
-		fireEvent.click(screen.getByTestId("harness-tool-group-toggle"));
+		// Both messages hold calls alone, so they share one step: unfold it first.
+		fireEvent.click(screen.getByTestId("harness-step-toggle"));
 		fireEvent.click(row("make one"));
 		fireEvent.click(row("make two"));
 		expect(getTaskDock("t1").open.filter((id) => id.includes("harness-item"))).toEqual([itemPanelId("t1", "m:a1/call_0"), itemPanelId("t1", "m:a2/call_0")]);

@@ -1,7 +1,7 @@
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { type HarnessHistoryPage, type HarnessRunFacts, MAX_WINDOW_CHARS, MAX_WINDOW_MESSAGES, MAX_WINDOW_ROWS, messageChars } from "../../shared/harness-history";
 import { accountDividers, modelDividers } from "./model-dividers";
-import { mergedToolSteps, NO_FOLDED } from "./transcript-rows";
+import { mergedRuns, NO_FOLDED } from "./transcript-rows";
 
 /**
  * The stretch of a stored chat the view holds: never more than `MAX_WINDOW_ROWS` rows, whatever the chat's length.
@@ -83,11 +83,11 @@ export function windowAround(page: StoredPage, tail: ChatTail): ChatWindow {
 	return endAtTail({ sessionId: tail.sessionId, messages: page.messages, hasOlder: page.hasOlder, hasNewer: page.hasNewer, runs: page.runs }, tail);
 }
 
-/** Each message's row, counted from the first: a run of tool calls shown as one step is one row. */
+/** Each message's row, counted from the first: a run of work shown as one story is one row. */
 function rowNumbers(window: ChatWindow): number[] {
 	const { messages, runs } = window;
 	const switches = new Set([...modelDividers(messages).keys(), ...accountDividers(messages, new Map(Object.entries(runs.starts)), runs.accounts).keys()]);
-	const merged = mergedToolSteps(messages, NO_FOLDED, switches);
+	const { runs: merged } = mergedRuns(messages, NO_FOLDED, switches);
 	const rows: number[] = [];
 	let joinedUntil = -1;
 	messages.forEach((_, index) => {
