@@ -2,7 +2,8 @@ import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore }
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { IDENTITY, MAX_SCALE, MIN_SCALE, stepZoom, usePinchZoom, useSharedZoom, ZOOM_STEP } from "../hooks/usePinchZoom";
-import { useT } from "../i18n";
+import type { ChatImageRef } from "../../shared/reply-media";
+import { translate, useT } from "../i18n";
 import { toast } from "../toast";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { downloadDataUrl } from "../utils/downloadBytes";
@@ -10,6 +11,7 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { HarnessIcon } from "./HarnessIcon";
 import { type AttachmentRead, READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { PastedTextArea, type PasteEditState } from "./PastedTextArea";
+import { openReplyMedia } from "./reply-media";
 import { registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 /** One attachment the preview can show: a message's image or pasted text, read through the row's own cache. */
@@ -21,6 +23,8 @@ export interface PreviewItem {
 	/** What the card already says of it ("960 × 600 · 121 KB", "42 lines"). */
 	facts?: string;
 	read: () => Promise<AttachmentRead>;
+	/** A picture the host holds: it opens in the task's media viewer, to be marked and commented on, never here. */
+	inChat?: { projectId: string; taskId: string; image: ChatImageRef };
 	/** A draft's pasted text is edited here; without it the text is read-only. */
 	edit?: {
 		/** Puts the text in the draft in place of the old one; false when that paste is not in the draft to take it. */
@@ -75,11 +79,30 @@ export function takeParkedEdit(conversation: string): ParkedEdit | null {
 	return edit;
 }
 
+/** One at a time: a second click while the copy is made opens nothing twice. */
+let opening = false;
+
+function openInMedia({ projectId, taskId }: NonNullable<PreviewItem["inChat"]>, pictures: readonly PreviewItem[], at: number, trigger: HTMLElement): void {
+	if (opening) return;
+	opening = true;
+	openReplyMedia({ projectId, taskId, files: pictures.flatMap((item) => (item.inChat ? [{ image: item.inChat.image, alt: item.label }] : [])), at, trigger })
+		.then((ids) => ids[at] || toast.error(translate("harness.mediaCopyFailed")))
+		.catch(() => toast.error(translate("harness.mediaCopyFailed")))
+		.finally(() => (opening = false));
+}
+
 export function openAttachmentPreview(items: readonly PreviewItem[], index: number, trigger: HTMLElement | null = null, resumed: { edit: ParkedEdit; conversation: string } | null = null): void {
-	if (!items[index]) return;
+	const target = items[index];
+	if (!target) return;
+	if (target.inChat && trigger) {
+		const pictures = items.filter((item) => item.inChat);
+		openInMedia(target.inChat, pictures, pictures.indexOf(target), trigger);
+		return;
+	}
+	const here = items.filter((item) => !item.inChat);
 	const conversation = trigger?.closest<HTMLElement>("[data-conversation]") ?? (resumed && document.querySelector<HTMLElement>(`[data-conversation="${CSS.escape(resumed.conversation)}"]`));
 	const fallback = conversation?.querySelector<HTMLElement>("textarea") ?? null;
-	current = { items: [...items], index, trigger, fallback, owner: conversation?.dataset.conversation ?? null, resume: resumed?.edit ?? null, opened: ++opened };
+	current = { items: here, index: here.indexOf(target), trigger, fallback, owner: conversation?.dataset.conversation ?? null, resume: resumed?.edit ?? null, opened: ++opened };
 	emit();
 }
 

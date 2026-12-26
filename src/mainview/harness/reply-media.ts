@@ -1,6 +1,6 @@
 import { createContext } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import type { ReplyMediaRequest } from "../../shared/reply-media";
+import type { ChatMediaRequest } from "../../shared/reply-media";
 import type { ReviewComment } from "../../shared/review";
 import { type SharedImage, taskSharedMedia, type Task } from "../../shared/types";
 import { api } from "../rpc";
@@ -32,7 +32,7 @@ interface Opening {
 	/** The chat's key. */
 	taskId: string;
 	/** The block's files in the order the chat shows them; `at` is the one the user opened. */
-	files: readonly ReplyMediaRequest[];
+	files: readonly ChatMediaRequest[];
 	at: number;
 	time?: number;
 	trigger: HTMLElement;

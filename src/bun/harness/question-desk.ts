@@ -66,7 +66,7 @@ export class QuestionDesk {
 	}
 
 	/** The question is stored before the reply, so the id the agent gets is always one the user can answer. */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = []): { reply: Promise<HarnessAskReply>; asked?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = []): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
 		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures));
@@ -79,10 +79,10 @@ export class QuestionDesk {
 		const stored = storePictures(chat.dir, id, pictures);
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
 		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}) });
-		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question };
+		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);
-		return { reply, asked: call.question };
+		return { reply, asked: call.question, id };
 	}
 
 	/** The question's text once this closed it; null when it was settled already or never existed. */

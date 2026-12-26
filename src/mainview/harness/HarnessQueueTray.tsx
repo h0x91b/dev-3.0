@@ -101,7 +101,7 @@ function previewItemsOf(item: HarnessQueueItem, projectId: string, taskId: strin
 	const scope = `${projectId}/${taskId}/${pendingSourceKey(source)}`;
 	return [
 		...Array.from({ length: item.pastes }, (_, index): PreviewItem => ({ key: `${scope}/pasted/${index}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(index + 1) }), read: () => pendingPastedText(projectId, taskId, source, index) })),
-		...Array.from({ length: item.images }, (_, index): PreviewItem => ({ key: `${scope}/image/${index}`, kind: "image", label: t("harness.imageLabel", { n: String(index + 1) }), read: () => pendingImageUrl(projectId, taskId, source, index) })),
+		...Array.from({ length: item.images }, (_, index): PreviewItem => ({ key: `${scope}/image/${index}`, kind: "image", label: t("harness.imageLabel", { n: String(index + 1) }), inChat: { projectId, taskId, image: { of: "pending", source, index } }, read: () => pendingImageUrl(projectId, taskId, source, index) })),
 	];
 }
 

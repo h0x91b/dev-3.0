@@ -30,14 +30,15 @@ import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
-import { imageGenHost } from "./harness-image-gen";
+import { imageGenHost, readGeneratedOriginal } from "./harness-image-gen";
 import { harnessTerminalHost } from "../harness-terminal";
 import { harnessClaudeDir } from "../harness-task-env";
 import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
-import { clipVersion, imageVersion, keepFinishedReply, keepReplyMedia } from "../reply-media";
-import type { ReplyMediaRequest } from "../../shared/reply-media";
+import { type ChatImage, clipVersion, imageVersion, keepFinishedReply, keepReplyMedia, keepShownImages } from "../reply-media";
+import type { ChatImageRef, ChatMediaRequest } from "../../shared/reply-media";
+import { plainRefs } from "../../shared/task-refs";
 import { mintFileLink } from "../file-links";
 import { getPtyPort } from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
@@ -167,6 +168,36 @@ export function bundledVersionOf(chunkPath: string): string | null {
 
 const tellTask = (task: Task) => getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
 
+/** The bytes of a picture this chat holds, by the same rules that let the chat show it. */
+async function readChatImage(ids: { projectId: string; taskId: string }, image: ChatImageRef): Promise<ChatImage | null> {
+	if (image.of === "generated") {
+		const original = typeof image.imageId === "string" ? readGeneratedOriginal(image.imageId) : null;
+		return original && { bytes: original.bytes, from: original.path };
+	}
+	const { project, task } = await harnessTask(ids);
+	const read =
+		image.of === "question" ? await conversations.questionPicture(project, task, image.questionId, image.index)
+		: image.of === "message" ? await conversations.messageImage(project, task, image.entryId, image.index)
+		: image.source && typeof image.source === "object" ? conversations.pendingAttachment(project, task, image.source, "image", image.index)
+		: null;
+	if (typeof read !== "string") return null;
+	const from = image.of === "question" ? conversations.questionPictureFile(project, task, image.questionId, image.index) : undefined;
+	return { bytes: Buffer.from(read.slice(read.indexOf(",") + 1), "base64"), from };
+}
+
+/** What a finished `image_gen` call made joins the task's Media; a repeated call only names the same picture again. */
+function filingImageGenHost(ids: { projectId: string; taskId: string }): ReturnType<typeof imageGenHost> {
+	const host = imageGenHost(ids);
+	return {
+		...host,
+		call: async (turn, call, signal) => {
+			const reply = await host.call(turn, call, signal);
+			if (reply.result.state === "done") keepShownImages(ids, [{ image: { of: "generated", imageId: reply.result.image.id }, alt: call.prompt }], (image) => readChatImage(ids, image), tellTask);
+			return reply;
+		},
+	};
+}
+
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	harnessAccounts: async () => {
@@ -239,7 +270,8 @@ const defaultDeps: ConversationDeps = {
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
-	imageGen: imageGenHost,
+	asked: (ids, questionId, options) => keepShownImages(ids, options.map((option, index) => ({ image: { of: "question", questionId, index }, alt: plainRefs(option) })), (image) => readChatImage(ids, image), tellTask),
+	imageGen: filingImageGenHost,
 	terminal: harnessTerminalHost,
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
@@ -720,10 +752,10 @@ export const harnessConversationHandlers = {
 		const dataUrl = task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null;
 		return dataUrl ? { dataUrl, version: imageVersion(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")) } : { dataUrl };
 	},
-	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ReplyMediaRequest[] }) {
+	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ChatMediaRequest[] }) {
 		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
 		await harnessTask(params);
-		return keepReplyMedia(params, params.items, { filed: tellTask });
+		return keepReplyMedia(params, params.items, { filed: tellTask, read: (image) => readChatImage(params, image) });
 	},
 	async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled() || typeof params.src !== "string") return null;

@@ -29,8 +29,8 @@ interface MessageAttachmentsProps {
 type Card = { item: PreviewItem; paste?: HarnessPastedPart };
 
 /**
- * The pasted texts and images on a user message, as one wrapping row of cards. Each card opens the attachment preview,
- * which steps through the row's attachments in this order. A message with no source to read from (a recovery's
+ * The pasted texts and images on a user message, as one wrapping row of cards. An image opens the task's media viewer
+ * with the row's other images beside it; a pasted text opens the attachment preview. A message with no source to read from (a recovery's
  * preview) shows its image count, as before.
  */
 export function MessageAttachments({ projectId, taskId, entryId, pending, pasted, folded, images, sent, count = 0, range }: MessageAttachmentsProps) {
@@ -47,17 +47,17 @@ export function MessageAttachments({ projectId, taskId, entryId, pending, pasted
 	if (entryId && images?.length) {
 		images.forEach((image, position) => {
 			if (!shown(position)) return;
-			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${image.index}`, kind: "image", label: imageLabel(position), facts: imageFacts(image) || undefined, read: () => messageImageUrl(projectId, taskId, entryId, image.index) } });
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${image.index}`, kind: "image", label: imageLabel(position), facts: imageFacts(image) || undefined, inChat: { projectId, taskId, image: { of: "message", entryId, index: image.index } }, read: () => messageImageUrl(projectId, taskId, entryId, image.index) } });
 		});
 	} else if (sent?.length) {
 		sent.forEach((url, position) => {
 			if (!shown(position)) return;
-			cards.push({ item: { key: `${projectId}/${taskId}/${scope ?? "sent"}/image/${position}`, kind: "image", label: imageLabel(position), read: () => Promise.resolve(url) } });
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope ?? "sent"}/image/${position}`, kind: "image", label: imageLabel(position), ...(pending && { inChat: { projectId, taskId, image: { of: "pending", source: pending, index: position } } }), read: () => Promise.resolve(url) } });
 		});
 	} else if (pending && count > 0) {
 		for (let index = 0; index < count; index++) {
 			if (!shown(index)) continue;
-			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${index}`, kind: "image", label: imageLabel(index), read: () => pendingImageUrl(projectId, taskId, pending, index) } });
+			cards.push({ item: { key: `${projectId}/${taskId}/${scope}/image/${index}`, kind: "image", label: imageLabel(index), inChat: { projectId, taskId, image: { of: "pending", source: pending, index } }, read: () => pendingImageUrl(projectId, taskId, pending, index) } });
 		}
 	}
 	const items = cards.map((card) => card.item);

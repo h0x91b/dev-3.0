@@ -11,7 +11,7 @@ import type { SharedImage, Task } from "../shared/types";
 import { MAX_SHARED_MEDIA_BYTES, isSharedAudio, isSharedClip, taskSharedMedia } from "../shared/types";
 import { harnessOwnerTaskId } from "../shared/harness-chats";
 import { mediaSource } from "../shared/inline-media-source";
-import { REPLY_CLIPS_AUTO_BYTES, type ReplyMediaRequest, storedReplyMedia } from "../shared/reply-media";
+import { type ChatImageRef, type ChatImageRequest, chatImageVersion, type ChatMediaRequest, REPLY_CLIPS_AUTO_BYTES, type ReplyMediaRequest, storedReplyMedia } from "../shared/reply-media";
 import * as data from "./data";
 import { HARNESS_IMAGE_MAX_BYTES, IMAGE_EXT, imageMimeOf, worktreeFile, worktreeMediaPath } from "./harness/worktree-image";
 import { createLogger } from "./logger";
@@ -116,9 +116,10 @@ function changeRecord(task: Task, id: string, change: (item: SharedImage) => Sha
 type Project = Awaited<ReturnType<typeof data.getProject>>;
 
 /** Adds the version a record is also seen as, so the chat finds it again without reading any file. */
-async function alsoSeenAs(project: Project, taskId: string, item: SharedImage, version: string): Promise<string> {
-	if (!item.versions?.includes(version)) {
-		await data.updateTaskWith(project, taskId, (task) => ({ updates: changeRecord(task, item.id, (each) => ({ ...each, versions: [...(each.versions ?? []), version].slice(-MAX_VERSIONS) })), result: null }));
+async function alsoSeenAs(project: Project, taskId: string, item: SharedImage, ...versions: string[]): Promise<string> {
+	const missing = versions.filter((version) => !item.versions?.includes(version));
+	if (missing.length) {
+		await data.updateTaskWith(project, taskId, (task) => ({ updates: changeRecord(task, item.id, (each) => ({ ...each, versions: [...(each.versions ?? []), ...missing].slice(-MAX_VERSIONS) })), result: null }));
 	}
 	return item.id;
 }
@@ -186,6 +187,43 @@ async function keepWorktreeFile(context: Context, worktreePath: string, request:
 	return file(project, taskId, newRecord(context, { from: found.path, storedPath, ext, bytes: found.bytes, alt: request.alt, version: found.version }));
 }
 
+/** A chat's own picture as the host holds it. `from`: the file it came from, or a name for one that never was a file. */
+export interface ChatImage {
+	bytes: Buffer;
+	from?: string;
+}
+
+async function keepChatImage(context: Context, { image, alt }: ChatImageRequest, read: ReadChatImage): Promise<string | null> {
+	const { project, taskId } = context;
+	const media = live(await data.getTask(project, taskId));
+	const name = chatImageVersion(context.conversation, image);
+	const known = storedReplyMedia(media, name);
+	if (known) return known.id;
+	const held = await read(image);
+	const mime = held && imageMimeOf(held.bytes);
+	if (!held || !mime) return null;
+	const { bytes } = held;
+	const versions = [imageVersion(bytes), ...(name ? [name] : [])];
+	const filed = storedReplyMedia(media, versions[0]);
+	if (filed) return alsoSeenAs(project, taskId, filed, ...versions);
+	const ext = IMAGE_EXT[mime];
+	const storedPath = newStoredPath(project, ext);
+	const partial = `${storedPath}.partial`;
+	try {
+		await writeFile(partial, bytes, { flag: "wx" });
+		const twin = await sameContent(media, { path: partial, bytes: bytes.length, clip: false });
+		if (twin) {
+			await unlink(partial);
+			return alsoSeenAs(project, taskId, twin, ...versions);
+		}
+		await rename(partial, storedPath);
+	} catch (error) {
+		await unlink(partial).catch(() => {});
+		throw error;
+	}
+	return file(project, taskId, { ...newRecord(context, { from: held.from ?? `image-${"index" in image ? image.index + 1 : 1}.${ext}`, storedPath, ext, bytes: bytes.length, alt }), versions });
+}
+
 /** Runs only on the user's Expand, for a web file they had loaded in the chat. */
 async function keepWebFile(context: Context, url: string, alt: string | undefined): Promise<string> {
 	const { project, taskId } = context;
@@ -221,14 +259,17 @@ function inTurn<T>(taskId: string, run: () => Promise<T>): Promise<T> {
 	return job;
 }
 
+/** Reads a chat's own picture; null when the chat has none there any more. */
+export type ReadChatImage = (image: ChatImageRef) => Promise<ChatImage | null>;
+
 export interface KeptReplyMedia {
 	task: Task;
 	/** One per request, in order; null when that file is not there to keep, or not as the chat showed it. */
 	ids: (string | null)[];
 }
 
-/** Puts a reply's files in the task's Media and says which record each one is. `taskId` is the chat's key. */
-export function keepReplyMedia(ids: { projectId: string; taskId: string }, requests: readonly ReplyMediaRequest[], { auto = false, filed }: { auto?: boolean; /** Told of the task when its Media changed. */ filed?: (task: Task) => void } = {}): Promise<KeptReplyMedia> {
+/** Puts what a chat shows in the task's Media and says which record each one is. `taskId` is the chat's key. */
+export function keepReplyMedia(ids: { projectId: string; taskId: string }, requests: readonly ChatMediaRequest[], { auto = false, filed, read }: { auto?: boolean; read?: ReadChatImage; /** Told of the task when its Media changed. */ filed?: (task: Task) => void } = {}): Promise<KeptReplyMedia> {
 	const taskId = harnessOwnerTaskId(ids.taskId);
 	return inTurn(taskId, async () => {
 		const project = await data.getProject(ids.projectId);
@@ -236,6 +277,13 @@ export function keepReplyMedia(ids: { projectId: string; taskId: string }, reque
 		const context: Context = { project, taskId, conversation: ids.taskId, auto };
 		const kept: (string | null)[] = [];
 		for (const request of requests.slice(0, auto ? undefined : MAX_BLOCK_MEDIA)) {
+			if ("image" in request) {
+				kept.push(await keepChatImage(context, request, read ?? (async () => null)).catch((error) => {
+					log.warn("Could not keep a chat's picture", { taskId: taskId.slice(0, 8), auto, of: request.image.of, error: String(error) });
+					return null;
+				}));
+				continue;
+			}
 			const source = mediaSource(request.src);
 			const copied = request.id && live(await data.getTask(project, taskId)).find((item) => item.id === request.id);
 			if (copied) {
@@ -261,6 +309,11 @@ export function keepFinishedReply(ids: { projectId: string; taskId: string }, te
 	const requests = replyMediaOf(text);
 	if (requests.length === 0) return;
 	keepReplyMedia(ids, requests, { auto: true, filed }).catch((error) => log.warn("Could not keep a reply's files", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
+}
+
+/** Pictures an agent just made or asked about join the task's Media the same way. */
+export function keepShownImages(ids: { projectId: string; taskId: string }, requests: readonly ChatImageRequest[], read: ReadChatImage, filed: (task: Task) => void): void {
+	keepReplyMedia(ids, requests, { auto: true, filed, read }).catch((error) => log.warn("Could not keep a chat's pictures", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 }
 
 /**

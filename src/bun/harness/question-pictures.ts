@@ -77,6 +77,9 @@ export function pictureChanged(dir: string, records: LedgerRecord[], id: string,
 	return { path: picture.path, changed: existsSync(copy) ? copy : removal ? `gone, ${removedImageReason(removal)}` : "gone, dev3 has no copy of it" };
 }
 
+/** The file the agent named for picture `index`. */
+export const questionPictureFile = (records: LedgerRecord[], id: string, index: number): string | undefined => recorded(currentConversation(records), id)[index]?.file;
+
 /** Picture `index` as a `data:` URL; null when the question has none there or the copy is gone, `removed` when dev3 took it. */
 export async function readQuestionPicture(dir: string, records: LedgerRecord[], id: unknown, index: unknown): Promise<HarnessPictureRead> {
 	if (typeof id !== "string" || !Number.isInteger(index) || !recorded(currentConversation(records), id)[index as number]) return null;

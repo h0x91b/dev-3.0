@@ -23,6 +23,7 @@ const request = vi.hoisted(() => ({
 	readHarnessMessageImage: vi.fn(),
 	readHarnessPastedText: vi.fn(),
 	readHarnessPendingAttachment: vi.fn(),
+	keepHarnessMedia: vi.fn(),
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -72,7 +73,6 @@ async function renderView() {
 }
 
 const dialog = () => screen.queryByTestId("harness-attachment-preview");
-const preview = () => screen.getByTestId("harness-attachment-preview");
 const findPreview = async (label: string) => {
 	const el = await screen.findByTestId("harness-attachment-preview");
 	await waitFor(() => expect(el).toHaveAttribute("aria-label", expect.stringContaining(label)));
@@ -87,6 +87,7 @@ beforeEach(() => {
 	_resetComposerImages();
 	_resetComposerPastes();
 	request.getHarnessConversation.mockResolvedValue(conversation());
+	request.keepHarnessMedia.mockResolvedValue({ task: {}, ids: [null, null] });
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true }]);
 	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
@@ -99,43 +100,36 @@ beforeEach(() => {
 });
 
 describe("the attachment preview", () => {
-	it("opens a stored message's image in a popup, steps through its attachments, and Esc closes only it", async () => {
+	it("opens a sent image in the task's Media with the row's other images, and a pasted text here", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
-				messages: [{ id: "u1", role: "user", at: "", text: "look", parts: [{ kind: "text", text: "look" }, { kind: "pasted", index: 0, lines: 2, chars: 40 }], images: [{ index: 0, mimeType: "image/png", width: 1440, height: 900, bytes: 2048 }, { index: 1, mimeType: "image/png" }, { index: 2, mimeType: "image/png" }] }],
+				messages: [{ id: "u1", role: "user", at: "", text: "look", parts: [{ kind: "text", text: "look" }, { kind: "pasted", index: 0, lines: 2, chars: 40 }], images: [{ index: 0, mimeType: "image/png" }, { index: 1, mimeType: "image/png" }] }],
 			}),
 		);
+		request.keepHarnessMedia.mockResolvedValue({ task: { id: "t1", sharedImages: [{ id: "m1", createdAt: 1 }, { id: "m2", createdAt: 2 }] }, ids: ["m1", "m2"] });
+		const opened = vi.fn();
+		window.addEventListener("dev3:openImageViewer", opened);
 		await renderView();
 		const cards = await screen.findAllByTestId("harness-message-image");
-		expect(cards[0]).toHaveAttribute("aria-haspopup", "dialog");
-		cards[1].focus();
+		expect(request.keepHarnessMedia).not.toHaveBeenCalled();
 		fireEvent.click(cards[1]);
-		const box = await findPreview("Image 2");
-		expect(within(box).getByTestId("harness-attachment-preview-position")).toHaveTextContent("3 of 4");
-		expect(await within(box).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,u11");
-		// No dock tab: the old item-tab path is gone.
-		expect(screen.queryByRole("tab", { name: /Image/ })).toBeNull();
-		fireEvent.keyDown(box, { key: "ArrowLeft" });
-		fireEvent.keyDown(box, { key: "ArrowLeft" });
-		expect((await findPreview("Pasted text 1"))).toBeInTheDocument();
+		await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+		window.removeEventListener("dev3:openImageViewer", opened);
+		expect(request.keepHarnessMedia.mock.calls[0][0].items).toMatchObject([0, 1].map((index) => ({ image: { of: "message", entryId: "u1", index } })));
+		expect(opened.mock.calls[0][0].detail).toMatchObject({ index: 1, from: { mediaIds: ["m1", "m2"] } });
+		expect(dialog()).toBeNull();
+		const paste = screen.getByTestId("harness-message-paste");
+		paste.focus();
+		fireEvent.click(paste);
+		await findPreview("Pasted text 1");
 		// A paste is text, never markup.
 		const text = await screen.findByTestId("harness-attachment-preview-text");
 		expect(text).toHaveValue("<img src=x onerror=alert(1)>\nsecond line");
 		expect(text).toHaveAttribute("readonly");
-		expect(text.querySelector("img")).toBeNull();
-		fireEvent.click(screen.getByTestId("harness-attachment-preview-next"));
-		expect((await findPreview("Image 1"))).toHaveTextContent("1440 × 900 · 2 KB");
-		fireEvent.keyDown(preview(), { key: "ArrowRight" });
-		fireEvent.keyDown(preview(), { key: "ArrowRight" });
-		fireEvent.keyDown(preview(), { key: "ArrowRight" });
-		// The last one, which the session lost, says so; the end of the list does not wrap.
-		expect((await findPreview("Image 3"))).toBeInTheDocument();
-		expect(await screen.findByText("This image is no longer in the conversation.")).toBeInTheDocument();
-		expect(screen.getByTestId("harness-attachment-preview-next")).toBeDisabled();
 		escape();
 		expect(dialog()).toBeNull();
 		expect(request.abortHarnessTurn).not.toHaveBeenCalled();
-		await waitFor(() => expect(document.activeElement).toBe(cards[1]));
+		await waitFor(() => expect(document.activeElement).toBe(paste));
 	});
 
 	describe("images of several messages that went as one turn", () => {
@@ -151,10 +145,8 @@ describe("the attachment preview", () => {
 			push({ runId: "run-1", kind: "turn-started", prompt: "and these\n\nthe review", at: "", parts, images: 3 });
 			expect(await rowsOf(2)).toEqual([["Image 1"], ["Image 2", "Image 3"]]);
 			fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
-			const box = await findPreview("Image 3");
-			expect(within(box).getByTestId("harness-attachment-preview-position")).toHaveTextContent("2 of 2");
-			expect(await within(box).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,run-12");
-			escape();
+			const asked = () => request.keepHarnessMedia.mock.lastCall![0].items.map((item: { image: unknown }) => item.image);
+			await waitFor(() => expect(asked()).toEqual([1, 2].map((index) => ({ of: "pending", source: { run: "run-1" }, index }))));
 			const images = [0, 1, 2].map((index) => ({ index, mimeType: "image/png" }));
 			request.readHarnessMessageImage.mockImplementation(async ({ entryId, index }: { entryId: string; index: number }) => ({ dataUrl: `data:image/png;base64,${entryId}${index}` }));
 			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "and these\n\nthe review", parts, images }] }));
@@ -162,8 +154,7 @@ describe("the attachment preview", () => {
 			await waitFor(() => expect(request.readHarnessMessageImage).toHaveBeenCalledTimes(3));
 			expect(await rowsOf(2)).toEqual([["Image 1"], ["Image 2", "Image 3"]]);
 			fireEvent.click(screen.getByRole("button", { name: "Image 2" }));
-			expect(await within(await findPreview("Image 2")).findByTestId("harness-attachment-preview-image")).toHaveAttribute("src", "data:image/png;base64,u11");
-			escape();
+			await waitFor(() => expect(asked()).toEqual([1, 2].map((index) => ({ of: "message", entryId: "u1", index }))));
 		});
 
 		it("all show under the last words when fewer were stored than were sent: none is given to the wrong message", async () => {
@@ -174,15 +165,15 @@ describe("the attachment preview", () => {
 	});
 
 	it("closes with its conversation: another chat or task never shows this one's attachment", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", images: [{ index: 0, mimeType: "image/png" }] }] }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", at: "", text: "", parts: [{ kind: "pasted", index: 0, lines: 2, chars: 40 }] }] }));
 		const view = render(
 			<I18nProvider>
 				<HarnessConversationView {...ids} navigate={vi.fn()} />
 				<AttachmentPreviewHost />
 			</I18nProvider>,
 		);
-		fireEvent.click(await screen.findByTestId("harness-message-image"));
-		await findPreview("Image 1");
+		fireEvent.click(await screen.findByTestId("harness-message-paste"));
+		await findPreview("Pasted text 1");
 		view.rerender(
 			<I18nProvider>
 				<HarnessConversationView projectId="p1" taskId="t1_chat_c2" navigate={vi.fn()} />

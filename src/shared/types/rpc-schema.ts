@@ -68,7 +68,7 @@ import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresS
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
-import type { ReplyMediaRequest } from "../reply-media";
+import type { ChatMediaRequest } from "../reply-media";
 import type { LiveArtifact, SharedArtifact, SharedImage, SharedMediaDeleteSummary } from "./shared-media";
 import type { ScriptPlacement, ScriptRunner, ScriptSource, WorktreeScripts } from "./package-scripts";
 import type { NativeTaskAgent, TaskSessionState } from "./task-lifecycle";
@@ -1332,11 +1332,11 @@ export type AppRPCSchema = {
 				response: { dataUrl: string | null; version?: string };
 			};
 			/**
-			 * Files a reply shows, put in the task's Media as the user sees them: worktree files, and a web file the user
+			 * What a chat shows, put in the task's Media as the user sees it: its own pictures, worktree files, and a web file the user
 			 * loaded and then expanded, which dev3 downloads now. A null id: gone, changed since, or not downloadable.
 			 */
 			keepHarnessMedia: {
-				params: { taskId: string; projectId: string; items: ReplyMediaRequest[] };
+				params: { taskId: string; projectId: string; items: ChatMediaRequest[] };
 				response: { task: Task; ids: (string | null)[] };
 			};
 			/** Image generation as Settings shows it; null while dev3 Agent is off. */

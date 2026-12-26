@@ -77,6 +77,22 @@ describe("opening a file from the chat", () => {
 	});
 });
 
+describe("a picture the chat holds itself", () => {
+	it("is stored once under the chat that showed it, and never read again", async () => {
+		const read = vi.fn(async () => ({ bytes: png(1) }));
+		const image = { of: "question" as const, questionId: "q-1", index: 0 };
+		const chat = { projectId: "p1", taskId: harnessConversationKey("t1", "c2") };
+		const [first] = (await keepReplyMedia(chat, [{ image, alt: "Wide" }], { read })).ids;
+		expect(task().sharedImages).toMatchObject([{ id: first, caption: "Wide", conversation: chat.taskId }]);
+		expect((await keepReplyMedia(chat, [{ image }, { src: "a.png" }], { read })).ids).toEqual([first, first]);
+		expect(read).toHaveBeenCalledTimes(1);
+		// Another chat's question of the same id is another picture.
+		const other = await keepReplyMedia(ids, [{ image }], { read: async () => ({ bytes: png(2) }) });
+		expect(other.ids).not.toEqual([first]);
+		expect(task().sharedImages).toHaveLength(2);
+	});
+});
+
 describe("dev3 show-image of a file a reply showed", () => {
 	it("keeps the record, its comments' target and one file", async () => {
 		const { task: before, ids: [id] } = await keepReplyMedia(ids, [{ src: "a.png", alt: "Before" }]);
