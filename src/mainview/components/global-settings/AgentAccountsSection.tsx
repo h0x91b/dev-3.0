@@ -1362,7 +1362,6 @@ export default function AgentAccountsSection({ t, ownHarness = false, agents, on
 			>
 			{/* Own harness off = hidden, like harness tasks: its accounts stay on disk. */}
 			{ownHarness ? <HarnessAccountsBlock t={t} /> : null}
-			<BedrockAccountsBlock agents={agents} onAgentsChange={onAgentsChange} t={t} />
 			{renderAgentBlock(
 				"claude",
 				"Claude Code",
@@ -1405,6 +1404,7 @@ export default function AgentAccountsSection({ t, ownHarness = false, agents, on
 					</div>
 				) : null,
 			)}
+			<BedrockAccountsBlock agents={agents} onAgentsChange={onAgentsChange} t={t} />
 			{renderAgentBlock(
 				"omp",
 				"Oh My Pi (omp)",

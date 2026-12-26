@@ -16,6 +16,7 @@ vi.mock("../../rpc", () => ({
 			setTaskLaunchAfter: vi.fn(),
 			getTasks: vi.fn().mockResolvedValue([]),
 			addAttempts: vi.fn(),
+			listBedrockAccounts: vi.fn(async () => []),
 			listAwsProfiles: vi.fn().mockResolvedValue({ profiles: [] }),
 			toggleTaskWatch: vi.fn(),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
