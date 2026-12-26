@@ -276,7 +276,9 @@ const terminal = {
 	"resources.title": "Recursos",
 	"resources.memory": "Memoria",
 	"resources.cpu": "CPU",
-	"resources.details": "{memory} · {cpu}% CPU",
+	"resources.details": "{memory} · CPU: {cpu}",
+	"resources.cores_one": "{count} núcleo",
+	"resources.cores_other": "{count} núcleos",
 
 	// Project Terminal
 	"projectTerminal.open": "Repo",

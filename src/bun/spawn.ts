@@ -33,6 +33,7 @@ import { isQaScope, qaAgentsFirst, qaScopedCommand } from "../shared/qa-scope";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
 import { DEV3_HOME } from "./paths";
 import { programCrumb, traceBlocking } from "./stall-breadcrumbs";
+import { forgetStartedProcess, noteStartedProcess } from "./started-processes";
 
 function childEnv(overrides: Record<string, string | undefined> = {}): Record<string, string | undefined> {
 	const env = { ...process.env, ...overrides };
@@ -53,6 +54,9 @@ function withDefaults(opts?: any) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
 	const proc = traceBlocking(`start ${programCrumb(cmd)}`, () => Bun.spawn(qaScopedCommand(cmd), withDefaults(opts)));
+	const taskId = opts?.env?.DEV3_TASK_ID;
+	noteStartedProcess(proc.pid, taskId === process.env.DEV3_TASK_ID ? null : taskId);
+	void proc.exited?.finally(() => forgetStartedProcess(proc.pid)).catch(() => {});
 	const registration = registerCurrentPreparationSpawn(proc.pid, cmd, proc.exited);
 	if (registration?.cancelled) {
 		try {

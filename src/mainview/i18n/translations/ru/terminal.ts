@@ -293,7 +293,11 @@ const terminal = {
 	"resources.title": "Ресурсы",
 	"resources.memory": "Память",
 	"resources.cpu": "CPU",
-	"resources.details": "{memory} · {cpu}% CPU",
+	"resources.details": "{memory} · CPU: {cpu}",
+	"resources.cores_one": "{count} ядро",
+	"resources.cores_few": "{count} ядра",
+	"resources.cores_many": "{count} ядер",
+	"resources.cores_other": "{count} ядра",
 
 	// Project Terminal
 	"projectTerminal.open": "Репо",

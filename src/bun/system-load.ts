@@ -84,6 +84,8 @@ export function parseDuOutput(output: string): Map<string, number> {
 }
 
 const CPU_PUSH_THRESHOLD = 0.05;
+/** A quarter of a core moved to or from one of the dev3 lines. */
+const OWNER_PUSH_THRESHOLD = 25;
 const DISK_PUSH_THRESHOLD = 1024 * 1024 * 1024;
 
 export function loadSnapshotWorthPushing(prev: SystemLoadSnapshot | null, next: SystemLoadSnapshot): boolean {
@@ -95,5 +97,6 @@ export function loadSnapshotWorthPushing(prev: SystemLoadSnapshot | null, next: 
 	const names = (s: SystemLoadSnapshot) => s.topCpuConsumers.map((c) => c.name).join(" ");
 	if (names(prev) !== names(next)) return true;
 	const tasks = (s: SystemLoadSnapshot) => s.topCpuTasks.map((t) => t.shortId).join(" ");
-	return tasks(prev) !== tasks(next);
+	if (tasks(prev) !== tasks(next)) return true;
+	return (["appCpu", "engineCpu", "tasksCpu", "unknownCpu"] as const).some((key) => Math.abs((next[key] ?? 0) - (prev[key] ?? 0)) >= OWNER_PUSH_THRESHOLD);
 }

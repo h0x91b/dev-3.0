@@ -351,10 +351,9 @@ export function nativeTaskPaneRoots(
 	taskId: string,
 	tree: Map<number, number[]>,
 	panes: NativePaneRecord[] = readNativePanes(taskId),
-): Array<{ shellPid: number; command: string[] }> {
+): Array<{ hostPid: number; shellPid: number; command: string[] }> {
 	return panes
-		.filter((pane) => tree.get(pane.hostPid)?.includes(pane.shellPid))
-		.map(({ shellPid, command }) => ({ shellPid, command }));
+		.filter((pane) => tree.get(pane.hostPid)?.includes(pane.shellPid));
 }
 
 /** Every PID of a native task's panes: each live shell and all its descendants. */

@@ -5,6 +5,7 @@
 import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { createLogger } from "../logger";
+import { forgetStartedProcess, noteStartedProcess } from "../started-processes";
 import { type CommandEnd, CommandEngine, type CommandOutput, type CommandSpec, NO_OUTPUT } from "./command-process";
 
 const log = createLogger("harness-commands");
@@ -28,6 +29,7 @@ export interface CommandRunner {
 }
 
 interface Watched {
+	taskId?: string;
 	onEnd: (end: CommandEnd) => void;
 	startedAt: number;
 	pid?: number;
@@ -88,10 +90,12 @@ export class CommandThread implements CommandRunner {
 		command.starting = undefined;
 		if (reply.type === "started") {
 			command.pid = reply.pid;
+			noteStartedProcess(reply.pid, command.taskId);
 			starting?.resolve();
 			return;
 		}
 		this.commands.delete(reply.id);
+		forgetStartedProcess(command.pid);
 		if (reply.type === "failed") starting?.reject(new Error(reply.error));
 		else command.onEnd(reply.end);
 	}
@@ -112,7 +116,7 @@ export class CommandThread implements CommandRunner {
 
 	start(spec: CommandSpec, onEnd: (end: CommandEnd) => void): Promise<void> {
 		return new Promise((resolve, reject) => {
-			this.commands.set(spec.id, { onEnd, startedAt: performance.now(), starting: { resolve, reject } });
+			this.commands.set(spec.id, { taskId: spec.env.DEV3_TASK_ID, onEnd, startedAt: performance.now(), starting: { resolve, reject } });
 			this.post({ op: "start", spec });
 		});
 	}

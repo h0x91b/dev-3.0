@@ -15,6 +15,7 @@ import type { AppAction, Route } from "../state";
 import { api } from "../rpc";
 import { useT } from "../i18n";
 import { formatBytes } from "../utils/formatBytes";
+import { useCores } from "../utils/useCores";
 import { prBadgeDisplayState, prStateTone } from "../utils/prStateTone";
 import { inspectorPRBadge } from "../utils/taskPrBadge";
 import { ImageAttachmentsStrip } from "./ImageAttachmentsStrip";
@@ -121,6 +122,7 @@ function TaskHeaderFrame({
 	onOpenInlineDiff,
 }: TaskHeaderProps) {
 	const t = useT();
+	const cores = useCores();
 	const compact = useCompact();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
@@ -559,7 +561,7 @@ function TaskHeaderFrame({
 										</div>
 										<div>
 											<span className="text-fg-muted">{t("resources.cpu")}</span>
-											<span className="ml-1.5 text-fg-2">{usage.cpu.toFixed(1)}%</span>
+											<span className="ml-1.5 text-fg-2">{cores(usage.cpu)}</span>
 										</div>
 									</div>
 								</div>

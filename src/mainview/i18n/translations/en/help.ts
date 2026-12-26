@@ -255,7 +255,7 @@ const help = {
 	"help.traffic.log.title": "Explore live agent traffic",
 	"help.traffic.log.body": "Pick a presentation on the left: Experiment 2 draws task cards wired to whoever they messaged, Experiment 1 flies you around a 3D orbit. Select a task or message to inspect its delivery status; double-click a task to open it. The timeline filters messages; task columns remain current.",
 	"help.header.memory.title": "The memory pill shows what is LEFT",
-	"help.header.memory.body": "The number is free memory, not used — hover it to see who actually took the rest. dev-3.0 itself holds a few hundred megabytes; the gigabytes belong to the agents you launched, and to whatever else is running.",
+	"help.header.memory.body": "The number is free memory, not used — hover it to see who actually took the rest. The app itself, the dev3 Agent engine and each task have their own line, next to whatever else is running.",
 	"help.header.systemLoad.title": "The CPU and disk pills mean it is getting tight",
 	"help.header.systemLoad.body": "They appear only while CPU load or free disk space crosses your levels (Settings → System), then disappear. Hover one to see who is using it.",
 	"help.header.connectionQuality.title": "How slow this connection is",

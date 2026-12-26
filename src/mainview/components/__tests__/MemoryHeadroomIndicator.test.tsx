@@ -43,6 +43,9 @@ function snapshot(overrides?: Partial<SystemMemorySnapshot>): SystemMemorySnapsh
 			{ name: "Google Chrome", rss: 9 * GIB, processCount: 80, path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", cmdline: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
 		],
 		appRss: 300 * 1024 * 1024,
+		engineRss: null,
+		unknownRss: 0,
+		unknownNames: [],
 		activeTaskCount: 14,
 		tasksRssApprox: 31 * GIB,
 		topTasks: [

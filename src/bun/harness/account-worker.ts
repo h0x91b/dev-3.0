@@ -17,6 +17,7 @@ import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import { SUBAGENT_CONFIRM_WAIT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { WorkerCommands } from "./worker-commands";
+import { forgetStartedProcess, noteStartedProcess } from "../started-processes";
 import type { HarnessSubagentCall, HarnessSubagentHost, HarnessSubagentReply } from "./subagents";
 import type {
 	HarnessEvent,
@@ -318,7 +319,12 @@ export class HarnessAccountWorker {
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.heard();
 			if (message.type === "heartbeat") this.heapMb = message.heapMb;
-			else if (message.type === "command") this.commands.note(message);
+			else if (message.type === "command") {
+				this.commands.note(message);
+				const taskId = message.runId && this.live.get(message.runId)?.taskId;
+				if (message.state !== "started") forgetStartedProcess(message.pid);
+				else if (taskId) noteStartedProcess(message.pid, taskId);
+			}
 			else if (message.type === "session-opened") {
 				const { type: _type, runId, ...cost } = message;
 				const taskId = this.live.get(runId)?.taskId;

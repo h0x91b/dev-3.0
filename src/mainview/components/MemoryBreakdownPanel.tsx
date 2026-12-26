@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { formatBytes } from "../utils/formatBytes";
+import Dev3UsageLines from "./Dev3UsageLines";
 import { RescanIcon } from "./HeaderIcons";
 
 /**
@@ -291,44 +292,22 @@ export default function MemoryBreakdownPanel({ snapshot, onSelectTask, onCloseOv
 			<div className="flex flex-col gap-1.5 border-t border-edge px-3 py-2">
 				<SectionLabel>{t("memory.dev3Section")}</SectionLabel>
 
-				<div className="flex items-baseline justify-between gap-2">
-					<span className="text-fg">{t("memory.appItself")}</span>
-					<Size bytes={snapshot.appRss} />
-				</div>
-
-				<div className="flex items-baseline justify-between gap-2">
-					<span className="min-w-0 text-fg">
-						{t.plural("memory.activeTasks", snapshot.activeTaskCount)}
-					</span>
-					{snapshot.activeTaskCount > 0 && (
-						<span className="shrink-0 tabular-nums text-fg-2">
-							~{formatBytes(snapshot.tasksRssApprox)}
-						</span>
-					)}
-				</div>
-
+				<Dev3UsageLines
+					usage={{
+						app: snapshot.appRss,
+						engine: snapshot.engineRss,
+						taskCount: snapshot.activeTaskCount,
+						tasksTotal: snapshot.tasksRssApprox,
+						tasks: snapshot.topTasks.map(({ rss, ...task }) => ({ ...task, value: rss })),
+						unknown: snapshot.unknownRss,
+						unknownNames: snapshot.unknownNames,
+					}}
+					tasksLabel={t.plural("memory.activeTasks", snapshot.activeTaskCount)}
+					format={(bytes, approximate) => `${approximate && bytes > 0 ? "~" : ""}${formatBytes(bytes)}`}
+					openTask={(taskId, projectId) => (taskId && projectId ? () => onSelectTask(taskId, projectId) : undefined)}
+				/>
 				{snapshot.activeTaskCount > 0 && (
 					<div className="text-dense leading-relaxed text-fg-muted">{t("memory.approxNote")}</div>
-				)}
-
-				{snapshot.topTasks.length > 0 && (
-					<ul className="mt-0.5 flex flex-col">
-						{snapshot.topTasks.map((task) => (
-							<li key={task.shortId}>
-								<button
-									type="button"
-									onClick={() => task.taskId && onSelectTask(task.taskId, task.projectId)}
-									disabled={!task.taskId || !task.projectId}
-									className="flex w-full items-baseline justify-between gap-2 rounded-md px-1.5 py-1 -mx-1.5 text-left hover:bg-overlay-hover disabled:cursor-default disabled:hover:bg-transparent transition-colors"
-								>
-									<span className="min-w-0 truncate text-fg-2 streamer-private">
-										{task.title || task.shortId}
-									</span>
-									<Size bytes={task.rss} />
-								</button>
-							</li>
-						))}
-					</ul>
 				)}
 			</div>
 

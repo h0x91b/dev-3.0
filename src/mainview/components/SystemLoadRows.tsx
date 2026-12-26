@@ -3,11 +3,13 @@ import type { ReactNode } from "react";
 import type { MemoryPressure, SystemLoadSnapshot, WorktreeDiskUsage } from "../../shared/types";
 import type { Route } from "../state";
 import { api } from "../rpc";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { useHeaderFlyout } from "../hooks/useHeaderFlyout";
+import { useCores } from "../utils/useCores";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import BottomSheet from "./BottomSheet";
+import Dev3UsageLines, { UsageTaskRow } from "./Dev3UsageLines";
 import HeaderFlyoutPanel from "./HeaderFlyoutPanel";
 import { CpuIcon, DiskIcon } from "./HeaderIcons";
 import { PRESSURE_BAR_CLASS, PRESSURE_TEXT_CLASS, SectionLabel } from "./MemoryBreakdownPanel";
@@ -196,22 +198,6 @@ function ResourceRow({
 	);
 }
 
-function TaskRow({ title, value, onClick }: { title: string; value: string; onClick?: () => void }) {
-	return (
-		<li>
-			<button
-				type="button"
-				onClick={onClick}
-				disabled={!onClick}
-				className="flex w-full items-baseline justify-between gap-2 rounded-md px-1.5 py-1 -mx-1.5 text-left hover:bg-overlay-hover disabled:cursor-default disabled:hover:bg-transparent transition-colors"
-			>
-				<span className="min-w-0 truncate text-fg-2 streamer-private">{title}</span>
-				<span className="shrink-0 tabular-nums text-fg-2">{value}</span>
-			</button>
-		</li>
-	);
-}
-
 function LevelHeader({
 	pressure,
 	headingKey,
@@ -253,20 +239,23 @@ function useOpenTask({ navigate, close }: PanelProps) {
 function CpuPanel({ snapshot, ...props }: PanelProps & { snapshot: SystemLoadSnapshot }) {
 	const t = useT();
 	const openTask = useOpenTask(props);
+	const cores = useCores();
+	const [locale] = useLocale();
+	const busyCores = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(snapshot.cpuBusy * snapshot.cores);
 	const hasLoadAvg = snapshot.loadAvg.some((n) => n > 0);
 
 	return (
 		<div className="flex flex-col text-xs">
 			<div className="flex flex-col gap-1 px-3 py-2.5">
 				<LevelHeader pressure={snapshot.cpuPressure} headingKey="systemLoad.cpuHeading" levelKey="systemLoad.cpuLevel" />
-				<div className="text-fg">
-					<span className="font-semibold tabular-nums">{percent(snapshot.cpuBusy * 100)}</span>{" "}
-					<span className="text-fg-3">{t("systemLoad.busy")}</span>
+				<div className="font-semibold tabular-nums text-fg">
+					{t("systemLoad.busyCores", { busy: busyCores, cores: String(snapshot.cores) })}
 				</div>
-				<div className="text-micro text-fg-3 tabular-nums">
-					{t("systemLoad.cores", { cores: String(snapshot.cores) })}
-					{hasLoadAvg && ` · ${t("systemLoad.loadAvg", { load: snapshot.loadAvg.map((n) => n.toFixed(2)).join(" ") })}`}
-				</div>
+				{hasLoadAvg && (
+					<div className="text-micro text-fg-3 tabular-nums">
+						{t("systemLoad.loadAvg", { load: snapshot.loadAvg.map((n) => n.toFixed(2)).join(" ") })}
+					</div>
+				)}
 			</div>
 
 			<div className="flex flex-col gap-1.5 border-t border-edge px-3 py-2">
@@ -285,7 +274,7 @@ function CpuPanel({ snapshot, ...props }: PanelProps & { snapshot: SystemLoadSna
 										</span>
 									)}
 								</span>
-								<span className="shrink-0 tabular-nums text-fg-2">{percent(consumer.cpu)}</span>
+								<span className="shrink-0 tabular-nums text-fg-2">{cores(consumer.cpu)}</span>
 							</li>
 						))}
 					</ul>
@@ -294,22 +283,21 @@ function CpuPanel({ snapshot, ...props }: PanelProps & { snapshot: SystemLoadSna
 
 			<div className="flex flex-col gap-1.5 border-t border-edge px-3 py-2">
 				<SectionLabel>{t("memory.dev3Section")}</SectionLabel>
-				<div className="flex items-baseline justify-between gap-2">
-					<span className="text-fg">{t("memory.appItself")}</span>
-					<span className="shrink-0 tabular-nums text-fg-2">{percent(snapshot.appCpu)}</span>
-				</div>
-				{snapshot.topCpuTasks.length > 0 && (
-					<ul className="flex flex-col">
-						{snapshot.topCpuTasks.map((task) => (
-							<TaskRow
-								key={task.shortId}
-								title={task.title || task.shortId}
-								value={percent(task.cpu)}
-								onClick={openTask(task.taskId, task.projectId)}
-							/>
-						))}
-					</ul>
-				)}
+				<Dev3UsageLines
+					usage={{
+						app: snapshot.appCpu,
+						appIncludesEngine: snapshot.appIncludesEngine,
+						engine: snapshot.engineCpu,
+						taskCount: snapshot.busyTaskCount,
+						tasksTotal: snapshot.tasksCpu,
+						tasks: snapshot.topCpuTasks.map(({ cpu, ...task }) => ({ ...task, value: cpu })),
+						unknown: snapshot.unknownCpu,
+						unknownNames: snapshot.unknownNames,
+					}}
+					tasksLabel={t.plural("systemLoad.busyTasks", snapshot.busyTaskCount)}
+					format={cores}
+					openTask={openTask}
+				/>
 				<div className="text-dense leading-relaxed text-fg-muted">{t("systemLoad.coreNote")}</div>
 			</div>
 		</div>
@@ -370,7 +358,7 @@ function DiskPanel({ disk, ...props }: PanelProps & { disk: NonNullable<SystemLo
 						</div>
 						<ul className="flex flex-col">
 							{worktrees.slice(0, TOP_WORKTREES).map((w) => (
-								<TaskRow
+								<UsageTaskRow
 									key={w.taskId}
 									title={w.title || w.shortId}
 									value={formatDiskBytes(w.bytes)}
