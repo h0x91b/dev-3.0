@@ -28,8 +28,9 @@ export function benchLayout(root: string): BenchLayout {
 }
 
 /** The whole environment of every process the bench starts: nothing of the caller's shell but PATH. */
-export function benchEnv(layout: BenchLayout, path: string): Record<string, string> {
+export function benchEnv(layout: BenchLayout, path: string, harnessProcess = false): Record<string, string> {
 	return {
+		...(harnessProcess ? { DEV3_HARNESS_PROCESS: "1" } : {}),
 		PATH: path, HOME: layout.home, TMPDIR: layout.tmp, DEV3_TEST_ROOT: layout.testRoot, DEV3_HOME: layout.dev3Home,
 		DEV3_LOG_DIR: join(layout.root, "logs"), DEV3_HEADLESS: "1", DEV3_QA_SCOPE: "load-bench", SHELL: "/bin/bash", LANG: "en_US.UTF-8",
 	};

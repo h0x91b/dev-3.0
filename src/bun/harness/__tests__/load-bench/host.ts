@@ -109,6 +109,7 @@ if (import.meta.main) {
 	setOwnHarnessEnabled(true);
 	const limits: Parameters<typeof runner.configureHarnessRuntime>[1] & { maxWorkers?: number } = maxWorkers === null ? {} : { maxWorkers };
 	runner.configureHarnessRuntime(appDir, limits);
+	(await from<typeof import("../../command-thread")>("bun/harness/command-thread.ts")).configureCommandThread(join(appDir, "workers", "background-commands-worker.js"));
 	// As the app does at boot; a checkout older than this has no such module.
 	const scheduling = await from<{ bindThreadScheduling(): Promise<unknown>; raiseAppThread(bound: unknown): void }>("bun/thread-scheduling.ts").catch(() => null);
 	scheduling?.raiseAppThread(await scheduling.bindThreadScheduling());

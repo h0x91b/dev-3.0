@@ -6,7 +6,7 @@ import { collectProcessInfo, getAllSessionPanePids, listNativeTaskIds, nativeTas
 import { EngineShare } from "./engine-usage";
 import { bindProcessFacts, type ProcessFacts } from "./process-facts";
 import { type OwnedUsage, ProcessOwners, usageByOwner } from "./process-owners";
-import { startedProcesses } from "./started-processes";
+import { engineProcesses, startedProcesses } from "./started-processes";
 import { DEFAULT_TMUX_SOCKET, devServerSessionForTaskSession, parseDev3SessionName, TASK_SESSION_PREFIX } from "./tmux";
 import { createLogger } from "./logger";
 import { traceJob } from "./stall-breadcrumbs";
@@ -211,7 +211,8 @@ async function collectSystemMemory(sample: Sample): Promise<void> {
 
 	const { usage, resources } = sample;
 	const heapsMb = engineHeapsMb();
-	const engineRss = heapsMb.length ? Math.min(usage.app.rss, heapsMb.reduce((sum, mb) => sum + mb, 0) * 1024 * 1024) : null;
+	const own = engineProcesses();
+	const engineRss = own.size ? aggregateResources([...own], resources).rss : heapsMb.length ? Math.min(usage.app.rss, heapsMb.reduce((sum, mb) => sum + mb, 0) * 1024 * 1024) : null;
 
 	const next: SystemMemorySnapshot = {
 		headroom: facts.headroom,
@@ -253,7 +254,9 @@ async function collectSystemLoad(sample: Sample, facts: ProcessFacts): Promise<v
 
 	const { usage, resources } = sample;
 	const engineRuns = engineHeapsMb().length > 0;
-	const engineCpu = engineRuns && share !== null ? share * (resources.get(process.pid)?.cpu ?? 0) : null;
+	const own = engineProcesses();
+	const inApp = share === null ? null : share * (resources.get(process.pid)?.cpu ?? 0);
+	const engineCpu = own.size ? aggregateResources([...own], resources).cpu + (inApp ?? 0) : engineRuns ? inApp : null;
 	const busyTasks = [...usage.tasks.values()].filter(({ cpu }) => cpu > 0).length;
 	const [one, five, fifteen] = loadavg();
 	const cores = cpus().length;
@@ -353,6 +356,7 @@ async function poll() {
 			appPid: process.pid,
 			...terminals,
 			started: startedProcesses(),
+			engine: engineProcesses(),
 			isKnownTask: (shortId) => tasks?.has(shortId) ?? true,
 			facts,
 		});

@@ -21,7 +21,7 @@ function input(rows: Row[], rest: Partial<OwnerInput> = {}): OwnerInput {
 	};
 	return {
 		table: { tree, cmdlines: new Map(rows.map(({ pid, cmd }) => [pid, cmd])), resources: new Map(rows.map(({ pid, cpu }) => [pid, { cpu, rss: 1 }])) },
-		appPid: APP, panes: new Map(), terminalServers: new Set(), started: new Map(), facts,
+		appPid: APP, panes: new Map(), terminalServers: new Set(), started: new Map(), engine: new Set(), facts,
 		isKnownTask: (id) => id === RENDER || id === TESTS,
 		...rest,
 	};
@@ -36,6 +36,14 @@ const app: Row[] = [
 ];
 
 describe("process owners", () => {
+	it("counts the engine's own process as dev3's, and what it starts as the task's", () => {
+		const rows: Row[] = [...app, { pid: 50, parent: APP, cpu: 7, cmd: "dev3-harness harness-process.js" }, { pid: 51, parent: 50, cpu: 40, cmd: "/bin/bash -c build" }];
+		const table = input(rows, { engine: new Set([50]), started: new Map([[12, null], [51, `${RENDER}-1`]]) });
+		const usage = usageByOwner(new ProcessOwners().attribute(table), table.table.resources);
+		expect(usage.app.cpu).toBe(11 + 1 + 16 + 7);
+		expect(usage.tasks.get(RENDER)?.cpu).toBe(40);
+	});
+
 	it("charges a task's work to the task, never to the app, also once it is detached", () => {
 		const owners = new ProcessOwners();
 		const command: Row[] = [

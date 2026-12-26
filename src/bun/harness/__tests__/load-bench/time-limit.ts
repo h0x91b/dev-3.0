@@ -46,6 +46,7 @@ measured by then. Several sizes share that time. It loads the Mac heavily, so ru
   --profile main|worker  a CPU profile beside --out; its memory numbers mean nothing
   --quiet-minutes <n>    wait after the last turn and read memory again; needs --max-seconds
   --memory-gb 64, --min-free 15   stop when the bench holds more, or less of the Mac's memory (%) is free
+  --harness-process      run the harness in a process of its own
   --keep                 leave the run's folder for a look at its logs
   --turns, --steps, --failEvery ...   the workload: DEFAULT_WORKLOAD in workload.ts
 `;

@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
 import { onExtensionsStateChanged } from "../extensions";
+import { configureHarnessProcess } from "./harness-thread";
 import { markDev3HostThread } from "./lock";
 import { createLogger } from "../logger";
 import { noteOutputFile } from "../leftover-sweep";
@@ -70,6 +71,7 @@ export function configureHarnessRuntime(appRoot: string, { maxWorkers = MAX_HARN
 	pool.setMax(maxWorkers, maxStartingWorkers);
 	stopWatchingExtensions?.();
 	stopWatchingExtensions = onExtensionsStateChanged(() => retireHarnessExtensionWorkers("the installed agent extensions changed"));
+	configureHarnessProcess(join(appRoot, "workers"));
 	paths = {
 		workerPath: join(appRoot, "workers", "harness-worker.js"),
 		chunkPath: join(appRoot, "harness", "pi-sdk.js"),

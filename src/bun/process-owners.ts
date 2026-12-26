@@ -32,6 +32,8 @@ export interface OwnerInput {
 	terminalServers: ReadonlySet<number>;
 	/** `startedProcesses()`. */
 	started: ReadonlyMap<number, string | null>;
+	/** `engineProcesses()`. */
+	engine: ReadonlySet<number>;
 	/** An id from another dev3's board names nobody here. */
 	isKnownTask: (shortId: string) => boolean;
 	facts: ProcessFacts;
@@ -42,7 +44,7 @@ export class ProcessOwners {
 	private last = new Map<number, { cmdline: string; owner: ProcessOwner; taskEnv: string | null }>();
 	private lastGroups = new Map<number, string>();
 
-	attribute({ table, appPid, panes, terminalServers, started, isKnownTask, facts }: OwnerInput): Map<number, ProcessOwner> {
+	attribute({ table, appPid, panes, terminalServers, started, engine, isKnownTask, facts }: OwnerInput): Map<number, ProcessOwner> {
 		const parents = new Map<number, number>();
 		for (const [parent, children] of table.tree) for (const child of children) parents.set(child, parent);
 		const cmdlineOf = (pid: number) => table.cmdlines.get(pid) ?? "";
@@ -65,13 +67,15 @@ export class ProcessOwners {
 			const last = before(pid);
 			taskEnvs.set(pid, last ? last.taskEnv : facts.taskEnv(pid));
 		}
+		/** dev3 itself, whose children can be a task's. */
+		const isHost = (pid: number) => pid === appPid || engine.has(pid);
 		/** What the process itself says, before anyone is asked about its parents. */
 		const direct = (pid: number): ProcessOwner | null => {
-			if (pid === appPid || pid === appHost || terminalServers.has(pid)) return APP;
+			if (isHost(pid) || pid === appHost || terminalServers.has(pid)) return APP;
 			const pane = panes.get(pid);
 			if (pane) return ofTask(pane);
 			// A note can outlive its process, and the pid be someone else's by now.
-			const note = parents.get(pid) === appPid ? started.get(pid) : undefined;
+			const note = isHost(parents.get(pid) ?? 0) ? started.get(pid) : undefined;
 			if (note !== undefined) return note ? ofTask(note.slice(0, 8)) : APP;
 			const shortId = known(taskEnvs.get(pid));
 			return shortId ? ofTask(shortId) : null;
@@ -113,7 +117,7 @@ export class ProcessOwners {
 			const from = parent > 1 ? ownerOf(parent) : OUTSIDE;
 			if (from.kind === "task" || from.kind === "unknown") return from;
 			if (from.kind === "app") {
-				if (parent !== appPid && !terminalServers.has(parent)) return APP;
+				if (!isHost(parent) && !terminalServers.has(parent)) return APP;
 				if (LINUX_WINDOW.test(cmdlineOf(pid))) return APP;
 				return byPlace(pid) ?? UNKNOWN;
 			}

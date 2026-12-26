@@ -29,3 +29,10 @@ function dropEnded(): void {
 export function startedProcesses(): ReadonlyMap<number, string | null> {
 	return new Map([...started].map(([pid, { taskId }]) => [pid, taskId]));
 }
+
+/** The processes dev3 Agent's engine runs in, beside dev3's own: what one starts is a task's, as with dev3's own children. */
+const engine = new Set<number>();
+
+export const noteEngineProcess = (pid: number): void => void engine.add(pid);
+export const forgetEngineProcess = (pid: number): void => void engine.delete(pid);
+export const engineProcesses = (): ReadonlySet<number> => new Set(engine);

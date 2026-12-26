@@ -11,12 +11,14 @@ import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../.
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
 import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import { SUBAGENT_CONFIRM_WAIT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { traceBlocking } from "../stall-breadcrumbs";
+import { startHarnessThread } from "./harness-thread";
+import type { HarnessThread } from "./process-protocol";
+import { newFlag, setFlag } from "./shared-flag";
 import { WorkerCommands } from "./worker-commands";
 import { forgetStartedProcess, noteStartedProcess } from "../started-processes";
 import type { HarnessSubagentCall, HarnessSubagentHost, HarnessSubagentReply } from "./subagents";
@@ -257,7 +259,7 @@ export class HarnessAccountWorker {
 	readonly accountId: string;
 	/** The embedded pi, from the chunk's package.json; known before the chunk is ever loaded. */
 	readonly piVersion: string;
-	private readonly worker: Worker;
+	private readonly worker: HarnessThread;
 	private readonly policy: HarnessWorkerPolicy;
 	private readonly live = new Map<string, LiveTurn>();
 	/** Its JS heap at the last heartbeat, garbage included. */
@@ -312,7 +314,7 @@ export class HarnessAccountWorker {
 			piOnlyEnvKeys: piOnlyEnvKeys(options.accountEnv),
 			syncCommandLimitMs: { usual: this.policy.silenceLimitMs * SYNC_COMMAND_SHARE, loading: this.policy.loadWindowMs * SYNC_COMMAND_SHARE },
 		};
-		this.worker = new Worker(options.workerPath, {
+		this.worker = startHarnessThread(options.workerPath, {
 			name: "dev3-harness",
 			workerData,
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
@@ -493,7 +495,7 @@ export class HarnessAccountWorker {
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
 			const now = performance.now();
-			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+			const ended = newFlag();
 			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, onCommand, onTerminal, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
@@ -607,7 +609,8 @@ export class HarnessAccountWorker {
 	 * is fenced first (`ended`): it stores nothing more in a session its chat may already be using again.
 	 */
 	private async endSilently(runId: string, turn: LiveTurn): Promise<void> {
-		if (Atomics.exchange(turn.ended, 0, 1) !== 0) return;
+		if (Atomics.load(turn.ended, 0) !== 0) return;
+		setFlag(turn.ended, 1);
 		this.report("chat-stopped", [[runId, turn]]);
 		const commands = await this.commands.end(runId);
 		if (commands) this.report("commands-ended", [[runId, turn]], commands);
@@ -786,7 +789,7 @@ export class HarnessAccountWorker {
 		this.exitReason = reason;
 		this.exitCause = cause;
 		this.stopTimers();
-		for (const turn of this.live.values()) Atomics.store(turn.ended, 0, 1);
+		for (const turn of this.live.values()) setFlag(turn.ended, 1);
 		void this.worker.terminate();
 		this.graceTimer = setTimeout(() => void this.onGone(), TERMINATE_GRACE_MS);
 		this.stopped = this.gone.promise;

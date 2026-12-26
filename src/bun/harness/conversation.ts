@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { releasedWork, workBeside, type WorkBeside } from "./beside";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
 import { noAnswer, ResumeLane } from "./retry";
+import { newFlag, setFlag } from "./shared-flag";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
@@ -1183,7 +1184,7 @@ export class HarnessConversations {
 			return { configId, foreignBypass: foreignBypassFor(configId, current.foreignCode) };
 		});
 		const entry = this.turns.get(task.id);
-		if (entry) Atomics.store(entry.approvals, 0, Number(this.approvalsOn(saved)));
+		if (entry) setFlag(entry.approvals, Number(this.approvalsOn(saved)));
 		this.subagents.setApprovals(task.id, this.approvalsOn(saved));
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: entry?.runId ?? "", kind: "mode-changed", mode: this.mode(saved) });
 		return this.composer(project, saved);
@@ -3126,9 +3127,9 @@ export class HarnessConversations {
 		if (!lease) throw new RestartSealedError();
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+		const approvals = newFlag();
 		// A planned restart skips decide(). Its checkpoint and canRetry verify this mode before dispatch.
-		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
+		setFlag(approvals, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.goOn && !options.planned;
 		if (!inboxIds && newMessage) this.deps.subagentRoutes?.userSpoke(task.id);
@@ -3191,7 +3192,7 @@ export class HarnessConversations {
 				const fresh = await this.deps.reloadTask?.({ projectId: project.id, taskId: task.id }) ?? task;
 				if (!!fresh.foreignCode !== entry.foreignCode) throw new Error("The task's code ownership changed. Send again.");
 				// A save racing the read may already have published the user's newer choice.
-				Atomics.compareExchange(approvals, 0, -1, Number(this.approvalsOn(fresh)));
+				if (Atomics.load(approvals, 0) === -1) setFlag(approvals, Number(this.approvalsOn(fresh)));
 				return this.turnDecision(task, records, inboxIds !== undefined, approval);
 			};
 			const question = (records: LedgerRecord[]) => {
