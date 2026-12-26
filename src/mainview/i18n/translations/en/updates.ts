@@ -137,6 +137,7 @@ const updates = {
 	"update.waitingOtherBody": "dev3 is finishing a short job of its own, such as delivering a message. The restart follows.",
 	"update.waitingBody_one": "dev3 restarts on its own once {count} dev3 Agent chat finishes its turn and nobody has typed for 30 seconds. The turn is not cut off.",
 	"update.waitingBody_other": "dev3 restarts on its own once {count} dev3 Agent chats finish their turns and nobody has typed for 30 seconds. Their turns are not cut off.",
+	"update.waitingCommandsBody": "Only background commands of dev3 Agent chats hold the update now. dev3 waits for them 10 minutes at most, then the restart stops them.",
 	"update.waitingTypingChip": "Waiting for a pause",
 	"update.waitingTypingBody": "dev3 Agent chats are done. dev3 restarts once nobody has typed for 30 seconds.",
 	"launchLocation.waitingOther": "The copy is in place. dev3 reopens from there in a moment.",

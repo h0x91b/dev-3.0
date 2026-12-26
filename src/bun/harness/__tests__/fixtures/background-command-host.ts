@@ -318,12 +318,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { stopped: it.runner.stopped, stored: it.stored(), active: await it.active(), results: await it.results(), runs: it.ends() };
 	},
 
-	/** dev3 died with a command at work: the next one says so once, and never that it finished. */
+	/** dev3 died with a command at work: the next one says so once, with what its log holds, and never that it finished. */
 	async died() {
-		const it = chat("died", idles);
+		let told = "";
+		const it = chat("died", (step, messages) => {
+			if (heard(messages).length) told = messages[messages.length - 1].text;
+			return idles(step, messages);
+		});
 		await it.send();
 		await it.quiet(1);
 		const ledger = join(it.dir, "runs.jsonl");
+		const log = join(workDir, "died.log");
+		writeFileSync(log, `${"early line\n".repeat(10_000)}last words\n`);
+		it.records().forEach((record) => record.type === "command-started" && writeFileSync(ledger, readFileSync(ledger, "utf8").replace(JSON.stringify(record.log), JSON.stringify(log))));
 		writeFileSync(ledger, readFileSync(ledger, "utf8").replace(/("type":"command-started".*?"instance":")[^"]*/g, "$1gone"));
 		const next = new HarnessConversations({ ...it.deps, restartGate: new RestartGate(), commands: { runner: new ScriptedRunner() } });
 		await next.recoverAtBoot(project, it.task);
@@ -334,9 +341,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await next.drain(project, it.task, { quiet: true });
 		await settle();
 		const view = await next.conversation(project, it.task);
-		return { runs: it.ends(), stored: it.stored(), active: view.commands?.active.length, ended: it.count("command-ended") };
+		return { runs: it.ends(), stored: it.stored(), active: view.commands?.active.length, ended: it.count("command-ended"), output: /last words\n<\/command-output>\nLog: .*died\.log/.test(told) };
 	},
-
 };
 
 export async function runScenarios(): Promise<unknown> {

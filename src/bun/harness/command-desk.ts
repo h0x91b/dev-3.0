@@ -13,7 +13,7 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import type { Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
-import type { CommandEnd } from "./command-process";
+import { type CommandEnd, loggedOutput } from "./command-process";
 import { COMMAND_TEXT_CHARS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
@@ -24,10 +24,10 @@ const log = createLogger("harness-commands");
 /** Commands of one chat that run at once: past it a start is refused, never queued, since a server would block a queue for good. */
 export const MAX_RUNNING_COMMANDS = 8;
 /**
- * How long an app update nobody asked for waits for running commands. Nothing tells a server from a build, so the wait
- * is a short one: enough for a test run about to end. A restart a person asked for does not wait for them at all.
+ * How long an app update nobody asked for waits for commands, from the moment it asks to restart: one started later
+ * shares that time. Nothing tells a server from a build. A restart a person asked for does not wait for them at all.
  */
-export const COMMAND_UPDATE_WAIT_MS = 2 * 60_000;
+export const COMMAND_UPDATE_WAIT_MS = 10 * 60_000;
 /** A call waits this long for its command, then the command goes on in the background. */
 export const FOREGROUND_LIMIT_MS = 2 * 60_000;
 /** The same while the user's message waits for the call. */
@@ -104,6 +104,11 @@ export class CommandDesk {
 
 	constructor(private readonly deps: CommandDeskDeps) {}
 
+	/** A command holds an app restart off: always, but for the rest of its time once an update waits. */
+	private holdsRestart(): boolean {
+		return this.restart === "none" || this.updateTimer !== null;
+	}
+
 	private get runner(): CommandRunner {
 		return this.deps.runner ?? commandThread;
 	}
@@ -137,7 +142,7 @@ export class CommandDesk {
 			this.drop(command);
 			return { ok: false, error: `not started: ${String((error as Error)?.message ?? error)}` };
 		}
-		if (this.restart === "none") command.lease = chat.lease();
+		if (this.holdsRestart()) command.lease = chat.lease();
 		recorded();
 		// Stopped while it was starting: the thread did not know it yet.
 		if (command.stop) this.runner.stop(id);
@@ -230,7 +235,7 @@ export class CommandDesk {
 				call.answer({ ok: false, error: `dev3 stopped it: its record could not be kept (${String((error as Error)?.message ?? error)})` });
 				return;
 			}
-			if (this.restart === "none") command.lease = chat.lease();
+			if (this.holdsRestart()) command.lease = chat.lease();
 			call.recorded();
 			chat.changed();
 			const after = chat.subagent
@@ -289,8 +294,9 @@ export class CommandDesk {
 		command.settle();
 	}
 
-	private async finish(command: LiveCommand, { cause, exitCode, durationMs, output }: CommandEnd): Promise<void> {
+	private async finish(command: LiveCommand, { cause, exitCode, durationMs, output: seen }: CommandEnd): Promise<void> {
 		const { chat, id, stop } = command;
+		const output = cause === "lost" ? loggedOutput(command.log) : seen;
 		const details: CommandEndDetails = {
 			cause: cause === "lost" ? "interrupted" : cause,
 			...(cause === "stopped" && stop ? { by: stop.by } : {}),
@@ -407,7 +413,10 @@ export class CommandDesk {
 		if (state === "none") for (const each of all) each.lease ??= each.chat.lease();
 		else if (state === "now") this.letGo(all);
 		else {
-			this.updateTimer = setTimeout(() => this.letGo([...this.chats.values()].flat()), this.deps.updateWaitMs ?? COMMAND_UPDATE_WAIT_MS);
+			this.updateTimer = setTimeout(() => {
+				this.updateTimer = null;
+				this.letGo([...this.chats.values()].flat());
+			}, this.deps.updateWaitMs ?? COMMAND_UPDATE_WAIT_MS);
 			this.updateTimer.unref?.();
 		}
 	}
@@ -438,7 +447,11 @@ export class CommandDesk {
 	/** Ends those: they went with their dev3, and nobody knows how. Safe from any dev3, as the first record that ends one wins. */
 	reconcile(chat: CommandChat): void {
 		const dead = this.dead(chat);
-		for (const { id } of dead) appendLedger(chat.dir, { type: "command-ended", at: this.at(), id, notice: randomUUID(), details: { cause: "interrupted", bytes: 0, dropped: 0 } });
+		for (const { id, log } of dead) {
+			const { text, bytes, dropped } = loggedOutput(log);
+			keepCommandOutput(chat.dir, id, outputTail(text));
+			appendLedger(chat.dir, { type: "command-ended", at: this.at(), id, notice: randomUUID(), details: { cause: "interrupted", bytes, dropped } });
+		}
 		if (dead.length) chat.changed();
 	}
 

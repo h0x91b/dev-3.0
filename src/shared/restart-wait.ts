@@ -41,6 +41,8 @@ export interface RestartWaitState {
 	chats: RestartChat[];
 	/** Short jobs of dev3's own that hold the restart too, such as a message being delivered; never a task. */
 	other: number;
+	/** Nothing but background commands of those conversations holds an automatic restart: it waits ten minutes for them at most. */
+	commandsOnly: boolean;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
 	typing: boolean;
 	/** No work is left and nobody types, and unsent dev3 Agent chat input in this many windows or tabs holds the restart. */
@@ -52,7 +54,7 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null };
 
 /** The user agreed, at `at`, to lose the unsent drafts there were; `by` is the page that agreed (its heartbeat client id). */
 export interface RestartConsent {

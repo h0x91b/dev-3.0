@@ -176,7 +176,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const waitingForOther = restartWait.phase === "waiting" && restartWait.working === 0 && restartWait.other > 0;
 	const waitingLabel = waitingForDrafts > 0
 		? t.plural("update.waitingDraftsBody", waitingForDrafts)
-		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : restartWait.commandsOnly ? t("update.waitingCommandsBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
 	const waitingChip = waitingForDrafts > 0
 		? t("update.waitingDraftsChip")
 		: waitingForTyping ? t("update.waitingTypingChip") : waitingForOther ? t("update.waitingOtherChip") : t.plural("update.waitingChip", waitingForAgents ?? 0);

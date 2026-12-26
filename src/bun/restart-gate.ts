@@ -5,6 +5,8 @@
  * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for every unsent chat draft in
  * any window (`draftsHeld`), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
  * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
+ * An automatic one pauses the agents too, but only once no background command holds it: until then they work on
+ * (decisions/2026/12/26/update-waits-ten-minutes-for-commands.md).
  * A restart a person asked for also pauses the agents: each at its next complete tool batch, and no new turn starts.
  * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
  */
@@ -93,6 +95,8 @@ export class RestartGate {
 	private pauses = new Set<{ commit: () => void; thaw: () => void }>();
 	private guardTimer: ReturnType<typeof setInterval> | null = null;
 	private leases = new Map<string, number>();
+	/** Those of {@link holdCommand}, counted in `leases` as well. */
+	private commands = new Set<Lease>();
 	private pending: Pending | null = null;
 	private sealed = false;
 	private failure: RestartWaitState["failure"] = null;
@@ -133,16 +137,36 @@ export class RestartGate {
 		return this.take(key);
 	}
 
+	/** A background command: chats that paused for an automatic restart go on while one holds it. */
+	holdCommand(key: string): Lease {
+		const lease = this.take(key);
+		this.commands.add(lease);
+		if (this.waitsForCommands()) {
+			this.thawAll();
+			this.notify();
+		}
+		return {
+			release: () => {
+				this.commands.delete(lease);
+				lease.release();
+			},
+		};
+	}
+
+	private waitsForCommands(): boolean {
+		return !!this.pending && !this.pending.parks && !this.sealed && this.commands.size > 0;
+	}
+
 	isSealed(): boolean {
 		return this.sealed;
 	}
 
 	/**
 	 * A complete batch yields its lease and waits; the worker stays alive until exit. For an automatic restart only while
-	 * nobody types and no draft waits; for one a person asked for always, until it runs, fails or is cancelled.
+	 * nobody types, no draft waits and no background command holds it; for one a person asked for always, until it runs, fails or is cancelled.
 	 */
 	pauseBatch(lease: Lease, commit: () => void, resume: () => void): (() => void) | null {
-		if (!this.pending || this.sealed || (!this.pending.parks && this.holdNow(this.clock.now()))) return null;
+		if (!this.pending || this.sealed || this.waitsForCommands() || (!this.pending.parks && this.holdNow(this.clock.now()))) return null;
 		const thaw = () => {
 			if (!this.pauses.delete(pause)) return;
 			if (!this.pauses.size && this.guardTimer) {
@@ -187,6 +211,7 @@ export class RestartGate {
 		return {
 			phase: this.sealed || (this.holdBy === "settle" && this.leases.size === 0) ? "restarting" : "waiting",
 			...work,
+			commandsOnly: this.waitsForCommands() && [...this.leases.values()].reduce((sum, held) => sum + held, 0) === this.commands.size,
 			typing: !this.sealed && this.holdBy === "typing" && this.leases.size === 0,
 			drafts: !this.sealed && this.holdBy === "drafts" && this.leases.size === 0 ? this.heldDrafts : 0,
 			source: this.pending.source,
@@ -258,6 +283,7 @@ export class RestartGate {
 		this.stopQuietWait();
 		this.thawAll();
 		this.leases.clear();
+		this.commands.clear();
 		this.pending = null;
 		this.sealed = false;
 		this.failure = null;
@@ -266,9 +292,9 @@ export class RestartGate {
 
 	private take(key: string): Lease {
 		this.leases.set(key, (this.leases.get(key) ?? 0) + 1);
-		if (this.leases.get(key) === 1 && this.pending) {
+		if (this.pending) {
 			// Work arriving during the typing wait is waited for again; its release looks at the typing anew.
-			this.stopQuietWait();
+			if (this.leases.get(key) === 1) this.stopQuietWait();
 			this.notify();
 		}
 		let released = false;
@@ -279,6 +305,8 @@ export class RestartGate {
 				const left = (this.leases.get(key) ?? 1) - 1;
 				if (left > 0) {
 					this.leases.set(key, left);
+					// The chat's turn may have ended beside its command.
+					if (this.pending) this.notify();
 					return;
 				}
 				this.leases.delete(key);

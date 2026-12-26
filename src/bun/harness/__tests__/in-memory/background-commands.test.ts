@@ -53,8 +53,8 @@ describe("a bash call that takes long", () => {
 });
 
 describe("a restart of dev3", () => {
-	it("tells the agent once that the command died with it, and never that it finished", () => {
-		expect(out.died).toEqual({ runs: 2, stored: ["serve: dev3 closed or restarted while it ran, and it was stopped; its exit code is unknown"], active: 0, ended: 1 });
+	it("tells the agent once that the command died with it, with the end of its log, and never that it finished", () => {
+		expect(out.died).toEqual({ runs: 2, stored: ["serve: dev3 closed or restarted while it ran, and it was stopped; its exit code is unknown"], active: 0, ended: 1, output: true });
 	});
 });
 

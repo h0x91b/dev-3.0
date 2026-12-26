@@ -459,7 +459,7 @@ describe("GlobalHeader — update countdown", () => {
 
 	describe("a restart that waits for dev3 Agent chats", () => {
 		const chip = () => screen.getByTestId("update-chip");
-		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, typing: false, drafts: 0, source: "update", since: 1, failure: null });
+		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 		const pushWait = (state: RestartWaitState) => act(() => { window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: state })); });
 
 		beforeEach(() => resetRestartWaitForTests());
@@ -489,13 +489,13 @@ describe("GlobalHeader — update countdown", () => {
 			expect(mockedApi.request.cancelPendingRestart).toHaveBeenCalledTimes(1);
 			expect(toast.info).toHaveBeenCalledWith("Restart cancelled. The update stays ready.", { source: "update" });
 
-			pushWait({ phase: "idle", working: 1, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: null });
+			pushWait({ phase: "idle", working: 1, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null });
 			expect(chip()).toHaveTextContent("Update");
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
 		});
 
 		describe("unsent chat drafts", () => {
-			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, typing: false, drafts, source: "update", since: 1, failure: null });
+			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts, source: "update", since: 1, failure: null });
 			let unregister: () => void = () => {};
 			beforeEach(() => {
 				unregister = registerUnsentDraftSource(() => [{ chatKey: "t1", kind: "text" }, { chatKey: harnessConversationKey("t1", "side"), kind: "stash" }]);
