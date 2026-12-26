@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RestartGate } from "../../restart-gate";
 import { worktreeIdentity } from "../continuation";
 import { type PlannedRestart } from "../ledger";
-import { completeBatch, dropOldCompactRequest, OLD_COMPACT_REQUEST, OLD_COMPACT_REQUEST_TYPE, sessionDigest, steerDigest, validSession } from "../planned-restart";
+import { changedSession, completeBatch, dropOldCompactRequest, OLD_COMPACT_REQUEST, OLD_COMPACT_REQUEST_TYPE, plannedResume, sessionDigest, steerDigest } from "../planned-restart";
 
 const runId = "a";
 const point: PlannedRestart = { format: 1, runId, piVersion: "1.7.0", leaf: "last", binding: "chat", worktree: "tree", file: "digest", steers: [], steerDigest: steerDigest("", []) };
@@ -26,19 +26,46 @@ describe("planned chat restart", () => {
 		expect(check(assistant, result("a"), result("b"), { role: "assistant", content: [] })).toBe(false);
 	});
 
-	it("rejects changed contents, worktree, schema and SDK even with the same session path", () => {
+	it("rejects changed contents, worktree and schema even with the same session path", () => {
 		const dir = mkdtempSync(join(tmpdir(), "planned-"));
 		try {
 			const path = join(dir, "session");
 			writeFileSync(path, "original");
 			const snapshot = { ...point, worktree: worktreeIdentity(dir)!, file: sessionDigest(path) };
-			expect(validSession(snapshot, path, dir, "1.7.0")).toBe(true);
-			expect(validSession(snapshot, path, dir, "1.8.0")).toBe(false);
-			expect(validSession(snapshot, path, tmpdir(), "1.7.0")).toBe(false);
-			expect(validSession({ ...snapshot, format: 2 } as unknown as PlannedRestart, path, dir, "1.7.0")).toBe(false);
+			expect(changedSession(snapshot, path, dir)).toBeNull();
+			expect(changedSession(snapshot, path, tmpdir())).toBe("worktree");
+			expect(changedSession({ ...snapshot, format: 2 } as unknown as PlannedRestart, path, dir)).toBe("restart-point");
 			writeFileSync(path, "modified");
-			expect(validSession(snapshot, path, dir, "1.7.0")).toBe(false);
+			expect(changedSession(snapshot, path, dir)).toBe("session-content");
 		} finally { rmSync(dir, { recursive: true, force: true }); }
+	});
+
+	const entry = (id: string, type: string, message?: unknown) => ({ id, type, ...(message ? { message } : {}) });
+	const batch = [
+		entry("call", "message", { role: "assistant", content: [{ type: "toolCall", id: "a", name: "bash" }] }),
+		entry("last", "message", { role: "toolResult", toolCallId: "a", toolName: "bash" }),
+	];
+	const resume = (samePi: boolean, ...entries: unknown[]) => plannedResume({ getBranch: () => entries } as unknown as Parameters<typeof plannedResume>[0], point, samePi);
+
+	it("resumes in place after a cache warm-up during the pause or after the save, never over a new message", () => {
+		expect(resume(true, ...batch, entry("warm", "usage"))).toEqual({ how: "batch" });
+		expect(resume(true, ...batch, entry("new", "message", { role: "user" }))).toMatchObject({ how: "refused" });
+		const dir = mkdtempSync(join(tmpdir(), "planned-"));
+		try {
+			const path = join(dir, "session");
+			writeFileSync(path, "saved\n");
+			const saved = { ...point, worktree: worktreeIdentity(dir)!, file: sessionDigest(path), size: 6 };
+			writeFileSync(path, `${JSON.stringify(entry("warm", "usage"))}\n`, { flag: "a" });
+			expect(changedSession(saved, path, dir)).toBeNull();
+			writeFileSync(path, `${JSON.stringify(entry("new", "message"))}\n`, { flag: "a" });
+			expect(changedSession(saved, path, dir)).toBe("entries-after-save");
+		} finally { rmSync(dir, { recursive: true, force: true }); }
+	});
+
+	it("goes on from the history when it cannot resume in place, unless a call has no result", () => {
+		expect(resume(false, ...batch)).toMatchObject({ how: "history" });
+		expect(resume(true, ...batch, entry("note", "custom_message"))).toMatchObject({ how: "history" });
+		expect(resume(false, entry("call", "message", { role: "assistant", content: [{ type: "toolCall", id: "a", name: "bash" }, { type: "toolCall", id: "b", name: "bash" }] }), batch[1])).toMatchObject({ how: "refused", why: "unanswered-call" });
 	});
 
 	it("still accepts a point an older build wrote with a compact request, and tells the agent once that it will not run", async () => {
@@ -47,7 +74,7 @@ describe("planned chat restart", () => {
 			const path = join(dir, "session");
 			writeFileSync(path, "original");
 			const old = { ...point, worktree: worktreeIdentity(dir)!, file: sessionDigest(path), compactInstructions: "keep the plan" };
-			expect(validSession(old, path, dir, "1.7.0")).toBe(true);
+			expect(changedSession(old, path, dir)).toBeNull();
 			const sendCustomMessage = vi.fn(async () => {});
 			await dropOldCompactRequest({ sendCustomMessage }, point);
 			expect(sendCustomMessage).not.toHaveBeenCalled();

@@ -12,10 +12,10 @@ import type { LongRetryPlan } from "./long-retry";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
 import { worktreeIdentity } from "./continuation";
-import { sessionDigest, steerDigest, syncFile, validSession } from "./planned-restart";
+import { changedSession, PLANNED_RESUME, sessionDigest, steerDigest, syncFile } from "./planned-restart";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -41,7 +41,9 @@ import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash"
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import { createLogger } from "../logger";
 
+const log = createLogger("harness");
 
 export class HarnessTaskBusyError extends Error {
 	constructor(
@@ -243,11 +245,15 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const directory = worktreeIdentity(turn.task.worktreePath);
 		const identity = turn.task.foreignCode || !turn.model ? undefined : directory;
 		const previous = latestRun(records);
-		if (planned && (previous?.start.runId !== runId || previous.marked("cancelled") ||
-			JSON.stringify(previous.planned?.point) !== JSON.stringify(planned) || !turn.model || !turn.binding ||
-			planned.binding !== turn.binding || planned.steerDigest !== steerDigest(dir, planned.steers) ||
-			planned.piVersion !== previous.start.piVersion || !validSession(planned, findHarnessSessionFile(dir, sessionId) ?? undefined, turn.task.worktreePath, turn.worker.piVersion) ||
-			!(await turn.canRetry?.()))) throw new Error("The planned restart could not be verified");
+		if (planned) {
+			const refused =
+				previous?.start.runId !== runId || previous.marked("cancelled") || JSON.stringify(previous.planned?.point) !== JSON.stringify(planned) ? "run-changed"
+				: !turn.model || !turn.binding || planned.binding !== turn.binding ? "chat-settings"
+				: planned.steerDigest !== steerDigest(dir, planned.steers) ? "waiting-messages"
+				: changedSession(planned, findHarnessSessionFile(dir, sessionId) ?? undefined, turn.task.worktreePath) ??
+					(!(await turn.canRetry?.()) ? "account-or-approvals" : null);
+			if (refused) throw new Error(`The planned restart could not be verified: ${refused}`);
+		}
 		if (retry) {
 			const transcript = await readHarnessTranscript(dir, sessionId);
 			const current = recoveryFor(dir, records, transcript.messages, retry.continuation ? findHarnessSessionFile(dir, sessionId) : null);
@@ -392,6 +398,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const dispatch = () => turn.worker.runTurn(
 			request,
 			(event) => {
+				if (event.type === PLANNED_RESUME) {
+					log.warn("A chat did not resume in place after a restart", { taskId: turn.task.id.slice(0, 8), runId: runId.slice(0, 8), how: event.how, why: event.why });
+					return;
+				}
 				if (event.type === "tool_execution_start" || (event.type === "message_update" && (event.assistantMessageEvent as { delta?: string })?.delta)) observedWork = true;
 				turn.onEvent?.(event);
 			},
@@ -408,8 +418,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 						turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== runId) throw new Error("Cannot save this chat for restart");
 					syncFile(file);
 					const steers = turn.pendingSteers?.() ?? [];
+					// The worker may write a cache warm-up at any moment, so only these bytes are saved.
+					const { size } = statSync(file);
 					const point: PlannedRestart = {
-						format: 1, runId, leaf, file: sessionDigest(file), binding, worktree: directory,
+						format: 1, runId, leaf, file: sessionDigest(file, size), size, binding, worktree: directory,
 						piVersion: turn.worker.piVersion, steers, steerDigest: steerDigest(dir, steers),
 					};
 					appendLedger(dir, { type: "planned-restart", runId, at: new Date().toISOString(), point });

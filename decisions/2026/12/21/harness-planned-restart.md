@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-26 by `decisions/2026/12/26/planned-resume-ignores-side-records.md`. Records the model never sees may follow the saved leaf, and a changed SDK goes on from the history instead of asking for review.
+
 Partially superseded on 2026-12-23 by `decisions/2026/12/23/manual-restart-parks-agents.md`. The typing and draft guard no longer thaws paused chats when a person asked for the restart.
 
 # Pause dev3 Agent chats between complete tool batches
