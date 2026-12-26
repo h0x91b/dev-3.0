@@ -67,6 +67,12 @@ export const WINDOWS_SCOPE_PATHS = [
 	// harness/pi-sdk.js (decisions/2026/12/12/pi-harness-chunk-build.md).
 	"scripts/build-harness-chunk.ts",
 	"src/bun/harness/pi-entry.ts",
+	// (1) every bash call of dev3 Agent, exercised by the proof's `dev3 Agent commands` step.
+	"src/bun/harness/command-*.ts",
+	"src/bun/harness/background-bash.ts",
+	"src/bun/harness/__tests__/agent-commands.bun-e2e.ts",
+	"src/bun/workers/background-commands-worker.ts",
+	"src/bun/native-terminal-registry/windows-job.ts",
 	"scripts/build-native.ts",
 	"scripts/build-terminal-host.ts",
 	"scripts/package-native-host.ts",
