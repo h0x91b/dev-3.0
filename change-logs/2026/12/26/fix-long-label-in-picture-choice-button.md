@@ -1,0 +1,1 @@
+When dev3 Agent asks you to choose between pictures, the text of a long option no longer runs out of the "Choose …" button. The button grows up to the free space, shortens what does not fit with an ellipsis and shows the whole text on hover, and Dismiss stays in its place on narrow panels and phones.
