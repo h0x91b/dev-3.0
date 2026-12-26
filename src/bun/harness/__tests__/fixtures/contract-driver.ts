@@ -1380,18 +1380,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		setOwnHarnessEnabled(true);
 		const chatgpt = startFakeChatgpt();
 		const claude = startFakeAnthropic();
-		const [ASTRA, SOL, OPUS] = ["gpt-6.3-astra", "gpt-6.2-sol", "claude-opus-5-6"];
+		const [ASTRA, SOL, OPUS, SONNET] = ["gpt-6.3-astra", "gpt-6.2-sol", "claude-opus-5-6", "claude-sonnet-5-6"];
 		chatgpt.lists = { "token-a": [ASTRA], "token-b": [ASTRA, SOL] };
-		claude.lists["sk-ant-oat01-c"] = [OPUS];
+		claude.lists = { "sk-ant-oat01-c": [OPUS, SONNET], "sk-ant-oat01-old": [OPUS] };
 		const dirs: Record<string, string> = {};
-		const account = (id: string, provider: string, access: string, baseUrl: string) => {
+		const account = (id: string, ...signIns: [provider: string, access: string, baseUrl: string][]) => {
 			dirs[id] = join(workDir, `routing-${id}`);
 			mkdirSync(dirs[id], { recursive: true });
-			writeFileSync(join(dirs[id], "auth.json"), JSON.stringify({ [provider]: { type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 } }));
-			writeFileSync(join(dirs[id], "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl } } }));
+			writeFileSync(join(dirs[id], "auth.json"), JSON.stringify(Object.fromEntries(signIns.map(([provider, access]) => [provider, { type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 }]))));
+			writeFileSync(join(dirs[id], "models.json"), JSON.stringify({ providers: Object.fromEntries(signIns.map(([provider, , baseUrl]) => [provider, { baseUrl }])) }));
 			return { id, label: id, signedIn: true };
 		};
-		const accounts = [account("a", "openai", "token-a", chatgpt.baseUrl), account("b", "openai", "token-b", chatgpt.baseUrl), account("c", "anthropic", "sk-ant-oat01-c", claude.baseUrl)];
+		const accounts = [
+			account("a", ["openai", "token-a", chatgpt.baseUrl]),
+			account("b", ["openai", "token-b", chatgpt.baseUrl]),
+			account("c", ["anthropic", "sk-ant-oat01-c", claude.baseUrl]),
+			account("old", ["anthropic", "sk-ant-oat01-old", claude.baseUrl]),
+			account("both", ["openai", "token-a", chatgpt.baseUrl], ["anthropic", "sk-ant-oat01-c", claude.baseUrl]),
+		];
 		const workers = Object.fromEntries(accounts.map(({ id }) => [id, spawnWorker({}, {}, undefined, undefined, dirs[id])]));
 		const project = { id: "p-routing", path: join(workDir, "routing-project") };
 		const pushes: HarnessConversationEvent[] = [];
@@ -1422,7 +1428,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 		const move = (id: string, provider: string, model: string) => conversations.setAccount(project, task, id, { provider, id: model }, null);
 		try {
-			const refused = await move("a", "openai", SOL).then(() => null, (error: Error) => error.message);
+			const refusal = (moved: Promise<unknown>) => moved.then(() => null, (error: Error) => error.message);
+			const refused = [await refusal(move("a", "openai", SOL)), await refusal(move("old", "anthropic", SONNET))];
+			const defaultOf = async (id: string) => (await conversations.models(id)).find((model) => model.isDefault)?.id;
+			const defaults = { claude: await defaultOf("c"), both: await defaultOf("both") };
 			// Picked while the first message is on its way: that message stays on the account it left with.
 			const steps = [await send("one", () => move("b", "openai", SOL))];
 			steps.push(await send("two"));
@@ -1432,7 +1441,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			steps.push(await send("four"));
 			await move("b", "openai", ASTRA);
 			steps.push(await send("five"));
-			return { refused, steps };
+			await move("c", "anthropic", SONNET);
+			steps.push(await send("six"));
+			return { refused, defaults, steps };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();

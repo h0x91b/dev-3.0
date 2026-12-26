@@ -2,7 +2,7 @@
  * Claude models dev3 knows pi's built-in `anthropic` catalog lacks, offered only where the account may use them.
  * The API the account already talks to is asked (`GET /v1/models`), since an organisation can have a new model off and
  * a chat with no model runs only an Opus the account may use. Decisions: `decisions/2026/12/22/dev3-agent-opus-5-6-default.md`,
- * `decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`.
+ * `decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`, `decisions/2026/12/26/dev3-agent-sonnet-5-6.md`.
  */
 import { askWithRenewal, CHATGPT_CATALOG_TTL_MS, type CatalogModel, type CatalogRuntime, listBacksOff } from "./chatgpt-catalog";
 import type { CatalogAuth } from "./provider-auth";
@@ -12,6 +12,7 @@ export const ANTHROPIC_PROVIDER = "anthropic";
 /** Each copies a built-in sibling with the same limits, price and request shape. */
 export const ANTHROPIC_FLOOR_MODELS: readonly { id: string; name: string; from: string }[] = [
 	{ id: "claude-opus-5-6", name: "Claude Opus 5.6", from: "claude-opus-5-5" },
+	{ id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", from: "claude-sonnet-5-5" },
 ];
 
 /** Short: the first turn waits on it, and a list that is late only costs that chat the newer default. */

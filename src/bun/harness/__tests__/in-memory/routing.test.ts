@@ -35,14 +35,17 @@ describe("permissions on someone else's code", () => {
 
 describe("a model picked together with its account", () => {
 	it("sends each next message on the picked account's own credential and model, never the one under way", () => {
-		const { refused, steps } = output<{ refused: string | null; steps: { credential: string; model: string }[][] }>("account-routing");
-		expect(refused).toBe("openai/gpt-6.2-sol is not available on that account");
+		const { refused, defaults, steps } = output<{ refused: (string | null)[]; defaults: object; steps: { credential: string; model: string }[][] }>("account-routing");
+		expect(refused).toEqual(["openai/gpt-6.2-sol is not available on that account", "anthropic/claude-sonnet-5-6 is not available on that account"]);
+		// A newer Sonnet on offer moves nobody's default.
+		expect(defaults).toEqual({ claude: "claude-opus-5-6", both: "gpt-6.3-astra" });
 		expect(steps).toEqual([
 			[{ credential: "token-a", model: "gpt-6.3-astra" }],
 			[{ credential: "token-b", model: "gpt-6.2-sol" }],
 			[{ credential: "sk-ant-oat01-c", model: "claude-opus-5-6" }],
 			[{ credential: "token-a", model: "gpt-6.3-astra" }],
 			[{ credential: "token-b", model: "gpt-6.3-astra" }],
+			[{ credential: "sk-ant-oat01-c", model: "claude-sonnet-5-6" }],
 		]);
 	});
 });

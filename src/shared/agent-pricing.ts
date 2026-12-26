@@ -88,16 +88,14 @@ const BASE_RATES: ReadonlyArray<{ match: (id: string) => boolean; rate: ModelBas
 	{ match: (id) => id.includes("opus-5-6"), rate: { input: 4, output: 20, cacheRead: 0.2 } },
 	// Opus 5.5 undercut Opus 5: $4 / $20, cache reads at $0.20
 	{ match: (id) => id.includes("opus-5-5"), rate: { input: 4, output: 20, cacheRead: 0.2 } },
-	// Opus 4.8 reads cache at $0.25; the rest of the 4.5 – 4.8 tier at the default $0.50
-	{ match: (id) => id.includes("opus-4-8"), rate: { input: 5, output: 25, cacheRead: 0.25 } },
 	// Current Opus tier (4.5 – 4.8): $5 / $25
 	{ match: (id) => /opus-4-[5678]/.test(id), rate: { input: 5, output: 25 } },
 	// Legacy Opus (4.0 / 4.1 / 3): $15 / $75
 	{ match: (id) => /opus-4-[01]/.test(id) || id.includes("opus-3") || /3-opus/.test(id), rate: { input: 15, output: 75 } },
 	// Any other opus → treat as current tier
 	{ match: (id) => id.includes("opus"), rate: { input: 5, output: 25 } },
-	// Sonnet 5.6: $2 / $10, cache reads at $0.10 (pricing page, 2026-12-21). Must precede the generic Sonnet 5 row.
-	{ match: (id) => id.includes("sonnet-5-6"), rate: { input: 2, output: 10, cacheRead: 0.1 } },
+	// Sonnet 5.5 and 5.6: $2 / $10, cache reads at $0.10 (pricing page, 2026-12-26). Must precede the generic Sonnet 5 row.
+	{ match: (id) => /sonnet-5-[56]/.test(id), rate: { input: 2, output: 10, cacheRead: 0.1 } },
 	// Sonnet 5 undercut its predecessors: $2 / $10
 	{ match: (id) => /sonnet-[5-9]/.test(id), rate: { input: 2, output: 10 } },
 	// Sonnet 3.x / 4.x: $3 / $15
@@ -113,6 +111,8 @@ const BASE_RATES: ReadonlyArray<{ match: (id: string) => boolean; rate: ModelBas
 	{ match: (id) => id.includes("glm-5.2"), rate: { input: 1.19, output: 3.74 } },
 	{ match: (id) => id.includes("qwen3.8"), rate: { input: 2, output: 6 } },
 	{ match: (id) => id.includes("kimi-k3"), rate: { input: 3, output: 15 } },
+	// Haiku 5.5, prompts up to 100k tokens; `longPromptFactor` has the longer ones. Must precede the generic row.
+	{ match: (id) => id.includes("haiku-5-5"), rate: { input: 0.1, output: 0.5 } },
 	// Haiku 4.5 / newer: $1 / $5
 	{ match: (id) => /haiku-4/.test(id) || /haiku-[5-9]/.test(id), rate: { input: 1, output: 5 } },
 	// Haiku 3.5: $0.80 / $4
@@ -144,15 +144,25 @@ export function resolveModelRate(modelId: string): ModelRate | null {
 	};
 }
 
+const HAIKU_LONG_PROMPT_TOKENS = 100_000;
+
+/** Haiku 5.5 charges five times every rate for a request whose whole prompt, cache included, is over 100k tokens. */
+function longPromptFactor(modelId: string, tokens: TokenCounts): number {
+	const prompt = tokens.inputTokens + tokens.cacheCreationInputTokens + tokens.cacheReadInputTokens;
+	return /haiku-5[-.]5/.test(normaliseModelId(modelId)) && prompt > HAIKU_LONG_PROMPT_TOKENS ? 5 : 1;
+}
+
 /**
  * Compute the API-equivalent USD cost of a bundle of token counts for one model.
  * Returns `{ costUsd: 0, priced: false }` when the model is unknown so the UI can
  * flag that some usage could not be priced instead of silently under-counting.
+ * `oneRequest`: the counts are one request's, so a long prompt's price applies; a sum of several says nothing of it.
  */
 export function computeTokenCostUsd(
 	modelId: string,
 	tokens: TokenCounts,
 	resolveRate: (modelId: string) => ModelRate | null = resolveModelRate,
+	oneRequest = false,
 ): { costUsd: number; priced: boolean } {
 	const rate = resolveRate(modelId);
 	if (!rate) return { costUsd: 0, priced: false };
@@ -171,7 +181,8 @@ export function computeTokenCostUsd(
 			tokens.outputTokens * rate.output +
 			cache5m * rate.cacheWrite5m +
 			cache1h * rate.cacheWrite1h +
-			tokens.cacheReadInputTokens * rate.cacheRead) /
+			tokens.cacheReadInputTokens * rate.cacheRead) *
+		(oneRequest ? longPromptFactor(modelId, tokens) : 1) /
 		PER_MILLION;
 
 	return { costUsd, priced: true };

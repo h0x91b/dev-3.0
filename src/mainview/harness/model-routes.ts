@@ -3,7 +3,7 @@ import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, provider
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
-import { compareVersions, gptClassOf, newestPerGptClass } from "./model-quick-list";
+import { compareVersions, gptClassOf, newestPerClaudeFamily, newestPerGptClass } from "./model-quick-list";
 
 /** One way to run a model: the account, its own key for the model, and the sign-in that pays. */
 export interface ModelRoute {
@@ -132,14 +132,16 @@ const SHORTLIST_SIZE = 4;
 const SHORTLIST_MAX = 6;
 
 /**
- * The quick rows: the newest of each GPT class, else the chat account's first few; the chat account's default; then, for
- * a provider with no row yet, the model dev3 would start on.
+ * The quick rows: the newest of each GPT class, else the chat account's first few, one per Claude family; the chat
+ * account's default; then, for a provider with no row yet, the model dev3 would start on.
  */
 export function quickEntries(entries: readonly ModelEntry[], accountId: string | null): ModelEntry[] {
 	const classes = newestPerGptClass(entries.map((entry) => ({ id: entry.option.id, name: entry.option.name, entry }))).map(({ entry }) => entry);
 	const own = entries.filter((entry) => entry.routes.some((route) => route.account.id === accountId));
-	const lead = classes.length > 0 ? classes : (own.length > 0 ? own : entries).slice(0, SHORTLIST_SIZE);
-	const rows = new Set([...lead, ...own.filter((entry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault))]);
+	const isDefault = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	const first = () => newestPerClaudeFamily((own.length > 0 ? own : entries).map((entry) => ({ id: entry.option.id, entry })), ({ entry }) => isDefault(entry)).map(({ entry }) => entry);
+	const lead = classes.length > 0 ? classes : first().slice(0, SHORTLIST_SIZE);
+	const rows = new Set([...lead, ...own.filter(isDefault)]);
 	for (const section of new Set(entries.map((entry) => entry.section))) {
 		if ([...rows].some((entry) => entry.section === section)) continue;
 		const models = entries.filter((entry) => entry.section === section).map((entry) => ({ ...entry.option, selector: entry.key, entry }));

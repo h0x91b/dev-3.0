@@ -237,7 +237,7 @@ export function finalizeUsage(
 ): { days: AgentUsageDay[]; hasUnpriced: boolean } {
 	const byDate = new Map<string, AgentUsageDay>();
 	let hasUnpriced = false;
-	for (const { model, pricingModel, timestamp, counts, billing } of recordsForReport(state.records.values())) {
+	for (const { model, pricingModel, timestamp, counts, billing, cumulativeScope } of recordsForReport(state.records.values())) {
 		const d = new Date(timestamp);
 		const startMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 		const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -254,7 +254,7 @@ export function finalizeUsage(
 		row.outputTokens += counts.outputTokens;
 		row.cacheCreationInputTokens += counts.cacheCreationInputTokens;
 		row.cacheReadInputTokens += counts.cacheReadInputTokens;
-		const { costUsd, priced } = computeTokenCostUsd(pricingModel ?? pricingId(model), counts, resolveRate);
+		const { costUsd, priced } = computeTokenCostUsd(pricingModel ?? pricingId(model), counts, resolveRate, !cumulativeScope);
 		row.costUsd += costUsd;
 		if (billing === "api") row.apiCostUsd += costUsd;
 		else if (billing === "subscription") row.subscriptionCostUsd += costUsd;
@@ -281,10 +281,10 @@ export function summarizeUsageByModel(
 	const byModel = new Map<string, TaskUsageTotals & { model: string }>();
 	let firstMs: number | null = null;
 	let lastMs: number | null = null;
-	for (const { model, pricingModel, timestamp, counts } of recordsForReport(state.records.values())) {
+	for (const { model, pricingModel, timestamp, counts, cumulativeScope } of recordsForReport(state.records.values())) {
 		let row = byModel.get(model);
 		if (!row) byModel.set(model, row = { model, ...emptyTotals() });
-		const { costUsd, priced } = computeTokenCostUsd(pricingModel ?? pricingId(model), counts, resolveRate);
+		const { costUsd, priced } = computeTokenCostUsd(pricingModel ?? pricingId(model), counts, resolveRate, !cumulativeScope);
 		for (const target of [row, totals]) {
 			target.messages += 1;
 			target.inputTokens += counts.inputTokens;
