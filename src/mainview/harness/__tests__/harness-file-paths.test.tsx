@@ -152,6 +152,38 @@ describe("attaching a file that is not a picture", () => {
 		expect(request.sendHarnessMessage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "hello" });
 	});
 
+	it("puts a path that lands mid-word at the end and leaves the caret in the word", async () => {
+		const uploads = holdUploads();
+		await renderView();
+		input().focus();
+		pick(pdf());
+		type("please summari");
+		input().setSelectionRange(14, 14);
+		await waitFor(() => expect(uploads.count()).toBe(1));
+		await uploads.land();
+		expect(input().value).toBe(`please summari ${PATH} `);
+		expect(input().selectionStart).toBe(14);
+	});
+
+	it("keeps a path that landed while the chat was left during a send", async () => {
+		let sent = () => {};
+		request.sendHarnessMessage.mockImplementation(() => new Promise((resolve) => {
+			sent = () => resolve({ runId: "run-1" });
+		}));
+		const uploads = holdUploads();
+		const rendered = await renderView();
+		type("hello");
+		fireEvent.click(send());
+		pick(pdf());
+		await waitFor(() => expect(uploads.count()).toBe(1));
+		rendered.rerender(view("t2"));
+		await waitFor(() => expect(input().value).toBe(""));
+		await uploads.land();
+		await act(async () => sent());
+		rendered.rerender(view("t1"));
+		await waitFor(() => expect(input().value).toBe(` ${PATH} `));
+	});
+
 	it("leaves a recalled prompt alone: the path waits in the draft it was given to", async () => {
 		request.getHarnessConversation.mockResolvedValue(answered());
 		const uploads = holdUploads();

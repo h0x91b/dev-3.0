@@ -627,8 +627,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	/** What the box holds now, as a place a file can be given to. */
 	const boxPlace = (): UploadPlace => (editingRef.current ?? shownCopy() ?? null);
+	const typedSinceAttach = useRef(false);
 	const attach = async (files: File[], dropped: boolean) => {
 		if (files.length === 0) return;
+		// An earlier file still on its way keeps what was typed since: it must not split that word either.
+		if (!attaching.has(taskId)) typedSinceAttach.current = false;
 		setRefused([]);
 		// Decided now: the box may hold another message by the time an upload lands. A send in flight already left.
 		const place = sending ? null : boxPlace();
@@ -896,16 +899,21 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		const current = textRef.current;
 		const known = uploadCaret.current?.text === current ? uploadCaret.current.caret : inputRef.current?.selectionEnd;
-		const at = sending ? current.length : Math.min(known ?? current.length, current.length);
-		const caretAt = typePath(paths, at, at);
+		const caret = Math.min(known ?? current.length, current.length);
+		const at = sending ? current.length : caret;
+		// Typed since the pick and now inside a word: the path goes to the end, the caret stays.
+		const midWord = typedSinceAttach.current && /\S$/.test(current.slice(0, at));
+		const end = midWord ? current.length : at;
+		// In the page at once: React moves the caret to the end, and a key could be pressed before a later frame.
+		const afterPath = flushSync(() => typePath(paths, end, end));
+		const caretAt = midWord ? caret : afterPath;
+		if (midWord) setCaret(caretAt);
 		uploadCaret.current = { text: textRef.current, caret: caretAt };
-		requestAnimationFrame(() => {
-			// An upload ends on its own time: it takes the keyboard only from the box, its button or an idle page.
-			const box = inputRef.current;
-			const active = document.activeElement;
-			const idle = active === document.body && !!box && !isTouchPrimary() && !selectingElsewhere(box);
-			if (active === box || active === attachButton.current || idle) returnToBox(caretAt);
-		});
+		// An upload ends on its own time: it takes the keyboard only from the box, its button or an idle page.
+		const box = inputRef.current;
+		const active = document.activeElement;
+		const idle = active === document.body && !!box && !isTouchPrimary() && !selectingElsewhere(box);
+		if (active === box || active === attachButton.current || idle) returnToBox(caretAt);
 		return true;
 	};
 	const takeUploadRef = useRef(takeUpload);
@@ -1005,9 +1013,17 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		].filter(Boolean);
 		return [...(parts.length ? parts : [t("harness.skillsSame")]), t.plural("harness.skillsReloaded", reload.count)].join(" ");
 	};
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	/** Takes what went out off the front of the box: whatever arrived behind it meanwhile stays. */
 	const cutFromBox = (gone: string) => {
-		const now = textRef.current;
+		// A chat left mid-send: a path may have landed in the stored draft, which this box never saw.
+		const now = mounted.current ? textRef.current : textDraft(taskId);
 		updateText(now.startsWith(gone) ? now.slice(gone.length) : now);
 	};
 	/** Touches no turn and holds nothing up: the box is free at once, and words typed after the command stay in it. */
@@ -1641,6 +1657,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						disabled={!writable}
 						onChange={(e) => {
 							uploadCaret.current = null;
+							typedSinceAttach.current = true;
 							updateText(e.target.value);
 							setCaret(e.target.selectionStart);
 						}}
