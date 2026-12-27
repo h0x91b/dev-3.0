@@ -280,7 +280,7 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	return [
 		`${restartOpening(handle, details.run)} ("${details.label}", role ${subagentRoleName(details)}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user if its account still cannot.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if they agreed to pay for that one start only.`,
 	].join("\n\n");
 }
 

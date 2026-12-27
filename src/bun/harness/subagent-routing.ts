@@ -156,6 +156,8 @@ interface Wanted {
 	pinned?: SubagentRoute;
 	/** The user picked it for this start. */
 	picked?: true;
+	/** The failed one it goes on for was paid by key: that answer was for its start, so another asks unless the user keeps to the account. */
+	paidBefore?: true;
 	/** It goes on for a failed one, whose subscription is never traded for a key; only a model the user picked for it may ask for one. */
 	replaces?: true;
 }
@@ -508,7 +510,7 @@ export class SubagentRouting {
 		if (pinned) {
 			const effort = queued ? undefined : asked?.thinkingLevel;
 			const also = [...new Set([...(pinned.asked ?? []), ...(effort ? ["effort" as const] : [])])];
-			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(also.length ? { asked: also } : {}) };
+			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(!queued && pinned.payment === "api" ? { paidBefore: true as const } : {}), ...(also.length ? { asked: also } : {}) };
 		}
 		const found = roleChoice(settings, role);
 		const kept = own?.choice;
@@ -539,14 +541,15 @@ export class SubagentRouting {
 		if (once) return this.routed(await this.on(once.accountId, wanted, once.payment), { ...wanted, from: "attempt" });
 		const { pinned: had } = wanted;
 		const own = had ? await this.on(had.accountId, wanted, had.payment) : null;
-		if (own && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
+		const payAgain = wanted.paidBefore && own && !("problem" in own);
+		if (own && !payAgain && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
 		const pin = this.pin(provider, wanted.choice);
 		if (pin) {
 			const found = own && had?.accountId === pin.accountId && had.payment === pin.payment ? own : await this.on(pin.accountId, wanted, pin.payment);
 			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem, pin.payment) : this.routed(found, wanted);
 		}
 		const picked = await this.auto(chat, wanted, reserveAs);
-		if ("why" in picked) return this.question(provider, wanted, picked.why, null);
+		if ("why" in picked) return this.question(provider, payAgain ? { ...wanted, picked: true } : wanted, picked.why, null);
 		const found = await this.on(picked.accountId, wanted, "subscription");
 		if (!("problem" in found)) return this.routed(found, wanted, true);
 		if (reserveAs !== null) this.deps.limits.release(reserveAs);

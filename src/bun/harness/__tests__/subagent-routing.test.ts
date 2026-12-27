@@ -280,6 +280,24 @@ describe("a restarted subagent", () => {
 		expect([state.shared.worker?.model, state.chosen]).toEqual([TERRA, {}]);
 	});
 
+	it("asks again before the account paid for one start pays for the next restart, until the user keeps to it", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt } });
+		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
+		state.models.aws = [bedrockOption];
+		const paid: SubagentRoute = { accountId: "aws", accountLabel: "Account aws", model: BEDROCK, modelLabel: "Opus on Bedrock", thinkingLevel: null, payment: "api", from: "attempt" };
+		const replaces = { id: "1", route: paid };
+		for (const once of [true, undefined]) {
+			const waiting = routing.prepare(routed, spawn("2", "worker", { replaces }));
+			await settle();
+			expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" }, options: [{ accountId: "aws", payment: "api" }] } }]);
+			await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId: "aws", ...(once ? { once } : {}) }], "shared");
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+			// Its slot came later: the answer for this start still counts.
+			if (once) expect(await routing.prepare(routed, spawn("2", "worker", { replaces, queued: paid }))).toMatchObject({ ok: true, route: { accountId: "aws" } });
+		}
+		expect(await routing.prepare(routed, spawn("3", "worker", { replaces }))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+	});
+
 	it.each([["a key is left", "auto-none", true], ["nothing is left", "no-account", false]])("says what is missing when its subscription is gone and %s", async (_, code, key) => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		state.accounts = [account("claude", "anthropic"), ...(key ? [account("paid", "openai", "api_key")] : [])];
