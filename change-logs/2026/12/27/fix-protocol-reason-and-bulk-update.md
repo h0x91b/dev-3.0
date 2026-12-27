@@ -1,0 +1,1 @@
+Agents no longer try `--reason` on commands that do not accept it, or change the title or description of several tasks in one call: the built-in instructions now say which commands take a reason and that titles and descriptions are updated one task at a time.
