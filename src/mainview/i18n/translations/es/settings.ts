@@ -237,7 +237,7 @@ const settings = {
 	"settings.terminalShellMissing": "{shell} no está instalado en esta máquina; se usa {path} en su lugar.",
 	"settings.terminalShellNotInstalled": "no instalado",
 	"settings.terminalLineLimit": "Limitar la longitud de línea del terminal",
-	"settings.terminalLineLimitDesc": "130 caracteres por línea en pantallas anchas; una tarea con paneles uno al lado del otro en cualquier pestaña usa todo el ancho.",
+	"settings.terminalLineLimitDesc": "En pantallas anchas, el terminal tiene como máximo 130 caracteres de ancho para que las líneas largas se lean bien. Desactivado: ancho completo en todas las tareas. Una tarea con paneles uno al lado del otro en cualquier pestaña siempre usa todo el ancho.",
 	"settings.dimInactivePanes": "Atenuar paneles inactivos",
 	"settings.dimInactivePanesDesc": "Oscurece todos los paneles salvo aquel en el que estás escribiendo, para que el panel activo destaque. Solo en terminales tmux.",
 	"settings.paneTitles": "Barras de título de los paneles",
