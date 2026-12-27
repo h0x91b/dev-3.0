@@ -68,7 +68,7 @@ export function harnessTaskTakesMessages(task: Task): boolean {
 }
 
 /** A hibernated task is parked, not gone: what is sent to it waits in its inbox until it wakes. */
-function harnessTaskParked(task: Task): boolean {
+export function harnessTaskParked(task: Task): boolean {
 	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && task.hibernated === true && task.runtimeState?.runtime !== "tearing-down";
 }
 
@@ -270,6 +270,8 @@ const defaultDeps: ConversationDeps = {
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
 		return task ? { seq, title: getTaskTitle(task) } : null;
 	},
+	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
+	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
@@ -296,7 +298,7 @@ const defaultDeps: ConversationDeps = {
 };
 
 /** The conversation speaks for its task: the task's own dev3 agent, or its primary chat. */
-function isPrimaryChat(task: Task): boolean {
+export function isPrimaryChat(task: Task): boolean {
 	const chatId = harnessChatId(task.id);
 	return chatId ? primaryChat(task) === chatId : speaksForTask(task, { dev3Agent: true });
 }
@@ -437,6 +439,7 @@ export async function deliverHarnessOffer(ids: { projectId: string; taskId: stri
 export async function drainHarnessInbox(ids: { projectId: string; taskId: string }, boot = false): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
+	conversations.resumeHeldQuestions(project, task);
 	if (boot && harnessTaskTakesMessages(task) && await conversations.recoverAtBoot(project, task)) return;
 	// A task that woke goes on waiting where it was.
 	if (harnessTaskTakesMessages(task)) conversations.resumeRetryWait(project, task);

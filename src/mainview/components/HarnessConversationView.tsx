@@ -24,7 +24,7 @@ import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/wa
 import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -69,7 +69,9 @@ import { useReplyComments } from "../harness/ReplyComments";
 import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Discussions";
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
+import { forUser } from "../harness/decision-count";
 import { DecidedCard } from "../harness/OwnDecisions";
+import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting } from "../harness/TopicsWaiting";
 import { CHAT_STRIP_CLEARANCE, CHAT_STRIP_SLOT } from "./task-info-panel/TaskCompletionStrip";
@@ -191,14 +193,16 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 	const t = useT();
 	const ref = (text: string) => <TaskRefText text={text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />;
 	const answered = part.event === "answered";
+	const yours = answered && (!part.by || part.by.words === "asked");
 	return (
-		<article className={`${MESSAGE_CARD} ${answered ? "border-accent bg-accent/[0.07]" : "border-edge bg-raised"}`} data-testid="harness-question-notice" data-question-id={part.id} data-event={part.event}>
-			<h3 className={`flex items-center gap-1.5 text-xs font-semibold ${answered ? "text-accent-emphasis" : "text-fg-2"}`}>
+		<article className={`${MESSAGE_CARD} ${yours ? "border-accent bg-accent/[0.07]" : "border-edge bg-raised"}`} data-testid="harness-question-notice" data-question-id={part.id} data-event={part.event}>
+			<h3 className={`flex items-center gap-1.5 text-xs font-semibold ${yours ? "text-accent-emphasis" : "text-fg-2"}`}>
 				<DecisionIcon decisionKey={questionDecision(part.id)} className="size-3.5 shrink-0" />
-				{t(answered ? "harness.questionYourAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
+				{t(yours ? "harness.questionYourAnswer" : answered ? "harness.questionCoordinatorAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
 			</h3>
 			<p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2 text-pretty">{ref(part.question)}</p>
 			{answered && <UserText text={answerWithoutNote(part.answer ?? "")} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />}
+			{part.by && <TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}><div className="mt-1"><AnsweredBy by={part.by} /></div></TaskRefScopeContext.Provider>}
 		</article>
 	);
 }
@@ -237,7 +241,7 @@ type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPar
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
-	if (part.kind === "question") return part.event === "answered" ? "you" : "dev3";
+	if (part.kind === "question") return part.event === "answered" && (!part.by || part.by.words === "asked") ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
 	if (part.kind === "subagent-waits") return "dev3";
 	if (part.kind === "subagent" || part.kind === "command") return part.kind;
@@ -537,7 +541,7 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
@@ -556,7 +560,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 			data-testid="harness-question"
 			data-question-id={question.id}
 			data-outcome={settled?.outcome}
-			{...(yours && !settled?.fromChat ? { [USER_WORDS_ATTR]: "" } : {})}
+			{...(yours && !settled?.fromChat && !settled?.by ? { [USER_WORDS_ATTR]: "" } : {})}
 		>
 			<div className="flex min-w-0 items-start gap-2">
 				<DecisionIcon decisionKey={questionDecision(question.id)} className="mt-[3px] size-3.5 shrink-0 text-fg-3" />
@@ -585,7 +589,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 							{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0 text-accent-emphasis" />}
 							<span className="min-w-0">
 								<TaskRefText text={option} pathLinks={false} />
-								{index === chosen && !settled?.fromChat && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
+								{index === chosen && !settled?.fromChat && !settled?.by && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
 							</span>
 						</li>
 					))}
@@ -599,10 +603,11 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 			)}
 			{answer !== null && chosen < 0 && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
-					{!settled?.fromChat && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
+					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
 					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
 				</div>
 			)}
+			{settled?.by && <AnsweredBy by={settled.by} />}
 			{settled?.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={settled.sourceTopicId} />}
 		</section>
 		</TaskRefScopeContext.Provider>
@@ -1612,9 +1617,10 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...kindProposals.map((proposal) => ({ key: `${KIND_PROPOSAL_DECISION}${proposal.id}`, label: t("subagentKinds.proposalTitle", { name: proposal.input.name }), tall: true, card: <SubagentKindProposalCard projectId={projectId} taskId={taskId} proposal={proposal} /> })),
-		...(docksQuestions ? openQuestions : []).map((question) => ({
+		...(docksQuestions ? forUser(openQuestions) : []).map((question) => ({
 			key: questionDecision(question.id),
 			label: plainRefs(visibleApprovalText(question.question)),
+			...(question.about ? { task: question.about.seq } : {}),
 			priority: question.priority ?? DEFAULT_PRIORITY,
 			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences,
 			card: (
@@ -1622,6 +1628,17 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			),
 		})),
 	];
+	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
+	const aside: DockedAside | null = !readOnly && listed?.decided?.unseen.length
+		? { key: DECIDED_TAB, label: t("harness.decidedCount", { count: String(listed.decided.unseenCount) }), card: <DecidedCard decided={listed.decided} projectId={projectId} taskId={taskId} /> }
+		: heldQuestions.length
+			? {
+				key: HELD_TAB,
+				label: t("harness.questionHeldCount", { count: String(heldQuestions.length) }),
+				holds: heldQuestions.map((question) => questionDecision(question.id)),
+				card: <div className="flex flex-col gap-2">{heldQuestions.map((question) => <QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} />)}</div>,
+			}
+			: null;
 
 	// In reading order: each row's gutter depends on the rows above it.
 	const timeOf = gutterTimes();
@@ -1896,7 +1913,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
-				decided={!readOnly && listed?.decided?.unseen.length ? { count: listed.decided.unseenCount, card: <DecidedCard decided={listed.decided} projectId={projectId} taskId={taskId} /> } : null}
+				aside={aside}
 				onEmpty={focusComposer}
 			/>
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />

@@ -6,7 +6,7 @@
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
-import { questionState } from "./questions";
+import { forUser, questionState } from "./questions";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { AccountAsk, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { currentConversation, type LedgerRecord, openRetryWait, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
@@ -183,7 +183,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 export function harnessIdleState(dir: string, read: (dir: string) => readonly LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
 	if (latestRun(records)?.planned || openRetryWait(records) || runLockLive(dir) || workBeside(records, dir)) return null;
-	const open = questionState(records).open.map((each) => each.question);
+	const open = forUser(questionState(records)).map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	const end = latestRun(records)?.end;
 	const failed = end && harnessTurnFailure({ kind: "ended", outcome: end.outcome, stopCause: end.stopCause, error: end.error, failure: end.failure });

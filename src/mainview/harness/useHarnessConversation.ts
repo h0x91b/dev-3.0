@@ -22,7 +22,7 @@ import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { dropDiscussionPreviews, endDiscussionPreviews, followDiscussionPreviews, readDiscussionPreviews, writeDiscussionPreview } from "./discussion-preview-store";
-import { pendingDecisions, publishDecisionCount } from "./decision-count";
+import { forUser, pendingDecisions, publishDecisionCount } from "./decision-count";
 import { useWaitingCards } from "./waiting-cards";
 import { subscribeReads } from "./discussion-store";
 import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
@@ -557,7 +557,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	useEffect(() => {
 		if (state.status !== "ready") return;
 		const { conversation } = state;
-		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, conversation.questions.open.length, waitingTopicCount(taskId, conversation));
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(taskId, conversation));
 		publish();
 		return subscribeReads(publish);
 	}, [state, taskId, waitingCards, questionsShow]);

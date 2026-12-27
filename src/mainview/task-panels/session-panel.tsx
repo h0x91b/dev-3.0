@@ -1,3 +1,4 @@
+import { formatTaskRefFor } from "../../shared/task-refs";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
@@ -282,10 +283,11 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 			)}
 			<div {...hold} className="contents">
 			{open.map((question) => (
-				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} lead={<PriorityBadge priority={question.priority} />} testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
+				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} lead={<PriorityBadge priority={question.priority} />} testId="session-question" title={plainRefs(question.question)} {...((question.about || hasTextRefs(question.question)) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
-						<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
+						{question.coordinator && <span className="text-fg-3">{t("sessionPanel.questionHeld")} </span>}
+						<TaskRefText text={question.about ? `${formatTaskRefFor(question.about.seq, question.about.projectId, projectId)} ${question.question}` : question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 					</span>
 				</RowLink>
 			))}
@@ -298,7 +300,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 				</p>
 			)}
 			{queued > 0 && <p className="py-[3px] text-fg-3" data-testid="session-queued">{t.plural("sessionPanel.queued", queued)}</p>}
-			{pending === 0 && !running && queued === 0 && <p className="py-[3px] text-fg-3" data-testid="session-idle">{t("sessionPanel.nothingWaiting")}</p>}
+			{pending === 0 && open.length === 0 && !running && queued === 0 && <p className="py-[3px] text-fg-3" data-testid="session-idle">{t("sessionPanel.nothingWaiting")}</p>}
 		</Section>
 	);
 }
