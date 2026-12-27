@@ -1369,7 +1369,7 @@ const harness = {
 	"subagentRoles.stateSetup": "Preparando",
 	"subagentRoles.stateChoosing": "Aguardando uma conta, não iniciado",
 	"subagentRoles.stillWaits": "Ainda aguardando uma conta, não iniciado",
-	"subagentRoles.waitsNote": "O agente sabe disso e pode fazer este trabalho sozinho.",
+	"subagentRoles.waitsNote": "O agente sabe disso e continua com outro trabalho, se puder.",
 	"subagentRoles.detailRole": "Papel",
 	"subagentRoles.detailModel": "Modelo",
 	"subagentRoles.detailAccount": "Conta",

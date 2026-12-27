@@ -280,11 +280,11 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "Nothing of it has run. dev3 starts it by itself once a subscription can do it, and never on an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for the worker role, wait for the user's choice while the work is needed. Continue independent work. Stop the waiting worker only if the work becomes unnecessary or the user asks you to stop. For other waits, if the work cannot wait, stop the subagent before doing it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "Nothing of it has run, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For other waits, dev3 starts it by itself once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {
-	return `[dev3] Subagent ${handle} ("${label}") is ${minutes === undefined ? "" : "still "}${CHOOSING}${minutes === undefined ? "" : `, after ${minutes} min`}${why ? ` (${why})` : ""}. ${WAITING_RULES}${minutes === undefined ? "" : " Go on without it now where you can: dev3 does not tell you again."}`;
+	return `[dev3] Subagent ${handle} ("${label}") is ${minutes === undefined ? "" : "still "}${CHOOSING}${minutes === undefined ? "" : `, after ${minutes} min`}${why ? ` (${why})` : ""}. ${WAITING_RULES}${minutes === undefined ? "" : " Go on with independent work where you can: dev3 does not tell you again."}`;
 }
 
 /** How a result's message starts: what tells whether pi stored it. */
