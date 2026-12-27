@@ -1,18 +1,18 @@
 /**
- * What the host's restart gate tells every window: whether an app restart waits for dev3 Agent work to finish,
+ * What the host's restart gate tells every window: whether an app restart, or a quit, waits for dev3 Agent work to finish,
  * how many conversations it waits for, and the last deferred restart that failed.
  */
 
 import { harnessChatId, harnessOwnerTaskId } from "./harness-chats";
 
 /** The refusal of work that starts nothing until the restart is over: agents and logs read it as it is, a window in its own words. */
-export const RESTART_HELD_ERROR = "dev3 is about to restart, so nothing new starts. Try again after the restart, or cancel it.";
+export const RESTART_HELD_ERROR = "dev3 is about to restart or quit, so nothing new starts. Try again once it is back, or cancel it.";
 
 /** Whether an RPC failed only because a restart is pending; the transport may wrap the text. */
 export const isRestartHeld = (error: unknown): boolean => String((error as Error | null)?.message ?? error).includes(RESTART_HELD_ERROR);
 
-/** Who asked for the restart. Every value is a restart of the dev3 process itself, never a plain quit. */
-export type RestartSource = "update" | "update-auto" | "update-cli" | "update-silent" | "move-to-applications";
+/** Who asked. Every value ends the dev3 process; all but `quit` start it again. */
+export type RestartSource = "quit" | "update" | "update-auto" | "update-cli" | "update-silent" | "move-to-applications";
 
 /** `waiting`: work holds it. `restarting`: it runs, or runs in a moment after the user agreed to lose their drafts. */
 export type RestartPhase = "idle" | "waiting" | "restarting";
@@ -61,6 +61,18 @@ export interface RestartWaitState {
 }
 
 export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null };
+
+/** A chat at work when the user quits, with what it started beside itself. */
+export interface QuitChat extends RestartChat {
+	subagents: number;
+	commands: number;
+}
+
+/** What a quit asks about. `terminalAgents` run in sessions of their own and live on. */
+export interface QuitWork {
+	chats: QuitChat[];
+	terminalAgents: number;
+}
 
 /** The user agreed, at `at`, to lose the unsent drafts there were; `by` is the page that agreed (its heartbeat client id). */
 export interface RestartConsent {

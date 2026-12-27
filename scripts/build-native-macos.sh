@@ -7,7 +7,9 @@
 #   • dev3-mouse-nav     — swipe events (Logi-style mouse Back/Forward) → route history
 #     (decisions/2026/10/15/mouse-back-forward-swipe-shim.md);
 #   • dev3-drag-paths    — file paths on the drag pasteboard, for oversized drops
-#     (decisions/2026/11/28/oversized-drop-path-from-drag-pasteboard.md).
+#     (decisions/2026/11/28/oversized-drop-path-from-drag-pasteboard.md);
+#   • dev3-session-end   — lets a logout, restart or shutdown go through
+#     (decisions/2026/12/27/quit-asks-while-agents-work.md).
 #
 # On Linux (and on macOS without clang) this produces an empty dist/native/ so
 # the electrobun.config.ts copy rule always has a source; each shim's loader
@@ -26,7 +28,7 @@ if [ "$(uname)" != "Darwin" ]; then
 fi
 
 if ! command -v clang >/dev/null 2>&1; then
-  echo "[build-native-macos] clang not found — skipping (no click callback, no native Window menu items, no swipe back/forward, no original path for oversized drops)"
+  echo "[build-native-macos] clang not found — skipping (no click callback, no native Window menu items, no swipe back/forward, no original path for oversized drops, a logout stops at dev3)"
   exit 0
 fi
 
@@ -64,3 +66,4 @@ build_shim dev3-notifications "-framework Foundation -framework UserNotification
 build_shim dev3-window-menu "-framework AppKit"
 build_shim dev3-mouse-nav "-framework AppKit"
 build_shim dev3-drag-paths "-framework AppKit"
+build_shim dev3-session-end "-framework AppKit"

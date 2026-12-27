@@ -803,19 +803,23 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
-	let workingTasks = 0;
+	return { headless, remoteActive, workingTasks: await workingTerminalAgents(), chats: restartGate.chats() };
+}
+
+/** Terminal agents at work in every project. dev3 Agent work is counted by the restart gate, never here. */
+export async function workingTerminalAgents(): Promise<number> {
+	let working = 0;
 	try {
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			// dev3 Agent work is not at risk: the restart waits for it (`chats`). A primary chat
-			// owns its task's status, so that task is not a terminal agent at work either.
-			workingTasks += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task) && !task.primaryChatId).length;
+			// A primary chat owns its task's status, so that task is not a terminal agent at work either.
+			working += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task) && !task.primaryChatId).length;
 		}
 	} catch (err) {
-		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
+		log.warn("Could not count working terminal agents", { error: String(err) });
 	}
-	return { headless, remoteActive, workingTasks, chats: restartGate.chats() };
+	return working;
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {

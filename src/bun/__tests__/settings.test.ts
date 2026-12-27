@@ -265,7 +265,6 @@ describe("saveSettings", () => {
 			remoteConfirmTabClose: false,
 			remoteAutoFullscreen: false,
 			preventSleepWhileRunning: true,
-			skipQuitDialog: true,
 			importShellEnv: false,
 			agentEnvDefaults: { CLAUDE_CONFIG_DIR: "{home}/.claude-projects/{projectName}" },
 			focusMode: true,

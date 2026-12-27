@@ -603,7 +603,7 @@ Folded into bible §12 (terminal windows row).
 
 ## 2026-06-03 — macOS dock-persistence + React quit-confirmation modal
 
-- **Rule:** Standard macOS lifecycle (`exitOnLastWindowClosed: false`; closing windows ≠ quitting); one React quit-confirmation modal (never `showMessageBox`) driven by a single `before-quit` gate on every deliberate quit; a window-less quit reopens a window that pulls the pending dialog on mount. The dialog must work identically in the remote client.
+- **Rule:** Standard macOS lifecycle (`exitOnLastWindowClosed: false`; closing windows ≠ quitting); one React quit dialog, only while agents work (`quit-asks-while-agents-work`), driven by a single `before-quit` gate on every deliberate quit; a window-less quit reopens a window that pulls the pending dialog on mount. The dialog must work identically in the remote client.
 
 ## 2026-06-03 — Hide-sidebar affordance inside the Active Tasks sidebar header
 
@@ -734,3 +734,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-26 — Completion asks on a task float at its bottom, in dev3 chats in the free side of the jump row above the NEEDS YOU cards. Rejected: a row under the header, a card in the decision dock (both take height). `completion-buttons-float-at-the-bottom`.
 2026-12-27 — A 3D model is one more kind in the media viewer: what is used all the time sits in its toolbar, light, background, axis and facts in one side panel. Rejected: a viewer of its own, every option in the toolbar. `3d-models-in-the-media-viewer`.
 2026-12-27 — Comments on a 3D model use the viewer's one Annotate strip: Point sticks to the surface and leaves dragging to the camera, shapes belong to the view they were drawn on. Rejected: freezing the view as a picture first. `3d-models-in-the-media-viewer`.
+2026-12-27 — Quitting asks only while agents work; a quit that waits takes the update chip's place in the header, never beside it. Rejected: a setting to silence it, a second Cmd+Q that quits. `quit-asks-while-agents-work`.

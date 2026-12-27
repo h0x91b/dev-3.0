@@ -1,5 +1,7 @@
 # 061 — Quit confirmation via a single before-quit gate (React dialog)
 
+> Superseded in part by `decisions/2026/12/27/quit-asks-while-agents-work.md`: the dialog appears only while agents work, and its setting is gone.
+
 ## Context
 
 The "sessions keep running" quit confirmation was only wired to the renderer's

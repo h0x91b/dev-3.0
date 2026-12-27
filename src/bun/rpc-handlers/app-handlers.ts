@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
 import { getLaunchLocationIssue as detectLaunchLocation, installBundleCopy, scheduleRelaunch } from "../launch-location";
+import { quitWhenIdle, quitWork } from "../quit-request";
 import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
@@ -19,7 +20,7 @@ import { pushSpacesUpdated } from "./spaces";
 import * as git from "../git";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
-import { loadSettings, saveSettings } from "../settings";
+import { loadSettings } from "../settings";
 import { ackQuitDialog, consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
 import { consumePendingDeepLinkNav as consumeDeepLinkNavPending } from "../deep-link-nav";
 import { parseDeepLink, type DeepLinkNav } from "../../shared/deep-link";
@@ -72,12 +73,9 @@ async function updateMenuContext(params: MenuContext): Promise<void> {
 	});
 }
 
-async function quitApp(params?: { dontShowAgain?: boolean }): Promise<void> {
-	log.info("→ quitApp (confirmed by renderer)", { dontShowAgain: params?.dontShowAgain ?? false });
-	if (params?.dontShowAgain) {
-		const settings = await loadSettings();
-		await saveSettings({ ...settings, skipQuitDialog: true });
-	}
+async function quitApp(params?: { wait?: boolean } | void): Promise<{ waiting: number; drafts: number } | void> {
+	log.info("→ quitApp (confirmed by renderer)", { wait: params?.wait === true });
+	if (params?.wait === true) return quitWhenIdle(() => Utils.quit());
 	// Mark the quit as user-confirmed so the `before-quit` gate lets it through
 	// instead of re-asking.
 	markQuitConfirmed();
@@ -126,8 +124,8 @@ async function moveAppToApplications(): Promise<{ ok: true; destination: string;
 // Renderer-initiated quit (Cmd+Q). WKWebView swallows the native menu Cmd+Q
 // accelerator when a terminal has focus, so the renderer catches the keystroke
 // itself and asks us to start the quit. We funnel it through `Utils.quit()` so
-// the single `before-quit` gate decides what to do — show the confirmation
-// dialog, or quit straight away if the user opted out (`skipQuitDialog`).
+// the single `before-quit` gate decides what to do: ask while agents work, or
+// quit straight away.
 async function requestQuit(): Promise<void> {
 	log.info("→ requestQuit (Cmd+Q from renderer)");
 	Utils.quit();
@@ -1226,6 +1224,7 @@ export const appHandlers = {
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
 	consumeRunningPeerNotice: () => consumeRunningPeerNotice(),
 	quitApp,
+	getQuitWork: quitWork,
 	getLaunchLocationIssue,
 	moveAppToApplications,
 	requestQuit,

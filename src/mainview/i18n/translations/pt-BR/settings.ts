@@ -430,8 +430,6 @@ const settings = {
 	"settings.preventSleep": "Impedir suspensão",
 	"settings.preventSleepDesc": "Mantém o sistema ativo enquanto o dev-3.0 estiver aberto (forçado enquanto o acesso remoto estiver ativo). Também dá para alternar pelo cabeçalho.",
 	"settings.preventSleepNotAvailable": "Nenhum inibidor de suspensão encontrado (caffeinate no macOS, systemd-inhibit no Linux).",
-	"settings.confirmBeforeQuit": "Confirmar antes de sair",
-	"settings.confirmBeforeQuitDesc": "Mostra a janela de confirmação de saída antes de fechar o dev-3.0.",
 	"settings.autoCleanupTaskHistory": "Limpar arquivos antigos de tarefas",
 	"settings.autoCleanupTaskHistoryDesc": "Uma vez por dia, exclui diffs, logs e worktrees restantes de tarefas finalizadas há mais de 14 dias — 60 dias em uma branch sem merge, que em si é mantida. Imagens e vídeos de 15 MB ou mais saem após 60 dias, e os ZIPs de artefatos armazenados após 30. As imagens dos chats do dev3 Agent saem 30 dias após o fechamento da tarefa; o texto fica. Tarefas abertas nunca são tocadas.",
 	"settings.logRetention": "Histórico de mensagens e notificações",

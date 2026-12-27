@@ -285,7 +285,6 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		remoteConfirmTabClose: d.remoteConfirmTabClose === false ? false : undefined,
 		remoteAutoFullscreen: d.remoteAutoFullscreen === false ? false : undefined,
 		preventSleepWhileRunning: d.preventSleepWhileRunning ?? undefined,
-		skipQuitDialog: d.skipQuitDialog === true ? true : undefined,
 		importShellEnv: d.importShellEnv === false ? false : undefined,
 		agentEnvDefaults: normalizeAgentEnvDefaults(d.agentEnvDefaults),
 		// Undefined is the meaningful default here ("auto-detect"), so only one of

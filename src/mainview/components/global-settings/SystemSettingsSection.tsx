@@ -26,7 +26,6 @@ export default function SystemSettingsSection({
 	onStaticAccessCodeChange,
 	onPreventSleepToggle,
 	onResourceLevelsChange,
-	onConfirmBeforeQuitToggle,
 	onAutoCleanupTaskHistoryToggle,
 	onLogRetentionChange,
 	hostSettingsLoaded,
@@ -46,7 +45,6 @@ export default function SystemSettingsSection({
 	onStaticAccessCodeChange: (code: string) => void;
 	onPreventSleepToggle: (enabled: boolean) => void;
 	onResourceLevelsChange: (levels: Partial<ResourceLevels>) => void;
-	onConfirmBeforeQuitToggle: (enabled: boolean) => void;
 	onAutoCleanupTaskHistoryToggle: (enabled: boolean) => void;
 	onLogRetentionChange: (choice: LogRetentionChoice, expectedCurrent: LogRetentionChoice) => Promise<void>;
 	hostSettingsLoaded: boolean;
@@ -228,28 +226,6 @@ export default function SystemSettingsSection({
 
 			<SettingsEntry anchor="resource-levels">
 				<ResourceLevelsSetting t={t} globalSettings={globalSettings} onChange={onResourceLevelsChange} />
-			</SettingsEntry>
-
-			<SettingsEntry anchor="confirm-before-quit">
-				<div>
-					<p className="block text-fg text-sm font-semibold mb-2">
-						{t("settings.confirmBeforeQuit")}
-					</p>
-					<p className="text-fg-3 text-sm mb-3">
-						{t("settings.confirmBeforeQuitDesc")}
-					</p>
-					<SettingsToggle
-						checked={globalSettings.skipQuitDialog !== true}
-						ariaLabel={t("settings.confirmBeforeQuit")}
-						onLabel={t("settings.on")}
-						offLabel={t("settings.off")}
-						onToggle={() =>
-							onConfirmBeforeQuitToggle(
-								globalSettings.skipQuitDialog === true,
-							)
-						}
-					/>
-				</div>
 			</SettingsEntry>
 
 			<SettingsEntry anchor="auto-cleanup-task-history">

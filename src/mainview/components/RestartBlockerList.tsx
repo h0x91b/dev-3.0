@@ -35,7 +35,7 @@ interface Blocker {
 }
 
 /** The tasks behind the rows, from any board: a Task, null once known to be gone, undefined while looked up. */
-function useBlockerTasks(blockers: Blocker[], boardTasks: Task[]): (taskId: string) => Task | null | undefined {
+export function useBlockerTasks(blockers: { taskId: string; projectId: string | null }[], boardTasks: Task[]): (taskId: string) => Task | null | undefined {
 	const [found, setFound] = useState<ReadonlyMap<string, Task | null>>(new Map());
 	const find = (taskId: string) => boardTasks.find((task) => task.id === taskId) ?? found.get(taskId);
 	const unknown = blockers.filter(({ taskId }) => find(taskId) === undefined);

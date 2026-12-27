@@ -40,6 +40,7 @@ import { useViewport } from "./hooks/useViewport";
 import { useMobileBrowser } from "./hooks/useMobileBrowser";
 import { useAndroidBackGuard } from "./hooks/useAndroidBackGuard";
 import GlobalHeader from "./components/GlobalHeader";
+import QuitDialog from "./components/QuitDialog";
 import AppMenuBar from "./components/AppMenuBar";
 import GlobalSettings from "./components/GlobalSettings";
 import AddProjectModal from "./components/AddProjectModal";
@@ -179,7 +180,6 @@ const QR_REFRESH_SECONDS = 60;
 const TERMINAL_PERF_KEY = "dev3-terminal-perf";
 
 /** Unanswered quit dialog auto-confirms after this long — sessions survive in tmux either way. */
-const QUIT_AUTO_CONFIRM_SECONDS = 10;
 
 type NavPalette = GoToMode | "command" | "coordinator";
 
@@ -436,14 +436,6 @@ function App() {
 
 	// Quit dialog
 	const [showQuitDialog, setShowQuitDialog] = useState(false);
-	const [dontShowAgain, setDontShowAgain] = useState(false);
-	const [quitSecondsLeft, setQuitSecondsLeft] = useState(QUIT_AUTO_CONFIRM_SECONDS);
-	const [quitTimerStopped, setQuitTimerStopped] = useState(false);
-	// Read by the auto-confirm timer, which is armed once per dialog and would
-	// otherwise close over the checkbox value from the moment it opened.
-	const dontShowAgainRef = useRef(dontShowAgain);
-	dontShowAgainRef.current = dontShowAgain;
-
 	// Pending agent requests; only the head is ever on screen, and only once the
 	// user has stopped typing and clicking (see unsolicited-dialog-turn.ts).
 	const [agentRequests, setAgentRequests] = useState<QueuedAgentRequest[]>([]);
@@ -472,8 +464,6 @@ function App() {
 	useEffect(() => {
 		function onShowQuitDialog() {
 			api.request.ackQuitDialog().catch((err) => console.warn("[quit] ackQuitDialog failed; the host quits after its timeout", err));
-			setDontShowAgain(false);
-			setQuitTimerStopped(false);
 			setShowQuitDialog(true);
 		}
 		window.addEventListener("rpc:showQuitDialog", onShowQuitDialog);
@@ -488,11 +478,7 @@ function App() {
 		api.request
 			.consumePendingQuitDialog()
 			.then((pending) => {
-				if (pending) {
-					setDontShowAgain(false);
-					setQuitTimerStopped(false);
-					setShowQuitDialog(true);
-				}
+				if (pending) setShowQuitDialog(true);
 			})
 			.catch(() => {});
 	}, []);
@@ -1628,7 +1614,7 @@ function App() {
 				// WKWebView swallows the native menu Cmd+Q accelerator while a
 				// terminal has focus, so we catch it here (capture phase) and ask
 				// the main process to start the quit. The `before-quit` gate then
-				// pushes `showQuitDialog` back, or quits if the user opted out.
+				// pushes `showQuitDialog` back, or quits when nothing works.
 				e.preventDefault();
 				e.stopPropagation();
 				api.request.requestQuit().catch(() => {});
@@ -1889,38 +1875,6 @@ function App() {
 		window.addEventListener("mouseup", handleMouseUp);
 		return () => window.removeEventListener("mouseup", handleMouseUp);
 	}, [dispatch]);
-
-	function handleConfirmQuit() {
-		api.request.quitApp({ dontShowAgain: dontShowAgainRef.current }).catch(() => {});
-	}
-
-	// The dialog only tells the user sessions survive, so leaving it unanswered
-	// should not park the quit forever. Ticking off a deadline (not a per-tick
-	// budget) keeps the number honest while the window is backgrounded.
-	//
-	// The first key or click proves somebody is at the machine, and from then on
-	// the quit is theirs to confirm: only an abandoned dialog fires by itself.
-	useEffect(() => {
-		if (!showQuitDialog || quitTimerStopped) return;
-		const deadline = Date.now() + QUIT_AUTO_CONFIRM_SECONDS * 1000;
-		setQuitSecondsLeft(QUIT_AUTO_CONFIRM_SECONDS);
-		const id = setInterval(() => {
-			const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-			setQuitSecondsLeft(left);
-			if (left === 0) {
-				clearInterval(id);
-				api.request.quitApp({ dontShowAgain: dontShowAgainRef.current }).catch(() => {});
-			}
-		}, 250);
-		const stop = () => setQuitTimerStopped(true);
-		window.addEventListener("keydown", stop);
-		window.addEventListener("pointerdown", stop);
-		return () => {
-			clearInterval(id);
-			window.removeEventListener("keydown", stop);
-			window.removeEventListener("pointerdown", stop);
-		};
-	}, [showQuitDialog, quitTimerStopped]);
 
 	// Check gh availability after requirements pass (non-blocking)
 	useEffect(() => {
@@ -3564,7 +3518,7 @@ function App() {
 		pageScreen.name = state.route.screen;
 	}, [state.route]);
 
-	// Escape: close quit dialog or navigate back from settings screens
+	// Escape: navigate back from settings screens
 	// (skipped when a terminal has focus — Escape must reach the shell)
 	useGlobalShortcut(
 		(e) => {
@@ -3574,14 +3528,6 @@ function App() {
 			if (helpMode) return;
 			const terminalEl = document.querySelector('[data-terminal="true"]');
 			if (terminalEl?.contains(document.activeElement)) return;
-			if (showQuitDialog) {
-				// preventDefault so Escape closes the dialog instead of dropping the
-				// app out of native fullscreen (WKWebView forwards an unconsumed
-				// Escape to AppKit's cancelOperation: → exit fullscreen).
-				e.preventDefault();
-				setShowQuitDialog(false);
-				return;
-			}
 			const { route } = state;
 			if (route.screen === "agent-traffic") {
 				// The overlay dismissed on Escape and this screen inherits the reflex:
@@ -3612,7 +3558,7 @@ function App() {
 				navigate({ screen: "dashboard" });
 			}
 		},
-		[state, navigate, showQuitDialog, helpMode],
+		[state, navigate, helpMode],
 	);
 
 	if (authFailed) {
@@ -3954,47 +3900,7 @@ function App() {
 					</div>
 				</div>
 			)}
-			{showQuitDialog && (
-				<div
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
-					onMouseDown={(e) => {
-						if (e.target === e.currentTarget) setShowQuitDialog(false);
-					}}
-				>
-					<div className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26.25rem] p-6 space-y-4">
-						<h2 className="text-fg text-lg font-semibold">{t("quit.dialogTitle")}</h2>
-						<p className="text-fg-2 text-sm leading-relaxed">{t("quit.dialogMessage")}</p>
-						<label className="flex items-center gap-2.5 cursor-pointer select-none">
-							<input
-								type="checkbox"
-								checked={dontShowAgain}
-								onChange={(e) => setDontShowAgain(e.target.checked)}
-								className="w-4 h-4 rounded accent-accent"
-							/>
-							<span className="text-fg-2 text-sm">{t("quit.dontShowAgain")}</span>
-						</label>
-						<div className="flex items-center justify-end gap-2 pt-1">
-							{!quitTimerStopped && (
-								<span className="mr-auto text-fg-muted text-xs tabular-nums" aria-live="off">
-									{t("quit.autoQuitIn", { seconds: String(quitSecondsLeft) })}
-								</span>
-							)}
-							<button
-								onClick={() => setShowQuitDialog(false)}
-								className="px-4 py-2 text-sm rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover transition-colors"
-							>
-								{t("quit.cancel")}
-							</button>
-							<button
-								onClick={handleConfirmQuit}
-								className="px-4 py-2 text-sm rounded-lg bg-danger-fill text-white hover:bg-danger-fill-hover transition-colors"
-							>
-								{t("quit.confirm")}
-							</button>
-						</div>
-					</div>
-				</div>
-			)}
+			{showQuitDialog && <QuitDialog tasks={state.currentProjectTasks} projects={state.projects} onClose={() => setShowQuitDialog(false)} />}
 			{remoteQR && (
 				<RemoteAccessDialog
 					titleId="remote-access-dialog-title"

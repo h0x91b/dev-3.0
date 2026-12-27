@@ -1,10 +1,7 @@
-// Shared quit-confirmation state between the `before-quit` gate (index.ts) and
-// the `quitApp` RPC handler (app-handlers.ts).
+// Quit state shared by the `before-quit` gate (index.ts) and the `quitApp` RPC handler (app-handlers.ts).
 //
-// The gate cancels the first quit attempt and asks the renderer to show the
-// React confirmation dialog. When the user confirms, `quitApp` marks the quit
-// as confirmed and calls `Utils.quit()` again — this second pass sails through
-// the gate because the flag is now set.
+// The gate cancels a quit nobody confirmed yet and decides in `quit-request.ts`: quit at once, or ask in a window.
+// `markQuitConfirmed` lets the next `Utils.quit()` through.
 
 import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
 
@@ -84,9 +81,9 @@ export function quitDialogAckTimeoutMs(hasFocusedWindow: boolean): number {
 	return hasFocusedWindow && !quitDialogPending ? QUIT_DIALOG_ACK_TIMEOUT_MS : QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS;
 }
 
-/** Re-arming replaces the previous watchdog: each quit attempt gets a full window. */
+/** A repeated Cmd+Q never buys a hung window more time: the first unanswered ask keeps its deadline. */
 export function armQuitDialogWatchdog(onUnanswered: () => void, timeoutMs = QUIT_DIALOG_ACK_TIMEOUT_MS): void {
-	cancelQuitDialogWatchdog();
+	if (watchdog) return;
 	watchdog = setTimeout(() => {
 		watchdog = null;
 		onUnanswered();
