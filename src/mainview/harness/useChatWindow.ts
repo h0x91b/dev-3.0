@@ -1,15 +1,17 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HarnessConversation } from "../../shared/harness-conversation";
-import { type ChatHistoryNav, type ChatLocator, HISTORY_PAGE_MESSAGES, type HistoryAnchor, MAX_WINDOW_MESSAGES, type RevealOptions, type RevealResult } from "../../shared/harness-history";
+import { type ChatHistoryNav, type ChatLocator, HISTORY_PAGE_MESSAGES, type HistoryAnchor, type RevealOptions, type RevealResult } from "../../shared/harness-history";
 import { api } from "../rpc";
-import { type ChatTail, type ChatWindow, fitWindow, hasRoom, type HistorySide, type InView, longerEnd, openWindow, rowCount, windowAround, withPage, withTail } from "./chat-window";
+import { type ChatTail, type ChatWindow, fitWindow, hasRoom, type HistorySide, type InView, longerEnd, openWindow, windowAround, withPage, withTail } from "./chat-window";
 import { callsOf, messagesInView, rowsOf } from "./chat-window-view";
 import type { TranscriptScroll } from "./transcript-scroll";
 
-/** Another page loads once less than this many screens are left ahead of the reader. */
-const AHEAD_SCREENS = 1.5;
-/** A touch scroll goes on after the finger lifts, and WebKit drops it when the page moves: messages wait for its rest. */
-const SCROLL_REST_MS = 100;
+/** Another page loads once less than this is left ahead of the reader: a hard flick covers it in most of a second. */
+const AHEAD_PX = 9_000;
+const AHEAD_SCREENS = 4;
+/** This many screens past the loaded rows the pages between are skipped, once the view stays there for a moment. */
+const FAR_SCREENS = 2;
+const FAR_REST_MS = 90;
 
 export type EdgeStatus = "idle" | "loading" | "failed";
 
@@ -49,8 +51,6 @@ export interface ChatView extends TranscriptScroll {
 
 const endOf = ({ messages }: ChatWindow, side: HistorySide) => (side === "older" ? messages[0] : messages[messages.length - 1])?.id;
 const blockedBy = (side: HistorySide, seen: InView | null) => `${side} ${seen?.first} ${seen?.last}`;
-
-const COARSE = "(pointer: coarse)";
 
 /**
  * The window of stored messages a chat view shows (`chat-window.ts`), and what moves it: the reader coming near an
@@ -152,10 +152,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 		settleEdge(side, "loading");
 		const mine = epoch.current;
 		try {
-			// A folded step of hundreds of calls is one row: pages grow with it, so passing it takes few of them.
-			const perRow = Math.ceil(from.messages.length / Math.max(1, rowCount(from)));
-			const got = await page(from.sessionId, side === "older" ? { before: edge } : { after: edge }, Math.min(MAX_WINDOW_MESSAGES / 2, HISTORY_PAGE_MESSAGES * perRow));
-			await scrollRest(view.current?.scroller() ?? null);
+			const got = await page(from.sessionId, side === "older" ? { before: edge } : { after: edge }, HISTORY_PAGE_MESSAGES);
 			if (mine !== epoch.current || !mounted.current) return;
 			loading.current = false;
 			settleEdge(side, "idle");
@@ -179,7 +176,8 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 				const fitted = fitWindow(next, taken, keep, side === "older" ? "newer" : "older", filling ? 0 : loaded);
 				if (loaded > 0 && endOf(fitted, side) === edge) {
 					blocked.current = blockedBy(side, seen);
-					return held;
+					// No room for them, but now it is known how many there are.
+					return side === "older" ? { ...held, window: { ...held.window, older: got.older + loaded } } : held;
 				}
 				return { ...held, window: fitted };
 			});
@@ -199,21 +197,63 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 
 	const status = useRef(edges);
 	status.current = edges;
+	/** Opens the history where the view stands in the room past the loaded rows, by its share of that room. */
+	const leap = useCallback(async () => {
+		const now = current.current;
+		const at = view.current?.room();
+		const height = view.current?.scroller()?.clientHeight ?? 0;
+		if (!now || !at || !height) return;
+		const { window: from } = now;
+		const up = at.above < -height * FAR_SCREENS;
+		if (!up && at.below >= -height * FAR_SCREENS) return;
+		const known = from.older ?? 0;
+		const place = up ? known * (1 + at.above / Math.max(1, at.older)) : known + from.messages.length + from.newer * Math.min(1, -at.below / Math.max(1, at.newer));
+		const mine = ++epoch.current;
+		loading.current = true;
+		settleEdge(up ? "older" : "newer", "loading");
+		try {
+			const got = await page(from.sessionId, { at: Math.max(0, Math.round(place)) }, HISTORY_PAGE_MESSAGES * 3);
+			if (mine !== epoch.current || !mounted.current) return;
+			if (got.status === "gone" || !got.target) return toLatest(true);
+			const { target } = got;
+			const way = heading.current;
+			view.current?.landOn(target);
+			replaceWindow((held) => fitWindow(windowAround(got, held.tail), held.taken, { first: target, last: target }, "older"));
+			heading.current = way;
+		} catch {
+			if (mine !== epoch.current || !mounted.current) return;
+			loading.current = false;
+			settleEdge(up ? "older" : "newer", "failed");
+		}
+	}, [page, replaceWindow, settleEdge, toLatest, view]);
+	const leaping = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(() => () => {
+		if (leaping.current !== null) clearTimeout(leaping.current);
+	}, []);
 	/** Loads the next page when the reader is near an end they are heading for, or the screen is not full yet. */
 	const check = useCallback(() => {
 		const now = current.current;
 		const scroller = view.current?.scroller();
-		if (!now || !scroller || scroller.clientHeight === 0 || loading.current) return;
+		const room = view.current?.room();
+		if (leaping.current !== null) clearTimeout(leaping.current);
+		leaping.current = null;
+		if (!now || !scroller || !room || scroller.clientHeight === 0) return;
 		const { window: at } = now;
-		const ahead = scroller.clientHeight * AHEAD_SCREENS;
-		const above = scroller.scrollTop;
-		const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+		const { above, below } = room;
+		const far = -scroller.clientHeight * FAR_SCREENS;
+		if ((at.hasOlder && above < far && status.current.older !== "failed") || (at.hasNewer && below < far && status.current.newer !== "failed")) {
+			leaping.current = setTimeout(() => void leap(), FAR_REST_MS);
+			return;
+		}
+		if (loading.current) return;
+		const ahead = Math.max(AHEAD_PX, scroller.clientHeight * AHEAD_SCREENS);
 		const to = heading.current;
-		if (to === null && !hasRoom(at, at.hasNewer ? 0 : now.taken)) return;
+		// Before the reader moves: the page that says how long the history is, and what the screen has room for.
+		if (to === null && at.older !== null && !hasRoom(at, at.hasNewer ? 0 : now.taken)) return;
 		if (blocked.current !== null && to !== null && blocked.current === blockedBy(to, inView())) return;
-		if (to !== "newer" && at.hasOlder && above < ahead && status.current.older === "idle") void load("older");
+		if (to !== "newer" && at.hasOlder && (above < ahead || at.older === null) && status.current.older === "idle") void load("older");
 		else if (to !== "older" && at.hasNewer && below < ahead && status.current.newer === "idle") void load("newer");
-	}, [inView, load, view]);
+	}, [inView, leap, load, view]);
 
 	const window = shown?.window ?? null;
 	// After the scroll position settled on the new rows; a page that added nothing changes no window, and ends here.
@@ -250,7 +290,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 			try {
 				// The running turn's stored messages are in no page's tail until the newest are read again.
 				if (now.taken > 0) await refreshTail();
-				const got = await page(locator.sessionId, { around: locator.entryId }, HISTORY_PAGE_MESSAGES * 2);
+				const got = await page(locator.sessionId, { around: locator.entryId }, HISTORY_PAGE_MESSAGES * 3);
 				if (!isMine()) return;
 				if (got.status === "gone" || current.current?.window.sessionId !== locator.sessionId) return resolve("gone");
 				const target = got.target ?? locator.entryId;
@@ -312,21 +352,4 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 	const readFrom = useCallback(() => (current.current && !current.current.window.hasNewer ? current.current.window.messages[0]?.id : undefined), []);
 
 	return { window, edges, nav, onMove, onJump, load: retry, toLatest, onSending, readFrom };
-}
-
-/** Resolves once a touch scroll has come to rest; at once with a mouse. */
-async function scrollRest(scroller: HTMLElement | null): Promise<void> {
-	if (!scroller || !globalThis.matchMedia?.(COARSE).matches) return;
-	await new Promise<void>((resolve) => {
-		let timer = setTimeout(done, SCROLL_REST_MS);
-		function done() {
-			scroller?.removeEventListener("scroll", again);
-			resolve();
-		}
-		function again() {
-			clearTimeout(timer);
-			timer = setTimeout(done, SCROLL_REST_MS);
-		}
-		scroller.addEventListener("scroll", again, { passive: true });
-	});
 }

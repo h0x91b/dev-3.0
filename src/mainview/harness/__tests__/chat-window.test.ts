@@ -9,7 +9,7 @@ const say = (n: number, text = `m${n}`): HarnessTranscriptMessage => ({ id: `m${
 type Page = Extract<HarnessHistoryPage, { status: "ok" }>;
 /** A whole stored chat, paged as the host pages it. */
 function host(all: HarnessTranscriptMessage[]) {
-	const slice = (from: number, to: number): Page => ({ status: "ok", messages: all.slice(Math.max(0, from), to), hasOlder: from > 0, hasNewer: to < all.length, runs: NO_RUNS });
+	const slice = (from: number, to: number): Page => ({ status: "ok", messages: all.slice(Math.max(0, from), to), hasOlder: from > 0, hasNewer: to < all.length, older: Math.max(0, from), newer: Math.max(0, all.length - to), runs: NO_RUNS });
 	const at = (id: string) => all.findIndex((message) => message.id === id);
 	return {
 		tail: (limit = 50): ChatTail => ({ sessionId: "s", messages: all.slice(-limit), truncated: all.length > limit, runs: NO_RUNS }),
@@ -38,6 +38,8 @@ describe("chat window", () => {
 			while (side === "older" ? window.hasOlder : window.hasNewer) {
 				window = step(chat, window, side);
 				expect(window.messages.length).toBeLessThanOrEqual(MAX_WINDOW_ROWS);
+				// The room past each end is measured from these counts.
+				expect((window.older ?? Number.NaN) + window.messages.length + window.newer).toBe(10_000);
 				if (!isContiguous(window)) throw new Error(`a gap after page ${pages}`);
 				for (const id of ids(window)) seen.add(id);
 				if (++pages > 1000) throw new Error("never ends");

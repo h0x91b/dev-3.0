@@ -270,20 +270,54 @@ function WebTile({ tile, many, set, onOpen, comments, source }: TileProps & { so
 	);
 }
 
+/** Pictures seen before, by task and path: one that comes back as the chat scrolls takes its room at once. */
+const knownSizes = new Map<string, { width: number; height: number }>();
+const MAX_KNOWN_SIZES = 2_000;
+
+function rememberSize(key: string, size: { width: number; height: number }): void {
+	knownSizes.delete(key);
+	knownSizes.set(key, size);
+	if (knownSizes.size > MAX_KNOWN_SIZES) knownSizes.delete(knownSizes.keys().next().value as string);
+}
+
+/** Read before the picture is placed, so the text below it moves once at most. */
+async function sizeOf(dataUrl: string): Promise<{ width: number; height: number }> {
+	const image = new Image();
+	image.src = dataUrl;
+	try {
+		await image.decode?.();
+	} catch {
+		// The picture itself says so when it is placed.
+	}
+	return { width: image.naturalWidth, height: image.naturalHeight };
+}
+
 function WorktreePicture({ tile, many, set, onOpen, comments, path }: TileProps & { path: string }) {
 	const files = useContext(ReplyFilesContext);
 	const { state, label } = tile;
+	const sizeKey = `${files?.taskId}\n${path}`;
 	useEffect(() => {
 		let live = true;
-		void (files?.readImage(path) ?? Promise.resolve(null)).then((image) => {
-			if (live) set(() => (image ? { phase: "ready", attempt: 0, kind: "image", width: 0, height: 0, ...image } : { phase: "failed", attempt: 0, reason: "missing" }));
+		void (files?.readImage(path) ?? Promise.resolve(null)).then(async (image) => {
+			const size = image ? await sizeOf(image.dataUrl) : null;
+			if (size && size.width > 0) rememberSize(sizeKey, size);
+			if (live) set(() => (image ? { phase: "ready", attempt: 0, kind: "image", width: size?.width ?? 0, height: size?.height ?? 0, ...image } : { phase: "failed", attempt: 0, reason: "missing" }));
 		});
 		return () => {
 			live = false;
 		};
 	}, [files, path]);
 	if (state.phase === "failed") return <MediaNotice tile={tile} text={FAILED.missing} />;
-	if (state.phase !== "ready") return <MediaNotice tile={tile} busy />;
+	if (state.phase !== "ready") {
+		const known = knownSizes.get(sizeKey);
+		if (!known) return <MediaNotice tile={tile} busy />;
+		return (
+			<span className="dev3-media-figure" data-kind="image" aria-busy="true" data-testid="harness-media-reserved">
+				<span className="dev3-media-stage" style={many ? undefined : fitted(known.width, known.height)} />
+				{!!tile.media.alt && <span className="dev3-media-caption"><span className="dev3-media-name">{label}</span></span>}
+			</span>
+		);
+	}
 	return (
 		<MediaFigure kind="image" many={many} label={label} named={!!tile.media.alt} style={fitted(state.width, state.height)} comments={comments} opening={tile.opening} onOpen={onOpen}>
 			<img src={state.dataUrl} alt="" draggable={false} onLoad={(event) => { const { naturalWidth: width, naturalHeight: height } = event.currentTarget; if (width !== state.width) set((now) => (now.phase === "ready" ? { ...now, width, height } : now)); }} data-testid="harness-media-image" />

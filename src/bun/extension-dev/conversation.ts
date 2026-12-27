@@ -88,12 +88,12 @@ async function readMessages(file: string | null): Promise<HarnessTranscriptMessa
 /** The chat keeps a window of a long conversation and asks for the rest as the reader scrolls. */
 export async function devHistoryPage(file: string | null, { anchor, limit }: { anchor: HistoryAnchor; limit: number }): Promise<HarnessHistoryPage> {
 	const messages = await readMessages(file);
-	const id = "before" in anchor ? anchor.before : "after" in anchor ? anchor.after : anchor.around;
+	const id = "before" in anchor ? anchor.before : "after" in anchor ? anchor.after : "at" in anchor ? messages[Math.min(anchor.at, messages.length - 1)]?.id : anchor.around;
 	const at = messages.findIndex((message) => message.id === id);
 	if (at < 0) return { status: "gone" };
 	const start = "before" in anchor ? Math.max(0, at - limit) : "after" in anchor ? at + 1 : Math.max(0, at - Math.floor(limit / 2));
 	const end = "before" in anchor ? at : Math.min(messages.length, start + limit);
-	return { status: "ok", messages: messages.slice(start, end), hasOlder: start > 0, hasNewer: end < messages.length, runs: { starts: {}, stats: {} }, ...("around" in anchor ? { target: id } : {}) };
+	return { status: "ok", messages: messages.slice(start, end), hasOlder: start > 0, hasNewer: end < messages.length, older: start, newer: messages.length - end, runs: { starts: {}, stats: {} }, ...("around" in anchor || "at" in anchor ? { target: id } : {}) };
 }
 
 export async function devUserMessage(file: string | null, { anchor }: { anchor: { before: string } | { after: string } }): Promise<HarnessUserMessagePlace> {

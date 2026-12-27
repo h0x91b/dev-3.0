@@ -6,7 +6,7 @@
 import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import type { HistoryAnchor } from "../../shared/harness-history";
+import { type HistoryAnchor, MAX_PAGE_MESSAGES } from "../../shared/harness-history";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { PERMISSION_TOOL } from "../../shared/permission-requests";
 import { APPROVAL_MESSAGE_TYPE } from "./approvals";
@@ -25,6 +25,7 @@ const PAGE_BODY_BUDGET = 400_000;
 /** Far enough into a line to reach a tool result's name, past a long call id. */
 const RESULT_HEAD_BYTES = 2048;
 const ASK_USER_RESULT = `"toolName":"${ASK_USER_TOOL}"`;
+const TEXT_BLOCK = '"type":"text"';
 const CARD_RESULTS = [OFFER_TOOL, PERMISSION_TOOL].map((tool) => `"toolName":"${tool}"`);
 
 interface Entry {
@@ -34,6 +35,8 @@ interface Entry {
 	length: number;
 	/** It may show as a message of its own. */
 	shows: boolean;
+	/** It shows words, not only a folded step of tool calls: a page is counted in these. */
+	words: boolean;
 	reply: boolean;
 	/** It may hold the human's own words: a user-role message, or the result of an `ask_user` call. */
 	user?: "message" | "answer";
@@ -107,7 +110,7 @@ class SessionIndex {
 	private add(line: Line, offset: number, length: number): void {
 		const { head, parsed } = headOf(line);
 		if (!head || head.type === "session") return;
-		const entry: Entry = { id: head.id, parentId: head.parentId, offset, length, shows: false, reply: false };
+		const entry: Entry = { id: head.id, parentId: head.parentId, offset, length, shows: false, words: false, reply: false };
 		if (head.type === "message") {
 			const role = head.role ?? (parsed ?? parseLine(line, true))?.message?.role;
 			entry.reply = role === "assistant";
@@ -131,6 +134,8 @@ class SessionIndex {
 			if (isBlockFoldRecord(data)) entry.marks = { kind: "fold", targets: [data.target] };
 			else if (isTopicFoldRecord(data)) entry.marks = { kind: "fold", targets: [data.from, ...data.entries] };
 		}
+		// Quotes inside a call's arguments are escaped, so only a block of the message itself matches.
+		entry.words = entry.shows && (!entry.reply || line.whole().includes(TEXT_BLOCK));
 		this.byId.set(entry.id, this.entries.push(entry) - 1);
 	}
 
@@ -176,6 +181,24 @@ class SessionIndex {
 		return this.gaps.has(this.branch[place]);
 	}
 
+	/** How many entries that may show lie before a place. */
+	shownBefore(place: number): number {
+		let count = 0;
+		for (let at = 0; at < place && at < this.branch.length; at++) if (this.entryAt(at).shows) count++;
+		return count;
+	}
+
+	/** The place of the entry that may show with `count` such entries before it, or the last one. */
+	shownAt(count: number): number {
+		let last = -1;
+		for (let at = 0, before = 0; at < this.branch.length; at++) {
+			if (!this.entryAt(at).shows) continue;
+			last = at;
+			if (before++ >= count) break;
+		}
+		return last;
+	}
+
 	/** The place of the nearest entry that may show, from `place` on in `step`'s direction; -1 when none is left. */
 	nextShown(place: number, step: 1 | -1): number {
 		for (let at = place; at >= 0 && at < this.branch.length; at += step) if (this.entryAt(at).shows) return at;
@@ -213,11 +236,12 @@ async function withIndex<T>(path: string, read: (index: SessionIndex, file: File
 	return turn;
 }
 
-/** `count` entries that may show, walking from `place`, or fewer once they hold a page's bytes: the last one's place. */
+/** Entries that may show, walking from `place`, until `count` of them have words or they fill a page: the last one's place. */
 function reach(index: SessionIndex, place: number, step: 1 | -1, count: number): number {
 	let last = place;
 	let bytes = 0;
-	for (let at = place, taken = 0; at >= 0 && taken < count; at = index.nextShown(at + step, step), taken++) {
+	for (let at = place, taken = 0, words = 0; at >= 0 && words < count && taken < MAX_PAGE_MESSAGES; at = index.nextShown(at + step, step), taken++) {
+		if (index.entryAt(at).words) words++;
 		bytes += index.entryAt(at).length;
 		if (taken > 0 && bytes > PAGE_BYTES) break;
 		last = at;
@@ -273,19 +297,21 @@ export interface StoredPage {
 	messages: HarnessTranscriptMessage[];
 	hasOlder: boolean;
 	hasNewer: boolean;
+	older: number;
+	newer: number;
 	target?: string;
 }
 
 /**
- * Up to `limit` messages next to `anchor` on the active branch; null when the anchor is not on it. Entries that show
+ * Up to `limit` messages with words, and those between them, next to `anchor` on the active branch; null when the anchor is not on it. Entries that show
  * nothing take no part, so a page with neighbours is empty only at the conversation's end.
  */
 export async function readHistoryPage(path: string, anchor: HistoryAnchor | "tail", limit: number): Promise<StoredPage | null> {
 	return withIndex(path, async (index, file) => {
 		const last = index.branch.length - 1;
-		const at = anchor === "tail" ? last : index.placeOf("before" in anchor ? anchor.before : "after" in anchor ? anchor.after : anchor.around);
-		if (at < 0) return anchor === "tail" ? { messages: [], hasOlder: false, hasNewer: false } : null;
-		const around = anchor !== "tail" && "around" in anchor;
+		const at = anchor === "tail" ? last : "at" in anchor ? index.shownAt(anchor.at) : index.placeOf("before" in anchor ? anchor.before : "after" in anchor ? anchor.after : anchor.around);
+		if (at < 0) return anchor === "tail" ? { messages: [], hasOlder: false, hasNewer: false, older: 0, newer: 0 } : null;
+		const around = anchor !== "tail" && ("around" in anchor || "at" in anchor);
 		const forward = anchor !== "tail" && "after" in anchor;
 		let from: number;
 		let to: number;
@@ -300,7 +326,7 @@ export async function readHistoryPage(path: string, anchor: HistoryAnchor | "tai
 		} else {
 			const step = forward ? 1 : -1;
 			const near = index.nextShown(anchor === "tail" ? at : at + step, step);
-			if (near < 0) return { messages: [], hasOlder: forward, hasNewer: anchor !== "tail" && !forward };
+			if (near < 0) return { messages: [], hasOlder: forward, hasNewer: anchor !== "tail" && !forward, older: forward ? index.shownBefore(at + 1) : 0, newer: forward ? 0 : index.shownBefore(index.branch.length) - index.shownBefore(at) };
 			const far = reach(index, near, step, limit);
 			from = Math.min(near, far);
 			to = Math.max(near, far);
@@ -315,11 +341,9 @@ export async function readHistoryPage(path: string, anchor: HistoryAnchor | "tai
 			to = Math.max(near, far);
 			messages = await readPlaces(index, file, from, to);
 		}
-		const page: StoredPage = {
-			messages: fitTranscriptBudget(messages, PAGE_BODY_BUDGET),
-			hasOlder: index.nextShown(from - 1, -1) >= 0,
-			hasNewer: index.nextShown(to + 1, 1) >= 0,
-		};
+		const older = index.shownBefore(from);
+		const newer = index.shownBefore(index.branch.length) - index.shownBefore(to + 1);
+		const page: StoredPage = { messages: fitTranscriptBudget(messages, PAGE_BODY_BUDGET), hasOlder: older > 0, hasNewer: newer > 0, older, newer };
 		if (!around) return page;
 		let target = messages[0]?.id;
 		for (const message of messages) if (index.placeOf(message.id) <= at) target = message.id;
