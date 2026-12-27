@@ -361,6 +361,8 @@ const kanban = {
 	"epic.updateFailed": "Não foi possível atualizar o épico: {error}",
 	"epic.settingsTitle": "Épicos",
 	"kanban.openCodeSetupWatchExpired": "O setup do OpenCode não informou sucesso em uma hora; o prompt inicial não foi enviado. Rode o setup de novo ou retome a tarefa para continuar.",
+	"kanban.launchLimitStarted": "Iniciada sem a sua resposta: já tinha esperado tudo o que o seu limite de tempo permite.",
+	"kanban.launchLimitCarriedOut": "O pedido de um agente sobre esta tarefa seguiu sem a sua resposta: já tinha esperado tudo o que o seu limite de tempo permite.",
 	"epic.settingsDesc": "Um épico agrupa tarefas de vários projetos em um único esforço. Uma tarefa criada de dentro de outra entra no épico dela automaticamente.",
 	"epic.new": "Novo épico",
 	"epic.namePlaceholder": "Nome do épico",

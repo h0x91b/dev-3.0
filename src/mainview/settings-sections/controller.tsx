@@ -480,6 +480,10 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		},
 		[persistSettingChange],
 	);
+	const handleAgentLaunchLimitChange = useCallback(
+		(minutes: number) => persistSettingChange({ agentLaunchLimitMinutes: minutes }),
+		[persistSettingChange],
+	);
 	const handleConfirmExtraAgentCloseToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ confirmExtraAgentClose: enabled });
@@ -1175,6 +1179,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleAddExternalApp,
 		handleAgentEnvDefaultsChange,
 		handleAgentLaunchAutoApproveChange,
+		handleAgentLaunchLimitChange,
 		handleConfirmExtraAgentCloseToggle,
 		handleAgentTrafficToggle,
 		handleArtifactTemplateChange,

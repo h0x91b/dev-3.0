@@ -18,7 +18,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { exitOnSenderError, readSenderFlag } from "./sender";
 import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
-import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
+import { exitLaunchTimeout, isLaunchWaitTimeout, launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, whyLaunchUnanswered, withWaitHeartbeat } from "../launch-approval";
 import { readReasonFlag, readUserAskedFlag } from "../approval-reason";
 import { BULK_FLAGS, currentApprovalBatch, currentQueuePosition, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
@@ -1152,11 +1152,8 @@ async function createScratchAndRun(
 			...extra,
 		}, { timeoutMs: await launchAndPrepareTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			exitError(
-				"Timed out waiting for the user's decision",
-				"A shown dialog may still be open and a later approval starts the scratch task anyway; one never shown is withdrawn once every waiting CLI has gone.",
-			);
+		if (isLaunchWaitTimeout(err)) {
+			exitError("No answer to the scratch task request in time", await whyLaunchUnanswered(socketPath, (request) => request.requesterTaskId === context.taskId));
 		}
 		throw err;
 	}
@@ -1369,6 +1366,10 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	const method = asSender ? "task.moveAsSender" : "task.move";
 	const resp = asSender || movesForeignTaskIntoActiveColumn(taskId, newStatus, context)
 		? await withWaitHeartbeat(sendRequest(socketPath, method, params, { timeoutMs: await launchAndPrepareTimeoutMs(socketPath) }))
+			.catch((err) => {
+				if (isLaunchWaitTimeout(err)) return exitLaunchTimeout(socketPath, taskId, "launch");
+				throw err;
+			})
 		: await sendRequest(socketPath, method, params);
 	if (!resp.ok) {
 		exitOnSenderError(resp.error);
@@ -1497,9 +1498,7 @@ async function sendSessionAction(socketPath: string, method: string, params: Rec
 	try {
 		return await withWaitHeartbeat(sendRequest(socketPath, method, params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			exitError(`Timed out waiting for the ${what}`, "A shown dialog may still be open and a later approval still goes ahead; one never shown is withdrawn once every waiting CLI has gone. Running the same command again waits on that same request.");
-		}
+		if (isLaunchWaitTimeout(err)) await exitLaunchTimeout(socketPath, String(params.taskId), what);
 		throw err;
 	}
 }

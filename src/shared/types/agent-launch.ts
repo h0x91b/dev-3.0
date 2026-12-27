@@ -300,6 +300,9 @@ export const DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES = 1;
 export const AGENT_LAUNCH_AUTO_APPROVE_MIN_MS = 5_000;
 export const AGENT_LAUNCH_AUTO_APPROVE_MAX_MS = 24 * 60 * 60 * 1000;
 
+/** Minutes a launch may wait for a user who is busy when unconfigured. */
+export const DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES = 5;
+
 /** The delay as the picker shows it: hours, minutes and seconds side by side. */
 export interface AutoApproveHms {
 	hours: number;
@@ -314,7 +317,21 @@ export interface AutoApproveHms {
  * on a dialog for a week, nor fire the timer before a dialog can even paint.
  */
 export function agentLaunchAutoApproveMs(settings: Pick<GlobalSettings, "agentLaunchAutoApproveMinutes">): number {
-	const minutes = settings.agentLaunchAutoApproveMinutes ?? DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES;
+	return launchDelayMs(settings.agentLaunchAutoApproveMinutes ?? DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES);
+}
+
+/**
+ * Both launch times, as `createAgentRequest` takes them: the countdown, and the most a launch waits
+ * for a busy user from its request on (`0` = no limit). Without a countdown there is no limit, and a
+ * limit shorter than the countdown gives way to it.
+ */
+export function agentLaunchTimes(settings: Pick<GlobalSettings, "agentLaunchAutoApproveMinutes" | "agentLaunchLimitMinutes">): { autoApproveAfterMs: number; startWithinMs: number } {
+	const autoApproveAfterMs = agentLaunchAutoApproveMs(settings);
+	const limitMs = launchDelayMs(settings.agentLaunchLimitMinutes ?? DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES);
+	return { autoApproveAfterMs, startWithinMs: autoApproveAfterMs > 0 && limitMs > 0 ? Math.max(limitMs, autoApproveAfterMs) : 0 };
+}
+
+function launchDelayMs(minutes: number): number {
 	if (!Number.isFinite(minutes) || minutes <= 0) return 0;
 	const ms = Math.round(minutes * 60_000);
 	return Math.min(AGENT_LAUNCH_AUTO_APPROVE_MAX_MS, Math.max(AGENT_LAUNCH_AUTO_APPROVE_MIN_MS, ms));

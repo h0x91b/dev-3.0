@@ -16,7 +16,7 @@ import {
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
-import { launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
+import { exitLaunchTimeout, isLaunchWaitTimeout, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
 import { selfPaneId } from "../pane-env";
 import { readReasonFlag } from "../approval-reason";
 import { exitError, exitUsage } from "../output";
@@ -87,10 +87,9 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	try {
 		resp = await withWaitHeartbeat(sendRequest(socketPath, "agent.spawn", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			const message = "Timed out waiting for the launch";
-			writeJson({ ok: false, error: message });
-			return exitError(message, "A shown dialog may still be open and a later approval can still launch the agent; one never shown is withdrawn once every waiting CLI has gone. Do not blindly retry.");
+		if (isLaunchWaitTimeout(err)) {
+			writeJson({ ok: false, error: "No answer to the launch request in time" });
+			return exitLaunchTimeout(socketPath, params.taskId, "launch");
 		}
 		writeJson({ ok: false, error: err instanceof Error ? err.message : String(err) });
 		throw err;
@@ -146,8 +145,8 @@ async function handlePromote(args: ParsedArgs, socketPath: string, context: CliC
 	try {
 		resp = await withWaitHeartbeat(sendRequest(socketPath, "agent.promote", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			return exitError("Timed out waiting for the main-agent request", "A shown dialog may still be open and a later approval still applies it; one never shown is withdrawn once every waiting CLI has gone. Running the same command again waits on that same request.");
+		if (isLaunchWaitTimeout(err)) {
+			return exitLaunchTimeout(socketPath, params.taskId, "main-agent");
 		}
 		throw err;
 	}
@@ -196,8 +195,8 @@ async function handleExit(args: ParsedArgs, socketPath: string, context: CliCont
 	try {
 		resp = await withWaitHeartbeat(sendRequest(socketPath, "agent.exit", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			return exitError("Timed out waiting for the exit request", "A shown dialog may still be open and a later approval can still schedule the exit; one never shown is withdrawn once every waiting CLI has gone. Running the same command again waits on that same request.");
+		if (isLaunchWaitTimeout(err)) {
+			return exitLaunchTimeout(socketPath, params.taskId, "exit");
 		}
 		throw err;
 	}
@@ -264,8 +263,8 @@ async function handleResume(args: ParsedArgs, socketPath: string, context: CliCo
 	try {
 		resp = await withWaitHeartbeat(sendRequest(socketPath, asSender ? "agent.resumeAsSender" : "agent.resume", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
-		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			return exitError("Timed out waiting for the resume", "A shown dialog may still be open and a later approval still resumes the task; one never shown is withdrawn once every waiting CLI has gone. Running the same command again waits on that same request.");
+		if (isLaunchWaitTimeout(err)) {
+			return exitLaunchTimeout(socketPath, params.taskId, "resume");
 		}
 		throw err;
 	}

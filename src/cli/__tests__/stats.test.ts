@@ -47,7 +47,7 @@ function approval(overrides: Partial<PendingApprovalSummary> = {}): PendingAppro
 		requestId: "r1", kind: "complete", taskId: "task-1", projectId: PROJECT_A, taskTitle: "Finish", seqLabel: "42",
 		projectName: "dev-3.0", requesterTaskId: null, requesterSeq: null, requesterTitle: null, requesterSenderId: null, reason: null,
 		createdAt: "2026-10-27T08:00:00.000Z",
-		autoApproveAt: null, heldByUser: false,
+		autoApproveAt: null, heldByUser: false, shown: false,
 		...overrides,
 	};
 }

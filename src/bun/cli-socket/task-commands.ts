@@ -3,7 +3,7 @@ import { approvalBatchField, approvalBatchFromParams, approvalQueuePositionField
 import { inBatchedLaunchQueue } from "./batched-launch-queue";
 import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
-import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
+import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchTimes, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
 import { taskDeepLinkNav } from "../../shared/deep-link";
 import { qualifyEditedRefsFor, qualifyRefsFor } from "../../shared/task-refs";
 import { qualifyEditedWriterPaths, qualifyWriterPaths } from "../path-refs-agent";
@@ -864,6 +864,7 @@ export const taskHandlers: Record<string, Handler> = {
 	// could ever fire. Cheap and non-blocking on purpose — it is on the hot path of
 	// every launch request.
 	"approval.policy": async () => {
-		return { autoApproveMs: agentLaunchAutoApproveMs(await loadSettings()) };
+		const { autoApproveAfterMs, startWithinMs } = agentLaunchTimes(await loadSettings());
+		return { autoApproveMs: autoApproveAfterMs, startWithinMs };
 	},
 };

@@ -20,6 +20,7 @@ import { startPageMemorySampler } from "./page-memory";
 import { startMemoryLog } from "./memory-log";
 import { resolve } from "node:path";
 import { startRendererWatchdog } from "./renderer-watchdog";
+import { hostInputIdleMs } from "./host-input-idle";
 import { applyArtifactFreezeRecovery, markArtifactFreezeRecovered, recordArtifactFreezeEvidence } from "./artifact-freeze-recovery";
 import {
 	startAutoCheck,
@@ -727,6 +728,7 @@ startRendererWatchdog({
 	// write that has not landed by then is the same as no evidence at all.
 	onFreezeEvidence: recordArtifactFreezeEvidence,
 	onFreezeRecovered: markArtifactFreezeRecovered,
+	hostInputIdleMs,
 });
 
 // Reconcile persisted lifecycle hints before background activity starts.

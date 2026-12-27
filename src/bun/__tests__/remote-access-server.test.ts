@@ -174,13 +174,19 @@ describe("a remote page's heartbeat client", () => {
 				await vi.advanceTimersByTimeAsync(0);
 				return page;
 			};
+			const stay = async (page: ReturnType<typeof socket>, ms: number) => {
+				for (let t = 0; t < ms; t += 2_000) {
+					handlers.message(page, request(1, "rendererHeartbeat", { ...beat("page"), heldRequestIds: [requestId] }));
+					await vi.advanceTimersByTimeAsync(2_000);
+				}
+			};
 
 			const first = await connect();
-			await vi.advanceTimersByTimeAsync(90_000);
+			await stay(first, 90_000);
 			handlers.close(first);
 			await vi.advanceTimersByTimeAsync(4_000);
 			const second = await connect();
-			await vi.advanceTimersByTimeAsync(60_000);
+			await stay(second, 60_000);
 			expect(started).toBe(false);
 
 			handlers.close(second);

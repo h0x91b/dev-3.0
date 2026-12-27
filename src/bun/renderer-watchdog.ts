@@ -104,6 +104,8 @@ export const SUSPEND_TICK_FACTOR = 3;
 
 interface ClientState {
 	lastBeatAt: number;
+	/** When the page first said it is hidden, with no visible beat since; null while visible. */
+	hiddenSince: number | null;
 	firstBeatAt: number;
 	beats: number;
 	lastBeat: RendererBeat;
@@ -133,6 +135,8 @@ export interface RendererWatchdogOptions {
 	onFreezeRecovered?: (afterMs: number) => void;
 	/** Tells a late tick from a sleep apart from one from a starved host; only names it in the log. */
 	sleepProbe?: SleepProbe;
+	/** How long this computer's own input has been still; null when the system cannot say. */
+	hostInputIdleMs?: () => number | null;
 }
 
 const clients = new Map<string, ClientState>();
@@ -141,6 +145,7 @@ const recentlyGone = new Map<string, number>();
 let getContext: NonNullable<RendererWatchdogOptions["context"]> = () => ({});
 let clock: () => number = Date.now;
 let onEvidence: (evidence: FreezeEvidence) => void = () => {};
+let hostInputIdleMs: () => number | null = () => null;
 let onRecovered: (afterMs: number) => void = () => {};
 
 /** Was this window doing artifacts when it went quiet? */
@@ -190,6 +195,7 @@ export function recordRendererHeartbeat(beat: RendererBeat): void {
 	recentlyGone.delete(beat.clientId);
 	clients.set(beat.clientId, {
 		lastBeatAt: at,
+		hiddenSince: beat.visible ? null : known?.hiddenSince ?? at,
 		firstBeatAt: known?.firstBeatAt ?? at,
 		beats: (known?.beats ?? 0) + 1,
 		lastBeat: beat,
@@ -223,6 +229,43 @@ export function hasRendererClient(): boolean {
 	return [...clients.values()].some((state) => state.lostReportedAt == null);
 }
 
+/** No input for this long on a visible page: nobody is there. Long enough to read a diff, as in `focus-tracker.ts`. */
+export const USER_AWAY_IDLE_MS = 3 * 60_000;
+
+/** How long ago the user last touched this visible page, or for a desktop window this computer; 0 when nothing says. */
+function visibleClientIdleMs({ lastBeat, lastBeatAt }: ClientState, now: number): number {
+	const hostIdle = lastBeat.desktop === true ? hostInputIdleMs() : null;
+	const known = [lastBeat.inputIdleMs, lastBeat.typingIdleMs, ...(hostIdle === null ? [lastBeat.artifactInputIdleMs] : [])]
+		.filter((ms): ms is number => typeof ms === "number" && Number.isFinite(ms))
+		.map((ms) => Math.max(0, ms) + (now - lastBeatAt));
+	if (hostIdle !== null) known.push(hostIdle);
+	return known.length > 0 ? Math.min(...known) : 0;
+}
+
+/**
+ * Since when nobody could have been looking at dev3; null while somebody may be, or with no client
+ * connected ({@link hasRendererClient} answers that). A client has nobody at it when its page is hidden,
+ * stopped beating, or has had no input for {@link USER_AWAY_IDLE_MS}; every client has to agree.
+ */
+export function userAwaySince(): number | null {
+	if (!hasRendererClient() || recentlyGone.size > 0) return null;
+	const now = clock();
+	let since = 0;
+	for (const state of clients.values()) {
+		if (state.lostReportedAt != null) continue;
+		if (state.hiddenSince !== null) {
+			since = Math.max(since, state.hiddenSince);
+		} else if (now - state.lastBeatAt > LOST_MS) {
+			since = Math.max(since, state.lastBeatAt);
+		} else {
+			const idle = visibleClientIdleMs(state, now);
+			if (idle < USER_AWAY_IDLE_MS) return null;
+			since = Math.max(since, now - idle);
+		}
+	}
+	return since;
+}
+
 /** Test seam: each suite starts from an empty registry. */
 export function resetRendererWatchdog(): void {
 	clients.clear();
@@ -231,6 +274,7 @@ export function resetRendererWatchdog(): void {
 	clock = Date.now;
 	onEvidence = () => {};
 	onRecovered = () => {};
+	hostInputIdleMs = () => null;
 }
 
 export function startRendererWatchdog(opts: RendererWatchdogOptions = {}): () => void {
@@ -238,6 +282,7 @@ export function startRendererWatchdog(opts: RendererWatchdogOptions = {}): () =>
 	getContext = opts.context ?? (() => ({}));
 	onEvidence = opts.onFreezeEvidence ?? (() => {});
 	onRecovered = opts.onFreezeRecovered ?? (() => {});
+	hostInputIdleMs = opts.hostInputIdleMs ?? (() => null);
 	const setTimer = opts.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
 	const clearTimer = opts.clearInterval ?? ((handle: unknown) => clearInterval(handle as Parameters<typeof clearInterval>[0]));
 	const checkIntervalMs = opts.checkIntervalMs ?? CHECK_INTERVAL_MS;

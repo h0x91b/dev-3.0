@@ -325,6 +325,13 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			d.agentLaunchAutoApproveMinutes >= 0
 				? d.agentLaunchAutoApproveMinutes
 				: undefined,
+		// The same: 0 is "no limit".
+		agentLaunchLimitMinutes:
+			typeof d.agentLaunchLimitMinutes === "number" &&
+			Number.isFinite(d.agentLaunchLimitMinutes) &&
+			d.agentLaunchLimitMinutes >= 0
+				? d.agentLaunchLimitMinutes
+				: undefined,
 		// Default-on toggle — only an explicit false is a stored opt-out.
 		confirmExtraAgentClose: d.confirmExtraAgentClose === false ? false : undefined,
 		resourceLevels: sanitizeResourceLevels(d.resourceLevels),

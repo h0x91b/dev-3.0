@@ -1,5 +1,7 @@
 # The host's Option state holds agent dialogs
 
+> **Partly superseded by `decisions/2026/12/27/launches-start-without-the-user.md`:** a launch no client has drawn is no longer held for as long as a client is connected. It starts after the auto-approve time when nobody is there, and at its time limit in any case.
+
 ## Context
 On 2026-12-21 two launch dialogs opened 17 s and 30 s after their request while the user held Option to dictate. The page had no live hold at that moment, so the 15 s quiet window (`decisions/2026/12/18/held-key-counts-as-activity.md`) was already over.
 

@@ -15,7 +15,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 }));
 
 const renderer = vi.hoisted(() => ({ connected: false }));
-vi.mock("../renderer-watchdog", () => ({ hasRendererClient: () => renderer.connected }));
+vi.mock("../renderer-watchdog", () => ({ hasRendererClient: () => renderer.connected, userAwaySince: () => null }));
 
 import { createAgentRequest, resolveAgentRequest, holdAgentRequestAutoApprove, getAgentRequestState, voidAgentRequestsForTask, recordHeldAgentRequests, isAgentRequestHeld, markAgentRequestShown, pendingLaunchTarget, runAsCliCall, AGENT_REQUEST_ABANDON_GRACE_MS, _resetAgentRequestsForTests } from "../agent-requests";
 

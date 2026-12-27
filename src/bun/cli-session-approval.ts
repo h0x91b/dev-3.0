@@ -1,12 +1,13 @@
 import type { AgentLaunchRequest, Project, Task } from "../shared/types";
 import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
-import { agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
+import { agentLaunchTimes, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../shared/external-senders";
 import { type AgentRequestRequester, createAgentRequest, getAgentRequestState, setAgentLaunchDialog, addCaller, newLaunchCallers, runWithLaunchCallers, type LaunchCallers } from "./agent-requests";
 import { getTask } from "./data";
 import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
+import { noticeLaunchLimitPassed } from "./launch-limit-notice";
 
 /** Who asked: another task's agent, or a registered external sender. */
 export type LaunchRequester = Task | ExternalSenderRequester;
@@ -71,14 +72,14 @@ export async function askSessionApproval(opts: {
 	const { project, task, requester } = opts;
 	const push = getPushMessage();
 	if (!push) throw new Error("No app window is connected — cannot ask the user for approval");
-	const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
+	const launchTimes = agentLaunchTimes(await loadSettings());
 	// Checked in the same tick as the create: across an await a second request would
 	// pass too, then JOIN the first one's decision — one approval acting twice.
 	if (getAgentRequestState("launch", task.id).state === "pending") throw new Error(opts.alreadyPending);
 	const subject = buildTaskDialogSubject(task, project);
 	const reasonField = opts.reason ? { reason: opts.reason } : {};
 	const { requestId, decision, autoApproveAt } = createAgentRequest("launch", task.id, project.id, {
-		autoApproveAfterMs, dialog: { taskTitle: getTaskTitle(task), subject, requester: launchRequesterSummary(requester), ...reasonField },
+		...launchTimes, dialog: { taskTitle: getTaskTitle(task), subject, requester: launchRequesterSummary(requester), ...reasonField },
 	});
 	const request: AgentLaunchRequest = {
 		requestId, taskId: task.id, projectId: project.id, taskTitle: getTaskTitle(task), targetStatus: task.status,
@@ -91,6 +92,7 @@ export async function askSessionApproval(opts: {
 	setAgentLaunchDialog(request);
 	push("agentLaunchRequested", request);
 	const answer = await decision;
+	if (answer.limitPassed) noticeLaunchLimitPassed(project, task, "carriedOut");
 	const resumeAccountId = answer.launch?.resumeAccountId;
 	return {
 		approved: answer.approved,
