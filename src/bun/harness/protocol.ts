@@ -151,6 +151,8 @@ export interface HarnessTurnRequest {
 	messageOffers?: true;
 	/** A coordinator's primary conversation: topics, their tools and the `ask_user` fields that go with them. */
 	topics?: true;
+	/** The user approves every command, so the task's own title, note and labels go through `describe_task`. */
+	ownTask?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
 	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */

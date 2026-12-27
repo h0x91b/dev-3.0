@@ -79,6 +79,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
 		...(topicsAllowed(task, speaksForTask(task, ownAgent), () => settings) ? { topics: true as const } : {}),
+		...(speaksForTask(task, ownAgent) ? { ownTask: true as const } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		...(profileTopics.length ? { profileTopics } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),

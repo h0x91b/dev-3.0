@@ -265,6 +265,7 @@ const defaultDeps: ConversationDeps = {
 	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), loadSettingsSync),
 	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
 	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
+	describeTask: async (ids, details) => (await import("../harness-own-task")).describeOwnTask(ids, details),
 	boardTask: async ({ projectId, seq }) => {
 		// Variants of one task share its number, and its name is theirs.
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
