@@ -596,6 +596,7 @@ export default function AgentSettingsSection({
 									config={selectedPreset}
 									isDefault={activeAgent.defaultConfigId === selectedPreset.id}
 									isFavorite={!!presetFavorite(activeAgent.id, selectedPreset.id)}
+									favoriteGeo={parseGeoConfigId(presetFavorite(activeAgent.id, selectedPreset.id)?.configId ?? "").geo}
 									onToggleFavorite={() => toggleFavorite(activeAgent.id, presetFavorite(activeAgent.id, selectedPreset.id)?.configId ?? selectedPreset.id)}
 									canDelete={activeAgent.configurations.length > 1}
 									onChange={(patch) => updateConfig(activeAgent.id, selectedPreset.id, patch)}
@@ -798,6 +799,7 @@ function PresetEditor({
 	config,
 	isDefault,
 	isFavorite,
+	favoriteGeo,
 	canDelete,
 	onChange,
 	onDuplicate,
@@ -810,6 +812,8 @@ function PresetEditor({
 	config: AgentConfiguration;
 	isDefault: boolean;
 	isFavorite: boolean;
+	/** The model region of the favorite the button removes: the next click may stand for another one. */
+	favoriteGeo: BedrockGeo | null;
 	canDelete: boolean;
 	onChange: (patch: Partial<AgentConfiguration>) => void;
 	onDuplicate: () => void;
@@ -876,7 +880,7 @@ function PresetEditor({
 						}`}
 					>
 						<StarIcon filled={isFavorite} />
-						{isFavorite ? t("settings.favoriteRemove") : t("settings.favoriteAdd")}
+						{isFavorite ? [t("settings.favoriteRemove"), favoriteGeo && bedrockGeoLabel(favoriteGeo)].filter(Boolean).join(" · ") : t("settings.favoriteAdd")}
 					</button>
 					<button
 						type="button"

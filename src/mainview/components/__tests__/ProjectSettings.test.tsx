@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ProjectSettings from "../ProjectSettings";
@@ -555,6 +556,51 @@ describe("AI Review column fields", () => {
 			}));
 		});
 		await vi.waitFor(() => expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument());
+	});
+});
+
+describe("column agent's AWS profile", () => {
+	const BEDROCK = { id: "bedrock", name: "Bedrock", baseCommand: "claude", llmProvider: "bedrock", defaultConfigId: "auto", configurations: [{ id: "auto", name: "Auto", model: "claude-opus-5" }] };
+	const withProfile = { ...BEDROCK, providerConfig: { bedrock: { profiles: [{ name: "team", awsProfile: "team" }] } } };
+	const COLUMN = { id: "col-1", name: "QA", color: "#fff", llmInstruction: "", agentConfig: { agentId: "bedrock", configId: "auto", prompt: "" } };
+	const awsField = () => document.getElementById("column-agent-col-1-aws-profile");
+	let saved: Project;
+
+	function Page({ project }: { project: Project }) {
+		const [current, setCurrent] = useState(project);
+		saved = current;
+		return <I18nProvider><ProjectSettings projectId="proj-1" projects={[current]} tasks={mockTasks} dispatch={(action) => { if (action.type === "updateProject") setCurrent(action.project); }} navigate={() => {}} /></I18nProvider>;
+	}
+
+	it("keeps a profile just picked from the AWS files, and a saved one while the agents load", async () => {
+		const user = userEvent.setup();
+		Object.assign(api.request, {
+			listAwsProfiles: vi.fn().mockResolvedValue({ profiles: [{ name: "team" }] }),
+			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
+			updateCustomColumn: vi.fn(async ({ columnId, projectId: _project, ...patch }) => ({ id: columnId, ...patch })),
+			// The host pushes the agents that carry the profile, then answers.
+			addAgentAwsProfile: vi.fn(async () => {
+				window.dispatchEvent(new CustomEvent("rpc:agentsUpdated", { detail: [withProfile] }));
+				return { name: "team" };
+			}),
+		});
+		vi.mocked(api.request.getAgents).mockResolvedValue([BEDROCK] as never);
+		const { unmount } = render(<Page project={{ ...mockProject, customColumns: [COLUMN] }} />);
+		await vi.waitFor(() => expect(awsField()).toBeInTheDocument());
+		await user.click(awsField()!);
+		await user.click(await screen.findByRole("option", { name: "team" }));
+		await vi.waitFor(() => expect(saved.customColumns?.[0].agentConfig?.bedrockProfile).toBe("team"));
+
+		await goToProjectTab();
+		await user.click(screen.getByText("Board"));
+		await vi.waitFor(() => expect(awsField()).toHaveTextContent("team"));
+		expect(saved.customColumns?.[0].agentConfig?.bedrockProfile).toBe("team");
+		unmount();
+
+		vi.mocked(api.request.getAgents).mockResolvedValue([withProfile] as never);
+		render(<Page project={saved} />);
+		await vi.waitFor(() => expect(awsField()).toHaveTextContent("team"));
+		expect(saved.customColumns?.[0].agentConfig?.bedrockProfile).toBe("team");
 	});
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
-import { findAgentConfig } from "../../shared/agent-live-models";
+import { findAgentConfig, withoutHiddenLogin } from "../../shared/agent-live-models";
 import { configNameWithGeo } from "../utils/bedrock-geo";
 import { dev3SwitchStart } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
@@ -157,7 +157,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				// since disappeared falls back to the default rather than an empty picker.
 				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
 				const draft = request.draft?.variants.filter((variant) => a.some((agent) => agent.id === variant.agentId)) ?? [];
-				const initial = draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)];
+				const initial = (draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]).map((variant) => withoutHiddenLogin(variant, a));
 				variantsRef.current = initial;
 				setVariants(initial);
 			}).catch(() => {
@@ -290,7 +290,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	/** Another variant of a coordinator starts where the first one was proposed: on the Coordinator agent setting. */
 	function addedVariant(settings: GlobalSettings): LaunchVariant {
 		const { coordinator, suggested } = request;
-		return coordinator && suggested && agents.some((agent) => agent.id === suggested.agentId) ? { agentId: suggested.agentId, configId: suggested.configId, ...(suggested.accountId ? { accountId: suggested.accountId } : {}) } : defaultVariant(agents, settings);
+		return coordinator && suggested && agents.some((agent) => agent.id === suggested.agentId) ? withoutHiddenLogin({ agentId: suggested.agentId, configId: suggested.configId, ...(suggested.accountId ? { accountId: suggested.accountId } : {}) }, agents) : defaultVariant(agents, settings);
 	}
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);

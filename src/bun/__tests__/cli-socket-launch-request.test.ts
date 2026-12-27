@@ -130,6 +130,7 @@ import { moveTask, launchTaskWithAgentChoice, getPushMessage } from "../rpc-hand
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
 import { loadSettings } from "../settings";
+import { getAllAgents } from "../agents";
 
 const { handleRequest } = await import("../cli-socket-server");
 const { requestAgentLaunchApproval } = await import("../cli-socket/approvals");
@@ -285,6 +286,27 @@ describe("task.move — agent-initiated launch approval", () => {
 		expect(deliverLaunchHandoff).not.toHaveBeenCalled();
 		const after = await handleRequest({ id: "req-3", method: "approvals.list", params: {} });
 		expect(after.data).toEqual({ requests: [] });
+	});
+
+	it("leaves out the Claude login of a Bedrock start, in the dialog and when nobody answers it", async () => {
+		const target = makeTask();
+		setupBoard(target);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(loadSettings).mockReturnValue({ agentLaunchAutoApproveMinutes: 1 } as never);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		vi.mocked(getAllAgents).mockResolvedValueOnce([{ id: "bedrock", name: "Bedrock", baseCommand: "claude", llmProvider: "bedrock", configurations: [{ id: "auto", name: "Auto" }] }]);
+		vi.useFakeTimers();
+		const started = requestAgentLaunchApproval({
+			project: makeProject(), task: target, targetStatus: "in-progress",
+			requester: { taskId: REQUESTER_ID, seq: 3, projectId: "proj-1" } as never,
+			suggested: { agentId: "bedrock", configId: "auto", accountId: "acct-1" },
+		}).finally(() => vi.useRealTimers());
+		await vi.advanceTimersByTimeAsync(60_000);
+		await started;
+		const shown = { agentId: "bedrock", configId: "auto" };
+		expect(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].suggested).toEqual(shown);
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [shown], priority: "P3" } }));
 	});
 
 	it("never lets an agent's suggestion loosen permissions on someone else's code past Settings or the task's own mode", async () => {
