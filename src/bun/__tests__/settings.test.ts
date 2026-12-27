@@ -192,6 +192,7 @@ describe("saveSettings", () => {
 			staticAccessCode: "correct-horse-battery-staple",
 			remoteTunnel: { provider: "custom", command: "ngrok http {port} --log stdout", urlPattern: "https://\\S+" },
 			remotePort: 41234,
+			localNetworkAccess: false,
 			agentLaunchAutoApproveMinutes: 2,
 			agentLaunchLimitMinutes: 0,
 			confirmExtraAgentClose: false,
@@ -405,6 +406,33 @@ describe("Auto settings survive an older build's save", () => {
 		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
 		await saveSettings(dev3);
 		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
+	});
+});
+
+describe("local network access", () => {
+	it("stays off when an older build's save drops the key, and on when nobody chose", async () => {
+		const settingsPath = join(TEST_HOME, "settings.json");
+		rmSync(TEST_HOME, { recursive: true, force: true });
+		mkdirSync(TEST_HOME, { recursive: true });
+		const write = vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
+			writeFileSync(String(target), String(data), "utf-8");
+			return 0;
+		});
+		try {
+			writeFileSync(settingsPath, JSON.stringify({ localNetworkAccess: "no" }));
+			expect(loadSettingsSync().localNetworkAccess).toBeUndefined();
+
+			await saveSettings(makeSettings({ localNetworkAccess: false }));
+			writeFileSync(settingsPath, JSON.stringify(makeSettings({})));
+			expect(loadSettingsSync().localNetworkAccess).toBe(false);
+
+			await saveSettings(makeSettings({ localNetworkAccess: true }));
+			writeFileSync(settingsPath, JSON.stringify(makeSettings({})));
+			expect(loadSettingsSync().localNetworkAccess).toBeUndefined();
+		} finally {
+			write.mockRestore();
+			rmSync(TEST_HOME, { recursive: true, force: true });
+		}
 	});
 });
 

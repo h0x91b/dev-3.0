@@ -487,6 +487,10 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
+		// Same reason: a page older than the switch must not put the app back on the network.
+		localNetworkAccess: typeof params.localNetworkAccess === "boolean"
+			? params.localNetworkAccess
+			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
 	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
@@ -537,6 +541,13 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		});
 	}
 	getPushMessage()?.("globalSettingsUpdated", next);
+	if ((stored.localNetworkAccess !== false) !== (next.localNetworkAccess !== false)) {
+		const { applyLocalNetworkAccess } = await import("../remote-access-server");
+		// The rebind cuts every browser connection, so this save's own answer leaves first.
+		setTimeout(() => {
+			applyLocalNetworkAccess().catch((err) => log.error("Failed to apply local network access", { error: String(err) }));
+		}, 250);
+	}
 	log.info("← saveGlobalSettings done");
 }
 

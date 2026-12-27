@@ -386,6 +386,8 @@ const dashboard = {
 	// Remote Access QR Modal
 	"remote.title": "Acceso remoto",
 	"remote.subtitle": "Escanea este código QR para abrir la interfaz en tu teléfono u otro dispositivo",
+	"remote.localOnly": "El acceso desde la red local está desactivado: los dispositivos de tu red no pueden abrir la aplicación directamente. El enlace público es independiente: mientras esté activo, la aplicación se abre a través de él.",
+	"remote.localOnlySettingsLink": "Cambiar en Ajustes",
 	"remote.refreshIn": "Se actualiza en {seconds}s",
 	"remote.qrWaitingTunnel": "Preparando el enlace público…",
 	"remote.qrWaitingTunnelHint": "Todavía no hay nada que escanear: el QR aparece cuando Cloudflare entrega la dirección.",

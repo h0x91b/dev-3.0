@@ -59,7 +59,7 @@ vi.mock("../cloudflare-tunnel", () => ({
 }));
 
 // Mutable so the port tests can drive the `remotePort` setting.
-const mockSettings: { theme: string; resolvedTheme: string; remotePort?: number } = {
+const mockSettings: { theme: string; resolvedTheme: string; remotePort?: number; localNetworkAccess?: boolean } = {
 	theme: "light",
 	resolvedTheme: "light",
 };
@@ -88,11 +88,53 @@ vi.mock("qrcode", () => ({
 import { resolve } from "node:path";
 
 import { escapesRoot } from "../remote-access-server";
-import { startRemoteAccessServer, resetRemoteAccessStartState } from "../remote-access-server";
+import { applyLocalNetworkAccess, startRemoteAccessServer, startRemoteAccessServerGuarded, resetRemoteAccessStartState } from "../remote-access-server";
 import { win32 } from "node:path";
 import { hasPtyAccessToken } from "../pty-server-access";
 import { _resetAgentRequestsForTests, createAgentRequest, recordHeldAgentRequests } from "../agent-requests";
 import { CLIENT_GONE_GRACE_MS, forgetRendererClient, hasRendererClient, recordRendererHeartbeat, resetRendererWatchdog, startRendererWatchdog } from "../renderer-watchdog";
+
+describe("local network access switch", () => {
+	const options = { rpcHandler: async () => ({}), getPtyPort: () => 0, registerBackpressureProbe: () => () => {} };
+
+	async function withServes(run: (calls: string[]) => Promise<void>): Promise<void> {
+		const originalServe = Bun.serve;
+		const calls: string[] = [];
+		(Bun as any).serve = ({ hostname, port }: { hostname: string; port: number }) => {
+			calls.push(`listen ${hostname}:${port}`);
+			return { port: port || 45001, stop: async (closeConnections: boolean) => { calls.push(`stop ${closeConnections}`); } };
+		};
+		try {
+			await run(calls);
+		} finally {
+			Bun.serve = originalServe;
+			delete mockSettings.localNetworkAccess;
+			resetRemoteAccessStartState();
+		}
+	}
+
+	it("turning it off cuts every connection and listens on loopback only", async () => {
+		await withServes(async (calls) => {
+			await startRemoteAccessServerGuarded(options);
+			mockSettings.localNetworkAccess = false;
+			expect(await applyLocalNetworkAccess()).toMatchObject({ running: true, port: 45001, localNetwork: "off" });
+
+			expect(calls).toEqual(["listen 0.0.0.0:0", "stop true", "listen 127.0.0.1:45001"]);
+			expect(new URL(await getAccessUrl()).hostname).toBe("localhost");
+		});
+	});
+
+	it("binds loopback from launch while off, and leaves `dev3 remote` to its own flags", async () => {
+		await withServes(async (calls) => {
+			mockSettings.localNetworkAccess = false;
+			await startRemoteAccessServerGuarded(options);
+			resetRemoteAccessStartState();
+			await startRemoteAccessServer(options);
+
+			expect(calls).toEqual(["listen 127.0.0.1:0", "listen 0.0.0.0:0"]);
+		});
+	});
+});
 
 describe("PTY proxy upstream hop", () => {
 	it("dials the loopback PTY server with its access token and the viewer's watermark", async () => {
