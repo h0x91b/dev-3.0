@@ -219,7 +219,6 @@ function ScheduleMessageModal({ task, project, dispatch, onClose, initialText }:
 			});
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("scheduled_message_created", {
-				project_id: project.id,
 				delay_ms: scheduleTarget.getTime() - Date.now(),
 				target_kind: target.kind,
 			});

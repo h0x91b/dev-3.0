@@ -28,7 +28,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 vi.mock("../../confirm", () => ({ confirm: vi.fn().mockResolvedValue(true), ConfirmHost: () => null }));
-vi.mock("../../analytics", () => ({ trackEvent: vi.fn(), agentNameFromId: vi.fn(() => "unknown") }));
+vi.mock("../../analytics", () => ({ trackEvent: vi.fn() }));
 vi.mock("../TaskDetailModal", () => ({
 	default: ({ autoRename }: { autoRename?: boolean }) => (
 		<div data-testid="task-detail-modal">{autoRename ? "renaming" : "details"}</div>

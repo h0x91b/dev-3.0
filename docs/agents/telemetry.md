@@ -19,6 +19,7 @@ Read before adding or changing a telemetry channel, event, property, vendor SDK 
 | Activity is a daily aggregate | Questions and messages are counted in day files by fixed words (`src/shared/attention-report.ts`), never sent one by one. The host turns a finished day into buckets, hands it out once and deletes it; nothing is counted while telemetry is off (`src/bun/attention-counts.ts`, `decisions/2026/12/27/attention-is-counted-per-day.md`) |
 | Location is derived locally | Country comes from the timezone and a baked-in table (`src/shared/timezone-country.ts`), sent as `user_location.country_id`. No IP lookup, no geolocation service, no city or region (`decisions/2026/08/27/drop-ip-override-geolocation.md`) |
 | No identifier in `page_location` | GA4 derives Page path from it, so an id there leaks and makes one row per project. The path names the screen |
+| No free text, no stable id of the user's things | An agent is sent as `agentTelemetryId()` (`src/shared/telemetry-agent.ts`): its built-in id or `custom`, never its name, which the user types for a built-in agent too. No project, task or column id goes into an event: it identifies one project for good; a custom column is `custom` |
 
 **Adding anything?** State which of the two rules is at risk and how the change meets it, and cover it with a test that fails when the protection is removed. A comment claiming a field is masked is not evidence.
 

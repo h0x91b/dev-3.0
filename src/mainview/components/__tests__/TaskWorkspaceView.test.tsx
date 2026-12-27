@@ -25,7 +25,6 @@ vi.mock("../../analytics", () => ({
 	trackDiffView: vi.fn(),
 	trackEvent: vi.fn(),
 	trackPageView: vi.fn(),
-	agentNameFromId: vi.fn(() => "unknown"),
 }));
 
 // Tracks TaskTerminal mount lifecycle so the `key={taskId}` regression

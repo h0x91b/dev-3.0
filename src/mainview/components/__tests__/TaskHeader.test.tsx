@@ -66,7 +66,6 @@ vi.mock("../../rpc", () => ({
 
 vi.mock("../../analytics", () => ({
 	trackEvent: vi.fn(),
-	agentNameFromId: vi.fn(() => "unknown"),
 }));
 
 vi.mock("../../utils/confirmTaskCompletion", () => ({
@@ -994,7 +993,7 @@ describe("TaskHeader", () => {
 				});
 			});
 			expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: updatedTask });
-			expect(mockedTrackEvent).toHaveBeenCalledWith("task_renamed", { project_id: "p1" });
+			expect(mockedTrackEvent).toHaveBeenCalledWith("task_renamed");
 		});
 	});
 });

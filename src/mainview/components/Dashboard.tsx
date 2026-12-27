@@ -128,7 +128,7 @@ function Dashboard({
 		try {
 			await api.request.removeProject({ projectId });
 			dispatch({ type: "removeProject", projectId });
-			trackEvent("project_removed", { project_id: projectId });
+			trackEvent("project_removed");
 		} catch (err) {
 			toast.error(t("dashboard.failedRemove", { error: String(err) }), { projectId });
 		}

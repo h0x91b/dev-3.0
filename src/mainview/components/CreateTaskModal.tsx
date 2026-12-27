@@ -508,7 +508,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				updated = await api.request.setTaskEpic({ projectId: draftTask.projectId, taskId: draftTask.id, epicId });
 			}
 			dispatch({ type: "updateTask", task: updated });
-			trackEvent("task_edited", { project_id: project.id, source: keepDraft ? "draft_save" : "draft_promote" });
+			trackEvent("task_edited", { source: keepDraft ? "draft_save" : "draft_promote" });
 			posthog.capture("task_edited", { source: keepDraft ? "draft_save" : "draft_promote" });
 			if (mode === "run" && onCreateAndRun) {
 				onCreateAndRun(updated, project);
@@ -583,7 +583,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				toast.error(t("kanban.createdButFollowUpFailed", { error: String(followUpError) }), { taskId: created.id });
 			}
 			trackEvent("task_created", {
-				project_id: project.id,
 				...(mode === "run" ? { source: "create_and_run" } : {}),
 				...(mode === "scratch" ? { source: "scratch" } : {}),
 				...(mode === "draft" ? { source: "draft" } : {}),

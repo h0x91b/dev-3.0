@@ -38,7 +38,6 @@ vi.mock("../../utils/confirmTaskCompletion", async (importOriginal) => ({
 
 vi.mock("../../analytics", () => ({
 	trackEvent: vi.fn(),
-	agentNameFromId: vi.fn(() => "unknown"),
 }));
 
 const terminalViewMockHandle = { sendInput: vi.fn(), paste: vi.fn(), submit: vi.fn(), focus: vi.fn(), blur: vi.fn(), claimWriter: vi.fn(), scrollToBottom: vi.fn() };

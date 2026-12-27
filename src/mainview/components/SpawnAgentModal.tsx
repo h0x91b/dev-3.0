@@ -18,6 +18,7 @@ import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { trackAgentLaunched, trackEvent } from "../analytics";
+import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import AgentConfigPicker from "./AgentConfigPicker";
@@ -351,7 +352,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			...(nextInstruction ? { prompt: nextInstruction } : {}),
 		});
 		if (existing) toast.info(t("harness.migrateAlready"), { taskId: task.id });
-		trackEvent("migrate_to_dev3", { project_id: project.id, existing: !!existing });
+		trackEvent("migrate_to_dev3", { existing: !!existing });
 		spawnedRef.current = true;
 		requestComposerEntry(harnessConversationKey(task.id, chatId));
 		focusHarnessChat(task.id, chatId, existing ? undefined : nextInstruction);
@@ -421,7 +422,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 				toast.success(t("spawnAgent.handoffSent"));
 			}
 			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceNotClosed"));
-			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
+			trackEvent("spawn_extra_agent", { agent_id: agentId ? agentTelemetryId(agentId) : "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
 			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;
 			// The terminal holds this until the new pane is attachable, then types

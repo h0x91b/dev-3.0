@@ -21,7 +21,7 @@ import { statusKey } from "./i18n/status";
 import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
-import { trackPageView, trackEvent, registerAgents } from "./analytics";
+import { trackPageView, trackEvent } from "./analytics";
 import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
@@ -3353,12 +3353,6 @@ function App() {
 		window.addEventListener("rpc:openCreateTaskModal", onOpenCreateTaskModal);
 		return () => window.removeEventListener("rpc:openCreateTaskModal", onOpenCreateTaskModal);
 	}, [openCreateTaskModal]);
-
-	// Register agents with analytics so events like `task_moved` can carry a
-	// human-readable agent name, re-registering when a preset is renamed.
-	useEffect(() => {
-		if (agents.length > 0) registerAgents(agents);
-	}, [agents]);
 
 	useEffect(() => {
 		function onOpenAddProjectModal() {

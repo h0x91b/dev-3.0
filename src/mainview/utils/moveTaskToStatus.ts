@@ -1,7 +1,8 @@
 import type { Dispatch } from "react";
 import { api } from "../rpc";
 import { toast } from "../toast";
-import { trackEvent, agentNameFromId } from "../analytics";
+import { trackEvent } from "../analytics";
+import { agentTelemetryId } from "../../shared/telemetry-agent";
 import posthog from "../posthog";
 import { confirmTaskCompletion } from "./confirmTaskCompletion";
 import { confirmTaskReset } from "./confirmTaskReset";
@@ -151,7 +152,7 @@ export async function resetTaskToTodoWithConsent({
 		if (keptBranches.length > 0) {
 			toast.info(t("task.resetKeptBranches", { branches: keptBranches.map((branch) => branch.name).join(", ") }), { taskId: task.id });
 		}
-		trackEvent("task_moved", { from_status: task.status, to_status: "todo", agent_name: agentNameFromId(task.agentId) });
+		trackEvent("task_moved", { from_status: task.status, to_status: "todo", agent_name: agentTelemetryId(task.agentId) });
 		posthog.capture("task_moved", { from_status: task.status, to_status: "todo" });
 		onSuccess?.();
 		return "reset";
@@ -273,7 +274,7 @@ export async function moveTaskToStatus({
 			updated = await api.request.moveTask({ taskId: task.id, projectId: project.id, newStatus, force: true, clientPlayedSound, ...soundBatch, approvedAttachedRepo });
 		}
 		dispatch({ type: "updateTask", task: updated });
-		trackEvent("task_moved", { from_status: fromStatus, to_status: newStatus, agent_name: agentNameFromId(task.agentId) });
+		trackEvent("task_moved", { from_status: fromStatus, to_status: newStatus, agent_name: agentTelemetryId(task.agentId) });
 		posthog.capture("task_moved", { from_status: fromStatus, to_status: newStatus });
 		// A non-terminal move can still be reverted, so it leaves the screen only once confirmed.
 		if (!terminal && !ACTIVE_STATUSES.includes(newStatus)) announceTaskClosed(task.id);

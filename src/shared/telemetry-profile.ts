@@ -20,7 +20,7 @@ export interface TelemetryProfile {
 	installType: string;
 	/** Backend NEW tasks get on this machine: `tmux` or `native`. */
 	terminalBackend: string;
-	/** The agent preset new tasks launch with, by name (`claude`, `codex`, …). */
+	/** The agent preset new tasks launch with, as `agentTelemetryId` names it. */
 	defaultAgent: string;
 	projectCountBucket: string;
 	taskCountBucket: string;

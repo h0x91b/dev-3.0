@@ -66,7 +66,7 @@ vi.mock("../../rpc", () => ({
 		},
 	},
 }));
-vi.mock("../../analytics", () => ({ trackEvent: vi.fn(), agentNameFromId: vi.fn(() => "unknown") }));
+vi.mock("../../analytics", () => ({ trackEvent: vi.fn() }));
 
 /** Anything that reaches it escaped the slot: the host surface itself went down. */
 class EscapeBoundary extends Component<{ children: ReactNode }, { escaped: boolean }> {

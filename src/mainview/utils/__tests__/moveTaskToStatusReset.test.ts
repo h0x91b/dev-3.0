@@ -5,7 +5,7 @@ vi.mock("../../rpc", () => ({
 	api: { request: { moveTask: vi.fn(), resetTaskToTodo: vi.fn() } },
 }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
-vi.mock("../../analytics", () => ({ trackEvent: vi.fn(), agentNameFromId: vi.fn(() => "unknown") }));
+vi.mock("../../analytics", () => ({ trackEvent: vi.fn() }));
 vi.mock("../../posthog", () => ({ default: { capture: vi.fn() } }));
 vi.mock("../confirmTaskCompletion", () => ({ confirmTaskCompletion: vi.fn().mockResolvedValue(true) }));
 vi.mock("../confirmTaskReset", () => ({ confirmTaskReset: vi.fn() }));

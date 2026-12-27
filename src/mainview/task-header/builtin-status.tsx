@@ -8,7 +8,8 @@ import { api } from "../rpc";
 import { useT, type TranslationKey } from "../i18n";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
-import { trackEvent, agentNameFromId } from "../analytics";
+import { trackEvent } from "../analytics";
+import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { moveTaskToStatus } from "../utils/moveTaskToStatus";
 import { getStatusLabel } from "../utils/statusLabel";
 import { useIncludeTestsInDiff } from "../utils/includeTestsInDiff";
@@ -238,7 +239,7 @@ function StatusItem() {
 		try {
 			const updated = await api.request.moveTaskToCustomColumn({ taskId: task.id, projectId: project.id, customColumnId });
 			dispatch({ type: "updateTask", task: updated });
-			trackEvent("task_moved", { from_status: task.status, to_status: `custom:${customColumnId}`, agent_name: agentNameFromId(task.agentId) });
+			trackEvent("task_moved", { from_status: task.status, to_status: "custom", agent_name: agentTelemetryId(task.agentId) });
 		} catch (err) {
 			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
 		}

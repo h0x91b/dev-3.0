@@ -134,7 +134,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 				try {
 					await api.request.deleteTask({ taskId: task.id, projectId: project.id });
 					dispatch({ type: "removeTask", taskId: task.id });
-					trackEvent("task_deleted", { project_id: project.id });
+					trackEvent("task_deleted");
 				} catch (err) {
 					toast.error(t("task.failedDelete", { error: String(err) }), { taskId: task.id });
 				}
