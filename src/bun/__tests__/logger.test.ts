@@ -6,13 +6,15 @@ const mkdirSync = vi.fn();
 const readdirSync = vi.fn();
 const unlinkSync = vi.fn();
 vi.mock("node:fs", () => ({
+	// The other thread that never gets to finish: the app is gone first.
+	appendFile: () => {},
 	appendFileSync: (...args: unknown[]) => appendFileSync(...args),
 	mkdirSync: (...args: unknown[]) => mkdirSync(...args),
 	readdirSync: (...args: unknown[]) => readdirSync(...args),
 	unlinkSync: (...args: unknown[]) => unlinkSync(...args),
 }));
 
-import { createLogger, getLogPath, setMinLevel } from "../logger";
+import { createLogger, getLogPath, setMinLevel, writeLogOffThread, writeLogOnTheSpot } from "../logger";
 
 describe("test-run log isolation (regression: fake ERROR/WARN pollution)", () => {
 	// The whole suite runs under vitest (VITEST=true), so the live logger sink
@@ -70,3 +72,15 @@ describe("diagnostic payload safety", () => {
 	});
 });
 
+
+it("puts the last lines of a quit on disk before the app is gone, with those still on their way", () => {
+	writeLogOffThread();
+	const log = createLogger("quit");
+	log.info("under way");
+	log.info("waiting");
+	appendFileSync.mockClear();
+	writeLogOnTheSpot();
+	log.info("quitting");
+	const written = appendFileSync.mock.calls.map((call) => String(call[1])).join("");
+	expect(written.match(/under way|waiting|quitting/g)).toEqual(["under way", "waiting", "quitting"]);
+});

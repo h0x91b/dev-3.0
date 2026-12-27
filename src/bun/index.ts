@@ -52,7 +52,7 @@ import { handleNotificationClick } from "./notification-click";
 import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
 import { parseDeepLink } from "../shared/deep-link";
-import { createLogger, getLogPath, writeLogOffThread } from "./logger";
+import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
 import { redirectHostStderr, scheduleReportPreviousHostCrashes } from "./host-crash-capture";
 import { dropTaskEnvFromOsLaunch, readParentPid } from "./launch-origin";
 import { writeAppReadyMarker } from "./app-ready-marker";
@@ -176,6 +176,7 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	});
 	if (handoff.takenOverBy) {
 		log.info("A running instance opened its window for this launch - exiting", { endpoint: handoff.takenOverBy });
+		writeLogOnTheSpot();
 		await hardExit(0);
 	}
 	if (handoff.conflicts.length > 0 && process.platform === "darwin") {
@@ -917,6 +918,7 @@ setOnPaneKilled((taskId) => {
 void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 function runGlobalQuitCleanup(): void {
+	writeLogOnTheSpot();
 	restartGate.commitPaused();
 	recordHarnessQuit();
 	noteHarnessQuit(isUpdateRelaunch() ? "app-update" : "app-quit");

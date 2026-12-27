@@ -31,7 +31,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
-import { createLogger, getLogPath, writeLogOffThread } from "./logger";
+import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
 import { ensureDev3CliSymlink } from "./cli-self-install";
@@ -664,6 +664,7 @@ function shutdown(signal: string): void {
 		return;
 	}
 	shuttingDown = true;
+	writeLogOnTheSpot();
 	restartGate.commitPaused();
 	recordHarnessQuit();
 	noteHarnessQuit("app-quit");
