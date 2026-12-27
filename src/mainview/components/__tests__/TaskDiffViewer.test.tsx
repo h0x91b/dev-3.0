@@ -717,12 +717,12 @@ describe("TaskDiffViewer", () => {
 		expect(screen.getByTestId("mock-widget").querySelector(".dev3-inline-comment--composer")).not.toBeNull();
 
 		await fillText(user,
-			screen.getByPlaceholderText("Leave a comment on this line..."),
+			screen.getByPlaceholderText("Leave a comment..."),
 			longComment,
 		);
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
-		expect(screen.queryByPlaceholderText("Leave a comment on this line...")).not.toBeInTheDocument();
+		expect(screen.queryByPlaceholderText("Leave a comment...")).not.toBeInTheDocument();
 		expect(screen.getByText(longComment)).toBeInTheDocument();
 		expect(screen.getByText("New line 1")).toBeInTheDocument();
 		expect(document.querySelector(".dev3-inline-comment--thread")).not.toBeNull();
@@ -806,7 +806,7 @@ describe("TaskDiffViewer", () => {
 		await screen.findAllByTestId("mock-diff");
 		const appSection = document.querySelector('[data-file-id="src/app.ts"]') as HTMLElement;
 		await user.click(within(appSection).getByRole("button", { name: "Open inline comment composer" }));
-		await fillText(user,screen.getByPlaceholderText("Leave a comment on this line..."), "Rename this callback.");
+		await fillText(user,screen.getByPlaceholderText("Leave a comment..."), "Rename this callback.");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		const thread = screen.getByTestId("inline-comment-thread");
@@ -1053,7 +1053,7 @@ describe("TaskDiffViewer", () => {
 		expect(screen.queryByTestId("review-reset-button")).not.toBeInTheDocument();
 
 		await user.click(within(diffs[0]).getByRole("button", { name: "Open inline comment composer" }));
-		await fillText(user,screen.getByPlaceholderText("Leave a comment on this line..."), "kill me");
+		await fillText(user,screen.getByPlaceholderText("Leave a comment..."), "kill me");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		await waitFor(() => {
@@ -1103,7 +1103,7 @@ describe("TaskDiffViewer", () => {
 
 		const diffs = await screen.findAllByTestId("mock-diff");
 		await user.click(within(diffs[0]).getByRole("button", { name: "Open inline comment composer" }));
-		await fillText(user,screen.getByPlaceholderText("Leave a comment on this line..."), "send me");
+		await fillText(user,screen.getByPlaceholderText("Leave a comment..."), "send me");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		await waitFor(() => {

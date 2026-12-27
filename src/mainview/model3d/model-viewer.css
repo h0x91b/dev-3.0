@@ -17,15 +17,18 @@
 	position: absolute;
 	inset: 0;
 	display: grid;
-	grid-template: 24% 1fr 24% / 24% 1fr 24%;
+	/* Not a bare `1fr`: it grows to a long name, and the edges beside it leave their places. */
+	grid-template: 24% minmax(0, 1fr) 24% / 24% minmax(0, 1fr) 24%;
 	background: rgb(var(--surface-overlay) / 0.94);
 	color: rgb(var(--text-primary));
 	box-shadow: inset 0 0 0 1px rgb(var(--text-primary) / 0.45);
 }
 
+/* Flex, not grid: a name wider than its cell then hangs over both sides alike. */
 .view-cube-side {
-	display: grid;
-	place-items: center;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	cursor: pointer;
 	font-size: 13px;
 	font-weight: 600;

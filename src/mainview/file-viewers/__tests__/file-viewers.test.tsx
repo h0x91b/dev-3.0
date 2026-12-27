@@ -113,7 +113,7 @@ describe("fileViewers slot", () => {
 		range.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 10, right: 10, width: 10, height: 10, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 		fireEvent.mouseUp(screen.getByTestId("csv-table"));
 		await user.click(await screen.findByTestId("file-preview-comment-selection"));
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Check totals");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "Check totals");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 		expect(api.request.addReviewComment).toHaveBeenCalledWith(expect.objectContaining({
 			comment: expect.objectContaining({ anchor: { kind: "file-range", path: "/wt/data.csv", startLine: 2, endLine: 3, excerpt: "1,2\n3,4" } }),
