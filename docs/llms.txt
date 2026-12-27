@@ -1,13 +1,14 @@
 # dev-3.0
 
-> Mission control for the One Person Studio — a Kanban-first desktop cockpit for running a fleet of AI coding agents (Claude Code, Codex, Gemini CLI, opencode, any CLI tool) in parallel. Each task gets an isolated git worktree, a tmux session and a real terminal. Runs as a native desktop app on macOS, Linux and Windows, or headless on any server with the full UI served to a browser (`dev3 remote`). Free and open source, Apache 2.0.
+> Mission control for the One Person Studio — a Kanban-first desktop cockpit for running a fleet of AI coding agents (Claude Code, Codex, Gemini CLI, opencode, any CLI tool) in parallel. Each task gets an isolated git worktree, a tmux session and a real terminal. Runs as a native desktop app on macOS, Linux and Windows, or headless on macOS and Linux with the full UI served to a browser (`dev3 remote`). Free and open source, Apache 2.0.
 
 ## Install
 
 - [Agent install instructions](https://dev3.h0x91b.com/ai-install.txt): a self-contained brief an AI coding agent can follow to install dev-3.0 on the user's machine
 - [Latest release](https://github.com/h0x91b/dev-3.0/releases/latest): DMG for macOS (Apple Silicon & Intel), a zip for Windows x64, CLI tarballs for macOS and Linux.
-- macOS: `brew tap h0x91b/dev3 && brew install --cask dev3`
-- Linux: `brew tap h0x91b/dev3 && brew install h0x91b/dev3/dev3` then `dev3 remote`
+- macOS: `brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install --cask dev3`
+- Linux (x64 and arm64): `brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install h0x91b/dev3/dev3`, then `dev3 gui` for the desktop app or `dev3 remote` for the UI in a browser
+- `brew trust` is required on Homebrew 6.0+; older versions do not have the command, so skip it there
 - Windows x64: download and extract [`stable-win-x64-dev-3.0.zip`](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip), then run `bin\launcher.exe`
 
 ## Docs
