@@ -59,10 +59,10 @@ export class HarnessWorkerPool {
 		return this.slots.length;
 	}
 
-	/** The JS heap of each living worker, garbage included. */
-	get heapsMb(): number[] {
+	/** The JS heap of each living worker, garbage included. `here`: only of those that run in dev3's own process. */
+	heapsMb(here = false): number[] {
 		this.prune();
-		return [...this.slots.map(({ worker }) => worker), ...this.leaving].map(({ heapMb }) => heapMb);
+		return [...this.slots.map(({ worker }) => worker), ...this.leaving].filter((worker) => !here || worker.runsHere).map(({ heapMb }) => heapMb);
 	}
 
 	setMax(max: number, maxStarting: number = MAX_STARTING_WORKERS): void {

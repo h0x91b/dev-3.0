@@ -40,6 +40,7 @@ export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
 export const USAGE_LIMITS_EVENT = "dev3_usage_limits";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
+import type { StallReport } from "../loop-watch";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -424,6 +425,8 @@ export type WorkerToHost =
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4) and its JS heap, garbage included. */
 	| { type: "heartbeat"; at: number; heapMb: number }
 	| ({ type: "session-opened"; runId: string } & HarnessSessionCost)
+	/** The worker's thread was held up; `from` and `to` by the clock. */
+	| { type: "stall"; report: StallReport; from: number; to: number }
 	| { type: "stats"; stats: HarnessWorkerStats }
 	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string }
 	| { type: "sign-in-providers"; requestId: string; providers?: HarnessSignInProvider[]; error?: string }

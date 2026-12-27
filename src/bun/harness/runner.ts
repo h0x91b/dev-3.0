@@ -12,7 +12,7 @@ import { configureHarnessProcess } from "./harness-thread";
 import { markDev3HostThread } from "./lock";
 import { createLogger } from "../logger";
 import { noteOutputFile } from "../leftover-sweep";
-import { logSessionOpened, workerHealthLog } from "./worker-health-log";
+import { logSessionOpened, logWorkerStall, workerHealthLog } from "./worker-health-log";
 import { HarnessWorkerPool, MAX_HARNESS_WORKERS, MAX_STARTING_WORKERS } from "./worker-pool";
 
 const log = createLogger("harness");
@@ -110,6 +110,7 @@ function spawnWorker(account: HarnessAccount): HarnessAccountWorker {
 		pool,
 		onCatalogError: logCatalogError,
 		onHealth: workerHealthLog(),
+		onStall: logWorkerStall,
 		onSessionOpened: logSessionOpened,
 		onOutputFile: (path) => void noteOutputFile(path),
 	});
@@ -154,9 +155,10 @@ export function liveHarnessWorkerCount(): number {
 	return pool.size;
 }
 
-export function harnessWorkerHeapsMb(): number[] {
-	return pool.heapsMb;
-}
+export const harnessWorkerHeapsMb = (): number[] => pool.heapsMb();
+
+/** Of the workers in dev3's own process: none while they run in the harness process. */
+export const harnessWorkerHeapsHereMb = (): number[] => pool.heapsMb(true);
 
 /** Ends every account worker; their live turns resolve `interrupted` with `reason`. */
 export async function stopAllHarnessWorkers(reason: string): Promise<void> {

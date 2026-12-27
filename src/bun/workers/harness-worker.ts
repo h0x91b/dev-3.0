@@ -50,6 +50,8 @@ import type { HarnessCommandCall, HarnessCommandReply } from "../harness/backgro
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
+import { watchLoop } from "../loop-watch";
+import { SAMPLE_WORKER_MS, sampleThisThread, type TakeStallFunctions } from "../stall-functions";
 
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
@@ -279,6 +281,14 @@ process.on("unhandledRejection", (reason) =>
 
 // The host judges liveness by these stamps (design n4): a frozen worker stops sending them.
 setInterval(() => post({ type: "heartbeat", at: Date.now(), heapMb: Math.round(process.memoryUsage().heapUsed / 1_048_576) }), HEARTBEAT_INTERVAL_MS);
+
+let functions: TakeStallFunctions | null = null;
+void sampleThisThread(SAMPLE_WORKER_MS).then((take) => (functions = take));
+watchLoop((report, from, to) => post({ type: "stall", report, from, to }), () => {
+	// Bun has it from 1.4 on, and a source checkout may run an older one.
+	const used = process.threadCpuUsage?.();
+	return used ? { cpuMs: (used.user + used.system) / 1_000 } : null;
+}, () => functions);
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 

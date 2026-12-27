@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("../harness/runner", () => ({ harnessWorkerHeapsMb: () => [] }));
+import { describe, expect, it } from "vitest";
 import { memoryFacts } from "../memory-log";
 
 const MB = 1_048_576;

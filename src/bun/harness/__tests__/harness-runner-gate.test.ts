@@ -50,7 +50,7 @@ vi.mock("node:worker_threads", () => ({
 
 const noted = vi.hoisted(() => ({ files: [] as string[], sessions: [] as unknown[][] }));
 vi.mock("../../leftover-sweep", () => ({ noteOutputFile: (path: string) => noted.files.push(path) }));
-vi.mock("../worker-health-log", () => ({ logSessionOpened: (...facts: unknown[]) => noted.sessions.push(facts), logWorkerStarted: () => {}, workerHealthLog: () => () => {} }));
+vi.mock("../worker-health-log", () => ({ logSessionOpened: (...facts: unknown[]) => noted.sessions.push(facts), logWorkerStarted: () => {}, logWorkerStall: () => {}, workerHealthLog: () => () => {} }));
 const extensionListeners = vi.hoisted(() => new Set<() => void>());
 vi.mock("../../extensions", () => ({
 	onExtensionsStateChanged: (listener: () => void) => {

@@ -11,6 +11,8 @@ import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../.
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { Worker } from "node:worker_threads";
+import type { StallReport } from "../loop-watch";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
 import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -95,6 +97,16 @@ export interface HarnessChatNote {
 	runningForMs: number;
 }
 
+/** A worker's thread was held up for a moment: only its own chats waited. */
+export interface HarnessWorkerStall {
+	accountId: string;
+	report: StallReport;
+	from: number;
+	to: number;
+	loadingCode: boolean;
+	chats: { taskId: string; runId: string; lastStep: string | null }[];
+}
+
 /** What the app log says of a worker that fell silent, and of how that ended. */
 export interface HarnessWorkerNote {
 	/** `chat-stopped`: the user's Stop, or a deadline, ended one chat of a silent worker. */
@@ -140,6 +152,7 @@ export interface HarnessAccountWorkerOptions {
 	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
 	onCatalogError?: (reason: string) => void;
 	onHealth?: (note: HarnessWorkerNote) => void;
+	onStall?: (stall: HarnessWorkerStall) => void;
 	onSessionOpened?: (chat: { taskId: string; runId: string }, cost: HarnessSessionCost) => void;
 	/** pi kept a command's full output in this file. */
 	onOutputFile?: (path: string) => void;
@@ -266,6 +279,8 @@ export class HarnessAccountWorker {
 	private readonly live = new Map<string, LiveTurn>();
 	/** Its JS heap at the last heartbeat, garbage included. */
 	heapMb = 0;
+	/** In dev3's own process, not in the harness process. */
+	readonly runsHere: boolean;
 	private exited = false;
 	private stopping = false;
 	private stopped: Promise<void> | null = null;
@@ -321,6 +336,7 @@ export class HarnessAccountWorker {
 			workerData,
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
 		});
+		this.runsHere = this.worker instanceof Worker;
 		this.worker.on("message", (message: WorkerToHost) => traceBlocking(message.type === "event" ? "harness event" : "harness message", () => {
 			this.heard();
 			if (message.type === "heartbeat") this.heapMb = message.heapMb;
@@ -329,6 +345,10 @@ export class HarnessAccountWorker {
 				const taskId = message.runId && this.live.get(message.runId)?.taskId;
 				if (message.state !== "started") forgetStartedProcess(message.pid);
 				else if (taskId) noteStartedProcess(message.pid, taskId);
+			}
+			else if (message.type === "stall") {
+				const { type: _type, ...stall } = message;
+				options.onStall?.({ ...stall, accountId: this.accountId, loadingCode: this.codeLoads > 0, chats: [...this.live].map(([runId, turn]) => ({ taskId: turn.taskId, runId, lastStep: turn.lastStep })) });
 			}
 			else if (message.type === "session-opened") {
 				const { type: _type, runId, ...cost } = message;

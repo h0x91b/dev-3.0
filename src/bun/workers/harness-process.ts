@@ -6,10 +6,15 @@ import { Worker } from "node:worker_threads";
 import type { FlagRef, HarnessThreadOptions, LinkToProcess, ProcessToLink } from "../harness/process-protocol";
 import { fedCall } from "../harness/process-protocol";
 import { newFlag } from "../harness/shared-flag";
+import { startLoopMonitor } from "../loop-monitor";
+import { startMemoryLog } from "../memory-log";
+import { bindThreadScheduling } from "../thread-scheduling";
 
 const FEED_READ_MS = 20;
 
 const threads = new Map<number, Worker>();
+/** By worker thread, from its heartbeats, MB. */
+const heaps = new Map<number, number>();
 const flags = new Map<string, Int32Array>();
 interface Feed {
 	channel: BroadcastChannel;
@@ -44,7 +49,8 @@ function withFlags(message: { op: string; request?: Record<string, unknown> }): 
 function start(thread: number, path: string, options: HarnessThreadOptions): void {
 	const worker = new Worker(path, options);
 	threads.set(thread, worker);
-	worker.on("message", (value: { type: string; runId?: string }) => {
+	worker.on("message", (value: { type: string; runId?: string; heapMb?: number }) => {
+		if (value.type === "heartbeat") heaps.set(thread, value.heapMb ?? 0);
 		if (value.type === "result") dropFlags(`${thread}/${value.runId}/`);
 		const fed = fedCall(value);
 		if (fed) {
@@ -57,6 +63,7 @@ function start(thread: number, path: string, options: HarnessThreadOptions): voi
 	worker.on("error", (error) => send({ type: "thread", thread, event: "error", value: String((error as Error)?.stack ?? error) }));
 	worker.on("exit", () => {
 		threads.delete(thread);
+		heaps.delete(thread);
 		dropFlags(`${thread}/`);
 		send({ type: "thread", thread, event: "exit" });
 	});
@@ -106,3 +113,5 @@ process.on("message", (message: LinkToProcess) => {
 });
 
 send({ type: "ready" });
+void bindThreadScheduling().then((scheduling) => startLoopMonitor(scheduling, "harness-loop"));
+startMemoryLog(() => [...heaps.values()], "harness-memory");
