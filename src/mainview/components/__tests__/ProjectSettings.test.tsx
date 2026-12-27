@@ -576,6 +576,7 @@ describe("column agent's AWS profile", () => {
 		const user = userEvent.setup();
 		Object.assign(api.request, {
 			listAwsProfiles: vi.fn().mockResolvedValue({ profiles: [{ name: "team" }] }),
+			listBedrockAccounts: vi.fn().mockResolvedValue([]),
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
 			updateCustomColumn: vi.fn(async ({ columnId, projectId: _project, ...patch }) => ({ id: columnId, ...patch })),
 			// The host pushes the agents that carry the profile, then answers.
