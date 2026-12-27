@@ -45,7 +45,7 @@ import { holdToSubscription } from "./account-model";
 import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, OWN_TASK_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, OWN_TASK_EXTENSION, START_JOB_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -83,6 +83,7 @@ import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hos
 import { decisionExtension } from "./decision-tool";
 import { taskQuestionExtension } from "./task-question-tool";
 import { ownTaskExtension } from "./own-task-tool";
+import { startJobExtension } from "./start-job-tool";
 import { type HarnessTopicHost, topicExtension } from "./topic-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
@@ -1043,6 +1044,7 @@ export function startHarnessTurn(
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
 				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic) }] : []),
 				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
+				...(request.startsJobs && callTopic && !request.subagent && !request.compact ? [{ name: START_JOB_EXTENSION, factory: startJobExtension(callTopic) }] : []),
 				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact

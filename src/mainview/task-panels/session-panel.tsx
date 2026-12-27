@@ -26,6 +26,8 @@ import { FailedLine, Section } from "./panel-cards";
 import { APPROVAL_DECISION, focusDecisionCard, PAYMENT_DECISION, questionDecision, showDecision, taskApprovalDecision } from "../harness/DecisionDock";
 import { waitingCardText } from "../harness/WaitingLine";
 import { useTaskApprovals } from "../harness/task-approvals";
+import { revealJobCard, useCoordinatorJobs } from "../harness/JobCard";
+import type { CoordinatorJob } from "../../shared/coordinator-jobs";
 import { revealWaitingCard, useWaitingCards } from "../harness/waiting-cards";
 import type { TaskApproval } from "../../shared/task-approvals";
 import type { WaitingCard } from "../../shared/waiting-cards";
@@ -93,7 +95,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const cards = useWaitingCards(task.projectId, taskId);
 	const asked = useTaskApprovals(task.projectId, taskId);
-	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length + asked.length > 0;
+	const failed = useCoordinatorJobs(task.projectId, taskId).filter((job) => job.state === "failed");
+	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length + asked.length + failed.length > 0;
 	useCoordinatorQuestions();
 	const topics = coordinatorTopics(task, taskId);
 	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
@@ -105,7 +108,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} asked={asked} topics={topics} />
+					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} asked={asked} failed={failed} topics={topics} />
 				)}
 				{waitsOnUser && since}
 				{conversation?.questions.decided && <OwnDecisionHistory decided={conversation.questions.decided} projectId={task.projectId} taskId={taskId} />}
@@ -130,6 +133,7 @@ const ICONS = {
 	shield: "shield-question",
 	send: "send-horizontal",
 	question: "askBubble",
+	failed: "triangle-alert",
 } as const;
 
 function RowIcon({ name }: { name: keyof typeof ICONS }) {
@@ -239,7 +243,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
-function WaitingSection({ projectId, taskId, conversation, running, cards, asked, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; asked: readonly TaskApproval[]; topics: boolean }) {
+function WaitingSection({ projectId, taskId, conversation, running, cards, asked, failed, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; asked: readonly TaskApproval[]; failed: readonly CoordinatorJob[]; topics: boolean }) {
 	const t = useT();
 	const { shown: open, hold } = useSteadyOrder(conversation?.questions.open ?? [], (question) => question.id);
 	if (!conversation) {
@@ -251,7 +255,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, asked
 	}
 	const { queued } = conversation;
 	const approval = waitingApproval(conversation);
-	const pending = pendingDecisions(conversation) + cards.length + asked.length;
+	const pending = pendingDecisions(conversation) + cards.length + asked.length + failed.length;
 	// In the order of the bar above the composer: a permission request runs out, an unsent message waits for good.
 	const rowsOf = (kind: WaitingCard["kind"], icon: "shield" | "send") => cards.filter((card) => card.kind === kind).map((card) => (
 		<RowLink
@@ -290,6 +294,14 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, asked
 					showDecision(taskId, taskApprovalDecision(each));
 				}} icon="shield" testId="session-task-approval" title={each.task.title}>
 					<span className="min-w-0 truncate">{t("waitingCards.permission", { task: `#${each.task.seq}` })}<span className="text-fg-3"> · {each.task.title}</span></span>
+				</RowLink>
+			))}
+			{failed.map((job) => (
+				<RowLink key={job.taskId} onClick={() => {
+					showConversation(taskId);
+					revealJobCard(job.taskId);
+				}} icon="failed" testId="session-job-failed" title={job.title}>
+					<span className="min-w-0 truncate">{t("sessionPanel.jobFailed", { task: `#${job.seq}` })}<span className="text-fg-3"> · {job.title}</span></span>
 				</RowLink>
 			))}
 			<div {...hold} className="contents">

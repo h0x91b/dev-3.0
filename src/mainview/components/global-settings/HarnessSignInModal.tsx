@@ -6,6 +6,7 @@ import {
 	type HarnessSignInPrompt,
 	type HarnessSignInState,
 	harnessApiKeyOptions,
+	harnessProviderName,
 	harnessSignInDetail,
 	harnessSignInLabel,
 } from "../../../shared/harness-accounts";
@@ -354,12 +355,18 @@ export default function HarnessSignInModal({
 	initial,
 	account,
 	onClosed,
+	startWith,
+	onSucceeded,
 	t,
 }: {
 	initial: HarnessSignInState;
 	/** The existing account a sign-in is added to; null while adding an account. */
 	account: NamedAccount | null;
 	onClosed: () => void;
+	/** Picked before the dialog opened. */
+	startWith?: { provider: string; method: HarnessSignInMethod } | null;
+	/** The dialog then closes by itself. */
+	onSucceeded?: () => void | Promise<void>;
 	t: TFunction;
 }) {
 	const [state, setState] = useState(initial);
@@ -422,6 +429,23 @@ export default function HarnessSignInModal({
 	};
 	const notice = state.phase === "choose" ? noticeFor : null;
 
+	// Once: Back leads to the full list.
+	const startPending = useRef(startWith ?? null);
+	useEffect(() => {
+		const wanted = startPending.current;
+		if (!wanted || state.phase !== "choose") return;
+		startPending.current = null;
+		if (state.providers.some((entry) => entry.id === wanted.provider && (wanted.method === "oauth" ? entry.oauth : entry.apiKey))) choose(wanted.provider, wanted.method);
+	});
+	const succeededRef = useRef(onSucceeded);
+	succeededRef.current = onSucceeded;
+	useEffect(() => {
+		if (state.phase !== "succeeded" || !succeededRef.current) return;
+		const done = succeededRef.current;
+		closeRef.current();
+		void done();
+	}, [state.phase]);
+
 	function close() {
 		if (closing.current) return;
 		endSession();
@@ -438,7 +462,8 @@ export default function HarnessSignInModal({
 	const provider = state.providers.find((p) => p.id === state.providerId) ?? null;
 	const providerName = provider ? (state.method === "oauth" ? harnessSignInLabel(provider) : provider.apiKey?.name ?? provider.name) : "";
 	// The account's name masks what is personal in it itself.
-	const [titleBefore, titleAfter] = account ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t("harnessSignIn.titleNew"), ""];
+	const mended = account && startWith ? t(startWith.method === "oauth" ? "harnessSignIn.titleAgain" : "harnessSignIn.titleKeyAgain", { name: harnessProviderName(startWith.provider) }) : null;
+	const [titleBefore, titleAfter] = mended ? [mended, ""] : account ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t(onSucceeded ? "firstStart.aiTitle" : "harnessSignIn.titleNew"), ""];
 
 	return createPortal(
 		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim p-4" data-testid="harness-sign-in-modal">
@@ -454,7 +479,7 @@ export default function HarnessSignInModal({
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<h2 id="harness-sign-in-title" className="text-fg text-base font-semibold text-balance min-w-0">
 						{titleBefore}
-						{account ? <HarnessAccountName account={account} /> : null}
+						{account && !mended ? <HarnessAccountName account={account} /> : null}
 						{titleAfter}
 					</h2>
 					<button

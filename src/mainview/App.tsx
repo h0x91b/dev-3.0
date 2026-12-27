@@ -148,6 +148,7 @@ import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
 import TourOverlay from "./components/TourOverlay";
 import { HELP_ATTRACTOR_DISMISS_EVENT, HELP_LINK_ACTION_EVENT, type HelpLinkAction } from "./help";
+import { useFirstStartOpen } from "./components/first-start/open-store";
 import { FIRST_TASK_TOUR_ID, TOUR_START_EVENT, startTour, tourById } from "./tour";
 import { SANDBOX_FIRST_PROMPT } from "../shared/sandbox-prompts";
 import BootstrapScreen, { type BootPhase } from "./components/BootstrapScreen";
@@ -542,6 +543,10 @@ function App() {
 	// ⇧⌘/, Help menu, the ⇧⌘P palette, or a HelpCard "Explain this screen" link.
 	const [helpMode, setHelpMode] = useState(false);
 	const [invitationVisible, setInvitationVisible] = useState(false);
+	const firstStartOpen = useFirstStartOpen();
+	// The chat dev3 opened by itself for the first job: a callout there would lie over the job's own question.
+	const openTaskId = routeTaskId(state.route);
+	const onFirstCoordinator = state.currentProjectTasks.some((task) => task.id === openTaskId && task.quietStart);
 
 	// HelpCard navigation links dispatch a window event (no prop drilling from
 	// arbitrary HelpSpot hosts) — route them to the owning overlays here.
@@ -3694,7 +3699,7 @@ function App() {
 						updateChangelog={updateChangelog}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
-						suppressHelpCallout={invitationVisible}
+						suppressHelpCallout={invitationVisible || firstStartOpen || onFirstCoordinator}
 						tourRunning={!!tour}
 						digitsFollowSpaces={followSpaces}
 					/>

@@ -179,6 +179,7 @@ describe("saveSettings", () => {
 		});
 		const full: Required<GlobalSettings> = {
 			defaultAgentStock: true,
+			firstStartSkipped: true,
 			defaultLaunchAgentId: "builtin-dev3",
 			defaultLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
 			defaultLaunchAccountId: "auto",

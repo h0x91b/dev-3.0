@@ -28,6 +28,7 @@ export const READ_TERMINAL_TOOL = "read_terminal";
 export const TOPIC_EXTENSION = "dev3-topics";
 export const DECISION_EXTENSION = "dev3-own-decisions";
 export const OWN_TASK_EXTENSION = "dev3-own-task";
+export const START_JOB_EXTENSION = "dev3-start-job";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins and the tools
@@ -78,6 +79,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["answer_task_question", `<inline:${DECISION_EXTENSION}>`],
 	// The title, note and labels of the conversation's own task, which the call cannot name: no file, no command, no other task.
 	["describe_task", `<inline:${OWN_TASK_EXTENSION}>`],
+	// A job the host finds in the user's own words of this turn, in a folder where that job asks before each change.
+	["start_job", `<inline:${START_JOB_EXTENSION}>`],
 ]);
 
 export const PARKED_REASON =
@@ -110,7 +113,7 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
-const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "answer_task_question", "describe_task", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);
+const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "answer_task_question", "describe_task", "start_job", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);
 
 /**
  * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,

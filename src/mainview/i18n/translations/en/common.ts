@@ -1047,6 +1047,7 @@ const common = {
 	"sessionPanel.running": "The agent is working",
 	"sessionPanel.queued_one": "{count} message queued",
 	"sessionPanel.queued_other": "{count} messages queued",
+	"sessionPanel.jobFailed": "{task} stopped with an error",
 	"sessionPanel.nothingWaiting": "Nothing is waiting on you",
 	"sessionPanel.loading": "Loading…",
 	"sessionPanel.loadFailed": "Couldn't load the conversation.",

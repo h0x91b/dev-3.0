@@ -88,6 +88,7 @@ export const HELP_TOPICS: HelpTopic[] = [
 	// First-run panel, shown while no git repository has been added yet. Not a
 	// REQUIRED_HELP_SURFACES entry: it is conditional by design, like the memory
 	// pill — but help mode must still be able to explain it while it is there.
+	{ id: "dashboard.first-start", titleKey: "help.dashboard.firstStart.title", bodyKey: "help.dashboard.firstStart.body" },
 	{ id: "dashboard.first-run", titleKey: "help.dashboard.firstRun.title", bodyKey: "help.dashboard.firstRun.body" },
 
 	// ── Task inspector ──

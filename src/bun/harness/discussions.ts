@@ -687,21 +687,37 @@ export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], th
 	return thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
 }
 
-/**
- * The user's words for `quote`, whole ones, written after `since` and read by a run (`unheard`: a notice still on its way).
- * One or two words count only as a whole message or in the question's own `topicId`; `from`: left out when several
- * messages outside that topic hold them.
- */
-export function userWrote(records: readonly LedgerRecord[], quote: string, since: string, unheard: (notice: string) => boolean = () => false, topicId = ""): { words: string; from?: string } | null {
+/** A test for `quote` as whole words, however it is spaced or cased; `short`: one or two words, which many messages hold. */
+function quoteTest(quote: string): { whole: RegExp; short: boolean } | null {
 	const wanted = quote.replace(/^[\p{Quotation_Mark}`\s]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
 	if (wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
 	// "10" is not in "-10", "10.5" or "100".
 	const before = /^\p{N}/u.test(wanted) ? "(?<![-+−–])(?<!\\p{N}[.,])" : "";
 	const after = /\p{N}$/u.test(wanted) ? "(?![.,]\\p{N})" : "";
 	const words = wanted.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-	const whole = new RegExp(`(?<![\\p{L}\\p{N}])${before}${words}(?![\\p{L}\\p{N}])${after}`, "iu");
-	const short = wanted.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length <= 2;
-	const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+	return {
+		whole: new RegExp(`(?<![\\p{L}\\p{N}])${before}${words}(?![\\p{L}\\p{N}])${after}`, "iu"),
+		short: wanted.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length <= 2,
+	};
+}
+
+const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+
+/** Whether one of these messages holds `quote`; one or two words must be the whole message. */
+export function saidIn(messages: readonly string[], quote: string): boolean {
+	const test = quoteTest(quote);
+	return !!test && messages.some((text) => { const found = test.whole.exec(text)?.[0]; return !!found && (!test.short || bare(text) === found); });
+}
+
+/**
+ * The user's words for `quote`, whole ones, written after `since` and read by a run (`unheard`: a notice still on its way).
+ * One or two words count only as a whole message or in the question's own `topicId`; `from`: left out when several
+ * messages outside that topic hold them.
+ */
+export function userWrote(records: readonly LedgerRecord[], quote: string, since: string, unheard: (notice: string) => boolean = () => false, topicId = ""): { words: string; from?: string } | null {
+	const test = quoteTest(quote);
+	if (!test) return null;
+	const { whole, short } = test;
 	const current = currentConversation(records);
 	const runs = noticeRuns(current, new Map(current.flatMap((record) => (record.type === "run-end" ? [[record.runId, record] as const] : []))));
 	const found = discussionThreads(records).flatMap((thread) =>
