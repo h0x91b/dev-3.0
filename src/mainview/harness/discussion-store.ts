@@ -46,7 +46,7 @@ export const isThread = (discussion: HarnessDiscussion, id: string) => discussio
 const busyCards = new Set<string>();
 /** Why a card's last action failed: it shows in a card opened anew too. */
 const draftFailures = new Map<string, string>();
-export function subscribeReplyDrafts(onChange: () => void): () => void {
+export function subscribeDrafts(onChange: () => void): () => void {
 	draftReaders.add(onChange);
 	return () => draftReaders.delete(onChange);
 }

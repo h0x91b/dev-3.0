@@ -264,7 +264,7 @@ describe("a discussion's card", () => {
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps what was written while a send was on its way, after the card was folded and opened again", async () => {
+	it("keeps the field of a reply on its way read-only, also after the card was folded and opened again", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread()] });
 		let deliver = () => {};
@@ -273,17 +273,15 @@ describe("a discussion's card", () => {
 		await user.click(screen.getByTestId("harness-discussion-fold"));
 		await user.click(await screen.findByTestId("harness-discussion-marker"));
 		const field = await screen.findByTestId("harness-discussion-field");
-		await user.type(field, " and second");
+		expect(field).toHaveAttribute("readonly");
+		await user.type(field, "{Enter}");
 		await act(async () => {
 			deliver();
 			await new Promise((done) => setTimeout(done));
 		});
-		expect(field).toHaveValue("and second");
-		await user.type(field, "{Enter}");
-		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2));
-		const [first, second] = request.replyHarnessDiscussion.mock.calls.map(([params]) => params as { text: string; messageId: string });
-		expect(second.text).toBe("and second");
-		expect(second.messageId).not.toBe(first.messageId);
+		expect(field).toHaveValue("");
+		expect(field).not.toHaveAttribute("readonly");
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
 	});
 
 	it("opens a long thread on its last three answers, whole, and shows the rest on one press", async () => {

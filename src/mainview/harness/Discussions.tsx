@@ -8,7 +8,7 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeReplyDrafts } from "./discussion-store";
+import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeDrafts } from "./discussion-store";
 import { sendingUnsent, useAdoptions } from "../unsent-text";
 import { isTouchPrimary } from "../utils/platform";
 import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
@@ -68,7 +68,7 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 
 /** The field of a discussion not sent yet. */
 function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange">) {
-	const text = useSyncExternalStore(subscribeReplyDrafts, () => newDiscussionOf(taskId)?.text ?? "");
+	const text = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.text ?? "");
 	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} />;
 }
 

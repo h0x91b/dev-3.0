@@ -7,7 +7,7 @@ import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
 import { isTouchPrimary } from "../utils/platform";
 import { useChatTextScale } from "./chat-text-size";
-import { claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, subscribeReplyDrafts } from "./discussion-store";
+import { cardBusy, claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, setCardBusy, subscribeDrafts } from "./discussion-store";
 import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
@@ -193,10 +193,11 @@ function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, conte
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
-export function DiscussionForm({ text, onChange, onSend, onCancel, onGrow, fieldRef, placeholder }: { text: string; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
+export function DiscussionForm({ text, sending = false, onChange, onSend, onCancel, onGrow, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);
+	const locked = busy || sending;
 	const [error, setError] = useState<string | null>(null);
 	const errorId = useId();
 	const box = useRef<HTMLDivElement>(null);
@@ -245,7 +246,7 @@ export function DiscussionForm({ text, onChange, onSend, onCancel, onGrow, field
 	}, [fieldRef, fit]);
 	const send = async () => {
 		const own = text.trim();
-		if (!own || inFlight.current) return;
+		if (!own || sending || inFlight.current) return;
 		inFlight.current = true;
 		setBusy(true);
 		setError(null);
@@ -282,20 +283,20 @@ export function DiscussionForm({ text, onChange, onSend, onCancel, onGrow, field
 					rows={1}
 					value={text}
 					maxLength={MAX_DISCUSSION_TEXT_CHARS}
-					readOnly={busy}
+					readOnly={locked}
 					aria-label={t("harness.discussionField")}
 					aria-describedby={error ? errorId : undefined}
 					placeholder={placeholder}
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={onKeyDown}
-					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[52px] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
+					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[56px] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
 					data-own-size=""
 					data-testid="harness-discussion-field"
 				/>
 				<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
 					if (!isTouchPrimary()) fieldRef.current?.focus({ preventScroll: true });
 					void send();
-				}} aria-disabled={busy || !text.trim()} aria-busy={busy} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:-inset-y-1.5 [@media(pointer:coarse)]:after:-start-3 ${PRESS}`} data-testid="harness-discussion-send">
+				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:-inset-y-1.5 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:w-[44px] ${PRESS}`} data-testid="harness-discussion-send">
 					<HarnessIcon name="send-horizontal" className="size-4" />
 				</button>
 			</div>
@@ -340,7 +341,8 @@ function historyStart(messages: readonly HarnessDiscussionMessage[]): number {
 /** One thread: its latest messages and the earlier ones on demand, where the newest one is, a follow-up, Resolve, and the removal that cannot be undone. */
 export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onGrow }: DiscussionCardProps) {
 	const t = useT();
-	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, discussion.id)?.text ?? "");
+	const text = useSyncExternalStore(subscribeDrafts, () => replyDraftOf(taskId, discussion.id)?.text ?? "");
+	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, discussion.id));
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [refused, setRefused] = useState(false);
@@ -430,16 +432,18 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 				<DiscussionForm
 					fieldRef={field}
 					text={text}
+					sending={sending}
 					placeholder={t("harness.discussionReplyPlaceholder")}
 					onChange={onDraft}
 					onGrow={onGrow}
 					onSend={async (words) => {
-						const sent = replyDraftOf(taskId, discussion.id)?.text ?? "";
-						await onSend(words);
-						// Words added after the sent ones stay alone. A longer word in their place is other text, and stays whole.
-						const now = replyDraftOf(taskId, discussion.id)?.text;
-						const added = now?.startsWith(sent) ? now.slice(sent.length) : undefined;
-						if (added !== undefined && !/^\S/.test(added)) onDraft(added.trimStart());
+						setCardBusy(taskId, discussion.id, true);
+						try {
+							await onSend(words);
+							onDraft("");
+						} finally {
+							setCardBusy(taskId, discussion.id, false);
+						}
 					}}
 				/>
 			)}
