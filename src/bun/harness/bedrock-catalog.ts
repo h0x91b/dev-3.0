@@ -7,9 +7,13 @@ import type { CatalogModel, CatalogRuntime } from "./chatgpt-catalog";
 
 export const BEDROCK_PROVIDER = "amazon-bedrock";
 
-/** Each copies a built-in sibling and overrides what differs; only ids verified live on Bedrock Runtime go here. */
+/** Each copies a built-in sibling and overrides what differs; only ids that answered on Bedrock Runtime, or that AWS lists as active, go here. */
 export const BEDROCK_FLOOR_MODELS: readonly { id: string; name: string; from: string }[] = [
 	{ id: "global.openai.gpt-6.3-astra", name: "GPT-6.3 Astra (Global)", from: "global.openai.gpt-6.2-astra" },
+	{ id: "global.anthropic.claude-opus-5-6", name: "Claude Opus 5.6 (Global)", from: "global.anthropic.claude-opus-5-5" },
+	{ id: "global.anthropic.claude-sonnet-5-6", name: "Claude Sonnet 5.6 (Global)", from: "global.anthropic.claude-sonnet-5-5" },
+	{ id: "us.anthropic.claude-opus-5-6", name: "Claude Opus 5.6 (US)", from: "us.anthropic.claude-opus-5-5" },
+	{ id: "us.anthropic.claude-sonnet-5-6", name: "Claude Sonnet 5.6 (US)", from: "us.anthropic.claude-sonnet-5-5" },
 ];
 
 /** pi's Bedrock list plus the floor models it lacks; null when nothing would change. */
