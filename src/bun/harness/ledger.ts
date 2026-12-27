@@ -4,6 +4,7 @@
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
+import type { DecisionKind } from "../../shared/coordinator-autonomy";
 import type { TaskPriority } from "../../shared/types/task-priority";
 import type { KnowledgeLevel } from "../../shared/user-profile";
 import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
@@ -300,7 +301,7 @@ export type LedgerRecord =
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number; priority?: TaskPriority; waits?: string }
 	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
-	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; task?: { seq: number; title: string } }
+	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; kinds: DecisionKind[]; /** The switches in force then. */ setting: { on: DecisionKind[]; board?: true }; task?: { seq: number; title: string } }
 	/** The user saw every decision up to and including `through`. */
 	| { type: "decisions-seen"; at: string; through: string }
 	/** The user asked the agent, in a message of theirs, to undo it. */

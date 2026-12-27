@@ -3,6 +3,7 @@ import { COORDINATOR_QUESTIONS, type CoordinatorQuestions, coordinatorQuestions 
 import { ownHarnessOn } from "../../../shared/own-harness";
 import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
 import type { TFunction, TranslationKey } from "../../i18n";
+import { CoordinatorAutonomySetting } from "../../harness/CoordinatorAutonomy";
 import { SubagentRoleList } from "../../harness/SubagentRoleList";
 import HarnessImageGenSetting from "./HarnessImageGenSetting";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
@@ -40,6 +41,9 @@ export default function Dev3AgentSettingsSection({
 		<SettingsSection title={t("settings.dev3AgentSection")} description={t("settings.dev3AgentSectionDesc")}>
 			<SettingsEntry anchor="harness-response-style">
 				<HarnessResponseStyleSetting t={t} value={globalSettings.harnessResponseStyle} onChange={onResponseStyleChange} />
+			</SettingsEntry>
+			<SettingsEntry anchor="coordinator-autonomy">
+				<CoordinatorAutonomySetting />
 			</SettingsEntry>
 			<SettingsEntry anchor="harness-subagent-roles">
 				<div data-testid="harness-subagent-roles">

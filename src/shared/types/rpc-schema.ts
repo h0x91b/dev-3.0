@@ -36,6 +36,7 @@ import type { TaskPeekSnapshot } from "../task-peek";
 import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
+import type { CoordinatorAutonomyView, DecisionKind } from "../coordinator-autonomy";
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
@@ -1171,6 +1172,13 @@ export type AppRPCSchema = {
 			answerHarnessPayment: {
 				params: { projectId: string; taskId: string; accountId: string; provider: string | null; useKey: boolean };
 				response: HarnessComposerState;
+			};
+			/** What the user lets a coordinator settle itself, for all boards and the boards with their own. */
+			getCoordinatorAutonomy: { params: void; response: CoordinatorAutonomyView };
+			/** Only the interface calls it. `projectId` null: all boards; `kinds` null: that board follows all boards again. */
+			setCoordinatorAutonomy: {
+				params: { projectId: string | null; kinds: DecisionKind[] | null };
+				response: CoordinatorAutonomyView;
 			};
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {

@@ -7,7 +7,9 @@ import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { chatHandoff } from "./harness-chat-store";
 import { dev3AgentProofEnv, harnessSenderEnv, speaksForTask } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
-import { harnessTaskWatchHost, topicsAllowed } from "./harness-task-watch";
+import { harnessTaskWatchHost, taskWatchAllowed, topicsAllowed } from "./harness-task-watch";
+import { autonomyOn, autonomyRules } from "../shared/coordinator-autonomy";
+import { readAutonomy } from "./harness/autonomy-store";
 import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
@@ -70,6 +72,8 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	// The digging rules are here alone: only dev3's own agent has the `subagent` tool they name.
 	// A brief the user wrote governs alone, so nothing built-in is added to it.
 	const builtInRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
+	// The user's own switches, so they stand beside a brief the user wrote too.
+	const autonomy = taskWatchAllowed(task, speaksForTask(task, ownAgent)) ? `\n\n${autonomyRules(autonomyOn(readAutonomy(), project.id).kinds)}` : "";
 	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
@@ -82,6 +86,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: `${builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol}${autonomy}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};
 }

@@ -2038,6 +2038,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								contextTokens={liveContext(usage)?.tokens ?? null}
 								onContextBudget={choice ? onContextBudget : undefined}
 								chat={{ projectId, taskId }}
+								coordinator={composer.coordinator}
 								open={chipOpen}
 								triggerClassName={PILL_HIT_TARGET}
 							/>
