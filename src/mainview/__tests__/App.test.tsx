@@ -30,7 +30,7 @@ vi.mock("../rpc", () => ({
 			getTmuxServerNotice: vi.fn().mockResolvedValue({ versionSkew: null }),
 			restartTmuxServer: vi.fn().mockResolvedValue({ ok: true }),
 			getTmuxRestartImpact: vi.fn().mockResolvedValue({ taskTerminals: 0, otherSessions: 0, working: [] }),
-			checkGhAvailable: vi.fn().mockResolvedValue({ available: true, notInstalled: false }),
+			checkGhAvailable: vi.fn().mockResolvedValue({ available: true, notInstalled: false, needed: true }),
 			getProjects: vi.fn().mockResolvedValue([]),
 			// Opening a project board asks once whether there is anything to import.
 			scanImportableConversations: vi.fn().mockResolvedValue({ conversations: [] }),

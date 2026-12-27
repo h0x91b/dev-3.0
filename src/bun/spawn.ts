@@ -31,6 +31,7 @@
 import { ENV_UNSET } from "../shared/agent-accounts";
 import { isQaScope, qaAgentsFirst, qaScopedCommand } from "../shared/qa-scope";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
+import { GitMissingError, gitInstalled, isApplePlaceholder } from "./git-binary";
 import { DEV3_HOME } from "./paths";
 import { programCrumb, traceBlocking } from "./stall-breadcrumbs";
 import { forgetStartedProcess, noteStartedProcess } from "./started-processes";
@@ -51,8 +52,15 @@ function withDefaults(opts?: any) {
 	};
 }
 
+/** Starting an Apple placeholder would open an install window, so nothing is started at all. */
+function refuseMissingTool(cmd: string[]): void {
+	if (cmd[0] === "git" && !gitInstalled()) throw new GitMissingError();
+	if (isApplePlaceholder(cmd[0])) throw new Error(`${cmd[0]} needs Apple's developer tools`);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
+	refuseMissingTool(cmd);
 	const proc = traceBlocking(`start ${programCrumb(cmd)}`, () => Bun.spawn(qaScopedCommand(cmd), withDefaults(opts)));
 	const taskId = opts?.env?.DEV3_TASK_ID;
 	noteStartedProcess(proc.pid, taskId === process.env.DEV3_TASK_ID ? null : taskId);
@@ -78,6 +86,7 @@ const SLOW_SPAWN_SYNC_MS = 250;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawnSync(cmd: string[], opts?: any) {
+	refuseMissingTool(cmd);
 	const startedAt = Date.now();
 	const result = traceBlocking(`sync ${programCrumb(cmd)}`, () => Bun.spawnSync(qaScopedCommand(cmd), withDefaults(opts)));
 	const elapsedMs = Date.now() - startedAt;

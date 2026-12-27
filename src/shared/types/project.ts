@@ -188,6 +188,8 @@ export interface AddProjectFailure {
 	notGitRepo?: true;
 	/** With `notGitRepo`: the bigger repository the folder sits in. */
 	insideRepo?: string;
+	/** With `notGitRepo`: Git is not installed, so nothing is known about the folder's repository. */
+	gitMissing?: true;
 	/** The folder changed after the user saw the first-version list. */
 	planChanged?: true;
 }
@@ -354,6 +356,9 @@ export function taskProtocolMode(
 ): ProtocolMode {
 	return project.kind !== "virtual" && !taskUsesWorktree(project, task) ? "shared-folder" : "worktree";
 }
+
+/** What every step that needs Git answers on a machine without it. */
+export const GIT_MISSING_ERROR = "Git is not installed on this computer. Install it from https://git-scm.com, then try again";
 
 /** The refusal task creation throws when an own worktree is asked of a folder that is not a repository. */
 export const OWN_WORKTREE_NOT_A_REPO_ERROR = "The project folder is not a git repository, so a task cannot get its own worktree";

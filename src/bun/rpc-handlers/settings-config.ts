@@ -59,13 +59,15 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
 import { dropQueuedAgentMessagePopups, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
 import { pushRestoreSummary } from "./restore-summary";
-import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
+import { binaryCandidatesOnPath, resolveGitPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
 import { harnessReadinessFrom, withDev3Readiness } from "../harness-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
-import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
+import { gitInstalled } from "../git-binary";
+import { livesOnGitHub } from "../github-project";
+import { GIT_MISSING_ERROR, GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
@@ -152,6 +154,7 @@ async function assertGitWorkflowSwitchAllowed(project: Project, next: boolean): 
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) or move them back to To Do before switching the git workflow`);
 	}
+	if (next && !gitInstalled()) throw new Error(GIT_MISSING_ERROR);
 	if (next && !(await git.isGitRepo(project.path))) {
 		throw new Error(GIT_WORKFLOW_NOT_A_REPO_ERROR);
 	}
@@ -892,16 +895,26 @@ export async function resolveTmuxBinaryAtStartup(): Promise<string | undefined> 
 	return chosen;
 }
 
+/** A board that cannot be read counts as a yes: without Git its worktrees would go unchecked. */
+async function someProjectUsesGit(): Promise<boolean> {
+	try {
+		return (await data.loadProjects()).some((project) => !project.deleted && hasGitWorkflow(project));
+	} catch {
+		return true;
+	}
+}
+
 async function checkSystemRequirements(): Promise<RequirementCheckResult[]> {
 	log.info("-> checkSystemRequirements", { PATH: process.env.PATH });
 	const settings = await loadSettings();
-	const results = getSystemRequirements().map((req) => {
+	const gitNeeded = await someProjectUsesGit();
+	const results = getSystemRequirements(process.platform, gitNeeded).map((req) => {
 		const customPath = settings.customBinaryPaths?.[req.id];
 		// tmux ≥ 3.7 has a client busy-spin regression — prefer the bundled
 		// self-contained tmux, then the vendored tmux@3.6 keg, over PATH
 		// (see tmuxSearchPaths in shared-pure.ts and decisions/2026/07/16/bundle-tmux-macos.md).
 		const vendored = req.id === "tmux" ? tmuxSearchPaths() : undefined;
-		const { resolvedPath, customPathError } = resolveBinaryPath(req.id, customPath, vendored);
+		const { resolvedPath, customPathError } = req.id === "git" ? resolveGitPath(customPath) : resolveBinaryPath(req.id, customPath, vendored);
 
 		if (resolvedPath) {
 			log.info(`  ${req.id}: found`, { path: resolvedPath });
@@ -1073,13 +1086,18 @@ async function restartTmuxServer(): Promise<{ ok: true; restoring: number }> {
 	}
 }
 
-async function checkGhAvailable(): Promise<{ available: boolean; notInstalled: boolean }> {
+/** Whether the person should hear about `gh`: only once a project of theirs lives on GitHub. */
+async function checkGhAvailable(): Promise<{ available: boolean; notInstalled: boolean; needed: boolean }> {
 	log.info("-> checkGhAvailable");
+	const projects = await data.loadProjects().catch(() => []);
+	if (!projects.some((project) => !project.deleted && hasGitWorkflow(project) && livesOnGitHub(project))) {
+		return { available: false, notInstalled: false, needed: false };
+	}
 	const status = await github.getGitHubCliStatus();
 	const available = status.authStatus === "authenticated";
 	const notInstalled = status.authStatus === "not_installed";
 	log.info("<- checkGhAvailable", { available, notInstalled });
-	return { available, notInstalled };
+	return { available, notInstalled, needed: true };
 }
 
 async function setCustomBinaryPath(params: { requirementId: string; path: string }): Promise<{ ok: boolean }> {

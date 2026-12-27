@@ -13,6 +13,7 @@ import { openFolderPicker, openFolderPickerMulti } from "../folder-picker";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import { gitErrorText } from "../utils/gitErrorText";
 import PlainFolderDialog, { type PlainFolder, type PlainFolderAnswer, type PlainFolderQuestion } from "./PlainFolderDialog";
 import ProjectSpacesField, { applyDeferredSpaces, type DeferredSpaces } from "./ProjectSpacesField";
 import { ToggleSwitch } from "./project-settings/fields";
@@ -375,7 +376,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 			// The backend names the project - see the addProject RPC comment.
 			try {
 				const first = await requestAdd(folder, gitWorkflow, autoConfigure);
-				if (!first.ok && first.notGitRepo) plain.push({ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo });
+				if (!first.ok && first.notGitRepo) plain.push({ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo, gitMissing: first.gitMissing });
 				else await settle(folder, !first.ok && first.gitInit ? await settleFirstCommit(first.gitInit, autoConfigure) : first);
 			} catch (err) {
 				errors.push(`${folder}: ${String(err)}`);
@@ -437,7 +438,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 			};
 			const first: AddOutcome = await api.request.initAndAddProject({ path: folder, ...(boardCopy ? { boardCopy: true } : {}) });
 			if (!first.ok && (first.notGitRepo || first.gitInit?.mode === "init")) {
-				await settlePlainFolders([{ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo }], false, finish);
+				await settlePlainFolders([{ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo, gitMissing: first.gitMissing }], false, finish);
 			} else {
 				await finish(folder, !first.ok && first.gitInit ? await settleFirstCommit(first.gitInit, false) : first);
 			}
@@ -497,7 +498,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 				onClose();
 				onGitProjectsAdded?.([result.project]);
 			} else {
-				setError(result.error);
+				setError(gitErrorText(t, result.error));
 			}
 		} catch (err) {
 			setError(String(err));

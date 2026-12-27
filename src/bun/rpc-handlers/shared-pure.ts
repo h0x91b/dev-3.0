@@ -24,6 +24,7 @@ import { closeSync, constants as fsConstants, fchmodSync, ftruncateSync, openSyn
 import { delimiter, dirname, join, resolve } from "node:path";
 import { whichSync } from "../which";
 import { isExecutableFile } from "../executable";
+import { isApplePlaceholder } from "../git-binary";
 import { pushNamesHiddenHarnessTask } from "../harness-visibility";
 import { traceBlocking } from "../stall-breadcrumbs";
 
@@ -544,6 +545,15 @@ export function resolveBinaryPath(
 	}
 
 	return { resolvedPath, customPathError };
+}
+
+/** Git as `resolveBinaryPath` finds it, except that Apple's placeholder gives way to a real one outside PATH. */
+export function resolveGitPath(customPath?: string): { resolvedPath?: string; customPathError: boolean } {
+	const found = resolveBinaryPath("git", customPath);
+	if (!found.resolvedPath || !isApplePlaceholder(found.resolvedPath)) return found;
+	const dir = FALLBACK_BIN_PATHS.find((candidate) => isExecutableFile(`${candidate}/git`) && !isApplePlaceholder(`${candidate}/git`));
+	if (dir) process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
+	return { ...found, resolvedPath: dir && `${dir}/git` };
 }
 
 let pushMessageRaw: ((name: string, payload: any) => void) | null = null;

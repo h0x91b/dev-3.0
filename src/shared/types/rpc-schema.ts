@@ -1993,7 +1993,8 @@ export type AppRPCSchema = {
 			};
 			checkGhAvailable: {
 				params: void;
-				response: { available: boolean; notInstalled: boolean };
+				/** `needed` is false, and `gh` is not asked at all, while no project lives on GitHub. */
+				response: { available: boolean; notInstalled: boolean; needed: boolean };
 			};
 			setCustomBinaryPath: {
 				params: { requirementId: string; path: string };

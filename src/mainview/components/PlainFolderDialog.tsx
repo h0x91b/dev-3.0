@@ -12,6 +12,8 @@ export interface PlainFolder {
 	canUseGit: boolean;
 	/** The bigger repository the folder sits in, when that one keeps none of its files. */
 	insideRepo?: string;
+	/** Git is not installed at all. */
+	gitMissing?: boolean;
 }
 
 export type PlainFolderAnswer = { kind: "direct" } | { kind: "git"; plans: FirstVersionPlan[] };
@@ -167,7 +169,7 @@ export default function PlainFolderDialog({ question, onAnswer }: {
 						<div className="space-y-3 border-t border-edge pt-5">
 							{blocked ? (
 								<p className="text-fg-3 text-sm leading-6">
-									{blocked.insideRepo
+									{blocked.gitMissing ? t("plainFolder.gitMissing") : blocked.insideRepo
 										? t("plainFolder.insideRepo", { folder: folderName(blocked.path), repo: folderName(blocked.insideRepo) })
 										: t("plainFolder.gitUnreadable", { folder: folderName(blocked.path) })}
 								</p>

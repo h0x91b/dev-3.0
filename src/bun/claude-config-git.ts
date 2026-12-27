@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { CliToastMessageKey, Project } from "../shared/types";
+import { gitInstalled, hasGitEntryAbove } from "./git-binary";
 import { expandAgentEnvDefault } from "../shared/agent-env-defaults";
 import { normalizeClaudeConfigDir } from "../shared/claude-config-dir";
 import { resolveDev3Home } from "../shared/dev3-home";
@@ -67,6 +68,8 @@ export function claudeRuntimeExcludeRules(prefix: string, skillNames: readonly s
 
 /** Never synchronous: on a busy machine one git call here held the whole app for 6 s. A killed git throws, since it gave no answer. */
 async function git(args: string[], cwd: string): Promise<{ ok: boolean; exitCode: number; stdout: string; stderr: string }> {
+	// Without Git and without a repository the answer is known; with a repository nobody can say, so spawn throws.
+	if (!gitInstalled() && !hasGitEntryAbove(cwd)) return { ok: false, exitCode: 128, stdout: "", stderr: "not a git repository" };
 	const proc = spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { LC_ALL: "C" } });
 	const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
 	if (proc.signalCode) throw new Error(`git ${args[0]} was killed by ${proc.signalCode}`);

@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isApplePlaceholder } from "../git-binary";
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
 export function command(file: string, args: string[], timeout = 5_000): Promise<{ ok: boolean; output: string; failure?: string }> {
+	if (isApplePlaceholder(file)) return Promise.resolve({ ok: false, output: "", failure: "no-developer-tools" });
 	return new Promise((resolve) => {
 		execFile(file, args, { timeout, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, encoding: "utf8", cwd: tmpdir(), env: { ...process.env, LC_ALL: "C" } }, (error, stdout) => {
 			resolve({ ok: !error, output: stdout.slice(0, MAX_OUTPUT), ...(error ? { failure: String(error.code ?? error.signal ?? "command-failed") } : {}) });
