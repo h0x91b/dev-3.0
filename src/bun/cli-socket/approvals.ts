@@ -2,11 +2,12 @@ import { type ApprovalQueuePosition, approvalBatchField, soundBatchField } from 
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
-import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
+import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
+import { noticeLaunchLimitPassed } from "../launch-limit-notice";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
@@ -464,6 +465,7 @@ export async function requestAgentLaunchApproval(opts: {
 	}
 	const defaultPriority = await resolveLaunchPriority(task, requester);
 	let choice: AgentLaunchChoice;
+	let limitPassed = false;
 	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
@@ -473,8 +475,9 @@ export async function requestAgentLaunchApproval(opts: {
 		// one default variant, and the inherited priority must still apply, so it is
 		// resolved here, not in the dialog.
 		choice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
+		limitPassed = answer.limitPassed === true;
 	}
-	return performApprovedLaunch(opts, choice, defaultPriority);
+	return performApprovedLaunch(opts, choice, defaultPriority, limitPassed);
 }
 
 /** The dev3 choice a task on someone else's code already holds: a chat being reopened is shown, and restarted, in its real mode. */
@@ -526,7 +529,7 @@ async function askLaunchApproval(opts: {
 	// pinning the requesting agent to a dead socket. The completion dialog
 	// deliberately does not do this — it destroys a worktree.
 	const askerProjectId = isExternalSenderRequester(requester) ? undefined : await resolveRequesterProjectId(requester);
-	const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
+	const launchTimes = agentLaunchTimes(await loadSettings());
 	const joining = getAgentRequestState("launch", task.id).state === "pending";
 	const subject = buildTaskDialogSubject(task, project);
 	const asker = isExternalSenderRequester(requester)
@@ -536,7 +539,7 @@ async function askLaunchApproval(opts: {
 		"launch",
 		task.id,
 		project.id,
-		{ autoApproveAfterMs, dialog: { taskTitle: getTaskTitle(task), subject, requester: asker, ...(opts.reason ? { reason: opts.reason } : {}) } },
+		{ ...launchTimes, dialog: { taskTitle: getTaskTitle(task), subject, requester: asker, ...(opts.reason ? { reason: opts.reason } : {}) } },
 	);
 	// Seeds what an unwatched auto-approval launches. A joined retry must not
 	// overwrite a pick the user may already have made in the open dialog.
@@ -580,6 +583,7 @@ async function performApprovedLaunch(
 	opts: Parameters<typeof requestAgentLaunchApproval>[0],
 	choice: AgentLaunchChoice,
 	defaultPriority: TaskPriority,
+	limitPassed: boolean,
 ): Promise<LaunchApprovalOutcome> {
 	const { project, task, targetStatus, requester } = opts;
 	// The dialog only offers the control when the target can take it, but the
@@ -592,6 +596,7 @@ async function performApprovedLaunch(
 		targetStatus,
 		choice: { variants, priority: choice.priority ?? defaultPriority },
 	});
+	if (limitPassed) noticeLaunchLimitPassed(project, launched[0] ?? task, "started");
 	// Fire-and-forget: the handoff waits for each child's agent pane, which takes
 	// far longer than the requesting agent should sit blocked on a socket. Every
 	// variant gets its own note — each one is a separate agent that has to know

@@ -191,6 +191,7 @@ describe("saveSettings", () => {
 			remoteTunnel: { provider: "custom", command: "ngrok http {port} --log stdout", urlPattern: "https://\\S+" },
 			remotePort: 41234,
 			agentLaunchAutoApproveMinutes: 2,
+			agentLaunchLimitMinutes: 0,
 			confirmExtraAgentClose: false,
 			resourceLevels: { cpuBusyWarnPercent: 70, diskCriticalGb: 10 },
 			autoHibernateMinutes: 60,

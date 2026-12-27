@@ -41,6 +41,7 @@ function renderSection(
 				onCompletionOfferStyleChange={vi.fn()}
 				onPrOriginTaskLinkToggle={onPrOriginTaskLinkToggle}
 				onAgentLaunchAutoApproveChange={vi.fn()}
+				onAgentLaunchLimitChange={vi.fn()}
 				onConfirmExtraAgentCloseToggle={onConfirmExtraAgentCloseToggle}
 				onAutoHibernateChange={onAutoHibernateChange}
 				onAutoHibernateConfirmChange={onAutoHibernateConfirmChange}

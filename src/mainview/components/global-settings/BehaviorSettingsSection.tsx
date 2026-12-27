@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { COORDINATOR_PROMPT, DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES, DEFAULT_COMPLETION_OFFER_STYLE, type CompletionOfferStyle, DEFAULT_PR_REVIEW_PROMPT, type ArtifactTemplateMode, type AutoApproveHms, type GlobalSettings, autoApproveMinutesFromHms, splitAutoApproveHms } from "../../../shared/types";
+import { COORDINATOR_PROMPT, DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES, DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES, DEFAULT_COMPLETION_OFFER_STYLE, type CompletionOfferStyle, DEFAULT_PR_REVIEW_PROMPT, type ArtifactTemplateMode, type AutoApproveHms, type GlobalSettings, autoApproveMinutesFromHms, splitAutoApproveHms } from "../../../shared/types";
 import type { TFunction, TranslationKey } from "../../i18n";
 import SettingsSection from "./SettingsSection";
 import SettingsEntry from "./SettingsEntry";
@@ -67,25 +67,36 @@ const HMS_FIELDS: { field: keyof AutoApproveHms; labelKey: TranslationKey; max: 
 ];
 
 /**
- * Hours/minutes/seconds picker for the launch dialog's auto-approve delay.
+ * Hours/minutes/seconds picker for one of the two launch times: the dialog's countdown and the time limit.
  *
  * "Never" is its own switch rather than three zeros — the stored `0` has to keep
  * meaning "the user said never", not "the fields happen to be empty". Switching
  * it off remembers the delay for the session so turning it back on does not lose
  * a chosen 15 s.
  */
-function AutoApproveDelayEntry({
+function LaunchTimeEntry({
 	t,
+	titleKey,
+	descKey,
+	offKey,
+	defaultMinutes,
 	minutes,
+	unavailable = false,
 	onChange,
 }: {
 	t: TFunction;
+	titleKey: TranslationKey;
+	descKey: TranslationKey;
+	offKey: TranslationKey;
+	defaultMinutes: number;
 	minutes: number;
+	/** The limit has no meaning while the countdown is off. */
+	unavailable?: boolean;
 	onChange: (minutes: number) => void;
 }) {
 	const enabled = minutes > 0;
 	const [remembered, setRemembered] = useState(
-		() => (enabled ? minutes : DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES),
+		() => (enabled ? minutes : defaultMinutes),
 	);
 	const shown = splitAutoApproveHms(enabled ? minutes : remembered);
 	// Free text per field while typing: the stored value is clamped, so echoing it
@@ -102,16 +113,17 @@ function AutoApproveDelayEntry({
 	return (
 		<div>
 			<p className="block text-fg text-sm font-semibold mb-2">
-				{t("settings.agentLaunchAutoApprove")}
+				{t(titleKey)}
 			</p>
 			<p className="text-fg-3 text-sm mb-3">
-				{t("settings.agentLaunchAutoApproveDesc")}
+				{t(descKey)}
 			</p>
 			<SettingsToggle
 				checked={enabled}
-				ariaLabel={t("settings.agentLaunchAutoApprove")}
+				disabled={unavailable}
+				ariaLabel={t(titleKey)}
 				onLabel={t("settings.on")}
-				offLabel={t("settings.agentLaunchAutoApproveOff")}
+				offLabel={t(offKey)}
 				onToggle={() => onChange(enabled ? 0 : remembered)}
 			/>
 			<div className="flex items-end gap-3 mt-3">
@@ -124,7 +136,7 @@ function AutoApproveDelayEntry({
 							min={0}
 							max={max}
 							step={1}
-							disabled={!enabled}
+							disabled={!enabled || unavailable}
 							value={draft[field] ?? String(shown[field])}
 							aria-label={t(labelKey)}
 							onChange={(e) => {
@@ -174,6 +186,8 @@ interface BehaviorSettingsSectionProps {
 	onPrOriginTaskLinkToggle: (enabled: boolean) => void;
 	/** Minutes before an unanswered agent-launch dialog approves itself; 0 = never. */
 	onAgentLaunchAutoApproveChange: (minutes: number) => void;
+	/** Minutes a launch waits at most for a busy user; 0 = no limit. */
+	onAgentLaunchLimitChange: (minutes: number) => void;
 	onConfirmExtraAgentCloseToggle: (enabled: boolean) => void;
 	onAutoHibernateChange: (minutes: number) => void;
 	onAutoHibernateConfirmChange: (minutes: number) => void;
@@ -203,6 +217,7 @@ export default function BehaviorSettingsSection({
 	onCompletionOfferStyleChange,
 	onPrOriginTaskLinkToggle,
 	onAgentLaunchAutoApproveChange,
+	onAgentLaunchLimitChange,
 	onConfirmExtraAgentCloseToggle,
 	onAutoHibernateChange,
 	onAutoHibernateConfirmChange,
@@ -215,6 +230,7 @@ export default function BehaviorSettingsSection({
 	onReviewModePromptChange,
 	onCoordinatorPromptChange,
 }: BehaviorSettingsSectionProps) {
+	const launchDelayMinutes = globalSettings.agentLaunchAutoApproveMinutes ?? DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES;
 	const builtinReviewPrompt = DEFAULT_PR_REVIEW_PROMPT;
 	// Edited locally and persisted on blur — a save per keystroke would rewrite
 	// settings.json on every character.
@@ -336,10 +352,27 @@ export default function BehaviorSettingsSection({
 			</SettingsEntry>
 
 			<SettingsEntry anchor="agent-launch-auto-approve">
-			<AutoApproveDelayEntry
+			<LaunchTimeEntry
 				t={t}
-				minutes={globalSettings.agentLaunchAutoApproveMinutes ?? DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES}
+				titleKey="settings.agentLaunchAutoApprove"
+				descKey="settings.agentLaunchAutoApproveDesc"
+				offKey="settings.agentLaunchAutoApproveOff"
+				defaultMinutes={DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES}
+				minutes={launchDelayMinutes}
 				onChange={onAgentLaunchAutoApproveChange}
+			/>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="agent-launch-limit">
+			<LaunchTimeEntry
+				t={t}
+				titleKey="settings.agentLaunchLimit"
+				descKey="settings.agentLaunchLimitDesc"
+				offKey="settings.agentLaunchLimitOff"
+				defaultMinutes={DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES}
+				minutes={globalSettings.agentLaunchLimitMinutes ?? DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES}
+				unavailable={launchDelayMinutes <= 0}
+				onChange={onAgentLaunchLimitChange}
 			/>
 			</SettingsEntry>
 

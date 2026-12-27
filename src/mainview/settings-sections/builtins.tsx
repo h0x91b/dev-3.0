@@ -64,6 +64,7 @@ function BuiltinBehaviorSection() {
 			onCompletionOfferStyleChange={s.handleCompletionOfferStyleChange}
 			onPrOriginTaskLinkToggle={s.handlePrOriginTaskLinkToggle}
 			onAgentLaunchAutoApproveChange={s.handleAgentLaunchAutoApproveChange}
+			onAgentLaunchLimitChange={s.handleAgentLaunchLimitChange}
 			onConfirmExtraAgentCloseToggle={s.handleConfirmExtraAgentCloseToggle}
 			onAutoHibernateChange={s.handleAutoHibernateChange}
 			onAutoHibernateConfirmChange={s.handleAutoHibernateConfirmChange}

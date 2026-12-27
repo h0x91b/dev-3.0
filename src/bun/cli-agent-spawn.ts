@@ -1,7 +1,7 @@
 import type { AgentLaunchRequest, LaunchVariant, Project, Task } from "../shared/types";
 import { findAgentConfig } from "../shared/agent-live-models";
 import { offeredConfigurations } from "../shared/superseded-models";
-import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
+import { ACTIVE_STATUSES, agentLaunchTimes, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
 import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog, addCaller, newLaunchCallers, runWithLaunchCallers, type LaunchCallers } from "./agent-requests";
 import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
@@ -11,6 +11,7 @@ import { applyBinaryPathOverride, getAllAgents } from "./agents";
 import { brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { getTask } from "./data";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
+import { noticeLaunchLimitPassed } from "./launch-limit-notice";
 import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
@@ -117,15 +118,16 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	let choice = await validateLaunchVariant({ agentId: opts.choice.agentId, configId: opts.choice.configId });
 	// The new pane starts on the task's AWS account; the dialog seeds from this.
 	if (task.bedrockProfile !== undefined) choice = { ...choice, bedrockProfile: task.bedrockProfile };
+	let limitPassed = false;
 	if (requester) {
 		const push = getPushMessage();
 		if (!push) throw new Error("No app window is connected — cannot ask the user for approval");
-		const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
+		const launchTimes = agentLaunchTimes(await loadSettings());
 		// Only pendingSpawns may join a retry; a task-start approval authorizes a different action.
 		if (getAgentRequestState("launch", task.id).state === "pending") throw new Error("Another launch approval is pending for this task — answer it before adding an agent.");
 		const subject = buildTaskDialogSubject(task, project);
 		const { requestId, decision, autoApproveAt } = createAgentRequest("launch", task.id, project.id, {
-			autoApproveAfterMs, dialog: { taskTitle: getTaskTitle(task), subject, requester: launchRequesterSummary(requester), ...(opts.reason ? { reason: opts.reason } : {}) },
+			...launchTimes, dialog: { taskTitle: getTaskTitle(task), subject, requester: launchRequesterSummary(requester), ...(opts.reason ? { reason: opts.reason } : {}) },
 		});
 		setAgentRequestLaunchChoice(requestId, { variants: [choice] });
 		const request: AgentLaunchRequest = {
@@ -139,6 +141,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		push("agentLaunchRequested", request);
 		const answer = await decision;
 		if (!answer.approved) return { approved: false, ...(answer.stale ? { stale: true } : {}) };
+		limitPassed = answer.limitPassed === true;
 		if (answer.launch) {
 			if (answer.launch.variants.length !== 1) throw new Error("Adding an agent requires exactly one agent choice.");
 			choice = await validateLaunchVariant(answer.launch.variants[0]);
@@ -151,6 +154,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		taskId: task.id, projectId: project.id, ...choice, prompt, handoff, ...(window ? { window } : {}),
 		...(handoffFrom ? { handoffFromPaneId: handoffFrom.paneId } : {}), ...(asMain ? { asMain } : {}), ...(closeSource ? { closeSource } : {}),
 	});
+	if (limitPassed) noticeLaunchLimitPassed(project, task, "started");
 	return { approved: true, spawn };
 }
 

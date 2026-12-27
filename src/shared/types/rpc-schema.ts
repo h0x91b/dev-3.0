@@ -93,6 +93,8 @@ import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindPropos
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
 export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
+	| "kanban.launchLimitStarted"
+	| "kanban.launchLimitCarriedOut"
 	| "kanban.claudeFolderLoginExposed"
 	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"

@@ -110,4 +110,6 @@ export interface PendingApprovalSummary {
 	autoApproveAt: string | null;
 	/** A user touched the dialog, so only an explicit answer settles it. */
 	heldByUser: boolean;
+	/** Its dialog reached a screen. */
+	shown: boolean;
 }

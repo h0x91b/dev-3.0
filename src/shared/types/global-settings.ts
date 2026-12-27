@@ -419,6 +419,12 @@ export interface GlobalSettings {
 	 * applied to the completion dialog: that one destroys a worktree.
 	 */
 	agentLaunchAutoApproveMinutes?: number;
+	/**
+	 * Minutes an agent-launch request waits at most, however busy the user is, unless he
+	 * touched its dialog. `0` = no limit. Undefined ⇒ {@link DEFAULT_AGENT_LAUNCH_LIMIT_MINUTES}.
+	 * Means nothing while auto-approval is off.
+	 */
+	agentLaunchLimitMinutes?: number;
 	/** When false, a same-task request closes without asking; a request from another task always asks. Undefined ⇒ ask. */
 	confirmExtraAgentClose?: boolean;
 	/** Where the CPU and disk readouts turn yellow / red. Sparse: absent keys use the defaults. */

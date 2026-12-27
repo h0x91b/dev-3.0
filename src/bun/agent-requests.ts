@@ -6,7 +6,7 @@ import type { ApprovalReason } from "../shared/approval-reason";
 import { createLogger } from "./logger";
 import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
-import { hasRendererClient } from "./renderer-watchdog";
+import { hasRendererClient, userAwaySince } from "./renderer-watchdog";
 
 const log = createLogger("agent-requests");
 
@@ -26,6 +26,8 @@ export interface AgentRequestDecision {
 	stale?: boolean;
 	/** With `stale`: new work for the task withdrew it, and the run goes on. */
 	newWork?: boolean;
+	/** Launch only: the time limit approved it while the user was around and saw no dialog, so a notice says so. */
+	limitPassed?: boolean;
 }
 
 /**
@@ -84,6 +86,10 @@ export interface PendingAgentRequest {
 	autoApproveAt: number | null;
 	/** The configured delay, kept so the countdown can be re-armed on first display. */
 	autoApproveMs: number;
+	/** Launch only: epoch ms it starts at whatever the user is doing, unless he touched the dialog. Null: no limit. */
+	startBy: number | null;
+	/** Kept to restart the limit when a new caller joins an abandoned dialog. */
+	startWithinMs: number;
 	/** When a client first drew this dialog. Undefined until one does. */
 	shownAt?: number;
 	/** A client held it off screen since the countdown was last armed: the next display re-arms it in full. */
@@ -193,6 +199,8 @@ export function createAgentRequest(
 	opts: {
 		/** Approve the request automatically after this many ms. 0/omitted ⇒ never. */
 		autoApproveAfterMs?: number;
+		/** Launch only: the most it may wait for the user, counted from now. 0/omitted ⇒ no limit. */
+		startWithinMs?: number;
 		/** Lets a renderer that connects later be handed this dialog. */
 		dialog?: AgentRequestDialog;
 	} = {},
@@ -219,9 +227,12 @@ export function createAgentRequest(
 
 	const autoApproveAfterMs = opts.autoApproveAfterMs ?? 0;
 	const autoApproveAt = autoApproveAfterMs > 0 ? Date.now() + autoApproveAfterMs : null;
+	const startWithinMs = kind === "launch" && autoApproveAfterMs > 0 ? opts.startWithinMs ?? 0 : 0;
 	const entry: PendingAgentRequest = {
 		requestId, kind, taskId, projectId, createdAt: Date.now(), decision, resolve, autoApproveAt,
 		autoApproveMs: autoApproveAfterMs,
+		startWithinMs,
+		startBy: startWithinMs > 0 ? Date.now() + startWithinMs : null,
 		...(opts.dialog ? { dialog: opts.dialog } : {}),
 	};
 	pendingByRequestId.set(requestId, entry);
@@ -248,8 +259,8 @@ export function createAgentRequest(
  * countdown has to measure time the user was actually given.
  *
  * Only the FIRST display re-arms it: a window that reloads and re-draws the queue
- * must not be able to postpone a launch indefinitely. With a client connected, a launch
- * nobody ever shows is never approved; with none, it keeps its original deadline.
+ * must not be able to postpone a launch indefinitely, and never past its time limit.
+ * A launch nobody ever shows: see {@link autoApproveWhenDue}.
  */
 export function markAgentRequestShown(requestId: string): number | null {
 	const entry = pendingByRequestId.get(requestId);
@@ -265,26 +276,49 @@ export function markAgentRequestShown(requestId: string): number | null {
 	entry.heldSinceArm = false;
 	entry.deadlineDeferred = false;
 	clearTimeout(entry.autoApproveTimer);
-	entry.autoApproveAt = Date.now() + entry.autoApproveMs;
-	scheduleAutoApproveCheck(entry, entry.autoApproveMs);
+	armCountdown(entry);
 	log.info("Countdown restarted when the dialog reached the screen", { requestId, autoApproveAt: entry.autoApproveAt });
 	return entry.autoApproveAt;
 }
 
-/**
- * The deadline arrived. A request some live client still holds off screen has not
- * been in front of anybody, so it waits — the display re-arms it in full
- * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
- * dropped it) the original rule applies again, except that while any client is connected a
- * launch none ever drew keeps waiting: the CLI callers that give up withdraw it ({@link LaunchCallers}).
- */
-function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
-	entry.checkDueAt = Date.now() + delayMs;
-	entry.autoApproveTimer = setTimeout(() => autoApproveWhenUnheld(entry), delayMs);
+/** Start the countdown in full, cut short by the launch's time limit. */
+function armCountdown(entry: PendingAgentRequest): void {
+	entry.autoApproveAt = Math.min(Date.now() + entry.autoApproveMs, entry.startBy ?? Number.POSITIVE_INFINITY);
+	scheduleAutoApproveCheck(entry, Math.max(0, entry.autoApproveAt - Date.now()));
 }
 
-function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
+function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
+	entry.checkDueAt = Date.now() + delayMs;
+	entry.autoApproveTimer = setTimeout(() => autoApproveWhenDue(entry), delayMs);
+}
+
+/** Nobody has been at dev3 for the whole auto-approve time this request has waited. */
+function waitedOutAnAbsentUser(entry: PendingAgentRequest, awaySince: number | null): boolean {
+	return awaySince !== null && Date.now() >= Math.max(entry.createdAt, awaySince) + entry.autoApproveMs;
+}
+
+/**
+ * The deadline arrived. A launch starts when its time limit passed, or when nobody was there to see it
+ * for the whole delay: a hidden page draws no dialog, and a viewer left open holds one for good.
+ * Otherwise a request some live client holds off screen, or a launch none ever drew while a client is
+ * connected, waits: the display re-arms it in full ({@link markAgentRequestShown}).
+ * See `decisions/2026/12/27/launches-start-without-the-user.md`.
+ */
+function autoApproveWhenDue(entry: PendingAgentRequest): void {
 	if (!pendingByRequestId.has(entry.requestId)) return;
+	// Nobody waits for it any more: it is withdrawn or stopped, never approved.
+	if (entry.callers && abandoned(entry.callers)) {
+		entry.deadlineDeferred = true;
+		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
+		return;
+	}
+	if (entry.kind === "launch") {
+		const awaySince = userAwaySince();
+		if (waitedOutAnAbsentUser(entry, awaySince)) return autoApprove(entry, "away");
+		if (entry.startBy !== null && Date.now() >= entry.startBy) {
+			return autoApprove(entry, "limit", entry.shownAt === undefined && awaySince === null && hasRendererClient());
+		}
+	}
 	if (isAgentRequestHeld(entry.requestId)) {
 		if (!entry.deadlineDeferred) log.info("Auto-approval waits — a client holds the dialog off screen", { requestId: entry.requestId, kind: entry.kind });
 		entry.deadlineDeferred = true;
@@ -293,8 +327,7 @@ function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
 		return;
 	}
 	// With a client connected, an unseen launch waits for the display, which restarts the countdown.
-	// Nobody waits for it any more: it is withdrawn or stopped, never approved.
-	if (entry.kind === "launch" && ((entry.shownAt === undefined && hasRendererClient()) || (entry.callers && abandoned(entry.callers)))) {
+	if (entry.kind === "launch" && entry.shownAt === undefined && hasRendererClient()) {
 		entry.deadlineDeferred = true;
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
 		return;
@@ -308,10 +341,14 @@ function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_LEASE_MS);
 		return;
 	}
+	autoApprove(entry, "countdown");
+}
+
+function autoApprove(entry: PendingAgentRequest, why: "countdown" | "away" | "limit", limitPassed = false): void {
 	log.info("Auto-approving agent request after timeout", {
-		kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId: entry.requestId, afterMs: entry.autoApproveMs,
+		kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId: entry.requestId, why, afterMs: entry.autoApproveMs, waitedMs: Date.now() - entry.createdAt,
 	});
-	resolveAgentRequest(entry.requestId, { approved: true, launch: entry.launchChoice });
+	resolveAgentRequest(entry.requestId, { approved: true, launch: entry.launchChoice, ...(limitPassed ? { limitPassed } : {}) });
 }
 
 /**
@@ -443,6 +480,7 @@ export function listPendingApprovalSummaries(): PendingApprovalSummary[] {
 			createdAt: new Date(entry.createdAt).toISOString(),
 			autoApproveAt: entry.autoApproveAt === null ? null : new Date(entry.autoApproveAt).toISOString(),
 			heldByUser: entry.heldByUser === true,
+			shown: entry.shownAt !== undefined,
 		};
 	}).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
@@ -569,8 +607,8 @@ function resumeAutoApprove(request: PendingAgentRequest | undefined): void {
 	if (request.heldByUser || request.autoApproveTimer || request.autoApproveMs <= 0) return;
 	request.heldSinceArm = false;
 	request.deadlineDeferred = false;
-	request.autoApproveAt = Date.now() + request.autoApproveMs;
-	scheduleAutoApproveCheck(request, request.autoApproveMs);
+	if (request.startWithinMs > 0) request.startBy = Date.now() + request.startWithinMs;
+	armCountdown(request);
 	log.info("Countdown restarted — a new caller joined the dialog", { requestId: request.requestId, autoApproveAt: request.autoApproveAt });
 	getPushMessage()?.("agentLaunchCountdownChanged", { requestId: request.requestId, autoApproveAt: request.autoApproveAt });
 }
