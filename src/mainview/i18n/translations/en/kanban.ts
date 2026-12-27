@@ -460,7 +460,7 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Account for this launch",
 	"launch.accountForLaunchSubtitle": "Applies to this launch only — your default account stays unchanged.",
 	"launch.accountForLaunchHint": "Usage figures come from each account's own limits, refreshed when the agent last reported.",
-	"launch.dev3NeedsAccount": "dev3 Agent needs a signed-in account to launch.",
+	"launch.dev3NeedsAccount": "Sign in to use dev3 Agent, with a subscription or an API key.",
 	"launch.dev3SignIn": "Sign in",
 	"launch.dev3AccountForLaunchSubtitle": "This variant keeps the account for its whole life. Another account means another variant.",
 	"launch.dev3AccountDefaultSubtitle": "Preselected for new launches; each one can still use another account. Auto compares usage again at every launch.",

@@ -268,17 +268,18 @@ describe("dev3 tasks (agentId builtin-dev3 in tasks.json)", () => {
 		writeFileSync(TASKS_FILE, JSON.stringify([{ id: TEST_TASK_ID }]));
 	});
 
-	it("resolves a dev3 task only while the own-harness setting is on", async () => {
+	it("resolves a dev3 task unless the user turned dev3 Agent off", async () => {
 		writeFileSync(taskIndexPath(TASKS_FILE), stampTaskIndex(taskIndexOf([
 			{ id: TEST_TASK_ID }, { id: TASK_ID, seq: 7, agentId: "builtin-dev3" },
 		]), statSync(TASKS_FILE, { bigint: true })));
 		const { detectContext, readTaskDirect, expandShortId } = await import("../context");
+		writeFileSync(SETTINGS_FILE, JSON.stringify({ experimentalOwnHarness: false }));
 		expect(detectContext(HARNESS_WORKTREE)).toBeNull();
 		expect(readTaskDirect(TEST_PROJECT_ID, TASK_ID)).toBeNull();
 		expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toBeNull();
 		expect(expandShortId(SHORT, null)).toBe(SHORT);
 
-		writeFileSync(SETTINGS_FILE, JSON.stringify({ experimentalOwnHarness: true }));
+		writeFileSync(SETTINGS_FILE, JSON.stringify({}));
 		expect(detectContext(HARNESS_WORKTREE)).toMatchObject({ projectId: TEST_PROJECT_ID, taskId: TASK_ID, worktreePath: HARNESS_WORKTREE });
 		expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toMatchObject({ id: TASK_ID, agentId: "builtin-dev3" });
 		expect(expandShortId(SHORT, null)).toBe(TASK_ID);

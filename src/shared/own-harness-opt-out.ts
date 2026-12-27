@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 /**
  * An explicit "off" for dev3 Agent, kept beside `settings.json`: builds up to v1.68.0 load `false` as "unset" and drop it
- * on their next save, which would turn the agent back on in Canary. Read only when `settings.json` holds no choice.
+ * on their next save, which would turn the agent back on. Read only when `settings.json` holds no choice.
  */
 const OPT_OUT_VERSION = 1;
 const optOutFile = (dev3Home: string) => `${dev3Home}/own-harness-opt-out.json`;

@@ -1,5 +1,7 @@
 # Canary turns dev3 Agent on without storing it
 
+> Partly superseded on 2026-12-27 by `decisions/2026/12/27/dev3-agent-on-in-every-build.md`: no stored choice now means on in every build. The storage rules and the opt-out file stay.
+
 > Partly superseded on 2026-12-24 by `decisions/2026/12/24/coordinators-start-on-their-setting.md`, for coordinators only: they start on dev3 Agent wherever it is on, the Canary default included. The default agent of ordinary tasks is unchanged.
 
 > Partly superseded on 2026-12-23 by `decisions/2026/12/23/headless-cli-reads-its-baked-channel.md`: headless mode now reports `BUILD_CHANNEL`, not `prod`.

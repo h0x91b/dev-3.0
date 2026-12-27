@@ -377,7 +377,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off local comparison; a hand edit of settings.json is the only way on for now.
 		claudeLifecycleShadow: d.claudeLifecycleShadow === true ? true : undefined,
-		// Only the user's choice; absent stays absent, and `ownHarnessOn` supplies the build's default.
+		// Only the user's choice; absent stays absent, which `ownHarnessOn` reads as on.
 		experimentalOwnHarness: typeof d.experimentalOwnHarness === "boolean" ? d.experimentalOwnHarness : undefined,
 		// Balanced is the default and stays absent; an unknown level falls back to it.
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),

@@ -491,7 +491,7 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Аккаунт для этого запуска",
 	"launch.accountForLaunchSubtitle": "Действует только для этого запуска — ваш аккаунт по умолчанию не меняется.",
 	"launch.accountForLaunchHint": "Расход взят из лимитов самих аккаунтов, по последним данным от агента.",
-	"launch.dev3NeedsAccount": "Для запуска dev3 Agent нужен аккаунт со входом.",
+	"launch.dev3NeedsAccount": "Войдите, чтобы использовать dev3 Agent: по подписке или с API-ключом.",
 	"launch.dev3SignIn": "Войти",
 	"launch.dev3AccountForLaunchSubtitle": "Вариант остаётся на этом аккаунте всю жизнь. Другой аккаунт — это другой вариант.",
 	"launch.dev3AccountDefaultSubtitle": "Предвыбран для новых запусков; в каждом можно взять другой аккаунт. Авто заново сравнивает расход при каждом запуске.",

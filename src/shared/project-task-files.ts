@@ -14,7 +14,7 @@ import { projectTasksFile, type StorageProject } from "./project-storage";
 
 export type TaskRecordVisibility = "visible" | "all";
 
-/** Whether dev3 Agent is on for this build and `dev3Home`. Read straight from disk, as the CLI has no host cache. */
+/** Whether dev3 Agent is on in `dev3Home`. Read straight from disk, as the CLI has no host cache. */
 export function ownHarnessEnabledSync(dev3Home: string): boolean {
 	let choice: unknown;
 	try {
@@ -29,7 +29,7 @@ export function ownHarnessEnabledSync(dev3Home: string): boolean {
 /**
  * A project's task records, or `null` when it has no task file at all.
  *
- * `"visible"` drops dev3 tasks unless the beta is on in `dev3Home`'s settings; `"all"` keeps them, for readers that
+ * `"visible"` drops dev3 tasks while dev3 Agent is off in `dev3Home`'s settings; `"all"` keeps them, for readers that
  * must never mistake a hidden task for a missing one (doctor, storage switches). A broken `tasks.json` throws, as each
  * caller's direct parse used to.
  */

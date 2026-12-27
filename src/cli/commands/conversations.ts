@@ -68,7 +68,7 @@ function taskContainerOf(info: NonNullable<ReturnType<typeof detectFromWorktreeP
 	return info.inProjectTaskDir ?? taskContainerDir(info.realDev3Home, info.projectSlug, info.taskShortId, info.rootName);
 }
 
-/** The project's tasks as the user may see them: harness tasks only while the beta is on. */
+/** The project's tasks as the user may see them: harness tasks only while dev3 Agent is on. */
 function loadProjectTasks(dev3Home: string, project: StorageProject): Task[] {
 	try {
 		return cliTasks.full(dev3Home, project) ?? [];

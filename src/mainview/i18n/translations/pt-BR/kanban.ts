@@ -460,7 +460,7 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Conta para esta execução",
 	"launch.accountForLaunchSubtitle": "Vale só para esta execução — sua conta padrão não muda.",
 	"launch.accountForLaunchHint": "Os números de uso vêm dos limites de cada conta, atualizados na última vez que o agente reportou.",
-	"launch.dev3NeedsAccount": "O dev3 Agent precisa de uma conta conectada para iniciar.",
+	"launch.dev3NeedsAccount": "Entre para usar o dev3 Agent, com uma assinatura ou uma chave de API.",
 	"launch.dev3SignIn": "Entrar",
 	"launch.dev3AccountForLaunchSubtitle": "Esta variante fica com a conta pela vida toda. Outra conta significa outra variante.",
 	"launch.dev3AccountDefaultSubtitle": "Pré-selecionada para novas execuções; cada uma ainda pode usar outra conta. O Auto compara o uso de novo a cada execução.",
