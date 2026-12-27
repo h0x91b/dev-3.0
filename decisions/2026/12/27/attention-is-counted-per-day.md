@@ -7,6 +7,7 @@ Decisions about questions and coordinators were drawn from one user's own habits
 ## Decision
 
 - **Host counters, one report a day.** `src/bun/attention-counts.ts` appends to `~/.dev3.0/attention-counts/<day>.jsonl`. After the day ends, a window takes it over RPC and sends `attention_day` and one `attention_questions_day` event per source and question priority that had any, to PostHog, dated to noon of that day.
+- **A coordinator's own decisions** are two more counters on `attention_day`: how many it reported, and how many the user asked to undo. Never what they were about. The four autonomy switches of all boards go with it as booleans, as they are when the day is sent. A board with its own switches is not told apart.
 - **Fixed words only.** The report is built from the lists in `src/shared/attention-report.ts`, so an unknown key in a file goes nowhere. Every number is a bucket or a share band before it leaves the host. The version sent is the build that counted.
 - **Sent at most once.** Whoever deletes the day's file reports it. A sender that dies loses the day; a repeated day would be worse.
 - **Opt-out.** Nothing is counted while telemetry is off, and days kept from before are deleted. `telemetryEnabled()` is asked before the take and before each event.

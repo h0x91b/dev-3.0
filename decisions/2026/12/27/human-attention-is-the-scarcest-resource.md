@@ -52,6 +52,7 @@ Rules that already exist and stay: a recommended option is marked, never picked;
 - **Stored in `coordinator-autonomy.json`** (`src/bun/harness/autonomy-store.ts`), not in `settings.json`: an older dev3 drops keys it does not know there, and a lost "off" would come back as the default "on". A damaged file gives the coordinator nothing. A repository cannot set it, and no CLI command or tool writes it. An agent with a shell could still edit the file, as it could any file of the user.
 - **Enforced twice.** The coordinator's system text names what is on for its board (`autonomyRules`), also beside a brief the user wrote. `report_decision` names the kinds, and dev3 refuses one that is off at that moment.
 - **The kinds were tried once.** A model given only the definitions labelled 25 made-up decisions: it was sure of 23, all as intended, and in the one real doubt it chose to ask.
+- **Telemetry** has the four switches and the two counts, on `attention_day` (`src/shared/attention-report.ts`).
 - **Terminal coordinators are unchanged.** They get neither the switches nor the list.
 
 ## Proposed, not confirmed

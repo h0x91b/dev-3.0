@@ -4,6 +4,7 @@
  * decisions/2026/12/27/attention-is-counted-per-day.md
  */
 
+import { DECISION_KINDS, type DecisionKind } from "./coordinator-autonomy";
 import { ALL_PRIORITIES, type TaskPriority } from "./types/task-priority";
 
 /** Whose question or chat it is: a coordinator's, a task with a coordinator above it, any other task. */
@@ -62,11 +63,16 @@ export function questionCounts(source: AttentionSource, event: QuestionEvent): A
 	return counts;
 }
 
-/** One finished day; `coordinatorOnBoard` is as of the report. */
+/** What a coordinator settled itself: reported, or the user asked to undo it. Never what it was about. */
+export const OWN_DECISION_EVENTS = ["decided_for_you", "undo_asked"] as const;
+export type OwnDecisionEvent = (typeof OWN_DECISION_EVENTS)[number];
+
+/** One finished day; `coordinatorOnBoard` and `autonomy`, the switches of all boards, are as of the report. */
 export interface AttentionDay {
 	counts: Readonly<AttentionCounts>;
 	appVersion: string;
 	coordinatorOnBoard: boolean;
+	autonomy: readonly DecisionKind[];
 }
 
 export interface AttentionEvent {
@@ -75,7 +81,7 @@ export interface AttentionEvent {
 	at: number;
 	/** The version that counted, without its channel. */
 	appVersion: string;
-	properties: Record<string, string>;
+	properties: Record<string, string | boolean>;
 }
 
 const QUESTION_FIELDS = ["decisions", ...QUESTION_OUTCOMES, ...WAITS.map(([name]) => `waited_${name}`), ...QUESTION_CHOICES.map((choice) => `chose_${choice}`)];
@@ -91,7 +97,7 @@ export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[]
 	const total = (field: string) => sum(ATTENTION_SOURCES.flatMap((source) => QUESTION_LEVELS.map((level) => questionKey(field, source, level))));
 	const all = ATTENTION_SOURCES.reduce((total, source) => total + messages(source), 0);
 	const sources = ATTENTION_SOURCES.filter(active);
-	if (!all && !sources.length) return [];
+	if (!all && !sources.length && !sum([...OWN_DECISION_EVENTS])) return [];
 	const mostOpen = COUNTS.reduce((most, [, bucket]) => (count(`open|${bucket}`) ? bucket : most), "0");
 	return [
 		{
@@ -103,6 +109,8 @@ export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[]
 				decisions: attentionCountBucket(total("decisions")),
 				most_open_at_once: mostOpen,
 				messages: attentionCountBucket(all),
+				...Object.fromEntries(OWN_DECISION_EVENTS.map((event) => [event, attentionCountBucket(count(event))])),
+				...Object.fromEntries(DECISION_KINDS.map((kind) => [`autonomy_${kind}`, day.autonomy.includes(kind)])),
 				...Object.fromEntries(ATTENTION_SOURCES.map((source) => [`messages_${source}`, attentionCountBucket(messages(source))])),
 				...(all ? {
 					coordinator_message_share: shareBucket(messages("coordinator"), all),
