@@ -40,11 +40,14 @@ import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner"
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { armQuitDialogWatchdog, holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
 import { initNativeMouseNav } from "./native-mouse-nav";
+import { initNativeSessionEnd } from "./native-session-end";
+import { quitForSessionEnd, requestQuit } from "./quit-request";
+import { restartGate } from "./restart-gate";
 import { handleNotificationClick } from "./notification-click";
 import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
@@ -914,6 +917,7 @@ setOnPaneKilled((taskId) => {
 void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 function runGlobalQuitCleanup(): void {
+	restartGate.commitPaused();
 	recordHarnessQuit();
 	noteHarnessQuit(isUpdateRelaunch() ? "app-update" : "app-quit");
 	log.info("App is quitting, running global cleanup");
@@ -947,75 +951,54 @@ function runGlobalQuitCleanup(): void {
 installSignalQuitConfirmation();
 const signalQuitWatch = await installSignalQuitWatch();
 
-// Single quit gate for EVERY quit trigger — Cmd+Q, menu Quit, closing the last
-// window (red X / Cmd+W), updater restart. Fires once per attempt.
+// Single quit gate for EVERY quit trigger: Cmd+Q, menu Quit, dock Quit, updater restart. Fires once per attempt.
 //
-// Unless the user already confirmed (via the React dialog → `quitApp`) or opted
-// out (`skipQuitDialog`), we cancel the quit and ask the renderer to show the
-// confirmation dialog. The actual teardown + exit happens on the second pass,
-// once `quitApp` has set the confirmed flag.
+// A quit nobody confirmed is cancelled and decided in `requestQuit` (quit-request.ts): at once when nothing works, else
+// a window asks. A confirmed one tears down and exits.
 //
-// With `exitOnLastWindowClosed: false`, closing the last window keeps the app
-// alive in the dock — it does NOT trigger a quit. So a quit here is always
-// deliberate (Cmd+Q, menu Quit, dock Quit). If a window is open we focus it
-// (a dock right-click → Quit does not activate the app, so the dialog would
-// otherwise sit hidden behind other apps) and push the dialog to it; if none
-// is (the app was sitting window-less in the dock) we reopen one and let it
-// PULL the pending flag on mount — a push would race the not-yet-mounted
-// renderer and get lost.
+// With `exitOnLastWindowClosed: false`, closing the last window keeps the app alive in the dock and is no quit. If a
+// window is open we focus it (a dock right-click → Quit does not activate the app, so the dialog would sit hidden
+// behind other apps) and push the dialog to it; if none is, we reopen one and let it PULL the pending flag on mount: a
+// push would race the not-yet-mounted renderer and get lost.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	const signal = signalQuitWatch?.consume();
 	if (signal && !isQuitConfirmed()) {
 		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
 		markQuitConfirmed();
 	}
-	const quitNow = () => {
-		if (holdQuitForCardMoves(() => Utils.quit())) {
-			log.info("Quit waits for card moves that have not landed yet");
-			e.response = { allow: false };
-			return;
-		}
-		runGlobalQuitCleanup();
-	};
-	if (isQuitConfirmed()) {
-		quitNow();
+	if (!isQuitConfirmed()) {
+		e.response = { allow: false };
+		void requestQuit({
+			quit: () => Utils.quit(),
+			ask: () => {
+				if (getFocusedWindow()) {
+					log.info("Quit intercepted: agents work, asking in the focused window");
+					focusFocusedWindow();
+					sendToFocusedWindow("showQuitDialog");
+				} else {
+					log.info("Quit intercepted with no window: reopening one to ask");
+					markQuitDialogPending();
+					void openMainWindow();
+				}
+			},
+			ackTimeoutMs: quitDialogAckTimeoutMs(!!getFocusedWindow()),
+		});
 		return;
 	}
-	let skip = false;
-	try {
-		skip = loadSettingsSync().skipQuitDialog === true;
-	} catch (err) {
-		log.warn("Failed to read skipQuitDialog setting", { error: String(err) });
-	}
-	if (skip) {
-		quitNow();
+	if (holdQuitForCardMoves(() => Utils.quit())) {
+		log.info("Quit waits for card moves that have not landed yet");
+		e.response = { allow: false };
 		return;
 	}
-
-	// Cancel this quit and ask for confirmation.
-	e.response = { allow: false };
-
-	const ackTimeoutMs = quitDialogAckTimeoutMs(!!getFocusedWindow());
-	if (getFocusedWindow()) {
-		// Bring the window to the front first. A dock right-click → Quit does NOT
-		// activate the app on macOS, so without this the dialog would sit behind
-		// other apps and the app would look frozen.
-		log.info("Quit intercepted — focusing window and asking it to confirm");
-		focusFocusedWindow();
-		sendToFocusedWindow("showQuitDialog");
-	} else {
-		// App is window-less in the dock. Reopen a window to host the dialog;
-		// it pulls the pending flag on mount (see quit-manager).
-		log.info("Quit intercepted with no window — reopening one to confirm");
-		markQuitDialogPending();
-		void openMainWindow();
-	}
-	armQuitDialogWatchdog(() => {
-		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: ackTimeoutMs });
-		markQuitConfirmed();
-		Utils.quit();
-	}, ackTimeoutMs);
+	runGlobalQuitCleanup();
 });
+
+// A macOS logout, restart or shutdown: never asked about and never held up.
+initNativeSessionEnd(() => quitForSessionEnd(() => {
+	runGlobalQuitCleanup();
+	// `Utils.quit()` would wait 5 s for an event loop that macOS holds until the app is gone.
+	void hardExit(0);
+}));
 
 // A native notification click (macOS shim) only brings the window forward —
 // see src/bun/notification-click.ts. Platforms without the shim get no click

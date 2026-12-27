@@ -41,6 +41,8 @@ vi.mock("../rpc", () => ({
 			saveLastRoute: vi.fn().mockResolvedValue(undefined),
 			quitApp: vi.fn().mockResolvedValue(undefined),
 			requestQuit: vi.fn().mockResolvedValue(undefined),
+			getQuitWork: vi.fn().mockResolvedValue({ chats: [], terminalAgents: 0 }),
+			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null }),
 			consumePendingQuitDialog: vi.fn().mockResolvedValue(false),
 			ackQuitDialog: vi.fn().mockResolvedValue(undefined),
 			openNewWindow: vi.fn().mockResolvedValue(undefined),
@@ -423,29 +425,21 @@ describe("App keyboard shortcuts", () => {
 			expect(api.request.requestQuit).toHaveBeenCalledTimes(2);
 		});
 
-		it("Quit button confirms via quitApp (dontShowAgain=false by default)", async () => {
-			vi.mocked(api.request.quitApp).mockResolvedValue(undefined);
+		it("waits for the working chats by default, and quits at once only on request", async () => {
+			vi.mocked(api.request.getQuitWork).mockResolvedValue({ chats: [{ projectId: "p", taskId: "t", chatId: null, subagents: 1, commands: 0 }], terminalAgents: 2 });
 			await renderApp();
 			requestQuitDialog();
-			await userEvent.click(screen.getByRole("button", { name: "Quit" }));
-			expect(api.request.quitApp).toHaveBeenCalledWith({ dontShowAgain: false });
-		});
-
-		it("the first click drops the countdown — only an abandoned dialog quits itself; 'don't show again' reaches quitApp", async () => {
-			vi.mocked(api.request.quitApp).mockResolvedValue(undefined);
-			await renderApp();
+			await userEvent.click(await screen.findByRole("button", { name: "Quit When Steps Finish" }));
+			expect(api.request.quitApp).toHaveBeenLastCalledWith({ wait: true });
+			expect(screen.queryByTestId("quit-dialog")).not.toBeInTheDocument();
 			requestQuitDialog();
-			await userEvent.click(screen.getByRole("checkbox"));
-			expect(screen.queryByText(/Quitting in/)).not.toBeInTheDocument();
-			vi.useFakeTimers();
-			try {
-				act(() => vi.advanceTimersByTime(15_000));
-				expect(api.request.quitApp).not.toHaveBeenCalled();
-			} finally {
-				vi.useRealTimers();
-			}
-			await userEvent.click(screen.getByRole("button", { name: "Quit" }));
-			expect(api.request.quitApp).toHaveBeenCalledWith({ dontShowAgain: true });
+			await userEvent.keyboard("{Escape}");
+			expect(screen.queryByTestId("quit-dialog")).not.toBeInTheDocument();
+			expect(api.request.quitApp).toHaveBeenCalledTimes(1);
+			requestQuitDialog();
+			await screen.findByRole("button", { name: "Quit When Steps Finish" });
+			await userEvent.click(screen.getByRole("button", { name: "Quit Now" }));
+			expect(api.request.quitApp).toHaveBeenLastCalledWith({ wait: false });
 		});
 	});
 

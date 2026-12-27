@@ -492,7 +492,7 @@ const harness = {
 	"harness.send": "Enviar",
 	"harness.stop": "Parar",
 	"harness.sendFailed": "Não enviada: {error}",
-	"harness.restartHeld": "O dev3 está prestes a reiniciar. Tente de novo depois da reinicialização.",
+	"harness.restartHeld": "O dev3 está prestes a reiniciar ou fechar. Tente de novo quando ele abrir outra vez.",
 	"harness.sendUnknown": "A conexão caiu antes de o dev3 confirmar esta mensagem, então ela pode já ter chegado. Confira a conversa antes de enviá-la de novo. ({error})",
 	"harness.compactUnknown": "A conexão caiu antes de o dev3 confirmar o comando, então a compactação pode já ter começado. Confira a conversa antes de executá-lo de novo. ({error})",
 	"harness.sendChecking": "A conexão caiu. Verificando se o dev3 recebeu isto…",

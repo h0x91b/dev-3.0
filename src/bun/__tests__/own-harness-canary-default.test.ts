@@ -35,7 +35,7 @@ async function verdict(channel: string): Promise<boolean> {
 
 /** An unrelated change, the way every load-modify-save path does it. */
 async function saveUnrelated(): Promise<void> {
-	await saveSettings({ ...await loadSettings(), skipQuitDialog: true });
+	await saveSettings({ ...await loadSettings(), remoteConfirmTabClose: true });
 }
 
 async function choose(on: boolean): Promise<void> {
@@ -68,7 +68,7 @@ describe("dev3 Agent without a stored choice", () => {
 		writeExisting();
 		expect(await verdict("canary")).toBe(true);
 		await saveUnrelated();
-		expect(onDisk()).toMatchObject({ skipQuitDialog: true, defaultAgentId: "builtin-codex" });
+		expect(onDisk()).toMatchObject({ remoteConfirmTabClose: true, defaultAgentId: "builtin-codex" });
 		expect(onDisk()).not.toHaveProperty("experimentalOwnHarness");
 		expect(existsSync(optOutPath)).toBe(false);
 		expect(await verdict("canary")).toBe(true);

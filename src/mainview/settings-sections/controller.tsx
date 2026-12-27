@@ -782,13 +782,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
-	const handleConfirmBeforeQuitToggle = useCallback(
-		(enabled: boolean) => {
-			persistSettingChange({ skipQuitDialog: enabled ? undefined : true });
-		},
-		[persistSettingChange],
-	);
-
 	const handleAutoCleanupTaskHistoryToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ autoCleanupTaskHistory: enabled ? undefined : false });
@@ -1188,7 +1181,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleAutoHibernateChange,
 		handleAutoHibernateConfirmChange,
 		handleCompletionOfferStyleChange,
-		handleConfirmBeforeQuitToggle,
 		handleConfirmClosePaneToggle,
 		handleCoordinatorDefaultChange,
 		handleCoordinatorAccountChange,

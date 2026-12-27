@@ -294,6 +294,9 @@ export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>
 	conversations = new HarnessConversations(deps);
 }
 
+/** Subagents and background commands of one conversation, by its key. */
+export const chatBesides = (key: string) => conversations.besides(key);
+
 export async function requireChatAccount(picked: string | null | undefined) {
 	const { accounts, activeId } = await deps.harnessAccounts();
 	const account = picked == null ? dev3FallbackAccount(accounts, activeId, (item) => item.signedIn) : accounts.find((item) => item.id === picked);

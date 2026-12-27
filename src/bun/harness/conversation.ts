@@ -856,6 +856,11 @@ export class HarnessConversations {
 			this.commands.restartChanged(this.gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits");
 		});
 	}
+	/** What this conversation runs beside its turn, by its key. */
+	besides(key: string): { subagents: number; commands: number } {
+		return { subagents: this.subagents.count(key), commands: this.commands.count(key) };
+	}
+
 
 	private activeAgentExtensions = (turn: { foreignCode: boolean }): Promise<ActiveAgentExtension[]> =>
 		this.deps.agentExtensions?.(turn) ?? Promise.resolve([]);

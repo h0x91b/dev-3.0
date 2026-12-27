@@ -21,7 +21,7 @@ import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { msUntilQuiet } from "../user-input-activity";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
-import type { RestartChat } from "../../shared/restart-wait";
+import { IDLE_RESTART_WAIT, type RestartChat } from "../../shared/restart-wait";
 import { useRestartWait } from "../hooks/useRestartWait";
 import { heartbeatClientId } from "../heartbeat-client";
 import { api, isElectrobun } from "../rpc";
@@ -29,6 +29,7 @@ import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
 import { toast, usePinnedToastSlot } from "../toast";
 import { confirm } from "../confirm";
+import QuitWaitChip from "./QuitWaitChip";
 import RestartBlockerList from "./RestartBlockerList";
 import TmuxSessionManager from "./TmuxSessionManager";
 import InlineRename from "./InlineRename";
@@ -166,7 +167,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const t = useT();
 	const { status: downloadStatus, progress: downloadProgress } = useUpdateDownloadProgress();
 	// The host holds a restart off while dev3 Agent chats work and runs it by itself after them.
-	const restartWait = useRestartWait();
+	const hostWait = useRestartWait();
+	const quitWaits = hostWait.source === "quit";
+	// A quit that waits has a chip of its own (`QuitWaitChip`).
+	const restartWait = quitWaits ? IDLE_RESTART_WAIT : hostWait;
 	const waitingForAgents = restartWait.phase === "waiting" ? restartWait.working : null;
 	// The chats are done and the host now waits for 30 s without typing in any window.
 	const waitingForTyping = restartWait.phase === "waiting" && restartWait.typing;
@@ -1315,7 +1319,8 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 					</div>
 				)}
 				{/* Update available indicator */}
-				{updateVersion && (
+				<QuitWaitChip isNarrow={isNarrow} spinner={<UpdateSpinner />} tasks={tasks} projects={projects} currentProjectId={currentProjectId} navigate={navigate} />
+				{updateVersion && !quitWaits && (
 					<div className="relative" ref={dropdownRef}>
 						<Tooltip content={t("update.readyTooltip", { version: updateVersion })} detail={t("ttip.header.updateReady")}>
 							<button

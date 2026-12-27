@@ -484,7 +484,7 @@ const harness = {
 	"harness.send": "Send",
 	"harness.stop": "Stop",
 	"harness.sendFailed": "Not sent: {error}",
-	"harness.restartHeld": "dev3 is about to restart. Try again after the restart.",
+	"harness.restartHeld": "dev3 is about to restart or quit. Try again once it is back.",
 	"harness.sendUnknown": "The connection dropped before dev3 confirmed this message, so it may already have arrived. Check the conversation before you send it again. ({error})",
 	"harness.compactUnknown": "The connection dropped before dev3 confirmed the command, so compacting may already have started. Check the conversation before you run it again. ({error})",
 	"harness.sendChecking": "The connection dropped. Checking whether dev3 got this…",

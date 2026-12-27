@@ -7,7 +7,7 @@ import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "..
 import type { RPCSchema } from "electrobun/bun";
 import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
-import type { RestartChat, RestartWaitState } from "../restart-wait";
+import type { RestartChat, QuitWork, RestartWaitState } from "../restart-wait";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
@@ -1974,8 +1974,14 @@ export type AppRPCSchema = {
 				response: UpdatePopoverPreview;
 			};
 			quitApp: {
-				params: { dontShowAgain?: boolean } | void;
-				response: void;
+				/** `wait`: chats pause after their current step first (the restart gate), which `restartWaitChanged` follows. */
+				params: { wait?: boolean } | void;
+				response: { waiting: number; drafts: number } | void;
+			};
+			/** What works right now, for the quit dialog. */
+			getQuitWork: {
+				params: void;
+				response: QuitWork;
 			};
 			requestQuit: {
 				params: void;

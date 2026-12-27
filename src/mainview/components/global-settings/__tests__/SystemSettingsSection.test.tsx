@@ -30,7 +30,6 @@ function renderSection(settings: Partial<GlobalSettings> = {}) {
 				onStaticAccessCodeChange={onStaticAccessCodeChange}
 				onPreventSleepToggle={vi.fn()}
 				onResourceLevelsChange={onResourceLevelsChange}
-				onConfirmBeforeQuitToggle={vi.fn()}
 				onAutoCleanupTaskHistoryToggle={vi.fn()}
 				onLogRetentionChange={vi.fn()}
 				hostSettingsLoaded

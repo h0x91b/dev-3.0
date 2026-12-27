@@ -316,7 +316,6 @@ export interface GlobalSettings {
 	 */
 	remoteAutoFullscreen?: boolean;
 	preventSleepWhileRunning?: boolean; // keep a sleep inhibitor running while the app is open
-	skipQuitDialog?: boolean; // suppress the "tmux keeps running" quit confirmation
 	/**
 	 * Inherit the user's full exported login-shell environment into agent/MCP
 	 * sessions (so env-based MCP servers, SDK keys, etc. set in `.zshrc`/`.bashrc`

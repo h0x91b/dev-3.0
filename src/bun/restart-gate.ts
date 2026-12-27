@@ -9,6 +9,7 @@
  * (decisions/2026/12/26/update-waits-ten-minutes-for-commands.md).
  * A restart a person asked for also pauses the agents: each at its next complete tool batch, and no new turn starts.
  * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
+ * A quit that waits is the same thing without the start afterwards (decisions/2026/12/27/quit-asks-while-agents-work.md).
  */
 import { createLogger } from "./logger";
 import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
@@ -185,6 +186,12 @@ export class RestartGate {
 		return thaw;
 	}
 
+	/** dev3 quits while a restart waits: chats already paused go on from their exact step. */
+	commitPaused(): void {
+		if (this.sealed) return;
+		for (const pause of this.pauses) pause.commit();
+	}
+
 	private thawAll(): void {
 		for (const pause of [...this.pauses]) pause.thaw();
 	}
@@ -231,6 +238,11 @@ export class RestartGate {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
 			const parked = this.pending.parks;
 			if (!UNATTENDED_SOURCES.has(request.source)) this.pending.parks = true;
+			// Of a quit and a restart the person's newest word counts.
+			if (!this.sealed && !UNATTENDED_SOURCES.has(request.source) && (request.source === "quit") !== (this.pending.source === "quit")) {
+				Object.assign(this.pending, { source: request.source, since: this.clock.now(), perform: request.perform, attended: true });
+				this.notify();
+			}
 			if (request.discardDrafts) this.discardDrafts();
 			else if (this.pending.parks !== parked) this.notify();
 			return { state: "joined", working: this.chats().length, phase: this.sealed ? "restarting" : "waiting" };

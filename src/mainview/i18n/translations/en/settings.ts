@@ -430,8 +430,6 @@ const settings = {
 	"settings.preventSleep": "Prevent sleep",
 	"settings.preventSleepDesc": "Keep your system awake while dev-3.0 is open (forced on while remote access is active). Also toggleable from the header.",
 	"settings.preventSleepNotAvailable": "No sleep inhibitor found (caffeinate on macOS, systemd-inhibit on Linux).",
-	"settings.confirmBeforeQuit": "Confirm before quitting",
-	"settings.confirmBeforeQuitDesc": "Show the quit confirmation dialog before closing dev-3.0.",
 	"settings.autoCleanupTaskHistory": "Clean up old task files",
 	"settings.autoCleanupTaskHistoryDesc": "Once a day, delete diffs, logs and leftover worktrees of tasks finished more than 14 days ago — 60 days on an unmerged branch, which itself is kept. Images and videos of 15 MB or more go after 60 days, stored artifact ZIPs after 30. Pictures in dev3 Agent chats go 30 days after their task is closed; the text stays. Open tasks are never touched.",
 	"settings.logRetention": "Message and notification history",

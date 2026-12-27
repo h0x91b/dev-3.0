@@ -271,7 +271,6 @@ function BuiltinSystemSection() {
 			onStaticAccessCodeChange={s.handleStaticAccessCodeChange}
 			onPreventSleepToggle={s.handlePreventSleepToggle}
 			onResourceLevelsChange={s.handleResourceLevelsChange}
-			onConfirmBeforeQuitToggle={s.handleConfirmBeforeQuitToggle}
 			onAutoCleanupTaskHistoryToggle={s.handleAutoCleanupTaskHistoryToggle}
 			onLogRetentionChange={s.handleLogRetentionChange}
 			hostSettingsLoaded={s.hostSettingsLoaded}

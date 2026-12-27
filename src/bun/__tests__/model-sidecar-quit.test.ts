@@ -8,7 +8,7 @@ const source = ts.createSourceFile("index.ts", readFileSync(new URL("../index.ts
 function loadGlobalQuitCleanup(overrides: Record<string, unknown>): () => void {
 	const cleanup = source.statements.filter(ts.isFunctionDeclaration).find((node) => node.name?.text === "runGlobalQuitCleanup");
 	expect(cleanup?.body, "runGlobalQuitCleanup moved; update this focused bootstrap test").toBeDefined();
-	const names = new Set<string>(["log", "claudeSessionWatches", "codexTurnWatches"]);
+	const names = new Set<string>(["log", "claudeSessionWatches", "codexTurnWatches", "restartGate"]);
 	const visit = (node: ts.Node): void => {
 		if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) names.add(node.expression.text);
 		ts.forEachChild(node, visit);
@@ -18,6 +18,7 @@ function loadGlobalQuitCleanup(overrides: Record<string, unknown>): () => void {
 		if (name in overrides) return overrides[name];
 		if (name === "log") return { info: vi.fn(), warn: vi.fn() };
 		if (name === "claudeSessionWatches" || name === "codexTurnWatches") return { close: vi.fn() };
+		if (name === "restartGate") return { commitPaused: vi.fn() };
 		return vi.fn();
 	});
 	const javascript = ts.transpileModule(cleanup!.getText(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;

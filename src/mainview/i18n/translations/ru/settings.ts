@@ -438,8 +438,6 @@ const settings = {
 	"settings.preventSleep": "Не давать уснуть",
 	"settings.preventSleepDesc": "Не даёт системе уснуть, пока открыт dev-3.0 (форсится при активном удалённом доступе). Также переключается из шапки.",
 	"settings.preventSleepNotAvailable": "Инструмент для блокировки сна не найден (caffeinate на macOS, systemd-inhibit на Linux).",
-	"settings.confirmBeforeQuit": "Подтверждать выход",
-	"settings.confirmBeforeQuitDesc": "Показывать диалог подтверждения перед закрытием dev-3.0.",
 	"settings.autoCleanupTaskHistory": "Чистить старые файлы задач",
 	"settings.autoCleanupTaskHistoryDesc": "Раз в сутки удалять diffs, логи и оставшиеся worktree задач, завершённых больше 14 дней назад, — на неслитой ветке через 60 дней, сама ветка остаётся. Картинки и видео от 15 МБ удаляются через 60 дней, сохранённые ZIP артефактов — через 30. Картинки в чатах dev3 Agent удаляются через 30 дней после закрытия задачи, текст остаётся. Открытые задачи не трогаются.",
 	"settings.logRetention": "История сообщений и уведомлений",

@@ -496,7 +496,7 @@ const harness = {
 	"harness.send": "Enviar",
 	"harness.stop": "Detener",
 	"harness.sendFailed": "No enviado: {error}",
-	"harness.restartHeld": "dev3 está a punto de reiniciarse. Inténtalo de nuevo después del reinicio.",
+	"harness.restartHeld": "dev3 está a punto de reiniciarse o cerrarse. Inténtalo de nuevo cuando vuelva a abrirse.",
 	"harness.sendUnknown": "La conexión se cortó antes de que dev3 confirmara este mensaje, así que puede que ya haya llegado. Revisa la conversación antes de enviarlo otra vez. ({error})",
 	"harness.compactUnknown": "La conexión se cortó antes de que dev3 confirmara el comando, así que puede que la compactación ya haya empezado. Revisa la conversación antes de ejecutarlo otra vez. ({error})",
 	"harness.sendChecking": "La conexión se cortó. Comprobando si dev3 recibió esto…",
