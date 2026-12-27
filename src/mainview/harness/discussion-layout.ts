@@ -8,7 +8,7 @@ export interface Rect {
 }
 
 export const CARD_MIN_WIDTH = 355;
-export const CARD_MAX_WIDTH = 720;
+const CARD_MAX_WIDTH = 720;
 /** A card in the margin takes what the text leaves, within its bounds. */
 export const cardWidth = (free: number) => Math.min(CARD_MAX_WIDTH, Math.max(CARD_MIN_WIDTH, Math.round(free)));
 /** Between the text and a card in the margin: the leader's elbow turns there. */

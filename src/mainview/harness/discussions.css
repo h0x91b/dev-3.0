@@ -34,14 +34,22 @@
 .harness-discussion-messages {
 	flex: 1 1 auto;
 	min-height: 0;
-	overflow-anchor: none;
 	scrollbar-width: thin;
 }
 
+/* The rest of the card needs about 15rem, so in a low window the field gives way. 40px keeps Send inside. */
 .harness-discussion-field {
-	max-height: max(8rem, calc(var(--discussion-view, 100dvh) * 0.32));
+	min-height: 40px;
+	max-height: max(4.5rem, min(calc(var(--discussion-view, 100dvh) * 0.32), calc(var(--discussion-view, 100dvh) * 0.8 - 15rem)));
 	overflow-y: auto;
 	scrollbar-width: thin;
+}
+
+/* iOS zooms into a field under 16px. The element in the selector outranks the `text-sm-plus` class. */
+@media (max-width: 639.98px), (pointer: coarse) {
+	textarea.harness-discussion-field {
+		font-size: max(16px, calc(1rem * var(--dev3-text-scale, 1)));
+	}
 }
 
 .harness-discussion .dev3-reply-compact {

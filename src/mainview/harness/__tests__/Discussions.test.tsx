@@ -259,6 +259,29 @@ describe("a discussion's card", () => {
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps what was written while a send was on its way, after the card was folded and opened again", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockImplementationOnce(() => new Promise((done) => (deliver = () => done({ ok: true }))));
+		await user.type(screen.getByTestId("harness-discussion-field"), "First{Enter}");
+		await user.click(screen.getByTestId("harness-discussion-fold"));
+		await user.click(await screen.findByTestId("harness-discussion-marker"));
+		const field = await screen.findByTestId("harness-discussion-field");
+		await user.clear(field);
+		await user.type(field, "Second");
+		await act(async () => {
+			deliver();
+			await new Promise((done) => setTimeout(done));
+		});
+		expect(field).toHaveValue("Second");
+		await user.type(field, "{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2));
+		const [first, second] = request.replyHarnessDiscussion.mock.calls.map(([params]) => params as { text: string; messageId: string });
+		expect(second.text).toBe("Second");
+		expect(second.messageId).not.toBe(first.messageId);
+	});
+
 	it("opens a long thread on its last three answers, whole, and shows the rest on one press", async () => {
 		const user = userEvent.setup();
 		const talk: HarnessDiscussion["messages"] = [1, 2, 3, 4].flatMap((n) => [{ id: `q${n}`, at, from: "user", text: `Question ${n}` }, { id: `r${n}`, at, from: "agent", text: `Answer ${n}\n\nEnd of answer ${n}` }]);

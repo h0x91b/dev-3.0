@@ -1,5 +1,5 @@
 import "./discussions.css";
-import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
@@ -10,7 +10,8 @@ import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
 import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf } from "./discussion-store";
 import { sendingUnsent, useAdoptions } from "../unsent-text";
-import { coarsePointer, DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
+import { isTouchPrimary } from "../utils/platform";
+import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
 import { openTopic } from "./topic-store";
 import { topicName } from "./topics";
 import { HarnessIcon } from "./HarnessIcon";
@@ -63,6 +64,16 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 	const top = root.firstElementChild;
 	while (block?.parentElement && block.parentElement !== top && block.parentElement !== root) block = block.parentElement;
 	return block ?? root;
+}
+
+/** The field of a discussion not sent yet. Its store tells no one of a change, so it holds the words itself. */
+function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange">) {
+	const [text, setText] = useState(() => newDiscussionOf(taskId)?.text ?? "");
+	return <DiscussionForm {...form} text={text} onChange={(words) => {
+		setText(words);
+		const kept = newDiscussionOf(taskId);
+		if (kept) keepNewDiscussion(taskId, { ...kept, text: words });
+	}} />;
 }
 
 interface LayerProps {
@@ -157,8 +168,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const gutter = places[0] ? toX(places[0].roots[0].getBoundingClientRect().left) - left : 0;
 		const measured = MEASURE_REM * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 		const reserve = margin && anyOpenRef.current;
-		const wide = cardWidth(width - gutter - measured - CARD_GAP);
-		const textRight = left + gutter + Math.min(measured, (reserve ? width - wide - CARD_GAP : width) - gutter);
+		const marginCardWidth = cardWidth(width - gutter - measured - CARD_GAP);
+		const textRight = left + gutter + Math.min(measured, (reserve ? width - marginCardWidth - CARD_GAP : width) - gutter);
 		stream.toggleAttribute(CARDS_BESIDE_ATTR, reserve);
 		if (reserve) give(stream, { paddingInlineEnd: `${Math.round(left + width - textRight + pad)}px` });
 		const tight = !margin && width - gutter < measured + LANE;
@@ -176,7 +187,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		if (margin) {
 			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === activeRef.current));
 			open.forEach((item, index) => {
-				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: wide };
+				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: marginCardWidth };
 				const line = item.lines[0];
 				result[item.id] = { lines: item.lines, card, ...(line ? { leader: leaderPath({ x: Math.round(line.right), y: Math.round(line.bottom) }, { x: card.left, y: card.top + CARD_HEAD_CENTRE }) } : {}) };
 			});
@@ -250,7 +261,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		} else cards.current.delete(id);
 	};
 
-	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen. */
+	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen, if both fit. */
 	const showCard = useCallback((id: string) => {
 		const scroller = scrollRef.current;
 		const card = cards.current.get(id);
@@ -259,14 +270,16 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const box = card.getBoundingClientRect();
 		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
 		const over = box.bottom + 12 - view.bottom;
-		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, Math.min(box.top, words?.top ?? box.top) - view.top - 24));
+		const wordsTop = words?.top ?? box.top;
+		const top = box.bottom + 12 - (wordsTop - 24) > view.height ? box.top : Math.min(box.top, wordsTop);
+		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, top - view.top - 24));
 		onShown();
 	}, [scrollRef, onShown]);
 
 	/** A thread's field, else its card, else its marker. A phone's keyboard is not raised unasked. */
 	const focusThread = useCallback((id: string) => {
 		const card = cards.current.get(id);
-		const field = coarsePointer() ? null : card?.querySelector("textarea");
+		const field = isTouchPrimary() ? null : card?.querySelector("textarea");
 		(field ?? card ?? markers.current.get(id))?.focus({ preventScroll: true });
 	}, []);
 
@@ -326,7 +339,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	const place = (id: string) => layout.items[id];
 	// Until it is measured a card is laid out but not seen, so its height is right the first time it paints.
 	const box = (placed: Placed | undefined) => (placed?.card ? { left: placed.card.left, top: placed.card.top, width: placed.card.width } : { left: 0, top: 0, width: CARD_MIN_WIDTH, visibility: "hidden" as const });
-	const rootStyle = { ...chatTextScaleStyle(textScale), ...(layout.view > 0 ? { "--discussion-view": `${layout.view}px` } : {}) };
+	const rootStyle = { ...chatTextScaleStyle(textScale), ...(layout.view > 0 ? { "--discussion-view": `${layout.view}px` } : {}) } as CSSProperties;
 	return (
 		<div className="harness-discussions pointer-events-none absolute start-0 top-0 z-[5] h-0 w-full" style={rootStyle} data-mode={layout.margin ? "margin" : "text"} data-testid="harness-discussions">
 			<svg aria-hidden className="absolute start-0 top-0 h-px w-px overflow-visible" fill="none">
@@ -367,7 +380,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								onResolve={(resolved) => onResolve(discussion, resolved)}
 								onRemove={() => onRemove(discussion.id)}
 								onRetry={(messageId) => onRetry(discussion.id, messageId)}
-								onGrow={() => showCard(discussion.id)}
+								onHeightChange={() => showCard(discussion.id)}
 							/>
 						</div>
 					);
@@ -405,10 +418,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
 					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
 						<div className="shrink-0 pt-2">
-							<DiscussionForm key={`${draftKey}:${adopted}`} fieldRef={field} initial={newDiscussionOf(taskId)?.text ?? ""} placeholder={t("harness.discussionPlaceholder")} onChange={(text) => {
-								const kept = newDiscussionOf(taskId);
-								if (kept) keepNewDiscussion(taskId, { ...kept, text });
-							}} onCancel={onDraftClose} onSend={onDraftSend} onGrow={() => showCard(NEW)} />
+							<NewDiscussionForm key={`${draftKey}:${adopted}`} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onHeightChange={() => showCard(NEW)} />
 						</div>
 					</DiscussionFrame>
 				</div>
