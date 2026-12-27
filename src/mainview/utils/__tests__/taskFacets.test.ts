@@ -105,11 +105,11 @@ describe("buildFilterGroups", () => {
 		{ facet: "status", value: "On Hold", label: "On Hold", color: "#abcdef" },
 	];
 	const priorityCandidates: FilterFunnelOption[] = [
-		{ facet: "priority", value: "P0", label: "P0 — Highest" },
+		{ facet: "priority", value: "P0", label: "P0 — Critical" },
 		{ facet: "priority", value: "P1", label: "P1 — High" },
 		{ facet: "priority", value: "P2", label: "P2 — Normal" },
 		{ facet: "priority", value: "P3", label: "P3 — Low" },
-		{ facet: "priority", value: "P4", label: "P4 — Lowest" },
+		{ facet: "priority", value: "P4", label: "P4 — Low" },
 	];
 	const candidates = { priorityCandidates, statusCandidates, flagLabels: { attention: "Needs attention", port: "Has running port", home: "Home", hidden: "Hidden from sidebar", hibernated: "Hibernated", keptAlive: "Kept alive" }, typeLabels: { standard: "Standard", coordinator: "Coordinator", "pr-review": "PR review", "board-cleanup": "Board cleanup" } };
 

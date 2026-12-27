@@ -46,7 +46,7 @@ import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
-	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessOwnDecision, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1320,6 +1320,21 @@ export type AppRPCSchema = {
 			dismissHarnessQuestion: {
 				params: { taskId: string; projectId: string; questionId: string };
 				response: { dismissed: boolean };
+			};
+			/** Every decision a coordinator made itself, newest first. */
+			getHarnessDecisions: {
+				params: { taskId: string; projectId: string };
+				response: { decisions: HarnessOwnDecision[] };
+			};
+			/** The user read "Decided for you" as far as `through`: the list clears, the history keeps everything. */
+			seeHarnessDecisions: {
+				params: { taskId: string; projectId: string; through: string };
+				response: { ok: true };
+			};
+			/** Sends `text` as the user's message, asking the agent to undo its decision. False when that was asked before. */
+			undoHarnessDecision: {
+				params: { taskId: string; projectId: string; decisionId: string; text: string };
+				response: { asked: boolean };
 			};
 			/**
 			 * Opens a discussion on text the user selected in a stored reply. `messageId` is the view's id for the message:

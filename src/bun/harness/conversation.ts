@@ -54,6 +54,7 @@ import type {
 	HarnessCommands,
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
+	HarnessOwnDecision,
 	HarnessQuestions,
 	HarnessTranscriptMessage,
 	FailedAgentExtension,
@@ -101,6 +102,7 @@ import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, qu
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
+import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
@@ -205,7 +207,9 @@ interface TaskTurn {
 	planned?: PlannedRestart;
 	/** Started by messages in discussions alone: its answers go to their cards, so nothing in the chat itself is due. */
 	discussing?: boolean;
-	/** A coordinator's primary conversation, known once the turn's context is read: the user's messages open topics. */
+	/** A coordinator's primary conversation, known once the turn's context is read. */
+	coordinator?: true;
+	/** Its topics are on too: the user's messages open topics. */
 	topics?: true;
 	/** Of work dev3 goes on with by itself: whether it began with topics. */
 	keptTopics?: boolean;
@@ -729,6 +733,8 @@ export interface ConversationDeps {
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	/** Whether `task`'s conversation is a coordinator's: the turn context's rule, for a view read between turns. */
 	hasTopics?: (task: ConversationTask) => boolean;
+	/** Task `seq` of the board, whatever its status. */
+	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	now?: () => number;
 	/** Times the agent's blocking questions; the computer's own clock by default. */
 	questionClock?: QuestionClock;
@@ -841,6 +847,8 @@ export class HarnessConversations {
 	private queueSeq = new Map<string, number>();
 	/** Recalls in flight, by task and steer: a second click joins the first instead of racing it. */
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
+	/** Undo messages on their way, by task and decision: a second press sends nothing. */
+	private readonly undoing = new Set<string>();
 	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
 	private recalledSteers = new Map<string, Map<string, HarnessQueuedMessage>>();
 
@@ -2679,6 +2687,7 @@ export class HarnessConversations {
 		return {
 			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...(deadline && running ? { waitUntil: deadline } : {}) })),
 			settled: this.settledView(taskId, heard, state.settled.slice(-MAX_SETTLED_QUESTIONS)),
+			...decisionsView(records),
 		};
 	}
 
@@ -3001,11 +3010,62 @@ export class HarnessConversations {
 		}
 	}
 
-	/** The running turn's `manage_topic` and `settle_question` calls. */
+	/** The running turn's `manage_topic`, `settle_question` and `report_decision` calls. */
 	private async onTopic(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessTopicCall): Promise<HarnessTopicReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
 		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionId, call.answer) : this.manageTopic(project, task, runId, call);
+	}
+
+	/** What the coordinator settled itself. It raises no badge and moves no card: the user reads it when they like. */
+	private async recordDecision(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, { toolCallId, decision: { task: seq, ...decision } }: Extract<HarnessTopicCall, { action: "decided" }>): Promise<HarnessTopicReply> {
+		const about = seq ? await this.deps.boardTask?.({ projectId: project.id, seq }) : undefined;
+		if (seq && !about) return { ok: false, error: `Not recorded: there is no task ${seq} on this board. Give the task's number, or 0` };
+		// Finding the task took time: the turn may have ended meanwhile.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		const dir = this.dir(project, task.id);
+		const asked = askedBefore(readLedger(dir), decision.question);
+		if (asked) return { ok: false, error: `Not recorded: the user was shown this question (${asked}), so it is theirs to decide. Is it another matter? Then say in the question what it is about` };
+		appendLedger(dir, { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, ...(about ? { task: about } : {}) });
+		this.pushQuestions(project, task);
+		return { ok: true, text: "Recorded as your own decision; the user can read it and ask you to undo it. Passing it on, call it yours, never the user's word." };
+	}
+
+	/** Every decision the coordinator made itself, newest first, whatever became of the conversation or the task. */
+	ownDecisions(project: StorageProject & { id: string }, task: ConversationTask): HarnessOwnDecision[] {
+		this.assertEnabled();
+		return [...ownDecisions(readLedger(this.dir(project, task.id)))].reverse();
+	}
+
+	/** The user has read the list as far as `through`; what came after stays. */
+	seeDecisions(project: StorageProject & { id: string }, task: ConversationTask, through: string): void {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const decision = ownDecisions(readLedger(dir)).find((each) => each.id === through);
+		if (decision && !decision.seen) appendLedger(dir, { type: "decisions-seen", at: new Date().toISOString(), through });
+		this.pushQuestions(project, task);
+	}
+
+	/**
+	 * Sends `text`, the user's own message asking for the undo, and marks the decision once it is on its way. Nothing is
+	 * reverted here: the agent does it, and says what came of it. False when it was asked before.
+	 */
+	async undoDecision(project: StorageProject & { id: string }, task: ConversationTask, id: string, text: string): Promise<{ asked: boolean }> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const key = `${task.id} ${id}`;
+		const decision = ownDecisions(readLedger(dir)).find((each) => each.id === id);
+		if (!decision || decision.undoAskedAt || this.undoing.has(key)) return { asked: false };
+		this.undoing.add(key);
+		try {
+			await this.steer(project, task, text);
+			appendLedger(dir, { type: "decision-undo", at: new Date().toISOString(), id });
+		} finally {
+			this.undoing.delete(key);
+		}
+		this.pushQuestions(project, task);
+		return { asked: true };
 	}
 
 	/** The user's decision given outside the card: only words dev3 finds in what they wrote after the question. */
@@ -3846,6 +3906,7 @@ export class HarnessConversations {
 		const context = (this.deps.turnContext?.(ids) ?? Promise.resolve<HarnessTurnContext>({})).then((extra) => {
 			const topics = entry.keptTopics === undefined ? extra.topics : entry.keptTopics || undefined;
 			entry.topics = topics;
+			if (extra.taskWatch) entry.coordinator = true;
 			entry.profileTopics = extra.profileTopics;
 			return { ...extra, topics };
 		});

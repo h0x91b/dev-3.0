@@ -16,7 +16,7 @@ export const MAX_SHEET_ITEMS = 8;
 const MAX_CONTEXT_CHARS = 1_500;
 const MAX_ITEM_CHARS = 500;
 const MAX_QUESTION_CHARS = 2_000;
-const MAX_OPTION_CHARS = 200;
+export const MAX_OPTION_CHARS = 200;
 const MAX_WAITS_CHARS = 160;
 /** From here up the agent names what waits for the answer, so a level is a fact and not a mood. */
 const LEAST_WITH_WAITS: TaskPriority = "P2";

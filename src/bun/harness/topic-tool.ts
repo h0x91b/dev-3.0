@@ -4,6 +4,7 @@
  * decisions/2026/12/24/coordinator-topics.md
  */
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
+import type { ReportedDecision } from "./decision-tool";
 import type { ExtensionFactory } from "./turn";
 
 export const MANAGE_TOPIC_TOOL = "manage_topic";
@@ -25,7 +26,8 @@ export const NEXT_GUIDELINE = 'Set next honestly: never "user" for a politeness,
 /** A model's call as the host receives it: every field is checked there. */
 export type HarnessTopicCall =
 	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; text?: string; next?: TopicTurn }
-	| { action: "settle"; toolCallId: string; questionId: string; answer: string };
+	| { action: "settle"; toolCallId: string; questionId: string; answer: string }
+	| { action: "decided"; toolCallId: string; decision: ReportedDecision };
 
 export type HarnessTopicReply = { ok: true; text: string } | { ok: false; error: string };
 

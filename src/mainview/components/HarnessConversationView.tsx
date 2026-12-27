@@ -69,6 +69,7 @@ import { useReplyComments } from "../harness/ReplyComments";
 import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Discussions";
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
+import { DecidedCard } from "../harness/OwnDecisions";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting } from "../harness/TopicsWaiting";
 import { CHAT_STRIP_CLEARANCE, CHAT_STRIP_SLOT } from "./task-info-panel/TaskCompletionStrip";
@@ -1895,6 +1896,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
+				decided={!readOnly && listed?.decided?.unseen.length ? { count: listed.decided.unseenCount, card: <DecidedCard decided={listed.decided} projectId={projectId} taskId={taskId} /> } : null}
 				onEmpty={focusComposer}
 			/>
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />

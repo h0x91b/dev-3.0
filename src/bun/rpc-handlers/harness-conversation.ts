@@ -21,7 +21,7 @@ import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
-import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, getTaskTitle, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
@@ -264,6 +264,11 @@ const defaultDeps: ConversationDeps = {
 		const live = task as Task;
 		const chatId = harnessChatId(live.id);
 		return topicsAllowed(live, chatId ? primaryChat(live) === chatId : speaksForTask(live, { dev3Agent: true }), loadSettingsSync);
+	},
+	boardTask: async ({ projectId, seq }) => {
+		// Variants of one task share its number, and its name is theirs.
+		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
+		return task ? { seq, title: getTaskTitle(task) } : null;
 	},
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
@@ -742,6 +747,24 @@ export const harnessConversationHandlers = {
 		if (typeof params.questionId !== "string" || !params.questionId) throw new Error("A dismissal names the question");
 		conversations.reopen(task.id);
 		return conversations.dismissQuestion(project, task, params.questionId);
+	},
+	async getHarnessDecisions(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return { decisions: conversations.ownDecisions(project, task) };
+	},
+	async seeHarnessDecisions(params: { projectId: string; taskId: string; through: string }) {
+		// Reading, not running: a hibernated task allows it.
+		const { project, task } = await harnessTask(params);
+		if (typeof params.through !== "string") throw new Error("Seen names the newest decision that was read");
+		conversations.seeDecisions(project, task, params.through);
+		return { ok: true as const };
+	},
+	async undoHarnessDecision(params: { projectId: string; taskId: string; decisionId: string; text: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.decisionId !== "string" || typeof params.text !== "string" || !params.text.trim()) throw new Error("An undo names the decision and carries the user's message");
+		conversations.reopen(task.id);
+		return conversations.undoDecision(project, task, params.decisionId, params.text);
 	},
 	async discussHarnessReply(params: { projectId: string; taskId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string; draft?: UnsentSend }) {
 		const { project, task } = await harnessTask(params);

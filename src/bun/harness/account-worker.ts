@@ -597,7 +597,7 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** A turn's `manage_topic` or `settle_question` call; a turn without a handler is refused, never hung. */
+	/** A turn's `manage_topic`, `settle_question` or `report_decision` call; a turn without a handler is refused, never hung. */
 	private answerTopic(runId: string, callId: string, call: HarnessTopicCall): void {
 		const handler = this.live.get(runId)?.onTopic;
 		const reply = handler

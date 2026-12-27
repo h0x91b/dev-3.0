@@ -61,11 +61,11 @@ const columns = {
 	"priority.badgeAria": "Prioridad {level} ({name}) — cambiar",
 	"priority.filterAria": "Filtrar por prioridad {level} ({name})",
 	"priority.failedSet": "No se pudo definir la prioridad: {error}",
-	"priority.name.P0": "Máxima",
+	"priority.name.P0": "Crítica",
 	"priority.name.P1": "Alta",
-	"priority.name.P2": "Normal",
-	"priority.name.P3": "Baja",
-	"priority.name.P4": "Mínima",
+	"priority.name.P2": "Elevada",
+	"priority.name.P3": "Normal",
+	"priority.name.P4": "Baja",
 
 	// Token-DSL filter funnel (shared: board + sidebar)
 	"filter.title": "Filtros",

@@ -299,6 +299,12 @@ export type LedgerRecord =
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number; priority?: TaskPriority; waits?: string }
+	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
+	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; task?: { seq: number; title: string } }
+	/** The user saw every decision up to and including `through`. */
+	| { type: "decisions-seen"; at: string; through: string }
+	/** The user asked the agent, in a message of theirs, to undo it. */
+	| { type: "decision-undo"; at: string; id: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
 	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */
