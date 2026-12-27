@@ -132,6 +132,8 @@ describe("signing in to AWS for chats whose session ended", () => {
 			await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error }));
 			for (const next of ["b", "c", "a"]) await host.sessionEnded(chat(next), "role", false);
 			expect(started).toHaveLength(1);
+			// Every card still says why no page opened.
+			expect(host.state("bedrock")).toEqual({ phase: "failed", error });
 			await host.start(chat("b"), "bedrock", true);
 			expect(started).toHaveLength(2);
 		}
@@ -152,11 +154,12 @@ describe("signing in to AWS for chats whose session ended", () => {
 		answer(3);
 		await next;
 		expect(started).toHaveLength(1);
-		await host.start(chat("a"), "bedrock", true);
-		started[1].end(1);
-		await vi.waitFor(() => expect(host.state("bedrock")).toMatchObject({ phase: "failed" }));
-		await host.sessionEnded(chat("a"), "bedrock", true);
-		expect(host.state("bedrock")).toBeNull();
+		const alone = signIns();
+		await alone.host.start(chat("a"), "bedrock", true);
+		alone.started[0].end(1);
+		await vi.waitFor(() => expect(alone.host.state("bedrock")).toMatchObject({ phase: "failed" }));
+		await alone.host.sessionEnded(chat("a"), "bedrock", true);
+		expect(alone.host.state("bedrock")).toBeNull();
 	});
 
 	it("offers only the sign-in's own link, not one named in another notice", () => {

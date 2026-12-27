@@ -216,6 +216,16 @@ describe("a chat that failed on something that passes", () => {
 		expect(ended[2]).toMatchObject({ again: false });
 	});
 
+	it("takes an AWS session that ended while the chat was offline for a new expiry", async () => {
+		const ended: { again: boolean }[] = [];
+		const host = dev3({ awsSessionEnded: (_ids, run) => void ended.push(run) });
+		const failure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } as const;
+		answers = (request) => (request.goOn ? { outcome: "error", error: "The SSO session has expired.", failure } : offline());
+		await host.send(project, task(), "Cut the film");
+		await tick(MIN);
+		expect(ended).toMatchObject([{ again: false }]);
+	});
+
 	it("starts at once with a new message, from the user or an agent, and never sends the old one twice", async () => {
 		const host = dev3();
 		await host.send(project, task(), "Cut the film");

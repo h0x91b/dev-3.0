@@ -385,6 +385,11 @@ interface SendOptions {
 	check?: (records: readonly LedgerRecord[]) => void;
 }
 
+/** Whether run `runId` ended because its AWS session had. */
+function awsEnded(records: readonly LedgerRecord[], runId: string | undefined): boolean {
+	return records.some((record) => record.type === "run-end" && record.runId === runId && record.failure?.session === "aws-sso");
+}
+
 /**
  * What the turn's opening note tells the agent about its questions, from the ledger under the turn's lock: the open ones,
  * and dismissals it has not heard of. A timeout needs no words of its own there: the question is listed as open. A retry
@@ -748,7 +753,7 @@ export interface ConversationDeps {
 	questionClock?: QuestionClock;
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
-	/** A turn ended because its AWS session had; `again`: it went on from a failed one and got no answer either. */
+	/** A turn ended because its AWS session had; `again`: it went on from one that ended so and got no answer either. */
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
@@ -4129,7 +4134,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
-					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !!(entry.goOn || entry.retry) && !entry.answered });
+					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);

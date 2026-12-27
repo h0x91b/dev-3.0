@@ -85,8 +85,9 @@ export class AwsSignIns {
 	async sessionEnded(chat: AwsSignInChat, accountId: string, again: boolean): Promise<void> {
 		const { key } = this.target(accountId);
 		this.waiting.set(chat.taskId, { ...chat, key });
-		// An earlier sign-in's failure says nothing about this one.
-		if (this.logins.get(key)?.state.phase === "failed") {
+		// An earlier sign-in's failure says nothing about this one, unless another chat still waits on it.
+		const shared = [...this.waiting].some(([taskId, other]) => taskId !== chat.taskId && other.key === key);
+		if (!shared && this.logins.get(key)?.state.phase === "failed") {
 			this.logins.delete(key);
 			this.deps.changed();
 		}
