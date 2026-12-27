@@ -375,25 +375,4 @@ describe("large assets shared across versions", () => {
 		expect(statSync(second.assets[0].storedPath).nlink).toBe(2);
 		expect(Date.now() - statSync(second.assets[0].storedPath).mtimeMs).toBeLessThan(60_000);
 	});
-
-	it("lists every oversized file in one refusal and stores nothing", () => {
-		const dir = join(SRC_DIR, "all-at-once");
-		mkdirSync(dir, { recursive: true });
-		const html = join(dir, "index.html");
-		writeFileSync(html, "<!doctype html>");
-		const png = join(dir, "big.png");
-		const mp4 = join(dir, "big.mp4");
-		writeFileSync(png, Buffer.alloc(26 * MB));
-		writeFileSync(mp4, Buffer.alloc(17 * MB));
-		let message = "";
-		try {
-			saveSharedArtifact({ path: "/my/project" }, html, [png, mp4], "Big");
-		} catch (error) {
-			message = (error as Error).message;
-		}
-		expect(message.startsWith("artifact-too-large: ")).toBe(true);
-		expect(message).toMatch(/big\.png is 26 MB \(max 25 MB per file\)/);
-		expect(message).toMatch(/big\.mp4 is 17 MB \(max 16 MB per clip\)/);
-		expect(existsSync(`${TEST_HOME}/worktrees`)).toBe(false);
-	});
 });

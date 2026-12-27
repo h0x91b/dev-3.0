@@ -141,7 +141,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-shard-${{ matrix.shard }}
+          # The attempt is in the name: artifacts of every attempt stay in the run, and `test` takes the newest per shard.
+          name: test-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: test-shard-result/
           if-no-files-found: error
           retention-days: 1
@@ -264,9 +265,20 @@ jobs:
       - name: Download shard results
         uses: actions/download-artifact@v8
         with:
-          pattern: test-shard-*
-          path: test-shard-results
-          merge-multiple: true
+          pattern: test-shard-*-attempt-*
+          path: test-shard-attempts
+
+      # A shard run again alone leaves the others with the result of an earlier attempt.
+      - name: Keep each shard's newest attempt
+        run: |
+          mkdir -p test-shard-results
+          for dir in $(ls -d test-shard-attempts/test-shard-*-attempt-* 2>/dev/null | sort -V); do
+            shard="${dir##*/test-shard-}"
+            shard="${shard%%-*}"
+            echo "shard $shard: attempt ${dir##*-}"
+            rm -f "test-shard-results/shard-$shard.txt" "test-shard-results/shard-$shard-"*
+            cp "$dir"/* test-shard-results/
+          done
 
       - name: Verify test shards
         id: shards
@@ -354,11 +366,12 @@ jobs:
             done
             echo "=================================================================="
             echo ""
-            echo "  This job only reads the shard artifacts — it never runs a test."
-            echo "  Re-running ONLY this job re-reads the same artifacts and fails"
-            echo "  identically. Re-run the whole workflow instead:"
-            echo "      gh run rerun $GITHUB_RUN_ID          # all jobs"
-            echo "      gh run rerun $GITHUB_RUN_ID --failed # failed jobs (incl. shards)"
+            echo "  This job only reads the newest result of each shard and never runs a"
+            echo "  test: re-running it alone, or --failed (a shard's own job ends green),"
+            echo "  fails identically. Re-run the shard's job, and this one follows:"
+            echo "      gh run view $GITHUB_RUN_ID --json jobs --jq '.jobs[] | \"\(.databaseId) \(.name)\"'"
+            echo "      gh run rerun $GITHUB_RUN_ID --job <id of the failed shard>"
+            echo "      gh run rerun $GITHUB_RUN_ID   # or all jobs"
             echo ""
             {
               echo "## ❌ Failing test suites"
@@ -367,10 +380,8 @@ jobs:
                 echo "- **shard ${entry%% *}** · \`${entry##* }\`"
               done
               echo ""
-              echo "> ⚠️ **Re-running the \`test\` job alone will not help.** It only reads the"
-              echo "> shard artifacts; re-run the whole workflow with"
-              echo "> \`gh run rerun $GITHUB_RUN_ID\` (or **Re-run all jobs**) so the shards"
-              echo "> actually execute again."
+              echo "> ⚠️ **Re-running the \`test\` job alone will not help.** It only reads each"
+              echo "> shard's newest result; re-run the failed shard's own job, and \`test\` follows."
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
 

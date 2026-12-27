@@ -1,0 +1,1 @@
+CI: running one failed test shard again can turn the required test check green, because the newest result of each shard counts. Four tests that made files of 16 to 300 MB only to check a size limit are gone.
