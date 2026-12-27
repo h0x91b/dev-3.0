@@ -77,7 +77,7 @@ this page and the website all read from it.
 | Add project | ⌘P | Ctrl+P |
 | New window | ⇧⌘N | Ctrl+Shift+N |
 | Settings | ⌘, | Ctrl+, |
-| Zoom in / out / reset | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Zoom in / out / reset | ⌘= / ⌘- / ⇧⌘0 | Ctrl+= / Ctrl+Alt+- / Ctrl+Shift+0 |
 | Hard refresh | ⌘R | Ctrl+R |
 | Toggle Repo (project terminal and files) / open Quick Shell | ⌘` / ⇧⌘` | Ctrl+` / Ctrl+Shift+` |
 | Close dialog / step back (not inside a task) | Esc | Esc |

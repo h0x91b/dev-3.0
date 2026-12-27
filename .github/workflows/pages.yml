@@ -27,6 +27,7 @@ on:
       - "docs/**"
       - ".github/workflows/pages.yml"
       - "scripts/generate-site-changelog.ts"
+      - "scripts/stamp-release-sizes.ts"
       - "src/shared/site-changelog.ts"
   workflow_run:
     workflows: ["Release"]
@@ -68,6 +69,7 @@ jobs:
         run: |
           bun scripts/generate-changelog.ts
           bun scripts/generate-site-changelog.ts
+          bun scripts/stamp-release-sizes.ts
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload docs/ as Pages artifact
