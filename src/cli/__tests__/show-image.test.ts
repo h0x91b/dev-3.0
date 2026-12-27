@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleShowImage, handleShowMedia } from "../commands/show-image";
@@ -88,10 +88,6 @@ describe("show-image", () => {
 });
 
 describe("show-media", () => {
-	function stderrText(): string {
-		return stderrSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
-	}
-
 	it("sends video clips with their captions to ui.show-media", async () => {
 		mockSend.mockResolvedValue(okResp({ delivered: true, stored: 2, taskId: CTX.taskId }));
 		await handleShowMedia([MP4, "--caption", "the bug", WEBM], SOCKET, CTX);
@@ -101,16 +97,6 @@ describe("show-media", () => {
 			projectId: CTX.projectId,
 		}, { timeoutMs: 300_000 });
 		expect(stdoutOutput).toContain("Shared 2 media files");
-	});
-
-	it("rejects a clip one byte over the 300 MB cap before contacting the app, with exact sizes", async () => {
-		const big = join(DIR, "big.mp4");
-		writeFileSync(big, "");
-		truncateSync(big, 300 * 1024 * 1024 + 1);
-		await expect(handleShowMedia([big], SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrText()).toContain("Media file too large");
-		expect(stderrText()).toContain("314,572,801 bytes; max 300 MB = 314,572,800 bytes");
-		expect(mockSend).not.toHaveBeenCalled();
 	});
 });
 

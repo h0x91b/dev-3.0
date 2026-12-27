@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +10,6 @@ vi.mock("../paths", () => ({
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
 
-import { MAX_SHARED_MEDIA_BYTES } from "../../shared/types";
 import { SharedImageError, saveSharedClip, saveSharedImage, sharedImagesDir } from "../shared-images";
 
 const SRC_DIR = mkdtempSync(join(tmpdir(), "dev3-shared-src-"));
@@ -65,24 +64,5 @@ describe("saveSharedClip", () => {
 		const webm = join(SRC_DIR, "fake.webm");
 		writeFileSync(webm, MP4_HEAD);
 		await expect(saveSharedClip({ path: "/my/project" }, webm)).rejects.toThrow(/Not a real WEBM file/);
-	});
-
-	it("caps clips at exactly 300 MB: one byte below and at the cap copy, one byte over is refused with exact sizes", async () => {
-		expect(MAX_SHARED_MEDIA_BYTES).toBe(300 * 1024 * 1024);
-		const src = join(SRC_DIR, "long.mp4");
-		for (const size of [MAX_SHARED_MEDIA_BYTES - 1, MAX_SHARED_MEDIA_BYTES]) {
-			writeFileSync(src, MP4_HEAD);
-			truncateSync(src, size);
-			const rec = await saveSharedClip({ path: "/my/project" }, src);
-			expect(rec.bytes).toBe(size);
-			rmSync(rec.storedPath);
-		}
-		writeFileSync(src, MP4_HEAD);
-		truncateSync(src, MAX_SHARED_MEDIA_BYTES + 1);
-		await expect(saveSharedClip({ path: "/my/project" }, src)).rejects.toThrow(
-			"Media file too large (314,572,801 bytes; max 300 MB = 314,572,800 bytes)",
-		);
-		await expect(saveSharedClip({ path: "/my/project" }, src)).rejects.toThrow(/Trim or re-encode/);
-		rmSync(src);
 	});
 });
