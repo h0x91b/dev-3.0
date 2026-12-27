@@ -2057,6 +2057,12 @@ export class HarnessConversations {
 		const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, ledger));
 		if (editableMessageId(messages) !== entryId) throw new Error("Only your newest message can be edited");
 		const editedAt = messages.find((message) => message.id === entryId)?.at;
+		// What can refuse the edit comes before the stops, so a refused one leaves the running work alone. The checks after the await share the stops' tick.
+		await this.assertSendable(project, task, text, { images, pastes });
+		const started = this.turns.get(task.id);
+		if (started) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: started.runId ?? "starting" });
+		if (runLockElsewhere(dir)) throw new HarnessTaskBusyError(task.id, null);
+		if (this.gate.refusesTurns()) throw new RestartSealedError();
 		// The subagents the old message started work for a branch that is gone: none may go on beside the new one.
 		if (editedAt && this.subagents.stop(task.id, "cancelled", { ids: new Set(subagentsStartedAfter(ledger, editedAt)), quiet: true })) await this.subagents.settled(task.id, new Set(subagentsStartedAfter(ledger, editedAt)));
 		if (editedAt && this.commands.stop(task.id, "dev3", { ids: new Set(commandsStartedAfter(ledger, editedAt)), quiet: true })) await this.commands.settled(task.id, new Set(commandsStartedAfter(ledger, editedAt)));
