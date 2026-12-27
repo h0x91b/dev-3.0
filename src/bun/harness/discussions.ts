@@ -8,6 +8,7 @@
 import {
 	DISCUSSION_CONTEXT_CHARS,
 	DISCUSSION_TOOL,
+	discussionAnswerId,
 	discussionWaits,
 	type HarnessDiscussion,
 	type HarnessDiscussionAnchor,
@@ -213,7 +214,7 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 			if (record.topic && !unreached.has(record.runId) && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) userSaid({ ...record.topic, inbox: record.inbox }, record.at, record.runId);
 		} else if (record.type === "topic-opened") {
 			if (dropped.has(record.id) || threads.has(resolve(record.id))) continue;
-			const first = record.text ? [{ id: `${record.runId}:${record.toolCallId}`, at: record.at, from: "agent" as const, text: record.text, ...(record.next ? { next: record.next } : {}) }] : [];
+			const first = record.text ? [{ id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent" as const, text: record.text, ...(record.next ? { next: record.next } : {}) }] : [];
 			threads.set(record.id, { id: record.id, startedBy: "agent", at: record.at, ...(record.title ? { title: record.title } : {}), ...(record.taskSeq ? { taskSeq: record.taskSeq } : {}), origin: { at: record.at, toolCallId: record.toolCallId }, messages: first });
 		} else if (record.type === "topic-next") {
 			pending.set(resolve(record.id), record.next);
@@ -224,7 +225,7 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: `${record.runId}:${record.toolCallId}`, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
+			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
 		} else if (record.type === "topic-named") {
 			const thread = threads.get(resolve(record.id));
 			if (thread && record.title) thread.title = record.title;
@@ -274,7 +275,7 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 				const message = thread.messages.find((each) => each.id === record.messageId);
 				if (message && own(message) && !message.answered) message.notice = record.notice;
 			} else if (record.type === "discussion-replied") {
-				const id = `${record.runId}:${record.toolCallId}`;
+				const id = discussionAnswerId(record.runId, record.toolCallId);
 				if (thread.messages.some((each) => each.id === id)) continue;
 				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
 				thread.messages.push({ id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);

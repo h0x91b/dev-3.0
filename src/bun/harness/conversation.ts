@@ -94,6 +94,7 @@ import type { AnswerChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
+import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
@@ -223,6 +224,8 @@ interface TaskTurn {
 	stoppedBy: HarnessStoppedBy | null;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
 	message: HarnessStreamBlock[];
+	/** Answers in discussions still being written; set once it started. */
+	previews?: DiscussionPreviews;
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
 	/** The batch the turn asks about right now (H4b-2b); `answered` once the user's one answer went to the worker. */
@@ -1064,6 +1067,7 @@ export class HarnessConversations {
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
+			const runningDiscussionPreviews = runningRunId ? (now as TaskTurn).previews?.shown() : undefined;
 			const runningEnded = runningRunId ? (now as TaskTurn).messagesEnded : 0;
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
@@ -1088,7 +1092,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -3024,6 +3028,15 @@ export class HarnessConversations {
 		void this.deliverNotices(project, task);
 	}
 
+	/** The thread `id` names, when the agent has read a message of it: only that one takes an answer. `read`: what the answer settles. */
+	private answerable(dir: string, entry: TaskTurn, id: string): { thread: DiscussionThread; read: string[]; pending: Set<string> } | null {
+		const records = readLedger(dir);
+		const pending = new Set([...entry.steers].flatMap(([steerId, steer]) => (steer.delivered ? [] : [steerId])));
+		const thread = threadOf(records, id);
+		const read = thread && unansweredRead(records, thread, pending);
+		return thread && read ? { thread, read, pending } : null;
+	}
+
 	/**
 	 * The running turn's `reply_in_discussion`. The thread must be one of this conversation's that the agent has read: an id
 	 * from another chat, or one it made up, is refused. `done` ends a turn whose main conversation is owed nothing.
@@ -3039,10 +3052,9 @@ export class HarnessConversations {
 		if (entry.topics && !(NEXT_PARAMETER.enum as readonly unknown[]).includes(call.next)) return { ok: false, error: "next is required: user, agent or none" };
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
-		const pending = new Set([...entry.steers].flatMap(([id, steer]) => (steer.delivered ? [] : [id])));
-		const thread = threadOf(records, String(call.discussionId));
-		const read = thread && unansweredRead(records, thread, pending);
-		if (!thread || !read) return { ok: false, error: `There is no discussion "${String(call.discussionId).slice(0, 40)}" in this conversation. Use the id dev3's message named` };
+		const found = this.answerable(dir, entry, String(call.discussionId));
+		if (!found) return { ok: false, error: `There is no discussion "${String(call.discussionId).slice(0, 40)}" in this conversation. Use the id dev3's message named` };
+		const { thread, read, pending } = found;
 		// The schema stays as the turn began; what the user sees is asked now.
 		const shown = this.deps.hasTopics?.(task) ?? false;
 		const seen = !!thread.anchor || shown;
@@ -3053,6 +3065,7 @@ export class HarnessConversations {
 			appendLedger(dir, { type: "discussion-replied", at: new Date().toISOString(), id: thread.id, runId, toolCallId: call.toolCallId, text, answers: read, ...(entry.topics ? { next: call.next } : {}) });
 			this.pushDiscussions(project, task);
 		}
+		entry.previews?.accepted(call.toolCallId);
 		const after = readLedger(dir);
 		const left = leftToAnswer(after, runId, pending).filter((id) => !call.rest?.includes(id));
 		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered);
@@ -3567,6 +3580,16 @@ export class HarnessConversations {
 		const progress = new ToolProgress((toolCallId, tail) => {
 			if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId, tail });
 		});
+		const previews = (entry.previews = new DiscussionPreviews({
+			threadOf: (id) => {
+				const found = entry.stoppedBy ? null : this.answerable(this.dir(project, task.id), entry, id);
+				return found ? found.thread.id : null;
+			},
+			push: (event) => {
+				if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, ...event });
+			},
+			flushMs: DELTA_FLUSH_MS,
+		}));
 		// Monotonic, as pi's own tool timer: a wall-clock step mid-block would skew the time.
 		const thinking = new ThinkingClock(() => this.deps.now?.() ?? performance.now());
 		// Thinking blocks that streamed text: only those have a live block for their time to land on.
@@ -3640,12 +3663,17 @@ export class HarnessConversations {
 			if (event.type === "message_update") {
 				const update = event.assistantMessageEvent as { type?: string; delta?: unknown; contentIndex?: unknown } | undefined;
 				if (update?.type?.startsWith("thinking_")) thinkingEvent(runId, update.type, update.contentIndex);
+				if (update?.type?.startsWith("toolcall_")) previews.update(update);
 				if (typeof update?.delta !== "string") return;
 				if (update.type === "text_delta") stream.add("text", update.delta);
 				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
+			} else if (event.type === "message_start" && (event.message as { role?: string } | undefined)?.role === "assistant") {
+				previews.messageStarted();
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
 				stream.flush();
 				endText();
+				const { stopReason } = event.message as { stopReason?: unknown };
+				previews.messageEnded(stopReason !== "error" && stopReason !== "aborted");
 				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
@@ -3681,6 +3709,7 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_end" && toolCallId) {
 				stream.flush();
 				entry.running.delete(toolCallId);
+				previews.callEnded(toolCallId);
 				progress.end(toolCallId);
 				const result = toolResultView(event.result, event.isError === true, { toolName: typeof event.toolName === "string" ? event.toolName : undefined, durationMs: event.durationMs });
 				entry.ended.set(toolCallId, result);
@@ -3940,6 +3969,7 @@ export class HarnessConversations {
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
 						stream.close();
+						entry.previews?.close();
 						progress.close();
 						entry.stats?.push.close();
 						entry.stats?.usage.close();
@@ -4098,6 +4128,7 @@ export class HarnessConversations {
 		const { outcome, error, failed, ...status } = end;
 		stream.flush();
 		stream.close();
+		entry.previews?.close();
 		progress.close();
 		// The final numbers go out before the end, never dropped with a push still waiting; the view reads usage again at the end.
 		if (entry.runId) entry.stats?.push.now();

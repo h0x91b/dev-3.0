@@ -12,6 +12,7 @@ import { HarnessConversations } from "../conversation";
 import { type HarnessDiscussionCall, type HarnessDiscussionReply } from "../discussion-tool";
 import { discussionNotices, shownDiscussions, discussionText, discussionThreads, leftToAnswer, newDiscussionId } from "../discussions";
 import { appendLedger, harnessSessionId, type LedgerRecord, readLedger } from "../ledger";
+import { hostEvent } from "../host-event";
 import { markDev3HostThread } from "../lock";
 import { type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
@@ -71,6 +72,7 @@ describe("discussions in a conversation", () => {
 	let requests: HarnessTurnRequest[];
 	let release: (result?: Partial<HarnessTurnResult>) => void;
 	let reply: (call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
+	let emit: (event: object) => void;
 	let steered: { id: string; text: string }[];
 	let pushes: HarnessConversationEvent[];
 	const dir = (id = task.id) => harnessTaskDataDir(dev3Home, project, id);
@@ -104,6 +106,7 @@ describe("discussions in a conversation", () => {
 			runTurn: async (...args: unknown[]) => {
 				const request = args[0] as HarnessTurnRequest;
 				const onEvent = args[1] as (event: object) => void;
+				emit = (event) => onEvent(hostEvent(event as { type: string }));
 				reply = args[8] as typeof reply;
 				const ended = new Promise<Partial<HarnessTurnResult> | undefined>((resolve) => (release = resolve));
 				await Promise.resolve();
@@ -175,6 +178,58 @@ describe("discussions in a conversation", () => {
 		expect((await view())[0].messages.map((each) => each.from)).toEqual(["user", "agent"]);
 		await conversations.retryDiscussion(project, task, discussionId, message.id);
 		expect(readLedger(dir()).filter((record) => record.type === "discussion-notice")).toHaveLength(1);
+	});
+
+	/** What pi says while the model writes one answer, in these pieces. */
+	const writes = (toolCallId: string, ...pieces: string[]) => {
+		const content = [{ type: "toolCall", id: toolCallId, name: "reply_in_discussion", arguments: {} }];
+		emit({ type: "message_start", message: { role: "assistant", content: [] } });
+		emit({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: { content } } });
+		for (const delta of pieces) emit({ type: "message_update", assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta, partial: { content } } });
+	};
+	const messageEnds = (stopReason: string) => emit({ type: "message_end", message: { role: "assistant", content: [], stopReason } });
+	const previews = async () => (await conversations.conversation(project, task)).runningDiscussionPreviews ?? [];
+
+	it("never keeps an unfinished answer: a stop, a refusal or the next message takes it away", async () => {
+		const { discussionId } = await open();
+		await running();
+		const half = `{"discussionId":"${discussionId}","text":"Peak la`;
+		const shown = async (toolCallId: string) => {
+			await vi.waitFor(async () => expect(await previews()).toEqual([{ toolCallId, discussionId, text: "Peak la" }]));
+			expect(await view()).toMatchObject([{ messages: [{ from: "user", state: "answering" }] }]);
+			expect((await view())[0].messages).toHaveLength(1);
+		};
+		writes("c1", half);
+		await shown("c1");
+		messageEnds("aborted");
+		expect(await previews()).toEqual([]);
+		writes("c2", half);
+		await shown("c2");
+		messageEnds("toolUse");
+		emit({ type: "tool_execution_end", toolCallId: "c2", toolName: "reply_in_discussion", isError: true, result: { content: [] } });
+		expect(await previews()).toEqual([]);
+		writes("c3", half);
+		await shown("c3");
+		writes("c4", half, 'tency"}');
+		await vi.waitFor(async () => expect(await previews()).toEqual([{ toolCallId: "c4", discussionId, text: "Peak latency" }]));
+		expect(pushes.flatMap((push) => (push.kind === "discussion-preview-dropped" ? push.toolCallIds : []))).toEqual(["c1", "c2", "c3"]);
+		await reply({ toolCallId: "c4", discussionId, text: "Peak latency" });
+		expect(await previews()).toEqual([]);
+		await finish();
+		expect((await view())[0].messages.map((each) => each.text)).toEqual(["Why 30?", "Peak latency"]);
+	});
+
+	it("shows an answer only once its whole id names a thread it may go to, also when the text comes first", async () => {
+		const { discussionId } = await open();
+		await running();
+		writes("c1", '{"text":"Peak \\ud83d', '\\udcc8 latency","discussionId":"', discussionId.slice(0, 6));
+		writes("c2", '{"discussionId":"d-forged00","text":"Peak latency"');
+		await new Promise((done) => setTimeout(done, 150));
+		expect(await previews()).toEqual([]);
+		writes("c3", '{"text":"Peak \\ud83d', '\\udcc8 latency","discussionId":"', discussionId.slice(0, 6), discussionId.slice(6), '"}');
+		await vi.waitFor(async () => expect(await previews()).toEqual([{ toolCallId: "c3", discussionId, text: "Peak 📈 latency" }]));
+		expect(pushes.filter((push) => push.kind === "discussion-preview").every((push) => push.toolCallId === "c3")).toBe(true);
+		await finish();
 	});
 
 	it("refuses to remove a topic, which the eraser does not know", async () => {

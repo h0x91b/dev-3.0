@@ -411,6 +411,7 @@ const harness = {
 	"harness.discussionSending": "Esperando al agente",
 	"harness.discussionApproval": "Espera a que decidas sobre la llamada del agente",
 	"harness.discussionAnswering": "El agente está respondiendo",
+	"harness.discussionWriting": "respondiendo…",
 	"harness.discussionStopped": "Detenido antes de responder",
 	"harness.discussionFailed": "El agente no pudo responder",
 	"harness.discussionFailedWhy": "El agente no pudo responder: {error}",
