@@ -3,7 +3,7 @@
  * The session is a tree; the conversation is the path from the newest entry back to the root.
  */
 import { lstatSync, readdirSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPictureRead, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { traceJob } from "../stall-breadcrumbs";
@@ -64,6 +64,15 @@ export function findHarnessSessionFile(dir: string, sessionId: string): string |
 			return [];
 		}
 	});
+	return newestSessionFile(dir, sessionId, names);
+}
+
+/** {@link findHarnessSessionFile} with the folder read off this thread: for what runs on every reply. */
+export async function findHarnessSessionFileLater(dir: string, sessionId: string): Promise<string | null> {
+	return newestSessionFile(dir, sessionId, await readdir(dir).catch(() => []));
+}
+
+function newestSessionFile(dir: string, sessionId: string, names: readonly string[]): string | null {
 	const matches = names.filter((name) => name.endsWith(`_${sessionId}.jsonl`)).sort();
 	return matches.length > 0 ? join(dir, matches[matches.length - 1]) : null;
 }

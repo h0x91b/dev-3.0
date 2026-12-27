@@ -3,7 +3,7 @@
  * result in its own append-only file beside the session, which older dev3 versions never open.
  * See decisions/2026/12/20/thinking-times-sidecar.md.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFile, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const THINKING_TIMES_FILE = "thinking-times.jsonl";
@@ -19,15 +19,27 @@ export type ThinkingTimes = Map<number, Map<number, number>>;
 
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
+/** Written, and maybe not on disk yet: a reader of the chat must not miss them. */
+const underWay = new Map<string, Set<ThinkingTimesRecord>>();
+
+/** Called on every reply the agent ends, so the disk is another thread's: a slow one held the window for seconds. */
 export function appendThinkingTimes(dir: string, at: number, blocks: ReadonlyMap<number, number>): void {
 	if (blocks.size === 0 || !isTime(at)) return;
 	const record: ThinkingTimesRecord = { at, blocks: Object.fromEntries(blocks) };
-	appendFileSync(join(dir, THINKING_TIMES_FILE), `${JSON.stringify(record)}\n`);
+	const path = join(dir, THINKING_TIMES_FILE);
+	const records = underWay.get(path) ?? new Set();
+	underWay.set(path, records.add(record));
+	// A time is a nicety: losing one never fails the turn.
+	appendFile(path, `${JSON.stringify(record)}\n`, () => {
+		records.delete(record);
+		if (records.size === 0 && underWay.get(path) === records) underWay.delete(path);
+	});
 }
 
 export function readThinkingTimes(dir: string): ThinkingTimes {
 	const times: ThinkingTimes = new Map();
 	const path = join(dir, THINKING_TIMES_FILE);
+	for (const { at, blocks } of underWay.get(path) ?? []) times.set(at, new Map(Object.entries(blocks).map(([index, ms]) => [Number(index), ms])));
 	if (!existsSync(path)) return times;
 	for (const line of readFileSync(path, "utf8").split("\n")) {
 		if (!line.trim()) continue;
