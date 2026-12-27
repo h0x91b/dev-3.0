@@ -13,7 +13,7 @@ dev-3.0 is a terminal-centric project manager for AI agents: a Kanban board wher
 | User-facing strings, locales, search tokens | `docs/agents/i18n.md` |
 | Tips and the `ask-dev3` skill | `docs/agents/feature-discovery.md` |
 | Commits, PRs, merging, changelog, decision records, handoff | `docs/agents/delivery.md` |
-| Agent protocol, skills shipped to users, CLI exit codes | `docs/agents/agent-protocol.md` |
+| Agent protocol, questions to the user, coordinator, shipped skills, CLI exit codes | `docs/agents/agent-protocol.md` |
 | Tests | `verify-changes` skill |
 | Browser QA | `debug-ui` skill |
 | Extensions | `docs/extensions.md`, `docs/extensions-platform.md` |

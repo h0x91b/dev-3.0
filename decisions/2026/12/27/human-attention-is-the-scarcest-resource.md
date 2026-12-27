@@ -1,0 +1,73 @@
+# Human attention is the scarcest resource: question priority and coordinator autonomy
+
+Status on 2026-12-27: the direction is decided, **nothing here is built yet**. Each part below is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
+
+## Context
+
+dev3 runs many agents for one person, who is often tired and short of time. In one coordinator chat of one user, 159 question cards carried 238 decisions. Half of the answers that could be matched came within 1.3 minutes; 14 waited more than an hour. That is one person's chat, not a measurement of all users.
+
+Two gains follow: order the questions, so that limited time goes to the serious ones, and ask fewer of them. The second is larger, and it must not cost the person control.
+
+## Decided
+
+| Question | Settled | Why |
+|---|---|---|
+| Who holds the question queue | The coordinator. A task with a coordinator above it asks the coordinator, and only what the coordinator cannot or may not settle reaches the person. A task the person leads, or one without a coordinator, asks them directly, as today | One place to answer, and somebody who can merge, answer or withdraw a question before it costs attention |
+| How questions are ranked | Each question has a priority, P0 to P4, the scale and look of task priorities. P0 is the most serious, P3 is the ordinary question and the default, P4 is minor | People already read this scale. A question's priority is its own: an urgent task can ask a trivial question |
+| Order | Highest priority first, then the older question first | The person comes back from a break fresh and should spend that on serious decisions. Lighter ones follow as they tire, and the quick ones are left for the end. With time for three of five, they answer the right three |
+| How the queue looks | The existing question cards and sheets stay as they are, plus the priority. The limits stay too: 8 items on a sheet, 6 options | They already work |
+| What goes on one sheet | One topic, and only decisions that can each be answered on their own. The sheet takes the priority of its most serious item, so a P1 is never hidden among P4s. A P0 is always one question on its own card | A mixed sheet hides the serious item, and a long one is answered tired |
+| A question that makes sense only after another | The agent asks it after the answer | The person never reads a question that the first answer makes pointless |
+| Whether the coordinator may settle things itself | Yes, and it reports each one in a short "decided for you" list with the reason | A decision nobody can see is lost control, not saved attention |
+| How much it may settle | A setting of the person, the **coordinator's autonomy**: global, with an override for one board. On by default, visible where they work, easy to turn down until every decision is theirs | People differ, and so do projects: a less important one can run almost alone |
+| What moves the autonomy | Only the person's explicit choice. No learning from past answers and no drift | Nine agreements in a row do not predict the tenth, and the tenth may be the important one. The cost of a wrong guess is not symmetric |
+| What silence means | Never consent, at any level. An absent or overloaded person gives the agent no more rights. The coordinator may merge similar questions, withdraw stale ones and hold back minor ones | Otherwise the least attentive moment would bring the largest decisions |
+| Link between the two | At the default autonomy the coordinator settles a P4 question itself when it is easy to undo **and** about how, not what. Any other question it still asks | The priority alone is the agent's word, so it is not enough to skip the person |
+
+Rules that already exist and stay: a recommended option is marked, never picked; a dismissal or a timeout is never permission; the agent records an answer given in chat only by a literal quote (`decisions/2026/12/22/ask-user-async-by-default.md`, `decisions/2026/12/24/coordinator-topics.md`).
+
+## Proposed, not confirmed
+
+- **Three autonomy levels.** "Ask me everything". "Settle the details", the default: easy to undo and about how, so nothing the person would see or feel. "Settle almost everything": reversible product choices too.
+- **What stays with the person at every level** unless they gave an explicit word: money, deleting data, releases, merging somebody else's pull request, security and access, anything that cannot be undone. Autonomy is not a permission: it grants no push, merge or publication, and existing explicit grants work as before.
+- **What each priority means.** P0: damage or loss is happening now, or everything waits. P1: important work has stopped, or a deadline is hours away. P2: one task has stopped, or the choice is expensive to change later. P3: ordinary. P4: minor and quick.
+- **Against inflated priorities:** for P0 to P2 the agent adds one short line saying what waits on the answer. The person can change a question's priority.
+- **The list never moves under the pointer.** A question that arrives while the person looks does not push the one in front away; the order is applied when they move on.
+- **"Decided for you" entries** say what and why, with an undo that asks the agent to revert and says so, and "Ask me next time", which records an explicit rule the person can see and remove. Such a rule can only make the coordinator ask more, never less.
+- **"Accept the recommendations"** on a sheet: one press takes every recommended answer the person has seen. Risky items and items the agent is unsure about are excluded, stand first and are answered by hand.
+- **A question the person has already been shown stays theirs.** Raising the autonomy, or withdrawing the question, does not let the coordinator settle it.
+- **A coordinator's own decision is never passed on as the person's word.** A child task may act on it, but it is no grant for anything reserved to the person.
+- **The board override belongs to dev3's own data, not to `.dev3/config.json`:** a repository, or an agent editing it, must not be able to raise the autonomy.
+
+## One system with the profile and the response style
+
+Four things decide how much attention an agent takes, each owned by the person and none by the agent:
+
+| Part | Answers |
+|---|---|
+| User profile (`decisions/2026/12/22/shared-user-profile.md`) | How much to explain. Agents may guess a level, visibly; it never changes facts, warnings or permissions |
+| Response style (`decisions/2026/12/20/harness-response-style-as-conversation-message.md`) | What form an answer takes |
+| Question priority | What to look at first |
+| Coordinator autonomy | What not to ask at all |
+
+The profile may learn because a wrong guess costs one badly worded answer. The autonomy may not, because a wrong guess costs a decision. Never derive one from another: an expert has not agreed to be asked less.
+
+## Risks
+
+- The priority and "easy to undo, about how" are the agent's judgement. dev3 can enforce the level and record what was reported, but it cannot detect a decision the agent never reported.
+- Levels can still inflate. If most questions are P0 or P1, the order is worthless: look at the distribution before adding rules.
+- Undoing late can be expensive once other work builds on a decision.
+- Terminal coordinators have no dev3 question cards. What they can support is open.
+
+## Alternatives rejected
+
+- **A score computed from facts** (what is blocked, deadline, cost of silence, time to answer): precise in appearance, hard to explain, and a new scale to learn beside P0 to P4.
+- **"Depends on" links between questions:** a second structure to show, explain and keep correct, for what asking later already solves.
+- **A percent slider for autonomy:** nobody can say what 70% allows. A few named levels can be described.
+- **A global inbox for all boards:** one more place to visit, and it bypasses the coordinator, who can make a question unnecessary.
+- **Deciding when the person does not answer:** turns absence into consent.
+- **Learning the limit from past answers:** see above. It also moves without the person noticing.
+
+## How to continue
+
+Read the Proposed part with the maintainer's later choices first. Start with what shows or orders decisions; widen what the coordinator may settle only once its decisions are visible.
