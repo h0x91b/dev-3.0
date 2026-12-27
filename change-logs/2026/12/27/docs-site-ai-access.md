@@ -1,0 +1,1 @@
+The website and README now say up front that the app is free and runs on the AI you already pay for, with a short list for people who have no AI plan. A new "Your data" page says what stays on your computer, what goes to your AI provider, what dev3 counts and how to switch it off. Teams and overlapping changes are described as they work.

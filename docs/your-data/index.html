@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Your data — dev-3.0</title>
+<meta name="description" content="What stays on your computer, what goes to your AI provider, what dev-3.0 counts and how to switch it off, and how remote access is protected.">
+<link rel="canonical" href="https://dev3.h0x91b.com/your-data/">
+<meta property="og:title" content="Your data — dev-3.0">
+<meta property="og:description" content="What stays on your computer, what goes to your AI provider, what dev-3.0 counts and how to switch it off, and how remote access is protected.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="dev-3.0">
+<meta property="og:url" content="https://dev3.h0x91b.com/your-data/">
+<meta property="og:image" content="https://dev3.h0x91b.com/og-image.jpg">
+<meta name="theme-color" content="#060915">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="stylesheet" href="/site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "dev-3.0 and your data",
+  "url": "https://dev3.h0x91b.com/your-data/",
+  "isPartOf": { "@id": "https://dev3.h0x91b.com/#website" },
+  "about": { "@id": "https://dev3.h0x91b.com/#software" }
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="site-header-inner">
+    <a class="site-logo" href="/"><img src="/icon-192.png" width="30" height="30" alt=""> dev-3.0</a>
+    <nav aria-label="Site">
+      <ul class="site-nav">
+        <li><a href="/">Home</a></li>
+        <li><a href="/docs/">Docs</a></li>
+        <li><a href="/changelog/">Changelog</a></li>
+        <li><a href="/integrations/">Integrations</a></li>
+        <li><a href="/pricing/">Pricing</a></li>
+        <li><a href="https://github.com/h0x91b/dev-3.0">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <p class="eyebrow">Your data</p>
+  <h1>Your data</h1>
+  <p class="lede">dev-3.0 runs on your computer. There is no dev-3.0 account, and we have no server that receives your code, tasks or prompts.</p>
+
+  <h2>What stays on your computer</h2>
+  <p>Your projects, tasks, notes, conversations and settings are files in the <code>.dev3.0</code> folder in your home folder. Task copies of your code are there too, unless you chose to keep them inside the project. Diagnostic logs stay there for 14 days and are not uploaded. Keys and sign-ins you add to dev-3.0 are kept in files there as well, not in the system keychain.</p>
+
+  <h2>What goes to your AI provider</h2>
+  <p>The agent you choose sends your request, the files it reads and the output of commands it runs to its AI provider. This happens under your own account and that provider's terms. It goes from your computer to the provider, not through us.</p>
+  <p>Agents work with your permissions on your computer, and some modes do not ask before each change. You choose the mode when you launch a task.</p>
+
+  <h2>What dev-3.0 counts</h2>
+  <p>Release builds send anonymous usage data to Google Analytics and PostHog: launches, app version and system, which screens are open, which actions are used, and errors. A random number stands for your installation. Project names, task titles, file paths, prompts, code and terminal output are not sent.</p>
+  <p>To switch it off, turn off <strong>Settings → System → Telemetry → Send anonymous usage data</strong>, or start the app with <code>DEV3_TELEMETRY=off</code> or <code>DO_NOT_TRACK=1</code>. One switch stops all of it, error reports included. The full list is in the <a href="https://github.com/h0x91b/dev-3.0#telemetry">README, under Telemetry</a>.</p>
+  <p>dev-3.0 also checks for updates every 30 minutes, asks GitHub about your pull requests and asks your AI provider how much of your limit is left. The switch above does not stop these checks.</p>
+
+  <h2>What this website loads</h2>
+  <p>The home page uses Google Analytics and Google Ads to count visits, clicks, scrolling and downloads. It also loads two pictures from other services: the star count from shields.io and the star chart from star-history.com. The other pages have no analytics. Some of them load their fonts from Google.</p>
+
+  <h2>How remote access is protected</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">You run</th><th scope="col">Who can reach it</th></tr></thead>
+      <tbody>
+        <tr><td><code>dev3 local</code></td><td>Only this computer</td></tr>
+        <tr><td><code>dev3 remote <span style="white-space:nowrap">--no-tunnel</span></code></td><td>Devices on your network</td></tr>
+        <tr><td><code>dev3 remote</code></td><td>Anyone with the address: it opens a public link through Cloudflare</td></tr>
+        <tr><td>The desktop app</td><td>Devices on your network. A public link opens when you open Remote Access</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>In every case a browser has to sign in first. A sign-in link works once and expires after 65 seconds. A signed-in browser stays signed in for 24 hours after its last use. You can also set a permanent code: make it long, and treat it like a password.</p>
+  <p>On your own network the connection is not encrypted (plain HTTP). For sensitive work, use <code>dev3 local</code>, with SSH if you connect from another computer. Details are in the <a href="https://github.com/h0x91b/dev-3.0/blob/main/docs/remote-access.md">remote access guide</a>.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <span>dev-3.0 (dev3) — free and open source, Apache 2.0</span>
+    <ul>
+      <li><a href="https://github.com/h0x91b/dev-3.0/releases">Releases</a></li>
+      <li><a href="https://github.com/h0x91b/dev-3.0/issues">Issues</a></li>
+      <li><a href="/your-data/">Your data</a></li>
+      <li><a href="/llms.txt">llms.txt</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
