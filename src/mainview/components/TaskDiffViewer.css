@@ -460,21 +460,21 @@
 	color: rgb(var(--text-secondary));
 	font-size: calc(0.71875rem * var(--dev3-text-scale, 1));
 	font-weight: 600;
-	white-space: nowrap;
 }
 .dev3-reply-md .dev3-reply-table td {
 	border-top: 1px solid rgb(var(--border-default) / 0.4);
 }
-.dev3-reply-md .dev3-reply-table td[data-short] {
+.dev3-reply-md .dev3-reply-table :is(th, td)[data-short] {
 	white-space: nowrap;
 }
-.dev3-reply-md .dev3-reply-table td:not([data-short]) {
-	min-width: 20ch;
+.dev3-reply-md .dev3-reply-table :is(th, td):not([data-short]) {
+	min-width: 15ch;
 	max-width: 72ch;
 }
-/* A lone prose column next to short values gives way further, so an "almost fits" table fits. */
-.dev3-reply-md .dev3-reply-table table[data-prose-columns="1"] td:not([data-short]) {
-	min-width: 15ch;
+/* A path or a URL breaks instead of running on over the next column; the higher floor keeps the words beside it whole. */
+.dev3-reply-md .dev3-reply-table :is(th, td)[data-long-word] {
+	min-width: 22ch;
+	overflow-wrap: anywhere;
 }
 .dev3-pr-md ul,
 .dev3-pr-md ol {

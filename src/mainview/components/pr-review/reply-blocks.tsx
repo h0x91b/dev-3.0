@@ -3,6 +3,7 @@ import { cloneElement, isValidElement, useEffect, useRef, useState, type Compone
 import type { Components } from "streamdown";
 import { useT } from "../../i18n";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { cellTextAttrs, isShortCell } from "./table-cells";
 
 const COPIED_MS = 1500;
 
@@ -115,12 +116,13 @@ export function replyCodePre(rendered: ReadonlySet<string>): NonNullable<Compone
 	};
 }
 
-const SHORT_CELL_CHARS = 24;
-
-/** A table cell of an agent's reply. A short value (a name, a number, a status) is marked so it never breaks. */
+/** A table cell of an agent's reply, marked by what its text needs. */
 export function ReplyCell({ node, className: _className, children, ...props }: ComponentProps<"td"> & { node?: unknown }) {
-	const short = hastText(node as HastNode | undefined).trim().length <= SHORT_CELL_CHARS;
-	return <td {...props} data-streamdown="table-cell" data-short={short || undefined}>{children}</td>;
+	return <td {...props} data-streamdown="table-cell" {...cellTextAttrs(hastText(node as HastNode | undefined))}>{children}</td>;
+}
+
+export function ReplyHeaderCell({ node, className: _className, children, ...props }: ComponentProps<"th"> & { node?: unknown }) {
+	return <th {...props} data-streamdown="table-header-cell" {...cellTextAttrs(hastText(node as HastNode | undefined))}>{children}</th>;
 }
 
 /** Which sides of a sideways scroller hide content, measured physically so RTL fades the right edge. */
@@ -154,7 +156,7 @@ export function proseColumns(table: HastNode | undefined): number {
 	const visit = (node: HastNode) => {
 		if (node.tagName === "tr") {
 			node.children?.filter((cell) => cell.tagName === "td").forEach((cell, index) => {
-				if (hastText(cell).trim().length > SHORT_CELL_CHARS) prose.add(index);
+				if (!isShortCell(hastText(cell))) prose.add(index);
 			});
 			return;
 		}

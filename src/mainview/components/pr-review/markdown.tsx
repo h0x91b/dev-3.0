@@ -30,7 +30,7 @@ import { openMediaComments, openReplyMedia, TaskMediaContext } from "../../harne
 import { toast } from "../../toast";
 import { CHART_RENDERERS } from "../../harness/inline-charts/renderers";
 import { parseGitHubRef } from "../../../shared/github-refs";
-import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
+import { ReplyCell, ReplyHeaderCell, ReplyTable, replyCodePre } from "./reply-blocks";
 import { placeReplyBlocks } from "./reply-layout";
 import "./reply-layout.css";
 import { replyCodeHighlighter } from "./reply-syntax";
@@ -324,6 +324,7 @@ export function MarkdownContent({
 			pre: replyCodePre(new Set(codeRenderers?.flatMap((renderer) => renderer.language) ?? [])),
 			table: ReplyTable,
 			td: ReplyCell,
+			th: ReplyHeaderCell,
 		}),
 	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, gatedImages, codeFrames, codeRenderersKey]);
 
