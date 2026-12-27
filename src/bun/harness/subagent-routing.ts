@@ -506,13 +506,16 @@ export class SubagentRouting {
 		const { asked, own, role, replaces, queued } = spawn;
 		const needsImages = role === "vision";
 		const settings = { shared: this.deps.shared(), chat: await chat.choices() };
+		const found = roleChoice(settings, role);
 		const pinned = queued ?? (asked?.model ? undefined : replaces?.route);
 		if (pinned) {
 			const effort = queued ? undefined : asked?.thinkingLevel;
 			const also = [...new Set([...(pinned.asked ?? []), ...(effort ? ["effort" as const] : [])])];
-			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(!queued && pinned.payment === "api" ? { paidBefore: true as const } : {}), ...(also.length ? { asked: also } : {}) };
+			const paidBefore = !queued && pinned.payment === "api";
+			// The role ran it, so a key saved with that role still pays. A "this time" answer or the user's own subagent has another origin.
+			const saved = paidBefore && found && found.from === pinned.from && modelRefName(found.choice.model) === modelRefName(pinned.model) ? found.choice : null;
+			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
 		}
-		const found = roleChoice(settings, role);
 		const kept = own?.choice;
 		if (asked?.model) {
 			const effort = asked.thinkingLevel;
@@ -541,15 +544,14 @@ export class SubagentRouting {
 		if (once) return this.routed(await this.on(once.accountId, wanted, once.payment), { ...wanted, from: "attempt" });
 		const { pinned: had } = wanted;
 		const own = had ? await this.on(had.accountId, wanted, had.payment) : null;
-		const payAgain = wanted.paidBefore && own && !("problem" in own);
-		if (own && !payAgain && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
+		if (own && ("problem" in own || !wanted.paidBefore) && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
 		const pin = this.pin(provider, wanted.choice);
 		if (pin) {
 			const found = own && had?.accountId === pin.accountId && had.payment === pin.payment ? own : await this.on(pin.accountId, wanted, pin.payment);
 			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem, pin.payment) : this.routed(found, wanted);
 		}
 		const picked = await this.auto(chat, wanted, reserveAs);
-		if ("why" in picked) return this.question(provider, payAgain ? { ...wanted, picked: true } : wanted, picked.why, null);
+		if ("why" in picked) return this.question(provider, wanted.paidBefore ? { ...wanted, picked: true } : wanted, picked.why, null);
 		const found = await this.on(picked.accountId, wanted, "subscription");
 		if (!("problem" in found)) return this.routed(found, wanted, true);
 		if (reserveAs !== null) this.deps.limits.release(reserveAs);
@@ -601,7 +603,9 @@ export class SubagentRouting {
 
 	/** Asks for an account that can do it now: a subscription, and an API key only where none is left. With nothing to offer or wait for, `why` is the answer. */
 	private async question(provider: string, wanted: Wanted, why: AccountAsk, keptPayment: RoutePayment | null): Promise<Settled> {
-		const holders = await this.holders(provider);
+		// The view starts on the first: the one that did the work before.
+		const before = wanted.pinned?.accountId;
+		const holders = (await this.holders(provider)).sort((a, b) => Number(b.accountId === before) - Number(a.accountId === before));
 		const found = await Promise.all(holders.map((holder) => this.on(holder.accountId, wanted, null)));
 		const able = holders.flatMap((holder, i): SubagentAccountOption[] => {
 			const each = found[i];

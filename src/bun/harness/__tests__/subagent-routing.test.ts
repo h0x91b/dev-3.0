@@ -237,6 +237,13 @@ describe("a role nobody was chosen for", () => {
 });
 
 describe("a restarted subagent", () => {
+	const paid: SubagentRoute = { accountId: "aws", accountLabel: "Account aws", model: BEDROCK, modelLabel: "Opus on Bedrock", thinkingLevel: null, payment: "api", from: "attempt" };
+	const bedrock = (state: ReturnType<typeof setup>["state"], ...ids: string[]) => {
+		for (const id of ids) {
+			state.accounts.push(account(id, "amazon-bedrock", "api_key"));
+			state.models[id] = [bedrockOption];
+		}
+	};
 	const failed: SubagentRoute = { ...gpt, accountLabel: "Account gpt", modelLabel: "Terra", from: "shared" };
 
 	it("asks for a one-time replacement when the provider refused the account, and changes no setting", async () => {
@@ -265,10 +272,7 @@ describe("a restarted subagent", () => {
 
 	it.each([["the only paid account", ["aws"]], ["one of two", ["aws", "aws-2"]]])("asks before %s pays for the model the user picked, then starts on it", async (_, ids) => {
 		const { routing, routed, state } = setup({ shared: { worker: { ...gpt, accountId: "unpicked", byProvider: true } } });
-		for (const id of ids) {
-			state.accounts.push(account(id, "amazon-bedrock", "api_key"));
-			state.models[id] = [bedrockOption];
-		}
+		bedrock(state, ...ids);
 		routing.failed(failed, { failure: refusal("usage-limit") });
 		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
 		await settle();
@@ -282,20 +286,37 @@ describe("a restarted subagent", () => {
 
 	it("asks again before the account paid for one start pays for the next restart, until the user keeps to it", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
-		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
-		state.models.aws = [bedrockOption];
-		const paid: SubagentRoute = { accountId: "aws", accountLabel: "Account aws", model: BEDROCK, modelLabel: "Opus on Bedrock", thinkingLevel: null, payment: "api", from: "attempt" };
+		bedrock(state, "other", "aws");
 		const replaces = { id: "1", route: paid };
 		for (const once of [true, undefined]) {
 			const waiting = routing.prepare(routed, spawn("2", "worker", { replaces }));
 			await settle();
-			expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" }, options: [{ accountId: "aws", payment: "api" }] } }]);
+			expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" }, options: [{ accountId: "aws", payment: "api" }, { accountId: "other" }] } }]);
 			await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId: "aws", ...(once ? { once } : {}) }], "shared");
 			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
 			// Its slot came later: the answer for this start still counts.
 			if (once) expect(await routing.prepare(routed, spawn("2", "worker", { replaces, queued: paid }))).toMatchObject({ ok: true, route: { accountId: "aws" } });
 		}
 		expect(await routing.prepare(routed, spawn("3", "worker", { replaces }))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+	});
+
+	it("offers the other paid account when the one that paid was refused", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt } });
+		bedrock(state, "aws", "other");
+		routing.failed(paid, { failure: { ...refusal("usage-limit"), provider: "amazon-bedrock", credential: "api_key" } });
+		void routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: paid } }));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { options: [{ accountId: "other", payment: "api" }] } }]);
+	});
+
+	it("does not ask about the key a chat's role was saved with, and never takes it for a subagent that was paid for one start", async () => {
+		const { routing, routed, state } = setup({ chat: { worker: { accountId: "aws", model: BEDROCK, thinkingLevel: null, payment: "api" } } });
+		bedrock(state, "aws");
+		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: { ...paid, from: "chat" } } }))).toMatchObject({ ok: true, route: { accountId: "aws" } });
+		const own = { id: "k", name: "Reviewer", choice: { model: BEDROCK, thinkingLevel: null } };
+		void routing.prepare(routed, spawn("4", "worker", { own, replaces: { id: "3", route: paid } }));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" } } }]);
 	});
 
 	it.each([["a key is left", "auto-none", true], ["nothing is left", "no-account", false]])("says what is missing when its subscription is gone and %s", async (_, code, key) => {
