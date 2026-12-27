@@ -121,7 +121,10 @@ describe("task move with several tasks", () => {
 		const moves = callsOf("task.move").map((c) => c[2]);
 		expect(moves.map((p) => p.taskId)).toEqual(["aaaaaaaa", "bbbbbbbb", "dddddddd"]);
 		expect(moves.every((p) => approvalBatchFromParams(p) === null)).toBe(true);
-		expect(moves.map((p) => approvalQueuePositionFromParams(p))).toEqual([{ index: 0, size: 3 }, { index: 1, size: 3 }, { index: 2, size: 3 }]);
+		expect(moves.map((p) => approvalQueuePositionFromParams(p))).toEqual([
+			// What dev3 asks about itself when a restart cuts this start off.
+			{ index: 0, size: 3, rest: ["bbbbbbbb", "dddddddd"] }, { index: 1, size: 3, rest: ["dddddddd"] }, { index: 2, size: 3 },
+		]);
 		expect(moves.every((p) => p.reason === "triage")).toBe(true);
 		expect(stdout).toMatch(/failed\s+bbbbbbbb/);
 		expect(stderr).toContain("one at a time");

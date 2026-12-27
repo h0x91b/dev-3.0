@@ -11,11 +11,12 @@ import RestartBlockerList from "./RestartBlockerList";
 /** What a quit that waits is waiting for, in a sentence and in a chip; null while none waits. */
 export function useQuitWait(): { chip: string; text: string } | null {
 	const t = useT();
-	const { source, phase, working, other, typing, drafts } = useRestartWait();
+	const { source, phase, working, other, starting, typing, drafts } = useRestartWait();
 	if (source !== "quit" || phase === "idle") return null;
 	if (phase === "restarting") return { chip: t("quit.chipNow"), text: t("quit.waitingOther") };
 	if (drafts > 0) return { chip: t("quit.chipDrafts"), text: t("quit.waitingDrafts") };
 	if (typing) return { chip: t("quit.chipPause"), text: t("quit.waitingTyping") };
+	if (working === 0 && starting > 0) return { chip: t("quit.chipOther"), text: t.plural("quit.waitingStarts", starting) };
 	if (working === 0 && other > 0) return { chip: t("quit.chipOther"), text: t("quit.waitingOther") };
 	return { chip: t.plural("quit.chip", working), text: t.plural("quit.waitingBody", working) };
 }

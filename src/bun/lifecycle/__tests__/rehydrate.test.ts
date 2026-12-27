@@ -57,7 +57,7 @@ vi.mock("../../harness-turn-status", () => ({
 }));
 
 vi.mock("../service", () => ({
-	dispatchLifecycleEvent: vi.fn(() => Promise.resolve()),
+	dispatchLifecycleEvent: vi.fn((_project: string, _id: string, _event: unknown, snapshot: { task: Task }) => Promise.resolve(snapshot.task)),
 }));
 
 import * as data from "../../data";

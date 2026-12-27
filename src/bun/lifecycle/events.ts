@@ -1,3 +1,4 @@
+import type { PendingStart, PreparationLaunch, StartAsker } from "../../shared/pending-start";
 import type { AppRPCSchema, ColumnAgentFailureReason, ColumnAgentIdentity, PreparingStage, Task, TaskResetConsent, TaskStatus } from "../../shared/types";
 
 export interface LifecycleColumn {
@@ -58,13 +59,7 @@ export interface MoveGuards {
 	ifStatusNot?: string;
 }
 
-export interface PreparationLaunch {
-	label: string;
-	agentId: string | null;
-	configId: string | null;
-	existingBranch?: string;
-	variantBranchName?: string;
-}
+export type { PreparationLaunch } from "../../shared/pending-start";
 
 export type LifecycleTaskPatch = Partial<Pick<
 	Task,
@@ -121,6 +116,8 @@ export type LifecycleEvent =
 			launch: PreparationLaunch;
 			awaitCompletion: boolean;
 			publishColumn: boolean;
+			/** The agent that asked for this start. */
+			asker?: StartAsker;
 		};
 	}
 	| { type: "deleteRequested" }
@@ -241,6 +238,8 @@ export type LifecycleEvent =
 			terminalAlive: boolean;
 			worktreePath?: string | null;
 			branchName?: string | null;
+			/** A start cut off by the end of dev3: go on with it, or why not. */
+			cutOffStart?: { goOn: PendingStart } | { drop: string };
 		};
 	}
 	/**

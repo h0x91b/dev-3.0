@@ -806,15 +806,15 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 	return { headless, remoteActive, workingTasks: await workingTerminalAgents(), chats: restartGate.chats() };
 }
 
-/** Terminal agents at work in every project. dev3 Agent work is counted by the restart gate, never here. */
-export async function workingTerminalAgents(): Promise<number> {
+/** Terminal agents at work in every project. dev3 Agent work is counted by the restart gate, never here. `besidesStarts`: leave out tasks still being prepared. */
+export async function workingTerminalAgents({ besidesStarts = false } = {}): Promise<number> {
 	let working = 0;
 	try {
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
 			// A primary chat owns its task's status, so that task is not a terminal agent at work either.
-			working += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task) && !task.primaryChatId).length;
+			working += tasks.filter((task) => isTaskWorking(task) && !(besidesStarts && task.preparing) && !isDev3Variant(task) && !task.primaryChatId).length;
 		}
 	} catch (err) {
 		log.warn("Could not count working terminal agents", { error: String(err) });

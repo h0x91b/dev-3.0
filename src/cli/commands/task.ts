@@ -4,10 +4,10 @@ import { formatPrRef, formatTaskRef, formatTaskRefFor } from "../../shared/task-
 import { resolve } from "node:path";
 import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskPriority, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
 import { STATUS_LABELS, ACTIVE_STATUSES, ALL_STATUSES, DEFAULT_PRIORITY, DRAFT_TASK_ACTIVATION_ERROR, TASK_REF_UNRESOLVED_PREFIX, TASK_TYPES, getTaskTitle, getTaskOverview, normalizePriority, normalizeTaskType, taskAgentSessionLooksLive, taskCompletesManually, taskProtocolMode } from "../../shared/types";
-import { CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PENDING, CLI_EXIT_CODE_CANCELLATION_DECLINED, CLI_EXIT_CODE_COMPLETION_DECLINED, CLI_EXIT_CODE_COMPLETION_TOO_EARLY, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_LAUNCH_PREPARATION_FAILED, CLI_EXIT_CODE_RESET_DECLINED, CLI_EXIT_CODE_TASK_IS_DRAFT, CLI_EXIT_CODE_TASK_NOT_HIBERNATED, CLI_EXIT_CODE_TASK_REF_UNRESOLVED, CLI_EXIT_CODE_WORKTREE_HALF_REMOVED } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_APP_NOT_RUNNING, CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PENDING, CLI_EXIT_CODE_CANCELLATION_DECLINED, CLI_EXIT_CODE_COMPLETION_DECLINED, CLI_EXIT_CODE_COMPLETION_TOO_EARLY, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_LAUNCH_PREPARATION_FAILED, CLI_EXIT_CODE_RESET_DECLINED, CLI_EXIT_CODE_TASK_IS_DRAFT, CLI_EXIT_CODE_TASK_NOT_HIBERNATED, CLI_EXIT_CODE_TASK_REF_UNRESOLVED, CLI_EXIT_CODE_WORKTREE_HALF_REMOVED } from "../../shared/cli-exit-codes";
 import { CODEX_STOP_HOOK_FLAG, CODEX_STOP_HOOK_SUCCESS_JSON, TOLERATE_APP_OFFLINE_FLAG } from "../../shared/agent-hooks";
 import { allPullRequests } from "../../shared/task-pull-requests";
-import { sendRequest } from "../socket-client";
+import { isConnectionLost, sendRequest } from "../socket-client";
 import { callerGitHubLoginParams } from "../gh-login";
 import { senderAgentParams } from "../sender-agent";
 import { DESTRUCTIVE_APPROVAL_TARGET, isAgentApprovalNotAttached, isAgentApprovalPending, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
@@ -1155,6 +1155,7 @@ async function createScratchAndRun(
 		if (isLaunchWaitTimeout(err)) {
 			exitError("No answer to the scratch task request in time", await whyLaunchUnanswered(socketPath, (request) => request.requesterTaskId === context.taskId));
 		}
+		if (isConnectionLost(err)) exitLaunchCutOff();
 		throw err;
 	}
 	if (!resp.ok) exitEpicRequestFailed(resp, "Failed to request a scratch task");
@@ -1243,6 +1244,15 @@ function reportLaunchOutcome(outcome: LaunchApprovalOutcome, codexStopHook: bool
 			? "It does not know who started it yet — your first --as-sender message tells it how to reply.\n"
 			: "It knows you started it and will report back to this task.\n") +
 		stillPreparingNote(outcome, launched),
+	);
+}
+
+/** dev3 ended while the start waited: an approved one goes on by itself, so asking again would be a second ask. */
+function exitLaunchCutOff(): never {
+	exitError(
+		"dev3 closed before it answered this start",
+		"If the user had approved it, dev3 goes on with it when it opens again, asks about the rest of this command, and sends you a message with the outcome: do not ask again.\nWithout a message a few minutes after dev3 is back, look with `dev3 task show`: a task still in To Do was not approved yet.",
+		CLI_EXIT_CODE_APP_NOT_RUNNING,
 	);
 }
 
@@ -1368,6 +1378,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 		? await withWaitHeartbeat(sendRequest(socketPath, method, params, { timeoutMs: await launchAndPrepareTimeoutMs(socketPath) }))
 			.catch((err) => {
 				if (isLaunchWaitTimeout(err)) return exitLaunchTimeout(socketPath, taskId, "launch");
+				if (isConnectionLost(err)) return exitLaunchCutOff();
 				throw err;
 			})
 		: await sendRequest(socketPath, method, params);

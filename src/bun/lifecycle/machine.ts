@@ -13,6 +13,7 @@ import {
 	MERGE_COMPLETE_ELIGIBLE_STATUSES,
 	type TaskStatus,
 } from "../../shared/types";
+import type { PendingStart } from "../../shared/pending-start";
 import { isNeedsYouSoundStatus, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import {
 	MERGE_PROMPT_RETRY_SUPPRESS_MS,
@@ -369,6 +370,7 @@ function moveTransition(
 					column: target,
 					expectedColumn: state.column,
 					taskPatch: event.taskPatch,
+					start: { launch: event.preparation?.launch ?? null, origin: state.column, ...(event.preparation?.asker ? { asker: event.preparation.asker } : {}) },
 				}, "abort", failed),
 				effect({ type: "clearMergeThrottle" }),
 				...(columnReserved ? [
@@ -551,6 +553,34 @@ function resetTransition(
 	};
 }
 
+/** Goes on with an approved start that the end of dev3 cut off, from the beginning and exactly as it was approved. */
+function goOnTransition(state: LifecycleState, pending: PendingStart): TransitionResult {
+	const interrupted = state.runtime.phase === "preparing" ? state.runtime.stage : "resolving-config";
+	const runId = `${pending.runId.replace(/~\d+$/, "")}~${pending.tries + 1}`;
+	const runtime: LifecycleRuntime = { phase: "preparing", stage: "resolving-config", runId, origin: pending.origin };
+	const failed: LifecycleEvent = { type: "preparationFailed", runId, error: "Task preparation failed", origin: pending.origin, target: state.column };
+	return {
+		next: { ...state, runtime },
+		effects: [
+			effect({ type: "claimCutOffStart", runtime, pending }, "abort"),
+			effect({ type: "push", message: "taskUpdated", view: "current" }),
+			effect({ type: "releasePorts" }),
+			effect({
+				type: "prepareTask",
+				runId,
+				origin: pending.origin,
+				target: state.column,
+				isReopen: TERMINAL_STATUSES.has(pending.origin.status),
+				awaitCompletion: false,
+				columnReserved: true,
+				successPatch: "activation",
+				launch: pending.launch ?? undefined,
+				afterCut: { setupBegan: interrupted === "running-setup" || interrupted === "launching-pty" },
+			}, "abort", failed),
+		],
+	};
+}
+
 function bootTransition(
 	state: LifecycleState,
 	event: Extract<LifecycleEvent, { type: "bootObserved" }>,
@@ -590,6 +620,8 @@ function bootTransition(
 				effects: [effect({ type: "persistRuntime", runtime, taskPatch })],
 			};
 		}
+		const cut = event.reality.cutOffStart;
+		if (cut && "goOn" in cut && !terminalAlive) return goOnTransition(state, cut.goOn);
 		const next: LifecycleState = {
 			...state,
 			column: { status: "todo", customColumnId: null },
@@ -598,7 +630,7 @@ function bootTransition(
 		};
 		return {
 			next,
-			effects: preparationFailureEffects(next, "Preparation interrupted by app restart", false),
+			effects: preparationFailureEffects(next, cut && "drop" in cut ? cut.drop : "Preparation interrupted by app restart", false),
 		};
 	}
 

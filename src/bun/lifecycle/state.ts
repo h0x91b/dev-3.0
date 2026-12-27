@@ -8,6 +8,7 @@ const PREPARING_STAGES = new Set<PreparingStage>([
 	"creating-worktree",
 	"applying-sparse-checkout",
 	"cloning-shared-paths",
+	"running-setup",
 	"launching-pty",
 ]);
 

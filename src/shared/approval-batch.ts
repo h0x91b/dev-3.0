@@ -56,6 +56,8 @@ export interface ApprovalQueuePosition {
 	/** Zero-based. */
 	index: number;
 	size: number;
+	/** The tasks asked about after this one, as the call named them. */
+	rest?: string[];
 }
 
 /** The validated queue position of a CLI request, or null when there is none or it is malformed. */
@@ -65,7 +67,9 @@ export function approvalQueuePositionFromParams(params: Record<string, unknown>)
 	const { size, index } = raw as Record<string, unknown>;
 	if (!Number.isInteger(size) || (size as number) < 2 || (size as number) > MAX_APPROVAL_BATCH_SIZE) return null;
 	if (!Number.isInteger(index) || (index as number) < 0 || (index as number) >= (size as number)) return null;
-	return { size: size as number, index: index as number };
+	const { rest } = raw as Record<string, unknown>;
+	const named = Array.isArray(rest) && rest.length < (size as number) && rest.every((ref) => typeof ref === "string" && ref.trim()) ? rest as string[] : [];
+	return { size: size as number, index: index as number, ...(named.length ? { rest: named } : {}) };
 }
 
 /** Spread into a launch request: nothing when the request is not part of a one-at-a-time bulk call. */

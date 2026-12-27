@@ -26,7 +26,7 @@ vi.mock("../../preparation-runtime", () => ({
 	markTaskPreparationCancelled: vi.fn(() => ({ pids: [], settled: Promise.resolve(), trackedProcessesExited: Promise.resolve(), reentrant: false })),
 	markCurrentPreparationTree: vi.fn(),
 	reportCurrentPreparationStage: vi.fn(),
-	withTaskPreparationRunId: vi.fn(),
+	withTaskPreparationRunId: vi.fn((_task: string, _label: string, _run: string, fn: () => Promise<unknown>) => fn()),
 }));
 vi.mock("../../agent-graceful-exit", () => ({ requestGracefulAgentExit: vi.fn(async () => ({ kind: "skipped" })) }));
 vi.mock("../../pty-server", () => ({ destroySession: vi.fn(), destroyNativeTaskSession: vi.fn(async () => undefined) }));
@@ -50,6 +50,8 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async () => ({ devScript: "", portCount: 0, cleanupScript: "" })),
 }));
+vi.mock("../../agent-launch-availability", () => ({ assertLaunchAgentsInstalled: vi.fn(async () => undefined) }));
+vi.mock("../../port-scanner", () => ({ collectProcessInfo: vi.fn(async () => ({ tree: new Map(), resources: new Map(), cmdlines: new Map() })) }));
 vi.mock("../../rpc-handlers/shared", () => ({
 	buildScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
 	buildGeneratedScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
@@ -66,6 +68,8 @@ vi.mock("../../rpc-handlers/shared", () => ({
 import * as data from "../../data";
 import { tmux } from "../../tmux";
 import { createWorktree, _resetFetchState } from "../../git";
+import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
+import { judgeCutOffStart, recordStart, START_CHANGED_REASON, START_TRIES_REASON } from "../cut-off-start";
 import { executeLifecycleEffect } from "../executor";
 import { transition } from "../machine";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
@@ -154,5 +158,81 @@ describe("preparation-failure cleanup judges the folder before destroying it", (
 		await run(FAILURES[1]![1]);
 		expect(existsSync(wt.worktreePath)).toBe(false);
 		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
+	});
+});
+
+describe("a start cut off by the end of dev3 goes on", () => {
+	const origin = { status: "todo" as const, customColumnId: null };
+	let stored: Task;
+	let followUp: Promise<LifecycleEvent>;
+
+	/** The card as the killed dev3 left it. */
+	function cutOff(): Task {
+		const starting = { ...task(), description: "The brief" };
+		return { ...starting, preparing: true, runtimeState: { runtime: "preparing", runId: "r1", updatedAt: 0 }, ...recordStart(starting, "r1", { launch: { label: "agent-request", agentId: null, configId: null }, origin }) };
+	}
+
+	/** One boot of dev3 on the stored card. */
+	async function boot(source: Task): Promise<void> {
+		const done = Promise.withResolvers<LifecycleEvent>();
+		followUp = done.promise;
+		const ctx = {
+			project: project(), sourceTask: source, task: source, stateTask: source,
+			hooks: {
+				dispatchFollowUp: vi.fn(async (_p: string, _t: string, event: LifecycleEvent) => { if (event.type !== "preparationStageChanged") done.resolve(event); return stored; }),
+				runDetached: vi.fn(),
+			},
+		} as unknown as LifecycleExecutionContext;
+		const event: LifecycleEvent = { type: "bootObserved", reality: { worktreeExists: true, terminalAlive: false, cutOffStart: judgeCutOffStart(source) } };
+		for (const declared of transition(preparing(), event).effects) {
+			if ((await executeLifecycleEffect(declared, ctx)).stop) return;
+		}
+	}
+
+	beforeEach(() => {
+		stored = cutOff();
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_p, _id, mutate) => {
+			const { updates, result } = mutate(stored);
+			stored = { ...stored, ...updates };
+			return { task: stored, result };
+		});
+	});
+
+	it("once, in a fresh worktree and with its brief, though two dev3 processes boot", async () => {
+		const wt = await createWorktree(project(), task());
+		const before = stored;
+		await boot(before);
+		const finished = await followUp;
+		await boot(before);
+
+		expect(finished).toMatchObject({ type: "preparationSucceeded", worktreePath: wt.worktreePath, branchName: OWN });
+		expect(stored.pendingStart).toMatchObject({ tries: 2 });
+		expect(launchTaskPty).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(launchTaskPty).mock.calls[0]![1]).toMatchObject({ description: "The brief" });
+	});
+
+	it("not over a folder that holds work", async () => {
+		const wt = await createWorktree(project(), task());
+		writeFileSync(join(wt.worktreePath, "notes.txt"), "uncommitted\n");
+		await boot(stored);
+
+		expect(await followUp).toMatchObject({ type: "preparationFailed", preserveWorkspace: true });
+		expect(existsSync(join(wt.worktreePath, "notes.txt"))).toBe(true);
+		expect(launchTaskPty).not.toHaveBeenCalled();
+	});
+
+	it("not when the task was cancelled after dev3 read the board", async () => {
+		const before = stored;
+		stored = { ...stored, status: "cancelled", preparing: false, pendingStart: null, runtimeState: { runtime: "idle", updatedAt: 1 } };
+		await boot(before);
+		expect(stored.status).toBe("cancelled");
+		expect(launchTaskPty).not.toHaveBeenCalled();
+	});
+
+	it("not when the task was changed, nor a fourth time", () => {
+		const card = cutOff();
+		expect(judgeCutOffStart(card)).toEqual({ goOn: card.pendingStart });
+		expect(judgeCutOffStart({ ...card, description: "Another brief" })).toEqual({ drop: START_CHANGED_REASON });
+		expect(judgeCutOffStart({ ...card, pendingStart: { ...card.pendingStart!, tries: 3 } })).toEqual({ drop: START_TRIES_REASON });
 	});
 });

@@ -1,0 +1,3 @@
+Short: Interrupted task starts go on
+
+A task start that a quit, a crash or a restart cut off now goes on by itself when dev3 opens again, with the agent, model and account you approved and without asking twice. Its card says that it is starting again and which try it is. dev3 removes only what the interrupted start itself made: when the folder holds anything else, or after three interrupted tries, the task returns to To Do with the reason. An agent that asked for the start hears how it ended, and dev3 then asks about the rest of its list. The quit dialog now names the tasks that are still starting and can wait for them.

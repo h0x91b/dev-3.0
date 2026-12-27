@@ -775,16 +775,23 @@ export const taskHandlers: Record<string, Handler> = {
 			throw new Error("--agent/--config only apply when the move asks to start another task's agent — this one is a plain move.");
 		}
 		if (isLaunch) {
+			const suggested = await resolveLaunchSuggestion(params);
+			const { queuePosition } = approvalQueuePositionField(params);
+			const { reason } = approvalReasonFromParams(params);
 			return requestAgentLaunchApproval({
 				project,
 				task,
 				targetStatus: builtinStatus,
 				requester: sender ?? await withSenderAgent(requester as AgentMessageSource, params),
 				launcherNote: launcherHandoffNote(params),
-				suggested: await resolveLaunchSuggestion(params),
+				suggested,
 				openDependencies,
-				...approvalReasonFromParams(params),
-				...approvalQueuePositionField(params),
+				...(reason ? { reason } : {}),
+				...(queuePosition ? { queuePosition: { index: queuePosition.index, size: queuePosition.size } } : {}),
+				...(queuePosition?.rest ? { rest: {
+					refs: queuePosition.rest, projectId: typeof params.projectId === "string" ? params.projectId : null, size: queuePosition.size,
+					targetStatus: builtinStatus, suggested, ...(reason ? { reason } : {}),
+				} } : {}),
 			});
 		}
 

@@ -39,14 +39,32 @@ export function chatOfWorkKey(key: string): RestartChat | null {
 	return { projectId: match[1], taskId: harnessOwnerTaskId(match[2]), chatId: harnessChatId(match[2]) ?? null };
 }
 
+/** The gate's key for a task start being prepared: dev3's own work, so it names no chat. */
+export function startWorkKey(projectId: string, taskId: string): string {
+	return `start:${projectId}:${taskId}`;
+}
+
+/** A task start being prepared. */
+export interface StartingTask {
+	projectId: string;
+	taskId: string;
+}
+
+export function startOfWorkKey(key: string): StartingTask | null {
+	const [kind, projectId, taskId] = key.split(":");
+	return kind === "start" && projectId && taskId ? { projectId, taskId } : null;
+}
+
 export interface RestartWaitState {
 	phase: RestartPhase;
 	/** dev3 Agent conversations working right now, in every project; a background chat counts as its own. */
 	working: number;
 	/** Those conversations, longest at work first; as many as `working`. */
 	chats: RestartChat[];
-	/** Short jobs of dev3's own that hold the restart too, such as a message being delivered; never a task. */
+	/** Jobs of dev3's own that hold the restart too: a message being delivered, a task start being prepared. */
 	other: number;
+	/** The task starts among `other`. */
+	starting: number;
 	/** Nothing but background commands of those conversations holds an automatic restart: it waits ten minutes for them at most. */
 	commandsOnly: boolean;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
@@ -60,7 +78,7 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null };
 
 /** A chat at work when the user quits, with what it started beside itself. */
 export interface QuitChat extends RestartChat {
@@ -71,6 +89,8 @@ export interface QuitChat extends RestartChat {
 /** What a quit asks about. `terminalAgents` run in sessions of their own and live on. */
 export interface QuitWork {
 	chats: QuitChat[];
+	/** Task starts being prepared: one cut off goes on at the next start of dev3. */
+	starts: StartingTask[];
 	terminalAgents: number;
 }
 

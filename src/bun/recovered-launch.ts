@@ -3,7 +3,7 @@
  * (decisions/2026/12/21/adopt-retained-task-worktree.md). Its agent gets this fixed
  * note instead of the task's brief, so the earlier assignment is never sent again,
  * and a pending launch handoff (which tells the agent to carry out the brief) stays undelivered.
- * In memory only: a restart ends every pending handoff anyway.
+ * In memory only: the handoff is given up on, for good, right after the start that this run recovered.
  */
 export const RECOVERED_LAUNCH_NOTE = [
 	"dev3 took back this task's folder from an earlier run that was interrupted. It still holds that run's uncommitted changes.",

@@ -248,6 +248,8 @@ describe("task.move — agent-initiated launch approval", () => {
 			targetStatus: "in-progress",
 			// P3 both sides: neither task set one, so nothing is inherited.
 			choice: { ...launch, priority: "P3" },
+			// Kept with the start, so a restart does not lose who asked.
+			asker: { source: expect.objectContaining({ taskId: REQUESTER_ID }), handoff: true, note: null },
 		});
 		// A plain move would have ignored the picked agent entirely.
 		expect(moveTask).not.toHaveBeenCalled();
