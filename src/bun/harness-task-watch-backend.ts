@@ -12,7 +12,7 @@ export const harnessTaskWatchBackend: TaskWatchBackend = {
 	},
 	async apply(refs, op, now) {
 		// The parent ref is always the turn's own task id, which is also who asks: a write for any other parent is refused.
-		const result = await applyWatchMemory({ ...refs, requesterTaskId: refs.parentRef }, op, now);
+		const result = await applyWatchMemory({ ...refs, requesterTaskId: refs.parentRef, bareSeqOnParentBoard: true }, op, now);
 		return { changed: result.changed, targetTaskId: result.target.taskId, noticesOn: result.noticesOn };
 	},
 };
