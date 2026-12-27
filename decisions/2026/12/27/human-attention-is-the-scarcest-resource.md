@@ -1,6 +1,6 @@
 # Human attention is the scarcest resource: question priority and coordinator autonomy
 
-Status on 2026-12-27: the direction is decided. **Built: question priority, and the list of what a coordinator decided itself** (see below). The setting that says how much it may decide is not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
+Status on 2026-12-27: the direction is decided. **Built: question priority, and the list of what a coordinator decided itself**, and the switches that say how much it may decide (see below). "Ask me next time" and a child's question going to the coordinator first are not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
 
 ## Context
 
@@ -22,7 +22,7 @@ Two gains follow: order the questions, so that limited time goes to the serious 
 | How much it may settle | A setting of the person, the **coordinator's autonomy**: global, with an override for one board. On by default, visible where they work, easy to turn down until every decision is theirs | People differ, and so do projects: a less important one can run almost alone |
 | What moves the autonomy | Only the person's explicit choice. No learning from past answers and no drift | Nine agreements in a row do not predict the tenth, and the tenth may be the important one. The cost of a wrong guess is not symmetric |
 | What silence means | Never consent, at any level. An absent or overloaded person gives the agent no more rights. The coordinator may merge similar questions, withdraw stale ones and hold back minor ones | Otherwise the least attentive moment would bring the largest decisions |
-| Link between the two | At the default autonomy the coordinator settles a P4 question itself when it is easy to undo **and** about how, not what. Any other question it still asks | The priority alone is the agent's word, so it is not enough to skip the person |
+| Link between the two | None. What the coordinator may settle depends on the kind of matter and on undoing it, never on a priority | The priority is the agent's word, so it is not enough to skip the person |
 
 Rules that already exist and stay: a recommended option is marked, never picked; a dismissal or a timeout is never permission; the agent records an answer given in chat only by a literal quote (`decisions/2026/12/22/ask-user-async-by-default.md`, `decisions/2026/12/24/coordinator-topics.md`).
 
@@ -42,15 +42,22 @@ Rules that already exist and stay: a recommended option is marked, never picked;
 - **"Ask to undo" sends the person's own message** and marks the entry as asked, not as undone: dev3 cannot revert the work, and the agent says in the chat what it could.
 - **A question the person was shown is refused** (`askedBefore`): the same words, open, withdrawn or answered. Rephrased, it gets through; only the tool text forbids that.
 - **It is never a grant.** The tool result tells the coordinator to pass it on as its own decision.
-- **Not stored yet: under which setting it was made.** That comes with the setting. Until then the tool text carries the default: only what is easy to undo and about how, not what.
+- **Each entry keeps its kinds and the switches that were on then**, and whether they were the board's own.
+
+## Built: the autonomy switches
+
+- **Four switches instead of levels, by the maintainer's choice.** A row of levels was only a staircase over independent questions, and somebody may not care about one kind and care about another. Details (names, structure, tests) and course of work (order, splitting, leftovers) are on by default. Look and behaviour are off. None on means every decision is the person's. A matter of two kinds needs both.
+- **Always the person's, whatever is switched on:** money, deleting data, releases, somebody else's pull request, security and access, a task's priority or type, anything hard to undo. The switches grant no push, merge or publication.
+- **Where:** behind one row of the menu of the model button by the message field, as Subagents are, only in a coordinator's primary dev3 Agent chat, and as a table in Settings → Agents. A board follows all boards, or has its own four.
+- **Stored in `coordinator-autonomy.json`** (`src/bun/harness/autonomy-store.ts`), not in `settings.json`: an older dev3 drops keys it does not know there, and a lost "off" would come back as the default "on". A damaged file gives the coordinator nothing. A repository cannot set it, and no CLI command or tool writes it. An agent with a shell could still edit the file, as it could any file of the user.
+- **Enforced twice.** The coordinator's system text names what is on for its board (`autonomyRules`), also beside a brief the user wrote. `report_decision` names the kinds, and dev3 refuses one that is off at that moment.
+- **The kinds were tried once.** A model given only the definitions labelled 25 made-up decisions: it was sure of 23, all as intended, and in the one real doubt it chose to ask.
+- **Terminal coordinators are unchanged.** They get neither the switches nor the list.
 
 ## Proposed, not confirmed
 
-- **Three autonomy levels.** "Ask me everything". "Settle the details", the default: easy to undo and about how, so nothing the person would see or feel. "Settle almost everything": reversible product choices too.
-- **What stays with the person at every level** unless they gave an explicit word: money, deleting data, releases, merging somebody else's pull request, security and access, anything that cannot be undone. Autonomy is not a permission: it grants no push, merge or publication, and existing explicit grants work as before.
 - **"Ask me next time"** on a "Decided for you" entry records an explicit rule the person can see and remove. Such a rule can only make the coordinator ask more, never less.
 - **"Accept the recommendations"** on a sheet: one press takes every recommended answer the person has seen. Risky items and items the agent is unsure about are excluded, stand first and are answered by hand.
-- **The board override belongs to dev3's own data, not to `.dev3/config.json`:** a repository, or an agent editing it, must not be able to raise the autonomy.
 
 ## One system with the profile and the response style
 
@@ -67,7 +74,8 @@ The profile may learn because a wrong guess costs one badly worded answer. The a
 
 ## Risks
 
-- The priority and "easy to undo, about how" are the agent's judgement. dev3 can enforce the level and record what was reported, but it cannot detect a decision the agent never reported.
+- The priority and "easy to undo, about how" are the agent's judgement. dev3 can enforce the switches and record what was reported, but it cannot detect a decision the agent never reported.
+- dev3 checks the kinds the coordinator names, so a wrong label passes. A changed switch is enforced at once, but the coordinator's text names it only from its next turn.
 - Levels can still inflate. If most questions are P0 to P2, the order is worthless: look at the distribution before adding rules. The trial was one model reading one person's past questions, knowing the purpose; no live agent was measured.
 - Undoing late can be expensive once other work builds on a decision.
 - Terminal coordinators have no dev3 question cards. What they can support is open.
@@ -76,7 +84,10 @@ The profile may learn because a wrong guess costs one badly worded answer. The a
 
 - **A score computed from facts** (what is blocked, deadline, cost of silence, time to answer): precise in appearance, hard to explain, and a new scale to learn beside P0 to P4.
 - **"Depends on" links between questions:** a second structure to show, explain and keep correct, for what asking later already solves.
-- **A percent slider for autonomy:** nobody can say what 70% allows. A few named levels can be described.
+- **A percent slider for autonomy:** nobody can say what 70% allows.
+- **Three or five autonomy levels:** the first were too few, the second a staircase over the four switches.
+- **The four switches open in that menu:** it is already taller than a small screen, so a new setting there gets one row at most.
+- **A chip by the message field, the task header or the side panel for the switches:** one more thing always on screen. They are read rarely and belong with the model settings.
 - **A global inbox for all boards:** one more place to visit, and it bypasses the coordinator, who can make a question unnecessary.
 - **Other places for "Decided for you":** a message in the chat scrolls away among the others; a section of the side panel is out of sight when the panel is closed.
 - **Deciding when the person does not answer:** turns absence into consent.

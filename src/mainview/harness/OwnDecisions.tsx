@@ -1,5 +1,6 @@
 /** What the coordinator settled itself: the bar's "Decided for you" and the history in the Session panel. */
 import { useEffect, useId, useState } from "react";
+import type { DecisionKind } from "../../shared/coordinator-autonomy";
 import type { HarnessOwnDecision, HarnessOwnDecisions } from "../../shared/harness-conversation";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
@@ -7,6 +8,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { DisclosureSection, FailedLine } from "../task-panels/panel-cards";
 import { toast } from "../toast";
+import { KIND_LABELS } from "./CoordinatorAutonomy";
 import { HarnessIcon } from "./HarnessIcon";
 import { SMALL_ACTION } from "./small-action";
 import { clockDated } from "./StreamRow";
@@ -29,6 +31,7 @@ function OwnDecision({ decision, projectId, taskId, dated = false }: Chat & { de
 	const chosen = decision.options[decision.chosen];
 	const when = dated ? clockDated(decision.at, locale) : null;
 	const asked = !!decision.undoAskedAt;
+	const names = (kinds: readonly DecisionKind[]) => kinds.map((kind) => t(KIND_LABELS[kind].name)).join(", ");
 	const undo = async () => {
 		if (sending || asked) return;
 		setSending(true);
@@ -75,6 +78,9 @@ function OwnDecision({ decision, projectId, taskId, dated = false }: Chat & { de
 							</span>
 						</li>
 					))}
+					<li className="text-fg-2">
+						{t("harness.decidedKinds", { kinds: names(decision.kinds) })} · {t(decision.setting.board ? "harness.decidedUnderBoard" : "harness.decidedUnderAll", { kinds: names(decision.setting.on) })}
+					</li>
 					{decision.task && <li className="text-fg-2">{t("harness.decidedAskedBy", { task: decision.task.title })}</li>}
 				</ul>
 			)}

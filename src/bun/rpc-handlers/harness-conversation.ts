@@ -29,7 +29,9 @@ import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from ".
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
-import { topicsAllowed } from "../harness-task-watch";
+import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
+import { autonomyOn } from "../../shared/coordinator-autonomy";
+import { readAutonomy } from "../harness/autonomy-store";
 import { chunkPiVersion } from "../harness/account-worker";
 import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
@@ -260,11 +262,9 @@ const defaultDeps: ConversationDeps = {
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
-	hasTopics: (task) => {
-		const live = task as Task;
-		const chatId = harnessChatId(live.id);
-		return topicsAllowed(live, chatId ? primaryChat(live) === chatId : speaksForTask(live, { dev3Agent: true }), loadSettingsSync);
-	},
+	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), loadSettingsSync),
+	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
+	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
 	boardTask: async ({ projectId, seq }) => {
 		// Variants of one task share its number, and its name is theirs.
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
@@ -293,6 +293,12 @@ const defaultDeps: ConversationDeps = {
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
+
+/** The conversation speaks for its task: the task's own dev3 agent, or its primary chat. */
+function isPrimaryChat(task: Task): boolean {
+	const chatId = harnessChatId(task.id);
+	return chatId ? primaryChat(task) === chatId : speaksForTask(task, { dev3Agent: true });
+}
 
 let deps: ConversationDeps = defaultDeps;
 let conversations = new HarnessConversations(deps);

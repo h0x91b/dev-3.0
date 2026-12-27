@@ -1,3 +1,4 @@
+import type { DecisionKind } from "./coordinator-autonomy";
 import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
@@ -656,6 +657,9 @@ export interface HarnessOwnDecision {
 	/** What the task that asked advised. */
 	recommended?: number;
 	why: string;
+	/** What it was about, and which switches were on then; `board`: the board's own ones. */
+	kinds: DecisionKind[];
+	setting: { on: DecisionKind[]; board?: true };
 	/** The task that asked, as it was called then. */
 	task?: { seq: number; title: string };
 	seen?: true;
@@ -887,6 +891,8 @@ export interface HarnessComposerState {
 	mode?: import("./dev3-agent").Dev3Mode;
 	/** The chat works on someone else's code: the permissions control says so. */
 	foreignCode?: boolean;
+	/** A coordinator's primary chat: its menu holds what it decides itself. */
+	coordinator?: true;
 	/**
 	 * The conversation's account: picked at launch, stamped by its first turn, or switched in the composer; the registry
 	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3

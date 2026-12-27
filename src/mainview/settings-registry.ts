@@ -858,6 +858,17 @@ export const SETTINGS_ENTRIES = [
 		requiresFlag: "experimentalOwnHarness",
 	},
 	{
+		id: "coordinator-autonomy",
+		category: "agents",
+		section: "dev3-agent",
+		titleKey: "autonomy.settingTitle",
+		descriptionKey: "autonomy.settingDesc",
+		searchKeys: ["autonomy.title", "autonomy.always"],
+		anchor: "coordinator-autonomy",
+		storage: "sidecar",
+		requiresFlag: "experimentalOwnHarness",
+	},
+	{
 		id: "harness-subagent-roles",
 		category: "agents",
 		section: "dev3-agent",

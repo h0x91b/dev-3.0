@@ -19,6 +19,7 @@ import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes
 import type { AccountModelList } from "./model-lists";
 import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, quickEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
+import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import HarnessAccountName from "./HarnessAccountName";
 import { HarnessIcon } from "./HarnessIcon";
@@ -28,7 +29,7 @@ import { SubagentRolesRow } from "./SubagentRolesRow";
 
 /** What a `/model`, `/thinking` or the Context tab asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
-	view: "main" | "model" | "context" | "route";
+	view: "main" | "model" | "context" | "route" | "autonomy";
 	focus?: "effort" | "account";
 	/** The model to choose an account for, with `view: "route"`. */
 	entry?: ModelEntry;
@@ -82,6 +83,8 @@ interface HarnessSettingsChipProps {
 	onContextBudget?: SaveContextLimits;
 	/** The chat whose subagent roles the panel leads to; without it the row is absent. */
 	chat?: { projectId: string; taskId: string };
+	/** A coordinator's primary chat: the panel holds what it decides itself. */
+	coordinator?: boolean;
 	open: SettingsChipOpen | null;
 	triggerClassName?: string;
 }
@@ -91,7 +94,7 @@ interface HarnessSettingsChipProps {
  * every account, the accounts that serve the current one (`chat-model-first-picker` decision), the effort slider, the
  * permissions and the chat's text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, coordinator, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"]>("main");
 	const viewRef = useRef(view);
@@ -111,6 +114,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const [switched, setSwitched] = useState<{ effort: CarriedEffort["change"]; route: ModelRoute } | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const [rolesOpen, setRolesOpen] = useState(false);
+	const autonomy = useCoordinatorAutonomy(coordinator ? opens : 0);
 	const signIn = useHarnessSignIn();
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
@@ -145,7 +149,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, lists, choice, running, mode, foreignCode, switched]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, lists, choice, running, mode, foreignCode, switched, autonomy.view]);
 
 	const own = lists.find((list) => list.account.id === account?.id);
 	const models = own?.models ?? null;
@@ -224,7 +228,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	};
 
 	// Focus returns to the control that opened the list: the picked row may not exist yet, or may be gone (review 2719 B1).
-	const backToMain = (row: "model" | "context") => {
+	const backToMain = (row: "model" | "context" | "autonomy") => {
 		setPendingPick(null);
 		setView("main");
 		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(`[data-settings-row="${row}"]`)?.focus());
@@ -237,7 +241,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	// The view itself takes focus, no button in it: an Enter still held down from the model row must not pick an account.
 	const drillRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (view === "route") drillRef.current?.focus();
+		if (view === "route" || view === "autonomy") drillRef.current?.focus();
 	}, [view, pendingPick]);
 	/**
 	 * A view behind a row: Escape goes back to the settings, as Back does; capture runs before the kit's close. Focusable,
@@ -321,6 +325,8 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[22.5rem]" data-testid="harness-settings">
 				{view === "context" && limitsModel && contextBudgets && onContextBudget ? (
 					drillIn(() => backToMain("context"), <HarnessContextLimits budgets={contextBudgets} model={limitsModel} contextTokens={contextTokens} running={running} onSave={onContextBudget} />)
+				) : view === "autonomy" && chat && coordinator ? (
+					drillIn(() => backToMain("autonomy"), <CoordinatorAutonomyMenu autonomy={autonomy} projectId={chat.projectId} />)
 				) : view === "route" && pendingPick ? (
 					drillIn(
 						backFromRoute,
@@ -467,6 +473,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						{chat && (
 							<>
 								<hr />
+								{coordinator && <CoordinatorAutonomyRow autonomy={autonomy} projectId={chat.projectId} onOpen={() => setView("autonomy")} />}
 								<SubagentRolesRow {...chat} opens={opens} onOpen={() => setRolesOpen(true)} />
 							</>
 						)}

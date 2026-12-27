@@ -25,6 +25,7 @@ import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
+import type { DecisionKind } from "../../../shared/coordinator-autonomy";
 import type { HarnessTopicCall, HarnessTopicReply } from "../topic-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "../discussion-tool";
 import { handClock } from "./fixtures/hand-clock";
@@ -1632,16 +1633,17 @@ describe("a coordinator's topics", () => {
 	const asked = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).questions?.open ?? [];
 
 	it("keeps a decision the coordinator made itself through a restart, asks once to undo it, and takes none the user was shown", async () => {
-		const deps = (taskWatch?: unknown) => ({ turnContext: async () => ({ topics: true, ...(taskWatch ? { taskWatch } : {}) }) as never, hasTopics: () => true, boardTask: async ({ seq }: { seq: number }) => (seq === 4 ? { seq, title: "Ship the fix" } : null) });
+		const deps = (taskWatch?: unknown) => ({ autonomy: () => ({ kinds: ["details", "course"], board: true }) as never, turnContext: async () => ({ topics: true, ...(taskWatch ? { taskWatch } : {}) }) as never, hasTopics: () => true, boardTask: async ({ seq }: { seq: number }) => (seq === 4 ? { seq, title: "Ship the fix" } : null) });
 		const { conversations } = service(deps({ call: async () => ({}) }), undefined, null, { endMessage: reply });
-		const decide = (question: string, about = 4) => topicTo({ action: "decided", toolCallId: "c", decision: { question, options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", task: about } });
+		const decide = (question: string, about = 4, kinds: DecisionKind[] = ["course"]) => topicTo({ action: "decided", toolCallId: "c", decision: { question, options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds, task: about } });
 		await conversations.send(project, task, "work");
 		await ask();
 		expect(await decide("open the  PR?")).toMatchObject({ ok: false, error: expect.stringContaining("theirs to decide") });
 		expect(await decide("Split it?", 99)).toMatchObject({ ok: false });
+		expect(await decide("Blue or green?", 4, ["details", "look"])).toMatchObject({ ok: false, error: expect.stringContaining("the user decides look") });
 		expect(await decide("Split it?")).toMatchObject({ ok: true });
 		const [made] = conversations.ownDecisions(project, task);
-		expect(made).toMatchObject({ question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", task: { seq: 4, title: "Ship the fix" } });
+		expect(made).toMatchObject({ question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds: ["course"], setting: { on: ["details", "course"], board: true }, task: { seq: 4, title: "Ship the fix" } });
 
 		const undos = await Promise.all([1, 2].map(() => conversations.undoDecision(project, task, made.id, "Undo it, please")));
 		expect(undos).toEqual([{ asked: true }, { asked: false }]);

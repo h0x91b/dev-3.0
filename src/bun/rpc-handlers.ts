@@ -110,6 +110,7 @@ import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
 import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
 import { harnessImageGenHandlers } from "./rpc-handlers/harness-image-gen";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
+import { coordinatorAutonomyHandlers } from "./rpc-handlers/coordinator-autonomy";
 import { harnessSubagentRoleHandlers } from "./rpc-handlers/harness-subagent-roles";
 import { harnessSubagentKindHandlers } from "./rpc-handlers/harness-subagent-kinds";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
@@ -122,6 +123,7 @@ import { permissionRequestHandlers } from "./rpc-handlers/permission-requests";
 export const handlers = withCodeErrorLog({
 	...secretHandlers,
 	...harnessConversationHandlers,
+	...coordinatorAutonomyHandlers,
 	...harnessSubagentRoleHandlers,
 	...harnessSubagentKindHandlers,
 	...harnessImageGenHandlers,

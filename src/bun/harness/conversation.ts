@@ -102,6 +102,7 @@ import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, qu
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
+import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
 import { createLogger } from "../logger";
@@ -733,6 +734,10 @@ export interface ConversationDeps {
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	/** Whether `task`'s conversation is a coordinator's: the turn context's rule, for a view read between turns. */
 	hasTopics?: (task: ConversationTask) => boolean;
+	/** A coordinator's primary conversation on its own code: its menu holds the autonomy switches. */
+	coordinatorChat?: (task: ConversationTask) => boolean;
+	/** What the user lets a coordinator settle on this board, read at the moment it reports a decision. */
+	autonomy?: (projectId: string) => AutonomyInForce;
 	/** Task `seq` of the board, whatever its status. */
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	now?: () => number;
@@ -915,7 +920,7 @@ export class HarnessConversations {
 	 */
 	async composer(project: StorageProject, task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
-		const permissions: Pick<HarnessComposerState, "mode" | "foreignCode" | "contextBudgets"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: this.shownMode(task), ...(task.foreignCode ? { foreignCode: true } : {}) };
+		const permissions: Pick<HarnessComposerState, "mode" | "foreignCode" | "contextBudgets" | "coordinator"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: this.shownMode(task), ...(task.foreignCode ? { foreignCode: true } : {}), ...(this.deps.coordinatorChat?.(task) ? { coordinator: true as const } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 		if (!accountId) return { ...permissions, account: null, choice: null, accounts };
@@ -3025,9 +3030,12 @@ export class HarnessConversations {
 		// Finding the task took time: the turn may have ended meanwhile.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
 		const dir = this.dir(project, task.id);
+		const { kinds: on, board } = this.deps.autonomy?.(project.id) ?? { kinds: [], board: false };
+		const off = decision.kinds.filter((kind) => !on.includes(kind));
+		if (off.length) return { ok: false, error: `Not recorded: the user decides ${off.join(" and ")} on this board. Ask them, and tell the task to wait for their answer` };
 		const asked = askedBefore(readLedger(dir), decision.question);
 		if (asked) return { ok: false, error: `Not recorded: the user was shown this question (${asked}), so it is theirs to decide. Is it another matter? Then say in the question what it is about` };
-		appendLedger(dir, { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, ...(about ? { task: about } : {}) });
+		appendLedger(dir, { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
 		this.pushQuestions(project, task);
 		return { ok: true, text: "Recorded as your own decision; the user can read it and ask you to undo it. Passing it on, call it yours, never the user's word." };
 	}
