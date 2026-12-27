@@ -156,7 +156,7 @@ interface Wanted {
 	pinned?: SubagentRoute;
 	/** The user picked it for this start. */
 	picked?: true;
-	/** It goes on for a failed one, whose subscription is never traded for a key. */
+	/** It goes on for a failed one, whose subscription is never traded for a key; only a model the user picked for it may ask for one. */
 	replaces?: true;
 }
 
@@ -463,7 +463,7 @@ export class SubagentRouting {
 		return carried && carried !== "differ" && carried.payment === "api" ? carried : null;
 	}
 
-	/** Providers with an account to choose: several of them, or a kept one that is gone or pays another way now. */
+	/** Providers with an account to choose: several of them, one that is paid and so never Auto's, or a kept one that is gone or pays another way now. */
 	private async providers(): Promise<SubagentProvider[]> {
 		const accounts = await this.deps.accounts();
 		const families = [...new Set(accounts.flatMap((account) => (account.signedIn ? (account.signIns ?? []).map((signIn) => providerFamily(signIn.provider)) : [])))];
@@ -471,7 +471,7 @@ export class SubagentRouting {
 			const options = await this.holders(provider);
 			const pin = this.pin(provider);
 			const stands = pin && options.some((option) => option.accountId === pin.accountId && option.payment === pin.payment);
-			if (options.length < 2 && (!pin || stands)) return [];
+			if (options.length < 2 && options[0]?.payment !== "api" && (!pin || stands)) return [];
 			const saved = this.deps.chosenAccounts()[provider];
 			const before = !pin && saved && !isAutoAccountId(saved.accountId) ? { accountId: saved.accountId, label: saved.accountLabel ?? "" } : null;
 			return [{ provider, options, chosen: pin ? (stands ? pin.accountId : "") : null, ...(before ? { before } : {}) }];
@@ -605,9 +605,9 @@ export class SubagentRouting {
 			return "problem" in each ? [] : [{ ...holder, payment: each.payment }];
 		});
 		const subscriptions = able.filter((option) => option.payment === "subscription");
-		const options = keptPayment === "api" ? able : subscriptions.length || wanted.replaces ? subscriptions : able;
+		const options = keptPayment === "api" ? able : subscriptions.length || (wanted.replaces && !wanted.picked) ? subscriptions : able;
 		const waits = PASSES.has(why.code);
-		if (options.length === 0 && (!waits || wanted.replaces)) return { problem: isProblem(why) ? why : { code: "no-account", provider } };
+		if (options.length === 0 && (!waits || wanted.replaces)) return { problem: isProblem(why) ? why : { code: "auto-none", model: wanted.modelLabel ?? wanted.model.id } };
 		return { ask: { provider, why, options, waits } };
 	}
 

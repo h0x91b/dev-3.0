@@ -10,9 +10,11 @@ import { type RoutedChat, SubagentRouting } from "../subagent-routing";
 
 const OPUS = { provider: "anthropic", id: "opus" };
 const TERRA = { provider: "openai", id: "terra" };
+const BEDROCK = { provider: "amazon-bedrock", id: "global.opus" };
 const levels = { thinkingLevels: ["low", "high"] as HarnessModelOption["thinkingLevels"] };
 const opusOption: HarnessModelOption = { ...OPUS, name: "Opus", images: true, ...levels };
 const terraOption: HarnessModelOption = { ...TERRA, name: "Terra", ...levels };
+const bedrockOption: HarnessModelOption = { ...BEDROCK, name: "Opus on Bedrock", ...levels };
 
 const account = (id: string, provider: string, type: "oauth" | "api_key" = "oauth", email = `${id}@example.test`): HarnessComposerAccount => ({
 	id, label: `Account ${id}`, signedIn: true, signIns: [{ provider, type, email }],
@@ -199,6 +201,24 @@ describe("Auto", () => {
 	});
 });
 
+describe("the accounts Settings offers", () => {
+	it("include a provider's only account when it is paid, which subagents then keep to until Auto is back", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: { accountId: "unpicked", model: BEDROCK, thinkingLevel: null, payment: "api", byProvider: true } } });
+		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
+		state.models.aws = [bedrockOption];
+		const offered = async () => (await routing.settings(routed)).providers;
+		const aws = { provider: "amazon-bedrock", options: [{ accountId: "aws", label: "Account aws", payment: "api" }] };
+		expect(await offered()).toEqual([{ ...aws, chosen: null }]);
+		await routing.setAccount("amazon-bedrock", "aws");
+		expect(await offered()).toEqual([{ ...aws, chosen: "aws" }]);
+		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+		await routing.setAccount("amazon-bedrock", "auto");
+		void routing.prepare(routed, spawn("2", "worker"));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key" } } }]);
+	});
+});
+
 describe("a role nobody was chosen for", () => {
 	it("asks once per role however many subagents wait", async () => {
 		const { routing, routed } = setup();
@@ -241,5 +261,31 @@ describe("a restarted subagent", () => {
 		await settle();
 		expect(routing.setup("chat-a")).toMatchObject([{ replaces: { problem: { code: "refused" } } }]);
 		expect(state.opened).toEqual([]);
+	});
+
+	it.each([["the only paid account", ["aws"]], ["one of two", ["aws", "aws-2"]]])("asks before %s pays for the model the user picked, then starts on it", async (_, ids) => {
+		const { routing, routed, state } = setup({ shared: { worker: { ...gpt, accountId: "unpicked", byProvider: true } } });
+		for (const id of ids) {
+			state.accounts.push(account(id, "amazon-bedrock", "api_key"));
+			state.models[id] = [bedrockOption];
+		}
+		routing.failed(failed, { failure: refusal("usage-limit") });
+		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
+		await settle();
+		await routing.answer("chat-a", [{ key: "attempt:1", pick: { model: BEDROCK, thinkingLevel: null } }], "shared");
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" }, options: ids.map((accountId) => ({ accountId, label: `Account ${accountId}`, payment: "api" })) } }]));
+		const accountId = ids[ids.length - 1];
+		await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId, once: true }], "shared");
+		expect(await waiting).toMatchObject({ ok: true, route: { accountId, model: BEDROCK, payment: "api", from: "attempt" } });
+		expect([state.shared.worker?.model, state.chosen]).toEqual([TERRA, {}]);
+	});
+
+	it.each([["a key is left", "auto-none", true], ["nothing is left", "no-account", false]])("says what is missing when its subscription is gone and %s", async (_, code, key) => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt } });
+		state.accounts = [account("claude", "anthropic"), ...(key ? [account("paid", "openai", "api_key")] : [])];
+		state.models.paid = [terraOption];
+		void routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ key: "attempt:1", replaces: { problem: { code } } }]);
 	});
 });
