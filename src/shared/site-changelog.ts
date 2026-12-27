@@ -132,6 +132,7 @@ ${releases.map((r) => renderRelease(r, repoUrl)).join("\n")}
     <ul>
       <li><a href="${repoUrl}/releases">Releases</a></li>
       <li><a href="${repoUrl}/issues">Issues</a></li>
+      <li><a href="/your-data/">Your data</a></li>
       <li><a href="/llms.txt">llms.txt</a></li>
     </ul>
   </div>

@@ -458,7 +458,10 @@ nav.scrolled {
 .btn svg { width: 18px; height: 18px; }
 
 /* Download: the script below fills in the visitor's own system */
-.dl-notes { margin-bottom: 22px; }
+.dl-notes { margin-bottom: 14px; }
+.hero-ai { max-width: 720px; margin: 0 auto 22px; font-size: 15px; line-height: 1.55; color: var(--text-2); text-wrap: balance; }
+.hero-ai strong { color: var(--text-1); }
+.hero-ai a { color: var(--accent); white-space: nowrap; }
 .dl-row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
 .dl-next, .dl-other { font-size: 14px; line-height: 1.6; max-width: 620px; margin: 0 auto; text-wrap: balance; }
 .dl-next { color: var(--text-2); margin-bottom: 6px; }
@@ -1132,6 +1135,7 @@ nav.scrolled {
 
 /* ======= INSTALL STEPS ======= */
 .install-steps {
+  margin-bottom: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1649,6 +1653,8 @@ footer {
     </p>
   </div>
 
+  <p class="hero-ai reveal reveal-delay-3"><strong>Free app. Use the AI you already pay for.</strong> dev-3.0 runs Claude Code, Codex, Copilot and others under your own account. AI is not included, and without it dev-3.0 has nothing to run. <a href="/pricing/#no-ai-plan">No AI plan yet?</a></p>
+
   <figure class="hero-screenshot reveal reveal-delay-3">
     <div class="hero-glow"></div>
     <div class="hero-screenshot-frame">
@@ -1934,7 +1940,7 @@ footer {
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3v18"/><path d="M18 3v18"/><path d="M6 8h12"/><path d="M6 16h12"/></svg>
         </div>
         <h3>Git worktree per task</h3>
-        <p>Full repo isolation. No merge conflicts between parallel agents. Each task works on its own branch and copy.</p>
+        <p>Agents never step on each other: each works in its own copy. If changes overlap, the agent sorts out the conflict and shows you the result.</p>
       </div>
 
       <!-- Feature: Tmux -->
@@ -2192,7 +2198,7 @@ footer {
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         </div>
         <h3>Your speed &mdash; as one person</h3>
-        <p>dev-3.0 optimizes a single developer: you. The unit is always the individual, never the org. Use it on a team if you like &mdash; but it&rsquo;s not for managing other people; it&rsquo;s for each person to command their own fleet at their own top speed.</p>
+        <p>dev-3.0 is built around one person at top speed: you. It works the same way in a team: each person runs their own dev3; the team shares the repository and the setup.</p>
       </div>
       <div class="problem-card reveal reveal-delay-2">
         <div class="problem-icon problem-icon-purple">
@@ -2254,8 +2260,8 @@ footer {
         <p>Hands on the editor and git, reviewing every line yourself? An <strong style="color:var(--text-1)">agent IDE</strong> will feel like home.</p>
       </div>
       <div class="problem-card reveal reveal-delay-2">
-        <h3>You&rsquo;re buying for a team</h3>
-        <p>Need SSO, seats, audit logs and a managed platform? A <strong style="color:var(--text-1)">team orchestrator</strong> fits better.</p>
+        <h3>You work in a team</h3>
+        <p>Each person runs their own dev3 with their own board. The team shares the repository and the setup: save the project&rsquo;s scripts to <code>.dev3/config.json</code>, and teammates get them with the code.</p>
       </div>
       <div class="problem-card reveal reveal-delay-3">
         <h3>You&rsquo;re a One Person Studio</h3>
@@ -2276,6 +2282,36 @@ footer {
       dev-3.0 is a native app for macOS, Linux and Windows. The fastest way in: paste one line
       into the coding agent you already use &mdash; it installs everything for you.
     </p>
+
+    <div class="install-steps reveal reveal-delay-3">
+      <div class="install-step">
+        <div class="install-step-number" style="background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(68, 150, 255, 0.2);">1</div>
+        <div class="install-step-content">
+          <h3>Have your AI ready</h3>
+          <p>Claude Code, Codex or another coding agent, signed in to your account</p>
+        </div>
+      </div>
+      <div class="install-arrow">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="1.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </div>
+      <div class="install-step">
+        <div class="install-step-number" style="background: var(--purple-glow); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.2);">2</div>
+        <div class="install-step-content">
+          <h3>Install dev-3.0</h3>
+          <p>Paste the prompt or download the app</p>
+        </div>
+      </div>
+      <div class="install-arrow">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="1.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </div>
+      <div class="install-step">
+        <div class="install-step-number" style="background: var(--green-glow); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.2);">3</div>
+        <div class="install-step-content">
+          <h3>Add a project, start a task</h3>
+          <p>Point it at a git repo and describe the work</p>
+        </div>
+      </div>
+    </div>
 
     <div class="agent-prompt reveal reveal-delay-3">
       <span class="install-card-badge">&#129302; Recommended &mdash; zero manual steps</span>
@@ -2349,36 +2385,6 @@ dev3 remote</code>
           two clicks past a SmartScreen warning.
           Full steps: <a href="https://github.com/h0x91b/dev-3.0/blob/main/docs/install.md#windows--zip-download" target="_blank" rel="noopener">install guide</a>.
         </p>
-      </div>
-    </div>
-
-    <div class="install-steps reveal reveal-delay-3">
-      <div class="install-step">
-        <div class="install-step-number" style="background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(68, 150, 255, 0.2);">1</div>
-        <div class="install-step-content">
-          <h3>Paste the prompt</h3>
-          <p>Your agent installs the app and its dependencies</p>
-        </div>
-      </div>
-      <div class="install-arrow">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="1.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-      </div>
-      <div class="install-step">
-        <div class="install-step-number" style="background: var(--purple-glow); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.2);">2</div>
-        <div class="install-step-content">
-          <h3>Add a project</h3>
-          <p>Point it at any git repo you already have</p>
-        </div>
-      </div>
-      <div class="install-arrow">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="1.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-      </div>
-      <div class="install-step">
-        <div class="install-step-number" style="background: var(--green-glow); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.2);">3</div>
-        <div class="install-step-content">
-          <h3>Create a task &amp; go</h3>
-          <p>Describe the work &mdash; your first agent is running</p>
-        </div>
       </div>
     </div>
 
@@ -2859,6 +2865,7 @@ dev3 remote</code>
         <li><a href="/changelog/">Changelog</a></li>
         <li><a href="/integrations/">Integrations</a></li>
         <li><a href="/pricing/">Pricing</a></li>
+        <li><a href="/your-data/">Your data</a></li>
         <li><a href="https://github.com/h0x91b/dev-3.0" target="_blank" rel="noopener">GitHub</a></li>
         <li><a href="https://github.com/h0x91b/dev-3.0/issues" target="_blank" rel="noopener">Issues</a></li>
         <li><a href="https://github.com/h0x91b/dev-3.0/releases" target="_blank" rel="noopener">Releases</a></li>

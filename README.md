@@ -67,8 +67,8 @@ setup script, and — if you asked for them — free ports reserved for that tas
 Heavy directories like `node_modules` or `.venv` are copy-on-write cloned, so the sandbox costs
 near-zero disk and appears instantly.
 
-Nothing the agent does can collide with another task. That is the whole reason ten of them can
-run at once.
+Each agent works in its own copy, so ten of them can run at once. If changes overlap, the agent
+sorts out the conflict and shows you the result.
 
 ### 3. Watch without opening anything
 
@@ -248,10 +248,9 @@ bottleneck moved: it's not your editor anymore, it's your **focus**. Everything 
 around that. Two things we optimize for, above all:
 
 **1. Your speed — as one person.**
-dev-3.0 optimizes a single developer: *you*. The unit is always the individual, never the org.
-It works fine on a team — but it's not a tool for managing other people; it's a tool for each
-person to command their own fleet and hit their own top speed. Everyone focuses on themselves,
-and the whole moves faster.
+dev-3.0 is built around one person at top speed: *you*. It works the same way in a team: each person
+runs their own dev3; the team shares the repository and the setup, saved in `.dev3/config.json`.
+Everyone focuses on their own work, and the whole moves faster.
 
 **2. Beautiful, and built around you.**
 A cockpit you stare at all day should be fast, gorgeous, and keyboard-first — and it should bend
@@ -274,14 +273,14 @@ different bet. Pick by your goal, not a feature checklist:
 | If you want to… | Reach for… |
 |---|---|
 | Stay in an editor, hands on the code and git | an **agent IDE** |
-| Buy a platform for a whole team (SSO, seats, audit) | a **team orchestrator** |
+| Work in a team | **dev-3.0**, one per person, with a shared repository and setup |
 | Run a fleet of agents **solo**, at speed, without drowning | **dev-3.0** |
 
 ### What that buys you, concretely
 
 | Situation | What dev-3.0 does about it |
 |---|---|
-| Five agents editing the same repo | Five worktrees. They physically cannot conflict |
+| Five agents editing the same repo | Five separate copies, so agents never step on each other. If changes overlap, the agent sorts out the conflict and shows you the result |
 | You have no idea which of three approaches is best | Run all three as variants of one task, compare the diffs, keep one |
 | An agent stops and waits for you — and you don't notice | The card turns red and the bell rings; **Has Questions** is a column |
 | Reviewing agent output in a terminal is miserable | Full diff viewer with inline comments, and the review goes back as a prompt |
@@ -292,6 +291,10 @@ different bet. Pick by your goal, not a feature checklist:
 ---
 
 ## Quick start
+
+**First, your AI.** dev-3.0 is free, but AI is not included: it runs the coding agent you already use, under your
+own account. Have one installed and signed in, such as Claude Code, Codex or GitHub Copilot CLI. Without one,
+dev-3.0 has nothing to run. [No AI plan yet?](https://dev3.h0x91b.com/pricing/#no-ai-plan)
 
 📖 **Tutorial — [Your first task, screen by screen](https://dev3.h0x91b.com/first-task.html).** The
 guided tour dev-3.0 runs on its own first launch, written out with screenshots: describe a task, watch
