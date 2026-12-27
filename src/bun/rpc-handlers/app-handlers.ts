@@ -9,7 +9,7 @@ import { quitWhenIdle, quitWork } from "../quit-request";
 import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
-import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
+import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
 import { launchableExternalApps } from "../../shared/external-apps";
@@ -37,7 +37,9 @@ import { DEV3_HOME } from "../paths";
 import { saveUploadedFile } from "../uploaded-files";
 import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import { createSandboxProject } from "../sandbox-project";
-import { IGNORED_FOLDER_JUNK, initGitInPlace, probeGitInit } from "../git-init-in-place";
+import { planFirstVersion } from "../first-version-plan";
+import { IGNORED_FOLDER_JUNK } from "../folder-junk";
+import { initGitInPlace, probeGitInit, untrackingParentRepo } from "../git-init-in-place";
 import { pathBasename } from "../../shared/project-storage-key";
 import { storesInProject } from "../../shared/project-storage";
 import { listFilesystemRoots } from "../../shared/filesystem-roots";
@@ -267,7 +269,8 @@ async function getProjects(): Promise<Project[]> {
 		// Virtual boards have no repo on disk — skip the .dev3/ config resolution.
 		if (project.kind === "virtual") return project;
 		try {
-			await repoConfig.migrateProjectConfig(project);
+			// A plain folder never gets a .dev3/config.json or a .gitignore nobody asked for.
+			if (project.gitWorkflow !== false) await repoConfig.migrateProjectConfig(project);
 			return await repoConfig.resolveProjectConfig(project);
 		} catch (err) {
 			log.warn("Failed to resolve project config, returning project as-is", {
@@ -403,10 +406,15 @@ function isInsideDev3Home(path: string): boolean {
 	return path === DEV3_HOME || path.startsWith(`${DEV3_HOME}/`);
 }
 
+async function isKnownProject(path: string): Promise<boolean> {
+	const wanted = path.replace(/\/+$/, "");
+	return (await data.loadProjects()).some((project) => project.path.replace(/\/+$/, "") === wanted);
+}
+
 async function addProjectImpl(
 	params: { path: string; name?: string; gitWorkflow?: boolean; autoConfigure?: boolean; boardCopy?: boolean },
 	opts: { offerGitInit?: boolean } = {},
-): Promise<{ ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true }> {
+): Promise<{ ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure> {
 	log.info("→ addProject", params);
 	try {
 		// Protect the synthetic virtual-project namespace: a real git repo must
@@ -422,6 +430,12 @@ async function addProjectImpl(
 		if (!isRepo && !gitless) {
 			log.warn("Not a git repo", { path: params.path, offerGitInit: !!gitInit });
 			return { ok: false, error: "Selected folder is not a git repository", notGitRepo: true, ...(gitInit ? { gitInit } : {}) };
+		}
+		// A project added before this check keeps working the way it did.
+		const insideRepo = gitless || (await isKnownProject(params.path)) ? null : await untrackingParentRepo(params.path);
+		if (insideRepo) {
+			log.warn("The parent repo keeps none of this folder's files", { path: params.path, insideRepo });
+			return { ok: false, error: `This folder is inside the Git repository ${insideRepo}, which keeps none of its files`, notGitRepo: true, insideRepo };
 		}
 		if (gitless && !existsSync(params.path)) {
 			return { ok: false, error: `Folder does not exist: ${params.path}` };
@@ -622,10 +636,11 @@ function isEffectivelyEmpty(path: string): boolean {
  * - Empty (or only macOS junk) → git init + placeholder commit + register.
  * - Has files, or is a repo with no commit yet → only with `initNonEmpty`, which
  *   the renderer sends after the user confirmed. Otherwise the reply carries
- *   `gitInit` describing what would happen. The user's files are never committed.
+ *   `gitInit` describing what would happen. The user's files are committed only
+ *   with `firstVersionPlanId`, which names the exact list they saw.
  */
-async function initAndAddProject(params: { path: string; name?: string; initNonEmpty?: boolean; autoConfigure?: boolean; boardCopy?: boolean }): Promise<
-	{ ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer }
+async function initAndAddProject(params: { path: string; name?: string; initNonEmpty?: boolean; firstVersionPlanId?: string; autoConfigure?: boolean; boardCopy?: boolean }): Promise<
+	{ ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure
 > {
 	log.info("→ initAndAddProject", params);
 	try {
@@ -659,7 +674,15 @@ async function initAndAddProject(params: { path: string; name?: string; initNonE
 			};
 		}
 
-		const initialized = await initGitInPlace(params.path);
+		let files: FirstVersionPlan["files"] = [];
+		if (params.firstVersionPlanId) {
+			const current = await planFirstVersion(params.path);
+			if (!current.ok || current.plan.id !== params.firstVersionPlanId) {
+				return { ok: false, error: "The files in this folder changed. Check the list again.", gitInit: offer, planChanged: true };
+			}
+			files = current.plan.files;
+		}
+		const initialized = await initGitInPlace(params.path, files);
 		if (!initialized.ok) return initialized;
 
 		log.info("initAndAddProject: initial commit created, registering project");
@@ -1258,6 +1281,7 @@ export const appHandlers = {
 	cloneAndAddProject,
 	createDirectory,
 	initAndAddProject,
+	planFirstVersion: (params: { path: string }) => planFirstVersion(params.path),
 	removeProject,
 	detectClonePaths,
 	getChangelogs,

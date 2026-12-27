@@ -157,8 +157,39 @@ export interface GitInitOffer {
 	path: string;
 	mode: "init" | "first-commit";
 	placeholder: "create" | "reuse" | "keep";
-	/** Items already in the folder; they stay untracked. */
+	/** Items already in the folder. */
 	existingEntries: number;
+}
+
+export type LeftOutReason = "secret" | "large" | "dependencies" | "ignored" | "repository" | "unreadable";
+
+/** The files a first commit of a plain folder would hold, shown to the user before anything is saved. */
+export interface FirstVersionPlan {
+	/** Changes with the content of the plan, so only a list the user saw can be committed. */
+	id: string;
+	path: string;
+	/** Paths are relative to the folder, with `/`. */
+	files: { path: string; size: number }[];
+	/** `copied`: not in the commit, yet every task's copy gets it (a detected clone path). */
+	leftOut: { path: string; reason: LeftOutReason; copied?: true }[];
+	totalBytes: number;
+}
+
+export type FirstVersionPlanResult =
+	| { ok: true; plan: FirstVersionPlan }
+	| { ok: false; reason: "too-big" | "failed"; error?: string };
+
+export interface AddProjectFailure {
+	ok: false;
+	error: string;
+	/** The folder could be made a repo in place; needs the user's confirmation. */
+	gitInit?: GitInitOffer;
+	/** Git keeps none of this folder's files: `gitWorkflow: false` would lift the refusal. */
+	notGitRepo?: true;
+	/** With `notGitRepo`: the bigger repository the folder sits in. */
+	insideRepo?: string;
+	/** The folder changed after the user saw the first-version list. */
+	planChanged?: true;
 }
 
 export interface Project {

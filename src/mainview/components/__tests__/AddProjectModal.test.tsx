@@ -11,6 +11,7 @@ vi.mock("../../rpc", () => ({
 			addVirtualProject: vi.fn(),
 			cloneAndAddProject: vi.fn(),
 			initAndAddProject: vi.fn(),
+			planFirstVersion: vi.fn(),
 			restoreBoardCopy: vi.fn(),
 			getProjects: vi.fn(() => Promise.resolve([])),
 			getTasks: vi.fn(() => Promise.resolve([])),
@@ -98,46 +99,32 @@ describe("AddProjectModal", () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
-	describe("non-empty folder without git (issue #1976)", () => {
-		it("Local Folder: confirms, explains untracked files, then initializes in place", async () => {
-			const user = userEvent.setup();
-			const dispatch = vi.fn();
-			const onClose = vi.fn();
-			mockedOpenFolderPickerMulti.mockResolvedValue(["/tmp/demo"]);
-			mockedApi.request.addProject.mockResolvedValue({ ok: false, error: "Selected folder is not a git repository", gitInit: gitInitOffer } as any);
-			mockedConfirm.mockResolvedValue(true);
-			mockedApi.request.initAndAddProject.mockResolvedValue({ ok: true, project: mockProject, gitInit: gitInitOffer } as any);
-
-			renderModal(dispatch, onClose);
-			await act(async () => { await user.click(screen.getByText("Browse...")); });
-
-			const asked = mockedConfirm.mock.calls[0][0];
-			expect(asked.title).toBe("Initialize Git in this folder?");
-			expect(asked.confirmLabel).toBe("Initialize Git and add");
-			expect(asked.message).toContain("/tmp/demo");
-			expect(asked.message).toContain("only .dev3/README.md");
-			expect(asked.message).toContain("The 2 items already in this folder are not changed, staged, or committed.");
-			expect(asked.message).toContain("task worktrees will not include them");
-			expect(mockedApi.request.initAndAddProject).toHaveBeenCalledWith({ path: "/tmp/demo", initNonEmpty: true });
-			expect(dispatch).toHaveBeenCalledWith({ type: "addProject", project: mockProject });
-			expect(vi.mocked(toast.success)).toHaveBeenCalledWith(expect.stringContaining("Existing files stay untracked"), expect.anything());
-			expect(onClose).toHaveBeenCalled();
+	it("plain folder: the main choice never touches Git, and Git saves only the list the user approved", async () => {
+		const user = userEvent.setup();
+		mockedOpenFolderPickerMulti.mockResolvedValue(["/tmp/demo"]);
+		const refused = { ok: false, error: "Selected folder is not a git repository", notGitRepo: true, gitInit: gitInitOffer };
+		mockedApi.request.addProject.mockImplementation(async (params) =>
+			(params.gitWorkflow === false ? { ok: true, project: { ...mockProject, gitWorkflow: false } } : refused) as any);
+		mockedApi.request.planFirstVersion.mockResolvedValue({
+			ok: true,
+			plan: { id: "plan-1", path: "/tmp/demo", files: [{ path: "a.txt", size: 3 }], leftOut: [{ path: ".env", reason: "secret" }], totalBytes: 3 },
 		});
+		mockedApi.request.initAndAddProject.mockResolvedValue({ ok: true, project: mockProject } as any);
 
-		it("Local Folder: declining changes nothing and keeps the dialog open", async () => {
-			const user = userEvent.setup();
-			const onClose = vi.fn();
-			mockedOpenFolderPickerMulti.mockResolvedValue(["/tmp/demo"]);
-			mockedApi.request.addProject.mockResolvedValue({ ok: false, error: "Selected folder is not a git repository", gitInit: gitInitOffer } as any);
-			mockedConfirm.mockResolvedValue(false);
+		const first = renderModal();
+		await act(async () => { await user.click(screen.getByText("Browse...")); });
+		await act(async () => { await user.click(screen.getByRole("button", { name: "Work directly in this folder" })); });
+		expect(mockedApi.request.addProject).toHaveBeenLastCalledWith({ path: "/tmp/demo", gitWorkflow: false });
+		expect(mockedApi.request.initAndAddProject).not.toHaveBeenCalled();
+		first.unmount();
 
-			renderModal(vi.fn(), onClose);
-			await act(async () => { await user.click(screen.getByText("Browse...")); });
-
-			expect(mockedApi.request.initAndAddProject).not.toHaveBeenCalled();
-			expect(screen.getByText(/Not added\. The folder was left unchanged\./)).toBeInTheDocument();
-			expect(onClose).not.toHaveBeenCalled();
-		});
+		renderModal();
+		await act(async () => { await user.click(screen.getByText("Browse...")); });
+		await act(async () => { await user.click(screen.getByRole("button", { name: "Use Git instead…" })); });
+		expect(screen.getByText(".env")).toBeInTheDocument();
+		expect(mockedApi.request.initAndAddProject).not.toHaveBeenCalled();
+		await act(async () => { await user.click(screen.getByRole("button", { name: "Save first version and add" })); });
+		expect(mockedApi.request.initAndAddProject).toHaveBeenCalledWith({ path: "/tmp/demo", initNonEmpty: true, firstVersionPlanId: "plan-1" });
 	});
 
 	it("opens folder picker and calls addProject from Local tab", async () => {

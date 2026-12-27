@@ -60,7 +60,7 @@ import type { ExternalApp, FilePreviewResult, GlobalSettings, NativeTerminalAvai
 import type { ModelCatalogView, ModelSidecarStatus, PxpipeProxyStatus } from "./model-routing";
 import type { ClaudeModStatus } from "./claude-mods";
 import type { FinishedTaskDetail } from "../finished-task-cards";
-import type { AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
+import type { AddProjectFailure, AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, FirstVersionPlanResult, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
 import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
@@ -434,9 +434,7 @@ export type AppRPCSchema = {
 				/** `autoConfigure` writes detected settings to `.dev3/config.local.json`; `autoConfigured` reports the outcome.
 				 *  `gitWorkflow: false` adds the folder with the git workflow off, git repository or not. */
 				params: { path: string; name?: string; autoConfigure?: boolean; gitWorkflow?: boolean; boardCopy?: boolean };
-				/** `gitInit` is set when the folder could be made a repo in place (needs the user's confirmation).
-				 *  `notGitRepo` marks the refusal that `gitWorkflow: false` would lift. */
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure;
 			};
 			cloneAndAddProject: {
 				params: { url: string; baseDir: string; repoName?: string; progressId?: string; autoConfigure?: boolean; boardCopy?: boolean };
@@ -447,9 +445,14 @@ export type AppRPCSchema = {
 				response: { ok: true; path: string } | { ok: false; error: string };
 			};
 			initAndAddProject: {
-				/** `initNonEmpty`: the user confirmed initializing a folder that already has files. */
-				params: { path: string; name?: string; initNonEmpty?: boolean; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer };
+				/** `initNonEmpty`: the user confirmed initializing a folder that already has files.
+				 *  `firstVersionPlanId`: the first commit also holds the files of that plan. */
+				params: { path: string; name?: string; initNonEmpty?: boolean; firstVersionPlanId?: string; autoConfigure?: boolean; boardCopy?: boolean };
+				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure;
+			};
+			planFirstVersion: {
+				params: { path: string };
+				response: FirstVersionPlanResult;
 			};
 			/**
 			 * Restore an EMPTY board from the copy in its project folder (`.dev3/board/`).

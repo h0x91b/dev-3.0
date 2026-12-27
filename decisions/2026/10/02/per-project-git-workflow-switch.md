@@ -1,5 +1,6 @@
 # Per-project git workflow switch
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/plain-folder-works-directly-first.md`: a plain folder gets one question where working directly is the main choice, not a git-init offer first.
 Superseded in part on 2026-10-04 by `decisions/2026/10/04/gitless-claude-hooks-via-settings-flag.md`: a gitless Claude task now gets its hooks, Bash rules and mode through `--settings`, and nothing is left in the folder.
 Superseded in part on 2026-10-04 by `decisions/2026/10/04/shared-folder-transcripts-scoped-by-session.md`: the handoff, the Conversation tab and the archive keep only the task's own sessions in a shared folder.
 Superseded in part on 2026-10-22 by `decisions/2026/10/22/own-worktree-in-a-gitless-project.md`: one task may take its own worktree; task-level checks use `taskUsesWorktree`, board-level ones keep `hasGitWorkflow`.
