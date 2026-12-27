@@ -122,7 +122,12 @@
 		"@typescript/typescript-linux-arm64": "7.0.2",
 		"@typescript/typescript-linux-x64": "7.0.2",
 		"@typescript/typescript-win32-arm64": "7.0.2",
-		"@typescript/typescript-win32-x64": "7.0.2"
+		"@typescript/typescript-win32-x64": "7.0.2",
+		"bare-runtime-darwin-arm64": "1.40.0",
+		"bare-runtime-darwin-x64": "1.40.0",
+		"bare-runtime-linux-arm64": "1.40.0",
+		"bare-runtime-linux-x64": "1.40.0",
+		"bare-runtime-win32-x64": "1.40.0"
 	},
 	"devDependencies": {
 		"@testing-library/jest-dom": "^6.9.1",
@@ -135,9 +140,13 @@
 		"@types/three": "0.187.0",
 		"@vitejs/plugin-react": "6.0.2",
 		"autoprefixer": "10.5.0",
+		"bare-pack": "3.4.0",
+		"bare-pipe": "4.4.2",
 		"concurrently": "9.2.1",
 		"esbuild": "0.28.2",
 		"happy-dom": "20.14.6",
+		"hyperdht": "6.37.0",
+		"hyperswarm": "4.17.2",
 		"png-to-ico": "2.1.8",
 		"postcss": "8.5.14",
 		"rcedit": "4.0.1",

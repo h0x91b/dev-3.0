@@ -1,0 +1,1 @@
+Added the foundation of a private P2P mesh between a person's own dev3 machines: discovery and encrypted direct connections through Hyperswarm in a process of its own, proof of group membership, and acknowledged messages. Nothing starts it yet, and stable builds do not contain it.

@@ -1,0 +1,42 @@
+# The P2P mesh sidecar on every shipped target: Hyperswarm's native addons in the pinned Bare runtime, two devices on
+# a private DHT of the runner. Release builds run the same script on what they ship, but only after a merge.
+name: Mesh smoke
+
+on:
+  pull_request:
+    paths:
+      - src/bun/mesh/**
+      - src/shared/mesh.ts
+      - scripts/build-mesh-sidecar.ts
+      - scripts/smoke-mesh.ts
+      - scripts/mesh-testnet.js
+      - bun.lock
+      - .github/workflows/mesh-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mesh-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: mesh (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - uses: ./.github/actions/bun-install
+      - name: Build the sidecar
+        run: bun scripts/build-mesh-sidecar.ts
+      - name: Two devices meet
+        run: bun scripts/smoke-mesh.ts

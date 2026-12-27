@@ -234,6 +234,12 @@ jobs:
             echo "::warning::no self-extractor payload (*.tar.zst) found — inner binaries and launcher not smoke-tested"
           fi
 
+      # The sidecar as it ships, signature included, on a private DHT of this runner.
+      - name: Prove the packaged mesh sidecar
+        if: inputs.channel == 'canary'
+        shell: bash
+        run: bun scripts/smoke-mesh.ts "$(dirname "$(bash scripts/find-shipped-app-file.sh "Resources/app/mesh/mesh.bundle" "$RUNNER_TEMP/eb-payload" ./build)")"
+
       # Gate the CLI binary's JIT entitlements. Like issue #563 this bug class is
       # invisible to signing, notarization and green CI: a hardened-runtime bun
       # binary without them takes an uncatchable SIGTRAP on its first `bun:ffi`

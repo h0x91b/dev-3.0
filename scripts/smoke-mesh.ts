@@ -1,0 +1,85 @@
+/**
+ * Two devices with the sidecar a build ships, on a private DHT of this machine:
+ *   bun scripts/smoke-mesh.ts [mesh directory, default dist/mesh]
+ * They must find each other, prove the group, talk both ways, survive a killed sidecar, and leave no process behind.
+ */
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+
+const home = mkdtempSync(join(tmpdir(), "dev3-mesh-smoke-"));
+process.env.DEV3_HOME = home;
+
+const { devicePublicKey } = await import("../src/bun/mesh/device-key");
+const { DeviceMesh } = await import("../src/bun/mesh/device-mesh");
+const { findSidecar, SidecarTransport } = await import("../src/bun/mesh/sidecar-transport");
+
+const files = findSidecar(resolve(process.argv[2] ?? "dist/mesh"));
+assert.ok(files, "no sidecar: run bun scripts/build-mesh-sidecar.ts first");
+
+// The runtime as npm ships it: a signed one refuses the addons in node_modules.
+const runtime = resolve(import.meta.dir, `../node_modules/bare-runtime-${process.platform}-${process.arch}/bin`, basename(files.runtime));
+if (process.platform !== "win32") chmodSync(runtime, 0o755);
+const dht = Bun.spawn([runtime, "scripts/mesh-testnet.js"], { cwd: resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+const { value } = await dht.stdout.getReader().read();
+const bootstrap = JSON.parse(new TextDecoder().decode(value));
+
+const groupSecret = randomBytes(32);
+const device = (name: string, helpNetwork: boolean) => {
+	const deviceSeed = randomBytes(32);
+	const deviceKey = devicePublicKey(deviceSeed);
+	const transport = new SidecarTransport(files);
+	const heard: unknown[] = [];
+	const info = { name, platform: process.platform as "linux", arch: process.arch, version: "0.0.0-smoke" };
+	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info, known: [], helpNetwork, transport, bootstrap });
+	mesh.on("message", (_from, payload) => heard.push(payload));
+	return { id: deviceKey.toString("hex"), mesh, transport, heard };
+};
+const until = async (what: string, test: () => boolean, ms = 60_000) => {
+	const from = performance.now();
+	while (!test()) {
+		if (performance.now() - from > ms) throw new Error(`never: ${what}`);
+		await Bun.sleep(20);
+	}
+	return Math.round(performance.now() - from);
+};
+const alive = (pid: number) => {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
+	}
+};
+
+const a = device("Alpha", true);
+const b = device("Beta", false);
+const sees = (from: typeof a, to: typeof a) => from.mesh.getDevices().find(({ id }) => id === to.id)?.state === "connected";
+try {
+	a.mesh.start();
+	b.mesh.start();
+	const met = await until("both connected", () => sees(a, b) && sees(b, a));
+	assert.equal(await a.mesh.send(b.id, { text: "hello from Alpha" }), "delivered");
+	assert.equal(await b.mesh.send(a.id, { text: "hello from Beta" }), "delivered");
+	assert.deepEqual([a.heard, b.heard], [[{ text: "hello from Beta" }], [{ text: "hello from Alpha" }]]);
+	const latency = await a.mesh.ping(b.id);
+	assert.ok(latency !== null);
+
+	const killed = a.transport.pid as number;
+	process.kill(killed, "SIGKILL");
+	await until("Alpha notices its dead sidecar", () => !sees(a, b));
+	const back = await until("connected again", () => a.transport.pid !== killed && sees(a, b) && sees(b, a));
+	assert.equal(await a.mesh.send(b.id, { text: "again" }), "delivered");
+
+	const pids = [a.transport.pid, b.transport.pid] as number[];
+	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
+	await until("no sidecar left", () => !pids.some(alive), 10_000);
+	console.log(`[smoke-mesh] ok on ${process.platform}-${process.arch}: met in ${met} ms, ping ${latency} ms, back ${back} ms after a killed sidecar`);
+} finally {
+	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
+	dht.stdin.end();
+	await dht.exited;
+	rmSync(home, { recursive: true, force: true });
+}
+process.exit(0);
