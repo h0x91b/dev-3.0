@@ -261,6 +261,8 @@ interface ReviewMarkerLayerProps {
 	draft: ReviewMarker[];
 	/** Markers of stored comments shown on this picture; drawn, not editable. */
 	saved: SavedMarks[];
+	/** Markers drawn faintly, as `comment id:number` (`draft:number`): on a 3D model, the ones it covers now. */
+	faint?: ReadonlySet<string>;
 	/** Given, a stored comment's numbers become buttons that open that comment. */
 	onActivate?: (commentId: string) => void;
 	/** Marking is on: a gesture on the picture adds a marker of `tool`. */
@@ -286,7 +288,7 @@ interface ReviewMarkerLayerProps {
  * comment being written can be selected and removed (click the number, then × or
  * Delete); stored ones are only drawn.
  */
-export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, stroke = FREEHAND_WIDTHS.medium, strokeColor = FREEHAND_PALETTE[0][1], selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
+export default function ReviewMarkerLayer({ box, draft, saved, faint, onActivate, placing, tool, stroke = FREEHAND_WIDTHS.medium, strokeColor = FREEHAND_PALETTE[0][1], selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
@@ -418,7 +420,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 			{saved.flatMap(({ commentId, points, active, label }) => points.map((marker) => {
 				const badge = `absolute ${BADGE} ${active ? `ring-2 ${markerRing(marker)}` : "opacity-70"}`;
 				return (
-					<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} className="pointer-events-none">
+					<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} data-faint={faint?.has(`${commentId}:${marker.n}`) || undefined} className={`pointer-events-none ${faint?.has(`${commentId}:${marker.n}`) ? "opacity-40" : ""}`}>
 						{markerKind(marker) === "point" && <Crosshair marker={marker} tone={active ? "saved" : "quiet"} />}
 						{onActivate ? (
 							<button
@@ -442,7 +444,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 				const isSelected = marker.n === selected;
 				const kind = markerKind(marker);
 				return (
-					<span key={marker.n} data-testid="review-marker" data-marker={marker.n} data-kind={kind}>
+					<span key={marker.n} data-testid="review-marker" data-marker={marker.n} data-kind={kind} data-faint={faint?.has(`draft:${marker.n}`) || undefined} className={faint?.has(`draft:${marker.n}`) ? "opacity-40" : undefined}>
 						{kind === "point" && <Crosshair marker={marker} tone="draft" />}
 						<span className="absolute flex items-center gap-0.5" style={badgeStyle(marker, box)} data-testid="review-marker-badge">
 							<button

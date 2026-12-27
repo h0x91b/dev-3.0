@@ -18,7 +18,7 @@ export function openMediaComments(review: readonly ReviewComment[], mediaId: str
 	if (!mediaId) return 0;
 	return review.filter(({ anchor, resolvedAt }) => {
 		if (resolvedAt) return false;
-		if (anchor.kind === "image-region" || anchor.kind === "video-time") return anchor.imageId === mediaId;
+		if (anchor.kind === "image-region" || anchor.kind === "video-time" || anchor.kind === "model-view") return anchor.imageId === mediaId;
 		return anchor.kind === "media-compare" && (anchor.a.imageId === mediaId || anchor.b.imageId === mediaId);
 	}).length;
 }

@@ -266,7 +266,7 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 	return event;
 }
 
-const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
 const REVIEW_OPEN = /^<review((?: (?:id|origin|author)="[^"]*")*)>$/;
 const REPLY_OPEN = /^<reply author="([^"]*)">/;
 const FOOTER_SUBJECTS = new Set<string>([REVIEW_FOOTER.github, REVIEW_FOOTER.other, REVIEW_FOOTER.code]);
@@ -304,7 +304,7 @@ function reviewAnchor(lines: string[]): ReviewAnchorView | null {
 		const excerpt = wrapped(lines, "<terminal>", "terminal");
 		return excerpt === null ? null : { kind: "terminal", excerpt };
 	}
-	const tag = /^<(file|artifact|image|video|compare|anchor) /.exec(first)?.[1];
+	const tag = /^<(file|artifact|image|video|model|compare|anchor) /.exec(first)?.[1];
 	if (!tag) return null;
 	const attrs = attrsOf(first);
 	const selfClosed = first.endsWith("/>");
@@ -319,6 +319,7 @@ function reviewAnchor(lines: string[]): ReviewAnchorView | null {
 		case "artifact":
 			return { kind: "artifact", title: attrs.get("title") ?? "", version: attrs.get("version") ?? "", excerpt: body };
 		case "image":
+		case "model":
 			return { kind: "image", name: fileName(attrs.get("src")), caption: attrs.get("caption") ?? null };
 		case "video":
 			return { kind: "video", name: fileName(attrs.get("src")), time: attrs.get("time") ?? null, caption: attrs.get("caption") ?? null };

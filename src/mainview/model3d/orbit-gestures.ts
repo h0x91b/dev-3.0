@@ -13,14 +13,24 @@ export interface OrbitTarget {
 /** WebKit's trackpad pinch: Safari and the macOS app send this instead of a ctrl-wheel. */
 type WebKitGesture = Event & { scale: number; clientX: number; clientY: number };
 
+export interface OrbitGestureOptions {
+	onMenu: (at: { x: number; y: number }) => void;
+	/** A press that never moved: -1…1 across the view, -1…1 up. */
+	onClick?: (at: { x: number; y: number }) => void;
+	/** The left button and one finger belong to a drawing tool now; the rest still moves the camera. */
+	drawing?: () => boolean;
+}
+
 /**
  * Mouse: drag turns, right, middle or Shift drag pans, the wheel zooms to the pointer. Trackpad: the same, and a pinch
  * zooms. Touch: one finger turns, two pan and pinch. A right click that never moved asks for the menu.
  */
-export function attachOrbitGestures(node: HTMLElement, target: () => OrbitTarget | null, onMenu: (at: { x: number; y: number }) => void): () => void {
+export function attachOrbitGestures(node: HTMLElement, target: () => OrbitTarget | null, { onMenu, onClick, drawing }: OrbitGestureOptions): () => void {
 	const fingers = new Map<number, { x: number; y: number }>();
 	let panning = false;
 	let menuAt: { x: number; y: number } | null = null;
+	let clickAt: { x: number; y: number } | null = null;
+	let drawn = false;
 	let gesture = 1;
 
 	const inView = (x: number, y: number) => {
@@ -38,14 +48,21 @@ export function attachOrbitGestures(node: HTMLElement, target: () => OrbitTarget
 
 	const down = (e: PointerEvent) => {
 		if (!target() || (e.pointerType !== "touch" && fingers.size > 0)) return;
+		// A marker's number sits on the stage and keeps its own clicks.
+		if (e.target instanceof Element && e.target.closest("button")) return;
+		drawn = e.button === 0 && !!drawing?.();
+		if (drawn && e.pointerType !== "touch") return;
 		// Mouse capture keeps a drag alive past the edge of the stage.
-		try {
-			node.setPointerCapture(e.pointerId);
-		} catch {
-			// The pointer is already gone.
+		if (!drawn) {
+			try {
+				node.setPointerCapture(e.pointerId);
+			} catch {
+				// The pointer is already gone.
+			}
 		}
 		fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		panning = e.button === 1 || e.button === 2 || e.shiftKey;
+		clickAt = e.button === 0 && !e.shiftKey && !drawn && fingers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
 		menuAt = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
 		// The middle button would start the browser's own scrolling.
 		if (e.button === 1) e.preventDefault();
@@ -65,15 +82,18 @@ export function attachOrbitGestures(node: HTMLElement, target: () => OrbitTarget
 		}
 		if (menuAt && Math.hypot(e.clientX - menuAt.x, e.clientY - menuAt.y) > CLICK_SLOP) menuAt = null;
 		if (menuAt) return;
+		if (clickAt && Math.hypot(e.clientX - clickAt.x, e.clientY - clickAt.y) > (e.pointerType === "touch" ? 2 * CLICK_SLOP : CLICK_SLOP)) clickAt = null;
 		const [x, y] = [e.clientX - last.x, e.clientY - last.y];
 		fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		if (fingers.size > 2) return;
+		if (fingers.size > 2 || drawn) return;
 		scene.look(panning ? pan(scene.camera, x / height, y / height) : rotate(scene.camera, (-x / height) * TURN_PER_VIEW, (y / height) * TURN_PER_VIEW));
 	};
 	const up = (e: PointerEvent) => {
 		if (!fingers.delete(e.pointerId)) return;
 		if (menuAt && e.type === "pointerup") onMenu(menuAt);
 		menuAt = null;
+		if (clickAt && e.type === "pointerup") onClick?.(inView(e.clientX, e.clientY));
+		clickAt = null;
 	};
 	const wheel = (e: WheelEvent) => {
 		e.preventDefault();

@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { ReviewMarker, ReviewModelView } from "../../shared/review";
 import type { SharedImage } from "../../shared/types";
 import { modelExt } from "../../shared/model-media";
+import type { MarkerShape } from "../components/ReviewMarkerLayer";
 import Tooltip from "../components/Tooltip";
 import { useT } from "../i18n";
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { api } from "../rpc";
+import { drawMarkers } from "../utils/frame-still";
 import { formatBytes } from "../utils/formatBytes";
 import { isMac, isRemote } from "../utils/platform";
 import { loadModel, ModelLoadError, type LoadProgress } from "./load-model";
 import type { ModelDoc, UpAxis } from "./model-doc";
+import ModelMarks, { isDrawing, type ModelMarking } from "./ModelMarks";
 import ModelPanel from "./ModelPanel";
 import ModelToolbar from "./ModelToolbar";
 import { ModelScene, NoWebGlError } from "./model-scene";
@@ -16,7 +20,7 @@ import { anglesOf, pan, rotate, zoom } from "./orbit";
 import { attachOrbitGestures } from "./orbit-gestures";
 import { saveStageModelPreview } from "./save-preview";
 import ViewCube, { placeCube, sideOf, VIEW_NAMES, type ViewName } from "./ViewCube";
-import { readViewOptions, SHADING_MODES, writeViewOptions, type SurfaceView, type ViewOptions } from "./view-options";
+import { readShading, readViewOptions, SHADING_MODES, writeShading, writeViewOptions, type SurfaceView, type ViewOptions } from "./view-options";
 import "./model-viewer.css";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
@@ -33,12 +37,27 @@ type Phase =
 /** Runs a key of the viewer on the model; true when it was one of the model's. */
 export type ModelKeys = (e: KeyboardEvent) => boolean;
 
+/** What the media viewer asks the stage while a comment is written or opened. */
+export interface ModelReview {
+	/** The comment's view, its markers as that view shows them, and the picture of it (base64 PNG). Null when no model is up. */
+	capture(markers: readonly ReviewMarker[]): { view: ReviewModelView; points: ReviewMarker[]; still: () => Promise<string | null> } | null;
+	/** Brings back the view a comment was written in. */
+	open(view: ReviewModelView): void;
+}
+
 interface ModelStageProps {
 	item: SharedImage;
 	projectId?: string;
 	taskId?: string;
 	/** Where the viewer finds the model's keys while it is on stage. */
 	keys: RefObject<ModelKeys | null>;
+	/** Absent where nothing can be commented. */
+	marking?: ModelMarking;
+	review: RefObject<ModelReview | null>;
+	/** The comments are open beside the stage. */
+	asideOpen: boolean;
+	/** A short line over the stage. */
+	onHint: (text: string) => void;
 	onMenu: (at: { x: number; y: number }) => void;
 	onOpenInApp: () => void;
 	/** Previous and next: over the picture, so the side panel never covers them. */
@@ -60,9 +79,10 @@ function savedUp(ext: string): UpAxis | null {
 }
 
 /** A 3D model on the media viewer's stage: its toolbar, the picture with the view cube, and the side panel. */
-export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOpenInApp, children }: ModelStageProps) {
+export default function ModelStage({ item, projectId, taskId, keys, marking, review, asideOpen, onHint, onMenu, onOpenInApp, children }: ModelStageProps) {
 	const t = useT();
 	const hostRef = useRef<HTMLDivElement>(null);
+	const viewRef = useRef<HTMLDivElement>(null);
 	const cubeRef = useRef<HTMLDivElement>(null);
 	const sceneRef = useRef<ModelScene | null>(null);
 	const stopRef = useRef<AbortController | null>(null);
@@ -70,12 +90,17 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 	const [phase, setPhase] = useState<Phase>({ is: "loading", progress: null });
 	const [attempt, setAttempt] = useState(0);
 	const [options, setOptions] = useState<ViewOptions>(readViewOptions);
-	const [surface, setSurface] = useState<SurfaceView>("textured");
+	const [surface, setSurface] = useState<SurfaceView>(readShading);
 	const [up, setUp] = useState<UpAxis>("y");
 	const [panel, setPanel] = useState<"scene" | "facts" | null>(null);
 	const [notesOpen, setNotesOpen] = useState(true);
-	const live = useRef({ options, surface, onMenu });
-	live.current = { options, surface, onMenu };
+	/** Where the draft's shapes were drawn, and where its newest point was pinned. */
+	const [drawnView, setDrawnView] = useState<ReviewModelView | null>(null);
+	const pinnedView = useRef<ReviewModelView | null>(null);
+	const openLater = useRef<ReviewModelView | null>(null);
+	const moved = useRef<(() => void) | null>(null);
+	const live = useRef({ options, surface, onMenu, marking, up });
+	live.current = { options, surface, onMenu, marking, up };
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -85,7 +110,7 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 		setPhase({ is: "loading", progress: null });
 		setNotesOpen(true);
 		// A way of drawing stays for the next model; a single map may not exist there.
-		if (!SHADING_MODES.some((mode) => mode === live.current.surface)) { setSurface("textured"); live.current.surface = "textured"; }
+		if (!SHADING_MODES.some((mode) => mode === live.current.surface)) { live.current.surface = readShading(); setSurface(live.current.surface); }
 		let scene: ModelScene | null = null;
 		const observer = new ResizeObserver(() => scene?.resize(host.clientWidth, host.clientHeight));
 		const theme = new MutationObserver(() => scene?.paint());
@@ -95,7 +120,7 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 					const { backgroundColor, color } = getComputedStyle(host);
 					return { background: backgroundColor, line: color };
 				},
-				onCamera: (state) => { if (cubeRef.current) placeCube(cubeRef.current, state); },
+				onCamera: (state) => { if (cubeRef.current) placeCube(cubeRef.current, state); moved.current?.(); },
 				onContextLost: () => {
 					close();
 					setPhase({ is: "failed", why: "lost", detail: "", missing: [] });
@@ -154,7 +179,89 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [item.id, attempt]);
 
-	useEffect(() => { if (phase.is === "ready") return hostRef.current ? attachOrbitGestures(hostRef.current, () => sceneRef.current, (at) => live.current.onMenu(at)) : undefined; }, [phase.is]);
+	const pin = useCallback((at: { x: number; y: number }) => {
+		const { marking } = live.current;
+		const scene = sceneRef.current;
+		if (!scene || !marking?.on || marking.tool !== "point") return;
+		const spot = scene.pick(at);
+		if (!spot) return onHint(t("modelViewer.pinOnModel"));
+		pinnedView.current = scene.view();
+		marking.onAdd({ x: (at.x + 1) / 2, y: (1 - at.y) / 2, spot });
+	}, [onHint, t]);
+	useEffect(() => {
+		if (phase.is !== "ready" || !viewRef.current) return;
+		return attachOrbitGestures(viewRef.current, () => sceneRef.current, {
+			onMenu: (at) => live.current.onMenu(at),
+			onClick: pin,
+			drawing: () => { const { marking } = live.current; return !!marking?.on && marking.tool !== "point"; },
+		});
+	}, [phase.is, pin]);
+	useEffect(() => { if (asideOpen) setPanel(null); }, [asideOpen]);
+
+	/** Stands where a view was taken from. What it changes here lasts until the user picks something else. */
+	const standAt = useCallback((view: ReviewModelView, surfaceToo: boolean, doc: ModelDoc) => {
+		const scene = sceneRef.current;
+		if (!scene) return;
+		if (view.up !== live.current.up) { setUp(view.up); scene.setUp(view.up); }
+		if (view.projection !== live.current.options.projection) {
+			const all = { ...live.current.options, projection: view.projection };
+			setOptions(all);
+			scene.apply(all);
+		}
+		const known = [...SHADING_MODES, ...doc.facts.maps].find((each) => each === view.surface);
+		if (surfaceToo && known && known !== live.current.surface) { setSurface(known); scene.setSurface(known); }
+		scene.turnTo({ azimuth: view.azimuth, elevation: view.elevation, distance: view.distance, target: view.target }, view.aspect);
+	}, []);
+	const draw = (shape: MarkerShape) => {
+		const scene = sceneRef.current;
+		if (!scene || !marking || phase.is !== "ready") return;
+		if (drawnView && marking.draft.some(isDrawing)) {
+			if (!scene.isAt(drawnView)) {
+				standAt(drawnView, false, phase.doc);
+				onHint(t("modelViewer.backToDrawing"));
+				return;
+			}
+		} else setDrawnView(scene.hold());
+		marking.onAdd(shape);
+	};
+	useEffect(() => {
+		review.current = {
+			capture: (markers) => {
+				const scene = sceneRef.current;
+				if (!scene) return null;
+				const view = { ...((markers.some(isDrawing) ? drawnView : pinnedView.current) ?? scene.view()), surface: live.current.surface };
+				const { canvas, places } = scene.still(view, markers.flatMap(({ spot }) => (spot ? [spot] : [])));
+				const pins = places[Symbol.iterator]();
+				const points = markers.map((marker) => {
+					if (!marker.spot) return marker;
+					const { hidden = false, x = 0, y = 0 } = pins.next().value ?? {};
+					const round = (value: number) => Math.round(value * 10000) / 10000;
+					return { ...marker, x: round(x), y: round(y), spot: { ...marker.spot, ...(hidden ? { hidden } : {}) } };
+				});
+				return {
+					view, points,
+					still: async () => {
+						const context = canvas.getContext("2d");
+						if (!context) return null;
+						for (const marker of points) {
+							context.globalAlpha = marker.spot && "hidden" in marker.spot ? 0.45 : 1;
+							drawMarkers(context, canvas.width, canvas.height, [marker]);
+						}
+						return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+					},
+				};
+			},
+			open: (view) => {
+				if (phase.is === "ready") standAt(view, true, phase.doc);
+				else openLater.current = view;
+			},
+		};
+		if (phase.is === "ready" && openLater.current) {
+			standAt(openLater.current, true, phase.doc);
+			openLater.current = null;
+		}
+		return () => { review.current = null; };
+	}, [review, drawnView, phase, standAt]);
 
 	const change = useCallback((next: Partial<ViewOptions>) => {
 		const all = { ...live.current.options, ...next };
@@ -164,6 +271,7 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 	}, []);
 	const show = useCallback((next: SurfaceView) => {
 		setSurface(next);
+		writeShading(next);
 		sceneRef.current?.setSurface(next);
 	}, []);
 	const turnUp = (next: UpAxis) => {
@@ -229,14 +337,17 @@ export default function ModelStage({ item, projectId, taskId, keys, onMenu, onOp
 					onPanel={(next) => setPanel((now) => (now === next ? null : next))}
 				/>
 				<div className="relative min-h-0 flex-1">
+					<div ref={viewRef} className="absolute inset-0 touch-none select-none">
 					{/* The canvas sits in here; its colours are the page's own, which the scene reads. */}
 					<div
 						ref={hostRef}
 						role="img"
 						aria-label={t("modelViewer.stageLabel", { name: item.caption || item.name })}
 						data-testid="model-canvas-host"
-						className={`absolute inset-0 touch-none select-none overflow-hidden bg-base text-fg-2 ${ready ? "cursor-grab active:cursor-grabbing" : ""}`}
+						className={`absolute inset-0 overflow-hidden bg-base text-fg-2 ${!ready ? "" : marking?.on && marking.tool === "point" ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing"}`}
 					/>
+					{ready && marking && sceneRef.current && <ModelMarks scene={sceneRef.current} marking={marking} drawnView={drawnView} onDraw={draw} moved={moved} />}
+					</div>
 					{ready && (
 						<>
 							<div className="absolute right-2 top-2 z-20 flex flex-col items-end max-sm:right-0 max-sm:top-0">
