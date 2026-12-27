@@ -13,6 +13,11 @@ export type KnowledgeLevel = (typeof KNOWLEDGE_LEVELS)[number];
 export const ANSWER_LENGTHS = ["standard", "short", "detailed"] as const;
 export type AnswerLength = (typeof ANSWER_LENGTHS)[number];
 
+/** What the person says they mostly work on: the work, never a job title. The words are for agents, the ids for the file. */
+export const WORK_KINDS = ["documents", "research", "video", "data", "code"] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+const WORK_WORDS: Record<WorkKind, string> = { documents: "documents and tables", research: "research", video: "video and pictures", data: "data", code: "code" };
+
 export const TOPIC_NAME_MAX = 40;
 export const LEVEL_REASON_MAX = 160;
 export const PROFILE_NOTE_MAX = 200;
@@ -64,11 +69,17 @@ export interface UserProfile {
 	removed?: string[];
 	topics: ProfileTopic[];
 	preferences: AnswerPreferences;
+	/** What they mostly work on, picked by the person alone; absent when they never said. */
+	work?: WorkKind[];
+	/** The first start asks for `work` once, under the first result. Never set for anybody else. */
+	askWork?: true;
 }
 
 export function emptyUserProfile(): UserProfile {
 	return { version: 1, enabled: true, topics: [], preferences: { length: "standard", tables: false, note: "" } };
 }
+
+const parseWork = (raw: unknown): WorkKind[] => (Array.isArray(raw) ? WORK_KINDS.filter((kind) => raw.includes(kind)) : []);
 
 export function isKnowledgeLevel(value: unknown): value is KnowledgeLevel {
 	return KNOWLEDGE_LEVELS.includes(value as KnowledgeLevel);
@@ -166,6 +177,7 @@ export function parseUserProfile(raw: unknown): UserProfile {
 	const file = raw as Partial<UserProfile> | null;
 	if (file?.version !== 1 || !Array.isArray(file.topics)) throw new Error(`Unsupported user profile (version ${String(file?.version)})`);
 	const removed = Array.isArray(file.removed) ? file.removed.filter((entry) => typeof entry === "string" && /^[0-9a-f]{8}( [0-9a-f]{8})*$/.test(entry)).slice(-MAX_REMOVED) : [];
+	const work = parseWork(file.work);
 	return {
 		version: 1,
 		enabled: file.enabled !== false,
@@ -174,6 +186,8 @@ export function parseUserProfile(raw: unknown): UserProfile {
 		...(removed.length ? { removed } : {}),
 		topics: file.topics.flatMap(parseTopic),
 		preferences: parsePreferences(file.preferences),
+		...(work.length ? { work } : {}),
+		...(file.askWork === true && !work.length ? { askWork: true as const } : {}),
 	};
 }
 
@@ -252,6 +266,10 @@ export type UserProfileEdit =
 	| { type: "answerSuggestion"; id: string; level: KnowledgeLevel; accept: boolean }
 	/** Only what changed, so two quick edits cannot undo each other. */
 	| { type: "preferences"; preferences: Partial<AnswerPreferences> }
+	/** The answer to the question, or a change of it; none closes the question for good. */
+	| { type: "work"; work: WorkKind[] }
+	/** The first start has a job running: its result may ask. */
+	| { type: "askWork" }
 	| { type: "markSeen" };
 
 /** What the card under a dev3 Agent answer does to a topic. */
@@ -348,6 +366,13 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 		}
 		case "preferences":
 			return { ...profile, preferences: parsePreferences({ ...profile.preferences, ...edit.preferences }) };
+		case "work": {
+			const { work: _work, askWork: _askWork, ...rest } = profile;
+			const work = parseWork(edit.work);
+			return work.length ? { ...rest, work } : rest;
+		}
+		case "askWork":
+			return !profile.enabled || profile.work ? profile : { ...profile, askWork: true };
 		case "markSeen":
 			return { ...profile, topics: profile.topics.map(({ unseen: _unseen, ...topic }) => topic) };
 	}
@@ -355,7 +380,7 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 
 /** Edits that must leave no trace of the old value in files dev3 wrote for agents. */
 export function editRemovesData(edit: UserProfileEdit): boolean {
-	return edit.type === "erase" || edit.type === "deleteTopic" || edit.type === "preferences" || (edit.type === "enable" && !edit.enabled);
+	return edit.type === "erase" || edit.type === "deleteTopic" || edit.type === "preferences" || edit.type === "work" || (edit.type === "enable" && !edit.enabled);
 }
 
 export const PROFILE_SECTION_HEADING = "## The person you work for (dev3 user profile)";
@@ -391,8 +416,9 @@ const SECTION_RATING =
 export const PROFILE_RATE_REMINDER = "too few topics known about the user: if their own message shows a level in an unlisted field, record it this turn";
 
 /** Double quotes are swapped out of the note: an odd one splits the argument in Windows PowerShell 5.1. */
-function preferenceLines(preferences: AnswerPreferences, foreignCode: boolean): string[] {
+function preferenceLines({ preferences, work }: UserProfile, foreignCode: boolean): string[] {
 	return [
+		...(work ? [`Mostly works on: ${work.map((kind) => WORK_WORDS[kind]).join(", ")}. Choose words and examples from there; it says nothing of their level.`] : []),
 		...(preferences.length === "short" ? ["Answers: short."] : preferences.length === "detailed" ? ["Answers: detailed."] : []),
 		...(preferences.tables ? ["Comparisons: as a table, even where another rule suggests a chart."] : []),
 		...(preferences.note && !foreignCode ? [`Their own note: ${preferences.note.replaceAll('"', "'")}`] : []),
@@ -416,7 +442,7 @@ export function profilePromptSection(profile: UserProfile, options: { foreignCod
 	if (!profile.enabled) return "";
 	const newest = [...profile.topics].sort((a, b) => b.levelAt - a.levelAt);
 	const render = (topics: readonly ProfileTopic[]): string => {
-		const known = [...preferenceLines(profile.preferences, options.foreignCode), ...levelLines(topics)];
+		const known = [...preferenceLines(profile, options.foreignCode), ...levelLines(topics)];
 		const hidden = newest.length - topics.length;
 		return [
 			PROFILE_SECTION_HEADING,
@@ -429,7 +455,7 @@ export function profilePromptSection(profile: UserProfile, options: { foreignCod
 			...(options.namesTopics && topics.length && profile.answerLabels !== false ? [ANSWER_TOPICS_RULE] : []),
 		].join("\n");
 	};
-	if (options.foreignCode && !newest.length && !preferenceLines(profile.preferences, true).length) return "";
+	if (options.foreignCode && !newest.length && !preferenceLines(profile, true).length) return "";
 	let count = newest.length;
 	while (count > 0 && render(newest.slice(0, count)).length > PROFILE_SECTION_LIMIT) count--;
 	return render(newest.slice(0, count));
@@ -478,6 +504,7 @@ export function withoutProfileSection(text: string): string {
 export interface UserProfileView {
 	enabled: boolean;
 	preferences?: AnswerPreferences;
+	work?: WorkKind[];
 	topics: Pick<ProfileTopic, "name" | "level" | "setBy" | "reason" | "levelAt">[];
 }
 
@@ -486,6 +513,7 @@ export function userProfileView(profile: UserProfile, options: { foreignCode: bo
 	return {
 		enabled: true,
 		preferences: { ...profile.preferences, note: options.foreignCode ? "" : profile.preferences.note },
+		...(profile.work ? { work: profile.work } : {}),
 		topics: [...profile.topics].sort((a, b) => b.levelAt - a.levelAt).map(({ name, level, setBy, reason, levelAt }) => ({ name, level, setBy, ...(reason && !options.foreignCode ? { reason } : {}), levelAt })),
 	};
 }

@@ -19,6 +19,7 @@ import { profileEditError } from "../../user-profile-errors";
 import Select from "../Select";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
+import WorkKinds from "../WorkKinds";
 import SettingsToggle from "./SettingsToggle";
 
 const FIELD = "min-w-0 bg-raised text-fg text-sm rounded-lg px-2.5 py-1.5 border border-edge outline-none focus:border-accent";
@@ -278,6 +279,11 @@ export default function UserProfileSettingsSection({ t }: { t: TFunction }) {
 			</SettingsSection>
 			<SettingsSection title={t("userProfile.answers")} description={t("userProfile.answersDesc")}>
 				<SettingsEntry anchor="user-profile-answers">
+					<div className="mb-5">
+						<p id="user-profile-work" className="text-sm font-semibold text-fg">{t("workQuestion.title")}</p>
+						<p className="mb-2 mt-1 text-sm text-fg-3">{t("workQuestion.settingsDesc")}</p>
+						<WorkKinds value={profile.work ?? []} onChange={(work) => void edit({ type: "work", work })} labelledBy="user-profile-work" />
+					</div>
 					<Preferences t={t} preferences={profile.preferences} edit={edit} />
 				</SettingsEntry>
 			</SettingsSection>

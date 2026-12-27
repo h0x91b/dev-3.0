@@ -102,6 +102,7 @@ import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessA
 import { useAdoptions } from "../unsent-text";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
+import { WorkQuestion } from "../harness/WorkQuestion";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
 import { useKindProposals } from "../harness/subagent-kinds";
@@ -1782,7 +1783,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		if (!account || !failure) return navigate({ screen: "settings", section: "accounts" });
 		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: () => {} });
 	};
-	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />;
+	const firstDone = jobs.find((job) => job.state === "done")?.taskId;
+	const jobCard = (job: CoordinatorJob) => (
+		<Fragment key={`job:${job.taskId}`}>
+			<JobCard job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
+			{job.taskId === firstDone && <WorkQuestion />}
+		</Fragment>
+	);
 	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
 	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
 	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at).map(jobCard);
