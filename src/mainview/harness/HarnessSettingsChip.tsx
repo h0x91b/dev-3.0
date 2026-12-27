@@ -56,8 +56,9 @@ function useSteadyRows(rows: readonly ModelEntry[], known: readonly ModelEntry[]
 	if (seen.current.opens !== opens) seen.current = { opens, keys: [] };
 	const { keys } = seen.current;
 	for (const row of rows) if (!keys.includes(rowKey(row))) keys.push(rowKey(row));
-	const source = keep ? [...rows, ...known] : rows;
-	return keys.flatMap((key) => source.find((row) => rowKey(row) === key) ?? []);
+	const byKey = new Map<string, ModelEntry>();
+	for (const row of keep ? [...rows, ...known] : rows) if (!byKey.has(rowKey(row))) byKey.set(rowKey(row), row);
+	return keys.flatMap((key) => byKey.get(key) ?? []);
 }
 
 interface HarnessSettingsChipProps {
@@ -175,23 +176,27 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const accounts = useMemo(() => lists.map((list) => list.account), [lists]);
-	const current: CurrentRoute | null = choice ? { accountId: choice.accountId, model: next ?? choice.model } : null;
-	const known = useMemo(() => modelEntries(lists, current), [lists, current?.accountId, current?.model?.provider, current?.model?.id]);
+	// Everything below is kept between renders: the composer renders the chip on every keystroke, and a list holds hundreds of models.
+	const current = useMemo((): CurrentRoute | null => (choice ? { accountId: choice.accountId, model: next ?? choice.model } : null), [choice, next]);
+	const known = useMemo(() => modelEntries(lists, current), [lists, current]);
 	// A current model its list lacks (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
-	const currentEntry = ((): ModelEntry | null => {
+	const currentEntry = useMemo((): ModelEntry | null => {
 		if (!current?.model) return null;
 		const listed = known.find((entry) => entry.key === modelKey(current.model as HarnessModelRef));
 		const stored = { ...current.model, name: modelName };
 		if (!own) return listed ?? null;
 		if (!listed) return lonelyEntry(own.account, stored);
 		return listed.routes.some((route) => route.account.id === own.account.id) ? listed : { ...listed, routes: [routeOf(own.account, stored), ...listed.routes] };
-	})();
-	const entries = currentEntry ? (known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known]) : known;
+	}, [known, own, current, modelName]);
+	const entries = useMemo(() => {
+		if (!currentEntry) return known;
+		return known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known];
+	}, [known, currentEntry]);
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
-	const regions = regionEntries(entries, currentEntry);
+	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
 	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
 	const allRows = useSteadyRows(rows, rows, opens, false);
-	const quick = quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null);
+	const quick = useMemo(() => quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null), [known, currentEntry, account?.id]);
 	const isCurrentRow = (entry: ModelEntry) => !!currentEntry && rowKey(entry) === rowKey(currentEntry);
 	const quickRows = quick.map((entry) => (currentEntry && isCurrentRow(entry) ? currentEntry : entry));
 	// A row that left the quick ones comes from the grouped rows, so it stays in the chat's region.

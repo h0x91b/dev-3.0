@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../shared/agent-accounts";
 import { isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
-import { paymentNow } from "../shared/harness-accounts";
+import { dev3FallbackAccount, paymentNow } from "../shared/harness-accounts";
 import { pinnedDev3Account } from "../shared/launch-payment";
 import type { HarnessComposerAccount } from "../shared/harness-conversation";
 import type { LaunchVariant, Task } from "../shared/types";
@@ -55,6 +55,19 @@ function withPayment<V extends RoutedVariant>(variant: V, accounts: readonly Har
 export function rememberPayments<V extends LaunchVariant>(variants: readonly V[]): V[] {
 	const accounts = variants.some(pinnedDev3Account) ? readAccounts() : null;
 	return variants.map((variant) => withPayment(variant, accounts));
+}
+
+/** `variants` as favorites are saved: a dev3 launch that named no account runs on the default one, whose name the favorite carries. */
+export function withDefaultAccounts<V extends LaunchVariant>(variants: readonly V[]): V[] {
+	if (!variants.some((variant) => isDev3Variant(variant) && !variant.accountId)) return [...variants];
+	try {
+		const { accounts, activeId } = harnessComposerAccounts();
+		const accountId = dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id;
+		return variants.map((variant) => (accountId && isDev3Variant(variant) && !variant.accountId ? { ...variant, accountId } : variant));
+	} catch (error) {
+		log.warn("Could not tell the default dev3 account of a launch", { error: String(error) });
+		return [...variants];
+	}
 }
 
 /** The effort a variant that names none keeps is the task's own. */

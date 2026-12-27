@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { resolveBedrockProfile } from "../../shared/llm-provider";
+import { bedrockProfileEnv, resolveBedrockProfile } from "../../shared/llm-provider";
 import type { CodingAgent } from "../../shared/types";
 
 const store = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -21,6 +21,14 @@ it("adds a found AWS profile beside the agent's own, and never points a listed n
 	const [agent, other] = store.agents as CodingAgent[];
 	expect(agent.providerConfig?.bedrock).toEqual({ ...bedrock, profiles: [...bedrock.profiles, { name: "team (2)", awsProfile: "team", region: "eu-west-1" }] });
 	expect(other).toEqual({ id: "other" });
+});
+
+it("launches an account in its own region when the agent lists its AWS profile without one", async () => {
+	const profiles = [{ name: "prod", awsProfile: "prod" }];
+	store.agents = [{ id: "a", name: "Claude", baseCommand: "claude", configurations: [], llmProvider: "bedrock", providerConfig: { bedrock: { profiles } } }];
+	const name = await addAgentAwsProfile("a", { name: "prod", awsProfile: "prod", region: "us-west-2" });
+	const { profile } = resolveBedrockProfile("bedrock", (store.agents as CodingAgent[])[0].providerConfig, name);
+	expect(bedrockProfileEnv(profile)).toEqual({ AWS_PROFILE: "prod", AWS_REGION: "us-west-2" });
 });
 
 it("never answers with a duplicate name that runs on another account", async () => {

@@ -204,7 +204,7 @@ async function startHarnessChat(params: AddChat, project: Project, picked: AddCh
 	});
 	if (existing) return { chatId: existing, existing: true };
 	const chat = chatOf(task, id);
-	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: picked }]);
+	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: picked ?? account.id }]);
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {
 		const key = harnessConversationKey(task.id, chat.id);

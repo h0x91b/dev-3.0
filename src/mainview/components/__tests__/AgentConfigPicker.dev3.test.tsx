@@ -47,7 +47,7 @@ const accounts = {
 	defaultId: "acct-home",
 };
 
-function Harness({ initial, accountId, onChange, onAccountChange, favorites }: { favorites?: FavoriteAgentConfig[]; initial: AgentConfigSelection; accountId?: string | null; onChange?: (n: AgentConfigSelection) => void; onAccountChange?: (id: string | null | undefined) => void }) {
+function Harness({ initial, accountId, onChange, onAccountChange, favorites, onToggleFavorite }: { onToggleFavorite?: (...favorite: unknown[]) => void; favorites?: FavoriteAgentConfig[]; initial: AgentConfigSelection; accountId?: string | null; onChange?: (n: AgentConfigSelection) => void; onAccountChange?: (id: string | null | undefined) => void }) {
 	const [sel, setSel] = useState(initial);
 	return (
 		<I18nProvider>
@@ -60,6 +60,7 @@ function Harness({ initial, accountId, onChange, onAccountChange, favorites }: {
 				onAccountChange={onAccountChange ?? (() => {})}
 				showFavorites={!!favorites}
 				favorites={favorites}
+				onToggleFavorite={onToggleFavorite}
 				onChange={(next) => {
 					setSel(next);
 					onChange?.(next);
@@ -107,6 +108,21 @@ describe("AgentConfigPicker — dev3", () => {
 		await user.click(await screen.findByRole("menuitemradio", { name: /GPT 6/ }));
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 		expect(onAccountChange.mock.calls.map(([id]) => id)).toEqual(["acct-work"]);
+	});
+
+	it("saves a favorite on the default account the row shows, also beside one that names no account", async () => {
+		const user = userEvent.setup();
+		const onToggleFavorite = vi.fn();
+		const configId = "dev3-never-ask|model=anthropic/fable-5";
+		let read = (_: typeof accounts) => {};
+		listHarnessAccounts.mockReturnValue(new Promise((resolve) => (read = resolve)));
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId }} favorites={[{ agentId: DEV3_AGENT.id, configId, uses: 3, lastUsedAt: 1 }]} onToggleFavorite={onToggleFavorite} />);
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		// Until the accounts are read nobody knows whose favorite it would be.
+		expect(screen.getByRole("menuitem", { name: /favorite/i })).toBeDisabled();
+		await act(async () => read(accounts));
+		await user.click(screen.getByRole("menuitem", { name: /Save as favorite/ }));
+		expect(onToggleFavorite.mock.calls).toEqual([[DEV3_AGENT.id, configId, null, "acct-home"]]);
 	});
 
 	it("keeps the sign-in a favorite's own account pays with, not the one of the account the dialog is on", async () => {

@@ -506,10 +506,11 @@ export function freeProfileName(profiles: readonly BedrockProfile[], name: strin
 	return free;
 }
 
-/** Whether an entry stands for this profile: another file's profile of that name is another account, and a set region is kept. */
-export function sameAwsProfile(a: Omit<BedrockProfile, "name">, b: Omit<BedrockProfile, "name">): boolean {
-	const [regionA, regionB] = [a.region?.trim(), b.region?.trim()];
-	return a.awsProfile.trim() === b.awsProfile.trim() && (!regionA || !regionB || regionA === regionB) && a.awsFiles?.AWS_CONFIG_FILE === b.awsFiles?.AWS_CONFIG_FILE && a.awsFiles?.AWS_SHARED_CREDENTIALS_FILE === b.awsFiles?.AWS_SHARED_CREDENTIALS_FILE;
+/** Whether an agent's entry stands for this profile: another file's profile of that name is another account. A region the
+ *  entry sets is kept for a profile that names none, but an entry without one would lose the profile's. */
+export function sameAwsProfile(entry: Omit<BedrockProfile, "name">, wanted: Omit<BedrockProfile, "name">): boolean {
+	const region = wanted.region?.trim();
+	return entry.awsProfile.trim() === wanted.awsProfile.trim() && (!region || entry.region?.trim() === region) && entry.awsFiles?.AWS_CONFIG_FILE === wanted.awsFiles?.AWS_CONFIG_FILE && entry.awsFiles?.AWS_SHARED_CREDENTIALS_FILE === wanted.awsFiles?.AWS_SHARED_CREDENTIALS_FILE;
 }
 
 /** `profiles` with a profile from the AWS files offered too, and the name to pick it by. One already listed is kept, and no listed name moves to another account. */

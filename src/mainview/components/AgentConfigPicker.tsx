@@ -687,13 +687,15 @@ function AgentConfigPicker({
 	// list is loading or unknown). Every other agent's favorite carries none.
 	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
 	// Only where the account decides who pays and the row shows it: an AWS profile, or a dev3 account the user picked.
-	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? null)) : onAws ? (bedrockProfile ?? null) : null;
-	// A favorite resolved to the model the account lists (another provider key) still names the current combo; so does one that names no account.
-	const currentChips = favoriteChips.filter(
-		(chip) => chip.agentId === agentId && chip.configId === storedConfigId && (chip.harnessThinkingLevel ?? null) === currentEffort,
+	// With no pick, the row shows the default account and the launch pays with it, so that is the one a favorite names.
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (bedrockProfile ?? null) : null;
+	const accountUnread = isDev3 && !accountId && !launch.accounts;
+	// A favorite resolved to the model the account lists (another provider key) still names the current combo. One that names
+	// no account does not: the same combo can be saved for this account beside it.
+	const currentChip = favoriteChips.find(
+		(chip) => chip.agentId === agentId && chip.configId === storedConfigId && (chip.harnessThinkingLevel ?? null) === currentEffort && (chip.account ?? null) === currentAccount,
 	);
-	const currentChip = currentChips.find((chip) => (chip.account ?? null) === currentAccount) ?? currentChips.find((chip) => !chip.account);
-	const currentIsFavorite = !!currentChip || !!(agentId && storedConfigId && [currentAccount, null].some((account) => isFavorite(favorites, agentId, storedConfigId, currentEffort, account)));
+	const currentIsFavorite = !!currentChip || !!(agentId && storedConfigId && isFavorite(favorites, agentId, storedConfigId, currentEffort, currentAccount));
 	const favoriteAccountName = (chip: FavoriteChip): string | null => {
 		if (chip.agentId !== DEV3_AGENT_ID || !chip.account) return chip.account ?? null;
 		if (isAutoAccountId(chip.account)) return t("launch.dev3Auto");
@@ -1036,9 +1038,9 @@ function AgentConfigPicker({
 					activeAccount={currentAccount}
 					accountName={favoriteAccountName}
 					currentIsFavorite={currentIsFavorite}
-					canSaveCurrent={!!(agentId && storedConfigId)}
+					canSaveCurrent={!!(agentId && storedConfigId) && !accountUnread}
 					onToggleCurrent={() => {
-						if (agentId && storedConfigId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? storedConfigId, currentEffort, currentChip ? currentChip.account : currentAccount);
+						if (agentId && storedConfigId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? storedConfigId, currentEffort, currentAccount);
 					}}
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}

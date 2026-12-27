@@ -15,7 +15,7 @@ interface FavoritesMenuProps {
 	activeConfigId: string | null;
 	/** dev3's Effort row value; a row is active only when its saved effort matches too. */
 	activeEffort?: HarnessThinkingLevel | null;
-	/** The current pick's account; a favorite that names none is active on any. */
+	/** The current pick's account; a favorite that names none is active on any, unless another names this one. */
 	activeAccount?: string | null;
 	/** What the user calls a favorite's account. */
 	accountName?: (chip: FavoriteChip) => string | null;
@@ -135,6 +135,9 @@ function FavoritesMenu({
 		return () => document.removeEventListener("mousedown", handleClick);
 	}, [anchorEl, onClose]);
 
+	const isCurrent = (chip: FavoriteChip) => chip.agentId === activeAgentId && chip.configId === activeConfigId && (chip.harnessThinkingLevel ?? null) === activeEffort;
+	const namesAccount = chips.some((chip) => isCurrent(chip) && !!chip.account && chip.account === activeAccount);
+
 	return createPortal(
 		<div
 			ref={menuRef}
@@ -168,7 +171,7 @@ function FavoritesMenu({
 			{chips.length > 0 && <div className="my-1 border-t border-edge" />}
 
 			{chips.map((chip) => {
-				const isOn = chip.agentId === activeAgentId && chip.configId === activeConfigId && (chip.harnessThinkingLevel ?? null) === activeEffort && (!chip.account || chip.account === activeAccount);
+				const isOn = isCurrent(chip) && (chip.account ? chip.account === activeAccount : !namesAccount);
 				const account = chip.account ? (accountName?.(chip) ?? chip.account) : null;
 				const effort = chip.harnessThinkingLevel ? t(effortLabelKey(chip.harnessThinkingLevel)) : null;
 				const label = [chip.label, effort].filter(Boolean).join(" · ");

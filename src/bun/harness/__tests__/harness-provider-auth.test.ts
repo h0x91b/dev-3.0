@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { providerAuthState, renewSignIn } from "../provider-auth";
+import { guardProviderAuth, providerAuthState, renewSignIn } from "../provider-auth";
 import { RENEWALS_FILE, renewalsOf } from "../renewal-lineage";
 
 let agentDir = "";
@@ -68,6 +68,21 @@ describe("renewing a sign-in from several workers", () => {
 		world.signInAs("somebody-else");
 		expect(await world.renew("old-token")).toEqual({ ok: false, why: "changed" });
 	});
+});
+
+it("asks to sign in to AWS again when its SSO session ended, which the AWS client says without a status", async () => {
+	const errorMessage = "The SSO session token associated with profile=work was not found or is invalid. To refresh this SSO session run 'aws sso login' with the corresponding profile.";
+	const runtime = {
+		credentials: { read: async () => undefined },
+		streamSimple: async function* () { yield { type: "error", reason: "error", error: { stopReason: "error", errorMessage } }; } as unknown,
+	};
+	let end = () => {};
+	const ended = new Promise<void>((resolve) => (end = resolve));
+	const pi = { isVirtualModel: () => false, createAssistantMessageEventStream: () => ({ push: () => {}, end }) };
+	const { last } = guardProviderAuth(pi as never, runtime as never, providerAuthState(agentDir));
+	(runtime.streamSimple as (model: object, context: object) => void)({ provider: "amazon-bedrock", api: "bedrock-converse-stream", id: "m" }, {});
+	await ended;
+	expect(last()).toMatchObject({ kind: "sign-in", provider: "amazon-bedrock" });
 });
 
 describe("the renewal notes", () => {

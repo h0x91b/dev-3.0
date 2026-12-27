@@ -89,7 +89,7 @@ export default function AwsProfileForm({ onAnswer, submitLabel, busy = false, na
 						const r = profiles.find((p) => p.name === option.value)?.region;
 						return (
 							<span className="flex w-full min-w-0 items-baseline gap-2">
-								<span className="truncate">{option.label}</span>
+								<span className="truncate streamer-private">{option.label}</span>
 								{r && where === "row" ? <span className="ml-auto shrink-0 text-fg-3 text-xs tabular-nums">{r}</span> : null}
 							</span>
 						);

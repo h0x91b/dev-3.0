@@ -88,15 +88,27 @@ function withTwinHints(entries: readonly ModelEntry[]): ModelEntry[] {
 	});
 }
 
+type ModelRegion = { geo: string | null; entry: ModelEntry };
+
+/** The Bedrock entries by the model they are, each in region order, `global` first. */
+function regionsByModel(entries: readonly ModelEntry[]): Map<string, ModelRegion[]> {
+	const models = new Map<string, ModelRegion[]>();
+	for (const entry of entries) {
+		const region = bedrockModelRegion(entry.option);
+		if (!region) continue;
+		const same = models.get(region.base);
+		if (same) same.push({ geo: region.geo, entry });
+		else models.set(region.base, [{ geo: region.geo, entry }]);
+	}
+	for (const same of models.values()) same.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
+	return models;
+}
+
 /** The same Bedrock model in every region the accounts list it for, `global` first; empty when there is no choice. */
-export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry | null): { geo: string | null; entry: ModelEntry }[] {
+export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry | null): ModelRegion[] {
 	const base = entry && bedrockModelRegion(entry.option)?.base;
-	if (!base) return [];
-	const same = entries.flatMap((other) => {
-		const region = bedrockModelRegion(other.option);
-		return region?.base === base ? [{ geo: region.geo, entry: other }] : [];
-	});
-	return same.length > 1 ? same.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo)) : [];
+	const same = (base && regionsByModel(entries).get(base)) || [];
+	return same.length > 1 ? same : [];
 }
 
 /** The other regions one account lists this Bedrock model for. The bare id is left out: AWS refuses current models by it. */
@@ -114,9 +126,10 @@ export function otherModelRegions<T extends HarnessModelRef>(listed: readonly T[
 export function onePerRegionModel(entries: readonly ModelEntry[], current: ModelEntry | null, accountId: string | null): ModelEntry[] {
 	const geo = current && bedrockModelRegion(current.option)?.geo;
 	const startsOn = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	const models = regionsByModel(entries);
 	return withTwinHints(entries.flatMap((entry) => {
-		const regions = regionEntries(entries, entry);
-		if (regions.length === 0) return [entry];
+		const regions = models.get(bedrockModelRegion(entry.option)?.base ?? "") ?? [];
+		if (regions.length < 2) return [entry];
 		const own = regions.filter((region) => region.entry.routes.some((route) => route.account.id === accountId));
 		const offered = own.length > 0 ? own : regions;
 		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? offered.find((region) => region.geo === geo) : undefined) ?? offered.find((region) => startsOn(region.entry)) ?? offered[0];

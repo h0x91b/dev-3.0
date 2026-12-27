@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 vi.mock("../harness/accounts", () => ({
 	harnessComposerAccounts: () => {
 		if (host.unreadable) throw new Error("unreadable");
-		return { accounts: host.accounts, activeId: null };
+		return { accounts: host.accounts, activeId: "a" };
 	},
 }));
 vi.mock("../harness/auto-account", () => ({
@@ -22,7 +22,7 @@ vi.mock("../harness/auto-account", () => ({
 }));
 
 import { pickedEarlier } from "../../shared/launch-payment";
-import { rememberPayments, routeDev3Launch } from "../dev3-launch-accounts";
+import { rememberPayments, routeDev3Launch, withDefaultAccounts } from "../dev3-launch-accounts";
 import { adoptDev3Launch } from "../lifecycle/default-dev3-launch";
 import type { Task } from "../../shared/types";
 
@@ -49,6 +49,10 @@ describe("a dev3 launch's accounts", () => {
 		// Scheduled by an older dev3: what paid when it was picked is not known, and today's key is not it.
 		expect((await routeDev3Launch([pickedEarlier(dev3("a"))], {})).variants[0].harnessPayment).toBeNull();
 		expect((await routeDev3Launch([dev3("a")], {})).variants[0].harnessPayment).toMatchObject({ kind: "api" });
+	});
+
+	it("counts a launch on the default account for the favorite saved under that account", () => {
+		expect(withDefaultAccounts([dev3(), dev3("auto"), { agentId: "builtin-claude", configId: "c" }])).toEqual([dev3("a"), dev3("auto"), { agentId: "builtin-claude", configId: "c" }]);
 	});
 
 	it("gives back every reservation when one variant has no account", async () => {
