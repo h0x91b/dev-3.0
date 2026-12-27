@@ -1291,24 +1291,24 @@ async function assertUnfinishedCheckoutHoldsNoWork(wtPath: string, adminDir: str
  * or a re-run after the task was moved back to To Do. Stderr-driven retries do
  * not work here — a failed add still creates the directory as a side effect.
  */
-async function reclaimStaleWorktreeDir(project: Project, wtPath: string): Promise<void> {
+export async function reclaimStaleWorktreeDir(repo: string, wtPath: string): Promise<void> {
 	// A killed `worktree add` leaves git's lock behind, and so does an open task's own lock once its
 	// folder is gone; git refuses to add over a locked path either way.
-	const lockedReason = (await findWorktreeRegistration(project.path, wtPath))?.lockedReason;
+	const lockedReason = (await findWorktreeRegistration(repo, wtPath))?.lockedReason;
 	const reclaimableLock = lockedReason === GIT_ADD_LOCK_REASON || isTaskWorktreeLock(lockedReason);
-	if (reclaimableLock) await run(["git", "worktree", "unlock", wtPath], project.path);
+	if (reclaimableLock) await run(["git", "worktree", "unlock", wtPath], repo);
 	if (!existsSync(wtPath)) {
-		if (reclaimableLock) await run(["git", "worktree", "prune"], project.path);
+		if (reclaimableLock) await run(["git", "worktree", "prune"], repo);
 		return;
 	}
-	log.warn("Reclaiming leftover worktree directory", { wtPath, projectPath: project.path });
-	await run(["git", "worktree", "remove", "--force", wtPath], project.path);
+	log.warn("Reclaiming leftover worktree directory", { wtPath, projectPath: repo });
+	await run(["git", "worktree", "remove", "--force", wtPath], repo);
 	if (existsSync(wtPath)) {
 		// Async on purpose: a leftover monorepo tree takes seconds, and the sync form
 		// froze every RPC for all of them (decisions/2026/10/01/clonefile-off-the-host-thread.md).
 		await rm(wtPath, { recursive: true, force: true });
 	}
-	await run(["git", "worktree", "prune"], project.path);
+	await run(["git", "worktree", "prune"], repo);
 }
 
 interface GitLockRetryPolicy {
@@ -1391,7 +1391,7 @@ async function worktreeAddWithRetry(
 		log.warn("Worktree add hit transient git contention, retrying", { wtPath, attempt, delayMs, stderr: result.stderr });
 		await new Promise((resolve) => setTimeout(resolve, delayMs));
 		attempt++;
-		await reclaimStaleWorktreeDir(project, wtPath);
+		await reclaimStaleWorktreeDir(project.path, wtPath);
 		if (createdBranch && !branchPreexisted && await localBranchExists(project.path, createdBranch)) {
 			await run(["git", "branch", "-D", createdBranch], project.path);
 			// The reclaim can lose the same race. `add -b` over a surviving branch
@@ -1641,7 +1641,7 @@ async function addTaskWorktree(
 		// preparation) is never adopted and never deleted: the run takes the next
 		// free name instead (decisions/2026/09/27/todo-reset-is-a-consented-teardown.md).
 		await assertWorkspaceReclaimable(wtPath);
-		await reclaimStaleWorktreeDir(project, wtPath);
+		await reclaimStaleWorktreeDir(project.path, wtPath);
 		const base = await resolveVariantBase(project.path, existingBranch);
 		log.info("Creating variant worktree from existing branch", {
 			wtPath, variantBranchName, base: base.ref, baseSha: base.sha, taskId: task.id,
@@ -1676,7 +1676,7 @@ async function addTaskWorktree(
 			if (/already exists/i.test(result.stderr) && await branchNameTaken(project.path, name)) {
 				skipped.push(name);
 				await assertWorkspaceReclaimable(wtPath);
-				await reclaimStaleWorktreeDir(project, wtPath);
+				await reclaimStaleWorktreeDir(project.path, wtPath);
 				continue;
 			}
 			log.error("Failed to create variant worktree", { stderr: result.stderr, taskId: task.id });
@@ -1700,7 +1700,7 @@ async function addTaskWorktree(
 		}, options);
 		if (adopted) return adopted;
 		await assertWorkspaceReclaimable(wtPath);
-		await reclaimStaleWorktreeDir(project, wtPath);
+		await reclaimStaleWorktreeDir(project.path, wtPath);
 
 		const result = await measureGitStep(
 			"createWorktree.existing.worktreeAdd",
@@ -1863,7 +1863,7 @@ async function addTaskWorktree(
 		if (onlyHere === null) throw new WorkspaceReclaimRefusedError("inspect-failed", { branch, sha: leftoverTip });
 		if (onlyHere > 0) throw new WorkspaceReclaimRefusedError("unique-commits", { branch, sha: leftoverTip, commits: onlyHere });
 	}
-	await reclaimStaleWorktreeDir(project, wtPath);
+	await reclaimStaleWorktreeDir(project.path, wtPath);
 	if (leftoverTip) {
 		log.warn("Reclaiming leftover task branch", { taskId: task.id.slice(0, 8), branch });
 		// Compare-and-swap: deletes only the tip that was just judged.

@@ -63,7 +63,7 @@ import BackgroundWorkLine from "./BackgroundWorkLine";
 import { useBackgroundWork } from "../background-work";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import { taskCardAgent } from "../utils/taskCardAgent";
-import { PREPARING_STAGE_LABELS } from "./TaskPreparingView";
+import { preparingLabels } from "./TaskPreparingView";
 import Tooltip from "./Tooltip";
 import TaskShutdownOverlay from "./TaskShutdownOverlay";
 import TaskPrBadges from "./TaskPrBadges";
@@ -504,7 +504,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 				: getPreparingStageProgress(preparingStage),
 		),
 	);
-	const preparingStageLabel = t(PREPARING_STAGE_LABELS[preparingStage]);
+	const { title: preparingTitle, stage: preparingStageLabel } = preparingLabels(task, t);
 
 	function handleClick(e: React.MouseEvent) {
 		if (contextMenu.swallowClick(e)) return;
@@ -1027,7 +1027,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						<div className="flex items-center gap-2">
 							<div className="w-3.5 h-3.5 border-2 border-fg-muted/30 border-t-accent rounded-full animate-spin" />
 							<span className="text-micro font-semibold uppercase tracking-[0.08em] text-fg-3">
-								{t("task.preparing")}
+								{preparingTitle}
 							</span>
 						</div>
 						<div className="mt-1.5 truncate text-sm font-medium text-fg">
@@ -1036,7 +1036,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						<div
 							className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-fg/10"
 							role="progressbar"
-							aria-label={t("task.preparing")}
+							aria-label={preparingTitle}
 							aria-valuemin={0}
 							aria-valuemax={100}
 							aria-valuenow={preparingProgress}

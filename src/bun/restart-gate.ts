@@ -13,7 +13,7 @@
  */
 import { createLogger } from "./logger";
 import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
-import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, RESTART_HELD_ERROR, type RestartWaitState } from "../shared/restart-wait";
+import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, RESTART_HELD_ERROR, startOfWorkKey, type StartingTask, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
 
@@ -206,6 +206,11 @@ export class RestartGate {
 		return [...this.leases.keys()].flatMap((key) => chatOfWorkKey(key) ?? []);
 	}
 
+	/** The task starts being prepared among it. */
+	starts(): StartingTask[] {
+		return [...this.leases.keys()].flatMap((key) => startOfWorkKey(key) ?? []);
+	}
+
 	/** Runs `run` once turns start again, after a failed or cancelled restart; one per key, the newest wins. */
 	whenReopened(key: string, run: () => void): void {
 		this.afterReopen.set(key, run);
@@ -213,7 +218,7 @@ export class RestartGate {
 
 	state(): RestartWaitState {
 		const chats = this.chats();
-		const work = { working: chats.length, chats, other: this.leases.size - chats.length };
+		const work = { working: chats.length, chats, other: this.leases.size - chats.length, starting: this.starts().length };
 		if (!this.pending) return { ...IDLE_RESTART_WAIT, ...work, failure: this.failure };
 		return {
 			phase: this.sealed || (this.holdBy === "settle" && this.leases.size === 0) ? "restarting" : "waiting",

@@ -1,5 +1,7 @@
 # Boot recovery leaves a run owned by another live dev3 instance alone
 
+> Since 2026-12-27 a preparation whose owner is dead is prepared again instead of rolled back, see `decisions/2026/12/27/cut-off-start-goes-on.md`. Whose run it is still follows this record.
+
 ## Context
 
 Several dev3 processes share `~/.dev3.0`: the installed app, a `bun run dev` build an agent starts from a worktree, a headless `dev3 remote`. Every one runs `rehydrateTaskLifecycles()` at boot, and `bootTransition` read any `preparing` task without a live terminal as "Preparation interrupted by app restart" — then destroyed its PTY, ran the cleanup script and removed the worktree. On 2026-11-01 a dev build did exactly that to a task the installed app was creating a worktree for. The launch failed, a 308 MB non-git leftover then blocked the retry, and the requesting CLI was still told the task started.

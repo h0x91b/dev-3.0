@@ -2,6 +2,8 @@ import type { TaskSoundStatus } from "../../shared/task-sound-statuses";
 import type { AppRPCSchema, CompletedDiffStats, Task, TaskResetConsent, TaskStatus } from "../../shared/types";
 import type { LifecycleColumn, LifecycleEvent, LifecycleRuntime, LifecycleTaskPatch, PreparationLaunch } from "./events";
 
+import type { PendingStart, StartAsker } from "../../shared/pending-start";
+
 type BunMessagePayload<Name extends keyof AppRPCSchema["bun"]["messages"]> =
 	AppRPCSchema["bun"]["messages"][Name];
 
@@ -71,7 +73,11 @@ export type LifecycleEffect =
 		column?: LifecycleColumn;
 		expectedColumn?: LifecycleColumn;
 		taskPatch?: LifecycleTaskPatch;
+		/** Kept with the preparation it starts, so a cut-off one can go on. */
+		start?: { launch: PreparationLaunch | null; origin: LifecycleColumn; asker?: StartAsker };
 	} & EffectPolicy)
+	/** Boot: takes over a cut-off start as run `runId`, once; stops when the card has moved on or another dev3 took it. */
+	| ({ type: "claimCutOffStart"; runtime: LifecycleRuntime; pending: PendingStart } & EffectPolicy)
 	| ({ type: "persistTaskPatch"; taskPatch: LifecycleTaskPatch } & EffectPolicy)
 	| ({
 		type: "prepareTask";
@@ -83,6 +89,8 @@ export type LifecycleEffect =
 		columnReserved: boolean;
 		successPatch: "activation" | "preparation";
 		launch?: PreparationLaunch;
+		/** The run before was cut off: what it left is cleared first. `setupBegan`: its setup script may have run. */
+		afterCut?: { setupBegan: boolean };
 	} & EffectPolicy)
 	| ({ type: "gracefulAgentExit" } & EffectPolicy)
 	| ({ type: "destroyTaskPty" } & EffectPolicy)

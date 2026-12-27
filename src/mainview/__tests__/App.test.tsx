@@ -426,7 +426,7 @@ describe("App keyboard shortcuts", () => {
 		});
 
 		it("waits for the working chats by default, and quits at once only on request", async () => {
-			vi.mocked(api.request.getQuitWork).mockResolvedValue({ chats: [{ projectId: "p", taskId: "t", chatId: null, subagents: 1, commands: 0 }], terminalAgents: 2 });
+			vi.mocked(api.request.getQuitWork).mockResolvedValue({ chats: [{ projectId: "p", taskId: "t", chatId: null, subagents: 1, commands: 0 }], starts: [], terminalAgents: 2 });
 			await renderApp();
 			requestQuitDialog();
 			await userEvent.click(await screen.findByRole("button", { name: "Quit When Steps Finish" }));

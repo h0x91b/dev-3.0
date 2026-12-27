@@ -20,6 +20,8 @@ import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
 import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
+import { settleHandoff } from "../cut-off-start-outcome";
+import type { StartRest } from "../../shared/pending-start";
 import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
@@ -446,6 +448,8 @@ export async function requestAgentLaunchApproval(opts: {
 	handoff?: boolean;
 	/** Why the requester asks (`--reason`), already normalized. */
 	reason?: ApprovalReason;
+	/** The rest of the bulk call this start belongs to: asked about after a restart that cut this one off. */
+	rest?: StartRest;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
 	/** One CLI call asked to start several tasks: they ask one at a time, the dialog says which. */
@@ -595,6 +599,12 @@ async function performApprovedLaunch(
 		projectId: project.id,
 		targetStatus,
 		choice: { variants, priority: choice.priority ?? defaultPriority },
+		asker: {
+			source: requester,
+			handoff: !isExternalSenderRequester(requester) && opts.handoff !== false,
+			note: opts.launcherNote ?? null,
+			...(opts.rest ? { rest: opts.rest } : {}),
+		},
 	});
 	if (limitPassed) noticeLaunchLimitPassed(project, launched[0] ?? task, "started");
 	// Fire-and-forget: the handoff waits for each child's agent pane, which takes
@@ -612,7 +622,7 @@ async function performApprovedLaunch(
 			source: taskRequester,
 			launcherNote: opts.launcherNote ?? null,
 			launchRunId: child.runtimeState?.runId ?? null,
-		});
+		}).finally(() => settleHandoff(project, child.id, child.runtimeState?.runId));
 	}
 
 	// Read the board AFTER the launch: launching with variants mints the siblings

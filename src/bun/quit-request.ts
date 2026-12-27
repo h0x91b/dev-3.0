@@ -19,7 +19,7 @@ export async function quitWork(): Promise<QuitWork> {
 	// Lazy: both modules load most of the host, and this one is loaded with the quit gate.
 	const [{ chatBesides }, { workingTerminalAgents }] = await Promise.all([import("./rpc-handlers/harness-conversation"), import("./rpc-handlers/settings-config")]);
 	const chats = restartGate.chats().map((chat) => ({ ...chat, ...chatBesides(harnessConversationKey(chat.taskId, chat.chatId)) }));
-	return { chats, terminalAgents: await workingTerminalAgents() };
+	return { chats, starts: restartGate.starts(), terminalAgents: await workingTerminalAgents({ besidesStarts: true }) };
 }
 
 export interface QuitRequest {
@@ -55,7 +55,7 @@ export async function requestQuit({ quit, ask, ackTimeoutMs, work = quitWork, ga
 		new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), COUNT_TIMEOUT_MS); }),
 	]);
 	clearTimeout(timer);
-	if (counted ? counted.chats.length || counted.terminalAgents : gate.chats().length) ask();
+	if (counted ? counted.chats.length || counted.starts.length || counted.terminalAgents : gate.chats().length || gate.starts().length) ask();
 	else quitNow();
 }
 

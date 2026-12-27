@@ -117,6 +117,9 @@ import {
 	type CleanupOutcome,
 	type CleanupScriptFiles,
 } from "./cleanup-script-run";
+import { isCutOffStart, recordStart, stopCutOffProcesses, takeOverStart } from "./cut-off-start";
+import { restartGate } from "../restart-gate";
+import { startWorkKey } from "../../shared/restart-wait";
 import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from "./headless-script-run";
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
@@ -217,6 +220,7 @@ function resetTaskUpdates(): Partial<Task> {
 		...clearedPreparationFields(),
 		hibernated: false,
 		sessionState: null,
+		pendingHandoff: null,
 		prNumber: null,
 		prUrl: null,
 		prStatusCache: null,
@@ -312,13 +316,14 @@ async function noteFreshVariantBranch(project: Project, task: Task, info: git.Va
 
 function clearedPreparationFields(): Pick<
 	Task,
-	"preparing" | "preparingStage" | "preparingProgress" | "preparingStartedAt"
+	"preparing" | "preparingStage" | "preparingProgress" | "preparingStartedAt" | "pendingStart"
 > {
 	return {
 		preparing: false,
 		preparingStage: null,
 		preparingProgress: null,
 		preparingStartedAt: null,
+		pendingStart: null,
 	};
 }
 
@@ -337,7 +342,7 @@ function preparationRuntimeUpdates(runtime: LifecycleRuntime): Partial<Task> {
 		runtimeState: runtimeState(runtime),
 		...(runtime.phase === "running" || runtime.phase === "idle"
 			? clearedPreparationFields()
-			: {}),
+			: { pendingStart: null, pendingHandoff: null }),
 	};
 }
 
@@ -647,6 +652,27 @@ function agentStarted(task: Task, effect: Extract<LifecycleEffect, { type: "prep
 	return () => noteLaunchedRun(task.id, preparationSucceededEvent(effect, worktreePath, branchName));
 }
 
+/**
+ * Clears what a cut-off start left behind, before it is prepared again. Only a folder in which nothing but that start's
+ * own leftovers can be found goes; any other makes this throw, and the folder stays.
+ */
+async function clearCutOffStart(project: Project, task: Task, setupBegan: boolean): Promise<void> {
+	const usesWorktree = taskUsesWorktree(project, task);
+	if (!usesWorktree && !isOpsWorktreeTask(task)) return;
+	await reportCurrentPreparationStage("creating-worktree");
+	const worktreePath = derivedPreparationPath(project, task);
+	await stopCutOffProcesses(worktreePath);
+	await git.assertWorkspaceReclaimable(worktreePath);
+	if (!existsSync(worktreePath)) return;
+	const leftover = { ...task, worktreePath };
+	if (setupBegan) await runCleanupScript(leftover, project, { fromStatus: task.status, toStatus: "todo" });
+	await reapWorktreeProcesses(taskOwnedFolder(project, task, worktreePath), task.id.slice(0, 8));
+	// The cleanup script is the user's own: judge again what it left.
+	if (setupBegan) await git.assertWorkspaceReclaimable(worktreePath);
+	if (usesWorktree) await git.removeWorktree(project, leftover, { branchPolicy: "unique-kept" });
+	else await git.reclaimStaleWorktreeDir(task.attachedRepo!, worktreePath);
+}
+
 async function prepareTask(
 	project: Project,
 	task: Task,
@@ -664,6 +690,12 @@ async function prepareTask(
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
 		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
 		const harness = isDev3Variant(task);
+		if (effect.afterCut) {
+			await clearCutOffStart(project, task, effect.afterCut.setupBegan).catch((error) => {
+				if (error instanceof Error) error.message = `dev3 closed while this task was being prepared, and could not go on: ${error.message}`;
+				throw error;
+			});
+		}
 		// Started or reopened: messages queued for it may go out again (a teardown held them).
 		if (harness) reopenHarnessTask(task.id);
 		for (const chat of task.harnessChats ?? []) reopenHarnessTask(harnessConversationKey(task.id, chat.id));
@@ -1368,6 +1400,7 @@ export async function executeLifecycleEffect(
 				const updates: Partial<Task> = {
 					...effect.taskPatch,
 					...preparationRuntimeUpdates(effect.runtime),
+					...(effect.start && effect.runtime.phase === "preparing" ? recordStart({ ...ctx.task, ...effect.taskPatch }, effect.runtime.runId, effect.start) : {}),
 					...(effect.column ? {
 						status: effect.column.status,
 						customColumnId: effect.column.customColumnId,
@@ -1404,6 +1437,19 @@ export async function executeLifecycleEffect(
 			}
 			ctx.stateTask = ctx.task;
 			return {};
+		case "claimCutOffStart": {
+			const { runtime, pending } = effect;
+			if (runtime.phase !== "preparing") return { stop: true };
+			let claimed = false;
+			const { task } = await data.updateTaskWith(ctx.project, ctx.task.id, (current) => {
+				claimed = isCutOffStart(current, pending.runId);
+				return { updates: claimed ? { ...preparationRuntimeUpdates(runtime), ...takeOverStart(current, pending, runtime.runId) } : {}, result: null };
+			});
+			ctx.task = task;
+			ctx.stateTask = task;
+			if (claimed) log.info("Going on with a start that the end of dev3 cut off", { taskId: task.id.slice(0, 8), try: task.pendingStart?.tries });
+			return claimed ? {} : { stop: true };
+		}
 		case "persistTaskPatch":
 			{
 				const persisted = await data.updateTask(ctx.project, ctx.task.id, effect.taskPatch);
@@ -1414,6 +1460,8 @@ export async function executeLifecycleEffect(
 			return {};
 		case "prepareTask": {
 			const preparationTask = effect.columnReserved ? ctx.task : ctx.sourceTask;
+			// A restart or a quit "when done" waits for it.
+			const lease = restartGate.hold(startWorkKey(ctx.project.id, ctx.task.id));
 			const work = async (): Promise<LifecycleEvent> => {
 				const prepared = await prepareTask(ctx.project, preparationTask, effect, async (stage) => {
 					const stageEvent: LifecycleEvent = {
@@ -1445,7 +1493,7 @@ export async function executeLifecycleEffect(
 			};
 			if (effect.awaitCompletion) {
 				try {
-					return { followUp: await work() };
+					return { followUp: await work().finally(() => lease.release()) };
 				} catch (error) {
 					const persistedRuntime = ctx.stateTask?.runtimeState;
 					if (
@@ -1472,7 +1520,8 @@ export async function executeLifecycleEffect(
 					)
 					.catch((error) => {
 						log.error("Detached preparation follow-up failed", { taskId: ctx.task.id.slice(0, 8), error: String(error) });
-					}),
+					})
+					.finally(() => lease.release()),
 			);
 			return {};
 		}
@@ -1848,6 +1897,7 @@ export async function executeLifecycleEffect(
 				worktreePath: null,
 				branchName: null,
 				customColumnId: null,
+				pendingHandoff: null,
 				preparationError,
 				runtimeState: runtimeState({ phase: "idle" }),
 			};

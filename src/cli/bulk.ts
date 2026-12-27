@@ -125,6 +125,8 @@ export interface BulkRowResult {
 	message: string;
 	stdout: string;
 	stderr: string;
+	/** dev3 closed while this row waited, so what became of it is not known here. */
+	cutOff?: true;
 	/** The row's own `--json` output, parsed, when the command printed one. */
 	data?: unknown;
 }
@@ -280,6 +282,7 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 	const soundBatchId = batchId ?? crypto.randomUUID();
 	const restore = captureRows();
 	let answered = 0;
+	let appGone = false;
 	const heartbeat = opts.approval
 		? setInterval(() => process.stderr.write(`Still waiting for the user's answer in the dev-3.0 app: ${answered} of ${refs.length} settled...\n`), HEARTBEAT_MS)
 		: null;
@@ -288,18 +291,26 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 		await runPool(refs, lanes, async (ref, index) => {
 			const scope: RowScope = {
 				batch: batchId ? { id: batchId, size: refs.length, index } : null,
-				queuePosition: opts.approval === "one-by-one" ? { index, size: refs.length } : null,
+				queuePosition: opts.approval === "one-by-one" ? { index, size: refs.length, rest: refs.slice(index + 1) } : null,
 				soundBatchId,
 				stdout: [],
 				stderr: [],
 			};
 			let code = CLI_EXIT_CODE_SUCCESS;
+			let cutOff = false;
+			// dev3 is gone, so this row would only fail the same way; after an approved start it asks about these itself.
+			if (appGone) scope.stderr.push("error: not asked: dev3 closed\n");
 			try {
+				if (appGone) throw new RowExit(CLI_EXIT_CODE_APP_NOT_RUNNING);
 				await rowScope.run(scope, () => rowRun(ref, index));
 			} catch (err) {
 				code = codeOfThrown(err, scope);
 			}
-			const result = rowResult(ref, scope, code, !!opts.rowJson);
+			if (opts.approval === "one-by-one" && code === CLI_EXIT_CODE_APP_NOT_RUNNING) {
+				cutOff = !appGone;
+				appGone = true;
+			}
+			const result = { ...rowResult(ref, scope, code, !!opts.rowJson), ...(cutOff ? { cutOff: true as const } : {}) };
 			results[index] = result;
 			answered++;
 			// A one-by-one queue can run for an hour: each answer is reported the moment it lands.
@@ -316,13 +327,14 @@ function rowLine(r: BulkRowResult): string {
 	return `${r.ok ? "ok    " : "failed"}  ${r.task}  ${r.message}${r.ok ? "" : `  [exit ${r.exitCode}]`}`;
 }
 
-function summaryLine(total: number, failed: number, dryRun: boolean): string {
+function summaryLine(total: number, failed: number, dryRun: boolean, cutOff: boolean): string {
 	if (dryRun) {
 		return failed === 0
 			? `all ${total} tasks resolved; dry run, nothing was changed.`
 			: `${failed} of ${total} tasks could not be resolved; dry run, nothing was changed.`;
 	}
 	if (failed === 0) return `all ${total} tasks succeeded.`;
+	if (cutOff) return `dev3 closed before all ${total} tasks were done. Read the row it closed on: an approved start goes on when dev3 opens again.`;
 	if (failed === total) return `all ${total} tasks failed; each was left as it was.`;
 	return `${total - failed} of ${total} succeeded, ${failed} failed. The failed tasks were left as they were; the rest went ahead.`;
 }
@@ -338,7 +350,7 @@ function printResults(command: string, results: BulkRowResult[], json: boolean, 
 	for (const r of results) {
 		process.stdout.write(`${r.ok ? "ok    " : "failed"}  ${r.task.padEnd(width)}  ${r.message}${r.ok ? "" : `  [exit ${r.exitCode}]`}\n`);
 	}
-	process.stdout.write(`${command}: ${summaryLine(results.length, failed, extra.dryRun === true)}\n`);
+	process.stdout.write(`${command}: ${summaryLine(results.length, failed, extra.dryRun === true, results.some((r) => r.cutOff))}\n`);
 	return exitCode;
 }
 

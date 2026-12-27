@@ -1,3 +1,4 @@
+import type { StartAsker } from "../../shared/pending-start";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { soundBatchField } from "../../shared/approval-batch";
 import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
@@ -495,6 +496,8 @@ export async function launchTaskWithAgentChoice(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	choice: AgentLaunchChoice;
+	/** The agent that asked, kept with the start so a restart does not lose it. */
+	asker?: StartAsker;
 }): Promise<Task[]> {
 	log.info("→ launchTaskWithAgentChoice", {
 		taskId: params.taskId.slice(0, 8),
@@ -540,6 +543,7 @@ async function launchOnAccounts(
 			projectId: project.id,
 			targetStatus: params.targetStatus,
 			variants,
+			asker: params.asker,
 		});
 		log.info("← launchTaskWithAgentChoice spawned variants", { taskId: task.id.slice(0, 8), count: spawned.length });
 		return spawned;
@@ -566,6 +570,7 @@ async function launchOnAccounts(
 			launch: { label: "agent-request", agentId, configId, existingBranch },
 			awaitCompletion: false,
 			publishColumn: true,
+			...(params.asker ? { asker: params.asker } : {}),
 		},
 	}, { project, task });
 
@@ -700,6 +705,7 @@ async function spawnVariants(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	variants: LaunchVariant[];
+	asker?: StartAsker;
 }): Promise<Task[]> {
 	log.info("→ spawnVariants", { taskId: params.taskId, count: params.variants.length });
 	rememberVariantBedrockProfile(params.projectId, params.variants);
@@ -722,7 +728,7 @@ async function spawnVariants(params: {
 
 /** Starts the group on variants whose dev3 accounts are settled. */
 async function startVariantGroup(
-	params: { targetStatus: TaskStatus; variants: RoutedVariant[] },
+	params: { targetStatus: TaskStatus; variants: RoutedVariant[]; asker?: StartAsker },
 	project: Project,
 	sourceTask: Task,
 ): Promise<Task[]> {
@@ -776,6 +782,7 @@ async function startVariantGroup(
 				},
 				awaitCompletion: false,
 				publishColumn: true,
+				...(params.asker ? { asker: params.asker } : {}),
 			},
 		} : {}),
 	}, { project, task: sourceTask });
@@ -880,6 +887,8 @@ async function startVariantGroup(
 					},
 					awaitCompletion: false,
 					publishColumn: true,
+					// The first variant alone carries the rest of a bulk call.
+					...(params.asker ? { asker: { ...params.asker, rest: undefined } } : {}),
 				},
 			} : {}),
 		}, { project, task: pendingTask }));

@@ -11,6 +11,8 @@ import { nativeTaskPanesAlive } from "../native-task-panes";
 import { dispatchLifecycleEvent } from "./service";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { foreignRunOwner } from "./run-ownership";
+import { judgeCutOffStart } from "./cut-off-start";
+import { followCutOffStart, resumeHandoff } from "../cut-off-start-outcome";
 import { recoverHarnessTask } from "../harness-turn-status";
 
 function shouldRehydrate(task: Task): boolean {
@@ -67,7 +69,7 @@ async function terminalStillAlive(task: Task): Promise<boolean> {
 	}
 }
 
-async function rehydrateTask(project: Project, task: Task): Promise<void> {
+async function rehydrateTask(project: Project, task: Task): Promise<Task> {
 	const worktreePath = expectedWorktreePath(project, task);
 	const worktreeExists = worktreePath ? existsSync(worktreePath) : false;
 	const terminalAlive = await terminalStillAlive(task);
@@ -86,15 +88,19 @@ async function rehydrateTask(project: Project, task: Task): Promise<void> {
 			});
 		}
 	}
-	await dispatchLifecycleEvent(project.id, task.id, {
+	const cutOffStart = judgeCutOffStart(task);
+	const settled = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "bootObserved",
 		reality: {
 			worktreeExists,
 			terminalAlive,
 			worktreePath: worktreeExists ? worktreePath : null,
 			branchName,
+			...(cutOffStart ? { cutOffStart } : {}),
 		},
 	}, { project, task });
+	if (task.pendingStart && cutOffStart) followCutOffStart(project, settled, task.pendingStart);
+	return settled;
 }
 
 function protectedWorktreePaths(project: Project, tasks: Task[]): Set<string> {
@@ -140,6 +146,7 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 				void import("../cli-socket/approval-answers").then(({ announceLostApprovals }) => announceLostApprovals(project, task))
 					.catch((error) => log.warn("Could not say that an approval request was lost", { taskId: task.id.slice(0, 8), error: String(error) }));
 			}
+			if (task.pendingHandoff && !task.preparing && !foreignRunOwner(task)) resumeHandoff(project, task);
 			const recoverChats = async () => {
 				if (!task.harnessChats?.length || task.hibernated || !task.worktreePath) return;
 				await (await import("../rpc-handlers/harness-chats")).recoverAddedChats(project, task)
@@ -170,8 +177,9 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 					taskId: task.id.slice(0, 8),
 					error: String(error),
 				});
+				return task;
 			});
-			if (dev3) work.push(rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })));
+			if (dev3) work.push(rehydrated.then((settled) => settled.preparing ? undefined : recoverHarnessTask({ projectId: project.id, taskId: task.id })));
 			if (!dev3 || task.harnessChats?.length) work.push(rehydrated.then(recoverChats));
 		}
 	}

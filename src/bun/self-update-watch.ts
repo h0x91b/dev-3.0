@@ -92,9 +92,10 @@ interface TaskUpdateSafety {
  */
 function persistedAgentRisk(task: Task): "at-risk" | "idle" | "unknown" {
 	if (task.hibernated || task.draft) return "idle";
+	// Asked first: a task being prepared has no recorded worktree yet.
+	if (task.preparing === true) return "at-risk";
 	if (!task.worktreePath) return "idle"; // never launched: there is no agent to lose
 	if (!ACTIVE_STATUSES.includes(task.status)) return "idle";
-	if (task.preparing === true) return "at-risk";
 	const runtime = task.runtimeState?.runtime;
 	if (runtime === undefined) return "unknown";
 	return runtime === "idle" ? "idle" : "at-risk";

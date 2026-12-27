@@ -60,6 +60,13 @@ export function isInstanceLossError(err: unknown): boolean {
 	return err.name === "EmptyResponseError" || err.name === "StaleEndpointError" || err.message === "APP_NOT_RUNNING";
 }
 
+/** The app took the request and ended before it answered, unlike an app that was never there. */
+export function isConnectionLost(err: unknown): boolean {
+	if (!(err instanceof Error)) return false;
+	const { code } = err as NodeJS.ErrnoException;
+	return err.name === "EmptyResponseError" || code === "ECONNRESET" || code === "EPIPE";
+}
+
 /**
  * The loopback endpoint record we dialed is unusable or no longer describes the
  * instance that answered: the record is corrupt/foreign, or the listener

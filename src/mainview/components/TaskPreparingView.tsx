@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MAX_START_TRIES } from "../../shared/pending-start";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import type { PreparingStage, Project, Task } from "../../shared/types";
 import { getPreparingStageProgress } from "../../shared/types";
@@ -18,6 +19,14 @@ export const PREPARING_STAGE_LABELS = {
 	"running-setup": "task.preparingStage.runningSetup",
 	"launching-pty": "task.preparingStage.launchingPty",
 } as const satisfies Record<PreparingStage, string>;
+
+/** What a preparing task says: a start that a restart cut off says that it goes on. */
+export function preparingLabels(task: Task, t: ReturnType<typeof useT>): { title: string; stage: string } {
+	const stage = t(PREPARING_STAGE_LABELS[task.preparingStage ?? "resolving-config"]);
+	const tries = task.pendingStart?.tries ?? 1;
+	if (tries < 2) return { title: t("task.preparing"), stage };
+	return { title: t("task.startingAgain"), stage: t("task.startingAgainStage", { stage, n: String(tries), total: String(MAX_START_TRIES) }) };
+}
 
 interface TaskPreparingViewProps {
 	task: Task;
@@ -44,7 +53,7 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 			typeof task.preparingProgress === "number" ? task.preparingProgress : getPreparingStageProgress(stage),
 		),
 	);
-	const stageLabel = t(PREPARING_STAGE_LABELS[stage]);
+	const { title, stage: stageLabel } = preparingLabels(task, t);
 	// A terminal task streams its setup in its pane; a dev3 task runs it headless, so its output is shown here.
 	const showsSetupOutput = stage === "running-setup" && isDev3Variant(task);
 
@@ -65,13 +74,13 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 			<div className="bg-raised border border-edge rounded-lg p-6 max-w-md w-full space-y-4">
 				<div className="flex items-center gap-2 font-medium text-fg">
 					<div className="w-4 h-4 border-2 border-fg-muted/30 border-t-accent rounded-full animate-spin" />
-					<span>{t("task.preparing")}</span>
+					<span>{title}</span>
 				</div>
 				<div className="text-fg-2 text-sm">{stageLabel}</div>
 				<div
 					className="h-1.5 w-full overflow-hidden rounded-full bg-fg/10"
 					role="progressbar"
-					aria-label={t("task.preparing")}
+					aria-label={title}
 					aria-valuemin={0}
 					aria-valuemax={100}
 					aria-valuenow={progress}

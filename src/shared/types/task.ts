@@ -1,4 +1,5 @@
 import type { HarnessChat } from "../harness-chats";
+import type { PendingHandoff, PendingStart } from "../pending-start";
 import type { TaskOrigin } from "./task-origin";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
 import type { AccountPickReason } from "../account-routing";
@@ -280,6 +281,10 @@ export interface Task {
 	 * so launch feedback survives a missed push/toast; cleared by the next launch.
 	 */
 	preparationError?: string | null;
+	/** The approved start being prepared now: a cut-off one goes on from it at the next start of dev3, once. */
+	pendingStart?: PendingStart | null;
+	/** Set with an agent's start, until its note reached the launched agent. */
+	pendingHandoff?: PendingHandoff | null;
 	/**
 	 * Exit code of a `setupScript` that failed during launch, reported by the
 	 * setup wrapper itself (the script runs inside the pane, so bun cannot see

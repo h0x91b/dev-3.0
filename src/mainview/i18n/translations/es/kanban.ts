@@ -201,6 +201,8 @@ const kanban = {
 	"task.saveAndRun": "Guardar y ejecutar",
 	"task.addVariant": "+ Variante",
 	"task.preparing": "Preparando…",
+	"task.startingAgain": "Iniciando de nuevo tras un reinicio…",
+	"task.startingAgainStage": "{stage} · intento {n} de {total}",
 	"task.shuttingDown": "Cerrando…",
 	"task.shuttingDownDetail": "Cerrando sesión y worktree",
 	"task.preparingStage.resolvingConfig": "Resolviendo la configuración del proyecto",
