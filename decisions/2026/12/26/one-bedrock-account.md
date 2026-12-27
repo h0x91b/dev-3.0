@@ -12,7 +12,7 @@ Bedrock was set up twice: as an AWS profile on each terminal agent, and as a sig
 - **A favorite stores its account** and the account is part of what makes it one favorite: the same model on two AWS accounts is two favorites. It stores the account the row shows, the default one included, so a later default or another pick does not move it. Auto stays Auto, and "None" on a terminal agent is stored as a pick of its own. "Same as the task" names no fixed account, so nothing is stored. A favorite saved before accounts names none: it applies to any account and never stands in the way of saving one that names it. If the account is gone, applying it says so and nothing pays in its place unasked.
 - **Model and region are two choices** in dev3 Agent as well. The model id still carries the region; only the rows are grouped (`onePerRegionModel`). A test holds the terminal's region table to the model list dev3 Agent ships.
 - **A refused region is the user's move.** The card offers two other regions. The retry names the new model itself (`retryHarnessTurn.model`), since a retry otherwise returns to the route of the failed run. The host takes only the same model in another region, on the same account.
-- **AWS sends rejected keys as a 403 too.** They are told apart by the error's name, so the card does not blame the region for them. An expired SSO session fails in the AWS client before anything is sent, and is told by the `aws sso login` it asks for.
+- **AWS sends rejected keys as a 403 too.** They are told apart by the error's name, so the card does not blame the region for them. An expired SSO or `aws login` session fails in the AWS client before anything is sent, and is told by the login command it asks for.
 
 ## Risks
 

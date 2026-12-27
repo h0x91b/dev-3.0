@@ -12,7 +12,13 @@ vi.mock("../paths", () => ({
 	DEV3_HOME: TEST_HOME,
 }));
 
-import { saveSettings, loadSettings, loadSettingsSync, LogRetentionChangedError, readLogRetentionForPrune, type GlobalSettings } from "../settings";
+const agent = (id: string, bedrock: object) => ({ id, name: id, baseCommand: "claude", configurations: [], llmProvider: "bedrock", providerConfig: { bedrock } });
+vi.mock("../agents", () => ({
+	getAllAgents: async () => [agent("a", { profiles: [{ name: "og", awsProfile: "og" }], defaultProfile: "og" }), agent("bare", { profiles: [] })],
+}));
+
+import { NO_AWS_PROFILE_ACCOUNT } from "../../shared/favorites";
+import { saveSettings, loadSettings, loadSettingsSync, LogRetentionChangedError, readLogRetentionForPrune, recordFavoriteUsages, type GlobalSettings } from "../settings";
 import { legacyHarnessApprovalsOn } from "../harness-approvals-setting";
 
 function makeSettings(overrides: Partial<GlobalSettings> = {}): GlobalSettings {
@@ -36,6 +42,14 @@ describe("saveSettings", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		rmSync(TEST_HOME, { recursive: true, force: true });
+	});
+
+	it("counts a launch that names no AWS profile for the one the agent falls back to, None only without a default", async () => {
+		const favorites = [["a", NO_AWS_PROFILE_ACCOUNT], ["a", "og"], ["bare", NO_AWS_PROFILE_ACCOUNT]].map(([agentId, account]) => ({ agentId, configId: "c", uses: 0, lastUsedAt: 1, account }));
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ favorites })));
+		vi.spyOn(Bun, "write").mockImplementation((async (path: string, text: string) => writeFileSync(path, text)) as never);
+		await recordFavoriteUsages([{ agentId: "a", configId: "c" }, { agentId: "bare", configId: "c" }]);
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).favorites.map(({ uses }: { uses: number }) => uses)).toEqual([0, 1, 1]);
 	});
 
 	it("persists fresh defaults before bootstrap creates project data", async () => {

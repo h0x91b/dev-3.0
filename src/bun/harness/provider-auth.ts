@@ -128,8 +128,8 @@ export function catalogAuth(pi: Pi, runtime: Runtime, state: ProviderAuthState):
 }
 
 /** AWS's names for keys it does not know, that ended, or that do not match: it sends them as a 403, the region is not to blame.
- *  An expired SSO session fails in the AWS client before anything is sent, and only names the command that renews it. */
-const AWS_KEYS_REJECTED = /\baws sso login\b|^(?:UnrecognizedClient|ExpiredToken|InvalidSignature|IncompleteSignature|InvalidClientTokenId|MissingAuthenticationToken)(?:Exception)?\b/;
+ *  An expired SSO or console session fails in the AWS client before anything is sent, and only names the command that renews it. */
+const AWS_KEYS_REJECTED = /\baws (?:sso )?login\b|^(?:UnrecognizedClient|ExpiredToken|InvalidSignature|IncompleteSignature|InvalidClientTokenId|MissingAuthenticationToken)(?:Exception)?\b/;
 
 /** What one attempt showed of the provider's answer. */
 interface Seen {
