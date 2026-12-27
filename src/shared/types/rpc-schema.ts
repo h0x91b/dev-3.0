@@ -88,6 +88,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { TaskApproval } from "../task-approvals";
 import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
@@ -1007,6 +1008,11 @@ export type AppRPCSchema = {
 			putAwayMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: void;
+			};
+			/** Permission questions of the dev3 Agent tasks below this coordinator, oldest first; null: not a coordinator's chat. */
+			getTaskApprovals: {
+				params: { taskId: string; projectId: string };
+				response: TaskApproval[] | null;
 			};
 			/** The cards of one kind in this chat that wait for the user's click, most urgent first. */
 			getWaitingCards: {

@@ -2,6 +2,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
+import type { TaskApproval } from "../../shared/task-approvals";
 import type { TaskPriority } from "../../shared/types";
 import PriorityBadge from "../components/PriorityBadge";
 import { TOUCH_TARGET } from "./touch-target";
@@ -37,6 +38,9 @@ export interface DockedAside {
 }
 
 export const APPROVAL_DECISION = "approval";
+/** Before the task and the batch of a permission question another task asks: this coordinator's own job. */
+export const TASK_APPROVAL_DECISION = "task-approval:";
+export const taskApprovalDecision = ({ task, approval }: TaskApproval): string => `${TASK_APPROVAL_DECISION}${task.taskId}:${approval.parkedAt}`;
 export const SUBAGENT_SETUP_DECISION = "subagents";
 /** Before the id of an own subagent the agent proposed. */
 export const KIND_PROPOSAL_DECISION = "subagent-kind:";
@@ -61,7 +65,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === DECIDED_TAB ? "check-check" : decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === DECIDED_TAB ? "check-check" : decisionKey === APPROVAL_DECISION || decisionKey.startsWith(TASK_APPROVAL_DECISION) ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();

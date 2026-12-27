@@ -20,11 +20,12 @@ import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { WaitingLine, waitingCardText } from "../harness/WaitingLine";
+import { decideTaskApproval, useTaskApprovals } from "../harness/task-approvals";
 import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/waiting-cards";
 import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, taskApprovalDecision, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -40,7 +41,7 @@ import { useOpenMemory } from "../harness/open-memory";
 import { CHOICE_SUFFIX, FixedToolsContext, type RunStep, RunStory, type StepChoices, StepChoicesContext, type StoryPlace, StoryPlaceContext } from "../harness/RunStory";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefScopeContext, TaskRefText } from "./TaskRefText";
-import { plainRefs } from "../../shared/task-refs";
+import { formatTaskRefFor, plainRefs } from "../../shared/task-refs";
 import type { Route } from "../state";
 import { openMcpSettings } from "../harness/mcp-settings";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
@@ -1168,6 +1169,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onRevealMove();
 	};
 	const waitingCards = useWaitingCards(projectId, taskId);
+	const taskApprovals = useTaskApprovals(projectId, taskId);
 	const seenCards = useSeenCards();
 	const awayCards = useMemo(() => waitingCards.filter(({ key }) => !seenCards.has(key)), [waitingCards, seenCards]);
 	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
@@ -1414,6 +1416,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		setNewestCard(fresh[fresh.length - 1].key);
 		setAnnouncement(fresh.map((card) => `${waitingCardText(t, card)}: ${card.task.title}`).join(". "));
 	}, [waitingCards, t]);
+	const announcedAsks = useRef(new Set<string>());
+	useEffect(() => {
+		const fresh = taskApprovals.filter((asked) => !announcedAsks.current.has(taskApprovalDecision(asked)));
+		if (fresh.length === 0) return;
+		for (const asked of fresh) announcedAsks.current.add(taskApprovalDecision(asked));
+		setAnnouncement(fresh.map(({ task, approval }) => t("harness.approvalTaskAnnounce", { task: `#${task.seq} ${task.title}`, call: approval.calls.find((call) => call.gated)?.summary ?? "" })).join(" "));
+	}, [taskApprovals, t]);
 	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
 	// A live confirm's calls may still run under their own ids; only a parked or decided batch is held.
 	const heldIds = useMemo(() => {
@@ -1615,6 +1624,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const decisions: DockedDecision[] = [
 		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
+		...taskApprovals.map((asked) => ({
+			key: taskApprovalDecision(asked),
+			label: asked.task.title,
+			task: asked.task.seq,
+			// Read in full before it is answered, and here the task around it is out of sight.
+			tall: true,
+			card: <ApprovalCard approval={asked.approval} from={t("harness.approvalFromTask", { task: formatTaskRefFor(asked.task.seq, asked.task.projectId, projectId), title: asked.task.title })} onDecide={(binding, run) => decideTaskApproval({ projectId, taskId }, asked, binding, run)} projectId={projectId} taskId={taskId} docked />,
+		})),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...kindProposals.map((proposal) => ({ key: `${KIND_PROPOSAL_DECISION}${proposal.id}`, label: t("subagentKinds.proposalTitle", { name: proposal.input.name }), tall: true, card: <SubagentKindProposalCard projectId={projectId} taskId={taskId} proposal={proposal} /> })),
 		...(docksQuestions ? forUser(openQuestions) : []).map((question) => ({

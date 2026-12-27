@@ -21,7 +21,7 @@ terminal after ten.
   instead of starting over. A newly arrived one starts from the most urgent again.
 - **Only an offer can be put away** (`<offer id>.away` beside the offer). Its card still sends. A request cannot: an agent
   stands still behind it, and it ends by itself.
-- **A new kind** (approvals of dev3's own dialogs) is an entry in `WAITING_CARD_KINDS`, a reader on the host and its words.
+- **A new kind** is an entry in `WAITING_CARD_KINDS`, a reader on the host and its words.
 
 ## Risks
 

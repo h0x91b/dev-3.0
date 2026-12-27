@@ -23,9 +23,11 @@ import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchS
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
 import { FailedLine, Section } from "./panel-cards";
-import { APPROVAL_DECISION, focusDecisionCard, PAYMENT_DECISION, questionDecision, showDecision } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, focusDecisionCard, PAYMENT_DECISION, questionDecision, showDecision, taskApprovalDecision } from "../harness/DecisionDock";
 import { waitingCardText } from "../harness/WaitingLine";
+import { useTaskApprovals } from "../harness/task-approvals";
 import { revealWaitingCard, useWaitingCards } from "../harness/waiting-cards";
+import type { TaskApproval } from "../../shared/task-approvals";
 import type { WaitingCard } from "../../shared/waiting-cards";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
@@ -90,7 +92,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const cards = useWaitingCards(task.projectId, taskId);
-	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length > 0;
+	const asked = useTaskApprovals(task.projectId, taskId);
+	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length + asked.length > 0;
 	useCoordinatorQuestions();
 	const topics = coordinatorTopics(task, taskId);
 	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
@@ -102,7 +105,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} topics={topics} />
+					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} asked={asked} topics={topics} />
 				)}
 				{waitsOnUser && since}
 				{conversation?.questions.decided && <OwnDecisionHistory decided={conversation.questions.decided} projectId={task.projectId} taskId={taskId} />}
@@ -236,7 +239,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
-function WaitingSection({ projectId, taskId, conversation, running, cards, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; topics: boolean }) {
+function WaitingSection({ projectId, taskId, conversation, running, cards, asked, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; asked: readonly TaskApproval[]; topics: boolean }) {
 	const t = useT();
 	const { shown: open, hold } = useSteadyOrder(conversation?.questions.open ?? [], (question) => question.id);
 	if (!conversation) {
@@ -248,7 +251,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 	}
 	const { queued } = conversation;
 	const approval = waitingApproval(conversation);
-	const pending = pendingDecisions(conversation) + cards.length;
+	const pending = pendingDecisions(conversation) + cards.length + asked.length;
 	// In the order of the bar above the composer: a permission request runs out, an unsent message waits for good.
 	const rowsOf = (kind: WaitingCard["kind"], icon: "shield" | "send") => cards.filter((card) => card.kind === kind).map((card) => (
 		<RowLink
@@ -281,6 +284,14 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 					/>
 				</RowLink>
 			)}
+			{asked.map((each) => (
+				<RowLink key={taskApprovalDecision(each)} onClick={() => {
+					showConversation(taskId);
+					showDecision(taskId, taskApprovalDecision(each));
+				}} icon="shield" testId="session-task-approval" title={each.task.title}>
+					<span className="min-w-0 truncate">{t("waitingCards.permission", { task: `#${each.task.seq}` })}<span className="text-fg-3"> · {each.task.title}</span></span>
+				</RowLink>
+			))}
 			<div {...hold} className="contents">
 			{open.map((question) => (
 				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} lead={<PriorityBadge priority={question.priority} />} testId="session-question" title={plainRefs(question.question)} {...((question.about || hasTextRefs(question.question)) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>

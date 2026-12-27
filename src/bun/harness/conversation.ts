@@ -3653,6 +3653,14 @@ export class HarnessConversations {
 		if (message.outcome !== "parked") this.boardWorks(project, task);
 	}
 
+	/** What waits for the user's Run or Don't run and can still run; null when nothing does. */
+	async openApproval(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessApproval | null> {
+		const now = this.askingNow(task.id);
+		if (now || this.turns.has(task.id) || this.runState(project, task).newerVersion) return now?.approval ?? null;
+		const parked = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
+		return parked && !parked.expired ? parked : null;
+	}
+
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
 	private async approvalView(project: StorageProject, task: ConversationTask, ledger: readonly LedgerRecord[]): Promise<HarnessApproval | null> {
 		const parked = pendingApproval(ledger);
