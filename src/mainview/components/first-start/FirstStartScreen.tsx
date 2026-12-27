@@ -14,7 +14,7 @@ import AiNeedsDialog from "./AiNeedsDialog";
 import { setFirstStartOpen } from "./open-store";
 
 /** Fixed words only: which step a new install got to. Never a folder, a file or a word of the job. */
-type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" | "own_projects" | "sample_code";
+type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" | "own_projects" | "sample_code" | "sample_files";
 const track = (step: Step) => trackEvent("first_start", { step });
 
 const EXAMPLES = ["documents", "research", "video", "data", "code"] as const;
@@ -71,12 +71,14 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 	const [changingAi, setChangingAi] = useState(false);
 	const [needsOpen, setNeedsOpen] = useState(false);
 	const [folder, setFolder] = useState<Folder | null>(null);
+	const [sample, setSample] = useState<"none" | "making" | "made" | "failed">("none");
 	const [folderError, setFolderError] = useState<Extract<PickedFolder, { ok: false }>["reason"] | null>(null);
 	const [ask, setAsk] = useState("");
 	const [starting, setStarting] = useState(false);
 	const [samplePending, setSamplePending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const folderButton = useRef<HTMLButtonElement>(null);
+	const startButton = useRef<HTMLButtonElement>(null);
 	const askField = useRef<HTMLTextAreaElement>(null);
 
 	useEffect(() => {
@@ -88,6 +90,11 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 	const connected = !!ai && !changingAi;
 	const now = !connected ? 1 : !folder ? 2 : 3;
 	const missing: TranslationKey | null = !connected ? "firstStart.missingAi" : !folder ? "firstStart.missingFolder" : !ask.trim() ? "firstStart.missingAsk" : null;
+
+	// Start is enabled by the same change, so the focus waits for it.
+	useEffect(() => {
+		if (sample === "made") (missing ? askField : startButton).current?.focus();
+	}, [sample]);
 
 	const connect = (provider: string | null) =>
 		signIn.open(null, {
@@ -113,8 +120,21 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 		setFolderError(picked.ok ? null : picked.reason);
 		if (!picked.ok) return;
 		setFolder(picked);
+		setSample("none");
 		track("folder");
 		askField.current?.focus();
+	}
+
+	/** Everything but the AI is then filled in, so the next key press can start it. */
+	async function takeSample() {
+		setSample("making");
+		setFolderError(null);
+		const made = await api.request.makeSampleFolder({ name: t("firstStart.sampleFolder"), texts: [t("firstStart.sample.alder"), t("firstStart.sample.birch"), t("firstStart.sample.cedar")] }).catch(() => null);
+		if (!made?.ok) return setSample("failed");
+		setFolder(made);
+		setSample("made");
+		setAsk((words) => (words.trim() ? words : example("documents")));
+		track("sample_files");
 	}
 
 	async function begin() {
@@ -182,14 +202,16 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 										{folder.fileCount > folder.files.length ? <li className="px-1 py-1 text-fg-2 text-xs">{t.plural("firstStart.moreFiles", folder.fileCount - folder.files.length)}</li> : null}
 									</ul>
 								) : null}
-								<p className="text-fg-2 text-sm mt-1.5 text-pretty">{folderLine(t, folder)}</p>
+								<p className="text-fg-2 text-sm mt-1.5 text-pretty">{sample === "made" ? t("firstStart.sampleMade") : folderLine(t, folder)}</p>
 							</>
 						) : (
 							<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
 								<p className="flex-1 min-w-[14rem] text-fg-2 text-sm text-pretty">{t("firstStart.folderBody")}</p>
 								<button ref={folderButton} type="button" className={`${now === 2 ? PRIMARY : SECONDARY} max-sm:w-full`} onClick={() => void chooseFolder()} data-testid="first-start-folder">{t("firstStart.chooseFolder")}</button>
+								<button type="button" className={`${LINK} max-sm:w-full max-sm:justify-center sm:-ml-1`} disabled={sample === "making"} onClick={() => void takeSample()} data-testid="first-start-sample">{t("firstStart.useSample")}</button>
 							</div>
 						)}
+						{sample === "failed" ? <p role="alert" className="text-danger text-sm mt-1.5 text-pretty">{t("firstStart.sampleFailed")}</p> : null}
 						{folderError ? <p role="alert" className="text-danger text-sm mt-1.5 text-pretty">{t(`firstStart.folderError.${folderError}`)}</p> : null}
 					</StepBox>
 					<StepBox n={3} state={now === 3 ? "now" : "later"} title={t("firstStart.askTitle")}>
@@ -220,7 +242,7 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 						) : null}
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2.5">
 							<p id="first-start-hint" className="flex-1 min-w-[12rem] text-fg-2 text-xs text-pretty">{missing ? t(missing) : how}</p>
-							<button type="button" disabled={!!missing || starting} onClick={() => void begin()} data-testid="first-start-begin" className={`${PRIMARY} max-sm:w-full`}>
+							<button ref={startButton} type="button" disabled={!!missing || starting} onClick={() => void begin()} data-testid="first-start-begin" className={`${PRIMARY} max-sm:w-full`}>
 								{t(starting ? "firstStart.starting" : "firstStart.start")}
 								<HarnessIcon name="arrow-right" className="size-4" />
 							</button>

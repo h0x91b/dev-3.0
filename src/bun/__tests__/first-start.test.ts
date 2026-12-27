@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { FirstStart } from "../../shared/first-start";
@@ -56,4 +57,19 @@ it("refuses the home folder, what holds it and dev3's own data, and takes a fold
 	expect(await inspectPickedFolder(join(board.home, ".dev3.0", "data"))).toEqual({ ok: false, reason: "dev3-data" });
 	expect(await inspectPickedFolder(quotes)).toMatchObject({ ok: true, kind: "folder", files: ["offer.txt"] });
 	rmSync(quotes, { recursive: true });
+});
+
+// It writes into the user's own home folder: nothing there may be overwritten, not even by a second click.
+it("makes the sample files beside whatever is there, and uses the ones it made before", async () => {
+	const { makeSampleFolder } = await import("../first-start");
+	const taken = join(homedir(), "dev3 example");
+	mkdirSync(taken);
+	writeFileSync(join(taken, "offer-alder.txt"), "mine");
+	const make = (name = "dev3 example") => makeSampleFolder({ name, texts: ["a", "b", "c"] });
+
+	const made = await make();
+	expect(made).toMatchObject({ ok: true, name: "dev3 example 2", files: ["offer-alder.txt", "offer-birch.txt", "offer-cedar.txt"] });
+	expect(await make()).toEqual(made);
+	expect(readFileSync(join(taken, "offer-alder.txt"), "utf8")).toBe("mine");
+	expect(await make("../../outside")).toMatchObject({ path: join(homedir(), "outside") });
 });

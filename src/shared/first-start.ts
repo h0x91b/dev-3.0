@@ -18,4 +18,7 @@ export type PickedFolder =
 	| { ok: true; path: string; name: string; kind: "folder"; files: string[]; fileCount: number }
 	| { ok: false; reason: "too-wide" | "dev3-data" | "unreadable" };
 
+/** The files of the sample folder, in the order of their texts. */
+export const SAMPLE_OFFERS = ["offer-alder.txt", "offer-birch.txt", "offer-cedar.txt"] as const;
+
 export type FirstJobStart = { ok: true; project: Project; given: GivenJob } | { ok: false; error: string };
