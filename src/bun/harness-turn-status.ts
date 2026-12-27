@@ -4,7 +4,7 @@
  */
 import { harnessChatId, harnessOwnerTaskId } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
-import type { Project, Task } from "../shared/types";
+import { isCoordinatorTask, type Project, type Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { deliverStatus, readCard, readWhenPossible, waitingStatus } from "./card-delivery";
 import { waitABit } from "./pending-card-moves";
@@ -88,15 +88,19 @@ async function applyChange(key: string, project: Project, task: Task, told: Harn
 
 /** Applies one turn change to the task's card. Resolves once its move landed, gave way, failed a first try or took too long. */
 export async function applyHarnessTurnChange(ids: { projectId: string; taskId: string }, change: HarnessTurnChange): Promise<void> {
+	let jobs = false;
 	try {
 		await waitABit(inOrder(ids.taskId, async () => {
 			const card = await ownedCard(ids);
+			jobs = !!card && (!!card.task.coordinatorJob || isCoordinatorTask(card.task));
 			return card && applyChange(ids.taskId, card.project, card.task, change);
 		}).then((taken) => taken?.tried));
 	} catch (error) {
 		log.warn("Could not move a harness task's card", { taskId: ids.taskId.slice(0, 8), change: change.kind, error: String(error) });
 	} finally {
 		if (change.kind === "ended" || change.kind === "question-closed") noteAgentTurnEnded();
+		// A sleeping coordinator's card follows its jobs, and a job that waited may begin.
+		if (jobs) void import("./coordinator-card").then(({ jobsMoved }) => jobsMoved({ projectId: ids.projectId, taskId: harnessOwnerTaskId(ids.taskId) }));
 	}
 }
 
@@ -104,7 +108,7 @@ export async function applyHarnessTurnChange(ids: { projectId: string; taskId: s
  * What the ledger says of a card with no turn running, or null to leave it. At boot (`missed`) a card outside Agent is
  * Working counts too, when it has not moved since a turn began or a question closed: dev3 died before that move landed.
  */
-function idleChange(dir: string, task: Task, boot: boolean): HarnessTurnChange | null {
+function idleChange(dir: string, task: Task, boot: boolean): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const missed = boot && task.status !== "in-progress" && turnNewerThanCard(dir, task.movedAt);
 	if ((waitingStatus(task)?.status ?? task.status) !== "in-progress" && !missed) return null;
 	const idle = harnessIdleState(dir);
@@ -123,6 +127,13 @@ async function takeIdle(ids: { projectId: string; taskId: string }, dev3Home: st
 			if (!card) return null;
 			// Read in the queue: a turn that took the lock meanwhile has its own moves behind this one.
 			const idle = idleChange(harnessTaskDataDir(dev3Home, card.project, ids.taskId), card.task, boot);
+			if (idle && !idle.failed && !idle.interrupted && !idle.open && !idle.approval && isCoordinatorTask(card.task)) {
+				const { followsJobs, jobsMoved } = await import("./coordinator-card");
+				if (await followsJobs(card.project, card.task)) {
+					void jobsMoved({ projectId: ids.projectId, taskId: card.task.id });
+					return null;
+				}
+			}
 			return idle && applyChange(ids.taskId, card.project, card.task, idle);
 		});
 	} catch (error) {

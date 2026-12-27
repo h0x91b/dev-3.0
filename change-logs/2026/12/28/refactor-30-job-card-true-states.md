@@ -1,0 +1,1 @@
+Prepare the job card for the first screen: a job in the same folder waits its turn, a failed one offers the way out, its file opens with a button, and the coordinator's status says what is true. A folder without the git workflow now reads "Works directly in your folder".

@@ -1774,7 +1774,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	});
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
 	const gapRows = messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row));
-	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} />;
+	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => navigate({ screen: "settings", section: "accounts" })} />;
 	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
 	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
 	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at).map(jobCard);

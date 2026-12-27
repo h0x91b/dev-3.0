@@ -1020,6 +1020,11 @@ export type AppRPCSchema = {
 				params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean };
 				response: GivenJob;
 			};
+			/** Its result is on the user's screen: it no longer calls them. */
+			seeCoordinatorJob: {
+				params: { taskId: string; projectId: string };
+				response: void;
+			};
 			startCoordinatorJob: {
 				params: { taskId: string; projectId: string };
 				response: void;

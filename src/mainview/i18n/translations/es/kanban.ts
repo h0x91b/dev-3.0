@@ -400,7 +400,7 @@ const kanban = {
 	"task.confirmResetMessageNoBranch": "Se detiene el agente y se elimina el worktree, con todo lo que no esté confirmado. Una rama solo se elimina si dev3 la creó para esta tarea, y antes una nota de la tarea guarda cómo recuperar sus commits.\n\nLa tarjeta queda en Por hacer con su título, descripción, notas, etiquetas y ajustes, y la próxima vez empieza de cero.",
 	"task.attachedWorktreeNote": "Si el repositorio adjunto es un git worktree, se elimina; su rama se conserva.",
 	"task.confirmResetMessageVirtual": "Se detiene la sesión del agente. La carpeta de trabajo y sus archivos se conservan.\n\nLa tarjeta queda en Por hacer con su título, descripción, notas, etiquetas y ajustes, y la próxima vez inicia una sesión nueva.",
-	"task.gitWorkflowOff": "El flujo de git está desactivado en este proyecto",
+	"task.gitWorkflowOff": "Trabaja directamente en tu carpeta",
 	"task.confirmResetMessageOpsWorktree": "Se detiene el agente y se elimina el worktree, con todo lo que no esté confirmado. La rama {branch} se conserva.\n\nLa tarjeta queda en Por hacer con su título, descripción, notas, etiquetas y ajustes, y la próxima vez empieza de cero.",
 	"task.confirmResetLabel": "Restablecer tarea",
 	"task.confirmResetCancel": "Dejarla como está",

@@ -1,7 +1,7 @@
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 
-/** `waits`: the user must answer. `stopped`: they stopped it. `failed`: it did not start, or its last turn ended in an error. */
-export type CoordinatorJobState = "new" | "working" | "waits" | "stopped" | "failed" | "done";
+/** `queued`: it starts by itself once another job is done with the folder. `waits`: the user must answer. `stopped`: they stopped it. `failed`: it did not start, or its last turn ended in an error. */
+export type CoordinatorJobState = "new" | "queued" | "working" | "waits" | "stopped" | "failed" | "done";
 
 /** A job the user gave in plain words, as its card in the coordinator's chat shows it. */
 export interface CoordinatorJob {
@@ -31,6 +31,10 @@ export interface CoordinatorJob {
 	/** Files it wrote, as it named them, in the order first written. */
 	files: string[];
 	error?: string;
+	/** The failed turn that can be sent again. */
+	retryRunId?: string;
+	/** The job a queued one waits for. */
+	behind?: string;
 	/** Why, where dev3 knows it from the AI service's answer. */
 	failure?: HarnessProviderFailure;
 }

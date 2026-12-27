@@ -49,7 +49,7 @@ it("runs a job once, below one coordinator that gets no message", async () => {
 	expect(next.coordinator).toEqual(first.coordinator);
 	const all = await tasks();
 	expect(all).toHaveLength(4);
-	expect(all.find((task) => task.id === first.coordinator?.taskId)).toMatchObject({ taskType: "coordinator", quietStart: true, status: "user-questions" });
+	expect(all.find((task) => task.id === first.coordinator?.taskId)).toMatchObject({ taskType: "coordinator", quietStart: true, status: "in-progress" });
 	expect(launched.filter(({ targetStatus }) => targetStatus === "in-progress").map(({ taskId }) => taskId)).toEqual([first.job.taskId, next.job.taskId]);
 });
 
@@ -62,6 +62,26 @@ it("starts an unstarted job only from its own card, and never another task", asy
 	expect(launched).toEqual([]);
 	await startJob(job);
 	expect(launched).toEqual([{ taskId: job.taskId, targetStatus: "in-progress" }]);
+});
+
+it("lets the next job in the same folder begin only once the first is done with it", async () => {
+	const data = await import("../data");
+	const { jobsMoved } = await import("../coordinator-card");
+	const project = await data.getProject("proj-1");
+	await data.updateProject("proj-1", { gitWorkflow: false });
+	for (const task of await tasks()) if (task.coordinatorJob) await data.updateTask(project, task.id, { status: "completed" });
+	const first = await give("Sort the photos");
+	const second = await give("Rename the photos");
+	const now = async (id: string) => (await tasks()).find((task) => task.id === id)?.status;
+
+	expect([await now(first.job.taskId), await now(second.job.taskId)]).toEqual(["in-progress", "todo"]);
+	await data.updateTask(project, first.job.taskId, { status: "user-questions" });
+	await jobsMoved(first.job);
+	expect(await now(second.job.taskId)).toBe("todo");
+	await data.updateTask(project, first.job.taskId, { status: "review-by-user" });
+	await Promise.all([jobsMoved(first.job), jobsMoved(first.job)]);
+	expect(await now(second.job.taskId)).toBe("in-progress");
+	expect(launched.filter(({ taskId }) => taskId === second.job.taskId)).toHaveLength(1);
 });
 
 it("still runs the job when no coordinator can", async () => {
