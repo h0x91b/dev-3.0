@@ -51,15 +51,19 @@ function chat() {
 		}));
 	};
 	draw(100, 140);
-	const extent = (from: number): ChatExtent => ({ held: 140 - from, hasOlder: from > 0, hasNewer: false, older: from, newer: 0 });
-	const hook = renderHook(({ from }) => {
-		const scroll = useTranscriptScroll({ messages: from, live: null, tools: null, ended: null, textScale: 1, extent: extent(from), onMove: () => {} });
+	const floor = document.createElement("div");
+	const newerEdge = document.createElement("div");
+	newerEdge.setAttribute("data-page-edge", "newer");
+	const extent = (from: number, newer: number): ChatExtent => ({ held: 140 - from, hasOlder: from > 0, hasNewer: newer > 0, older: from, newer });
+	const hook = renderHook(({ from, newer }) => {
+		const scroll = useTranscriptScroll({ messages: from, live: null, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
 		if (!scroll.scrollRef.current) {
 			(scroll.scrollRef as { current: HTMLDivElement | null }).current = scroller;
+			(scroll.floorRef as { current: HTMLDivElement | null }).current = floor;
 			scroll.contentRef(stream);
 		}
 		return scroll;
-	}, { initialProps: { from: 100 } });
+	}, { initialProps: { from: 100, newer: 0 } });
 	written.length = 0;
 	return {
 		written,
@@ -70,8 +74,16 @@ function chat() {
 		}),
 		page: (from: number) => {
 			draw(from, 140);
-			hook.rerender({ from });
+			hook.rerender({ from, newer: 0 });
 		},
+		/** Rows at the newest end were let go, or are all back. */
+		newer: (count: number) => {
+			if (count > 0) scroller.append(newerEdge);
+			else newerEdge.remove();
+			hook.rerender({ from: 100, newer: count });
+		},
+		latest: () => act(() => hook.result.current.jumpToLatest()),
+		floor: () => px(floor.style.height),
 		line: (id: string) => stream.querySelector(`[data-entry-id="${id}"]`)!.getBoundingClientRect().top,
 	};
 }
@@ -92,6 +104,17 @@ describe("useTranscriptScroll", () => {
 		act(() => void vi.advanceTimersByTime(2_000));
 		expect(view.line("m128")).toBe(before);
 		expect(view.room()).toBe(0);
+	});
+
+	it("leaves no empty room below the newest message once the view is back at it", () => {
+		const view = chat();
+		view.flick(-1000);
+		view.newer(500);
+		act(() => void vi.advanceTimersByTime(2_000));
+		expect(view.floor()).toBeGreaterThan(view.room() + 40 * ROW);
+		view.newer(0);
+		view.latest();
+		expect(view.floor()).toBe(view.room() + 40 * ROW);
 	});
 
 	it("tops the room up only when it runs low or is far off, and takes it away at the chat's start", () => {

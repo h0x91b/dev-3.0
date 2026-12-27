@@ -109,6 +109,8 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 			// Nobody moves the view here, so what is above the newest message may be put right at once.
 			const room = wantedAbove(above.current);
 			if (room !== above.current) setAbove(room);
+			// The end follows nothing but the newest message: room left below it would show as an empty screen.
+			setBelow(0);
 			settled();
 			el.scrollTop = el.scrollHeight;
 			place.current = null;
