@@ -1044,7 +1044,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-3">
 							<button
 								type="button"
-								onClick={harnessBlocked ? () => navigate({ screen: "settings" }) : openSandbox}
+								onClick={harnessBlocked ? () => navigate({ screen: "settings", section: "accounts" }) : openSandbox}
 								disabled={creatingSandbox || harness === null}
 								data-testid="dashboard-first-run-sandbox"
 								className="flex items-center gap-1.5 flex-shrink-0 px-4 py-1.5 min-h-[44px] md:min-h-0 border border-edge rounded-xl text-fg-2 text-sm hover:text-fg hover:border-edge-active transition-[color,border-color,transform] active:scale-[0.96] disabled:opacity-60 disabled:cursor-default"

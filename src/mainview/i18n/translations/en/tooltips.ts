@@ -66,7 +66,7 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind counts commits against {branch}. The working tree is clean, so this opens the committed branch diff.",
 	"ttip.infoPanel.showDiff": "This file's committed changes on the branch, compared against the base branch.",
 	"ttip.infoPanel.spawnAgent":
-		"All agents share this worktree. Terminal agents open in a pane. With the dev3 Agent beta on, choose dev3 Agent for a separate chat tab.",
+		"All agents share this worktree. Terminal agents open in a pane. Choose dev3 Agent for a separate chat tab.",
 	"ttip.infoPanel.spawnAgentDev3":
 		"All agents share this worktree. Terminal agents open in a terminal tab beside dev3 Agent, which stays primary.",
 	"ttip.infoPanel.bugHunters":

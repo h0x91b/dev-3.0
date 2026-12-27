@@ -63,10 +63,11 @@ beforeEach(() => {
 });
 
 describe("AdvancedExperienceSection — own harness", () => {
-	it("asks to turn it on from the default state", async () => {
+	it("is on with nothing stored, and one click asks for an explicit off", async () => {
 		const { onOwnHarnessToggle, ownHarnessToggle } = renderSection({});
+		expect(ownHarnessToggle.getAttribute("aria-checked")).toBe("true");
 		await userEvent.click(ownHarnessToggle);
-		expect(onOwnHarnessToggle).toHaveBeenCalledWith(true);
+		expect(onOwnHarnessToggle).toHaveBeenCalledWith(false);
 	});
 });
 

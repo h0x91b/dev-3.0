@@ -23,6 +23,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveUserHome } from "../shared/user-home";
 import { listClaudeAccountDirs, listCodexAccountDirs } from "./agent-accounts";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { listHarnessAccounts } from "./harness/accounts";
 import { createLogger } from "./logger";
 import type { AgentCheckResult, HarnessReadiness, HarnessReadinessReport, HarnessSignIn } from "../shared/types";
 
@@ -172,4 +174,16 @@ export function harnessReadinessFrom(availability: AgentCheckResult[], p: ProbeE
 		usable: installed.filter((h) => h.signIn !== "not-signed-in").map((h) => h.agentId),
 		noneInstalled: installed.length === 0,
 	};
+}
+
+/** dev3 Agent needs no CLI: on and signed in, it runs a sandbox task by itself. `accountsRoot` is for tests. */
+export function withDev3Readiness(report: HarnessReadinessReport, on: boolean, accountsRoot?: string): HarnessReadinessReport {
+	if (!on) return report;
+	try {
+		const signedIn = listHarnessAccounts(accountsRoot).accounts.some((account) => account.signIns.length > 0);
+		return signedIn ? { ...report, usable: [...report.usable, DEV3_AGENT_ID] } : report;
+	} catch (err) {
+		log.warn("Could not read the dev3 Agent accounts", { error: String(err) });
+		return report;
+	}
 }

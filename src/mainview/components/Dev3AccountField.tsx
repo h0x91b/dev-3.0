@@ -90,6 +90,8 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	// What Auto cannot tell right now is no fault of a saved default: every launch asks again.
 	const passing = forDefault && found === "auto" && !!preview && !preview.ok && preview.why !== "no-account";
 	const problem = passing ? null : found;
+	// Nobody signed in yet is the first step, not a fault.
+	const faulty = !!problem && problem !== "checking" && problem !== "no-account";
 	const modelName = entry?.label ?? launch.model?.id ?? "";
 	const signIns = current.account?.signIns ?? [];
 	const wanted = route?.option.provider ?? launch.model?.provider;
@@ -111,7 +113,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 				aria-expanded={anchor !== null}
 				aria-describedby={problem ? problemId : undefined}
 				onClick={() => setAnchor(anchor ? null : (buttonRef.current?.getBoundingClientRect() ?? null))}
-				className={`flex min-h-[34px] w-full items-center gap-2.5 rounded-lg border bg-elevated px-3 py-1.5 text-start text-sm outline-none transition-colors focus-visible:border-accent max-sm:min-h-[44px] ${anchor ? "border-accent" : problem && problem !== "checking" ? "border-danger/60 hover:border-danger" : "border-edge hover:border-edge-active"}`}
+				className={`flex min-h-[34px] w-full items-center gap-2.5 rounded-lg border bg-elevated px-3 py-1.5 text-start text-sm outline-none transition-colors focus-visible:border-accent max-sm:min-h-[44px] ${anchor ? "border-accent" : faulty ? "border-danger/60 hover:border-danger" : "border-edge hover:border-edge-active"}`}
 			>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
 					{auto ? <AutoIdentity /> : current.account ? (
@@ -125,12 +127,12 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 				</svg>
 			</button>
 			{problem && (
-				<p id={problemId} role="status" className={`mt-1 text-xs text-pretty ${problem === "checking" ? "text-fg-3" : "text-danger"}`} data-testid="dev3-account-problem">
+				<p id={problemId} role="status" className={`mt-1 text-xs text-pretty ${faulty ? "text-danger" : problem === "checking" ? "text-fg-3" : "text-fg-2"}`} data-testid="dev3-account-problem">
 					{problemText(t, problem, modelName, preview)}
 					{signInFix && (
 						<>
 							{" "}
-							<button type="button" onClick={() => onSignIn(problem === "nobody-serves" ? null : current.account)} className="underline underline-offset-2 hover:text-fg transition-colors">
+							<button type="button" onClick={() => onSignIn(problem === "nobody-serves" ? null : current.account)} className={`underline underline-offset-2 transition-colors ${faulty ? "hover:text-fg" : "text-accent hover:text-accent-hover"}`}>
 								{problem !== "nobody-serves" && current.account ? t("launch.dev3SignIn") : t("settings.accountsAdd")}
 							</button>
 						</>

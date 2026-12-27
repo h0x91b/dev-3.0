@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { harnessReadinessFrom, type ProbeEnv } from "../harness-readiness";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { harnessReadinessFrom, type ProbeEnv, withDev3Readiness } from "../harness-readiness";
 import type { AgentCheckResult } from "../../shared/types";
 
 /**
@@ -36,5 +39,19 @@ describe("harnessReadinessFrom", () => {
 		const p = probeEnv({ files: { "/home/u/.codex/auth.json": { tokens: {} } } });
 		expect(harnessReadinessFrom([agent("claude"), agent("codex")], p).usable).toEqual(["builtin-codex"]);
 	});
-});
 
+	it("lets a machine without any CLI start on a signed-in dev3 Agent, and only while it is on", () => {
+		const root = mkdtempSync(join(tmpdir(), "dev3-readiness-"));
+		try {
+			const none = harnessReadinessFrom([agent("claude", false)], probeEnv());
+			expect(withDev3Readiness(none, true, root).usable).toEqual([]);
+			mkdirSync(join(root, "a1"));
+			writeFileSync(join(root, "accounts.json"), JSON.stringify({ version: 1, defaultId: "a1", accounts: [{ id: "a1", label: "Key", createdAt: 1 }] }));
+			writeFileSync(join(root, "a1", "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "test" } }));
+			expect(withDev3Readiness(none, true, root).usable).toEqual(["builtin-dev3"]);
+			expect(withDev3Readiness(none, false, root).usable).toEqual([]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});

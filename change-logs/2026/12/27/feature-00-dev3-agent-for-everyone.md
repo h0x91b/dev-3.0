@@ -1,0 +1,3 @@
+Short: Meet dev3 Agent, built in
+
+dev3 Agent, the agent built into dev3, is now in the agent list for everyone: a task runs as a chat instead of a terminal, with no agent CLI to install. Pick it when you launch a task and sign in with a subscription or an API key; until you do, it contacts no model provider. Your default agent and saved presets stay as they are, and if you turned dev3 Agent off, it stays off. Coordinator tasks are the one exception: if you never chose an agent for them, or left a standard Claude preset there, new coordinators start on dev3 Agent once you have signed in to it. To keep them on another agent, choose it in Settings → Agents → Coordinator agent.

@@ -150,7 +150,7 @@ describe("The sandbox is gated on a usable agent", () => {
 		const button = await screen.findByTestId("dashboard-first-run-sandbox");
 		await waitFor(() => expect(button.textContent).toContain("Connect an agent first"));
 		button.click();
-		expect(navigate).toHaveBeenCalledWith({ screen: "settings" });
+		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
 		expect(vi.mocked(api.request.createSandboxProject)).not.toHaveBeenCalled();
 	});
 });

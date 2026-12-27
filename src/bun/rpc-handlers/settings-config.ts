@@ -61,7 +61,8 @@ import { pushRestoreSummary } from "./restore-summary";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
-import { harnessReadinessFrom } from "../harness-readiness";
+import { harnessReadinessFrom, withDev3Readiness } from "../harness-readiness";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
 import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
@@ -474,7 +475,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		beigeDepth: stored.beigeDepth,
 		beigeWarmth: stored.beigeWarmth,
 		// A payload without a choice (a partial patch, a snapshot older than the switch) must not
-		// change it: that would hide every harness task, or undo an opt-out in Canary.
+		// change it: that would hide every harness task, or undo an opt-out.
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
@@ -1153,7 +1154,7 @@ async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
 /** Availability plus credential evidence — see `harness-readiness.ts` for why the
  *  two are separate questions. */
 async function checkHarnessReadiness(): Promise<HarnessReadinessReport> {
-	const report = harnessReadinessFrom(await checkAgentAvailability());
+	const report = withDev3Readiness(harnessReadinessFrom(await checkAgentAvailability()), isOwnHarnessEnabled());
 	log.info("<- checkHarnessReadiness", { usable: report.usable, noneInstalled: report.noneInstalled });
 	return report;
 }

@@ -671,7 +671,7 @@ setPushMessage((name, payload) => {
 // Initialize the backend gate before background pollers and CLI requests can
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
-// Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
+// Before any poller or CLI request reads a board: harness tasks stay hidden while dev3 Agent is off.
 setOwnHarnessEnabled(ownHarnessOn(loadSettingsSync()));
 
 applySavedTmuxPanePreferences(loadSettingsSync());
