@@ -21,6 +21,9 @@ export type FavoriteEffort = HarnessThinkingLevel | null | undefined;
 /** The account a favorite launches on (`FavoriteAgentConfig.account`); `null`/`undefined` leave it to the launch. */
 export type FavoriteAccount = string | null | undefined;
 
+/** A Bedrock favorite saved on "None": no AWS profile, which is a pick of its own. No profile entry can have this name: theirs are trimmed. */
+export const NO_AWS_PROFILE_ACCOUNT = " none";
+
 function samePair(f: FavoriteAgentConfig, agentId: string, configId: string, effort: FavoriteEffort, account: FavoriteAccount): boolean {
 	return f.agentId === agentId && f.configId === configId && (f.harnessThinkingLevel ?? null) === (effort ?? null) && (f.account ?? null) === (account ?? null);
 }

@@ -119,7 +119,7 @@ describe("AgentConfigPicker — dev3", () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId }} favorites={[{ agentId: DEV3_AGENT.id, configId, uses: 3, lastUsedAt: 1 }]} onToggleFavorite={onToggleFavorite} />);
 		await user.click(screen.getByRole("button", { name: "Favorites" }));
 		// Until the accounts are read nobody knows whose favorite it would be.
-		expect(screen.getByRole("menuitem", { name: /favorite/i })).toBeDisabled();
+		expect(screen.queryByRole("menuitem", { name: /Save as favorite/ })).toBeNull();
 		await act(async () => read(accounts));
 		await user.click(screen.getByRole("menuitem", { name: /Save as favorite/ }));
 		expect(onToggleFavorite.mock.calls).toEqual([[DEV3_AGENT.id, configId, null, "acct-home"]]);

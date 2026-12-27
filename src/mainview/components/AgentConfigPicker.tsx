@@ -1,7 +1,7 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, UNPICKED_ACCOUNT_ID, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type AgentCheckResult, type AgentConfiguration, type BedrockGeo, type BedrockProfile, type CodingAgent, type FavoriteAgentConfig, remapRetiredConfigId } from "../../shared/types";
-import { isFavorite, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
+import { isFavorite, NO_AWS_PROFILE_ACCOUNT, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import AwsProfileField, { useAwsProfiles } from "./AwsProfileField";
 import BedrockGeoField from "./BedrockGeoField";
@@ -688,7 +688,7 @@ function AgentConfigPicker({
 	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
 	// Only where the account decides who pays and the row shows it: an AWS profile, or a dev3 account the user picked.
 	// With no pick, the row shows the default account and the launch pays with it, so that is the one a favorite names.
-	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (bedrockProfile ?? null) : null;
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (bedrockProfile === null ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
 	const accountUnread = isDev3 && !accountId && !launch.accounts;
 	// A favorite resolved to the model the account lists (another provider key) still names the current combo. One that names
 	// no account does not: the same combo can be saved for this account beside it.
@@ -697,6 +697,7 @@ function AgentConfigPicker({
 	);
 	const currentIsFavorite = !!currentChip || !!(agentId && storedConfigId && isFavorite(favorites, agentId, storedConfigId, currentEffort, currentAccount));
 	const favoriteAccountName = (chip: FavoriteChip): string | null => {
+		if (chip.account === NO_AWS_PROFILE_ACCOUNT) return t("launch.awsProfileNone");
 		if (chip.agentId !== DEV3_AGENT_ID || !chip.account) return chip.account ?? null;
 		if (isAutoAccountId(chip.account)) return t("launch.dev3Auto");
 		if (!favoriteAccounts) return null;
@@ -707,7 +708,7 @@ function AgentConfigPicker({
 	/** False once a read says it is gone; dev3 accounts not read yet count as known, and the launch checks them itself. */
 	function favoriteAccountKnown(chip: FavoriteChip): boolean {
 		if (chip.agentId === DEV3_AGENT_ID) return isAutoAccountId(chip.account) || !favoriteAccounts || favoriteAccounts.accounts.some(({ id }) => id === chip.account);
-		return agentBedrockProfiles(agents.find(({ id }) => id === chip.agentId)).some(({ name }) => name === chip.account);
+		return chip.account === NO_AWS_PROFILE_ACCOUNT || agentBedrockProfiles(agents.find(({ id }) => id === chip.agentId)).some(({ name }) => name === chip.account);
 	}
 
 	/** Puts a favorite's own account on the pick. One that is gone leaves the launch's own, and says that somebody else pays. */
@@ -715,7 +716,7 @@ function AgentConfigPicker({
 		if (!chip.account) return;
 		if (!favoriteAccountKnown(chip)) return toast.info(t("launch.favoriteAccountUnavailable"));
 		if (chip.agentId === DEV3_AGENT_ID) onAccountChange?.(chip.account);
-		else onBedrockProfileChange?.(chip.account);
+		else onBedrockProfileChange?.(chip.account === NO_AWS_PROFILE_ACCOUNT ? null : chip.account);
 	}
 
 	// Puts back what a favorite replaced when the list turns out not to have its model; with nothing recorded, the
@@ -1038,7 +1039,7 @@ function AgentConfigPicker({
 					activeAccount={currentAccount}
 					accountName={favoriteAccountName}
 					currentIsFavorite={currentIsFavorite}
-					canSaveCurrent={!!(agentId && storedConfigId) && !accountUnread}
+					canSaveCurrent={!!(agentId && storedConfigId) && (!accountUnread || currentIsFavorite)}
 					onToggleCurrent={() => {
 						if (agentId && storedConfigId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? storedConfigId, currentEffort, currentAccount);
 					}}

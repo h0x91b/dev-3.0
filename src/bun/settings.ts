@@ -6,7 +6,7 @@ import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } f
 import type { GlobalSettings, ShortcutOverride } from "../shared/types";
 import { DEFAULT_AGENTS, DEFAULT_CLAUDE_CONFIG_ID, DEFAULT_RESOURCE_LEVELS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
 import { hasEnvLineBreak, sanitizeEnvMap } from "../shared/env-text";
-import { recordFavoriteUsage, sanitizeFavorites, type FavoriteEffort } from "../shared/favorites";
+import { NO_AWS_PROFILE_ACCOUNT, recordFavoriteUsage, sanitizeFavorites, type FavoriteEffort } from "../shared/favorites";
 import { coerceUpdateChannel, DEFAULT_UPDATE_CHANNEL } from "../shared/update-channel";
 import { canaryPublishesFor, hostOsName } from "../shared/canary-publish";
 import {
@@ -568,7 +568,7 @@ export async function recordFavoriteUsages(
 		const now = Date.now();
 		let changed = false;
 		for (const { agentId, configId, harnessThinkingLevel, bedrockProfile, accountId } of clean) {
-			const account = agentId === DEV3_AGENT_ID ? accountId : bedrockProfile;
+			const account = agentId === DEV3_AGENT_ID ? accountId : bedrockProfile === null ? NO_AWS_PROFILE_ACCOUNT : bedrockProfile;
 			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel, account);
 			if (next !== favorites) {
 				favorites = next;
