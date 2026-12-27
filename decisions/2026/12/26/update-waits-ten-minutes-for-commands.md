@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. A subagent no longer holds the restart until its result, and its own commands share the ten minutes.
+
 # An automatic update waits ten minutes for background commands, and the chats work on
 
 ## Context

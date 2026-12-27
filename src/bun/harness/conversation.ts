@@ -885,6 +885,7 @@ export class HarnessConversations {
 		this.gate.subscribe((state) => {
 			if (this.gate.refusesTurns()) this.subagents.holdWaiting();
 			this.commands.restartChanged(this.gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits");
+			if (state.phase === "waiting") this.subagents.restartChanged();
 		});
 	}
 	/** What this conversation runs beside its turn, by its key. */
@@ -2320,6 +2321,7 @@ export class HarnessConversations {
 			key: task.id,
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.admitTurn(this.workKey(project.id, task.id)),
+			pause: (lease, commit, resume) => this.gate.pauseBatch(lease, commit, () => resume(this.gate.hold(this.workKey(project.id, task.id)))),
 			restarting: () => this.gate.refusesTurns(),
 			afterRestart: (run) => this.gate.whenReopened(`${this.workKey(project.id, task.id)}:subagents`, run),
 			changed: () => this.pushSubagents(project, task),
@@ -2434,7 +2436,7 @@ export class HarnessConversations {
 		return { restarted: true };
 	}
 
-	/** Starts the subagents a restart held back before they began. Only for a task that takes messages now. */
+	/** Goes on with the subagents of a dev3 that is gone: those at work then, and those a restart held back before they began. Only for a task that takes messages now. */
 	private async startHeldSubagents(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		const chat = this.subagentChat(project, task);
@@ -2509,7 +2511,7 @@ export class HarnessConversations {
 		const seen = new Set<string>();
 		return {
 			call: async ({ id, sessionId, direct }, call) => {
-				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => ({ release: () => {} }), changed: () => {}, ended: async () => {}, subagent: true };
+				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)), changed: () => {}, ended: async () => {}, subagent: true };
 				// An earlier run of it may have died with its dev3.
 				if (!seen.has(id)) this.commands.reconcile(chat);
 				seen.add(id);
@@ -3780,11 +3782,11 @@ export class HarnessConversations {
 	}
 
 	async recoverAtBoot(project: StorageProject & { id: string }, task: ConversationTask): Promise<boolean> {
-		// Before anything runs again: an overdue wait is over once, and one with time left keeps it. Subagents died with their dev3.
+		// Before anything runs again: an overdue wait is over once, and one with time left keeps it.
 		this.reconcileQuestions(project, task);
 		await this.subagents.reconcile(this.subagentChat(project, task));
 		this.commands.reconcile(this.commandChat(project, task));
-		await this.startHeldSubagents(project, task).catch((error) => log.warn("Subagents a restart held back did not start", { taskId: task.id.slice(0, 8), error: String(error) }));
+		await this.startHeldSubagents(project, task).catch((error) => log.warn("The subagents of the last dev3 did not go on", { taskId: task.id.slice(0, 8), error: String(error) }));
 		const dir = this.dir(project, task.id);
 		const latest = latestRun(readLedger(dir));
 		if (latest?.planned) {

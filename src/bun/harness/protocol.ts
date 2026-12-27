@@ -171,7 +171,7 @@ export interface HarnessSpend {
 /** `worker` has the parent's tools; `scout` only reads. */
 export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
-/** A subagent's own event: it waits for the user (queued or asked), or stopped waiting. */
+/** A subagent's own event: it waits for the user (queued or asked) or, with `commands`, for its own commands; or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
 /** Stands for a subagent's events the host is not given, at most once a second: it is alive, and nothing more is said. */
 export const SUBAGENT_ACTIVITY = "dev3_subagent_activity";

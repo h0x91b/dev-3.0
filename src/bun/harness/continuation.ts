@@ -2,26 +2,38 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type { ContinuationPoint } from "./ledger";
 import { imageRefusal } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
+import { SUBAGENT_TOOL } from "./protocol";
 import type { PiModule } from "./turn";
 
 /** How much of a cut-off call's arguments the message quotes. */
 const CUT_CALL_CHARS = 400;
 
 /** Tells an agent whose turn dev3's end cut off to go on, naming the calls whose outcome nobody knows. */
-export function continuationMessage(branch: readonly Entry[]): string {
-	const cut = unansweredCalls(branch);
+export function continuationMessage(branch: readonly Entry[], startedSubagent?: (toolCallId: string) => string | undefined): string {
+	const started: string[] = [];
+	const cut = unansweredCalls(branch).filter(({ id, name }) => {
+		const child = name === SUBAGENT_TOOL ? startedSubagent?.(id) : undefined;
+		if (child) started.push(`- ${child}`);
+		return !child;
+	});
 	return ["dev3: You were interrupted mid-task: dev3 or your process ended while you worked.",
 		...(cut.length ? [
 			"These calls were cut off, so nobody knows whether they took effect, and a command may even still run:",
-			...cut.map(({ name, arguments: args }) => {
-				const text = name === "bash" && typeof args?.command === "string" ? args.command : JSON.stringify(args ?? {});
-				return `- ${name}: ${text.length > CUT_CALL_CHARS ? `${text.slice(0, CUT_CALL_CHARS)}…` : text}`;
-			}),
+			...cut.map((call) => `- ${callText(call)}`),
 			"Check their effect first. Run one again only when you see that it did not happen.",
 		] : ["Every call above that shows a result has finished."]),
+		...(started.length ? ["These subagents of yours had started and go on by themselves. Do not start them again: each result comes in a [dev3] message.", ...started] : []),
 		"Then continue from where you stopped, without repeating completed work.",
 	].join("\n");
 }
+
+function callText({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }): string {
+	const text = name === "bash" && typeof args?.command === "string" ? args.command : JSON.stringify(args ?? {});
+	return `${name}: ${text.length > CUT_CALL_CHARS ? `${text.slice(0, CUT_CALL_CHARS)}…` : text}`;
+}
+
+/** The calls dev3's end cut off, as an agent reads them. */
+export const cutCalls = (branch: readonly Entry[]): string[] => unansweredCalls(branch).map(callText);
 
 /** The calls of the newest reply that have no result. */
 function unansweredCalls(branch: readonly Entry[]) {

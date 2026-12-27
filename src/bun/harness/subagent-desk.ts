@@ -5,12 +5,14 @@
  * decisions/2026/12/23/async-subagents.md
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { HarnessActiveSubagent, HarnessApproval, HarnessApprovalBinding, HarnessConversationEvent, HarnessSubagentState, HarnessThinkingLevel, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { ABORTABLE_TOOLS, agentMessages } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { Lease } from "../restart-gate";
 import type { HarnessAccountWorker } from "./account-worker";
 import { answers, type LiveApproval, liveApproval } from "./approval-view";
@@ -23,7 +25,11 @@ import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
 import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
+import { worktreeIdentity } from "./continuation";
+import { sessionDigest, syncFile } from "./planned-restart";
 import { newFlag, setFlag } from "./shared-flag";
+import { subagentResume, type SubagentWork, subagentWork, workDone } from "./subagent-resume";
+import { dropRunningSubagent, isSubagentKept, keepRunningSubagent, readRunningSubagent, type RunningSubagent, type SentMessage } from "./subagent-running";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import type { SubagentKind } from "../../shared/harness-subagent-kinds";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
@@ -84,6 +90,8 @@ export interface SubagentChat {
 	dir: string;
 	/** Holds an app restart off until the child's result is with the agent; null while a restart lets no new work begin. */
 	lease: () => Lease | null;
+	/** The child stands between two steps: gives `lease` up if a restart waits, as a chat's turn does. Null: it goes on. */
+	pause: (lease: Lease, commit: () => void, resume: (lease: Lease) => void) => (() => void) | null;
 	/** A restart runs, or a person asked for one that waits: a child that has not begun does not begin now. */
 	restarting: () => boolean;
 	/** Runs once that is over without a restart. */
@@ -120,17 +128,6 @@ export interface LiveQuestion {
 }
 
 type StopCause = "cancelled" | "user-aborted" | "agent-stopped";
-
-/** What its parent wrote to a child at work. */
-interface SentMessage {
-	id: string;
-	/** The call that sent it. */
-	toolCallId: string;
-	/** As its parent wrote it, and as the child reads it. */
-	said: string;
-	text: string;
-	read: boolean;
-}
 
 /** A child that ended, as it would go on. */
 export interface FinishedSubagent {
@@ -173,7 +170,7 @@ interface LiveChild {
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
 	noteUsage?: (event: HarnessEvent) => void;
-	/** Epoch ms; `beganAt` is for durations. */
+	/** Epoch ms. */
 	turnStartedAt?: number;
 	/** Null while a restart holds it back: a child that has not begun holds no restart. */
 	lease: Lease | null;
@@ -182,6 +179,23 @@ interface LiveChild {
 	state: "setup" | "queued" | "running";
 	/** From 2 on: it goes on with its earlier run's session, on that run's route and no other. */
 	run?: number;
+	/** It was at work when its dev3, or its process, went: what it goes on from (`subagent-running.ts`). */
+	resumed?: RunningSubagent;
+	/** It went on once in this dev3 after its process was lost: the next loss is its end. */
+	regained?: true;
+	/** ISO, by the clock its session is stamped with. */
+	began?: string;
+	/** What it was last started again with, as a message. */
+	again?: string;
+	losses: number;
+	/** Its time at work; `clockAt` is set while that runs. */
+	workedMs: number;
+	clockAt?: number;
+	queuedMs?: number;
+	/** It has answered, and waits for its own commands. */
+	awaits: boolean;
+	/** It stands still for a restart, and holds none off. */
+	paused?: { waits: boolean; thaw: () => void; over: Promise<void> };
 	/** Its worker has its request: from then on a message is steered in, before that it joins the prompt. */
 	sent: boolean;
 	/** Steered in, in the order they were sent. */
@@ -194,7 +208,6 @@ interface LiveChild {
 	toolCalls: number;
 	progress: ToolProgress;
 	queuedAt: number;
-	beganAt?: number;
 	done: Promise<void>;
 	settle: () => void;
 }
@@ -337,18 +350,24 @@ export class SubagentDesk {
 		if (!child) return null;
 		if (child.stop) return { ok: false, error: `not sent: ${to} is being stopped. Its result comes first; write to it again after that` };
 		const message: SentMessage = { id: randomUUID(), toolCallId, said: task, text: parentMessage(task), read: false };
-		if (!child.sent) {
+		const joins = !child.sent && !child.resumed;
+		if (joins) {
 			child.request = { ...child.request, prompt: `${child.request.prompt}\n\n${message.text}` };
 			if (isSubagentHeld(chat.dir, child.request.sessionId)) this.keep(child);
 		}
 		appendLedger(chat.dir, { type: "subagent-message", at: new Date(this.deps.now()).toISOString(), id: child.id, text: clip(task, SUBAGENT_EVENT_TASK_CHARS) });
-		if (child.sent) {
+		if (!joins) {
 			child.messages.push(message);
+			this.keepRunning(child);
+			// It waits for its own commands only: the message is its next step.
+			if (child.paused?.waits) child.paused.thaw();
+		}
+		if (child.sent) {
 			// One that ends in this very moment takes nothing: `finish` finds the message unread.
 			child.worker?.steer(child.id, { id: message.id, text: message.text, from: "agent" });
 		}
 		chat.changed();
-		return { ok: true, ...startOf(child), state: child.sent ? "running" : child.asks ? "choosing" : "queued", act: "message" };
+		return { ok: true, ...startOf(child), state: !joins ? "running" : child.asks ? "choosing" : "queued", act: "message" };
 	}
 
 	/** The agent's stop of one child. One that ended first keeps its result. */
@@ -412,13 +431,13 @@ export class SubagentDesk {
 		}
 	}
 
-	private child(facts: Omit<LiveChild, "state" | "refusedBy" | "sent" | "messages" | "routing" | "settingUp" | "asks" | "unanswered" | "firstWord" | "heard" | "tellAgain" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress">): LiveChild {
+	private child(facts: Omit<LiveChild, "state" | "refusedBy" | "sent" | "messages" | "routing" | "settingUp" | "asks" | "unanswered" | "firstWord" | "heard" | "tellAgain" | "live" | "running" | "toolCalls" | "queuedAt" | "done" | "settle" | "progress" | "losses" | "workedMs" | "awaits">): LiveChild {
 		let settle: () => void = () => {};
 		const done = new Promise<void>((resolve) => (settle = resolve));
 		let firstWord: () => void = () => {};
 		const heard = new Promise<void>((resolve) => (firstWord = resolve));
 		const child: LiveChild = {
-			...facts, unanswered: false, firstWord, heard, state: facts.route ? "queued" : "setup", refusedBy: [], sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
+			...facts, unanswered: false, firstWord, heard, state: facts.route ? "queued" : "setup", refusedBy: [], sent: false, messages: [], routing: false, settingUp: new AbortController(), live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), losses: 0, workedMs: 0, awaits: false, done, settle,
 			progress: new ToolProgress((toolCallId, tail) => this.push(child, { kind: "subagent-tool-progress", subagentId: child.id, toolCallId, tail })),
 		};
 		return child;
@@ -483,9 +502,13 @@ export class SubagentDesk {
 			if (child.state !== "queued" || child.stop) continue;
 			free--;
 			child.state = "running";
-			child.beganAt = performance.now();
+			child.queuedMs ??= Math.round(performance.now() - child.queuedAt);
 			try {
-				// Gone before it starts: a dev3 that dies from here on never starts it again.
+				// One record gives way to the other: a dev3 that dies from here on leaves a child at work, not one to start.
+				if (!child.resumed) {
+					child.began = new Date().toISOString();
+					this.keepRunning(child, true);
+				}
 				dropHeldSubagent(child.chat.dir, child.request.sessionId);
 			} catch (error) {
 				void this.finish(child, unstarted(child.id, "error", `not started: ${String((error as Error)?.message ?? error)}`));
@@ -500,6 +523,11 @@ export class SubagentDesk {
 		for (const live of [...this.chats.values()]) if (live[0]?.chat.restarting()) this.hold(live);
 	}
 
+	/** A restart waits, or holds off less: children that wait for their own commands stand still for it. */
+	restartChanged(): void {
+		for (const child of [...this.chats.values()].flat()) this.pauseWaiting(child);
+	}
+
 	/** Children that have not begun wait on disk for the restart to be over, and hold it off no longer. */
 	private hold(live: LiveChild[]): void {
 		const waiting = live.filter((child) => child.state !== "running" && !child.stop);
@@ -511,7 +539,8 @@ export class SubagentDesk {
 		});
 		for (const child of waiting) {
 			try {
-				if (!isSubagentHeld(chat.dir, child.request.sessionId)) this.keep(child);
+				// One that was at work before is on record as that.
+				if (!child.resumed && !isSubagentHeld(chat.dir, child.request.sessionId)) this.keep(child);
 				const { lease } = child;
 				child.lease = null;
 				lease?.release();
@@ -525,17 +554,20 @@ export class SubagentDesk {
 		holdSubagent(chat.dir, { spawn, route, wallMs, taskTruncated, request });
 	}
 
-	/** Children a restart held back in a dev3 that is gone: they never began, so they may begin here. */
+	/** Children of a dev3 that is gone which go on here: held back before they began, or at work with a record of it. */
 	held(chat: SubagentChat): SubagentRecord[] {
-		return this.gone(chat).filter((child) => isSubagentHeld(chat.dir, child.sessionId));
+		return this.gone(chat).filter((child) => goesOnHere(chat.dir, child));
 	}
 
 	/**
-	 * Starts what {@link held} names, each once, on the route it had, or asks for one. Only under the chat's lock: another
+	 * Starts what {@link held} names, each once, on the route it had, or asks for one; those at work before come first. Only under the chat's lock: another
 	 * dev3 may look at the same moment. One that cannot start ends here, and the caller hands its result on.
 	 */
-	adopt(chat: SubagentChat, start: (held: HeldSubagent) => HeldSubagentStart | { error: string }): void {
-		for (const record of this.held(chat)) {
+	adopt(chat: SubagentChat, start: (held: Pick<HeldSubagent, "request">) => HeldSubagentStart | { error: string }): void {
+		const all = this.held(chat).map((record) => ({ record, saved: readRunningSubagent(chat.dir, record.sessionId, record.id) }));
+		for (const { record, saved } of all) if (saved) this.adoptRunning(chat, record, saved, start(saved));
+		for (const { record, saved } of all) {
+			if (saved) continue;
 			const { id, runId, toolCallId, handle, label, role, own, run, sessionId } = record;
 			const held = readHeldSubagent(chat.dir, sessionId);
 			const begin = held ? start(held) : { error: "what it was to do could not be read" };
@@ -561,6 +593,168 @@ export class SubagentDesk {
 		chat.changed();
 	}
 
+	private adoptRunning(chat: SubagentChat, record: SubagentRecord, saved: RunningSubagent, begin: HeldSubagentStart | { error: string }): void {
+		const { id, runId, toolCallId, handle, label, role, own, run, sessionId, startedAt } = record;
+		if ("error" in begin) {
+			const work = this.workOnDisk(chat, sessionId, saved.began);
+			this.record(chat.dir, record, { ...recordFacts(record), outcome: "interrupted", error: cutOff(begin.error, work), usage: NO_USAGE, durationMs: saved.workedMs, queuedMs: saved.queuedMs, notRun: [], toolCalls: work.toolCalls }, work.said, false);
+			dropRunningSubagent(chat.dir, sessionId);
+			return;
+		}
+		appendLedger(chat.dir, { type: "subagent-taken", at: new Date(this.deps.now()).toISOString(), id, pid: process.pid, instance: DEV3_INSTANCE });
+		const approvals = newFlag();
+		setFlag(approvals, Number(begin.approvals));
+		const contextLimits = begin.routes.contextLimits(saved.route.accountId);
+		const child = this.child({
+			chat, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}), route: saved.route, task: run ? agentMessages(saved.request.prompt).join("\n\n") : saved.request.prompt, taskTruncated: saved.taskTruncated, startedAt, wallMs: saved.wallMs, routes: begin.routes, spawn: saved.spawn, lease: null, approvals,
+			request: { ...saved.request, ...(contextLimits ? { contextLimits } : {}), ...begin.request, sessionDir: join(chat.dir, SUBAGENT_DIR), approvals, liveConfirmMs: this.deps.liveConfirmMs() },
+		});
+		Object.assign(child, { resumed: saved, messages: saved.messages, began: saved.began, workedMs: saved.workedMs, queuedMs: saved.queuedMs, toolCalls: saved.toolCalls } satisfies Partial<LiveChild>);
+		this.chats.set(chat.key, [...this.of(chat.key), child]);
+	}
+
+	/** What a child ended with, read at once: only for one that does not go on. */
+	private workOnDisk(chat: SubagentChat, sessionId: string, began: string): SubagentWork {
+		try {
+			const file = findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), sessionId);
+			return subagentWork(file ? readFileSync(file, "utf8") : "", began);
+		} catch {
+			return subagentWork("", began);
+		}
+	}
+
+	/** The child as the next dev3 would go on with it. */
+	private snapshot(child: LiveChild): Omit<RunningSubagent, "format" | "request"> & { request: HarnessTurnRequest } {
+		const ran = child.clockAt === undefined ? 0 : performance.now() - child.clockAt;
+		const worktree = child.request.cwd ? worktreeIdentity(child.request.cwd) : undefined;
+		return {
+			spawn: child.spawn, route: child.route as SubagentRoute, taskTruncated: child.taskTruncated, request: child.request, began: child.began as string, since: new Date().toISOString(),
+			...(worktree ? { worktree } : {}), wallMs: Math.max(0, Math.round(child.wallMs - ran)), workedMs: Math.round(child.workedMs + ran), queuedMs: child.queuedMs ?? 0, toolCalls: child.toolCalls,
+			messages: child.messages.filter((message) => !message.read), losses: child.losses, ...(child.again !== undefined ? { again: child.again } : {}),
+		};
+	}
+
+	/** Its record beside its session. Without a new one it goes on from the last, or is told of as interrupted; `must`: neither will do. */
+	private keepRunning(child: LiveChild, must = false): void {
+		try {
+			// Not at work again yet: what it goes on from stays, with the messages that came since.
+			keepRunningSubagent(child.chat.dir, child.resumed && !child.sent ? { ...child.resumed, request: child.request, messages: child.messages } : this.snapshot(child));
+		} catch (error) {
+			if (must) throw error;
+			log.warn("What a subagent is at could not be kept", { chat: child.chat.key.slice(0, 8), error: String(error) });
+		}
+	}
+
+	private clock(child: LiveChild, runs: boolean): void {
+		const now = performance.now();
+		if (child.clockAt !== undefined) {
+			child.workedMs += now - child.clockAt;
+			child.wallMs -= now - child.clockAt;
+		}
+		child.clockAt = runs ? now : undefined;
+	}
+
+	/** Its worker stands after a complete batch, and goes on with `next`. */
+	private onBatch(child: LiveChild, leaf: string, next: () => void): void {
+		this.clock(child, false);
+		const go = () => {
+			this.clock(child, true);
+			next();
+		};
+		if (!this.pause(child, go, () => this.point(child, leaf))) go();
+	}
+
+	/** It has answered and waits for commands of its own, which a restart ends: nothing is lost by standing still here. */
+	private pauseWaiting(child: LiveChild): void {
+		const { worker } = child;
+		if (!child.awaits || child.paused || !worker) return;
+		this.clock(child, false);
+		const go = () => {
+			this.clock(child, true);
+			worker.suspend(child.id, false);
+		};
+		if (!this.pause(child, go, () => ({ waits: true }), true)) this.clock(child, true);
+		else if (child.paused) worker.suspend(child.id, true);
+	}
+
+	private pause(child: LiveChild, go: () => void, point: () => Pick<RunningSubagent, "planned" | "waits">, waits = false): boolean {
+		const { chat, lease } = child;
+		if (!lease || child.paused || child.stop) return false;
+		const over = Promise.withResolvers<void>();
+		let saved = false;
+		child.paused = { waits, thaw: () => {}, over: over.promise };
+		const thaw = chat.pause(lease, () => {
+			saved = true;
+			try {
+				keepRunningSubagent(chat.dir, { ...this.snapshot(child), ...point() });
+			} catch (error) {
+				// The restart goes on: its record of being at work stands, and the next dev3 reads its session as after a crash.
+				log.warn("A subagent's step could not be saved for the restart", { chat: chat.key.slice(0, 8), error: String(error) });
+			}
+		}, (again) => {
+			child.paused = undefined;
+			child.lease = again;
+			if (!child.stop) {
+				if (saved) this.keepRunning(child);
+				go();
+			}
+			over.resolve();
+		});
+		if (!thaw) {
+			child.paused = undefined;
+			return false;
+		}
+		if (child.paused) child.paused.thaw = thaw;
+		return true;
+	}
+
+	/** The exact step, as a chat's: only the worker of the next dev3 says whether the session still stands there. */
+	private point({ chat, id, request, worker }: LiveChild, leaf: string): Pick<RunningSubagent, "planned"> {
+		const file = findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), request.sessionId);
+		const worktree = worktreeIdentity(request.cwd);
+		if (!file || !worktree || !worker?.piVersion) throw new Error("no session, worktree or engine to go on from");
+		syncFile(file);
+		const { size } = statSync(file);
+		return { planned: { format: 1, runId: id, leaf, file: sessionDigest(file, size), size, binding: "", worktree, piVersion: worker.piVersion, steers: [], steerDigest: "" } };
+	}
+
+	/** What a child that goes on starts from; or its end, when it had answered or cannot go on. */
+	private async resume(child: LiveChild, saved: RunningSubagent): Promise<{ more: Partial<HarnessTurnRequest>; again?: string } | { end: HarnessTurnResult }> {
+		const { chat, id, request } = child;
+		const known = [...child.messages];
+		const found = await subagentResume(chat.dir, { ...saved, messages: known }, {
+			cwd: request.cwd, foreignCode: request.foreignCode,
+			commandEnds: async () => {
+				const reply = await chat.commands?.call({ id, sessionId: request.sessionId, direct: () => false }, { action: "next" });
+				return reply?.ok ? reply.text : "";
+			},
+		});
+		if (found.how === "refused") return { end: await this.notResumed(child, saved, found.why) };
+		// Its parent may have written meanwhile.
+		child.messages = child.messages.filter((message) => found.messages.includes(message) || !known.includes(message));
+		child.toolCalls = found.toolCalls;
+		if (found.how === "done") return { end: { ...unstarted(id, "settled"), lastText: found.answer } };
+		child.losses = saved.planned || saved.waits || saved.quit ? 0 : saved.losses + 1;
+		child.wallMs = found.wallMs;
+		return found;
+	}
+
+	private async notResumed(child: LiveChild, saved: RunningSubagent, why: string): Promise<HarnessTurnResult> {
+		const file = findHarnessSessionFile(join(child.chat.dir, SUBAGENT_DIR), child.request.sessionId);
+		const work = subagentWork(file ? await readFile(file, "utf8").catch(() => "") : "", saved.began);
+		child.toolCalls = work.toolCalls;
+		return { ...unstarted(child.id, "interrupted", cutOff(why, work)), lastText: work.said };
+	}
+
+	/** The end of a child that went on: its last worker knew only its own part of the run. */
+	private async whole(child: LiveChild, result: HarnessTurnResult): Promise<HarnessTurnResult> {
+		const { chat, request, resumed } = child;
+		if (!resumed) return result;
+		const file = result.sessionFile ?? findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), request.sessionId) ?? undefined;
+		const said = result.outcome === "settled" || result.lastText || !file ? result.lastText : subagentWork(await readFile(file, "utf8").catch(() => ""), resumed.began).said;
+		return { ...result, ...(file ? { sessionFile: file } : {}), lastText: said, usage: await this.storedUsage(chat, { sessionId: request.sessionId, run: child.run, route: child.route }) };
+	}
+
 	/** The one place a child starts working. Null: its account failed before it began, so it waits for another route. */
 	private async run(child: LiveChild): Promise<HarnessTurnResult | null> {
 		const { role, own, label, toolCallId, routes } = child;
@@ -574,29 +768,48 @@ export class SubagentDesk {
 		for (let attempt = 1; ; attempt++) {
 			let result: HarnessTurnResult;
 			try {
+				const resume = child.resumed && (await this.resume(child, child.resumed));
+				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
+				if (resume && "end" in resume) return this.whole(child, resume.end);
 				const opened = await routes.open(route, role, own);
-				if (child.stop) return unstarted(child.id, "aborted");
+				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
 				// One that goes on keeps its account, so there is nothing to choose.
-				if (!opened.ok && opened.routeAgain && attempt === 1 && !child.run) {
+				if (!opened.ok && opened.routeAgain && attempt === 1 && !child.run && !child.resumed) {
 					this.routeAgain(child, route);
 					return null;
 				}
 				if (!opened.ok) {
 					child.problem = opened.problem;
-					return unstarted(child.id, "error", opened.message);
+					return this.whole(child, unstarted(child.id, "error", opened.message));
 				}
 				const { worker } = opened;
 				child.worker = worker;
 				if (attempt === 1) started();
+				const more = resume?.more ?? {};
+				const inSession = !!(more.planned || more.continuation || more.goOn);
 				// The worker that never took it took no message either.
-				const missed = child.messages.splice(0);
-				if (missed.length) child.request = { ...child.request, prompt: [child.request.prompt, ...missed.map((each) => each.text)].join("\n\n") };
+				const missed = inSession ? [] : child.messages.splice(0);
+				let request: HarnessTurnRequest = { ...child.request, ...more };
+				if (missed.length) request = { ...request, prompt: [request.prompt, ...missed.map((each) => each.text)].join("\n\n") };
+				if (resume?.again !== undefined) {
+					child.again = request.prompt;
+					child.resumed = { ...(child.resumed as RunningSubagent), again: request.prompt };
+				} else if (!inSession) child.request = request;
+				if (resume && Object.keys(more).length) request = { ...request, subagent: { ...request.subagent, role, continues: true } };
 				child.sent = true;
-				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child), this.commands(child), child.request.terminal ? child.chat.terminal?.call : undefined);
+				this.clock(child, true);
+				if (resume || missed.length) this.keepRunning(child);
+				const turn = worker.runTurn(request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, (leaf, next) => this.onBatch(child, leaf, next), undefined, undefined, undefined, undefined, this.imageGen(child), this.commands(child), child.request.terminal ? child.chat.terminal?.call : undefined);
+				if (inSession) for (const { id, text } of child.messages) worker.steer(child.id, { id, text, from: "agent" });
+				result = await turn;
+				// Its worker went while it stood still: nothing is lost, and it goes on after the restart, or here once that is off.
+				await child.paused?.over;
+				this.clock(child, false);
+				child.awaits = false;
 				// Stopped or out of time: what it started does not outlive it.
 				await child.chat.commands?.end(child.id);
 			} catch (error) {
-				return unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error));
+				return this.whole(child, unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error)));
 			}
 			if (this.refusedAtStart(child, route, result)) {
 				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
@@ -606,26 +819,47 @@ export class SubagentDesk {
 				this.routeAgain(child, route);
 				return null;
 			}
+			const lost = !child.stop && result.outcome === "interrupted" && (result.stopCause === "worker-stopped" || result.stopCause === "unresponsive-worker");
 			// Its worker was being recycled and never took it: a fresh one does.
-			if (attempt > 1 || child.stop || result.promptSent !== false || result.stopCause !== "worker-stopped") return result;
+			if (lost && result.promptSent === false && attempt === 1) {
+				child.sent = false;
+				continue;
+			}
+			// Its process died under it: it goes on from its session, once, as a chat's turn does.
+			if (!lost || result.promptSent === false || child.regained || !isOwnHarnessEnabled()) return this.whole(child, result);
+			child.regained = true;
+			child.resumed = { ...this.snapshot(child), format: 1 };
+			child.sent = false;
 		}
 	}
 
 	/** Its account failed before it did anything: back to finding one that can. */
 	private routeAgain(child: LiveChild, route: SubagentRoute): void {
-		Object.assign(child, { state: "setup", routing: false, route: undefined, beganAt: undefined, sent: false, worker: undefined });
+		dropRunningSubagent(child.chat.dir, child.request.sessionId);
+		Object.assign(child, { state: "setup", routing: false, route: undefined, queuedMs: undefined, sent: false, worker: undefined });
 		child.spawn = { ...child.spawn, queued: route };
 		child.chat.changed();
 	}
 
 	/** The account Auto took turned away its very first request, so another subscription may do it from the start. */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
-		return outcome === "error" && !!route.auto && !child.stop && !child.run && child.toolCalls === 0 && failure?.phase === "before-reply" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
+		return outcome === "error" && !!route.auto && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
 	}
 
-	private commands({ chat, id, request, running }: LiveChild) {
+	private commands(child: LiveChild) {
+		const { chat, id, request, running } = child;
 		const { commands } = chat;
-		return commands && ((call: HarnessCommandCall) => commands.call({ id, sessionId: request.sessionId, direct: (toolCallId) => running.has(toolCallId) }, call));
+		return commands && (async (call: HarnessCommandCall) => {
+			const reply = await commands.call({ id, sessionId: request.sessionId, direct: (toolCallId) => running.has(toolCallId) }, call);
+			if (call.action !== "next") return reply;
+			// On record as told from here on: until its session has it, only this does.
+			if (reply.ok && reply.text) {
+				child.again = reply.text;
+				this.keepRunning(child);
+			}
+			if (child.paused?.waits) await child.paused.over;
+			return reply;
+		});
 	}
 
 	/** A worker's `image_gen` call goes to the chat's own host: one journal, one setting. */
@@ -642,6 +876,10 @@ export class SubagentDesk {
 	/** The child's own tool calls, each field checked before it reaches a view. */
 	private onEvent(child: LiveChild, event: HarnessEvent): void {
 		if (event.type === USAGE_LIMITS_EVENT) return child.noteUsage?.(event);
+		if (event.type === SUBAGENT_CONFIRM_WAIT) {
+			child.awaits = event.waiting === true && event.commands === true;
+			return this.pauseWaiting(child);
+		}
 		if (event.type === STEER_DELIVERED) {
 			const message = child.messages.find((each) => each.id === event.steerId);
 			if (message) message.read = true;
@@ -649,7 +887,7 @@ export class SubagentDesk {
 		}
 		// A call codemode makes inside the child's own is not stored with the child either (review 2571 W3).
 		const toolCallId = typeof event.parentToolCallId === "string" ? null : text(event.toolCallId);
-		if (event.type === SUBAGENT_CONFIRM_WAIT || !toolCallId) return;
+		if (!toolCallId) return;
 		const subagentId = child.id;
 		if (event.type === "tool_execution_start") {
 			const name = text(event.toolName) ?? "tool";
@@ -728,7 +966,13 @@ export class SubagentDesk {
 			child.settingUp.abort();
 		}
 		for (const child of queued) void this.finish(child, unstarted(child.id, "aborted"));
-		for (const child of wanted) if (child.state === "running") child.worker?.abort(child.id, this.limits.abortGraceMs);
+		for (const child of wanted) {
+			if (child.state !== "running") continue;
+			// Someone wanted it over: a dev3 that dies now does not go on with it.
+			dropRunningSubagent(child.chat.dir, child.request.sessionId);
+			child.worker?.abort(child.id, this.limits.abortGraceMs);
+			child.paused?.thaw();
+		}
 		wanted[0]?.chat.changed();
 		return wanted.length;
 	}
@@ -742,8 +986,7 @@ export class SubagentDesk {
 		const { chat } = child;
 		child.progress.close();
 		this.asked(child);
-		const now = performance.now();
-		const beganAt = child.beganAt ?? now;
+		this.clock(child, false);
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
 		const settled = result.outcome === "settled";
 		if (deadline && !child.stop) {
@@ -766,14 +1009,15 @@ export class SubagentDesk {
 			...(settled ? {} : child.stop ? { stopCause: child.stop.cause } : deadline ? { stopCause: deadline } : {}),
 			...(result.error && !settled ? { error: clip(result.error, 2_000) } : {}), ...(result.failure && !settled ? { failure: result.failure } : {}),
 			usage: result.usage ?? NO_USAGE,
-			durationMs: Math.round(now - beganAt),
-			queuedMs: Math.round(beganAt - child.queuedAt),
+			durationMs: Math.round(child.workedMs),
+			queuedMs: child.queuedMs ?? Math.round(performance.now() - child.queuedAt),
 			notRun: (result.parked ?? []).map((call) => ({ name: call.name, summary: call.summary, gated: call.gated })),
 			toolCalls: child.toolCalls,
 		};
 		try {
 			this.record(chat.dir, { sessionId: child.request.sessionId, run: child.run }, details, result.lastText, child.stop?.quiet === true);
 			dropHeldSubagent(chat.dir, child.request.sessionId);
+			dropRunningSubagent(chat.dir, child.request.sessionId);
 		} catch (error) {
 			// Its start stays on record with nothing at work behind it: the next look at the chat ends it as interrupted.
 			log.error("A subagent's result could not be stored", { chat: chat.key.slice(0, 8), error: String(error) });
@@ -842,8 +1086,8 @@ export class SubagentDesk {
 	}
 
 	/**
-	 * Ends, as interrupted, the children whose dev3 is gone. They are never started again by dev3: nobody knows what they
-	 * already did. Safe at any time and from any dev3, as the first record that ends a child wins.
+	 * Ends, as interrupted, the children whose dev3 is gone and which nothing on record lets go on: an older dev3 ran
+	 * them, or someone had stopped them. Safe at any time and from any dev3, as the first record that ends a child wins.
 	 */
 	reconcile(chat: SubagentChat): Promise<void> {
 		const running = this.reconciling.get(chat.key);
@@ -853,9 +1097,9 @@ export class SubagentDesk {
 		return run;
 	}
 
-	/** Children at work when their dev3 went: what {@link reconcile} would end. */
+	/** Children at work when their dev3 went, with no record to go on from: what {@link reconcile} would end. */
 	dead(chat: SubagentChat): SubagentRecord[] {
-		return this.gone(chat).filter((child) => !isSubagentHeld(chat.dir, child.sessionId));
+		return this.gone(chat).filter((child) => !goesOnHere(chat.dir, child));
 	}
 
 	/** Children on record whose dev3 is gone. */
@@ -872,15 +1116,17 @@ export class SubagentDesk {
 			if (!this.dead(chat).some((each) => each.id === child.id)) continue;
 			const { sessionId } = child;
 			const file = findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), sessionId);
+			const work = this.workOnDisk(chat, sessionId, child.startedAt);
 			this.record(chat.dir, child, {
 				...recordFacts(child), ...(file ? { sessionFile: relative(chat.dir, file) } : {}),
-				outcome: "interrupted", error: "dev3 exited while it worked, and did not start it again", usage, durationMs: 0, queuedMs: 0, notRun: [],
-			}, "", false);
+				outcome: "interrupted", error: cutOff("no record of its state was left", work), usage, durationMs: 0, queuedMs: 0, notRun: [], toolCalls: work.toolCalls,
+			}, work.said, false);
+			dropRunningSubagent(chat.dir, sessionId);
 		}
 		if (found.length) chat.changed();
 	}
 
-	private async storedUsage(chat: SubagentChat, child: SubagentRecord): Promise<SubagentDetails["usage"]> {
+	private async storedUsage(chat: SubagentChat, child: Pick<SubagentRecord, "sessionId" | "run" | "route">): Promise<SubagentDetails["usage"]> {
 		try {
 			const read = await readHarnessUsage(join(chat.dir, SUBAGENT_DIR), child.sessionId);
 			const earlier = readLedger(chat.dir).flatMap((record) => (child.run && record.type === "subagent-ended" && record.details.sessionFile?.includes(child.sessionId) ? [record.details.usage] : []));
@@ -902,6 +1148,10 @@ export class SubagentDesk {
 		return again.length + told.length + restarts.length > 0;
 	}
 }
+
+const goesOnHere = (dir: string, { id, sessionId }: SubagentRecord) => isSubagentKept(dir, sessionId, id) || isSubagentHeld(dir, sessionId);
+/** What its parent reads of one that does not go on. */
+const cutOff = (why: string, work: SubagentWork) => `dev3 ended while it worked, and it did not go on: ${why}. ${workDone(work)}`;
 
 const sameChoice = (one: SubagentKind["choice"] = null, other: SubagentKind["choice"]) => one?.model.provider === other?.model.provider && one?.model.id === other?.model.id && one?.thinkingLevel === other?.thinkingLevel;
 /** The user's own switch, shared with the child's worker from here on. */
