@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type Dispatch } from "react";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { extractRepoName, hasGitWorkflow } from "../../shared/types";
-import type { AutoConfigureKey, AutoConfigureResult, BoardCopyOffer, GitInitOffer, Project } from "../../shared/types";
+import type { AddProjectFailure, AutoConfigureKey, AutoConfigureResult, BoardCopyOffer, FirstVersionPlan, GitInitOffer, Project } from "../../shared/types";
 import { claudeFolderLabel, type ClaudeFolderNotice } from "../../shared/claude-folder-notice";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
@@ -13,6 +13,7 @@ import { openFolderPicker, openFolderPickerMulti } from "../folder-picker";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import PlainFolderDialog, { type PlainFolder, type PlainFolderAnswer, type PlainFolderQuestion } from "./PlainFolderDialog";
 import ProjectSpacesField, { applyDeferredSpaces, type DeferredSpaces } from "./ProjectSpacesField";
 import { ToggleSwitch } from "./project-settings/fields";
 
@@ -20,6 +21,10 @@ const AUTO_CONFIGURE_LABELS = {
 	setupScript: "addProject.autoConfigSetup",
 	devScript: "addProject.autoConfigDev",
 } as const satisfies Record<AutoConfigureKey, TranslationKey>;
+
+type AddOutcome =
+	| { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice }
+	| AddProjectFailure;
 
 interface AddProjectModalProps {
 	dispatch: Dispatch<AppAction>;
@@ -58,9 +63,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 	const [browsing, setBrowsing] = useState(false);
 	const [initializing, setInitializing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// Picked folders that are not git repositories, offered as gitless projects.
-	const [plainFolders, setPlainFolders] = useState<string[]>([]);
-	const [addingPlain, setAddingPlain] = useState(false);
+	const [plainQuestion, setPlainQuestion] = useState<PlainFolderQuestion & { answer: (answer: PlainFolderAnswer | null) => void } | null>(null);
 	const [cloneOutput, setCloneOutput] = useState<string[]>([]);
 	const [pendingSpaces, setPendingSpaces] = useState<DeferredSpaces>({
 		spaceIds: initialSpaceIds ?? [],
@@ -115,47 +118,95 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 	const displayName = repoName.trim() || inferredName;
 	const targetPath = cloneBaseDir && displayName ? `${cloneBaseDir}/${displayName}` : "";
 
-	/** Ask before dev3 touches a folder that has files, spelling out what changes and what does not. */
-	function confirmGitInit(offer: GitInitOffer): Promise<boolean> {
-		const keep = offer.placeholder === "keep";
-		const plan = offer.mode === "init"
-			? t(keep ? "addProject.gitInit.planInitEmpty" : "addProject.gitInit.planInit")
-			: t(keep ? "addProject.gitInit.planFirstCommitEmpty" : "addProject.gitInit.planFirstCommit");
-		const parts = [offer.path, plan];
-		// A commit-less repo may already track or stage files, so "untracked" would be a promise we cannot keep.
-		if (offer.mode === "first-commit") parts.push(t("addProject.gitInit.existingRepo"));
-		else if (offer.existingEntries > 0) parts.push(t.plural("addProject.gitInit.existing", offer.existingEntries));
+	/** Ask how agents should use folders git keeps nothing of. `null` means the user backed out. */
+	function askPlainFolders(folders: PlainFolder[], changed: boolean): Promise<PlainFolderAnswer | null> {
+		const controller = new AbortController();
+		pendingConfirmRef.current = controller;
+		return new Promise((resolve) => {
+			const answer = (value: PlainFolderAnswer | null) => {
+				pendingConfirmRef.current = null;
+				setPlainQuestion(null);
+				resolve(value);
+			};
+			controller.signal.addEventListener("abort", () => answer(null));
+			setPlainQuestion({ folders, changed, answer });
+		});
+	}
+
+	/** A repository without a commit has nothing to copy yet; say what the first one would hold. */
+	function confirmFirstCommit(offer: GitInitOffer): Promise<boolean | string> {
 		const controller = new AbortController();
 		pendingConfirmRef.current = controller;
 		return confirm({
-			title: t("addProject.gitInit.title"),
-			message: parts.join("\n\n"),
-			confirmLabel: t(offer.mode === "init" ? "addProject.gitInit.confirm" : "addProject.gitInit.confirmFirstCommit"),
+			title: t("addProject.firstCommit.title"),
+			message: [
+				offer.path,
+				t(offer.placeholder === "keep" ? "addProject.firstCommit.planEmpty" : "addProject.firstCommit.plan"),
+				t("addProject.firstCommit.existing"),
+			].join("\n\n"),
+			confirmLabel: t("addProject.firstCommit.confirm"),
+			alternativeAction: { label: t.plural("plainFolder.direct", 1), value: "direct" },
 			signal: controller.signal,
 		}).finally(() => {
 			if (pendingConfirmRef.current === controller) pendingConfirmRef.current = null;
 		});
 	}
 
-	/**
-	 * Settle an add attempt that came back with a git-init offer: confirm, then
-	 * initialize in place. `null` means the user declined and nothing changed.
-	 */
-	async function initAfterConfirm(offer: GitInitOffer, withAutoConfigure: boolean): Promise<
-		{ ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string } | null
-	> {
-		if (!(await confirmGitInit(offer))) return null;
-		const result = await api.request.initAndAddProject({
-			path: offer.path,
-			initNonEmpty: true,
+	function requestAdd(path: string, withGitWorkflow: boolean, withAutoConfigure: boolean): Promise<AddOutcome> {
+		return api.request.addProject({
+			path,
+			...(withGitWorkflow ? {} : { gitWorkflow: false }),
 			...(withAutoConfigure ? { autoConfigure: true } : {}),
 			...(boardCopy ? { boardCopy: true } : {}),
 		});
-		if (result.ok) {
-			const key = offer.mode === "init" ? "addProject.gitInit.success" : "addProject.gitInit.successFirstCommit";
-			toast.success(t(key, { name: result.project.name }), { source: "dashboard" });
-		}
+	}
+
+	function requestInit(path: string, withAutoConfigure: boolean, plan?: FirstVersionPlan): Promise<AddOutcome> {
+		return api.request.initAndAddProject({
+			path,
+			initNonEmpty: true,
+			...(plan ? { firstVersionPlanId: plan.id } : {}),
+			...(withAutoConfigure ? { autoConfigure: true } : {}),
+			...(boardCopy ? { boardCopy: true } : {}),
+		});
+	}
+
+	async function settleFirstCommit(offer: GitInitOffer, withAutoConfigure: boolean): Promise<AddOutcome> {
+		const choice = await confirmFirstCommit(offer);
+		if (choice === "direct") return requestAdd(offer.path, false, withAutoConfigure);
+		if (!choice) return { ok: false, error: t("addProject.firstCommit.declined") };
+		const result = await requestInit(offer.path, withAutoConfigure);
+		if (result.ok) toast.success(t("addProject.firstCommit.success", { name: result.project.name }), { source: "dashboard" });
 		return result;
+	}
+
+	/** Settle every folder git keeps nothing of with one question. `null`: the user backed out, nothing changed. */
+	async function settlePlainFolders(
+		folders: PlainFolder[],
+		withAutoConfigure: boolean,
+		settled: (folder: string, result: AddOutcome) => Promise<void>,
+	): Promise<boolean> {
+		let waiting = folders;
+		for (let changed = false; waiting.length > 0; changed = true) {
+			const answer = await askPlainFolders(waiting, changed);
+			if (!answer) return false;
+			const again: PlainFolder[] = [];
+			for (const folder of waiting) {
+				const plan = answer.kind === "git" ? answer.plans.find((candidate) => candidate.path === folder.path) : undefined;
+				const result = await (plan ? requestInit(folder.path, withAutoConfigure, plan) : requestAdd(folder.path, false, withAutoConfigure))
+					.catch((err): AddOutcome => ({ ok: false, error: String(err) }));
+				if (!result.ok && result.planChanged) {
+					again.push(folder);
+					continue;
+				}
+				if (result.ok && plan) {
+					toast.success(t.plural("plainFolder.saved", plan.files.length, { name: result.project.name }), { source: "dashboard" });
+				}
+				await settled(folder.path, result);
+			}
+			waiting = again;
+		}
+		return true;
 	}
 
 	async function toggleAutoConfigure() {
@@ -296,87 +347,62 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 		</div>
 	);
 
-	// Adds each folder in turn; the caller decides what the dialog does next.
-	async function addFolders(folders: string[], withGitWorkflow: boolean) {
+	async function announceAdded(result: Extract<AddOutcome, { ok: true }>, source: "local" | "init") {
+		dispatch({ type: "addProject", project: result.project });
+		reportAutoConfigured(result.project, result.autoConfigured);
+		reportStorageKeptHome(result.project, result.storageKeptHome);
+		reportClaudeFolder(result.project, result.claudeFolder);
+		await offerBoardCopyRestore(result.project, result.boardCopyOffer);
+		void applyPendingSpaces(result.project.id);
+		trackEvent("project_added", { source });
+		posthog.capture("project_added", { source });
+	}
+
+	// Adds each folder in turn, then asks once about all the folders git keeps nothing of.
+	async function addFolders(folders: string[]) {
 		const added: Project[] = [];
-		const plain: string[] = [];
+		const plain: PlainFolder[] = [];
 		const errors: string[] = [];
+		const settle = async (folder: string, result: AddOutcome) => {
+			if (result.ok) {
+				added.push(result.project);
+				await announceAdded(result, "local");
+			} else {
+				errors.push(`${folder}: ${result.error}`);
+			}
+		};
 		for (const folder of folders) {
 			// The backend names the project - see the addProject RPC comment.
 			try {
-				const first = await api.request.addProject({
-					path: folder,
-					...(withGitWorkflow ? {} : { gitWorkflow: false }),
-					...(autoConfigure ? { autoConfigure: true } : {}),
-					...(boardCopy ? { boardCopy: true } : {}),
-				});
-				// Declining `git init` on a plain folder still leaves the gitless offer.
-				const result = !first.ok && first.gitInit
-					? (await initAfterConfirm(first.gitInit, autoConfigure)) ?? (first.notGitRepo ? first : { ok: false as const, error: t("addProject.gitInit.declined") })
-					: first;
-				if (result.ok) {
-					dispatch({ type: "addProject", project: result.project });
-					reportAutoConfigured(result.project, result.autoConfigured);
-					reportStorageKeptHome(result.project, "storageKeptHome" in result ? result.storageKeptHome : undefined);
-					reportClaudeFolder(result.project, "claudeFolder" in result ? result.claudeFolder : undefined);
-					if ("boardCopyOffer" in result) await offerBoardCopyRestore(result.project, result.boardCopyOffer);
-					added.push(result.project);
-					void applyPendingSpaces(result.project.id);
-					trackEvent("project_added", { source: "local" });
-					posthog.capture("project_added", { source: "local" });
-				} else if ("notGitRepo" in result && result.notGitRepo) {
-					plain.push(folder);
-				} else {
-					errors.push(`${folder}: ${result.error}`);
-				}
+				const first = await requestAdd(folder, gitWorkflow, autoConfigure);
+				if (!first.ok && first.notGitRepo) plain.push({ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo });
+				else await settle(folder, !first.ok && first.gitInit ? await settleFirstCommit(first.gitInit, autoConfigure) : first);
 			} catch (err) {
 				errors.push(`${folder}: ${String(err)}`);
 			}
 		}
-		return { added, plain, errors };
-	}
-
-	async function handleAddPlainFolders() {
-		if (addingPlain) return;
-		setAddingPlain(true);
-		setError(null);
-		const { errors } = await addFolders(plainFolders, false);
-		setAddingPlain(false);
-		if (errors.length === 0) onClose();
-		else setError(errors.join("\n"));
+		const backedOut = !(await settlePlainFolders(plain, autoConfigure, settle));
+		return { added, errors, backedOut };
 	}
 
 	async function handleBrowseLocal() {
 		if (browsing) return;
 		setError(null);
-		setPlainFolders([]);
 		setBrowsing(true);
 		try {
 			const folders = await openFolderPickerMulti();
 			if (!folders || folders.length === 0) return;
 
-			const { added, plain, errors } = await addFolders(folders, gitWorkflow);
-			// Conversation import needs a worktree, so only git-workflow projects get the offer.
-			const reportAdded = () => {
-				const gitAdded = added.filter(hasGitWorkflow);
-				if (gitAdded.length > 0) onGitProjectsAdded?.(gitAdded);
-			};
-
-			if (plain.length > 0) {
-				// Stay open: the plain folders still wait on the user's answer.
-				setPlainFolders(plain);
-				reportAdded();
-				for (const err of errors) toast.error(err, { source: "dashboard" });
-			} else if (errors.length === 0) {
-				onClose();
-				reportAdded();
-			} else if (added.length > 0) {
-				onClose();
-				reportAdded();
-				for (const err of errors) toast.error(err, { source: "dashboard" });
+			const { added, errors, backedOut } = await addFolders(folders);
+			if (backedOut || (errors.length > 0 && added.length === 0)) {
+				if (errors.length > 0) setError(errors.join("\n"));
 			} else {
-				setError(errors.join("\n"));
+				onClose();
+				for (const err of errors) toast.error(err, { source: "dashboard" });
 			}
+			// Conversation import needs a worktree, so only git-workflow projects get the offer.
+			const gitAdded = added.filter(hasGitWorkflow);
+			if (gitAdded.length > 0) onGitProjectsAdded?.(gitAdded);
 		} catch (err) {
 			setError(String(err));
 		} finally {
@@ -400,22 +426,20 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 		if (!folder) return;
 		setInitializing(true);
 		try {
-			const first = await api.request.initAndAddProject({ path: folder, ...(boardCopy ? { boardCopy: true } : {}) });
-			const result = !first.ok && first.gitInit
-				? (await initAfterConfirm(first.gitInit, false)) ?? { ok: false as const, error: t("addProject.gitInit.declined") }
-				: first;
-			if (result.ok) {
-				dispatch({ type: "addProject", project: result.project });
-				reportStorageKeptHome(result.project, result.storageKeptHome);
-				reportClaudeFolder(result.project, result.claudeFolder);
-				await offerBoardCopyRestore(result.project, result.boardCopyOffer);
-				void applyPendingSpaces(result.project.id);
-				trackEvent("project_added", { source: "init" });
-				posthog.capture("project_added", { source: "init" });
+			const finish = async (_folder: string, result: AddOutcome) => {
+				if (!result.ok) {
+					setError(result.error);
+					return;
+				}
+				await announceAdded(result, "init");
 				onClose();
-				onGitProjectsAdded?.([result.project]);
+				if (hasGitWorkflow(result.project)) onGitProjectsAdded?.([result.project]);
+			};
+			const first: AddOutcome = await api.request.initAndAddProject({ path: folder, ...(boardCopy ? { boardCopy: true } : {}) });
+			if (!first.ok && (first.notGitRepo || first.gitInit?.mode === "init")) {
+				await settlePlainFolders([{ path: folder, canUseGit: !!first.gitInit, insideRepo: first.insideRepo }], false, finish);
 			} else {
-				setError(result.error);
+				await finish(folder, !first.ok && first.gitInit ? await settleFirstCommit(first.gitInit, false) : first);
 			}
 		} catch (err) {
 			setError(String(err));
@@ -579,7 +603,6 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 							setGitWorkflow(!gitWorkflow);
 							// Clone and New make git repositories, so a folder without git is picked locally.
 							setActiveTab("local");
-							setPlainFolders([]);
 							setError(null);
 						}}
 					/>
@@ -641,25 +664,6 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 						>
 							{browsing ? t("addProject.adding") : t("addProject.browseBtn")}
 						</button>
-						{plainFolders.length > 0 && (
-							<div className="bg-raised border border-edge rounded-xl px-3 py-2.5 space-y-2" role="status">
-								<p className="text-fg-2 text-sm">{t.plural("addProject.notGitRepo", plainFolders.length)}</p>
-								<ul className="space-y-0.5">
-									{plainFolders.map((folder) => (
-										<li key={folder} className="text-fg text-xs font-mono truncate streamer-private" title={folder}>{folder}</li>
-									))}
-								</ul>
-								<p className="text-fg-3 text-xs">{t("addProject.notGitRepoHint")}</p>
-								<button
-									type="button"
-									onClick={() => void handleAddPlainFolders()}
-									disabled={addingPlain}
-									className="secondary-lift px-3 py-1.5 bg-raised border border-edge rounded-xl text-fg-2 text-sm hover:border-edge-active hover:text-fg transition-colors disabled:opacity-40"
-								>
-									{addingPlain ? t("addProject.adding") : t("addProject.addWithoutGit")}
-								</button>
-							</div>
-						)}
 					</div>
 				) : activeTab === "init" ? (
 					<div className="space-y-3">
@@ -805,6 +809,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 					)}
 				</div>
 			</div>
+			{plainQuestion && <PlainFolderDialog question={plainQuestion} onAnswer={plainQuestion.answer} />}
 		</div>
 	);
 }

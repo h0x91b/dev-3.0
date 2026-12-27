@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { GitInitOffer, Project, Space, SpacesFile } from "../shared/types";
+import type { AddProjectFailure, Project, Space, SpacesFile } from "../shared/types";
 import type { ClaudeFolderNotice } from "../shared/claude-folder-notice";
 import { extractRepoName, spacesOfProject } from "../shared/types";
 import {
@@ -134,12 +134,15 @@ function requireFolder(path: string, what: string): string {
 	return withoutTrailingSlash(path);
 }
 
-function gitInitAdvice(offer: GitInitOffer): string {
+function plainFolderAdvice(failure: AddProjectFailure, path: string): string {
+	const plain = "Pass --no-git-workflow to add it as a plain folder: tasks work on its files directly and share the folder. dev3 keeps no older version of them.";
+	if (failure.insideRepo) return `${failure.error}. ${plain}`;
+	if (!failure.gitInit) return failure.notGitRepo ? `${failure.error}. ${plain}` : failure.error;
 	const placeholder = "a first commit holding only a placeholder .dev3/README.md";
-	const plain = "Or pass --no-git-workflow to add it as a plain folder: tasks then share it, with no worktree or branch each.";
-	return offer.mode === "init"
-		? `${offer.path} is not a git repository. Pass --init to run git init there and make ${placeholder}; nothing already in the folder is committed. ${plain}`
-		: `${offer.path} is a git repository with no commits yet, so task worktrees cannot be created. Commit first, or pass --init to make ${placeholder}; anything you staged stays staged. ${plain}`;
+	const unseen = "Tasks then work in copies made from commits, so they do not see your existing files until you commit them.";
+	return failure.gitInit.mode === "init"
+		? `${path} is not a git repository. ${plain} Or pass --init to run git init there and make ${placeholder}. ${unseen}`
+		: `${path} is a git repository with no commits yet. Commit first, or pass --init to make ${placeholder}; anything you staged stays staged. ${unseen} ${plain}`;
 }
 
 async function existingOutcome(project: Project): Promise<ProjectRegistrationResult> {
@@ -183,7 +186,7 @@ export async function registerProject(
 	const result = params.init
 		? await appHandlers.initAndAddProject({ path, name, initNonEmpty: true })
 		: await appHandlers.addProject({ path, name, ...(params.noGitWorkflow ? { gitWorkflow: false } : {}) });
-	if (!result.ok) throw new Error(result.gitInit ? gitInitAdvice(result.gitInit) : result.error);
+	if (!result.ok) throw new Error(plainFolderAdvice(result, path));
 	return finishRegistration(result.project, params, result.claudeFolder);
 }
 

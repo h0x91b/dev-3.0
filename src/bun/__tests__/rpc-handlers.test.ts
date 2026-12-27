@@ -92,9 +92,9 @@ vi.mock("../data", () => ({
 }));
 
 vi.mock("../git-init-in-place", () => ({
-	IGNORED_FOLDER_JUNK: new Set([".DS_Store", "Thumbs.db", ".localized"]),
 	probeGitInit: vi.fn(async () => null),
 	initGitInPlace: vi.fn(),
+	untrackingParentRepo: vi.fn(async () => null),
 }));
 
 vi.mock("../git", () => ({
