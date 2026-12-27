@@ -65,8 +65,8 @@ describe("signing in to AWS for chats whose session ended", () => {
 		expect(started.map(({ command }) => command)).toEqual([["/bin/aws", "sso", "login", "--profile", "bedrock"], ["/bin/aws", "sso", "login", "--profile", "other"]]);
 		started[0].end(0);
 		await vi.waitFor(() => expect(resumed).toEqual(["a", "b"]));
-		expect(host.state("bedrock")).toBeNull();
-		expect(host.state("other")).toMatchObject({ phase: "running" });
+		expect(host.state("bedrock", "run-a")).toBeNull();
+		expect(host.state("other", "run-c")).toMatchObject({ phase: "running" });
 	});
 
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
@@ -88,7 +88,7 @@ describe("signing in to AWS for chats whose session ended", () => {
 		await vi.waitFor(() => expect(started).toHaveLength(2));
 		expect(started[1].command.slice(-1)).toEqual(["--no-browser"]);
 		started[1].print(DEVICE);
-		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "running", onHost: false, url: "https://corp.invalid/device?user_code=ABCD-EFGH", code: "ABCD-EFGH" }));
+		await vi.waitFor(() => expect(host.state("bedrock", "run-a")).toEqual({ phase: "running", onHost: false, url: "https://corp.invalid/device?user_code=ABCD-EFGH", code: "ABCD-EFGH" }));
 		started[1].end(0);
 		await vi.waitFor(() => expect(resumed).toEqual(["a"]));
 	});
@@ -98,15 +98,15 @@ describe("signing in to AWS for chats whose session ended", () => {
 		await host.start(chat("a"), "bedrock", true);
 		host.cancel("bedrock");
 		expect(started[0].killed).toBe(true);
-		expect(host.state("bedrock")).toBeNull();
+		expect(host.state("bedrock", "run-a")).toBeNull();
 		await host.start(chat("a"), "bedrock", true);
 		started[1].end(1);
-		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error: "failed" }));
+		await vi.waitFor(() => expect(host.state("bedrock", "run-a")).toEqual({ phase: "failed", error: "failed" }));
 		await host.start(chat("a"), "bedrock", true);
-		await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error: "timeout" }));
+		await vi.waitFor(() => expect(host.state("bedrock", "run-a")).toEqual({ phase: "failed", error: "timeout" }));
 		expect(started[2].killed).toBe(true);
 		await host.start(chat("a"), "static", true);
-		expect(host.state("static")).toEqual({ phase: "failed", error: "no-sso-profile" });
+		expect(host.state("static", "run-a")).toEqual({ phase: "failed", error: "no-sso-profile" });
 		expect(started).toHaveLength(3);
 		expect(resumed).toEqual([]);
 	});
@@ -129,11 +129,11 @@ describe("signing in to AWS for chats whose session ended", () => {
 			const { host, started } = signIns({ limitMs });
 			await host.sessionEnded(chat("a"), "bedrock", false);
 			if (error === "failed") started[0].end(1);
-			await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error }));
+			await vi.waitFor(() => expect(host.state("bedrock", "run-a")).toEqual({ phase: "failed", error }));
 			for (const next of ["b", "c", "a"]) await host.sessionEnded(chat(next), "role", false);
 			expect(started).toHaveLength(1);
-			// Every card still says why no page opened.
-			expect(host.state("bedrock")).toEqual({ phase: "failed", error });
+			// The reply it was for keeps the reason; no sign-in failed for the others.
+			expect([host.state("bedrock", "run-a"), host.state("role", "run-b")]).toEqual([{ phase: "failed", error }, null]);
 			await host.start(chat("b"), "bedrock", true);
 			expect(started).toHaveLength(2);
 		}
@@ -154,12 +154,11 @@ describe("signing in to AWS for chats whose session ended", () => {
 		answer(3);
 		await next;
 		expect(started).toHaveLength(1);
-		const alone = signIns();
-		await alone.host.start(chat("a"), "bedrock", true);
-		alone.started[0].end(1);
-		await vi.waitFor(() => expect(alone.host.state("bedrock")).toMatchObject({ phase: "failed" }));
-		await alone.host.sessionEnded(chat("a"), "bedrock", true);
-		expect(alone.host.state("bedrock")).toBeNull();
+		await host.start(chat("a"), "bedrock", true);
+		started[1].end(1);
+		await vi.waitFor(() => expect(host.state("bedrock", "run-a")).toMatchObject({ phase: "failed" }));
+		await host.sessionEnded({ ...chat("a"), runId: "run-a2" }, "bedrock", true);
+		expect(host.state("bedrock", "run-a2")).toBeNull();
 	});
 
 	it("offers only the sign-in's own link, not one named in another notice", () => {

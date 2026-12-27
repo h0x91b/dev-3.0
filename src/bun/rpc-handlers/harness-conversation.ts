@@ -1006,14 +1006,14 @@ export const harnessConversationHandlers = {
 	},
 	async getAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<AwsSignInState | null> {
 		const { accountId } = await awsSignInChat(params);
-		return accountId ? awsSignIns.state(accountId) : null;
+		return accountId ? awsSignIns.state(accountId, params.runId) : null;
 	},
 	async startAwsSignIn(params: { projectId: string; taskId: string; runId: string; onHost: boolean }): Promise<AwsSignInState | null> {
 		const { task, accountId } = await awsSignInChat(params);
 		if (!accountId || !harnessTaskTakesMessages(task)) return null;
 		const { projectId, taskId, runId } = params;
 		await awsSignIns.start({ projectId, taskId, runId }, accountId, params.onHost === true);
-		return awsSignIns.state(accountId);
+		return awsSignIns.state(accountId, runId);
 	},
 	async cancelAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<null> {
 		const { accountId } = await awsSignInChat(params);

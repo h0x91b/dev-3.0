@@ -51,6 +51,8 @@ export interface AwsSignInDeps {
 interface Login {
 	state: AwsSignInState;
 	process?: LoginProcess;
+	/** The replies that waited for it when it failed, by run id. */
+	failedFor?: Set<string>;
 }
 
 export class AwsSignIns {
@@ -77,20 +79,16 @@ export class AwsSignIns {
 		return { key: `${file}\n${login ? login.session : `profile ${name}`}`, login, configFile };
 	}
 
-	state(accountId: string): AwsSignInState | null {
-		return this.logins.get(this.target(accountId).key)?.state ?? null;
+	/** What the card of reply `runId` shows: a failure only where that reply waited for the sign-in that failed. */
+	state(accountId: string, runId: string): AwsSignInState | null {
+		const login = this.logins.get(this.target(accountId).key);
+		return login && (login.state.phase === "running" || login.failedFor?.has(runId)) ? login.state : null;
 	}
 
 	/** A reply just ended on this. The sign-in opens by itself where the user is there to finish it, as in a terminal agent. */
 	async sessionEnded(chat: AwsSignInChat, accountId: string, again: boolean): Promise<void> {
 		const { key } = this.target(accountId);
 		this.waiting.set(chat.taskId, { ...chat, key });
-		// An earlier sign-in's failure says nothing about this one, unless another chat still waits on it.
-		const shared = [...this.waiting].some(([taskId, other]) => taskId !== chat.taskId && other.key === key);
-		if (!shared && this.logins.get(key)?.state.phase === "failed") {
-			this.logins.delete(key);
-			this.deps.changed();
-		}
 		// A reply that went on and failed the same way must not open one window after another.
 		if (again || this.declined.has(key) || !this.deps.hasBrowser()) return;
 		const idle = await this.deps.userIdleSeconds();
@@ -117,6 +115,7 @@ export class AwsSignIns {
 		const fail = (error: AwsSignInError) => {
 			if (this.logins.get(key) !== entry) return;
 			entry.state = { phase: "failed", error };
+			entry.failedFor = new Set([...this.waiting.values()].filter((other) => other.key === key).map(({ runId }) => runId));
 			// The other two open no page: trying again only says what is missing.
 			if (error === "failed" || error === "timeout") this.declined.add(key);
 			this.deps.changed();
