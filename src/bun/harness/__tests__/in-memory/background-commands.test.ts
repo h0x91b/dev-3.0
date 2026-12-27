@@ -39,7 +39,7 @@ describe("who ends a background command", () => {
 
 	it("is dev3 when the task closes or the message that started it is edited", () => {
 		expect(out.close).toEqual({ atClose: { running: [], ended: 1 }, runs: 1 });
-		expect(out.edit).toEqual({ stopped: ["serve"], stored: [], active: [], results: [], runs: 2 });
+		expect(out.edit).toEqual({ refused: { error: "RestartSealedError", stopped: [], active: ["serve:running"] }, stopped: ["serve"], stored: [], active: [], results: [], runs: 2 });
 	});
 });
 

@@ -332,16 +332,22 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { early, answered: /child heard .*/.exec(answered)?.[0], started: it.runner.specs.length, ownNotices: it.count("command-started") };
 	},
 
-	/** An edit of the message that started it: it stops, and the new branch never hears of it. */
+	/** An edit of the message that started it: it stops, and the new branch never hears of it. One a restart refuses stops nothing. */
 	async edit() {
 		const it = chat("edit", (step, messages) => (messages.some((message) => message.text.includes("edited")) ? { text: "new branch" } : idles(step, messages)));
 		await it.send();
 		await it.quiet(1);
 		const { messages } = await it.view();
-		await it.conversations.edit(project, it.task, messages.find((message) => message.role === "user")!.id, "P:edit edited");
+		const edit = () => it.conversations.edit(project, it.task, messages.find((message) => message.role === "user")!.id, "P:edit edited");
+		const other = it.gate.hold("another chat's work");
+		it.gate.requestRestart({ source: "update", perform: async () => ({ restarting: true }) });
+		const refused = { error: await edit().then(() => null, (error: Error) => error.name), stopped: [...it.runner.stopped], active: await it.active() };
+		it.gate.cancel();
+		other.release();
+		await edit();
 		await it.quiet(2);
 		await settle();
-		return { stopped: it.runner.stopped, stored: it.stored(), active: await it.active(), results: await it.results(), runs: it.ends() };
+		return { refused, stopped: it.runner.stopped, stored: it.stored(), active: await it.active(), results: await it.results(), runs: it.ends() };
 	},
 
 	/** dev3 died with a command at work: the next one says so once, with what its log holds, and never that it finished. */
