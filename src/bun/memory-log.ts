@@ -1,13 +1,11 @@
 /**
- * Every five minutes, what dev3's process holds and whose it is: a night of these lines tells a leak in the app's own
+ * Every five minutes, what a process of dev3 holds and whose it is: a night of these lines tells a leak in the app's own
  * heap from idle chat workers and from native memory. Between them a jump is logged within ten seconds, so the lines
  * around it say what ran. Local log only. See decisions/2026/12/26/native-memory-after-a-burst.md.
  */
-import { harnessWorkerHeapsMb } from "./harness/runner";
 import { createLogger } from "./logger";
 import { bindThreadScheduling } from "./thread-scheduling";
 
-const log = createLogger("app-memory");
 const INTERVAL_MS = 5 * 60_000;
 const FIRST_MS = 60_000;
 const JUMP_CHECK_MS = 10_000;
@@ -62,12 +60,14 @@ async function bindAllocatorLive(): Promise<() => number | null> {
 
 let started = false;
 
-export function startMemoryLog(): void {
+/** `workerHeapsMb`: of the chat workers in this process alone. The harness process logs its own under its own `tag`. */
+export function startMemoryLog(workerHeapsMb: () => number[], tag = "app-memory"): void {
 	if (started) return;
 	started = true;
+	const log = createLogger(tag);
 	void Promise.all([bindThreadScheduling(), bindAllocatorLive()]).then(([scheduling, allocatorLive]) => {
 		const footprintMb = () => scheduling?.footprintMb() ?? null;
-		const facts = (footprint: number | null) => memoryFacts(footprint, process.memoryUsage(), harnessWorkerHeapsMb(), process.uptime(), allocatorLive());
+		const facts = (footprint: number | null) => memoryFacts(footprint, process.memoryUsage(), workerHeapsMb(), process.uptime(), allocatorLive());
 		const tick = () => log.info("sample", facts(footprintMb()));
 		setTimeout(tick, FIRST_MS).unref?.();
 		setInterval(tick, INTERVAL_MS).unref?.();

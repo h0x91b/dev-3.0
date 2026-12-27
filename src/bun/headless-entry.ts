@@ -62,7 +62,7 @@ import { scheduleBrokenUploadCleanup } from "./uploaded-files";
 import { startMemoryLog } from "./memory-log";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
-import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner";
+import { configureHarnessRuntime, harnessWorkerHeapsHereMb, harnessWorkerHeapsMb } from "./harness/runner";
 
 const log = createLogger("headless");
 writeLogOffThread();
@@ -575,7 +575,7 @@ startSelfUpdateWatch((name, payload) => {
 
 scheduleStartupHostImagePrune();
 scheduleBrokenUploadCleanup();
-startMemoryLog();
+startMemoryLog(harnessWorkerHeapsHereMb);
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──
 startRateLimitMonitor((name, payload) => {

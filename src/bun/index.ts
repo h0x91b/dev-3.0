@@ -36,7 +36,7 @@ import {
 import { loadSettings, loadSettingsSync } from "./settings";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
-import { configureHarnessRuntime, harnessWorkerHeapsMb } from "./harness/runner";
+import { configureHarnessRuntime, harnessWorkerHeapsHereMb, harnessWorkerHeapsMb } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -506,7 +506,7 @@ configureFreezeDiagnostics({
 applyFreezeDiagnosticsSetting(loadSettingsSync().freezeDiagnosticsEnabled === true);
 // Local page-memory log for h0x91b/dev-3.0#2370 — macOS only, never leaves the machine.
 void startPageMemorySampler();
-startMemoryLog();
+startMemoryLog(harnessWorkerHeapsHereMb);
 
 // --- Application Menu ---
 
@@ -711,7 +711,7 @@ await startRemoteAccessServerGuarded({
 // Agents live in this process: a hidden window must not slow them down.
 void disableAppNap();
 
-// Diagnostic: log whenever the Bun event loop is blocked for >500ms.
+// Diagnostic: log whenever the Bun event loop is blocked for 200 ms or more.
 // Silent during normal operation — only fires on stalls (e.g. accidental
 // sync I/O, GC pauses, runaway regex).
 startLoopMonitor(threadScheduling);

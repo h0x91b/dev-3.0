@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 import { createLogger } from "../logger";
-import type { HarnessWorkerNote } from "./account-worker";
+import { logStall } from "../loop-monitor";
+import type { HarnessWorkerNote, HarnessWorkerStall } from "./account-worker";
 import type { HarnessSessionCost } from "./protocol";
 
 const log = createLogger("harness-worker");
@@ -48,6 +49,10 @@ export const logWorkerStarted = (accountId: string, workers: number, maximum: nu
 
 export const logSessionOpened = ({ taskId, runId }: { taskId: string; runId: string }, { bytes, ...cost }: HarnessSessionCost): void =>
 	log.info("Opened a dev3 Agent session", { taskId: taskId.slice(0, 8), runId: runId.slice(0, 8), sessionMb: Math.round(bytes / 100_000) / 10, ...cost });
+
+/** Beside the app's own stall lines, under this tag: which chats waited, and for what. */
+export const logWorkerStall = ({ accountId, report, from, to, loadingCode, chats }: HarnessWorkerStall): void =>
+	logStall(log, { ...report, account: anonymousAccount(accountId), ...(loadingCode ? { loadingCode } : {}), load: Math.round(loadavg()[0] ?? 0), chats: chats.map((chat) => ({ ...chat, taskId: chat.taskId.slice(0, 8), runId: chat.runId.slice(0, 8) })) }, from, to);
 
 /** One worker's log; made with the worker, so each silence is measured from its own start. */
 export function workerHealthLog(): (note: HarnessWorkerNote) => void {
