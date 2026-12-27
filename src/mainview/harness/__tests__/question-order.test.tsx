@@ -6,9 +6,11 @@ import { DecisionDock } from "../DecisionDock";
 
 vi.mock("../../rpc", () => ({ api: { request: {} }, isElectrobun: false }));
 
+let news = false;
+const decided = { count: 2, card: <p>own decisions</p> };
 const dock = (...questions: [string, TaskPriority][]) => (
 	<I18nProvider>
-		<DecisionDock taskId="t" decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
+		<DecisionDock taskId="t" decided={news ? decided : null} decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
 	</I18nProvider>
 );
 const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
@@ -24,4 +26,15 @@ it("moves no tab under the pointer when a more serious question arrives, and tak
 	view.rerender(dock(["urgent", "P1"], ["b", "P3"]));
 	expect(tabs()).toEqual(["P1urgent", "P3b"]);
 	expect(front()).toBe("P1urgent");
+});
+
+it("never opens what the coordinator decided itself, not even once nothing waits", () => {
+	news = true;
+	const view = render(dock(["a", "P3"]));
+	expect(tabs()).toEqual(["P3a", "Decided for you · 2"]);
+	view.rerender(dock());
+	expect(screen.queryByText("own decisions")).not.toBeVisible();
+	fireEvent.click(screen.getByTestId("decided-chip"));
+	expect(screen.getByText("own decisions")).toBeVisible();
+	news = false;
 });

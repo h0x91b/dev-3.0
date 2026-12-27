@@ -21,11 +21,11 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		expect(isGatedTool("read_terminal", "/some/extension.ts")).toBe(true);
 	});
 
-	it("lets only dev3's own topic tools run without an approval, and only in their turn", () => {
-		for (const name of ["manage_topic", "settle_question"]) {
-			expect(isGatedTool(name, "<inline:dev3-topics>")).toBe(false);
+	it("lets only dev3's own topic and decision tools run without an approval, and only in their turn", () => {
+		for (const [name, extension] of [["manage_topic", "dev3-topics"], ["settle_question", "dev3-topics"], ["report_decision", "dev3-own-decisions"]]) {
+			expect(isGatedTool(name, `<inline:${extension}>`)).toBe(false);
 			expect(isGatedTool(name, "/some/extension.ts")).toBe(true);
-			expect(runsOnlyInItsTurn(name, "<inline:dev3-topics>")).toBe(true);
+			expect(runsOnlyInItsTurn(name, `<inline:${extension}>`)).toBe(true);
 		}
 	});
 });

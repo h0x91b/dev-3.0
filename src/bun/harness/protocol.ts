@@ -454,7 +454,7 @@ export type WorkerToHost =
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessCardCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
 	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
-	/** A `manage_topic` or `settle_question` call; the host answers with `topic-reply`. */
+	/** A `manage_topic`, `settle_question` or `report_decision` call; the host answers with `topic-reply`. */
 	| { type: "topic"; runId: string; callId: string; call: HarnessTopicCall }
 	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */
 	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall }

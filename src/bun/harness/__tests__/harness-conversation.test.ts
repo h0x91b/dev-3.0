@@ -1631,6 +1631,39 @@ describe("a coordinator's topics", () => {
 	const ask = () => askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: ["Yes", "No"], wait: false, context: "The fix is done.", task: 4 });
 	const asked = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).questions?.open ?? [];
 
+	it("keeps a decision the coordinator made itself through a restart, asks once to undo it, and takes none the user was shown", async () => {
+		const deps = (taskWatch?: unknown) => ({ turnContext: async () => ({ topics: true, ...(taskWatch ? { taskWatch } : {}) }) as never, hasTopics: () => true, boardTask: async ({ seq }: { seq: number }) => (seq === 4 ? { seq, title: "Ship the fix" } : null) });
+		const { conversations } = service(deps({ call: async () => ({}) }), undefined, null, { endMessage: reply });
+		const decide = (question: string, about = 4) => topicTo({ action: "decided", toolCallId: "c", decision: { question, options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", task: about } });
+		await conversations.send(project, task, "work");
+		await ask();
+		expect(await decide("open the  PR?")).toMatchObject({ ok: false, error: expect.stringContaining("theirs to decide") });
+		expect(await decide("Split it?", 99)).toMatchObject({ ok: false });
+		expect(await decide("Split it?")).toMatchObject({ ok: true });
+		const [made] = conversations.ownDecisions(project, task);
+		expect(made).toMatchObject({ question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", task: { seq: 4, title: "Ship the fix" } });
+
+		const undos = await Promise.all([1, 2].map(() => conversations.undoDecision(project, task, made.id, "Undo it, please")));
+		expect(undos).toEqual([{ asked: true }, { asked: false }]);
+		expect(steered.map(({ text }) => text)).toEqual(["Undo it, please"]);
+		takeSteer(steered[0].id);
+		conversations.seeDecisions(project, task, made.id);
+		release();
+		await ended(1);
+
+		await conversations.restart(project, task, "again");
+		expect((await conversations.conversation(project, task)).questions.decided).toEqual({ unseen: [], unseenCount: 0, total: 1, undoAsked: 1 });
+		expect(conversations.ownDecisions(project, task)).toHaveLength(1);
+
+		const plain = service(deps());
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1));
+		release();
+		await ended(2);
+		await plain.conversations.send(project, task, "more");
+		expect(await decide("Rename it?")).toMatchObject({ ok: false });
+		release();
+	});
+
 	it("opens a topic for the user's message and copies the run's reply into it", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "Fix the build");

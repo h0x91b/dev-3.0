@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 import type { TaskPriority } from "../../shared/types";
 import PriorityBadge from "../components/PriorityBadge";
+import { TOUCH_TARGET } from "./touch-target";
 import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
@@ -29,6 +30,8 @@ export const SUBAGENT_SETUP_DECISION = "subagents";
 /** Before the id of an own subagent the agent proposed. */
 export const KIND_PROPOSAL_DECISION = "subagent-kind:";
 export const PAYMENT_DECISION = "payment";
+/** What the coordinator settled itself: news, never a decision that waits. */
+const DECIDED_TAB = "decided";
 export const questionDecision = (id: string): string => `question:${id}`;
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
@@ -45,7 +48,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === DECIDED_TAB ? "check-check" : decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();
@@ -108,9 +111,10 @@ export function DecisionMarker({ taskId, count, onInView }: { taskId: string; co
 /**
  * The decisions a dev3 conversation waits on, above its composer so none scrolls away: one at a time, a tab
  * each when several wait. Cards that wait out of sight in the chat share it, on one line. Never dismissed and never focused on its own; answering one moves focus to the next,
- * or to the composer when none is left.
+ * or to the composer when none is left. `decided`, what the coordinator settled itself, is always last and opens only
+ * by the user's press; with no decision left it is one small closed chip.
  */
-export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; onEmpty: () => void }) {
+export function DecisionDock({ taskId, decisions: ordered, away, decided, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; decided?: { count: number; card: ReactNode } | null; onEmpty: () => void }) {
 	const t = useT();
 	const id = useId();
 	const { shown: decisions, hold } = useSteadyOrder(ordered, (decision) => decision.key);
@@ -126,7 +130,8 @@ export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { ta
 	const focusInside = useRef(false);
 	const root = useRef<HTMLElement>(null);
 	const keys = decisions.map((decision) => decision.key);
-	const active = picked !== null && keys.includes(picked) ? picked : (keys[0] ?? null);
+	if (decided) keys.push(DECIDED_TAB);
+	const active = picked !== null && keys.includes(picked) ? picked : (decisions[0]?.key ?? null);
 	const keyList = keys.join("\n");
 	useEffect(() => {
 		const box = scroller.current;
@@ -152,7 +157,8 @@ export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { ta
 		const back = () => {
 			const box = root.current;
 			if (document.visibilityState === "hidden" || !box || box.matches(":hover") || box.contains(document.activeElement)) return;
-			setPicked(null);
+			// With nothing waiting, an opened "Decided for you" stays as the user left it.
+			setPicked((before) => (docked.current.some((key) => key !== DECIDED_TAB) ? null : before));
 		};
 		window.addEventListener("focus", back);
 		return () => window.removeEventListener("focus", back);
@@ -195,19 +201,42 @@ export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { ta
 		else onEmpty();
 	});
 
-	if (decisions.length === 0 && !away) return null;
+	if (decisions.length === 0 && !away && !decided) return null;
+	const tabs = [...decisions, ...(decided ? [{ key: DECIDED_TAB, label: t("harness.decidedCount", { count: String(decided.count) }), card: decided.card, priority: undefined }] : [])];
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-		const last = decisions.length - 1;
-		const to = event.key === "ArrowRight" ? (index + 1) % decisions.length : event.key === "ArrowLeft" ? (index + last) % decisions.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
+		const last = tabs.length - 1;
+		const to = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + last) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
 		if (to < 0) return;
 		event.preventDefault();
-		const next = decisions[to];
+		const next = tabs[to];
 		setPicked(next.key);
 		root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(next.key)}"]`)?.focus();
 	};
-	const tabbed = decisions.length > 1;
+	const tabbed = decisions.length > 0 && tabs.length > 1;
+	const tab = (index: number) => {
+		const decision = tabs[index];
+		const selected = decision.key === active;
+		return (
+			<button
+				key={decision.key}
+				type="button"
+				role="tab"
+				id={`${id}-tab-${index}`}
+				aria-selected={selected}
+				aria-controls={`${id}-panel-${index}`}
+				tabIndex={selected ? 0 : -1}
+				data-decision-tab={decision.key}
+				className={`${FOCUS_RING} ${decision.key === DECIDED_TAB || decision.key === APPROVAL_DECISION ? "shrink-0" : `${decided ? "min-w-20" : "min-w-28"} max-w-72`} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${decision.key === DECIDED_TAB ? `bg-raised ${selected ? "border-edge-active font-medium text-fg" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}` : selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
+				onClick={() => setPicked(decision.key)}
+				onKeyDown={(event) => onTabKey(event, index)}
+			>
+				{decision.priority ? <PriorityBadge priority={decision.priority} /> : <DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />}
+				<span className="min-w-0 truncate">{decision.label}</span>
+			</button>
+		);
+	};
 	const waiting = decisions.length + (away?.count ?? 0);
-	const height = decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
+	const height = active === DECIDED_TAB || decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
 	return (
 		<section
 			ref={root}
@@ -232,43 +261,33 @@ export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { ta
 			}}
 		>
 			{away?.urgent && away.line}
-			{decisions.length > 0 && <>
+			{tabs.length > 0 && <>
+			{decided && decisions.length === 0 ? (
+				<button type="button" aria-expanded={active === DECIDED_TAB} className={`${FOCUS_RING} ${TOUCH_TARGET} flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-edge px-2.5 py-0.5 text-xs text-fg-2 transition-colors hover:border-edge-active hover:text-fg`} onClick={() => setPicked(active === DECIDED_TAB ? null : DECIDED_TAB)} data-testid="decided-chip">
+					<DecisionIcon decisionKey={DECIDED_TAB} className="size-3.5 shrink-0" />
+					{t("harness.decidedCount", { count: String(decided.count) })}
+					<HarnessIcon name="chevron-right" className={`size-3 transition-transform duration-150 ${active === DECIDED_TAB ? "rotate-90" : ""}`} />
+				</button>
+			) : (
 			<div className="flex min-w-0 shrink-0 items-center gap-3 [container-type:inline-size]">
 				<h3 className="flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
 					<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
 					{waiting > 1 ? t("harness.dockTitleCount", { count: String(waiting) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (
-					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">
-						{decisions.map((decision, index) => {
-							const selected = decision.key === active;
-							return (
-								<button
-									key={decision.key}
-									type="button"
-									role="tab"
-									id={`${id}-tab-${index}`}
-									aria-selected={selected}
-									aria-controls={`${id}-panel-${index}`}
-									tabIndex={selected ? 0 : -1}
-									data-decision-tab={decision.key}
-									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-28 max-w-72"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
-									onClick={() => setPicked(decision.key)}
-									onKeyDown={(event) => onTabKey(event, index)}
-								>
-									{decision.priority ? <PriorityBadge priority={decision.priority} /> : <DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />}
-									<span className="min-w-0 truncate">{decision.label}</span>
-								</button>
-							);
-						})}
+					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 p-0.5">
+						<div role="presentation" className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">{decisions.map((_, index) => tab(index))}</div>
+						{/* Outside what scrolls: always in sight, and never over a question. */}
+						{decided && tab(tabs.length - 1)}
 					</div>
 				)}
 				<span className="hidden min-w-0 shrink text-xs text-fg-2 [@container(min-width:38rem)]:inline" data-testid="harness-dock-hint">
 					{t("harness.dockHint")}
 				</span>
 			</div>
+			)}
 			<div ref={scroller} onScroll={measure} data-covered={covered || undefined} className="group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px]" data-testid="harness-dock-scroll">
-			{decisions.map((decision, index) => (
+			{tabs.map((decision, index) => (
 				<div
 					key={decision.key}
 					data-decision-panel={decision.key}

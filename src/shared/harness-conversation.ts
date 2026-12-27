@@ -641,6 +641,35 @@ export interface HarnessQuestion {
 export interface HarnessQuestions {
 	open: HarnessQuestion[];
 	settled: HarnessSettledQuestion[];
+	/** Absent in a chat whose agent never settled anything itself. */
+	decided?: HarnessOwnDecisions;
+}
+
+/** A decision a coordinator made itself, kept as the question it was. Never the user's word. */
+export interface HarnessOwnDecision {
+	id: string;
+	at: string;
+	question: string;
+	options: string[];
+	/** Indexes into `options`. */
+	chosen: number;
+	/** What the task that asked advised. */
+	recommended?: number;
+	why: string;
+	/** The task that asked, as it was called then. */
+	task?: { seq: number; title: string };
+	seen?: true;
+	/** The user asked the agent to undo it. Whether it did is said in the chat. */
+	undoAskedAt?: string;
+}
+
+/** What the user has not seen yet, newest first, and how much there is in all: the rest is read with `getHarnessDecisions`. */
+export interface HarnessOwnDecisions {
+	/** At most the newest thirty of `unseenCount`. */
+	unseen: HarnessOwnDecision[];
+	unseenCount: number;
+	total: number;
+	undoAsked: number;
 }
 
 /** What dev3 told the agent about one of its questions, delivered as a message. */

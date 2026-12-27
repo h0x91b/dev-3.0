@@ -1,6 +1,6 @@
 # Human attention is the scarcest resource: question priority and coordinator autonomy
 
-Status on 2026-12-27: the direction is decided. **Built: question priority** (see below). Everything about autonomy is not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
+Status on 2026-12-27: the direction is decided. **Built: question priority, and the list of what a coordinator decided itself** (see below). The setting that says how much it may decide is not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
 
 ## Context
 
@@ -34,14 +34,22 @@ Rules that already exist and stay: a recommended option is marked, never picked;
 - **Nothing moves under the pointer** (`useSteadyOrder`): what arrives while it rests on the list goes to the end. The question in front stays until it is answered, or until the person comes back to the window with neither pointer nor focus in the bar; then the first in order is in front.
 - **Telemetry** counts by the priority the agent gave (`src/shared/attention-report.ts`).
 
+## Built: "Decided for you"
+
+- **`report_decision`** (`src/bun/harness/decision-tool.ts`), for a coordinator's primary dev3 Agent chat only. It stores a full question: the options, what the asking task advised, what was taken, why, when, and which task asked, with the title it had then.
+- **The history is kept.** `decision-made` records are read from the whole ledger, so they outlive a restarted conversation, a compaction and the task they were about. "Seen" clears the list; the Session panel keeps every entry, and each opens to the options not taken.
+- **Placed by the maintainer: the last tab of the question bar.** It never opens by itself, also not after the last question is answered. With no question open it is one small closed chip. It raises no badge and no notification, and leaves the card where it is.
+- **"Ask to undo" sends the person's own message** and marks the entry as asked, not as undone: dev3 cannot revert the work, and the agent says in the chat what it could.
+- **A question the person was shown is refused** (`askedBefore`): the same words, open, withdrawn or answered. Rephrased, it gets through; only the tool text forbids that.
+- **It is never a grant.** The tool result tells the coordinator to pass it on as its own decision.
+- **Not stored yet: under which setting it was made.** That comes with the setting. Until then the tool text carries the default: only what is easy to undo and about how, not what.
+
 ## Proposed, not confirmed
 
 - **Three autonomy levels.** "Ask me everything". "Settle the details", the default: easy to undo and about how, so nothing the person would see or feel. "Settle almost everything": reversible product choices too.
 - **What stays with the person at every level** unless they gave an explicit word: money, deleting data, releases, merging somebody else's pull request, security and access, anything that cannot be undone. Autonomy is not a permission: it grants no push, merge or publication, and existing explicit grants work as before.
-- **"Decided for you" entries** say what and why, with an undo that asks the agent to revert and says so, and "Ask me next time", which records an explicit rule the person can see and remove. Such a rule can only make the coordinator ask more, never less.
+- **"Ask me next time"** on a "Decided for you" entry records an explicit rule the person can see and remove. Such a rule can only make the coordinator ask more, never less.
 - **"Accept the recommendations"** on a sheet: one press takes every recommended answer the person has seen. Risky items and items the agent is unsure about are excluded, stand first and are answered by hand.
-- **A question the person has already been shown stays theirs.** Raising the autonomy, or withdrawing the question, does not let the coordinator settle it.
-- **A coordinator's own decision is never passed on as the person's word.** A child task may act on it, but it is no grant for anything reserved to the person.
 - **The board override belongs to dev3's own data, not to `.dev3/config.json`:** a repository, or an agent editing it, must not be able to raise the autonomy.
 
 ## One system with the profile and the response style
@@ -70,6 +78,7 @@ The profile may learn because a wrong guess costs one badly worded answer. The a
 - **"Depends on" links between questions:** a second structure to show, explain and keep correct, for what asking later already solves.
 - **A percent slider for autonomy:** nobody can say what 70% allows. A few named levels can be described.
 - **A global inbox for all boards:** one more place to visit, and it bypasses the coordinator, who can make a question unnecessary.
+- **Other places for "Decided for you":** a message in the chat scrolls away among the others; a section of the side panel is out of sight when the panel is closed.
 - **Deciding when the person does not answer:** turns absence into consent.
 - **A menu to change a question's priority:** answering takes less time than sorting.
 - **Learning the limit from past answers:** see above. It also moves without the person noticing.

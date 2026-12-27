@@ -2,6 +2,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import PriorityBadge from "../components/PriorityBadge";
+import { OwnDecisionHistory } from "../harness/OwnDecisions";
 import { useSteadyOrder } from "../harness/useSteadyOrder";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
@@ -103,6 +104,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} topics={topics} />
 				)}
 				{waitsOnUser && since}
+				{conversation?.questions.decided && <OwnDecisionHistory decided={conversation.questions.decided} projectId={task.projectId} taskId={taskId} />}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
 				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
 			</div>
