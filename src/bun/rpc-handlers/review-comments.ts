@@ -11,6 +11,7 @@ import {
 	type ReviewComment,
 	type ReviewReplyAuthor,
 } from "../../shared/review";
+import { countPassage } from "../attention-counts";
 import * as data from "../data";
 import { getPushMessage, log } from "./shared";
 
@@ -55,7 +56,13 @@ async function deleteReviewComment(params: { taskId: string; projectId: string; 
 }
 
 async function markReviewCommentsSent(params: { taskId: string; projectId: string; commentIds: string[] }): Promise<Task> {
-	return mutateReview(params, "markReviewCommentsSent", (current) => markSent(current, params.commentIds));
+	let aboutPassages = 0;
+	const task = await mutateReview(params, "markReviewCommentsSent", (current) => {
+		aboutPassages = (current ?? []).filter((comment) => comment.anchor.kind === "chat-text" && !comment.sentAt && params.commentIds.includes(comment.id)).length;
+		return markSent(current, params.commentIds);
+	});
+	countPassage("chat", aboutPassages);
+	return task;
 }
 
 async function resolveReviewComment(params: { taskId: string; projectId: string; commentId: string; by: ReviewReplyAuthor; reply?: string }): Promise<Task> {

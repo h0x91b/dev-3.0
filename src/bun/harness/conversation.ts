@@ -2897,7 +2897,7 @@ export class HarnessConversations {
 	 * The user opens a discussion on text they selected in a stored reply. The reply must be on the conversation's active
 	 * branch; the thread is recorded before anything is sent, and the same `messageId` twice opens it once.
 	 */
-	async discuss(project: StorageProject & { id: string }, task: ConversationTask, params: { anchor: unknown; text: unknown; messageId: unknown }): Promise<{ discussionId: string }> {
+	async discuss(project: StorageProject & { id: string }, task: ConversationTask, params: { anchor: unknown; text: unknown; messageId: unknown }): Promise<{ discussionId: string; /** False for a repeated send of one that is there already. */ started: boolean }> {
 		const anchor = checkedAnchor(params.anchor);
 		const text = checkedDiscussionText(params.text);
 		const notice = checkedMessageId(params.messageId);
@@ -2911,12 +2911,12 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		if (harnessSessionId(task.id, records) !== sessionId) throw new Error("That reply is no longer part of this conversation");
 		const opened = records.find((record): record is Extract<LedgerRecord, { type: "discussion-opened" }> => record.type === "discussion-opened" && record.notice === notice);
-		if (opened) return { discussionId: opened.id };
+		if (opened) return { discussionId: opened.id, started: false };
 		if (discussionThreads(records).filter((thread) => thread.anchor).length >= MAX_DISCUSSIONS) throw new Error(`A conversation holds at most ${MAX_DISCUSSIONS} discussions`);
 		const id = newDiscussionId(records, randomUUID);
 		appendLedger(dir, { type: "discussion-opened", at: new Date().toISOString(), id, anchor, anchorAt: reply.at, text, notice });
 		this.discussionChanged(project, task);
-		return { discussionId: id };
+		return { discussionId: id, started: true };
 	}
 
 	/** The user's follow-up in a thread; writing in a resolved one opens it again. */

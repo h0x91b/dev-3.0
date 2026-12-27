@@ -26,6 +26,10 @@ export type QuestionLevel = (typeof QUESTION_LEVELS)[number];
 export type MessageAgent = "dev3" | "terminal";
 const MESSAGE_AGENTS: readonly MessageAgent[] = ["dev3", "terminal"];
 
+/** Where the user wrote about a passage of a reply: beside it, or as a comment for the chat. */
+export const PASSAGE_PLACES = ["discussion", "chat"] as const;
+export type PassagePlace = (typeof PASSAGE_PLACES)[number];
+
 const MINUTE = 60_000;
 const WAITS = [["under_1m", MINUTE], ["1m_5m", 5 * MINUTE], ["5m_30m", 30 * MINUTE], ["30m_4h", 240 * MINUTE], ["4h_24h", 1440 * MINUTE], ["over_24h", Infinity]] as const;
 
@@ -48,6 +52,7 @@ export type QuestionEvent = { priority?: TaskPriority } & (
 export type AttentionCounts = Record<string, number>;
 
 export const messageKey = (source: AttentionSource, agent: MessageAgent): string => `message|${source}|${agent}`;
+export const passageKey = (place: PassagePlace): string => `passage|${place}`;
 /** How many questions were open in the whole install once this one was asked. */
 export const openKey = (open: number): string => `open|${attentionCountBucket(Math.max(1, open))}`;
 
@@ -111,6 +116,8 @@ export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[]
 				messages: attentionCountBucket(all),
 				...Object.fromEntries(OWN_DECISION_EVENTS.map((event) => [event, attentionCountBucket(count(event))])),
 				...Object.fromEntries(DECISION_KINDS.map((kind) => [`autonomy_${kind}`, day.autonomy.includes(kind)])),
+				discussions_started: attentionCountBucket(count(passageKey("discussion"))),
+				chat_comments: attentionCountBucket(count(passageKey("chat"))),
 				...Object.fromEntries(ATTENTION_SOURCES.map((source) => [`messages_${source}`, attentionCountBucket(messages(source))])),
 				...(all ? {
 					coordinator_message_share: shareBucket(messages("coordinator"), all),

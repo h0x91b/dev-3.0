@@ -6,7 +6,7 @@ import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
-import { countOwnDecision, countQuestion, countUserMessage } from "../attention-counts";
+import { countOwnDecision, countPassage, countQuestion, countUserMessage } from "../attention-counts";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
@@ -778,9 +778,10 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		conversations.reopen(task.id);
 		return takingUnsentText(params, async () => {
-			const opened = await conversations.discuss(project, task, params);
+			const { discussionId, started } = await conversations.discuss(project, task, params);
 			countUserMessage(task, "dev3");
-			return opened;
+			if (started) countPassage("discussion");
+			return { discussionId };
 		});
 	},
 	async replyHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; text: string; messageId: string; sendId?: string; draft?: UnsentSend }) {

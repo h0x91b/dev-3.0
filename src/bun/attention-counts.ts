@@ -4,7 +4,7 @@
  * buckets. Nothing is counted while telemetry is off. What a key may hold: `src/shared/attention-report.ts`.
  */
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import { type AttentionCounts, type AttentionEvent, attentionEvents, type AttentionSource, type MessageAgent, messageKey, openKey, type OwnDecisionEvent, type QuestionEvent, questionCounts } from "../shared/attention-report";
+import { type AttentionCounts, type AttentionEvent, attentionEvents, type AttentionSource, type MessageAgent, messageKey, openKey, type OwnDecisionEvent, passageKey, type PassagePlace, type QuestionEvent, questionCounts } from "../shared/attention-report";
 import { BUILD_VERSION } from "../shared/build-info.generated";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -83,6 +83,11 @@ export function countUserMessage(task: Pick<Task, "taskType" | "origin">, agent:
 /** A coordinator settled something itself, or the user asked it to undo that. */
 export function countOwnDecision(event: OwnDecisionEvent): void {
 	counting(async () => write({ [event]: 1 }));
+}
+
+/** The user started a discussion beside a passage of a reply, or sent `count` comments on passages to the chat. Follow-ups are not counted. */
+export function countPassage(place: PassagePlace, count = 1): void {
+	if (count > 0) counting(async () => write({ [passageKey(place)]: count }));
 }
 
 /** A question of the chat `ids` names was asked or ended. */

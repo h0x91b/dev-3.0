@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { QuestionEvent } from "../../shared/attention-report";
-import { countOwnDecision, countQuestion, countUserMessage, takeAttentionEvents } from "../attention-counts";
+import { countOwnDecision, countPassage, countQuestion, countUserMessage, takeAttentionEvents } from "../attention-counts";
 import { dayOf } from "../failure-counts";
 import { QuestionDesk } from "../harness/question-desk";
 import { questionEvent } from "../harness/question-tally";
@@ -69,7 +69,9 @@ it("sends a finished day once, as fixed words and buckets, whatever the question
 	await counted(5);
 	countOwnDecision("decided_for_you");
 	countOwnDecision("undo_asked");
-	await counted(7);
+	countPassage("discussion");
+	countPassage("chat", 4);
+	await counted(9);
 	expect(await takeAttentionEvents()).toEqual([]);
 
 	const yesterday = join(dir(), `${dayOf(new Date(), 1)}.jsonl`);
@@ -79,7 +81,7 @@ it("sends a finished day once, as fixed words and buckets, whatever the question
 	const sent = [...first, ...second];
 	expect(sent.map(({ name, properties }) => [name, properties.source])).toEqual([["attention_day", undefined], ["attention_questions_day", "coordinated"], ["attention_questions_day", "independent"]]);
 	expect(sent[0].properties).toEqual({
-		coordinator: "active", questions: "1", decisions: "4-6", most_open_at_once: "1", messages: "2-3",
+		coordinator: "active", questions: "1", decisions: "4-6", most_open_at_once: "1", messages: "2-3", discussions_started: "1", chat_comments: "4-6",
 		decided_for_you: "1", undo_asked: "1", autonomy_details: true, autonomy_course: true, autonomy_look: false, autonomy_behaviour: false,
 		messages_coordinator: "2-3", messages_coordinated: "1", messages_independent: "0", coordinator_message_share: "51-75%", terminal_message_share: "26-50%",
 	});
@@ -96,6 +98,7 @@ it("counts nothing while telemetry is off, and drops the days it kept", async ()
 	vi.stubEnv("DO_NOT_TRACK", "1");
 	countUserMessage(boss as never, "dev3");
 	countOwnDecision("decided_for_you");
+	countPassage("discussion");
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	expect(lines()).toHaveLength(1);
 	expect(await takeAttentionEvents()).toEqual([]);
