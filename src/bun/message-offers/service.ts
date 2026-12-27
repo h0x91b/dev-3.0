@@ -4,7 +4,8 @@
  * conversation, or typed into the task's terminal once its input is free.
  */
 import { randomUUID } from "node:crypto";
-import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import { harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOfferState, type MessageOfferView, OFFER_MAX_AGE_MS, type OfferNotSentReason, type OfferWaitReason } from "../../shared/message-offers";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
@@ -24,7 +25,7 @@ import { deliverHarnessOffer } from "../rpc-handlers/harness-conversation";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { restartGate } from "../restart-gate";
 import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock, terminalRoute } from "./recipient";
-import { type AttemptResult, claimAttempt, isOfferId, isPutAway, lastAttempt, type OfferTarget, putAway, readOffer, recentOffers, type StoredOffer, writeOffer, writeResult } from "./store";
+import { type AttemptResult, bringBack, claimAttempt, heldElsewhere, isOfferId, isPutAway, lastAttempt, type OfferTarget, OWNER, putAway, readOffer, recentOffers, type StoredOffer, writeOffer, writeResult } from "./store";
 import { awaitSubmission } from "./submissions";
 import { canTypeIntoTerminals, typeIntoTerminal } from "./terminal";
 
@@ -149,11 +150,13 @@ async function load(source: OfferSource, offerId: string): Promise<Loaded> {
 	}
 }
 
+const expired = (offer: StoredOffer) => Date.now() - Date.parse(offer.at) > OFFER_MAX_AGE_MS;
+
 /** Whether the offer may be sent right now, from the recipient and the source as they are. */
 async function check(source: OfferSource, { offer, task }: Loaded): Promise<OfferCheck> {
 	const none = { questions: [], working: false };
 	if (!task) return { ...none, verdict: { kind: "blocked", reason: "gone" } };
-	if (Date.now() - Date.parse(offer.at) > OFFER_MAX_AGE_MS) return { ...none, verdict: { kind: "changed", reason: "old" } };
+	if (expired(offer)) return { ...none, verdict: { kind: "changed", reason: "old" } };
 	const own = await data.getProject(source.projectId).then((project) => data.getTask(project, harnessOwnerTaskId(source.taskId))).catch(() => null);
 	if (!own || !ACTIVE_STATUSES.includes(own.status)) return { ...none, verdict: { kind: "blocked", reason: "source-closed" } };
 	return checkTarget(task, offer.target);
@@ -164,11 +167,13 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 	const { dir, offer, project, task } = loaded;
 	const last = lastAttempt(dir, offer.id)?.result;
 	const wait = last?.kind === "sending" ? waiting.get(offer.id) : undefined;
-	const settled: MessageOfferState | null = wait ? { kind: "waiting", reason: wait } : !last || last.kind === "not-sent" ? null : last.kind === "queued" && !stillQueued(loaded) ? { kind: "unknown" } : last;
+	const settled: MessageOfferState | null = wait ? { kind: "waiting", reason: wait }
+		// Past its day it only waits for the release to say so.
+		: last?.kind === "held" ? (expired(offer) ? null : { kind: "held" })
+		: !last || last.kind === "not-sent" ? null : last.kind === "queued" && !stillQueued(loaded) ? { kind: "unknown" } : last;
 	const now = settled ? null : await check(source, loaded);
 	const question = now?.questions.find((entry) => entry.id === offer.answers) ?? now?.questions[0];
 	const agent = task ? agentName(task, offer.target) : null;
-	const state = settled ?? now!.verdict;
 	return {
 		id: offer.id,
 		text: offer.text,
@@ -184,24 +189,30 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 			agent: agent && visibleApprovalText(agent),
 			...(offer.target.kind === "terminal" ? { terminal: task ? terminalRoute(task) : ("manual" as const) } : {}),
 		},
-		state,
+		state: settled ?? now!.verdict,
 		...(question ? { question: { text: clip(visibleApprovalText(question.text)), answers: question.id === offer.answers } } : {}),
 		...(now?.working && now.verdict.kind === "ready" ? { working: true as const } : {}),
-		...(last?.kind === "not-sent" ? { notSent: { reason: last.reason === "restart" && !(state.kind === "ready" && restartGate.refusesTurns()) ? "restarted" : last.reason, ...(last.detail ? { detail: visibleApprovalText(last.detail) } : {}) } } : {}),
+		...(last?.kind === "not-sent" ? { notSent: { reason: last.reason, ...(last.detail ? { detail: visibleApprovalText(last.detail) } : {}) } } : {}),
 	};
 }
 
-/** The offers the user could still send and did not put away, with when each was made. */
+/** The offers the user could still send, or that a restart held and nobody could send after it, less those put away. */
 export async function waitingOffers(source: OfferSource): Promise<{ card: WaitingCard; at: string }[]> {
 	const dir = await offersDir(source);
 	const open = recentOffers(dir, Date.now() - OFFER_MAX_AGE_MS).filter(({ id }) => !isPutAway(dir, id));
 	const found = await Promise.all(open.map(async ({ id, at }) => {
 		const { state, recipient } = await viewOffer(source, id);
-		if (state.kind !== "ready") return [];
+		if (state.kind !== "ready" && !((state.kind === "changed" || state.kind === "blocked") && failedHeld(dir, id))) return [];
 		const { projectId, taskId, seq, variantIndex, title } = recipient;
 		return [{ at, card: { kind: "offer" as const, key: offerCardKey(id), entryId: null, cardId: id, since: at, task: { projectId, taskId, seq, variantIndex, title } } }];
 	}));
 	return found.flat();
+}
+
+/** The click waited for a restart and then could not go: the user was not looking, so it stays named until put away. */
+function failedHeld(dir: string, id: string): boolean {
+	const last = lastAttempt(dir, id)?.result;
+	return last?.kind === "not-sent" && !!last.held;
 }
 
 export async function putAwayOffer(source: OfferSource, offerId: string): Promise<void> {
@@ -224,10 +235,12 @@ export async function sendOffer(source: OfferSource, offerId: string): Promise<M
 	if (last && last.result.kind !== "not-sent") return viewOffer(source, offerId);
 	if ((await check(source, loaded)).verdict.kind !== "ready") return viewOffer(source, offerId);
 	const n = (last?.n ?? 0) + 1;
-	if (!claimAttempt(dir, offer.id, n)) return viewOffer(source, offerId);
+	const held = target.kind === "chat" && !offer.answers && restartGate.refusesTurns();
+	if (!claimAttempt(dir, offer.id, n, held ? "held" : undefined)) return viewOffer(source, offerId);
+	bringBack(dir, offer.id);
 	announce(source, offer.id);
 	await new Promise<void>((resolve, reject) => {
-		const outcome = target.kind === "chat" ? toChat(offer, target) : toTerminal(source, offer, target, n, resolve);
+		const outcome = target.kind === "chat" ? toChat(offer, target, held) : toTerminal(source, offer, target, n, resolve);
 		void settle(source, offer.id, dir, n, outcome).then(resolve, reject);
 	});
 	return viewOffer(source, offerId);
@@ -245,6 +258,122 @@ async function settle(source: OfferSource, offerId: string, dir: string, n: numb
 	if (result && lastAttempt(dir, offerId)?.result.kind === "sending") await writeResult(dir, offerId, n, result);
 	waiting.delete(offerId);
 	announce(source, offerId);
+	if (result?.kind === "held") afterRestart(source, offerId);
+}
+
+/** Sends a held click once turns start again here: the restart was cancelled or failed. If it runs, the next dev3 sends it. */
+function afterRestart(source: OfferSource, offerId: string): void {
+	const release = () => void releaseHeld(source, offerId).catch((error) => log.warn("Could not send a held message", { offerId, error: String(error) }));
+	restartGate.whenReopened(`message-offer:${offerId}`, release);
+	if (!restartGate.refusesTurns()) release();
+}
+
+/** The sends under way, by recipient task. */
+const releases = new Map<string, Promise<unknown>>();
+
+/** One at a time for each task: of two held clicks for it, the first moves it on and the second must see that. */
+async function releaseHeld(source: OfferSource, offerId: string): Promise<boolean> {
+	const { taskId } = (await load(source, offerId)).offer.target;
+	const next = (releases.get(taskId) ?? Promise.resolve()).then(() => releaseInTurn(source, offerId));
+	const tail = next.then(() => {}, () => {});
+	releases.set(taskId, tail);
+	void tail.then(() => releases.get(taskId) === tail && releases.delete(taskId));
+	return next;
+}
+
+/**
+ * The held click's one send. Its claim excludes a Cancel and another dev3; a crash after it leaves the click held, and
+ * the next try goes under the same id. False while another dev3 that still runs keeps it.
+ */
+async function releaseInTurn(source: OfferSource, offerId: string): Promise<boolean> {
+	const loaded = await load(source, offerId);
+	const { dir, offer } = loaded;
+	const last = lastAttempt(dir, offer.id);
+	if (last?.result.kind !== "held" || offer.target.kind !== "chat") return true;
+	if (heldElsewhere(last.result)) return false;
+	if (restartGate.refusesTurns()) {
+		afterRestart(source, offerId);
+		return true;
+	}
+	const n = last.n + 1;
+	if (!claimAttempt(dir, offer.id, n, "held")) return true;
+	announce(source, offer.id);
+	const result = await sendHeld(source, loaded, offer.target);
+	await writeResult(dir, offer.id, n, result);
+	announce(source, offer.id);
+	if (result.kind === "held") afterRestart(source, offerId);
+	if (result.kind === "not-sent") await tellFailedHeld(source, loaded);
+	return true;
+}
+
+async function sendHeld(source: OfferSource, loaded: Loaded, target: Extract<OfferTarget, { kind: "chat" }>): Promise<AttemptResult> {
+	const failed = (reason: OfferNotSentReason, detail?: string): AttemptResult => ({ kind: "not-sent", reason, held: true, ...(detail ? { detail } : {}) });
+	try {
+		const { verdict } = await check(source, loaded);
+		if (verdict.kind === "blocked") return failed("blocked");
+		// What moved inside the chat is for the chat to judge: a try before a crash may have moved it.
+		if (verdict.kind === "changed" && (verdict.reason === "old" || verdict.reason === "agent")) return failed("changed");
+		const result = await toChat(loaded.offer, target, true);
+		return result.kind === "not-sent" ? { ...result, held: true } : result;
+	} catch (error) {
+		return failed("refused", error instanceof Error ? error.message : String(error));
+	}
+}
+
+/** The chat that made it lists it as waiting; its task gets the badge a turn that stopped on the user gets. */
+async function tellFailedHeld(source: OfferSource, { offer, task }: Loaded): Promise<void> {
+	try {
+		const project = await data.getProject(source.projectId);
+		const own = await data.getTask(project, harnessOwnerTaskId(source.taskId));
+		const name = task ? formatTaskRefFor(task.seq, offer.target.projectId, source.projectId) : "another task";
+		const { raiseTurnAttention } = await import("../turn-attention");
+		await raiseTurnAttention(project, own, `Your message to ${name} was not sent after the restart`);
+	} catch (error) {
+		log.warn("Could not say that a held message was not sent", { offerId: offer.id, error: String(error) });
+	}
+}
+
+/** The user takes back a click that waits for the restart. A send that began first wins, and the view says so. */
+export async function cancelOffer(source: OfferSource, offerId: string): Promise<MessageOfferView> {
+	const { dir, offer } = await load(source, offerId);
+	const last = lastAttempt(dir, offer.id);
+	if (last?.result.kind === "held" && claimAttempt(dir, offer.id, last.n + 1, "cancelled")) {
+		await writeResult(dir, offer.id, last.n + 1, { kind: "not-sent", reason: "cancelled" });
+		// They just decided on it: its card keeps the button, and no list reminds them.
+		putAway(dir, offer.id);
+		announce(source, offer.id);
+	}
+	return viewOffer(source, offerId);
+}
+
+/** How often a new dev3 looks whether the one it replaces has gone, while that one still keeps a held click. */
+export const HELD_RECHECK_MS = 3_000;
+
+/** At boot: sends the clicks a restart held. */
+export async function releaseHeldOffers(): Promise<void> {
+	const held: { source: OfferSource; offerId: string; at: string }[] = [];
+	for (const project of [...await data.loadProjects(), ...await data.loadVirtualProjects()]) {
+		for (const task of await data.loadTasks(project)) {
+			if (!ACTIVE_STATUSES.includes(task.status)) continue;
+			for (const taskId of [...(isDev3Variant(task) ? [task.id] : []), ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))]) {
+				const source = { projectId: project.id, taskId };
+				const dir = await offersDir(source);
+				// One day more than an offer lives, so a click held past its day is told as well.
+				for (const { id, at } of recentOffers(dir, Date.now() - 2 * OFFER_MAX_AGE_MS)) if (lastAttempt(dir, id)?.result.kind === "held") held.push({ source, offerId: id, at });
+			}
+		}
+	}
+	// Of two for one task the older one goes.
+	await releaseAll(held.sort((a, b) => a.at.localeCompare(b.at)));
+}
+
+async function releaseAll(held: { source: OfferSource; offerId: string }[]): Promise<void> {
+	const done = await Promise.all(held.map(({ source, offerId }) => releaseHeld(source, offerId).catch((error) => {
+		log.warn("Could not send a held message", { offerId, error: String(error) });
+		return true;
+	})));
+	const kept = held.filter((_, index) => !done[index]);
+	if (kept.length) (setTimeout(() => void releaseAll(kept), HELD_RECHECK_MS) as { unref?: () => void }).unref?.();
 }
 
 /** Kept on disk while a message is on its way to a Claude session, so its outcome finds this attempt. */
@@ -356,8 +485,9 @@ function announce(source: OfferSource, offerId: string): void {
 	getPushMessage()?.("messageOfferChanged", { projectId: source.projectId, taskId: source.taskId, offerId });
 }
 
-async function toChat(offer: StoredOffer, { projectId, conversationId, context }: Extract<OfferTarget, { kind: "chat" }>): Promise<AttemptResult> {
-	const outcome = await deliverHarnessOffer({ projectId, taskId: conversationId }, offer.text, context, offer.answers);
+async function toChat(offer: StoredOffer, { projectId, conversationId, context }: Extract<OfferTarget, { kind: "chat" }>, held: boolean): Promise<AttemptResult> {
+	const outcome = await deliverHarnessOffer({ projectId, taskId: conversationId }, offer.text, context, offer.answers, held ? offer.id : undefined);
 	if (outcome.sent) return { kind: "sent", mode: outcome.mode, at: new Date().toISOString() };
+	if (outcome.reason === "restart" && !offer.answers) return { kind: "held", ...OWNER };
 	return { kind: "not-sent", reason: outcome.reason === "approval" ? "blocked" : outcome.reason, ...(outcome.detail ? { detail: outcome.detail } : {}) };
 }

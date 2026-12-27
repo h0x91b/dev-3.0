@@ -176,4 +176,6 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 		}
 	}
 	await Promise.all(work);
+	void import("../message-offers/service").then(({ releaseHeldOffers }) => releaseHeldOffers())
+		.catch((error) => log.warn("Could not send the messages a restart held", { error: String(error) }));
 }

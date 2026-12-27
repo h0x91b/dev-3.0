@@ -1,10 +1,11 @@
 /**
  * Inline task buttons on disk, beside the conversation that made them: `<id>.json` is written once, and every click
  * is one numbered attempt: `<id>.<n>.claim`, created exclusively before anything is sent, then `<id>.<n>.result.json`.
- * A claim with no result means nobody knows whether the text went, so it is never sent again.
+ * A claim with no result means nobody knows whether the text went, so it is never sent again. The one exception says so
+ * itself (`then`): a click a restart holds is sent under the offer's own id, which the recipient takes once.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OfferNotSentReason, OfferSentMode } from "../../shared/message-offers";
 import type { ScheduledMessageAuthor, TaskStatus } from "../../shared/types";
@@ -48,7 +49,10 @@ export type AttemptResult =
 	| { kind: "sent"; mode: OfferSentMode; at: string; read?: true }
 	| { kind: "queued"; at: string; after?: "step" }
 	| { kind: "typed"; at: string }
-	| { kind: "not-sent"; reason: OfferNotSentReason; detail?: string }
+	/** `held`: the click had waited for a restart, so the user was not looking when it failed. */
+	| { kind: "not-sent"; reason: OfferNotSentReason; detail?: string; held?: true }
+	/** The user clicked while a restart was pending: the next dev3 sends it, or this one if the restart is off. */
+	| ({ kind: "held" } & Owner)
 	| { kind: "unknown"; unsubmitted?: true };
 
 export interface Attempt {
@@ -56,8 +60,18 @@ export interface Attempt {
 	result: AttemptResult | { kind: "sending" };
 }
 
+interface Owner {
+	pid: number;
+	instance: string;
+}
+
 /** This process: an unfinished send lives in its memory only. */
-const INSTANCE = randomUUID();
+export const OWNER: Owner = { pid: process.pid, instance: randomUUID() };
+
+const running = (owner: Owner, alive: (pid: number) => boolean) => (owner.pid === process.pid ? owner.instance === OWNER.instance : alive(owner.pid));
+
+/** Another dev3 that still runs keeps the held click: it sends it itself, or leaves it to the next one. */
+export const heldElsewhere = (held: Owner, alive: (pid: number) => boolean = pidAlive): boolean => held.instance !== OWNER.instance && running(held, alive);
 
 const base = (dir: string, id: string) => join(dir, "message-offers", id);
 const claimPath = (dir: string, id: string, n: number) => `${base(dir, id)}.${n}.claim`;
@@ -96,24 +110,34 @@ export function putAway(dir: string, id: string): void {
 	writeFileSync(awayPath(dir, id), "");
 }
 
+/** A new click is a new wish: what comes of it may be named again. */
+export function bringBack(dir: string, id: string): void {
+	rmSync(awayPath(dir, id), { force: true });
+}
+
 export const isPutAway = (dir: string, id: string): boolean => existsSync(awayPath(dir, id));
 
-/** The newest click on the offer, or null. A dead process's unfinished send reads as unknown. */
+/** The newest click on the offer, or null. A dead process's unfinished send reads as unknown, or as what its claim said. */
 export function lastAttempt(dir: string, id: string, alive: (pid: number) => boolean = pidAlive): Attempt | null {
 	let n = 0;
 	while (existsSync(claimPath(dir, id, n + 1))) n++;
 	if (n === 0) return null;
 	const result = existsSync(resultPath(dir, id, n)) ? (readJson<AttemptResult>(resultPath(dir, id, n)) ?? { kind: "unknown" as const }) : null;
 	if (result) return { n, result };
-	const owner = readJson<{ pid: number; instance: string }>(claimPath(dir, id, n));
-	const running = !!owner && (owner.pid === process.pid ? owner.instance === INSTANCE : alive(owner.pid));
-	return { n, result: { kind: running ? "sending" : "unknown" } };
+	const owner = readJson<Owner & { then?: ClaimEnd }>(claimPath(dir, id, n));
+	if (owner && running(owner, alive)) return { n, result: { kind: "sending" } };
+	if (owner?.then === "held") return { n, result: { kind: "held", pid: owner.pid, instance: owner.instance } };
+	if (owner?.then === "cancelled") return { n, result: { kind: "not-sent", reason: "cancelled" } };
+	return { n, result: { kind: "unknown" } };
 }
 
+/** What a claim whose process died means: `held`: send it again, under the same id; `cancelled`: the user took it back. */
+type ClaimEnd = "held" | "cancelled";
+
 /** Takes attempt `n` for this process; false when another click already has it. */
-export function claimAttempt(dir: string, id: string, n: number): boolean {
+export function claimAttempt(dir: string, id: string, n: number, then?: ClaimEnd): boolean {
 	try {
-		writeFileSync(claimPath(dir, id, n), JSON.stringify({ pid: process.pid, instance: INSTANCE, at: new Date().toISOString() }), { flag: "wx" });
+		writeFileSync(claimPath(dir, id, n), JSON.stringify({ ...OWNER, at: new Date().toISOString(), ...(then ? { then } : {}) }), { flag: "wx" });
 		return true;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;

@@ -1486,9 +1486,11 @@ export class HarnessConversations {
 	/**
 	 * The user's click on an inline task button in another chat: this chat's Enter, or its question card's answer when
 	 * the button names that question. It goes now or not at all: never queued for a moment the user did not see.
-	 * A throw means dev3 cannot tell whether it went.
+	 * A throw means dev3 cannot tell whether it went. `heldId`: a click a restart holds goes through the inbox under that
+	 * id, so a send repeated after a crash arrives once.
 	 */
-	async deliverOffer(project: StorageProject & { id: string }, task: ConversationTask, text: string, expected: ChatOfferContext, answers?: string): Promise<OfferDelivery> {
+	async deliverOffer(project: StorageProject & { id: string }, task: ConversationTask, text: string, expected: ChatOfferContext, answers?: string, heldId?: string): Promise<OfferDelivery> {
+		if (heldId && answers === undefined) return this.deliverHeldOffer(project, task, text, expected, heldId);
 		const { context, approvalOpen } = await this.offerTarget(project, task);
 		if (chatContextChange(expected, context) !== null) return { sent: false, reason: "changed" };
 		if (approvalOpen) return { sent: false, reason: "approval" };
@@ -1522,6 +1524,38 @@ export class HarnessConversations {
 			const untouched = !moved(readLedger(dir)) && this.waiting(project, task).every((message) => before.has(message.id));
 			if (!untouched) throw error;
 			return { sent: false, reason: "refused", detail: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
+	/** Safe to repeat with the same `id`, whatever became of an earlier try. */
+	private async deliverHeldOffer(project: StorageProject & { id: string }, task: ConversationTask, text: string, expected: ChatOfferContext, id: string): Promise<OfferDelivery> {
+		const dir = this.dir(project, task.id);
+		const joins = this.turns.has(task.id);
+		const sent = (): OfferDelivery => ({ sent: true, mode: joins ? "steered" : "started" });
+		// Asked first: once it is there, it is what moved the chat on.
+		const arrived = () => inboxFileIds(dir).includes(id) || inboxLedgerState(readLedger(dir)).taken.has(id);
+		const refusal = async (): Promise<OfferDelivery | null> => {
+			const { context, approvalOpen } = await this.offerTarget(project, task);
+			if (chatContextChange(expected, context) !== null) return { sent: false, reason: "changed" };
+			if (approvalOpen) return { sent: false, reason: "approval" };
+			const entry = this.turns.get(task.id);
+			return this.gate.refusesTurns() && !(entry && this.takesSteers(entry)) ? { sent: false, reason: "restart" } : null;
+		};
+		try {
+			if (arrived()) return sent();
+			const refused = await refusal();
+			if (refused) return refused;
+			if (!this.turns.has(task.id)) {
+				await this.assertSendable(project, task, text);
+				const late = await refusal();
+				if (late) return late;
+			}
+			if (this.turns.has(task.id)) this.enqueueUser(project, task, text, { id });
+			// Until its turn is on record the chat looks unmoved, and the next held click would still fit it.
+			else await this.sendFiled(project, task, this.file(project, task, userMessage(text, undefined, undefined), { id, sent: true }));
+			return sent();
+		} catch (error) {
+			return arrived() ? sent() : { sent: false, reason: "refused", detail: error instanceof Error ? error.message : String(error) };
 		}
 	}
 

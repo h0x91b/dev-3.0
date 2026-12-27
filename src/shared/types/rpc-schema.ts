@@ -992,6 +992,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: MessageOfferView;
 			};
+			/** The user takes back a click that waits for a restart. Never offered on the CLI socket. */
+			cancelMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: MessageOfferView;
+			};
 			/** The user put an unsent message out of the lists of what waits; its card still sends it. */
 			putAwayMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
