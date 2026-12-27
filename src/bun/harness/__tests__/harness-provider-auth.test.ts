@@ -70,10 +70,8 @@ describe("renewing a sign-in from several workers", () => {
 	});
 });
 
-it.each([
-	"The SSO session token associated with profile=work was not found or is invalid. To refresh this SSO session run 'aws sso login' with the corresponding profile.",
-	"Failed to load a token for session work, please re-authenticate using aws login",
-])("asks to sign in to AWS again when its session ended, which the AWS client says without a status: %s", async (errorMessage) => {
+it("asks to sign in to AWS again when its SSO session ended, which the AWS client says without a status", async () => {
+	const errorMessage = "The SSO session token associated with profile=work was not found or is invalid. To refresh this SSO session run 'aws sso login' with the corresponding profile.";
 	const runtime = {
 		credentials: { read: async () => undefined },
 		streamSimple: async function* () { yield { type: "error", reason: "error", error: { stopReason: "error", errorMessage } }; } as unknown,

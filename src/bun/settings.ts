@@ -563,12 +563,17 @@ export async function recordFavoriteUsages(
 			(p): p is (typeof pairs)[number] & { agentId: string; configId: string } => !!p.agentId && !!p.configId,
 		);
 		if (clean.length === 0) return;
-		const settings = await loadSettings();
+		let settings = await loadSettings();
 		let favorites = settings.favorites ?? [];
 		if (favorites.length === 0) return;
 		// A launch that names no profile runs on the agent's default one; without a default, on None.
 		const unnamed = clean.some((pair) => pair.agentId !== DEV3_AGENT_ID && pair.bedrockProfile === undefined && favorites.some((f) => f.agentId === pair.agentId && f.account));
 		const agents = unnamed ? await (await import("./agents")).getAllAgents() : [];
+		if (unnamed) {
+			// Read again: the save below writes every setting, also one changed while the agents were read.
+			settings = await loadSettings();
+			favorites = settings.favorites ?? [];
+		}
 		const fallbackProfile = (agentId: string) => {
 			const agent = agents.find(({ id }) => id === agentId);
 			return resolveBedrockProfile(agentAwsProvider(agent), agent?.providerConfig, undefined).profile?.name;
