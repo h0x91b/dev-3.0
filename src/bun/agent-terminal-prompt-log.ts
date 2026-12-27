@@ -31,6 +31,7 @@ import { createLogger } from "./logger";
 import { noteSubmittedPrompt } from "./message-offers/submissions";
 import { releaseMergeOfferHoldOnSubmission } from "./pr-watch-runner";
 import { noteLastWord } from "./task-last-word";
+import { countUserMessage } from "./attention-counts";
 
 const log = createLogger("agent-terminal-prompt");
 
@@ -127,6 +128,7 @@ export function recordTerminalPromptSubmission(
 	// failure this feature was asked not to introduce.
 	if (!key) return "unidentified";
 	if (alreadySeen(key, now.getTime())) return "duplicate";
+	countUserMessage(task, "terminal");
 
 	appendAgentMessageLog(project, {
 		at: now.toISOString(),

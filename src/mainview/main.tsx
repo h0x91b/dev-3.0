@@ -10,6 +10,7 @@ import App from "./App";
 import { I18nProvider, resolveInitialLocale } from "./i18n";
 import { MobileProvider, detectMobile } from "./hooks/useMobile";
 import { initAnalytics } from "./analytics";
+import { startAttentionReports } from "./attention-report";
 import { initFeatureFlags } from "./feature-flags";
 import type { GlobalSettings } from "../shared/types";
 import { debugLog } from "./debug-log";
@@ -191,6 +192,7 @@ async function bootstrap() {
 			.getTelemetryProfile()
 			.catch(() => undefined);
 		initAnalytics(version, buildChannel, profile);
+		startAttentionReports(buildChannel);
 		// Non-stable channels get a visible prefix so the window is unmistakable next to
 		// an installed stable one — shared with the native window title.
 		document.title = `${buildChannelTitlePrefix(buildChannel)}dev-3.0 v${version}`;

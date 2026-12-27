@@ -6,6 +6,7 @@ import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
+import { countQuestion, countUserMessage } from "../attention-counts";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
@@ -280,6 +281,7 @@ const defaultDeps: ConversationDeps = {
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
+	countQuestion,
 	asked: (ids, questionId, options) => keepShownImages(ids, options.map((option, index) => ({ image: { of: "question", questionId, index }, alt: plainRefs(option) })), (image) => readChatImage(ids, image), tellTask),
 	imageGen: filingImageGenHost,
 	terminal: harnessTerminalHost,
@@ -414,7 +416,9 @@ export async function deliverHarnessOffer(ids: { projectId: string; taskId: stri
 	assertAwake(task);
 	if (!harnessTaskTakesMessages(task)) return { sent: false, reason: "changed" };
 	conversations.reopen(task.id);
-	return conversations.deliverOffer(project, task, text, expected, answers, heldId);
+	const delivery = await conversations.deliverOffer(project, task, text, expected, answers, heldId);
+	if (delivery.sent && delivery.mode !== "answered") countUserMessage(task, "dev3");
+	return delivery;
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
@@ -497,6 +501,7 @@ async function sendAwake(params: UserSend): Promise<Sent> {
 	// The user's own message: a task they still write to is not being torn down.
 	conversations.reopen(task.id);
 	const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes, ...(params.later === true ? { later: true } : {}), ...(params.composed === true ? { composed: true } : {}) });
+	countUserMessage(task, "dev3");
 	const id = harnessChatId(task.id);
 	if (id && chatOf(task, id).continuationError) {
 		await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
@@ -646,7 +651,9 @@ export const harnessConversationHandlers = {
 			const { project, task } = await harnessTask(params);
 			assertAwake(task);
 			conversations.reopen(task.id);
-			return conversations.steer(project, task, params.text, { images: params.images, pastes: params.pastes });
+			const steered = await conversations.steer(project, task, params.text, { images: params.images, pastes: params.pastes });
+			countUserMessage(task, "dev3");
+			return steered;
 		}));
 	},
 	async queueHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend }) {
@@ -654,7 +661,9 @@ export const harnessConversationHandlers = {
 			const { project, task } = await harnessTask(params);
 			assertAwake(task);
 			conversations.reopen(task.id);
-			return conversations.queue(project, task, params.text, { images: params.images, pastes: params.pastes });
+			const queued = conversations.queue(project, task, params.text, { images: params.images, pastes: params.pastes });
+			countUserMessage(task, "dev3");
+			return queued;
 		}));
 	},
 	async getHarnessDelivery(params: { projectId: string; taskId: string; sendId: string }) {
@@ -738,7 +747,11 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		conversations.reopen(task.id);
-		return takingUnsentText(params, async () => conversations.discuss(project, task, params));
+		return takingUnsentText(params, async () => {
+			const opened = await conversations.discuss(project, task, params);
+			countUserMessage(task, "dev3");
+			return opened;
+		});
 	},
 	async replyHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; text: string; messageId: string; sendId?: string; draft?: UnsentSend }) {
 		return trackDelivery(params, () => takingUnsentText(params, async () => {
@@ -746,6 +759,7 @@ export const harnessConversationHandlers = {
 			assertAwake(task);
 			conversations.reopen(task.id);
 			await conversations.discussionMessage(project, task, params);
+			countUserMessage(task, "dev3");
 			return { ok: true as const };
 		}));
 	},

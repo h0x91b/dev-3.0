@@ -89,6 +89,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
+import { countUnanswered } from "../attention-counts";
 import { reopenHarnessTask, stopHarnessTaskTurn, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
@@ -1764,6 +1765,7 @@ export async function executeLifecycleEffect(
 			return {};
 		}
 		case "deleteTaskRecord":
+			countUnanswered(ctx.project, ctx.sourceTask);
 			await data.deleteTask(ctx.project, ctx.task.id);
 			forgetUnsentText(ctx.task.id);
 			voidAgentRequestsForTask(ctx.task.id);
@@ -1868,6 +1870,7 @@ export async function executeLifecycleEffect(
 				: await data.updateTask(ctx.project, ctx.task.id, taskUpdates);
 			ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, taskUpdates);
 			ctx.stateTask = ctx.task;
+			countUnanswered(ctx.project, ctx.sourceTask);
 			forgetUnsentText(ctx.task.id);
 			// Every pending approval belongs to the run that just ended — a completion
 			// dialog left open here would ask to complete a task that already is.

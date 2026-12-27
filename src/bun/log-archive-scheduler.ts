@@ -1,3 +1,4 @@
+import { tidyAttentionDays } from "./attention-counts";
 import { tidyFailureDays } from "./failure-counts";
 import { archiveOldLogs } from "./log-archive";
 import { createLogger } from "./logger";
@@ -16,6 +17,7 @@ async function runOnce(): Promise<void> {
 	running = true;
 	try {
 		tidyFailureDays();
+		tidyAttentionDays();
 		const result = await archiveOldLogs();
 		if (result.archived > 0 || result.failed > 0) log.info("Archived old log files", result);
 	} catch {
