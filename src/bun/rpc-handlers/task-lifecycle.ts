@@ -258,7 +258,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -322,6 +322,8 @@ export async function createTask(params: { projectId: string; description: strin
 			: !isScratch && params.title?.trim() ? { title: params.title.trim() } : {}),
 		...(params.opsWorkDir && !opsWorktree ? { opsWorkDir: params.opsWorkDir } : {}),
 		...(ownWorktree ? { ownWorktree: true } : {}),
+		...(params.coordinatorJob ? { coordinatorJob: true } : {}),
+		...(params.quietStart ? { quietStart: true } : {}),
 		...(attachedRepo ? { attachedRepo } : {}),
 		// The work dir of a worktree-mode task is managed, and its branch starts from the repo's default.
 		...(opsWorktree ? { opsWorktree: true } : {}),
@@ -559,7 +561,8 @@ async function launchOnAccounts(
 		type: "moveRequested",
 		runId: crypto.randomUUID(),
 		target: { status: params.targetStatus, customColumnId: null },
-		enforceAllowedTransition: true,
+		// A coordinator dev3 opens with no message waits for the user from its first moment, as a scratch task does.
+		enforceAllowedTransition: !task.quietStart,
 		taskPatch: {
 			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile, ...effort }),
 			existingBranch,

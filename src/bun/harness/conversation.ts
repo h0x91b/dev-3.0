@@ -3090,6 +3090,11 @@ export class HarnessConversations {
 		this.noteLead(project, task, "user");
 	}
 
+	/** The task starts on the user's own words. */
+	userLeads(project: StorageProject, task: ConversationTask): void {
+		this.noteLead(project, task, "user");
+	}
+
 	private noteLead(project: StorageProject, task: ConversationTask, by: "user" | "coordinator"): void {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);

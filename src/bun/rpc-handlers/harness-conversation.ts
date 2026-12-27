@@ -12,12 +12,13 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessApproval, HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessConversation, HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { CoordinatorJob, GivenJob } from "../../shared/coordinator-jobs";
 import type { TaskApproval } from "../../shared/task-approvals";
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
@@ -72,6 +73,12 @@ export function harnessTaskTakesMessages(task: Task): boolean {
 export async function openApproval(ids: { projectId: string; taskId: string }): Promise<HarnessApproval | null> {
 	const { project, task } = await loadHarnessTask(ids);
 	return conversations.openApproval(project, task);
+}
+
+/** A job's conversation, for its card in the coordinator's chat. */
+export async function jobConversation(ids: { projectId: string; taskId: string }): Promise<HarnessConversation> {
+	const { project, task } = await loadHarnessTask(ids);
+	return conversations.conversation(project, task);
 }
 
 /** A hibernated task is parked, not gone: what is sent to it waits in its inbox until it wakes. */
@@ -413,14 +420,16 @@ export async function showLevelGuess(ids: { projectId: string; taskId: string },
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true } = {},
+	/** `userLeads`: the text is the user's own words, so its questions go to them and not to its coordinator. */
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true } = {},
 ): Promise<{ id: string }> {
-	const { chatId, origin, composed, ...delivery } = options;
+	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
 	const hold = harnessTaskParked(fresh);
 	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
+	if (userLeads) conversations.userLeads(project, fresh);
 	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed });
 	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
@@ -605,6 +614,17 @@ export const harnessConversationHandlers = {
 			const entryId = places.get(card.cardId);
 			return entryId === undefined ? [] : [{ ...card, entryId }];
 		}).sort(byUrgency);
+	},
+	/** The jobs the user gave this coordinator, oldest first; null: not a coordinator's chat. */
+	async getCoordinatorJobs(params: { projectId: string; taskId: string }): Promise<CoordinatorJob[] | null> {
+		if (!isOwnHarnessEnabled()) return null;
+		return (await import("../coordinator-jobs")).coordinatorJobs({ projectId: params.projectId, taskId: params.taskId });
+	},
+	async giveCoordinatorJob(params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean }): Promise<GivenJob> {
+		return (await import("../coordinator-jobs")).giveJob(params);
+	},
+	async startCoordinatorJob(params: { projectId: string; taskId: string }): Promise<void> {
+		await (await import("../coordinator-jobs")).startJob(params);
 	},
 	/** Permission questions of the tasks this coordinator started; `decideHarnessApproval` for that task answers one. */
 	async getTaskApprovals(params: { projectId: string; taskId: string }): Promise<TaskApproval[] | null> {
@@ -919,7 +939,7 @@ export const harnessConversationHandlers = {
 		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
 		// A scratch task restarts empty, as it launched (review 2585 W2).
-		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : task.description);
+		await conversations.restart(project, task, task.quietStart || isScratchPlaceholderDescription(task.description) ? "" : task.description);
 		return data.getTask(project, task.id);
 	},
 	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string; sendId?: string; draft?: UnsentSend }) {

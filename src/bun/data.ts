@@ -1238,6 +1238,9 @@ export async function addTask(
 		opsWorkDir?: string | null;
 		/** Own worktree in a project with the git workflow off - see Task.ownWorktree. */
 		ownWorktree?: boolean;
+		/** See Task.coordinatorJob and Task.quietStart. */
+		coordinatorJob?: boolean;
+		quietStart?: boolean;
 		attachedRepo?: string | null;
 		opsWorktree?: boolean;
 		notes?: Task["notes"];
@@ -1326,6 +1329,8 @@ export async function addTask(
 			...(extras?.titleEditedByUser ? { titleEditedByUser: true } : {}),
 			...(extras?.opsWorkDir ? { opsWorkDir: extras.opsWorkDir } : {}),
 			...(extras?.ownWorktree ? { ownWorktree: true } : {}),
+			...(extras?.coordinatorJob ? { coordinatorJob: true } : {}),
+			...(extras?.quietStart ? { quietStart: true } : {}),
 			...(extras?.attachedRepo ? { attachedRepo: extras.attachedRepo } : {}),
 			...(extras?.opsWorktree ? { opsWorktree: true } : {}),
 			...(storesInProject(liveStorage(project)) ? { taskDirLocation: "project" as const } : {}),

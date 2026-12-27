@@ -88,6 +88,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { CoordinatorJob, GivenJob } from "../coordinator-jobs";
 import type { TaskApproval } from "../task-approvals";
 import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
@@ -1007,6 +1008,20 @@ export type AppRPCSchema = {
 			/** The user put an unsent message out of the lists of what waits; its card still sends it. */
 			putAwayMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
+				response: void;
+			};
+			/** The jobs the user gave this coordinator, oldest first; null: not a coordinator's chat. */
+			getCoordinatorJobs: {
+				params: { taskId: string; projectId: string };
+				response: CoordinatorJob[] | null;
+			};
+			/** Runs `ask` as a task below the folder's coordinator, opened when there is none. `start` false leaves it to the card's Start. */
+			giveCoordinatorJob: {
+				params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean };
+				response: GivenJob;
+			};
+			startCoordinatorJob: {
+				params: { taskId: string; projectId: string };
 				response: void;
 			};
 			/** Permission questions of the dev3 Agent tasks below this coordinator, oldest first; null: not a coordinator's chat. */
