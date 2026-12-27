@@ -8,6 +8,7 @@ import { OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
 import { hasAnswer, NO_PICK, usePickDraft, useQuestionActions } from "./question-answer";
 import { TOUCH_TARGET } from "./touch-target";
+import { UserText } from "./UserText";
 
 const CHOICE = `flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-sm transition-colors ${TOUCH_TARGET}`;
 
@@ -141,14 +142,14 @@ export function SheetRecord({ items, picks }: { items: readonly HarnessQuestionI
 						<div className="min-w-0 flex-1">
 							<p className="whitespace-pre-wrap break-words text-fg-2"><TaskRefText text={item.question} pathLinks={false} /></p>
 							{pick && (
-								<p className="mt-0.5 flex min-w-0 items-start gap-1.5 text-fg" data-testid="harness-sheet-picked">
+								<div className="mt-0.5 flex min-w-0 items-start gap-1.5 text-fg" data-testid="harness-sheet-picked">
 									<HarnessIcon name="square-check" className="mt-[3px] size-3.5 shrink-0 text-accent-emphasis" />
-									<span className="min-w-0 whitespace-pre-wrap break-words">
+									<div className="min-w-0 whitespace-pre-wrap break-words">
 										<span className="font-semibold text-accent-emphasis"><TaskRefText text={pick.options.map((option) => item.options[option]).join(", ")} pathLinks={false} /></span>
 										{pick.options.length > 0 && pick.text ? " · " : ""}
-										{pick.text && <TaskRefText text={pick.text} pathLinks={false} />}
-									</span>
-								</p>
+										{pick.text && <UserText text={pick.text} className="[&:not([data-has-quotes])]:inline" />}
+									</div>
+								</div>
 							)}
 						</div>
 					</li>

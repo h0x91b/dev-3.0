@@ -1,5 +1,6 @@
 import { splitDev3Envelopes } from "./dev3-chat-envelopes";
 import type { HarnessTranscriptMessage, HarnessUserPart } from "./harness-conversation";
+import { userTextWithoutMarks } from "./user-quotes";
 
 /**
  * Text search over one dev3 Agent chat's saved history: the wire types, what of a message is searchable, and the one
@@ -83,7 +84,7 @@ function textSegments(text: string, speaker: SearchSegment["speaker"], from?: st
 function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchSegment[] {
 	if (part.kind === "pasted") return textSegments(pastes[part.index] ?? "", "you").map((segment) => ({ ...segment, pasted: true }));
 	// The user's answer; a timeout or a dismissal is dev3's own notice.
-	if (part.kind === "question") return part.event === "answered" ? textSegments(part.answer ?? "", "you") : [];
+	if (part.kind === "question") return part.event === "answered" ? textSegments(userTextWithoutMarks(part.answer ?? ""), "you") : [];
 	// It shows beside the reply it is about, not where it was stored.
 	if (part.kind === "discussion" || part.kind === "subagent-restart" || part.kind === "subagent-waits") return [];
 	if (part.kind === "command") return [part.command, part.output].flatMap((text) => textSegments(text, "traffic", part.handle));
@@ -95,7 +96,7 @@ function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchS
 	return splitDev3Envelopes(part.text).flatMap((segment): SearchSegment[] => {
 		switch (segment.kind) {
 			case "text":
-				return textSegments(segment.text, "you");
+				return textSegments(userTextWithoutMarks(segment.text), "you");
 			case "envelope-message": {
 				const from = segment.from?.kind === "task" ? segment.from.ref : segment.from?.label;
 				return [segment.from?.kind === "task" ? (segment.from.title ?? "") : "", segment.subject ?? "", segment.body].flatMap((text) => textSegments(text, "traffic", from));

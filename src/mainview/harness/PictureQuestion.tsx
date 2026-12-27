@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useId } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
 import { plainRefs } from "../../shared/task-refs";
-import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
+import { hasTextRefs } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { questionPictureUrl } from "./composer-images";
@@ -12,6 +12,7 @@ import { ANSWER_CONTROL, AnswerField, questionHeadingId, questionHintId, type Qu
 import { usePickDraft, useQuestionActions } from "./question-answer";
 import { READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { TOUCH_TARGET } from "./touch-target";
+import { UserText } from "./UserText";
 
 /** The picture itself as a button: none of the kit's own frame, fill or lift. */
 const PICTURE_BUTTON = "!flex size-full !min-h-0 cursor-zoom-in items-center justify-center !rounded-md !border-0 !bg-transparent !p-0 !shadow-none !transform-none";
@@ -164,7 +165,7 @@ export function PictureRecord({ projectId, taskId, questionId, options, pick }: 
 					</li>
 				))}
 			</ul>
-			{pick?.text && <p className="whitespace-pre-wrap break-words text-sm-plus text-fg" data-testid="harness-picture-said"><TaskRefText text={pick.text} pathLinks={false} /></p>}
+			{pick?.text && <UserText text={pick.text} className="whitespace-pre-wrap break-words text-sm-plus text-fg" data-testid="harness-picture-said" />}
 		</>
 	);
 }

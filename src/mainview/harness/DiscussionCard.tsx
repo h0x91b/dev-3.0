@@ -3,7 +3,6 @@ import { type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscu
 import { confirm } from "../confirm";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { TaskRefText } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
 import { useAdoptions } from "../unsent-text";
@@ -12,6 +11,7 @@ import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
 import { useReadWhenSeen } from "./useReadWhenSeen";
+import { UserText } from "./UserText";
 
 const FIELD_MAX_PX = 128;
 const PRESS = "transition-[background-color,color,scale] duration-150 motion-safe:active:scale-[0.96]";
@@ -93,7 +93,7 @@ const Message = memo(function Message({ id, at, from, text, state, writing = fal
 					)}
 				</p>
 				{mine ? (
-					<p className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]"><TaskRefText text={text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
+					<UserText text={text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]" />
 				) : (
 					<HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />
 				)}

@@ -30,6 +30,7 @@ import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
+import { UserText } from "../harness/UserText";
 import { blockEntryIds, type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -196,7 +197,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 				{t(answered ? "harness.questionYourAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
 			</h3>
 			<p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2 text-pretty">{ref(part.question)}</p>
-			{answered && <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }}>{ref(answerWithoutNote(part.answer ?? ""))}</p>}
+			{answered && <UserText text={answerWithoutNote(part.answer ?? "")} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />}
 		</article>
 	);
 }
@@ -356,15 +357,21 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
-									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_TEXT_ATTR]: "" }}>
-										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
-										{editedHere(index) && (
-											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited" data-quote-skip="">
-												{part.text ? " · " : ""}
-												{t("harness.edited")}
-											</span>
-										)}
-									</p>
+									<UserText
+										text={part.text}
+										contextProjectId={projectId}
+										taskId={taskId}
+										className="whitespace-pre-wrap break-words font-mono text-chat text-fg"
+										{...{ [CHAT_TEXT_ATTR]: "" }}
+										trailing={(afterQuote) =>
+											editedHere(index) && (
+												<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited" data-quote-skip="">
+													{part.text && !afterQuote ? " · " : ""}
+													{t("harness.edited")}
+												</span>
+											)
+										}
+									/>
 								)}
 								{(index === lastWords || imagesOf?.has(part)) && (
 									// Pastes and images share one wrapping row of cards; it collapses when the message has neither.
@@ -592,7 +599,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 			{answer !== null && chosen < 0 && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
-					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg"><TaskRefText text={answer} pathLinks={false} /></span>
+					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
 				</div>
 			)}
 			{settled?.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={settled.sourceTopicId} />}

@@ -62,6 +62,7 @@ import type {
 } from "../../shared/harness-conversation";
 import { type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harness-conversation";
 import { splitDev3Envelopes, userOwnWords } from "../../shared/dev3-chat-envelopes";
+import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionNeedsRetry, type FinishedTopicsCursor, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSION_TEXT_CHARS, MAX_DISCUSSIONS, MAX_TOPIC_TITLE_CHARS } from "../../shared/harness-discussions";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -306,7 +307,7 @@ function ownMessage(message: InboxMessage): HarnessQueuedMessage {
 function rowText(text: string): string {
 	const shown = splitDev3Envelopes(text).flatMap((segment) => {
 		if (segment.kind === "reviews") return segment.reviews.map(({ comment, replies }) => replies[replies.length - 1]?.body ?? comment);
-		return segment.kind === "artifact-message" ? [segment.body] : segment.kind === "text" ? [segment.text] : [];
+		return segment.kind === "artifact-message" ? [segment.body] : segment.kind === "text" ? [userTextWithoutMarks(segment.text)] : [];
 	});
 	return clip(shown.map((each) => each.trim()).filter(Boolean).join(" · ") || text, QUEUE_ROW_CHARS);
 }

@@ -1,3 +1,4 @@
+import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
 import type { StashedDraft } from "./composer-stash";
@@ -16,7 +17,7 @@ function HarnessStashStrip({ drafts, busy, keys, onRestore }: HarnessStashStripP
 	const t = useT();
 	const newest = drafts[drafts.length - 1];
 	if (!newest) return null;
-	const firstLine = newest.text.trim().split("\n", 1)[0] ?? "";
+	const firstLine = userTextWithoutMarks(newest.text).trim().split("\n", 1)[0] ?? "";
 	const preview = firstLine || [
 		...(newest.images.length ? [t.plural("harness.queueImages", newest.images.length)] : []),
 		...(newest.pastes.length ? [t.plural("harness.queuePastes", newest.pastes.length)] : []),

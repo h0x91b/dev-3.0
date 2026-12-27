@@ -611,6 +611,7 @@ const harness = {
 	"harness.copyDiff": "Copiar diff",
 	"harness.copyAsMarkdown": "Copiar como Markdown",
 	"harness.copyMessage": "Copiar mensaje",
+	"harness.copyQuote": "Copiar cita",
 	"harness.copyCode": "Copiar",
 	"harness.copyCodeAria": "Copiar código",
 	"harness.copyCodeNamed": "Copiar código {language}",
