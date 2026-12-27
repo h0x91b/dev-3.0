@@ -119,14 +119,19 @@ describe("discussing text of a reply", () => {
 		const user = userEvent.setup();
 		await show();
 		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
-		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline"));
+		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
 		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
 		expect(screen.getByTestId("harness-discussion-field")).toHaveValue("Why?");
 		await user.click(screen.getByTestId("harness-discussion-send"));
 		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledTimes(2));
-		const [first, second] = request.discussHarnessReply.mock.calls.map(([params]) => (params as { messageId: string }).messageId);
+		const ids = () => request.discussHarnessReply.mock.calls.map(([params]) => (params as { messageId: string }).messageId);
+		const [first, second] = ids();
 		expect(second).toBe(first);
+		await waitFor(() => expect(screen.getByTestId("harness-discussion-send")).toHaveAttribute("aria-busy", "false"));
+		await user.type(screen.getByTestId("harness-discussion-field"), " And why?{Enter}");
+		await waitFor(() => expect(ids()).toHaveLength(3));
+		expect(ids()[2]).not.toBe(first);
 	});
 });
 
@@ -268,17 +273,16 @@ describe("a discussion's card", () => {
 		await user.click(screen.getByTestId("harness-discussion-fold"));
 		await user.click(await screen.findByTestId("harness-discussion-marker"));
 		const field = await screen.findByTestId("harness-discussion-field");
-		await user.clear(field);
-		await user.type(field, "Second");
+		await user.type(field, " and second");
 		await act(async () => {
 			deliver();
 			await new Promise((done) => setTimeout(done));
 		});
-		expect(field).toHaveValue("Second");
+		expect(field).toHaveValue("and second");
 		await user.type(field, "{Enter}");
 		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2));
 		const [first, second] = request.replyHarnessDiscussion.mock.calls.map(([params]) => params as { text: string; messageId: string });
-		expect(second.text).toBe("Second");
+		expect(second.text).toBe("and second");
 		expect(second.messageId).not.toBe(first.messageId);
 	});
 

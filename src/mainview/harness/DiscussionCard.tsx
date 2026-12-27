@@ -193,7 +193,7 @@ function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, conte
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
-export function DiscussionForm({ text, onChange, onSend, onCancel, onHeightChange, fieldRef, placeholder }: { text: string; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; onCancel?: () => void; /** The field got taller while being typed in. */ onHeightChange: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
+export function DiscussionForm({ text, onChange, onSend, onCancel, onGrow, fieldRef, placeholder }: { text: string; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);
@@ -202,8 +202,8 @@ export function DiscussionForm({ text, onChange, onSend, onCancel, onHeightChang
 	const box = useRef<HTMLDivElement>(null);
 	const fittedWidth = useRef(0);
 	const frame = useRef(0);
-	const heightChanged = useRef(onHeightChange);
-	heightChanged.current = onHeightChange;
+	const grew = useRef(onGrow);
+	grew.current = onGrow;
 	const textScale = useChatTextScale();
 	const fit = useCallback(() => {
 		const node = fieldRef.current;
@@ -222,7 +222,7 @@ export function DiscussionForm({ text, onChange, onSend, onCancel, onHeightChang
 		fittedWidth.current = node.clientWidth;
 		if (node.offsetHeight <= before || document.activeElement !== node) return;
 		cancelAnimationFrame(frame.current);
-		frame.current = requestAnimationFrame(() => heightChanged.current());
+		frame.current = requestAnimationFrame(() => grew.current());
 	}, [fieldRef]);
 	useLayoutEffect(fit, [text, textScale, fit]);
 	useEffect(() => () => cancelAnimationFrame(frame.current), []);
@@ -295,7 +295,7 @@ export function DiscussionForm({ text, onChange, onSend, onCancel, onHeightChang
 				<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
 					if (!isTouchPrimary()) fieldRef.current?.focus({ preventScroll: true });
 					void send();
-				}} aria-disabled={busy || !text.trim()} aria-busy={busy} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:-inset-y-1.5 [@media(pointer:coarse)]:after:-start-1.5 ${PRESS}`} data-testid="harness-discussion-send">
+				}} aria-disabled={busy || !text.trim()} aria-busy={busy} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:-inset-y-1.5 [@media(pointer:coarse)]:after:-start-3 ${PRESS}`} data-testid="harness-discussion-send">
 					<HarnessIcon name="send-horizontal" className="size-4" />
 				</button>
 			</div>
@@ -321,7 +321,7 @@ interface DiscussionCardProps {
 	onResolve: (resolved: boolean) => Promise<void>;
 	onRemove: () => Promise<void>;
 	onRetry: (messageId: string) => Promise<void>;
-	onHeightChange: () => void;
+	onGrow: () => void;
 }
 
 const ANSWERS_SHOWN = 3;
@@ -338,7 +338,7 @@ function historyStart(messages: readonly HarnessDiscussionMessage[]): number {
 }
 
 /** One thread: its latest messages and the earlier ones on demand, where the newest one is, a follow-up, Resolve, and the removal that cannot be undone. */
-export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onHeightChange }: DiscussionCardProps) {
+export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onGrow }: DiscussionCardProps) {
 	const t = useT();
 	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, discussion.id)?.text ?? "");
 	const [busy, setBusy] = useState(false);
@@ -348,15 +348,12 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	const field = useRef<HTMLTextAreaElement>(null);
 	const list = useRef<HTMLOListElement>(null);
 	const { messages } = discussion;
-	/** The first message shown, chosen as the card opens; `null` shows all. What was shown is never hidden again. */
+	/** The first message shown, chosen as the card opens; `null` shows all. New ones only add below. */
 	const [first, setFirst] = useState(() => {
 		const start = historyStart(discussion.messages);
 		return start ? discussion.messages[start].id : null;
 	});
 	const hidden = Math.max(0, messages.findIndex((message) => message.id === first));
-	// A merge can put a message still unanswered above the first one shown.
-	const unsettled = messages.findIndex((message) => message.state);
-	if (unsettled >= 0 && unsettled < hidden) setFirst(messages[unsettled].id);
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	const resolved = !!discussion.resolvedAt;
 	const newest = [...messages].reverse().find((message) => message.from === "agent")?.id;
@@ -435,12 +432,14 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 					text={text}
 					placeholder={t("harness.discussionReplyPlaceholder")}
 					onChange={onDraft}
-					onHeightChange={onHeightChange}
+					onGrow={onGrow}
 					onSend={async (words) => {
-						const messageId = replyDraftOf(taskId, discussion.id)?.messageId;
+						const sent = replyDraftOf(taskId, discussion.id)?.text ?? "";
 						await onSend(words);
-						// Words written meanwhile are another message and stay.
-						if (replyDraftOf(taskId, discussion.id)?.messageId === messageId) onDraft("");
+						// Words added after the sent ones stay alone. A longer word in their place is other text, and stays whole.
+						const now = replyDraftOf(taskId, discussion.id)?.text;
+						const added = now?.startsWith(sent) ? now.slice(sent.length) : undefined;
+						if (added !== undefined && !/^\S/.test(added)) onDraft(added.trimStart());
 					}}
 				/>
 			)}

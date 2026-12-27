@@ -1,5 +1,5 @@
 import "./discussions.css";
-import { type CSSProperties, memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
@@ -8,7 +8,7 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf } from "./discussion-store";
+import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeReplyDrafts } from "./discussion-store";
 import { sendingUnsent, useAdoptions } from "../unsent-text";
 import { isTouchPrimary } from "../utils/platform";
 import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
@@ -66,14 +66,10 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 	return block ?? root;
 }
 
-/** The field of a discussion not sent yet. Its store tells no one of a change, so it holds the words itself. */
+/** The field of a discussion not sent yet. */
 function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange">) {
-	const [text, setText] = useState(() => newDiscussionOf(taskId)?.text ?? "");
-	return <DiscussionForm {...form} text={text} onChange={(words) => {
-		setText(words);
-		const kept = newDiscussionOf(taskId);
-		if (kept) keepNewDiscussion(taskId, { ...kept, text: words });
-	}} />;
+	const text = useSyncExternalStore(subscribeReplyDrafts, () => newDiscussionOf(taskId)?.text ?? "");
+	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} />;
 }
 
 interface LayerProps {
@@ -283,7 +279,6 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		(field ?? card ?? markers.current.get(id))?.focus({ preventScroll: true });
 	}, []);
 
-	const adopted = useAdoptions(openingKey(taskId));
 	const draftKey = draftHere ? `${draftHere.entryId}:${draftHere.nth}:${draftHere.quote}` : null;
 	useEffect(() => {
 		if (!draftKey) return;
@@ -380,7 +375,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								onResolve={(resolved) => onResolve(discussion, resolved)}
 								onRemove={() => onRemove(discussion.id)}
 								onRetry={(messageId) => onRetry(discussion.id, messageId)}
-								onHeightChange={() => showCard(discussion.id)}
+								onGrow={() => showCard(discussion.id)}
 							/>
 						</div>
 					);
@@ -418,7 +413,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
 					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
 						<div className="shrink-0 pt-2">
-							<NewDiscussionForm key={`${draftKey}:${adopted}`} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onHeightChange={() => showCard(NEW)} />
+							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onGrow={() => showCard(NEW)} />
 						</div>
 					</DiscussionFrame>
 				</div>
