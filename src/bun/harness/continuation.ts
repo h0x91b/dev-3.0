@@ -1,10 +1,43 @@
-import { statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type { ContinuationPoint } from "./ledger";
 import { imageRefusal } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import type { PiModule } from "./turn";
 
-export const CONTINUATION_MESSAGE = "dev3: You were interrupted mid-task. I don't know which actions finished. Check where you left off and what actually happened, then continue from there without repeating completed work.";
+/** How much of a cut-off call's arguments the message quotes. */
+const CUT_CALL_CHARS = 400;
+
+/** Tells an agent whose turn dev3's end cut off to go on, naming the calls whose outcome nobody knows. */
+export function continuationMessage(branch: readonly Entry[]): string {
+	const cut = unansweredCalls(branch);
+	return ["dev3: You were interrupted mid-task: dev3 or your process ended while you worked.",
+		...(cut.length ? [
+			"These calls were cut off, so nobody knows whether they took effect, and a command may even still run:",
+			...cut.map(({ name, arguments: args }) => {
+				const text = name === "bash" && typeof args?.command === "string" ? args.command : JSON.stringify(args ?? {});
+				return `- ${name}: ${text.length > CUT_CALL_CHARS ? `${text.slice(0, CUT_CALL_CHARS)}…` : text}`;
+			}),
+			"Check their effect first. Run one again only when you see that it did not happen.",
+		] : ["Every call above that shows a result has finished."]),
+		"Then continue from where you stopped, without repeating completed work.",
+	].join("\n");
+}
+
+/** The calls of the newest reply that have no result. */
+function unansweredCalls(branch: readonly Entry[]) {
+	const answered = new Set<string>();
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		if (entry.type !== "message") continue;
+		const { message } = entry;
+		if (message.role === "user") return [];
+		if (message.role === "toolResult") answered.add(message.toolCallId);
+		// A failed reply's calls never ran.
+		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
+		return message.content.flatMap((block) => (block.type === "toolCall" && !answered.has(block.id) ? [block] : []));
+	}
+	return [];
+}
 
 /** For a chat a planned restart could not pick up in place: unlike after a crash, every result is known. */
 export const RESTARTED_MESSAGE = "dev3: dev3 was restarted while you worked. Every tool call above finished and its result is recorded. Continue from where you stopped, without repeating finished work.";
@@ -25,27 +58,53 @@ export function sessionStamp(file: string | undefined): string | undefined {
 	} catch { /* Missing history: no automatic continuation. */ }
 }
 
+/** Whether the session is the one a point was noted for, unchanged or only appended to: dev3 can end between a line and its point. */
+export function sameSession(file: string | undefined, noted: string | undefined): boolean {
+	const now = sessionStamp(file);
+	if (!file || !now || !noted) return false;
+	if (now === noted) return true;
+	const [device, inode, size] = now.split(":");
+	const [notedDevice, notedInode, notedSize] = noted.split(":");
+	return device === notedDevice && inode === notedInode && Number(size) > Number(notedSize) && endsWithLine(file, Number(size));
+}
+
+/** A line cut in half by a power loss would swallow the next one. */
+function endsWithLine(file: string, size: number): boolean {
+	const last = Buffer.alloc(1);
+	const fd = openSync(file, "r");
+	try {
+		return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] === 0x0a;
+	} finally {
+		closeSync(fd);
+	}
+}
+
 type Manager = ReturnType<PiModule["SessionManager"]["open"]>;
 
 /** Verify the conversation, not the outcome of its tools. Only the agent can check what actually happened. */
 export function canContinue(manager: Manager, point: ContinuationPoint, cwd: string): boolean {
-	if (!point.file || sessionStamp(manager.getSessionFile()) !== point.file || manager.getLeafId() !== point.leaf) return false;
+	if (!sameSession(manager.getSessionFile(), point.file)) return false;
 	if (!point.worktree || worktreeIdentity(cwd) !== point.worktree) return false;
 	const branch = manager.getBranch();
+	if (!branch.some((entry) => entry.id === point.leaf)) return false;
 	const index = branch.findIndex(e => e.id === point.entryId && e.type === "message" && e.message.role === "user");
 	if (index < 0) return false;
 	const tail = branch.slice(index + 1);
 	if (tail.filter(e => e.type === "message" && e.message.role === "user").length !== (point.steers?.length ?? 0)) return false;
 	// A refused image dev3 left out: a later call in the same run shows the turn went on past it.
 	const wentOn = (index: number) => tail.slice(index + 1).some(e => e.type === "message" && e.message.role === "assistant" && e.message.stopReason === "toolUse");
+	const leftOut = new Set(tail.flatMap((e) => (e.type === "context_edit" && e.replacement === null ? [e.targetId] : [])));
 	return tail.every((entry, index) => {
 		if (entry.type === "branch_summary") return false;
 		if (entry.type !== "message") return true;
 		const m = entry.message;
 		if (m.role === "user" || m.role === "system" || m.role === "toolResult") return true;
 		if (m.role === "assistant" && m.stopReason === "error" && m.content.length === 0 && imageRefusal(m.errorMessage) && wentOn(index)) return true;
+		// A failed try pi took out of the context, to ask again.
+		if (m.role === "assistant" && m.stopReason === "error" && leftOut.has(entry.id)) return true;
 		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") return false;
-		return m.content.some(block => block.type === "toolCall");
+		// A final answer is one only until a message the run took after it.
+		return m.content.some(block => block.type === "toolCall") || tail.slice(index + 1).some(e => e.type === "message" && e.message.role === "user");
 	});
 }
 
@@ -84,16 +143,14 @@ export function beforeFailedRequests(branch: readonly Entry[]): string | null {
 
 /** What tells the model to go on: the plain request again, or where its work stands and whether every result is known. */
 export function goOnNote(branch: readonly Entry[]): { customType: string; content: string; display: false } {
-	const results = new Set<string>();
 	let content = ANSWER_MESSAGE;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index];
 		if (entry.type !== "message") continue;
 		const { message } = entry;
 		if (message.role === "user") break;
-		if (message.role === "toolResult") results.add(message.toolCallId);
 		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
-		content = message.content.every((block) => block.type !== "toolCall" || results.has(block.id)) ? GO_ON_MESSAGE : CONTINUATION_MESSAGE;
+		content = unansweredCalls(branch).length ? continuationMessage(branch) : GO_ON_MESSAGE;
 		break;
 	}
 	return { customType: RETRY_NOTE_TYPE, content, display: false };

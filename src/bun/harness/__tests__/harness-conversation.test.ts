@@ -617,10 +617,27 @@ describe("harness conversations", () => {
 			expect(requests).toHaveLength(1);
 		});
 
-		it.each(["expired", "completed", "steer", "account"] as const)("will not automatically replay %s work", async (state) => {
+		it("goes on with a turn a quit cut off, a day later and only once", async () => {
+			const runId = await orphan();
+			appendLedger(taskDir(), { type: "recovery", runId, state: "quit", at: new Date().toISOString() });
+			await tick(86_400_000);
+			expect(await service().conversations.recoverAtBoot(project, task)).toBe(true);
+			expect(await service().conversations.recoverAtBoot(project, task)).toBe(false);
+			await tick(8000);
+			expect(requests).toHaveLength(2);
+			expect(requests[1].prompt).toBe(requests[0].prompt);
+			release();
+			await tick();
+		});
+
+		it.each(["left long ago by an older dev3", "cancelled", "completed", "steer", "account"] as const)("will not automatically replay work: %s", async (state) => {
 			const runId = await orphan();
 			const at = new Date().toISOString();
-			if (state === "expired") await tick(310_000);
+			const ledger = join(taskDir(), "runs.jsonl");
+			if (state === "left long ago by an older dev3") {
+				writeFileSync(ledger, readFileSync(ledger, "utf8").replace('"goesOn":true,', ""));
+				await tick(310_000);
+			}
 			// The run's own account signed out since: a retry never moves to another account instead.
 			else if (state === "account") liveTask = { ...task, accountId: "acc-2" };
 			else if (state === "steer") appendLedger(taskDir(), { type: "steer", runId, at, inbox: "st1" });

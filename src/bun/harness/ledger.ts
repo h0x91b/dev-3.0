@@ -135,7 +135,7 @@ export type LedgerRecord =
 	| { type: "restart-resumed"; runId: string; at: string }
 	| { type: "continuation-point"; runId: string; at: string; point: ContinuationPoint }
 	| { type: "run-pulse"; runId: string; at: string }
-	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
+	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "quit" | /** An older dev3's quit: its turns waited for the user. */ "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
 	| {
 			type: "run-start";
 			runId: string;
@@ -145,6 +145,10 @@ export type LedgerRecord =
 			checkpoint?: TurnCheckpoint;
 			reviewOnly?: true;
 			continuation?: true;
+			/** What the runs it goes on for took: cut off in its turn, it is checked against the whole turn again. */
+			before?: { inbox: string[]; steers: string[] };
+			/** The next start goes on with it however long dev3 was closed. A run an older dev3 left open is not woken weeks later. */
+			goesOn?: true;
 			/** This run goes on with one that failed on something that passes: `attempt` waits so far without any work done since `origin`'s turn stopped. */
 			longRetry?: { attempt: number; origin: string };
 			retries?: number;
@@ -438,7 +442,7 @@ export function lastRunHeld(records: readonly LedgerRecord[], dir: string): bool
 	const { end, start } = run;
 	if (!end) {
 		if (run.planned || run.marked("cancelled")) return true;
-		if (!start.checkpoint || run.marked("completed")) return false;
+		if (!start.checkpoint || run.completed) return false;
 		if (!start.inbox?.length) return true;
 		// Checkpointing traffic for a possible human steer must not hold unrelated queued work.
 		const log = readInboxLog(dir);
@@ -614,29 +618,43 @@ export function latestRun(records: readonly LedgerRecord[]) {
 		const end = following.find((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end" && r.runId === start.runId);
 		const marks = following.filter((r): r is Extract<LedgerRecord, { type: "recovery" }> => r.type === "recovery" && r.runId === start.runId);
 		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
-		const last = marks[marks.length - 1];
+		const last = marks.filter((m) => m.state !== "quit").pop();
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
 		const returned = returnedSteers(following, start.runId);
 		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId && !returned.includes(r.inbox) ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
 		let planned: Extract<LedgerRecord, { type: "planned-restart" }> | undefined;
 		let pulse: string | undefined;
+		/** Its last request failed, and nothing came after. */
+		let stalled = false;
+		/** It gave its final answer; a message taken after that opens the turn again. */
+		let completed = false;
+		let answeredSteers = 0;
 		for (const r of following) {
 			if (!("runId" in r) || r.runId !== start.runId) continue;
+			if (r.type === "recovery" && r.state !== "quit") stalled = r.state === "failed" || r.state === "blocked";
+			if (r.type === "recovery" && r.state === "completed") {
+				completed = true;
+				answeredSteers = boundary?.point.steers?.length ?? 0;
+			}
+			if (r.type === "continuation-point") {
+				stalled = false;
+				if ((r.point.steers?.length ?? 0) > answeredSteers) completed = false;
+			}
 			if (r.type === "recovery" && r.state === "partial") boundary = undefined;
 			if (r.type === "continuation-point") boundary = r;
 			if (r.type === "planned-restart") planned = r;
 			if (r.type === "restart-resumed") planned = undefined;
 			if (r.type === "run-pulse") pulse = r.at;
 		}
-		return { start, end, marked, last, retries, steers, boundary, pulse, planned: !end && !marked("cancelled") ? planned : undefined };
+		return { start, end, marked, last, retries, steers, boundary, pulse, stalled, completed, planned: !end && !marked("cancelled") ? planned : undefined };
 	}
 	return null;
 }
 
 export function lastRunInterrupted(records: readonly LedgerRecord[]): boolean {
 	const run = latestRun(records);
-	return !!run && !run.planned && !run.end && !run.marked("completed") && !run.marked("cancelled");
+	return !!run && !run.planned && !run.end && !run.completed && !run.marked("cancelled");
 }
 
 /** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */

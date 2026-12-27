@@ -110,6 +110,8 @@ function idleChange(dir: string, task: Task, boot: boolean): HarnessTurnChange |
 	const idle = harnessIdleState(dir);
 	// What its work brought starts the next turn in a moment: `recoverHarnessTask` looks again after that.
 	if (boot && !missed && idle?.everRan && !idle.failed && !idle.interrupted && !idle.open && !idle.approval && resultsDue(readLedger(dir), dir)) return null;
+	// A turn dev3's end cut off goes on in a moment; the second look moves the card when it did not.
+	if (boot && !missed && idle?.interrupted) return null;
 	return idle && missed ? { ...idle, missed } : idle;
 }
 

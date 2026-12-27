@@ -1,5 +1,7 @@
 # Images of a turn that carries several messages
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/quit-turns-go-on.md`: an interrupted turn with a resized image goes on by itself; pi's exact notes are left out of the comparison.
+
 Extends `decisions/2026/12/21/harness-attachment-preview-popup.md`.
 
 ## Context

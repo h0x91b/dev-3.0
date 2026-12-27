@@ -1,5 +1,7 @@
 # Recovering an interrupted reply
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/quit-turns-go-on.md`: a turn a normal quit cut off goes on at the next start, with no time limit.
+
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-crash-continuation.md`: boot can continue verified partial work and judge freshness by recent activity.
 
 Superseded in part on 2026-12-23 by `decisions/2026/12/23/provider-auth-recovery.md`: a request the provider refused before any reply can be retried by hand, even with input dev3 cannot verify.

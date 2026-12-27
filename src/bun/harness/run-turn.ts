@@ -187,12 +187,12 @@ export interface HarnessTaskTurn {
 const committedRestarts = new Set<string>();
 const activeRuns = new Map<string, string>();
 
-/** A normal quit suppresses restart recovery even if the worker never gets to return. */
-export function recordHarnessShutdown(): void {
+/** dev3 is on its way out, on purpose: its turns were not cut off by a fault of their own, and the next start goes on with them. */
+export function recordHarnessQuit(): void {
 	for (const [runId, dir] of activeRuns) {
 		if (committedRestarts.has(runId)) continue;
 		try {
-			appendLedger(dir, { type: "recovery", runId, state: "shutdown", at: new Date().toISOString() });
+			appendLedger(dir, { type: "recovery", runId, state: "quit", at: new Date().toISOString() });
 		} catch {
 			// Each task has its own ledger. One unavailable directory must not skip the others.
 		}
@@ -290,8 +290,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch() || (expected && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== expected.runId))) throw new Error("This turn no longer owns the conversation");
 		const at = new Date().toISOString();
 		let checkpoint = planned || goOn ? previous?.start.checkpoint : retry?.checkpoint;
-		if (!planned && !retry && !goOn && turn.input && turn.binding && !question.note?.dismissed.length) {
-			checkpoint = { ...saveInput(dir, turn.input, turn.binding, at), worktree: identity };
+		if (!planned && !retry && !goOn && turn.input && turn.binding) {
+			const input = turn.edit || question.note?.dismissed.length ? { ...turn.input, storedOnly: true as const } : turn.input;
+			checkpoint = { ...saveInput(dir, input, turn.binding, at), worktree: identity };
 		} else if (!retry && !planned && !goOn) clearInput(dir);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
@@ -328,7 +329,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(checkpoint ? { checkpoint } : !retry ? { reviewOnly: true as const } : {}),
 			...(goOn ? { longRetry: { attempt: goOn.attempt, origin: goOn.origin } } : {}),
 			...(retry?.automatic ? { retries: retry.attempt } : {}),
-			...(retry?.continuation ? { continuation: true as const, reviewOnly: true as const } : {}),
+			...(retry?.continuation ? { continuation: true as const, before: { inbox: previous?.start.before?.inbox ?? previous?.start.inbox ?? [], steers: retry.continuation.steers ?? [] } } : {}),
+			...(checkpoint ? { goesOn: true as const } : {}),
 			pid: process.pid,
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
@@ -348,6 +350,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
 			...(turn.payment ? { payment: turn.payment } : {}),
 		});
+		// Cut off before its first word, it goes on from where the last one stood: the session has not changed since.
+		if (retry?.continuation) appendLedger(dir, { type: "continuation-point", runId, at, point: retry.continuation });
 		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);
 		turn.cancel?.addEventListener("abort", cancelled);

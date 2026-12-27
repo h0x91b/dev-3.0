@@ -6,7 +6,7 @@ import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } fr
 import { type InboxLogRecord, readInboxLog } from "./inbox";
 import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
-import { sessionStamp } from "./continuation";
+import { sameSession } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
 import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type RunDecision, type TurnCheckpoint } from "./ledger";
 import { MAX_HELD_WAIT_MS, MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
@@ -17,6 +17,8 @@ export interface RetryInput {
 	pastes: string[];
 	/** dev3 wrote the text; the user only sent it. */
 	composed?: true;
+	/** An edit, or a message with a note beside it: only the stored message goes on, for sent anew it would lose that. */
+	storedOnly?: true;
 }
 
 export interface RetryPlan {
@@ -76,8 +78,8 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 
 type UserMessage = Extract<HarnessTranscriptMessage, { role: "user" }>;
 
-/** The prompt word for word as pi stored it: one pi noted a resized image in is not the saved input, and waits for the user. */
-const storedText = (user: UserMessage) => user.text + (user.imageNotes ?? "");
+/** The prompt word for word as pi stored it, and without the notes pi put after it about the images it resized. */
+const storedTexts = (user: UserMessage) => (user.imageNotes ? [user.text + user.imageNotes, user.text] : [user.text]);
 
 /** `send` trimmed a wordless message off the batch's start or end: the stored prompt does not prove it was there. */
 const trimmedBatch = (records: readonly InboxLogRecord[]) => records.length > 1 && (!records[0].chars || !records[records.length - 1].chars);
@@ -93,7 +95,7 @@ function knownTurn(dir: string, inbox: string[], steers: string[], point: Pick<C
 	for (const [index, ids] of [inbox, ...steers.map(id => [id])].entries()) {
 		if (!ids.length) continue;
 		const records = ids.flatMap(id => log.get(id) ?? []);
-		if (records.length !== ids.length || trimmedBatch(records) || !splitRecordedPrompt(storedText(users[index]), records)) return false;
+		if (records.length !== ids.length || trimmedBatch(records) || !storedTexts(users[index]).some((text) => splitRecordedPrompt(text, records))) return false;
 	}
 	return true;
 }
@@ -126,7 +128,7 @@ export function recoveryFor(dir: string, records: readonly LedgerRecord[], messa
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;
-	if (end?.stoppedBy || marked("cancelled") || marked("completed") || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
+	if (end?.stoppedBy || marked("cancelled") || run.completed || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
 	if (end && end.outcome !== "interrupted" && end.outcome !== "error" && !end.stopCause) return null;
 
 	const { checkpoint, runId } = start;
@@ -139,45 +141,50 @@ export function recoveryFor(dir: string, records: readonly LedgerRecord[], messa
 	if (tail?.role === "assistant" && !tail.error && !tail.stopped && !tail.blocks.some((b) => b.kind === "tool")) return null;
 	const input = checkpoint && readInput(dir, checkpoint);
 	const mismatched = checkpoint && (!input || (user && (
-		storedText(user) !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
+		!storedTexts(user).includes(input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records) || (user && untoldDecision(records, recent));
+	const quit = marked("quit");
+	const orphan = !end && !run.stalled;
+	// A chat that took the harness down twice is not started a third time. One that dev3's own end cut off is.
+	const needsUser = (start.continuation && !orphan) || start.reviewOnly || mismatched || start.question || pendingApproval(records) || (user && untoldDecision(records, recent));
 	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && m.role !== "approval" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
-	const orphan = !end && last?.state !== "failed";
 	const workerLost = end?.outcome === "interrupted" && (end.stopCause === "worker-stopped" || end.stopCause === "unresponsive-worker");
 	// A task's first message, or another agent's: stored exactly as it was given, and the crash came before any answer.
 	const unheard = (orphan || workerLost) && !!user && !steers.length && knownTurn(dir, start.inbox ?? [], [], { entryId: user.id }, recent);
 	const ambiguous = needsUser || steers.length || (start.inbox?.length && !unheard) || answered;
-	const reason = failureReason(end, marked("shutdown"));
+	const reason = failureReason(end, quit || marked("shutdown"));
 	const failure = readProviderFailure(end?.failure);
 	// Only a run that ended in order can say so.
 	const nothingRan = end?.outcome === "error" && !end.stopCause && !answered && !start.continuation && start.decided?.decision !== "run";
 	// A provider that refused before it said anything: the stored message can go again, however it was sent or pi stored it.
 	const untouched = nothingRan && failure?.phase === "before-reply" && !!user && !steers.length && !start.reviewOnly && !start.question && !pendingApproval(records);
-	const repeatable = !ambiguous && !!(user || input);
+	const repeatable = !ambiguous && !!(user || (input && !input.storedOnly));
 	const action = repeatable || untouched ? "retry" : "review";
 	// The session never got the message. A direct one lives only in the saved input; a queued one waits in the queue again.
 	// A long run's prompt can be older than `messages`: its replies say it was stored.
-	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation && !start.decided?.clicked ? input || undefined : undefined;
+	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation && !start.decided?.clicked && !input?.storedOnly ? input || undefined : undefined;
 	const returned = !!start.inbox?.length && (end?.promptSent === false || returnedSteers(records, runId).some((id) => start.inbox?.includes(id)));
 	const kept = returned || (!!unsentInput && action === "review");
 	const hungTwice = action === "retry" && !answered && hungEarly(end) && hungBefore(records, start);
 	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}), ...(hungTwice ? { hungTwice: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
-	const attempt = waitingUntil !== undefined ? retries : retries + 1;
+	// A quit is nobody's failed try, so any number of them are gone on from.
+	const attempt = quit ? 1 : waitingUntil !== undefined ? retries : retries + 1;
 	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
 	// A partial reply is never a manual Retry. Only dev3 itself, at boot or once the worker died, can claim a verified model boundary.
 	const { boundary, pulse } = run;
-	const point = boundary?.point;
+	const noted = boundary?.point;
 	const idle = Date.now() - Math.max(since, pulse ? Date.parse(pulse) : since, boundary ? Date.parse(boundary.at) : since);
 	// What the dead worker never took waits in the queue again.
-	const taken = steers.filter((id) => !end?.steersUndelivered?.includes(id));
-	const continuation = sessionFile && (orphan || workerLost) && !needsUser && marked("partial") && !marked("failed") &&
-		point?.file && sessionStamp(sessionFile) === point.file && (!user || user.id === point.entryId) &&
-		knownTurn(dir, start.inbox ?? [], taken, point, recent) ? point : undefined;
-	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !hungTwice && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+	const taken = [...(start.before?.steers ?? []), ...steers.filter((id) => !end?.steersUndelivered?.includes(id))];
+	// A steer the model had not answered yet has no point of its own.
+	const point = noted?.steers?.some((id, index) => id !== taken[index]) ? undefined : noted && { ...noted, ...(taken.length ? { steers: taken } : {}) };
+	const continuation = sessionFile && (orphan || workerLost) && !needsUser && (marked("partial") || start.continuation) && !run.stalled &&
+		point && sameSession(sessionFile, point.file) && (!user || user.id === point.entryId) &&
+		knownTurn(dir, start.before?.inbox ?? start.inbox ?? [], taken, point, recent) ? point : undefined;
+	const automatic = (!!continuation || repeatable) && idle >= 0 && (idle <= RECOVERY_WINDOW_MS || (!!start.goesOn && (orphan || workerLost))) && !!input && !hungTwice && !(run.stalled && last?.state === "blocked") && !marked("shutdown") && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= MAX_HELD_WAIT_MS && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
 		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
