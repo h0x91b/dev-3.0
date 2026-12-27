@@ -3,7 +3,7 @@ import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
-import type { AgentCheckResult, CodingAgent, ColumnAgentConfig, Dev3RepoConfig, GitHubCliStatus, Label, Project, Task } from "../../shared/types";
+import type { AgentCheckResult, ColumnAgentConfig, Dev3RepoConfig, GitHubCliStatus, Label, Project, Task } from "../../shared/types";
 import { ACTIVE_STATUSES, GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 import { defaultReviewConfigId } from "../../shared/review-default";
 import { builtinCoordinatorPrompt, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_PROMPT, resolveArtifactTemplate, resolvePresetPrompt, type ProjectSettingsUpdate, type ResolvedArtifactTemplate } from "../../shared/types";
@@ -13,6 +13,7 @@ import type { AppAction, Route } from "../state";
 import { api } from "../rpc";
 import { useT } from "../i18n";
 import type { NavigationGuard } from "../navigation-guard";
+import { useAgents } from "../hooks/useAgents";
 import { useIsControlHidden } from "../hooks/useIsControlHidden";
 import { genericFieldKeys } from "../components/project-settings/SchemaConfigFields";
 import { CONFIG_BOOLEAN_DEFAULTS, encodeGitHubAccountValue, getEffectiveCompareRef, type ProjectConfigValues } from "../components/project-settings/config-values";
@@ -234,7 +235,9 @@ export function useProjectSettingsController({
 	// AI Review state (stored as builtinColumnAgents["review-by-ai"])
 	const reviewConfig = project?.builtinColumnAgents?.["review-by-ai"];
 	const [aiReviewAgentId, setAiReviewAgentId] = useState(reviewConfig?.agentId ?? DEFAULT_REVIEW_AGENT_ID);
-	const [availableAgents, setAvailableAgents] = useState<CodingAgent[]>([]);
+	// Column agents and the AI reviewer run in a terminal pane, which dev3 never does.
+	const agents = useAgents();
+	const availableAgents = useMemo(() => withoutDev3Agent(agents), [agents]);
 	const savedReviewConfigId = reviewConfig?.configId || defaultReviewConfigId(availableAgents);
 	const [aiReviewConfigId, setAiReviewConfigId] = useState(savedReviewConfigId);
 	const [aiReviewPrompt, setAiReviewPrompt] = useState(reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT);
@@ -257,10 +260,7 @@ export function useProjectSettingsController({
 	const [globalArtifactTemplate, setGlobalArtifactTemplate] = useState<ResolvedArtifactTemplate>({ mode: "on" });
 	const inheritedCoordinatorPrompt = resolvePresetPrompt(undefined, globalCoordinatorPrompt, project ? builtinCoordinatorPrompt(project) : COORDINATOR_PROMPT);
 
-	// Load available agents
 	useEffect(() => {
-		// Column agents and the AI reviewer run in a terminal pane, which dev3 never does.
-		api.request.getAgents().then((a) => setAvailableAgents(withoutDev3Agent(a))).catch(() => {});
 		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
 		api.request.getGlobalSettings().then((s) => {
 			setGlobalReviewModePrompt(s.reviewModePrompt);
@@ -877,7 +877,6 @@ export function useProjectSettingsController({
 		setAiReviewPrompt,
 		initialAiReviewRef,
 		availableAgents,
-		setAvailableAgents,
 		agentAvailability,
 		reviewModePrompt,
 		setReviewModePrompt,

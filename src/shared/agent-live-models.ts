@@ -9,9 +9,9 @@
  * A Bedrock launch in another geography than its agent's own is stored the same
  * way, as `<presetId>|geo=<geo>`, so favorites carry it too.
  */
-import { BEDROCK_GEOS, getProviderDefinition } from "./llm-provider";
+import { agentAwsProvider, BEDROCK_GEOS, getProviderDefinition } from "./llm-provider";
 import { MODEL_RELEASE_DATES } from "./model-release-dates";
-import type { AgentConfiguration, BedrockGeo, CodingAgent } from "./types";
+import type { AgentConfiguration, BedrockGeo, CodingAgent, LaunchVariant } from "./types";
 
 export interface LiveModel {
 	/** What the CLI's `--model` takes, e.g. `openai-codex/gpt-6.1-sol`. */
@@ -95,6 +95,14 @@ export function findAgentConfig(agent: CodingAgent, configId: string | null | un
 	const preset = agent.configurations.find((config) => config.id === live.presetId);
 	if (!preset || preset.model || preset.modelRoles) return undefined;
 	return liveConfig(preset, live.selector, live.selector.split("/").pop() || live.selector);
+}
+
+/** The choice without a login when AWS pays for its agent: no picker shows that login, so nobody could approve it. */
+export function withoutHiddenLogin(variant: LaunchVariant, agents: readonly CodingAgent[]): LaunchVariant {
+	const agent = agents.find((a) => a.id === variant.agentId);
+	if (!agent || !agentAwsProvider(agent, findAgentConfig(agent, variant.configId)?.baseCommandOverride)) return variant;
+	const { accountId: _hidden, ...shown } = variant;
+	return shown;
 }
 
 /** The agent with one picker group per live model, each offering every

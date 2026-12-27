@@ -380,7 +380,8 @@ function AgentConfigPicker({
 		(bedrockProfile === undefined && inheritAws) ||
 		(!!bedrockProfile && awsProfiles.some((p) => p.name === bedrockProfile));
 	// Settings shows a stored default and changes it only on a click: seeding it here would save the agents on open.
-	const awsPickTarget = !onBedrockProfileChange || onFoundAwsProfile
+	// Until the agents load, nothing is known about the pick: clearing it would save the loss.
+	const awsPickTarget = !onBedrockProfileChange || onFoundAwsProfile || !storedAgent
 		? undefined
 		: !wantsAwsPick
 			// Beside "Same as the task" a None is the user's own pick, so it stays. Elsewhere it is only what an agent without profiles shows, and must not follow to the next agent.

@@ -4,6 +4,7 @@ import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envel
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
+import { withoutHiddenLogin } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
@@ -473,7 +474,9 @@ export async function requestAgentLaunchApproval(opts: {
 	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
-		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
+		// Dropped here too, not only in the dialog: an unwatched auto-approval launches this suggestion.
+		const shown = suggested && withoutHiddenLogin(suggested, await getAllAgents());
+		const answer = await askLaunchApproval({ ...opts, suggested: shown, defaultPriority });
 		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
 		// An auto-approval with no client watching carries no launch choice at all —
 		// one default variant, and the inherited priority must still apply, so it is

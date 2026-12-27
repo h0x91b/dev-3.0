@@ -179,6 +179,8 @@ export const harnessAccountsHandlers = {
 		signIns.answer(params.sessionId, params.promptId, params.value, params.env);
 	},
 	async listAwsProfiles(params: { configFile?: string | null }): Promise<AwsProfileList> {
+		// Terminal agents read the default files too; a file of its own belongs to a dev3 Agent sign-in.
+		if (params.configFile) requireOn();
 		return listAwsProfiles(params.configFile);
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {

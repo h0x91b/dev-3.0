@@ -229,6 +229,17 @@ describe("AgentLaunchRequestModal", () => {
 		});
 	});
 
+	it("sends no Claude login with an agent AWS pays for, where the picker cannot show it", async () => {
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([{ ...AGENTS[0], id: "bedrock", baseCommand: "claude", llmProvider: "bedrock" }] as never);
+		const user = userEvent.setup();
+		const { onRespond } = renderModal(makeRequest({ coordinator: true, suggested: { agentId: "bedrock", configId: "claude-plan|geo=eu", accountId: "acct-1" } }));
+		await user.click(await screen.findByTestId("agent-launch-add-variant"));
+		await user.click(screen.getByTestId("agent-launch-accept"));
+
+		const row = { agentId: "bedrock", configId: "claude-plan|geo=eu" };
+		expect(onRespond).toHaveBeenCalledWith(true, { variants: [row, row], priority: "P2" });
+	});
+
 	it("answers with a refusal on Decline, carrying no launch choice", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal();
