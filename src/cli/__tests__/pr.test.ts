@@ -373,8 +373,7 @@ describe("dev3 pr auto-merge", () => {
 	});
 
 	/**
-	 * `dev3 pr auto-merge --off 1722` parses as `off="1722"` with NO positional, because
-	 * a bare `--flag` swallows the next token. Read as a boolean that is "not true", it
+	 * `dev3 pr auto-merge --off=1722` has NO positional. Read as a boolean that is "not true", it
 	 * did the exact opposite of the request — it ENABLED auto-merge on the branch's own
 	 * pull request, and one of ours merged that way. It must refuse instead.
 	 */

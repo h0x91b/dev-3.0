@@ -309,7 +309,7 @@ async function main(): Promise<void> {
 		return;
 	}
 	const restArgs = subcommand ? rawArgs.slice(2) : rawArgs.slice(1);
-	const parsedArgs = parseArgs(restArgs);
+	const parsedArgs = parseArgs(restArgs, `${command} ${subcommand ?? ""}`);
 	const sandboxRefusal = codexSandboxRefusal(process.env, {
 		command, subcommand, instance: instanceValue, helpFlag: parsedArgs.flags.help === "true",
 	});

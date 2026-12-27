@@ -14,7 +14,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage, printTable } from "../output";
 import { senderAgentParams } from "../sender-agent";
 import { sendRequest } from "../socket-client";
-import { exitRequestFailed, withBooleanFlags } from "./spaces";
+import { exitRequestFailed } from "./spaces";
 
 const GET_USAGE = "Usage: dev3 settings get [<key>] [--json]";
 const SET_USAGE = "Usage: dev3 settings set <key> on|off [--json]";
@@ -73,7 +73,6 @@ async function setSetting(args: ParsedArgs, socketPath: string, context: CliCont
 }
 
 export async function handleSettings(subcommand: string | undefined, args: ParsedArgs, socketPath: string, context: CliContext | null = null): Promise<void> {
-	args = withBooleanFlags(args, ["json"]);
 	rejectUnknownFlags(args, ["json"]);
 	switch (subcommand) {
 		case undefined:

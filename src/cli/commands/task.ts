@@ -28,7 +28,6 @@ import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
 import { type CliHibernateOutcome, type CliWakeOutcome, WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { SELF_COMPLETION_HINT, buildTaskShowJson, describeTaskEpic, describeTaskOrigin, type ShownTask } from "../task-json";
 import { exitEpicRequestFailed } from "./epic";
-import { withBooleanFlags } from "./spaces";
 import { dependencyIds, formatDependencyRefs, type ResolvedDependency, type TaskDependencyInfo } from "../../shared/task-dependencies";
 import { handleTaskWatch } from "./task-watch";
 
@@ -316,10 +315,9 @@ function resolveTaskId(args: ParsedArgs, context: CliContext | null): string | u
 
 async function showTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "history", "notes", "json"]);
-	// `--json seq:12` parses as json="seq:12" with NO positional left, which used to
-	// print the worktree's own task as valid JSON — the wrong task, silently.
+	// `--json=seq:12` leaves no positional, so the worktree's own task would print: the wrong one.
 	if (args.flags.json !== undefined && args.flags.json !== "true") {
-		exitUsage(`--json takes no value (got "${args.flags.json}"). The id goes first: dev3 task show ${args.flags.json} --json`);
+		exitUsage(`--json takes no value (got "${args.flags.json}"). Pass the id separately: dev3 task show ${args.flags.json} --json`);
 	}
 	const taskId = resolveTaskId(args, context);
 	if (!taskId) {
@@ -369,7 +367,6 @@ function readPriorityFlag(args: ParsedArgs): TaskPriority | undefined {
 }
 
 async function createTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["no-epic"]);
 	rejectUnknownFlags(args, ["project", "title", "description", "type", "scratch", "run", "pr", "branch", "worktree", "handoff-file", "agent", "config", "epic", "no-epic", "start-after", "until", "reason", "depends-on", "self-completion", "priority", "json"]);
 	if (args.flags.json !== undefined && args.flags.json !== "true") exitUsage(`--json takes no value (got "${args.flags.json}").`);
 	const json = args.flags.json !== undefined;
@@ -509,7 +506,6 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 }
 
 async function updateTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["no-epic", "no-start-after", "no-branch"]);
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch", ...BULK_FLAGS, "json"]);
 	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
 	if (bulkRefs) return updateTasksInBulk(bulkRefs, args, socketPath, context);
@@ -1509,7 +1505,7 @@ async function sendSessionAction(socketPath: string, method: string, params: Rec
 }
 
 /**
- * A valueless flag swallows the next word, so `--json seq:12` leaves no
+ * `--json=seq:12` leaves no
  * positional and the id falls back to the worktree's own task — the wrong
  * session gets hibernated or woken, silently.
  */
@@ -1517,7 +1513,7 @@ function rejectFlagValues(args: ParsedArgs, flags: readonly string[], usage: str
 	for (const flag of flags) {
 		const value = args.flags[flag];
 		if (value !== undefined && value !== "true") {
-			exitUsage(`--${flag} takes no value (got "${value}"). The id goes first.\n${usage}`);
+			exitUsage(`--${flag} takes no value (got "${value}"). Pass the id separately.\n${usage}`);
 		}
 	}
 }

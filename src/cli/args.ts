@@ -60,7 +60,30 @@ export function extractInstanceFlag(args: string[]): { rest: string[]; value: st
 	return { rest, value };
 }
 
-export function parseArgs(args: string[]): ParsedArgs {
+/**
+ * Flags that never take a value, whatever the command: the word after one is a
+ * positional. Leave out any flag with an optional value (`--window [name]`).
+ */
+const SWITCHES: ReadonlySet<string> = new Set([
+	"all", "all-statuses", "allow-agent-latest", "as-main", "below", "brief", "capture-only", "check", "clear", "clear-env",
+	"close-source", "codex-stop-hook", "compact", "data", "desktop", "disable", "disabled", "draft", "dry-run", "effective",
+	"enable", "follow", "force", "force-unmerged", "full", "gzip-diffs", "h", "handoff", "help", "history", "init", "json",
+	"latest", "list", "local", "main", "new", "no-branch", "no-default", "no-detach", "no-epic", "no-git-workflow",
+	"no-limits", "no-space", "no-start", "no-start-after", "no-tunnel", "notes", "now", "off", "open", "print-role",
+	"processes", "prune-orphans", "raw", "remove-cursor", "resume", "run", "scratch", "shell", "stdout", "supervise",
+	"take-over", "thinking", "this-project", "tolerate-app-offline", "unhandled", "unresolved", "verbatim", "wait",
+	"worktree", "worktrees",
+]);
+
+/** Commands where a switch of that name does take a value. */
+const VALUED_SWITCHES: Readonly<Record<string, readonly string[]>> = {
+	"sender inbox": ["wait"],
+	"task watch": ["clear"],
+};
+
+/** `command` is the command and subcommand the arguments belong to, e.g. "sender inbox". */
+export function parseArgs(args: string[], command = ""): ParsedArgs {
+	const valued = VALUED_SWITCHES[command] ?? [];
 	const flags: Record<string, string> = {};
 	const repeated: Record<string, string[]> = {};
 	const positional: string[] = [];
@@ -85,7 +108,8 @@ export function parseArgs(args: string[]): ParsedArgs {
 			} else {
 				const key = arg.slice(2);
 				const next = args[i + 1];
-				if (next !== undefined && !next.startsWith("--")) {
+				const isSwitch = SWITCHES.has(key) && !valued.includes(key);
+				if (!isSwitch && next !== undefined && !next.startsWith("--")) {
 					record(key, next);
 					i++;
 				} else {

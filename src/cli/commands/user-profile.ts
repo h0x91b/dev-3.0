@@ -7,7 +7,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage, printTable } from "../output";
 import { senderAgentParams } from "../sender-agent";
 import { sendRequest } from "../socket-client";
-import { flagValue, isUnknownMethod, withBooleanFlags } from "./spaces";
+import { flagValue, isUnknownMethod } from "./spaces";
 
 const SET_USAGE = 'Usage: dev3 user-profile set "<topic>" newcomer|working|expert --reason "<what the user asked or did>" [--new]';
 
@@ -74,7 +74,6 @@ async function set(args: ParsedArgs, socketPath: string, context: CliContext | n
 }
 
 export async function handleUserProfile(subcommand: string | undefined, args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["json", "new"]);
 	switch (subcommand) {
 		case undefined:
 		case "show":

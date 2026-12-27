@@ -321,8 +321,7 @@ function resolveAssignees(args: ParsedArgs): string[] {
 
 /**
  * A switch that takes no value, refused rather than reinterpreted when it got one.
- * `dev3 pr auto-merge --off 1722` parses as `off="1722"` with no positional, which
- * read as "off is not set" and silently did the OPPOSITE — it ENABLED auto-merge on
+ * `--off=1722` read as "off is not set" would do the OPPOSITE and ENABLE auto-merge on
  * the branch's own pull request. A refusal cannot do that; it names the fix instead.
  */
 export function requireValuelessFlag(args: ParsedArgs, flag: string): boolean {
@@ -330,7 +329,7 @@ export function requireValuelessFlag(args: ParsedArgs, flag: string): boolean {
 	if (raw === undefined) return false;
 	if (raw === "true") return true;
 	exitUsage(
-		`--${flag} takes no value (got "${raw}"). A positional argument goes BEFORE the switch, e.g. \`dev3 pr auto-merge ${raw} --${flag}\`.`,
+		`--${flag} takes no value (got "${raw}"). Pass it separately, e.g. \`dev3 pr auto-merge ${raw} --${flag}\`.`,
 	);
 }
 

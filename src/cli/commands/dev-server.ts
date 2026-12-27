@@ -419,28 +419,12 @@ function parseWaitTimeout(args: ParsedArgs): number {
 	return parsed;
 }
 
-const BOOLEAN_FLAGS = ["all", "wait", "clear-env"] as const;
-
-/**
- * The generic parser hands the next bare word to any flag as its value, so
- * `start --wait api` would read as `wait=api` and start the DEFAULT server.
- * These flags take no value: give such a word back to the positionals.
- */
-function reclaimBooleanFlagValues(args: ParsedArgs): ParsedArgs {
-	const reclaimed = BOOLEAN_FLAGS
-		.flatMap((flag) => args.repeated?.[flag] ?? (args.flags[flag] !== undefined ? [args.flags[flag]] : []))
-		.filter((value) => value !== "true");
-	if (reclaimed.length === 0) return args;
-	return { ...args, positional: [...args.positional, ...reclaimed] };
-}
-
 async function runAction(
 	action: "start" | "stop" | "restart" | "status",
-	rawArgs: ParsedArgs,
+	args: ParsedArgs,
 	socketPath: string,
 	context: CliContext | null,
 ): Promise<void> {
-	const args = reclaimBooleanFlagValues(rawArgs);
 	const { taskId, server } = resolveTarget(args, context);
 	if (!taskId) {
 		exitUsage(`Usage: dev3 dev-server ${action} [task-id] [server-name]`);

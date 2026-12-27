@@ -85,7 +85,7 @@ describe("task show --json", () => {
 		]);
 	});
 
-	// `--json seq:12` swallows the id as the flag's value, leaving the worktree's
+	// `--json=seq:12` takes the id as the flag's value, leaving the worktree's
 	// own task — valid JSON for the WRONG task. Refuse instead of answering.
 	it("refuses --json with a value instead of silently printing another task", async () => {
 		const stderrSpy = vi.mocked(process.stderr.write);

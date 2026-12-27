@@ -8,7 +8,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage } from "../output";
 import { senderAgentParams } from "../sender-agent";
 import { sendRequest } from "../socket-client";
-import { flagValue, isUnknownMethod, withBooleanFlags } from "./spaces";
+import { flagValue, isUnknownMethod } from "./spaces";
 
 const USAGE = 'Usage: dev3 subagent propose --name "<name>" --when "<one sentence>" [--access read|images|write] [--instructions "..." | --instructions-file <path>] [--this-project]';
 
@@ -23,7 +23,6 @@ function instructionsOf(args: ParsedArgs): string {
 }
 
 async function propose(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["this-project"]);
 	rejectUnknownFlags(args, ["name", "when", "access", "instructions", "instructions-file", "this-project"]);
 	const name = flagValue(args, "name");
 	const when = flagValue(args, "when");
