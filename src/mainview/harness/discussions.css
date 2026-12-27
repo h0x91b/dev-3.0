@@ -1,5 +1,6 @@
 /* Discussions beside a reply's text (Discussions.tsx). The marks lie over the words and never take the pointer. */
 .harness-discussion {
+	max-height: max(18rem, calc(var(--discussion-view, 100dvh) * 0.8));
 	box-shadow:
 		0 0 0 1px rgb(var(--border-default)),
 		0 1px 2px rgb(var(--dev3-shadow) / 0.1),
@@ -29,8 +30,17 @@
 	z-index: 1;
 }
 
+/* The one part that gives way when the card reaches its cap. */
 .harness-discussion-messages {
-	max-height: min(42dvh, 26rem);
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-anchor: none;
+	scrollbar-width: thin;
+}
+
+.harness-discussion-field {
+	max-height: max(8rem, calc(var(--discussion-view, 100dvh) * 0.32));
+	overflow-y: auto;
 	scrollbar-width: thin;
 }
 

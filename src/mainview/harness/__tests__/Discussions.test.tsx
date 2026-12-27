@@ -245,6 +245,31 @@ describe("a discussion's card", () => {
 		await waitFor(() => expect(request.readHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at, merges: 0 }));
 	});
 
+	it("has its field at once, keeps the words after a failure and stays in the field after a send", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		const field = screen.getByRole("textbox", { name: "Message in this discussion" });
+		request.replyHarnessDiscussion.mockRejectedValueOnce(new Error("offline"));
+		await user.type(field, "Why not 60?{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
+		expect(field).toHaveValue("Why not 60?");
+		await user.click(screen.getByTestId("harness-discussion-send"));
+		await waitFor(() => expect(field).toHaveValue(""));
+		expect(field).toHaveFocus();
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
+	});
+
+	it("opens a long thread on its last three answers, whole, and shows the rest on one press", async () => {
+		const user = userEvent.setup();
+		const talk: HarnessDiscussion["messages"] = [1, 2, 3, 4].flatMap((n) => [{ id: `q${n}`, at, from: "user", text: `Question ${n}` }, { id: `r${n}`, at, from: "agent", text: `Answer ${n}\n\nEnd of answer ${n}` }]);
+		await show({ discussions: [thread({ messages: talk })] });
+		const shown = () => screen.getAllByTestId("harness-discussion-message").map((each) => each.textContent);
+		await waitFor(() => expect(shown()).toEqual([2, 3, 4].flatMap((n) => [expect.stringContaining(`Question ${n}`), expect.stringContaining(`End of answer ${n}`)])));
+		await user.click(screen.getByTestId("harness-discussion-earlier"));
+		expect(shown()).toHaveLength(8);
+		expect(screen.queryByTestId("harness-discussion-earlier")).toBeNull();
+	});
+
 	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread()] });

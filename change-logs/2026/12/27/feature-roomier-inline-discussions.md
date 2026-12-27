@@ -1,0 +1,3 @@
+Short: Roomier inline discussions
+
+In a dev3 Agent chat, an inline discussion card in the margin now takes the width the reply text leaves and grows with the window's height. Its reply field is always there, and a long discussion opens on its latest answers, with the earlier messages one press away.
