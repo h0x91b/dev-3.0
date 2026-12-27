@@ -4,6 +4,8 @@
  * decisions/2026/12/27/attention-is-counted-per-day.md
  */
 
+import { ALL_PRIORITIES, type TaskPriority } from "./types/task-priority";
+
 /** Whose question or chat it is: a coordinator's, a task with a coordinator above it, any other task. */
 export const ATTENTION_SOURCES = ["coordinator", "coordinated", "independent"] as const;
 export type AttentionSource = (typeof ATTENTION_SOURCES)[number];
@@ -15,6 +17,10 @@ export type QuestionOutcome = (typeof QUESTION_OUTCOMES)[number];
 /** One per decision of an answered question. */
 export const QUESTION_CHOICES = ["recommended", "other_option", "own_words", "no_recommendation"] as const;
 export type QuestionChoice = (typeof QUESTION_CHOICES)[number];
+
+/** `none`: asked by a dev3 from before questions had a priority. */
+export const QUESTION_LEVELS = ["none", ...ALL_PRIORITIES] as const;
+export type QuestionLevel = (typeof QUESTION_LEVELS)[number];
 
 export type MessageAgent = "dev3" | "terminal";
 const MESSAGE_AGENTS: readonly MessageAgent[] = ["dev3", "terminal"];
@@ -32,10 +38,11 @@ function shareBucket(part: number, whole: number): string {
 	return ["1-25%", "26-50%", "51-75%", "76-99%"][Math.min(3, Math.ceil((part / whole) * 4) - 1)];
 }
 
-export type QuestionEvent =
+export type QuestionEvent = { priority?: TaskPriority } & (
 	| { kind: "asked"; decisions: number }
 	/** `waitMs` and `choices` only for one the user answered or dismissed. */
-	| { kind: "ended"; outcome: QuestionOutcome; waitMs?: number; choices?: readonly QuestionChoice[] };
+	| { kind: "ended"; outcome: QuestionOutcome; waitMs?: number; choices?: readonly QuestionChoice[] }
+);
 
 export type AttentionCounts = Record<string, number>;
 
@@ -43,11 +50,15 @@ export const messageKey = (source: AttentionSource, agent: MessageAgent): string
 /** How many questions were open in the whole install once this one was asked. */
 export const openKey = (open: number): string => `open|${attentionCountBucket(Math.max(1, open))}`;
 
+/** A question without a priority keeps the key it had before there were any. */
+const questionKey = (field: string, source: AttentionSource, level: QuestionLevel): string => (level === "none" ? `${field}|${source}` : `${field}|${source}|${level}`);
+
 export function questionCounts(source: AttentionSource, event: QuestionEvent): AttentionCounts {
-	if (event.kind === "asked") return { [`asked|${source}`]: 1, [`decisions|${source}`]: event.decisions };
-	const counts: AttentionCounts = { [`${event.outcome}|${source}`]: 1 };
-	if (event.waitMs !== undefined) counts[`waited_${WAITS.find(([, below]) => event.waitMs! < below)![0]}|${source}`] = 1;
-	for (const choice of event.choices ?? []) counts[`chose_${choice}|${source}`] = (counts[`chose_${choice}|${source}`] ?? 0) + 1;
+	const key = (field: string) => questionKey(field, source, event.priority ?? "none");
+	if (event.kind === "asked") return { [key("asked")]: 1, [key("decisions")]: event.decisions };
+	const counts: AttentionCounts = { [key(event.outcome)]: 1 };
+	if (event.waitMs !== undefined) counts[key(`waited_${WAITS.find(([, below]) => event.waitMs! < below)![0]}`)] = 1;
+	for (const choice of event.choices ?? []) counts[key(`chose_${choice}`)] = (counts[key(`chose_${choice}`)] ?? 0) + 1;
 	return counts;
 }
 
@@ -69,13 +80,15 @@ export interface AttentionEvent {
 
 const QUESTION_FIELDS = ["decisions", ...QUESTION_OUTCOMES, ...WAITS.map(([name]) => `waited_${name}`), ...QUESTION_CHOICES.map((choice) => `chose_${choice}`)];
 
-/** One event for the day, and one for each source that asked or had a question end; none for a day with no activity. */
+/** One event for the day, and one for each source and priority that asked or had a question end; none for a day with no activity. */
 export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[] {
 	const count = (key: string) => day.counts[key] ?? 0;
 	const sum = (keys: string[]) => keys.reduce((total, key) => total + count(key), 0);
 	const about = { at, appVersion: day.appVersion };
 	const messages = (source: AttentionSource) => sum(MESSAGE_AGENTS.map((agent) => messageKey(source, agent)));
-	const active = (source: AttentionSource) => sum(["asked", ...QUESTION_FIELDS].map((field) => `${field}|${source}`)) > 0;
+	const asks = (source: AttentionSource, level: QuestionLevel) => sum(["asked", ...QUESTION_FIELDS].map((field) => questionKey(field, source, level))) > 0;
+	const active = (source: AttentionSource) => QUESTION_LEVELS.some((level) => asks(source, level));
+	const total = (field: string) => sum(ATTENTION_SOURCES.flatMap((source) => QUESTION_LEVELS.map((level) => questionKey(field, source, level))));
 	const all = ATTENTION_SOURCES.reduce((total, source) => total + messages(source), 0);
 	const sources = ATTENTION_SOURCES.filter(active);
 	if (!all && !sources.length) return [];
@@ -86,8 +99,8 @@ export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[]
 			name: "attention_day",
 			properties: {
 				coordinator: messages("coordinator") || active("coordinator") ? "active" : day.coordinatorOnBoard ? "on_board" : "none",
-				questions: attentionCountBucket(sum(ATTENTION_SOURCES.map((source) => `asked|${source}`))),
-				decisions: attentionCountBucket(sum(ATTENTION_SOURCES.map((source) => `decisions|${source}`))),
+				questions: attentionCountBucket(total("asked")),
+				decisions: attentionCountBucket(total("decisions")),
 				most_open_at_once: mostOpen,
 				messages: attentionCountBucket(all),
 				...Object.fromEntries(ATTENTION_SOURCES.map((source) => [`messages_${source}`, attentionCountBucket(messages(source))])),
@@ -97,16 +110,15 @@ export function attentionEvents(day: AttentionDay, at: number): AttentionEvent[]
 				} : {}),
 			},
 		},
-		...sources.map((source): AttentionEvent => ({
+		...sources.flatMap((source) => QUESTION_LEVELS.filter((level) => asks(source, level)).map((level): AttentionEvent => ({
 			...about,
 			name: "attention_questions_day",
 			properties: {
 				source,
-				// Questions have no priority of their own yet; once they do, each gets its own event beside this value.
-				priority: "none",
-				questions: attentionCountBucket(count(`asked|${source}`)),
-				...Object.fromEntries(QUESTION_FIELDS.map((field) => [field, attentionCountBucket(count(`${field}|${source}`))])),
+				priority: level,
+				questions: attentionCountBucket(count(questionKey("asked", source, level))),
+				...Object.fromEntries(QUESTION_FIELDS.map((field) => [field, attentionCountBucket(count(questionKey(field, source, level)))])),
 			},
-		})),
+		}))),
 	];
 }

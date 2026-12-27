@@ -47,7 +47,7 @@ function answeredSheet(): QuestionEvent[] {
 		{ question: "SECRET three", options: ["SECRET a"], recommended: "SECRET a" },
 		{ question: "SECRET four", options: ["SECRET a"] },
 	];
-	const { id } = desk.ask(chat, "r", { action: "ask", toolCallId: "t", question: "SECRET", options: [], wait: false, items });
+	const { id } = desk.ask(chat, "r", { action: "ask", toolCallId: "t", question: "SECRET", options: [], wait: false, items, priority: "P2", waits: "SECRET release" });
 	const asked = questionEvent(readLedger(chat.dir), id!)!;
 	now += 3_600_000;
 	desk.answer(chat, id!, { picks: [{ options: [0] }, { options: [1] }, { options: [], text: "SECRET words" }, { options: [0] }] });
@@ -79,6 +79,8 @@ it("sends a finished day once, as fixed words and buckets, whatever the question
 		coordinator: "active", questions: "1", decisions: "4-6", most_open_at_once: "1", messages: "2-3",
 		messages_coordinator: "2-3", messages_coordinated: "1", messages_independent: "0", coordinator_message_share: "51-75%", terminal_message_share: "26-50%",
 	});
+	// By the priority the agent gave; a day file of a dev3 from before there were any still counts.
+	expect(sent.slice(1).map(({ properties }) => properties.priority)).toEqual(["P2", "none"]);
 	expect(sent[1].properties).toMatchObject({ answered: "1", waited_30m_4h: "1", chose_recommended: "1", chose_other_option: "1", chose_own_words: "1", chose_no_recommendation: "1" });
 	expect(sent[2].properties.dismissed).toBe("51+");
 	expect(JSON.stringify(sent)).not.toMatch(/SECRET|1234/);

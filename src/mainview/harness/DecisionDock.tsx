@@ -2,6 +2,9 @@ import { HarnessIcon } from "./HarnessIcon";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
+import type { TaskPriority } from "../../shared/types";
+import PriorityBadge from "../components/PriorityBadge";
+import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
 export interface DockedDecision {
@@ -10,6 +13,8 @@ export interface DockedDecision {
 	card: ReactNode;
 	/** Its card needs room to be read before it can be answered: a decision sheet, pictures. */
 	tall?: boolean;
+	/** A question's own: its tab shows the badge instead of the icon. */
+	priority?: TaskPriority;
 }
 
 /** The cards that wait elsewhere in the chat, on the dock's one line for them. `urgent`: before the decisions, not after. */
@@ -105,9 +110,10 @@ export function DecisionMarker({ taskId, count, onInView }: { taskId: string; co
  * each when several wait. Cards that wait out of sight in the chat share it, on one line. Never dismissed and never focused on its own; answering one moves focus to the next,
  * or to the composer when none is left.
  */
-export function DecisionDock({ taskId, decisions, away, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; onEmpty: () => void }) {
+export function DecisionDock({ taskId, decisions: ordered, away, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; onEmpty: () => void }) {
 	const t = useT();
 	const id = useId();
+	const { shown: decisions, hold } = useSteadyOrder(ordered, (decision) => decision.key);
 	const [picked, setPicked] = useState<string | null>(null);
 	const [focusKey, setFocusKey] = useState<{ key: string } | null>(null);
 	// Text scrolled under the pinned buttons: they cast a shadow up, so it reads as more, not as cut off.
@@ -140,6 +146,17 @@ export function DecisionDock({ taskId, decisions, away, onEmpty }: { taskId: str
 	useLayoutEffect(() => {
 		if (active !== picked) setPicked(active);
 	}, [active, picked]);
+
+	// Back at the window, the most important one is in front: only then does it take the place of what stood there.
+	useEffect(() => {
+		const back = () => {
+			const box = root.current;
+			if (document.visibilityState === "hidden" || !box || box.matches(":hover") || box.contains(document.activeElement)) return;
+			setPicked(null);
+		};
+		window.addEventListener("focus", back);
+		return () => window.removeEventListener("focus", back);
+	}, []);
 
 	useEffect(() => {
 		shows.set(taskId, (asked) => {
@@ -196,6 +213,7 @@ export function DecisionDock({ taskId, decisions, away, onEmpty }: { taskId: str
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
+			{...hold}
 			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
@@ -238,7 +256,7 @@ export function DecisionDock({ taskId, decisions, away, onEmpty }: { taskId: str
 									onClick={() => setPicked(decision.key)}
 									onKeyDown={(event) => onTabKey(event, index)}
 								>
-									<DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />
+									{decision.priority ? <PriorityBadge priority={decision.priority} /> : <DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />}
 									<span className="min-w-0 truncate">{decision.label}</span>
 								</button>
 							);

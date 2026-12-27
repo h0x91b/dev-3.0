@@ -34,6 +34,17 @@ describe("ask_user", () => {
 		for (const unknown of [null, undefined, Number.NaN, -1]) expect(idleText(unknown)).toBe("");
 	});
 
+	it("takes no urgent question without what waits for it, and no P0 on a sheet", async () => {
+		const { ask, host } = load();
+		const items = [{ question: "One?" }, { question: "Two?" }];
+		await expect(ask.execute("c", { question: "Which?", priority: "P1", waits: " " })).rejects.toThrow("in waits");
+		await expect(ask.execute("c", { question: "Which?", priority: "P0", waits: "the release", items })).rejects.toThrow("on its own card");
+		expect(host).not.toHaveBeenCalled();
+		await ask.execute("c", { question: "Which?" });
+		await ask.execute("c", { question: "Which?", priority: "P1", waits: "the release" });
+		expect(host.mock.calls.map(([call]) => call)).toMatchObject([{ priority: "P3" }, { priority: "P1", waits: "the release" }]);
+	});
+
 	it("lets go at once when the turn stops, and reports what the host refused", async () => {
 		const { ask } = load(() => new Promise<HarnessAskReply>(() => {}));
 		const stop = new AbortController();

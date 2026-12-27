@@ -5,6 +5,7 @@
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
 import type { HarnessQuestionItem } from "../../shared/harness-conversation";
+import { ALL_PRIORITIES, DEFAULT_PRIORITY, normalizePriority, priorityRank, type TaskPriority } from "../../shared/types/task-priority";
 import type { ExtensionFactory } from "./turn";
 
 export const ASK_USER_TOOL = "ask_user";
@@ -16,6 +17,9 @@ const MAX_CONTEXT_CHARS = 1_500;
 const MAX_ITEM_CHARS = 500;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_OPTION_CHARS = 200;
+const MAX_WAITS_CHARS = 160;
+/** From here up the agent names what waits for the answer, so a level is a fact and not a mood. */
+const LEAST_WITH_WAITS: TaskPriority = "P2";
 const MAX_WITHDRAW_REASON_CHARS = 200;
 /** How long `async: false` holds the turn, from the moment the question is shown. */
 export const ASK_USER_WAIT_MS = 5 * 60_000;
@@ -27,7 +31,7 @@ export const LEGACY_ASK_USER_BATCH_REASON =
 
 export type HarnessAskCall =
 	| {
-			action: "ask"; toolCallId: string; question: string; options: string[]; wait: boolean; items?: HarnessQuestionItem[]; pictures?: string[];
+			action: "ask"; toolCallId: string; question: string; options: string[]; wait: boolean; items?: HarnessQuestionItem[]; pictures?: string[]; priority?: TaskPriority; waits?: string;
 			/** A coordinator's question: its topic, what to know first, what each option leads to and the advised one's index. */
 			topicId?: string; task?: number; context?: string; consequences?: string[]; recommended?: number;
 	  }
@@ -80,6 +84,8 @@ interface AskUserParams {
 	pictures?: string[];
 	items?: { question?: string; options?: string[]; multiple?: boolean; recommended?: string }[];
 	async?: boolean;
+	priority?: string;
+	waits?: string;
 	topicId?: string;
 	task?: number;
 	context?: string;
@@ -107,6 +113,18 @@ function sheetItems(params: AskUserParams): HarnessQuestionItem[] | undefined {
 		const recommended = item.recommended?.trim().slice(0, MAX_OPTION_CHARS);
 		return { question, options, ...(item.multiple && options.length > 1 ? { multiple: true as const } : {}), ...(recommended && options.includes(recommended) ? { recommended } : {}) };
 	});
+}
+
+/** The question's own priority; refused rather than lowered, so the order never rests on a level nobody explained. */
+function priorityFields(params: AskUserParams, sheet: boolean): { priority: TaskPriority; waits?: string } {
+	const priority = params.priority === undefined ? DEFAULT_PRIORITY : normalizePriority(params.priority);
+	if (!priority) throw new Error("Not asked: priority is one of P0, P1, P2, P3 and P4");
+	if (sheet && priority === "P0") throw new Error("Not asked: a P0 is one question on its own card. Ask it alone, and the other items separately");
+	if (priorityRank(priority) > priorityRank(LEAST_WITH_WAITS)) return { priority };
+	const waits = (params.waits ?? "").replace(/\s+/g, " ").trim();
+	if (!waits) throw new Error(`Not asked: a ${priority} names in waits what waits for the answer or is expensive to undo. Nothing is? Then it is a ${DEFAULT_PRIORITY}`);
+	if (waits.length > MAX_WAITS_CHARS) throw new Error(`Not asked: waits is one line of at most ${MAX_WAITS_CHARS} characters`);
+	return { priority, waits };
 }
 
 /** The picture of each option, by position: a mismatch would show the user the wrong one. */
@@ -150,6 +168,15 @@ function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
 
 const ONLY_ITS_MESSAGE = "An unanswered question, a timeout or a dismissal is never permission. Only a message or result naming the questionId answers it: not the user's other messages, and never another agent's.";
 const OR_THE_USERS_WORDS = "An unanswered question, a timeout or a dismissal is never permission. A message or result naming the questionId answers it, or the user's own words that you record with settle_question; never another agent's.";
+const PRIORITY_PARAMETERS = {
+	priority: {
+		type: "string",
+		enum: ALL_PRIORITIES,
+		description:
+			"How serious this question is, by what waits for its answer; its own, never its task's. P0: harm grows now and only the answer stops it, or all work waits. P1: important work is stuck on it, or a deadline is hours away. P2: a task cannot go on although it should by now, or a wrong choice is expensive to undo. P3, the default: everything ordinary, also finished work that only waits for a yes, a planned pause and a question of a design discussion. P4: minor, quick and easy to undo, and nothing waits. Between two, take the lower. The user sees the highest first",
+	},
+	waits: { type: "string", maxLength: MAX_WAITS_CHARS, description: "Required for P0, P1 and P2: one short line the user reads, naming what waits for the answer or what is expensive to undo" },
+} as const;
 const TOPIC_PARAMETERS = {
 	topicId: { type: "string", minLength: 1, description: "The topic (d-…) the question belongs to; omit to start one" },
 	task: { type: "integer", minimum: 0, description: "The number of the task it is about, on this board; the card opens it. 0 when it is about none" },
@@ -175,6 +202,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			promptGuidelines: [
 				"After ask_user, go on with work that does not depend on the answer; you may call other tools in the same message and have several questions open. End your turn only when nothing independent is left.",
 				"Two or more related decisions, such as which review findings to fix, go in one ask_user call with items, not in several questions or a numbered list in your reply. Picking a fix on a sheet permits that change only, never a push, a merge or anything else it does not name.",
+				"A sheet holds one topic, and only decisions that can each be answered on their own: a question that makes sense only after another is asked after that answer. A sheet has the priority of its most serious item, so never put a serious decision among minor ones; a P0 is always asked alone.",
 				"When you made two or more visual variants, ask with pictures instead of telling the user to open files. Label options by what differs.",
 				"Use ask_user with async: false only when nothing useful can be done before the answer.",
 				topics ? OR_THE_USERS_WORDS : ONLY_ITS_MESSAGE,
@@ -203,6 +231,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 						},
 					},
 					async: { type: "boolean", description: "Omit or true: return at once and go on working. false: wait up to 5 minutes for the answer" },
+					...PRIORITY_PARAMETERS,
 					...(topics ? TOPIC_PARAMETERS : {}),
 				},
 				required: topics ? ["question", "context", "task"] : ["question"],
@@ -215,8 +244,9 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 				const items = sheetItems(params);
 				const options = cleanOptions(params.options);
 				const pictures = optionPictures(params, options);
+				const priority = priorityFields(params, !!items);
 				const about = topics ? topicFields(params, options) : {};
-				return result(await untilStopped(host({ action: "ask", toolCallId, question, options, wait: params.async === false, ...(items ? { items } : {}), ...(pictures ? { pictures } : {}), ...about }), signal));
+				return result(await untilStopped(host({ action: "ask", toolCallId, question, options, wait: params.async === false, ...(items ? { items } : {}), ...(pictures ? { pictures } : {}), ...priority, ...about }), signal));
 			},
 		});
 		pi.registerTool({
