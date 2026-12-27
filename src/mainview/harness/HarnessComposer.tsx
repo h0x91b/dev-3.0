@@ -1,4 +1,5 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { errorText } from "./error-text";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
@@ -516,7 +517,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [error, setError] = useState<string | null>(null);
 	const failed = sendFailures.get(taskId);
 	const failure = failed && (failed.edit || !editing) ? failed : null;
-	const shownError = error ?? (failure && t(failure.key, { error: failure.error }));
+	const shownError = error ?? (failure && t(failure.key, { error: errorText(t, failure.error) }));
 	const skills = useHarnessSkills(projectId, taskId);
 	/** What `/reload-skills` found, under the box until the user types or leaves the chat. */
 	const [skillsNote, setSkillsNote] = useState<string | null>(null);

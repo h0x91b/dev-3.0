@@ -17,7 +17,7 @@ import { DEV3_HOME } from "./paths";
 import { type RestartGate, restartGate } from "./restart-gate";
 import { taskSessionIds } from "./task-sessions";
 
-type HandoffFailure = "source" | "account" | "payment" | "model" | "summary" | "cancelled";
+type HandoffFailure = "source" | "account" | "payment" | "model" | "summary" | "cancelled" | "restart";
 type HandoffResult = { state: "ready" | "partial"; summary: string } | { state: "failed"; error: HandoffFailure };
 
 /**
@@ -33,7 +33,7 @@ export async function prepareHarnessHandoff(
 	gate: RestartGate = restartGate,
 ): Promise<HandoffResult> {
 	const lease = gate.admitTurn(chatWorkKey(project.id, harnessConversationKey(task.id, chat.id)));
-	if (!lease) return { state: "failed", error: "summary" };
+	if (!lease) return { state: "failed", error: "restart" };
 	try {
 		return await prepareHeld(project, task, chat, sourcePaneId, signal);
 	} finally {

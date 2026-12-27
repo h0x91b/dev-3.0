@@ -50,6 +50,8 @@ const messageOffer = {
 	"messageOffer.blocked.approvalOpen": "Cannot be sent now: the agent waits for your answer in the task.",
 	"messageOffer.blocked.sourceClosed": "Cannot be sent: this task is closed.",
 	"messageOffer.notSent.busy": "Not sent: the task was busy. Try again.",
+	"messageOffer.notSent.restart": "Not sent: dev3 is about to restart. Send it after the restart.",
+	"messageOffer.notSent.restarted": "Not sent: dev3 was about to restart.",
 	"messageOffer.notSent.refused": "Not sent: {detail}",
 	"messageOffer.notSent.changed": "Not sent: the task changed in the meantime.",
 	"messageOffer.notSent.blocked": "Not sent: the task could not take a message at that moment.",

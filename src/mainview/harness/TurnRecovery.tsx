@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isRestartHeld } from "../../shared/restart-wait";
 import type { HarnessRecovery, HarnessRunAccount } from "../../shared/harness-conversation";
 import { RunAccountName } from "./HarnessAccountName";
 import { providerFailureDetails } from "../../shared/harness-provider-failure";
@@ -73,9 +74,9 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 		setBusy(true);
 		setFailure("");
 		// A lost RPC response does not tell us whether the host started the turn. Reconcile without resending.
-		const { retried } = await api.request.retryHarnessTurn({ projectId, taskId, runId }).catch(() => ({ retried: false }));
+		const answer: { retried: boolean; error?: unknown } = await api.request.retryHarnessTurn({ projectId, taskId, runId }).catch((error) => ({ retried: false, error }));
 		if (mounted.current) {
-			if (!retried) setFailure(t("harness.retryUnavailable"));
+			if (!answer.retried) setFailure(isRestartHeld(answer.error) ? t("harness.restartHeld") : t("harness.retryUnavailable"));
 			await refresh();
 			sending.current = false;
 			setBusy(false);

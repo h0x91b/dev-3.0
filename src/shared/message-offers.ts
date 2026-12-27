@@ -32,9 +32,9 @@ export type OfferBlockReason =
 /**
  * The recipient did not get it, proven: another click is safe. `unreached`: the terminal's Claude never asked for it.
  * `dropped`: it left Claude's queue unread. The rest are about typing: `no-agent`: the agent it was written for does not
- * run in that terminal; `prompt`, `draft`, `scrolled`: what the terminal showed; `terminal`: it could not be written to.
+ * run in that terminal; `restart`: dev3 itself starts nothing until it has restarted; `prompt`, `draft`, `scrolled`: what the terminal showed; `terminal`: it could not be written to.
  */
-export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked" | "unreached" | "dropped" | "no-agent" | "prompt" | "draft" | "scrolled" | "terminal";
+export type OfferNotSentReason = "busy" | "restart" | "refused" | "changed" | "blocked" | "unreached" | "dropped" | "no-agent" | "prompt" | "draft" | "scrolled" | "terminal";
 
 /** What keeps a clicked message from being typed for now: it goes by itself once that is over. */
 export type OfferWaitReason = Extract<OfferNotSentReason, "busy" | "prompt" | "draft" | "scrolled">;
@@ -82,6 +82,6 @@ export interface MessageOfferView {
 	question?: { text: string; answers: boolean };
 	/** The target works now: the message reaches it at its next step. */
 	working?: true;
-	/** The last click sent nothing. */
-	notSent?: { reason: OfferNotSentReason; detail?: string };
+	/** The last click sent nothing. `restarted`: a restart refused it, and that is no longer what stands in the way. */
+	notSent?: { reason: OfferNotSentReason | "restarted"; detail?: string };
 }

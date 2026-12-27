@@ -21,6 +21,7 @@ const FAILURE_REASONS: Record<string, TranslationKey> = {
 	model: "harness.handoffErrorModel",
 	summary: "harness.handoffErrorSummary",
 	cancelled: "harness.handoffErrorCancelled",
+	restart: "harness.handoffErrorRestart",
 	interrupted: "harness.handoffErrorInterrupted",
 	storage: "harness.handoffErrorStorage",
 	missing: "harness.handoffErrorMissing",
