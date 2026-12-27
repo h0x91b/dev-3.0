@@ -18,9 +18,17 @@ A user works with another artifact tool in some projects and had to argue with a
 | Codex 0.120+ | `-c skills.config=[{name,enabled=false}]`; an older version demands `path` and refuses to start |
 | pi, omp | the generated extension removes them from the system prompt |
 | dev3 Agent | `disableModelInvocation` in `turnSkills` |
-| OpenCode, Cursor, Gemini, Copilot, Antigravity | not hidden: the off rule and the description condition only |
+| OpenCode V1 | env `OPENCODE_PERMISSION={"skill*":{name:"deny"}}` |
+| Gemini | env `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` naming a dev3 file with `skills.disabled` |
+| OpenCode V2, Cursor, Copilot, Antigravity | not hidden: the off rule and the description condition only |
 
 - **An explicit request still works.** `dev3 show-artifact` publishes as before and adds one line saying the project has artifacts off. Published artifacts are not touched.
+
+**Added 2026-12-27, OpenCode V1 and Gemini** (`applyArtifactsOffEnv` in `src/bun/agents.ts`), checked on OpenCode 1.18.15 and Gemini 0.46.0:
+
+- The OpenCode key is `skill*`, not `skill`: OpenCode merges the env over the user's config, so `skill` would replace their `"skill": "deny"` and bring every other skill back.
+- Neither variable is set over one the user already has (preset, project or process env), nor over an installed Gemini `system-defaults.json`. The skills then stay visible.
+- The others have no per-run switch. Copilot 1.0.83 reads `disabledSkills` only from its user or repository settings, and moving `COPILOT_HOME` moves the login too. Cursor only knows `disable-model-invocation` inside the shared skill file. OpenCode V2 dropped `OPENCODE_PERMISSION`; its `OPENCODE_CONFIG_CONTENT` with `permissions` may work but was not tried. No switch was found in Antigravity's docs, and it was not installed to check.
 
 A terminal agent learns about a change at its next launch or resume; a dev3 Agent chat at its next turn.
 
