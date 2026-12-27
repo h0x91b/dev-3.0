@@ -1,0 +1,1 @@
+Count how agents spend your attention, for anonymous analytics: once a day dev3 sends how many questions and messages there were, how long questions waited and how they ended, as coarse buckets and never their words. The telemetry switch turns it off with everything else.

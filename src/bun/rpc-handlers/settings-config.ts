@@ -46,6 +46,7 @@ import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
 import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
 import { collectTelemetryProfile } from "../telemetry-profile";
+import { takeAttentionEvents } from "../attention-counts";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
 import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-storage-switch";
@@ -1284,6 +1285,7 @@ export const settingsConfigHandlers = {
 	getAppVersion,
 	getRuntimeVersions,
 	getTelemetryProfile,
+	takeAttentionEvents: () => takeAttentionEvents(),
 	checkSystemRequirements,
 	getRosettaWarning,
 	getTmuxServerNotice,

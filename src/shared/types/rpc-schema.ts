@@ -26,6 +26,7 @@ import type { GitHubRefPreview } from "../github-refs";
 import type { ReviewComment, ReviewReplyAuthor } from "../review";
 import type { LiveChange } from "../live-artifact";
 import type { TelemetryProfile } from "../telemetry-profile";
+import type { AttentionEvent } from "../attention-report";
 import type { AgentPromptDelivery, SentAgentMessage } from "../agent-prompt-delivery";
 import type { SecretRequest } from "../secret-request";
 import type { AgentMessageLogPage } from "../agent-message-log";
@@ -1911,6 +1912,11 @@ export type AppRPCSchema = {
 			getTelemetryProfile: {
 				params: void;
 				response: TelemetryProfile;
+			};
+			/** The finished days of the attention counters, bucketed; each is handed out once. */
+			takeAttentionEvents: {
+				params: void;
+				response: AttentionEvent[];
 			};
 			checkSystemRequirements: {
 				params: void;

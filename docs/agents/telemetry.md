@@ -16,6 +16,7 @@ Read before adding or changing a telemetry channel, event, property, vendor SDK 
 | An opted-out install hands over no identity | No distinct id in the HTML shell: the remote server serves that shell to an unauthenticated browser |
 | Env opt-outs are additive | `DEV3_TELEMETRY=off` and `DO_NOT_TRACK=1` each suffice alone. Neither may be the *only* way out: the in-app toggle must always work too |
 | Counts are bucketed on the host | A raw project or task count, or install age, is a near-unique fingerprint. `src/shared/telemetry-profile.ts` owns the buckets; `src/bun/telemetry-profile.ts` is the only reader of the boards and returns bucket strings, never numbers |
+| Activity is a daily aggregate | Questions and messages are counted in day files by fixed words (`src/shared/attention-report.ts`), never sent one by one. The host turns a finished day into buckets, hands it out once and deletes it; nothing is counted while telemetry is off (`src/bun/attention-counts.ts`, `decisions/2026/12/27/attention-is-counted-per-day.md`) |
 | Location is derived locally | Country comes from the timezone and a baked-in table (`src/shared/timezone-country.ts`), sent as `user_location.country_id`. No IP lookup, no geolocation service, no city or region (`decisions/2026/08/27/drop-ip-override-geolocation.md`) |
 | No identifier in `page_location` | GA4 derives Page path from it, so an id there leaks and makes one row per project. The path names the screen |
 

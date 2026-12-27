@@ -94,6 +94,8 @@ import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
+import type { QuestionEvent } from "../../shared/attention-report";
+import { questionEvent } from "./question-tally";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
@@ -696,6 +698,8 @@ export interface ConversationDeps {
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
 	replied?: (ids: TaskIds, text: string) => void;
+	/** A question was asked or ended, for the anonymous day counters. */
+	countQuestion?: (ids: TaskIds, event: QuestionEvent) => void;
 	/** A question went out with one picture per option. */
 	asked?: (ids: TaskIds, questionId: string, options: readonly string[]) => void;
 	/** A queued file that could not be sent was dropped (never its text). */
@@ -2708,7 +2712,10 @@ export class HarnessConversations {
 		const ids = { projectId: project.id, taskId: task.id };
 		if (call.action === "withdraw") {
 			const { reply, closed } = this.desk.withdraw(chat, call.questionId, call.reason);
-			if (closed !== undefined) this.questionClosed(project, task, closed);
+			if (closed !== undefined) {
+				this.countQuestion(project, task, call.questionId);
+				this.questionClosed(project, task, closed);
+			}
 			return reply;
 		}
 		const loaded = call.pictures?.length ? await loadPictures(task.worktreePath, call.pictures) : { pictures: [] };
@@ -2737,10 +2744,16 @@ export class HarnessConversations {
 		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures, topic);
 		if (asked === undefined) return reply;
 		if (id && loaded.pictures.length) this.deps.asked?.(ids, id, call.options);
+		if (id) this.countQuestion(project, task, id);
 		this.pushQuestions(project, task);
 		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "asked", question: asked }));
 		this.trackWait(task.id, entry);
 		return reply.finally(() => this.trackWait(task.id, entry));
+	}
+
+	private countQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		const event = questionEvent(readLedger(this.dir(project, task.id)), id);
+		if (event) this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, event);
 	}
 
 	/** The turn's clock counts a blocking question as waiting for the user, like a live confirm. */
@@ -2772,6 +2785,7 @@ export class HarnessConversations {
 		const question = this.desk.answer(this.questionChat(project, task), id, choice);
 		this.pushQuestions(project, task);
 		if (question === null) return { answered: false };
+		this.countQuestion(project, task, id);
 		void this.deliverNotices(project, task).finally(() => this.questionClosed(project, task, question));
 		return { answered: true };
 	}
@@ -2796,6 +2810,7 @@ export class HarnessConversations {
 		const question = this.desk.dismiss(this.questionChat(project, task), id);
 		this.pushQuestions(project, task);
 		if (question === null) return { dismissed: false };
+		this.countQuestion(project, task, id);
 		if (this.turns.has(task.id)) void this.deliverNotices(project, task);
 		this.questionClosed(project, task, question);
 		return { dismissed: true };
@@ -3003,6 +3018,7 @@ export class HarnessConversations {
 		}
 		const closed = this.desk.settleFromChat(this.questionChat(project, task), question.id, clip(found.words, MAX_DISCUSSION_TEXT_CHARS), found.from);
 		if (closed === null) return { ok: false, error: `Question ${question.id} no longer waits` };
+		this.countQuestion(project, task, question.id);
 		this.questionClosed(project, task, closed);
 		return { ok: true, text: `Question ${question.id} is closed with the user's words.` };
 	}
@@ -4144,6 +4160,7 @@ export class HarnessConversations {
 				this.desk.forget(task.id);
 				removeInboxMessages(dir, [...this.waiting(project, task).map((message) => message.id), ...[...questionState(readLedger(dir)).notices, ...discussionNotices(readLedger(dir)), ...subagentState(readLedger(dir)).notices, ...commandState(readLedger(dir)).notices.map(({ end }) => end)].map((notice) => notice.notice)]);
 				forgetConversationBoard(task.id);
+				for (const _ of questionState(readLedger(dir)).open) this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, { kind: "ended", outcome: "never_answered" });
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 				clearInput(dir);
 				// The new conversation has loaded nothing yet: its Context tab reads none until its first turn.

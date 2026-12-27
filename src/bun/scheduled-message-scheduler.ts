@@ -67,6 +67,7 @@ import { traceJob } from "./stall-breadcrumbs";
 import { restartGate } from "./restart-gate";
 import { withdrawCompletionRequest } from "./agent-requests";
 import { noteLastWord } from "./task-last-word";
+import { countUserMessage } from "./attention-counts";
 
 const log = createLogger("scheduled-message-scheduler");
 
@@ -208,8 +209,10 @@ function isPeerTraffic(message: ScheduledMessage, sender: ExternalSenderStamp | 
 function noteNewWork(task: Task, message: ScheduledMessage, outside: boolean): void {
 	const { source } = message;
 	if (message.origin === "dev3" || message.selfReminder || (message.origin !== "user" && !source && !outside)) return;
-	if (message.origin === "user") noteLastWord(task.id, "user");
-	else if (source && (source.role === "coordinator" || source.taskId === parentTaskIdOf(task))) noteLastWord(task.id, "coordinator");
+	if (message.origin === "user") {
+		noteLastWord(task.id, "user");
+		countUserMessage(task, routesToHarness(task, message.target) ? "dev3" : "terminal");
+	} else if (source && (source.role === "coordinator" || source.taskId === parentTaskIdOf(task))) noteLastWord(task.id, "coordinator");
 	withdrawCompletionRequest(task.id);
 }
 
