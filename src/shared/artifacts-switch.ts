@@ -27,6 +27,13 @@ export function codexArtifactsOffArgs(versionText: string | null): string[] {
 	return ["-c", `skills.config=[${ARTIFACT_SKILL_NAMES.map((name) => `{name="${name}",enabled=false}`).join(",")}]`];
 }
 
+/** OpenCode V1 `OPENCODE_PERMISSION`: a denied skill leaves the prompt. The key is a wildcard because a plain `skill`
+ *  would replace the user's own `"skill": "deny"` and show every other skill. */
+export const OPENCODE_ARTIFACTS_OFF_PERMISSION = JSON.stringify({ "skill*": Object.fromEntries(ARTIFACT_SKILL_NAMES.map((name) => [name, "deny"])) });
+
+/** Gemini system defaults, its lowest settings layer: `skills.disabled` lists are merged with the user's. */
+export const GEMINI_ARTIFACTS_OFF_DEFAULTS = JSON.stringify({ skills: { disabled: ARTIFACT_SKILL_NAMES } });
+
 /**
  * Source spliced into the generated pi and omp extension: before each turn it drops the skills from the system prompt.
  * pi passes one string with a `<skill>` element per skill, omp an array of parts with a `- name: hint` line.

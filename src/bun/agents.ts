@@ -44,7 +44,7 @@ import { ensureAgentSystemPromptFile, profilePromptFileName } from "./agent-syst
 import { loadProfileSection } from "./user-profile-store";
 import { WINDOWS_COMMAND_LINE_LIMIT } from "../shared/agent-command-line-budget";
 import { skillBodyFor, withArtifactsOffNotice, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { codexArtifactsOffArgs } from "../shared/artifacts-switch";
+import { codexArtifactsOffArgs, GEMINI_ARTIFACTS_OFF_DEFAULTS, OPENCODE_ARTIFACTS_OFF_PERMISSION } from "../shared/artifacts-switch";
 import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
@@ -1269,6 +1269,26 @@ function fillOtherAccountsEnv(baseCmd: string, family: AgentFamily | undefined, 
 	}
 }
 
+/** Where Gemini looks for system defaults when no variable names a file. */
+const GEMINI_SYSTEM_DIR = process.platform === "darwin" ? "/Library/Application Support/GeminiCli" : process.platform === "win32" ? "C:\\ProgramData\\gemini-cli" : "/etc/gemini-cli";
+
+/** Hide the artifact skills from OpenCode and Gemini for this launch. A value the user already has is never replaced. */
+export async function applyArtifactsOffEnv(baseCmd: string, family: AgentFamily | undefined, extraEnv: Record<string, string>, options: CommandOptions | undefined): Promise<void> {
+	if (!options?.artifactsOff) return;
+	const isSet = (key: string): boolean => [extraEnv, options.projectEnv, process.env].some((env) => env?.[key]);
+	const kind = agentKey(baseCmd, family);
+	if (kind === "opencode" && !isSet("OPENCODE_PERMISSION")) extraEnv.OPENCODE_PERMISSION = OPENCODE_ARTIFACTS_OFF_PERMISSION;
+	if (kind !== "gemini" || isSet("GEMINI_CLI_SYSTEM_DEFAULTS_PATH") || isSet("GEMINI_CLI_SYSTEM_SETTINGS_PATH")) return;
+	if (existsSync(join(GEMINI_SYSTEM_DIR, "system-defaults.json"))) return;
+	const path = join(DEV3_HOME, "data", "gemini-no-artifacts.json");
+	try {
+		await atomicWriteFile(path, GEMINI_ARTIFACTS_OFF_DEFAULTS);
+		extraEnv.GEMINI_CLI_SYSTEM_DEFAULTS_PATH = path;
+	} catch (error) {
+		log.warn("Could not hide the artifact skills from Gemini", { error: String(error) });
+	}
+}
+
 /** Unset the project's backend env under a picked login, unless the agent itself set the key. */
 function dropProjectClaudeBackendEnv(extraEnv: Record<string, string>, projectEnv: Record<string, string>): void {
 	for (const key of Object.keys(projectEnv)) {
@@ -1515,6 +1535,7 @@ export async function resolveCommandForAgent(
 		baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 	);
 	fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
+	await applyArtifactsOffEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options);
 	const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		userProfile: await loadProfileSection(options?.foreignCode === true),
@@ -1689,6 +1710,7 @@ export async function resolveCommandForProject(
 			baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 		);
 		fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
+		await applyArtifactsOffEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options);
 		const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		userProfile: await loadProfileSection(options?.foreignCode === true),
