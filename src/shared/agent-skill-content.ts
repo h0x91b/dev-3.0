@@ -355,7 +355,7 @@ These auto-target your current task:
 
 - \`dev3 attention "reason"\` — red badge on the card until the user opens the task. Default for anything that needs them. \`--clear\` lowers it once the cause is resolved.
 - \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification; never combine the two flags.
-- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
+- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\`: MP4/WebM, MP3/M4A/WAV/OGG and 3D models (GLB/glTF/FBX/OBJ/STL/PLY…) ≤300 MB); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
 ${artifactsOff ? "" : `- \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
 `}- \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 

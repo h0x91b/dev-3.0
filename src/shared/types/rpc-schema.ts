@@ -1373,6 +1373,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { url: string; path: string; version?: string } | null;
 			};
+			/** A 3D model a reply names in the task's worktree; null for anything else. Its bytes are read only from the stored copy. */
+			findHarnessModel: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { version: string } | null;
+			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
@@ -2075,6 +2080,11 @@ export type AppRPCSchema = {
 			setSharedMediaPinned: {
 				params: { taskId: string; projectId: string; mediaId: string; pinned: boolean };
 				response: Task;
+			};
+			/** A 3D model's preview, a small PNG drawn by the first viewer that opened it. */
+			saveModelPreview: {
+				params: { taskId: string; projectId: string; mediaId: string; base64: string };
+				response: void;
 			};
 			/** Read-only: what deleting these clips would remove and free. `skipRefused` reports refused clips instead of throwing. */
 			previewSharedMediaDelete: {
@@ -3337,7 +3347,7 @@ export type AppRPCSchema = {
 				images: SharedImage[];
 				newCount: number;
 				/** Kind of the new arrivals (`dev3 show-media`: "video", "audio", or "media" for a mix). Absent = images. */
-				newKind?: "image" | "video" | "audio" | "media";
+				newKind?: "image" | "video" | "audio" | "model" | "media";
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;

@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { dev3UiKitCss } from "./src/shared/ui-kit/vite-plugin";
+import { modelWorkerPlugin } from "./src/mainview/model3d/vite-plugin";
 import { VITE_DEV_PORT_ENV, viteDevPort } from "./src/shared/vite-dev-server";
 
 export default defineConfig(({ command }) => {
@@ -19,6 +20,8 @@ export default defineConfig(({ command }) => {
 		define: {
 			"globalThis.__DEV3_BROWSER_RPC_PORT": JSON.stringify(19191),
 		},
+		// Inlined into the viewer's own chunk: a worker file cannot be started from `views://` in every engine.
+		worker: { plugins: () => [modelWorkerPlugin()] },
 		build: {
 			outDir: "../../dist",
 			emptyOutDir: true,

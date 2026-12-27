@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isDeletableSharedMedia, isSharedAudio, isSharedClip, isSharedModel, isStreamedMedia, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
 import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, regionLabel } from "../review/ImageRegionOverlay";
@@ -37,6 +37,11 @@ import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-
 import { formatBytes } from "../utils/formatBytes";
 import type { OpenedFromChat } from "../harness/reply-media";
 import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
+import type { ModelKeys } from "../model3d/ModelStage";
+import ModelThumb, { ModelGlyph } from "../model3d/ModelThumb";
+
+/** Brings three.js with it, so it loads when a model is first opened. */
+const ModelStage = lazy(() => import("../model3d/ModelStage"));
 
 interface TaskImageViewerProps {
 	images: SharedImage[];
@@ -112,7 +117,8 @@ const NO_MARKS: Record<CompareSide, SavedMarks[]> = { a: [], b: [] };
 /** The header actions that work on one stored file — in compare they ask "A or B?" first. */
 type FileAction = "download" | "copy-image" | "copy-path" | "open" | "reveal";
 
-function mediaKindOf(item: SharedImage): "audio" | "video" | null {
+function mediaKindOf(item: SharedImage): "audio" | "video" | "model" | null {
+	if (isSharedModel(item)) return "model";
 	return isSharedClip(item) ? (isSharedAudio(item) ? "audio" : "video") : null;
 }
 const NO_COMMENTS: ReviewComment[] = [];
@@ -225,7 +231,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const reviewTask = useMemo<Pick<Task, "id" | "review">>(() => task ?? { id: taskId ?? "" }, [task, taskId]);
 	const review = useTaskReview(reviewTask, projectId ?? "");
 	const send = useReviewSend(taskId ?? "", projectId, review);
-	const canComment = Boolean(projectId && taskId);
 	const [commentMode, setCommentMode] = useState(false);
 	// An image comment being written: its markers live in `draftMarks`.
 	const [imageDraft, setImageDraft] = useState(false);
@@ -330,8 +335,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const clip = current && isSharedClip(current) ? (isSharedAudio(current) ? "audio" : "video") : null;
 	// A video's first marker starts a fresh draft, so before it the next stroke is colour 1 whatever is left over.
 	const strokeColor = freehandInk({ color: nextFreehandColor(clip === "video" && !pendingMoment ? [] : draftMarks) });
-	const isClip = clip !== null;
-	const hasClips = useMemo(() => images.some(isSharedClip), [images]);
+	const isModel = Boolean(current && isSharedModel(current));
+	const canComment = Boolean(projectId && taskId) && !isModel;
+	/** Has a stage of its own: none of the picture's zoom, fit and marking. */
+	const isClip = clip !== null || isModel;
+	const hasClips = useMemo(() => images.some(isStreamedMedia), [images]);
 	const currentCompareKind = current ? compareKind(current) : null;
 	const compareChoices = useMemo(() => (current ? compareCandidates(media, current) : []), [media, current]);
 	const compareB = compare ? compareChoices.find((item) => item.id === compare.bId) ?? null : null;
@@ -719,7 +727,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		startedRef.current.add(img.id);
 		let dataUrl = "__error__";
 		try {
-			const res = isSharedClip(img)
+			const res = isStreamedMedia(img)
 				? await api.request.getSharedMediaUrl({ path: img.storedPath }).then((r) => r && { dataUrl: r.url })
 				: await api.request.readImageBase64({ path: img.storedPath });
 			dataUrl = res?.dataUrl ?? "__error__";
@@ -775,7 +783,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		for (const j of [index, index + 1, index - 1]) {
 			if (j < 0 || j >= images.length) continue;
 			// A clip is read only when it is the one on stage — its bytes dwarf an image's.
-			if (j !== index && isSharedClip(images[j])) continue;
+			if (j !== index && isStreamedMedia(images[j])) continue;
 			void loadImage(images[j]);
 		}
 		if (compareB) void loadImage(compareB);
@@ -786,7 +794,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// in as you scrub. The dedupe set skips anything the priority effect grabbed.
 	useEffect(() => {
 		let cancelled = false;
-		const pending = images.filter((im) => !startedRef.current.has(im.id) && !isSharedClip(im));
+		const pending = images.filter((im) => !startedRef.current.has(im.id) && !isStreamedMedia(im));
 		let cursor = 0;
 		const CONCURRENCY = 4;
 		async function worker() {
@@ -839,6 +847,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, []);
 
 	const heldFrameKey = useRef<string | null>(null);
+	/** The keys of the model on stage. */
+	const modelKeys = useRef<ModelKeys | null>(null);
 	// Keyboard navigation + f = fullscreen. Capture phase + stopPropagation
 	// because this lightbox is a modal that owns the keyboard while open: the
 	// App-level Escape listener is registered first and would otherwise navigate
@@ -858,13 +868,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			}
 			// A focused comment field owns its own text (typing "f" or using arrow
 			// keys to move the cursor must not fall through to lightbox navigation).
-			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			if (target?.closest("input:not([type='range']), textarea, [contenteditable='true']")) return;
 			// An open A/B menu owns its arrows, Home/End and letters.
 			if (target?.closest("[role='menu']")) return;
 			// The scrubber and the speed menu own their arrows and Home/End.
-			if (target?.closest("[role='slider'], select") && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
+			if (target?.closest("[role='slider'], input, select") && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
 			const video = playerRef.current instanceof HTMLVideoElement ? playerRef.current : null;
 			const bare = { typing: false };
+			if (modelKeys.current?.(e)) { consume(); return; }
 			if ((canCompare || compare) && matchesShortcut(e, "media-compare", bare)) { consume(); toggleCompare(); return; }
 			if (comparing) {
 				if (matchesShortcut(e, "media-compare-layout", bare)) { consume(); setCompare((c) => (c ? { ...c, layout: c.layout === "side" ? "wipe" : "side" } : c)); return; }
@@ -984,6 +995,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				/>
 			);
 		}
+		if (isSharedModel(img)) return <ModelThumb item={img} target={projectId && taskId ? { projectId, taskId } : null} fallback={<span className="flex h-full w-full items-center justify-center bg-elevated text-fg-3"><ModelGlyph /></span>} />;
 		if (thumbClip) return <ClipThumbGlyph clip="audio" title={t("imageViewer.audio")} />;
 		if (thumbUrl && thumbUrl !== "__error__") return <img src={thumbUrl} alt={img.name} className="h-full w-full object-cover" draggable={false} />;
 		return <span className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-xs" style={{ fontFamily: ICON }}>{"\u{F02E9}"}</span>;
@@ -1017,10 +1029,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				const url = urls[item.id];
 				if (mediaKindOf(item)) await downloadUrl(url, item.name);
 				else downloadDataUrl(url, item.name);
+				// A glTF or OBJ is no use without the files beside it.
+				for (const side of item.companions ?? []) {
+					const answer = await api.request.getSharedMediaUrl({ path: side.storedPath });
+					if (answer) await downloadUrl(answer.url, side.name.split("/").pop() ?? side.name);
+				}
 			}
-			toast.success(t(ready.length > 1 ? "imageViewer.compareSavedBoth" : kind === "audio" ? "imageViewer.audioSaved" : kind === "video" ? "imageViewer.videoSaved" : "imageViewer.saved"), { taskId });
+			toast.success(t(ready.length > 1 ? "imageViewer.compareSavedBoth" : kind === "model" ? "imageViewer.modelSaved" : kind === "audio" ? "imageViewer.audioSaved" : kind === "video" ? "imageViewer.videoSaved" : "imageViewer.saved"), { taskId });
 		} catch {
-			toast.error(t(kind === "audio" ? "imageViewer.audioSaveFailed" : kind === "video" ? "imageViewer.videoSaveFailed" : "imageViewer.saveFailed"), { taskId });
+			toast.error(t(kind === "model" ? "imageViewer.modelSaveFailed" : kind === "audio" ? "imageViewer.audioSaveFailed" : kind === "video" ? "imageViewer.videoSaveFailed" : "imageViewer.saveFailed"), { taskId });
 		}
 	};
 
@@ -1126,6 +1143,29 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setMenu({ x: e.clientX, y: e.clientY });
 	};
 
+	const modelOnStage = isModel && !isRemoved && !comparing;
+	const chevrons = entries.length > 1 && (
+		<>
+			<button
+				type="button"
+				onClick={() => go(-1)}
+				disabled={entryIndex === 0}
+				aria-label={t("imageViewer.prev")}
+				className="absolute left-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
+			>
+				<span className="text-xl leading-none" style={{ fontFamily: ICON }}>{""}</span>
+			</button>
+			<button
+				type="button"
+				onClick={() => go(1)}
+				disabled={entryIndex === entries.length - 1}
+				aria-label={t("imageViewer.next")}
+				className="absolute right-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
+			>
+				<span className="text-xl leading-none" style={{ fontFamily: ICON }}>{""}</span>
+			</button>
+		</>
+	);
 	const iconBtn = "flex-shrink-0 flex h-8 w-8 items-center justify-center rounded-lg text-fg-3 hover:bg-elevated-hover hover:text-fg transition-colors";
 
 	// The comment shows at once; its still (a decode, an encode and an upload) is
@@ -1263,8 +1303,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			: comparing || videoBox !== null ? "ready" : "playing")
 		: comparing || imageReady ? "ready" : "none";
 	const commentsHere = comparing ? compareComments : clip === "video" ? videoComments : imageComments;
-	const copyLabel = t(clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
-	const downloadLabel = t(clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
+	const copyLabel = t(isModel ? "imageViewer.copyModelPath" : clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
+	const downloadLabel = t(isModel ? "imageViewer.downloadModel" : clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
 	const sidePickLabel = (action: FileAction) => (
 		action === "download" ? downloadLabel
 			: action === "copy-image" ? t("imageViewer.copyImage")
@@ -1504,10 +1544,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							onWipe={setCompareWipe}
 						/>
 					</>) : (<>
+					{modelOnStage && (
+						<Suspense fallback={<div className="absolute inset-0 flex items-center justify-center text-sm text-fg-3">{t("imageViewer.loading")}</div>}>
+							<ModelStage item={current} projectId={projectId} taskId={taskId} keys={modelKeys} onMenu={setMenu} onOpenInApp={() => openItem(current)}>{chevrons}</ModelStage>
+						</Suspense>
+					)}
 					<div
 						ref={setStage}
 						onContextMenu={openMenu}
-						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-x pan-y" : "none" }}
+						style={{ display: modelOnStage ? "none" : undefined, touchAction: isClip ? "manipulation" : fit === "width" ? "pan-x pan-y" : "none" }}
 						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 pb-16 ${zoom.zoomed ? "overflow-x-auto" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
 					>
 						{isRemoved ? (
@@ -1615,28 +1660,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						)}
 					</div>
 
-					{entries.length > 1 && (
-						<>
-							<button
-								type="button"
-								onClick={() => go(-1)}
-								disabled={entryIndex === 0}
-								aria-label={t("imageViewer.prev")}
-								className="absolute left-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
-							>
-								<span className="text-xl leading-none" style={{ fontFamily: ICON }}>{""}</span>
-							</button>
-							<button
-								type="button"
-								onClick={() => go(1)}
-								disabled={entryIndex === entries.length - 1}
-								aria-label={t("imageViewer.next")}
-								className="absolute right-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/70 disabled:opacity-0 disabled:cursor-default transition-[background-color,opacity]"
-							>
-								<span className="text-xl leading-none" style={{ fontFamily: ICON }}>{""}</span>
-							</button>
-						</>
-					)}
+					{!modelOnStage && chevrons}
 					</>)}
 					{canZoom && <ZoomControls zoom={comparing ? compareZoom : stageZoom} />}
 				</div>
@@ -1830,7 +1854,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onTogglePin={canPin ? () => void togglePin() : undefined}
 						pinned={Boolean(current.pinnedAt)}
 						onDeleteOlder={cleanup.available ? { label: cleanup.label, run: () => void deleteOlder() } : undefined}
-						media={clip ?? "image"}
+						media={isModel ? "model" : clip ?? "image"}
 					/>
 				)}
 			</div>

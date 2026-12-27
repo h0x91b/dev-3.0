@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { Project, SharedImage, Task } from "../shared/types";
-import { dueSharedMediaIds, isDeletableSharedMedia } from "../shared/types";
+import { dueSharedMediaIds, isDeletableSharedMedia, mapSharedMedia, taskSharedMedia } from "../shared/types";
 import { deleteSharedMedia, type SharedMediaDeletePorts } from "./shared-media-delete";
 
 /**
@@ -92,18 +92,14 @@ export async function tombstonePrunedClips(deps: SharedMediaRetentionDeps, prune
 	let count = 0;
 	for (const project of await deps.loadProjects()) {
 		for (const task of await deps.loadTasks(project)) {
-			if (![...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])].some(isPruned)) continue;
+			if (!taskSharedMedia(task).some(isPruned)) continue;
 			const { task: updated, result: marked } = await deps.updateTaskWith(project, task.id, (current) => {
 				let n = 0;
-				const mark = (list: SharedImage[] | undefined) =>
-					list?.map((item) => {
-						if (!isPruned(item)) return item;
-						n += 1;
-						return { ...item, removedAt: now, removedBytes: item.bytes };
-					});
-				const updates: Partial<Task> = {};
-				if (current.sharedVideos) updates.sharedVideos = mark(current.sharedVideos);
-				if (current.sharedAudio) updates.sharedAudio = mark(current.sharedAudio);
+				const updates = mapSharedMedia(current, (item) => {
+					if (!isPruned(item)) return item;
+					n += 1;
+					return { ...item, removedAt: now, removedBytes: item.bytes };
+				});
 				return { updates, result: n };
 			});
 			count += marked;

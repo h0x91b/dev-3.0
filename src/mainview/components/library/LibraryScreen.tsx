@@ -28,6 +28,7 @@ import { formatBytes } from "../../utils/formatBytes";
 import { CAROUSEL_MAX_WIDTH } from "../MobileBoardCarousel";
 import Select from "../Select";
 import { ArtifactsIcon, ImagesIcon } from "../TaskIcons";
+import { ModelGlyph } from "../../model3d/ModelThumb";
 import LibraryKindSwitch from "./LibraryKindSwitch";
 
 const ALL_PROJECTS = "__all__";
@@ -152,6 +153,7 @@ function KindGlyph({ kind }: { kind: LibraryKind }) {
 	const box = "flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-accent/12 text-accent";
 	if (kind === "report") return <span className={box}><ArtifactsIcon className="h-[1.125rem] w-[1.125rem]" /></span>;
 	if (kind === "image") return <span className={box}><ImagesIcon className="h-[1.125rem] w-[1.125rem]" /></span>;
+	if (kind === "model") return <span className={box}><ModelGlyph className="h-[1.125rem] w-[1.125rem]" /></span>;
 	return <span className={`${box} text-base`} style={{ fontFamily: CLIP_GLYPH }} aria-hidden="true">{kind === "video" ? "" : ""}</span>;
 }
 

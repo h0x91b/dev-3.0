@@ -52,7 +52,10 @@ vi.mock("../shared-images", () => ({
 		createdAt: 1,
 		...(caption ? { caption } : {}),
 	})),
-	saveSharedClips: vi.fn(async (_projectPath: string, items: { path: string; caption?: string }[]) => items.map(({ path: src, caption }) => ({
+}));
+
+vi.mock("../shared-models", () => ({
+	saveShownMedia: vi.fn(async (_projectPath: string, items: { path: string; caption?: string }[]) => items.map(({ path: src, caption }) => ({
 		id: `clip-${src}`,
 		storedPath: `/wt/shared-images/${src.split("/").pop()}`,
 		originalPath: src,

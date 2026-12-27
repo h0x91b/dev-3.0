@@ -1439,12 +1439,13 @@ const COMMANDS: CommandHelp[] = [
 	},
 	{
 		name: "show-media",
-		summary: "Play video and audio clips in the task's image viewer.",
+		summary: "Show video, audio and 3D models in the task's media viewer.",
 		subcommands: [],
-		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg> [--caption "..."] [--vs <path> [--caption "..."]] [<path> ...] [--task <id>]',
+		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg|.glb|.gltf|.fbx|.obj|.stl|.ply|.usdz|.dae|.3mf> [--caption "..."] [--vs <path> [--caption "..."]] [<path> ...] [--task <id>]',
 		details: [
 			"Same history, badge and viewer as show-image: the viewer switches to a player for a clip.",
-			"Each --caption annotates the clip it immediately follows. Up to 20 files per call; video and audio may mix.",
+			"Each --caption annotates the clip it immediately follows. Up to 20 files per call; kinds may mix.",
+			"A 3D model brings the files it names with it (.bin, .mtl, textures) when they are in its own folder or below; 300 MB together.",
 			"--vs <path>  After a video: a second version of it, opened A/B compared (side by side or wipe, synced playback).",
 			"             A --caption after the --vs path describes B. Two videos only; show-image takes --vs for two images.",
 			"Video: MP4 or WebM. Audio: MP3, M4A, WAV or OGG. Anything else (FLAC, Opus in WebM, MOV, MKV) — convert it first.",

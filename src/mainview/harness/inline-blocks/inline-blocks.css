@@ -356,7 +356,8 @@
 .dev3-ui.dev3-block .dev3-media-stage { position: relative; display: block; overflow: hidden; width: 100%; max-width: 100%; border-radius: 10px; background: rgb(var(--dev3-text-primary) / .05); }
 .dev3-ui.dev3-block .dev3-media-stage > :is(iframe, img, video, audio) { display: block; width: 100%; height: 100%; max-width: none; margin: 0; border: 0; object-fit: contain; }
 .dev3-ui.dev3-block .dev3-media-stage > video { background: #000; }
-.dev3-ui.dev3-block .dev3-media[data-many] [data-kind="image"] > .dev3-media-stage { aspect-ratio: 4 / 3; }
+.dev3-ui.dev3-block .dev3-media[data-many] :is([data-kind="image"], [data-kind="model"]) > .dev3-media-stage { aspect-ratio: 4 / 3; }
+.dev3-ui.dev3-block .dev3-media-model { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: rgb(var(--dev3-text-tertiary)); }
 .dev3-ui.dev3-block [data-kind="audio"] > .dev3-media-stage { width: 100%; height: 54px; background: none; border-radius: 0; }
 /* Still loading: laid out, so the engine fetches it, but out of sight behind its card. */
 .dev3-ui.dev3-block [data-kind="loading"] { position: relative; }

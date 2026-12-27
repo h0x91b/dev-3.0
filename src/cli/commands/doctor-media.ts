@@ -10,7 +10,8 @@
 
 import { dirname, extname, join, sep } from "node:path";
 import { allProjectWorktreesRoots } from "../../shared/project-storage";
-import { LARGE_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHARED_VIDEO_EXTS } from "../../shared/types/shared-media";
+import { MODEL_FOLDER, isModelPath } from "../../shared/model-media";
+import { LARGE_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHARED_MEDIA_LISTS, SHARED_VIDEO_EXTS } from "../../shared/types/shared-media";
 import { readProjects, readTasks, TERMINAL_STATUSES, type RawTask, type WorktreeScanDeps } from "./doctor-worktrees";
 
 /** One "large" threshold for every cleanup rule (was 5 MiB until 2026-11-24). */
@@ -27,7 +28,7 @@ export interface MediaPrunePolicy {
 }
 export const MEDIA_POOLS = ["shared-images", "shared-artifacts", "uploads"] as const;
 export type MediaPool = (typeof MEDIA_POOLS)[number];
-export type MediaKind = "image" | "video" | "bundle";
+export type MediaKind = "image" | "video" | "model" | "bundle";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IMAGE_EXTS = new Set(SHARED_IMAGE_EXTS);
@@ -61,6 +62,9 @@ export interface MediaPruneOutcome {
 
 function mediaKind(path: string, pool: MediaPool): MediaKind | null {
 	const ext = extname(path).slice(1).toLowerCase();
+	if (pool === "shared-images" && isModelPath(path)) return "model";
+	// A model's textures go with the model, never on their own.
+	if (pool === "shared-images" && path.split(/[\\/]/).some((part) => MODEL_FOLDER.test(part))) return null;
 	if (IMAGE_EXTS.has(ext)) return "image";
 	if (VIDEO_EXTS.has(ext)) return "video";
 	// The download ZIP repeats every asset of the artifact a second time.
@@ -103,11 +107,11 @@ function openTaskHolds(deps: MediaScanDeps): { files: Set<string>; artifactDirs:
 			if (!task.id || seen.has(task.id)) continue;
 			seen.add(task.id);
 			// A pinned item is kept on any task, open or closed, until the user unpins it.
-			for (const media of [...(task.sharedImages ?? []), ...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])]) {
+			for (const media of SHARED_MEDIA_LISTS.flatMap((key) => task[key] ?? [])) {
 				if (media?.pinnedAt && media.storedPath) files.add(media.storedPath);
 			}
 			if (TERMINAL_STATUSES.has(task.status ?? "")) continue;
-			for (const media of [...(task.sharedImages ?? []), ...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])]) {
+			for (const media of SHARED_MEDIA_LISTS.flatMap((key) => task[key] ?? [])) {
 				if (media?.storedPath) files.add(media.storedPath);
 			}
 			// Every retained version and the live page: versions share hard-linked files,

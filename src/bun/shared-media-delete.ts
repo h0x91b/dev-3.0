@@ -1,7 +1,8 @@
-import { statSync, unlinkSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { rmdirSync, statSync, unlinkSync } from "node:fs";
+import { basename, dirname, resolve, sep } from "node:path";
+import { MODEL_FOLDER } from "../shared/model-media";
 import type { Project, SharedImage, SharedMediaDeleteSummary, Task } from "../shared/types";
-import { isDeletableSharedMedia, taskSharedMedia } from "../shared/types";
+import { isDeletableSharedMedia, mapSharedMedia, sharedMediaFiles, taskSharedMedia } from "../shared/types";
 import { sharedImagesDirs } from "./shared-images";
 import { forgetSharedMediaToken, isStoredSharedMediaPath } from "./shared-media-stream";
 
@@ -15,6 +16,8 @@ import { forgetSharedMediaToken, isStoredSharedMediaPath } from "./shared-media-
 export interface SharedMediaDeletePlanItem {
 	id: string;
 	storedPath: string;
+	/** The stored file and, for a model, its side files and preview. */
+	files: string[];
 	bytes: number;
 	/** What unlinking frees: 0 when the stored file is most likely an APFS clone of a live original. */
 	freeableBytes: number;
@@ -40,7 +43,14 @@ const MTIME_SLACK_MS = 5000;
  * same volume, same size and untouched since the show shares its blocks: deleting
  * our copy frees ~0. Measured 46/46 on real data (F_LOG2PHYS), see the decision.
  */
-export function freeableBytes(item: Pick<SharedImage, "storedPath" | "originalPath" | "bytes" | "createdAt">, stat: StatFn = safeStat, platform: NodeJS.Platform = process.platform): number {
+export function freeableBytes(item: Pick<SharedImage, "storedPath" | "originalPath" | "bytes" | "createdAt" | "companions">, stat: StatFn = safeStat, platform: NodeJS.Platform = process.platform): number {
+	const sides = item.companions ?? [];
+	if (sides.length > 0) {
+		// A side file sits beside the original under the same name, so each one is judged like the model itself.
+		const folder = dirname(item.originalPath);
+		return [{ ...item, companions: undefined }, ...sides.map((side) => ({ ...side, originalPath: resolve(folder, side.name), createdAt: item.createdAt }))]
+			.reduce((sum, each) => sum + freeableBytes(each, stat, platform), 0);
+	}
 	const stored = stat(item.storedPath);
 	if (!stored) return 0;
 	if (platform !== "darwin") return stored.size;
@@ -50,20 +60,20 @@ export function freeableBytes(item: Pick<SharedImage, "storedPath" | "originalPa
 }
 
 /**
- * A stored clip of THIS project: directly inside one of its two shared-images pools
- * (home or in-project), with no `.`/`..` segment that could resolve somewhere else.
+ * A stored clip or model file of THIS project: inside one of its two shared-images pools
+ * (home or in-project), at the depth dev3 stores it, with no `.`/`..` segment that could resolve somewhere else.
  */
 export function isInProjectSharedMediaPool(project: Project, storedPath: string): boolean {
 	if (!isStoredSharedMediaPath(storedPath)) return false;
 	if (storedPath.split(/[\\/]/).some((part) => part === "." || part === "..")) return false;
-	const dir = dirname(resolve(storedPath));
-	return sharedImagesDirs(project).some((pool) => resolve(pool) === dir);
+	const path = resolve(storedPath);
+	return sharedImagesDirs(project).some((pool) => path.startsWith(`${resolve(pool)}${sep}`));
 }
 
 function refusal(project: Project, item: SharedImage | undefined, allTasks: readonly Task[]): string | null {
 	if (!item) return "Media not found on task";
 	if (!isDeletableSharedMedia(item)) return "Not a deletable clip";
-	if (!isInProjectSharedMediaPool(project, item.storedPath)) return "Refusing a path outside the shared media pool";
+	if (![item.storedPath, ...(item.companions ?? []).map((each) => each.storedPath)].every((path) => isInProjectSharedMediaPool(project, path))) return "Refusing a path outside the shared media pool";
 	const shared = allTasks.some((other) => taskSharedMedia(other).some((rec) => rec.storedPath === item.storedPath && rec.id !== item.id && !rec.removedAt));
 	return shared ? "Stored file is shared with another record" : null;
 }
@@ -88,24 +98,9 @@ export function planSharedMediaDelete(project: Project, task: Task, allTasks: re
 		const reason = refusal(project, item, allTasks);
 		if (reason && !opts.skipRefused) throw new SharedMediaDeleteError(`${reason}: ${id}`);
 		if (reason || !item) plan.skipped.push({ id, reason: reason ?? "Media not found on task" });
-		else plan.items.push({ id, storedPath: item.storedPath, bytes: item.bytes, freeableBytes: freeableBytes(item, opts.stat ?? safeStat) });
+		else plan.items.push({ id, storedPath: item.storedPath, files: sharedMediaFiles(item), bytes: item.bytes, freeableBytes: freeableBytes(item, opts.stat ?? safeStat) });
 	}
 	return plan;
-}
-
-function tombstone(list: SharedImage[] | undefined, marks: Map<string, { removedAt: number; removedBytes: number }>): SharedImage[] | undefined {
-	return list?.map((item) => {
-		const mark = marks.get(item.id);
-		return mark ? { ...item, ...mark } : item;
-	});
-}
-
-function revive(list: SharedImage[] | undefined, ids: Set<string>): SharedImage[] | undefined {
-	return list?.map((item) => {
-		if (!ids.has(item.id)) return item;
-		const { removedAt: _removedAt, removedBytes: _removedBytes, ...rest } = item;
-		return rest;
-	});
 }
 
 export interface SharedMediaDeletePorts {
@@ -127,6 +122,28 @@ const defaultUnlink = (path: string) => {
 	}
 };
 
+/** A model's own folder goes once every file in it did; `rmdir` refuses one that still holds anything. */
+export function dropEmptyModelFolder({ files }: { files: readonly string[] }): void {
+	const folders = new Set<string>();
+	for (const file of files) {
+		const up: string[] = [];
+		for (let dir = dirname(file); dirname(dir) !== dir && up.length < 32; dir = dirname(dir)) {
+			up.push(dir);
+			if (MODEL_FOLDER.test(basename(dir))) {
+				for (const each of up) folders.add(each);
+				break;
+			}
+		}
+	}
+	for (const dir of [...folders].sort((a, b) => b.length - a.length)) {
+		try {
+			rmdirSync(dir);
+		} catch {
+			// Not empty, or already gone.
+		}
+	}
+}
+
 /**
  * Marks first, then unlinks: a crash in between leaves a tombstone over a file
  * still on disk, never a live record without its file. A failed unlink (Windows
@@ -147,17 +164,22 @@ export async function deleteSharedMedia(
 		const result = planSharedMediaDelete(project, current, allTasks, ids, { stat: ports.stat, skipRefused: ports.skipRefused });
 		const items = result.items;
 		const marks = new Map(items.map((item) => [item.id, { removedAt: now, removedBytes: item.freeableBytes }]));
-		const updates: Partial<Task> = {};
-		if (current.sharedVideos) updates.sharedVideos = tombstone(current.sharedVideos, marks);
-		if (current.sharedAudio) updates.sharedAudio = tombstone(current.sharedAudio, marks);
+		const updates = mapSharedMedia(current, (item) => {
+			const mark = marks.get(item.id);
+			return mark ? { ...item, ...mark } : item;
+		});
 		return { updates, result };
 	});
 
 	const failed: SharedMediaDeleteSummary["failed"] = [];
 	for (const item of plan) {
 		try {
-			unlink(item.storedPath);
-			forgetSharedMediaToken(item.storedPath);
+			// The main file last: while it is there, a failed delete can be tried again.
+			for (const file of [...item.files].reverse()) {
+				unlink(file);
+				forgetSharedMediaToken(file);
+			}
+			dropEmptyModelFolder(item);
 		} catch (err) {
 			failed.push({ id: item.id, reason: err instanceof Error ? err.message : String(err) });
 		}
@@ -166,9 +188,11 @@ export async function deleteSharedMedia(
 	if (failed.length > 0) {
 		const ids = new Set(failed.map((f) => f.id));
 		({ task } = await ports.updateTaskWith(project, taskId, (current) => {
-			const updates: Partial<Task> = {};
-			if (current.sharedVideos) updates.sharedVideos = revive(current.sharedVideos, ids);
-			if (current.sharedAudio) updates.sharedAudio = revive(current.sharedAudio, ids);
+			const updates = mapSharedMedia(current, (item) => {
+				if (!ids.has(item.id)) return item;
+				const { removedAt: _removedAt, removedBytes: _removedBytes, ...rest } = item;
+				return rest;
+			});
 			return { updates, result: undefined };
 		}));
 	}

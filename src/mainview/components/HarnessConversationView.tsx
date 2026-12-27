@@ -80,7 +80,7 @@ import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
 import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
-import type { Task } from "../../shared/types";
+import type { SharedMediaLists } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
@@ -117,7 +117,7 @@ interface HarnessConversationViewProps {
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
 	/** The task's own record: its Media, for the files replies show. */
-	task?: Pick<Task, "sharedImages" | "sharedVideos" | "sharedAudio">;
+	task?: SharedMediaLists;
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
 	handoffSource?: string | null;
 	/** False while the view stays mounted out of sight; showing it again counts as entering it. */

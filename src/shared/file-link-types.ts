@@ -92,6 +92,7 @@ export const WINDOWS_OPEN_SAFE_EXTS: ReadonlySet<string> = new Set([
 	".html", ".htm", ".svg", ".md", ".markdown", ".txt", ".log", ".json",
 	".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".mp4", ".webm", ".mp3", ".wav", ".ogg",
 	".m4v", ".mov", ".m4a", ".aac", ".flac", ".oga", ".opus",
+	".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply", ".usdz", ".dae", ".3mf",
 ]);
 
 /** Lower-case extension including the dot, or "" — works on POSIX and Windows paths alike. */

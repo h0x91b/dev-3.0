@@ -185,7 +185,7 @@ export interface TerminalFocusImagePayload {
 	images: SharedImage[];
 	newCount: number;
 	/** What the new arrivals are — picks the toast and badge wording. Absent = images. */
-	newKind?: "image" | "video" | "audio" | "media";
+	newKind?: "image" | "video" | "audio" | "model" | "media";
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;

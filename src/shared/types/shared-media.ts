@@ -1,3 +1,4 @@
+import { SHARED_MODEL_EXTS, type ModelCompanion } from "../model-media";
 import type { Task } from "./task";
 
 /** Raster image extensions accepted by `dev3 show-image` (lowercase, no dot).
@@ -10,10 +11,11 @@ export const SHARED_IMAGE_EXTS: readonly string[] = ["png", "jpg", "jpeg", "gif"
 export const MAX_SHARED_IMAGE_BYTES = 25 * 1024 * 1024;
 
 /**
- * Per-file cap for `dev3 show-media` clips, video or audio (bytes; a file of
- * exactly this size passes). Clips never travel as base64: the viewer streams
- * them over HTTP with Range requests (`src/bun/shared-media-stream.ts`), so the
- * cap only bounds disk use.
+ * Per-file cap for `dev3 show-media` clips and 3D models (bytes; a file of
+ * exactly this size passes; a model counts with its side files). They never travel
+ * as base64: the viewer streams them over HTTP (`src/bun/shared-media-stream.ts`),
+ * so for a clip the cap only bounds disk use. A model is parsed whole in a worker;
+ * real ones reach 60 MB, and this leaves room for uncompressed scans.
  */
 export const MAX_SHARED_MEDIA_BYTES = 300 * 1024 * 1024;
 
@@ -42,24 +44,54 @@ export function isSharedClip(item: { mime: string }): boolean {
 	return isSharedVideo(item) || isSharedAudio(item);
 }
 
-/** A task's shared images and clips as one oldest→newest history — what the viewer steps through. */
-export function taskSharedMedia(task: Pick<Task, "sharedImages" | "sharedVideos" | "sharedAudio">): SharedImage[] {
-	const clips = [...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])];
-	if (clips.length === 0) return task.sharedImages ?? [];
-	return [...(task.sharedImages ?? []), ...clips].sort((a, b) => a.createdAt - b.createdAt);
+/** True for a {@link SharedImage} record that holds a 3D model. */
+export function isSharedModel(item: { mime: string }): boolean {
+	return item.mime.startsWith("model/");
+}
+
+/** A clip or a model: large, streamed over HTTP, deletable to free disk. */
+export function isStreamedMedia(item: { mime: string }): boolean {
+	return isSharedClip(item) || isSharedModel(item);
+}
+
+/** Each kind lives in a field of its own, because an older app reads every entry of a field it knows as that kind. */
+export const SHARED_MEDIA_LISTS = ["sharedImages", "sharedVideos", "sharedAudio", "sharedModels"] as const;
+export type SharedMediaLists = Pick<Task, (typeof SHARED_MEDIA_LISTS)[number]>;
+
+export function sharedMediaListOf(item: { mime: string }): (typeof SHARED_MEDIA_LISTS)[number] {
+	return isSharedModel(item) ? "sharedModels" : isSharedAudio(item) ? "sharedAudio" : isSharedVideo(item) ? "sharedVideos" : "sharedImages";
+}
+
+/** The change that maps every list the task has. */
+export function mapSharedMedia(task: SharedMediaLists, change: (item: SharedImage) => SharedImage): SharedMediaLists {
+	const updates: SharedMediaLists = {};
+	for (const key of SHARED_MEDIA_LISTS) if (task[key]) updates[key] = task[key].map(change);
+	return updates;
+}
+
+/** Every file a record owns on disk, the main one first. */
+export function sharedMediaFiles(item: Pick<SharedImage, "storedPath" | "companions" | "preview">): string[] {
+	return [item.storedPath, ...(item.companions ?? []).map((each) => each.storedPath), ...(item.preview ? [item.preview] : [])];
+}
+
+/** A task's shared images, clips and models as one oldest→newest history — what the viewer steps through. */
+export function taskSharedMedia(task: SharedMediaLists): SharedImage[] {
+	const lists = SHARED_MEDIA_LISTS.flatMap((key) => (task[key]?.length ? [task[key]] : []));
+	if (lists.length < 2) return lists[0] ?? [];
+	return lists.flat().sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** A clip at or over this size counts as "large": the one threshold disk cleanup reasons about. */
 export const LARGE_SHARED_MEDIA_BYTES = 15 * 1024 * 1024;
 
-/** A clip whose stored file the user can still delete (not already a tombstone). */
+/** A clip or model whose stored file the user can still delete (not already a tombstone). */
 export function isDeletableSharedMedia(item: SharedImage): boolean {
-	return isSharedClip(item) && !item.removedAt;
+	return isStreamedMedia(item) && !item.removedAt;
 }
 
 /** Every deletable, unpinned large clip except the newest one — what "delete older large clips" removes. */
 export function olderLargeSharedClips(media: SharedImage[]): SharedImage[] {
-	const large = media.filter((item) => isDeletableSharedMedia(item) && !item.pinnedAt && item.bytes >= LARGE_SHARED_MEDIA_BYTES);
+	const large = media.filter((item) => isSharedClip(item) && isDeletableSharedMedia(item) && !item.pinnedAt && item.bytes >= LARGE_SHARED_MEDIA_BYTES);
 	const newest = large.reduce<SharedImage | null>((best, item) => (!best || item.createdAt > best.createdAt ? item : best), null);
 	return large.filter((item) => item !== newest);
 }
@@ -101,7 +133,7 @@ export interface SharedMediaRetention {
  * decisions/2026/11/24/shared-media-retention-tiers.md
  */
 export function sharedMediaRetention(
-	task: Pick<Task, "status" | "movedAt" | "updatedAt" | "sharedImages" | "sharedVideos" | "sharedAudio">,
+	task: Pick<Task, "status" | "movedAt" | "updatedAt"> & SharedMediaLists,
 	retentionStartedAt?: number,
 ): SharedMediaRetention[] {
 	const media = taskSharedMedia(task);
@@ -175,6 +207,9 @@ export const SHARED_AUDIO_EXTS: readonly string[] = ["mp3", "m4a", "wav", "ogg"]
 /** Video plus audio: every extension that answers to the media caps below. */
 export const SHARED_MEDIA_EXTS: readonly string[] = [...SHARED_VIDEO_EXTS, ...SHARED_AUDIO_EXTS];
 
+/** Everything `dev3 show-media` takes; an artifact bundles only the clips. */
+export const SHOW_MEDIA_EXTS: readonly string[] = [...SHARED_MEDIA_EXTS, ...SHARED_MODEL_EXTS];
+
 /** Local asset extensions accepted by `dev3 show-artifact --assets`. */
 export const SHARED_ARTIFACT_ASSET_EXTS: readonly string[] = ["css", "js", ...SHARED_IMAGE_EXTS, ...SHARED_MEDIA_EXTS];
 
@@ -244,6 +279,10 @@ export interface SharedImage {
 	conversation?: string;
 	/** What the chat calls the bytes it has on screen (`src/shared/reply-media.ts`), to find this copy again. */
 	versions?: string[];
+	/** A 3D model's side files (`.bin`, `.mtl`, textures), stored beside it; `bytes` counts them too. */
+	companions?: ModelCompanion[];
+	/** Stored picture of a 3D model, drawn once by the first viewer that opened it. */
+	preview?: string;
 	/** On the B side of `dev3 show-media a --vs b`: the id of A, so the viewer opens the pair compared. */
 	compareWith?: string;
 }
@@ -257,6 +296,7 @@ export interface SharedMediaRequestItem {
 
 /** Why two files cannot be compared, or null when they can: two videos or two images, never audio. */
 export function compareMismatch(aExt: string, bExt: string): string | null {
+	if (SHARED_MODEL_EXTS.includes(aExt) || SHARED_MODEL_EXTS.includes(bExt)) return "--vs compares two videos or two images, not 3D models";
 	const kind = (ext: string) => (SHARED_VIDEO_EXTS.includes(ext) ? "video" : SHARED_AUDIO_EXTS.includes(ext) ? "audio" : "image");
 	const a = kind(aExt);
 	const b = kind(bExt);

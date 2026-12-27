@@ -87,6 +87,15 @@ const keymap = {
 	"keymap.shortcut.mediaZoomIn": "Просмотр медиа: увеличить",
 	"keymap.shortcut.mediaZoomOut": "Просмотр медиа: уменьшить",
 	"keymap.shortcut.mediaZoomReset": "Просмотр медиа: сбросить масштаб",
+	"keymap.shortcut.modelViewFront": "Просмотр медиа, 3D-модель, вид спереди",
+	"keymap.shortcut.modelViewBack": "Просмотр медиа, 3D-модель, вид сзади",
+	"keymap.shortcut.modelViewLeft": "Просмотр медиа, 3D-модель, вид слева",
+	"keymap.shortcut.modelViewRight": "Просмотр медиа, 3D-модель, вид справа",
+	"keymap.shortcut.modelViewTop": "Просмотр медиа, 3D-модель, вид сверху",
+	"keymap.shortcut.modelViewBottom": "Просмотр медиа, 3D-модель, вид снизу",
+	"keymap.shortcut.modelFit": "Просмотр медиа, 3D-модель: показать целиком",
+	"keymap.shortcut.modelProjection": "Просмотр медиа, 3D-модель: перспектива / ортогональная",
+	"keymap.shortcut.modelOrbit": "Просмотр медиа, 3D-модель: вращать (с Alt — сдвигать)",
 	"keymap.shortcut.mediaCompare": "Просмотр медиа: сравнить две версии A/B (вкл/выкл)",
 	"keymap.shortcut.mediaCompareLayout": "Просмотр медиа, сравнение: рядом ↔ шторка",
 	"keymap.shortcut.mediaCompareSwap": "Просмотр медиа, сравнение: поменять A и B местами",
@@ -102,6 +111,7 @@ const keymap = {
 
 	// Почему хоткей нельзя переназначить (Настройки → Клавиатура)
 	"keymap.fixed.digitFamily": "Одна привязка покрывает девять клавиш, поэтому двигается только целиком.",
+	"keymap.fixed.arrowFamily": "Одна привязка сразу на четыре стрелки, поэтому сменить её можно только целиком.",
 	"keymap.fixed.holdModifier": "Для перебора нужен зажатый модификатор — обычной комбинацией это не выразить.",
 	"keymap.fixed.chordSequence": "Последовательность клавиш одна за другой, а не комбинация.",
 	"keymap.fixed.reserved": "Зарезервировано — это выход из любого диалога и режима.",

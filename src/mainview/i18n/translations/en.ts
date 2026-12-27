@@ -24,6 +24,7 @@ import fileExplorer from "./en/fileExplorer";
 import harness from "./en/harness";
 import imageGen from "./en/imageGen";
 import messageOffer from "./en/messageOffer";
+import modelViewer from "./en/modelViewer";
 import permissionCard from "./en/permissionCard";
 import waitingCards from "./en/waitingCards";
 import subagentKinds from "./en/subagentKinds";
@@ -56,6 +57,7 @@ const en = {
 	...harness,
 	...imageGen,
 	...messageOffer,
+	...modelViewer,
 	...permissionCard,
 	...waitingCards,
 	...subagentKinds,

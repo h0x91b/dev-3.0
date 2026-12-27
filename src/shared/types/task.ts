@@ -470,6 +470,8 @@ export interface Task {
 	 * as an image and would read a whole track over RPC.
 	 */
 	sharedAudio?: SharedImage[];
+	/** 3D models from `dev3 show-media` and dev3 replies, oldest→newest. Their own field for the same reason. */
+	sharedModels?: SharedImage[];
 	/**
 	 * HTML artifacts an agent surfaced via `dev3 show-artifact`, oldest→newest.
 	 * Each artifact is stored in its own additive `shared-artifacts/<id>/`

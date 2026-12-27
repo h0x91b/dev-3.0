@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { previewMediaKind } from "../shared/file-link-types";
+import { MODEL_FOLDER, isModelCompanionPath, isModelPath } from "../shared/model-media";
 import { isFullyQualifiedPath } from "../shared/absolute-path";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -30,18 +31,26 @@ const pathByToken = new Map<string, string>();
 const tokenByPath = new Map<string, string>();
 
 // A clip may sit under the home root or the in-project `<project>/.dev3/worktrees/` one.
-const IN_PROJECT_SHARED_IMAGE_RE = /\/\.dev3\/worktrees\/shared-images\/[^/]+$/;
+const IN_PROJECT_POOL = "/.dev3/worktrees/shared-images/";
 
-/** Only a clip dev3 stored (`dev3 show-media`, or a reply that showed it) — never an arbitrary file the renderer names. */
+/** What the pool holds: a clip or a model at its top, or a file of a model that has a folder of its own. */
+function isPoolFile(inPool: string): boolean {
+	const parts = inPool.split("/");
+	if (parts.some((part) => part === "" || part === "." || part === "..")) return false;
+	if (parts.length === 1) return previewMediaKind(inPool) !== null || isModelPath(inPool);
+	return MODEL_FOLDER.test(parts[0]) && (isModelPath(inPool) || isModelCompanionPath(inPool));
+}
+
+/** Only a clip or model dev3 stored (`dev3 show-media`, or a reply that showed it) — never an arbitrary file the renderer names. */
 export function isStoredSharedMediaPath(path: string): boolean {
 	if (!isFullyQualifiedPath(path, process.platform)) return false;
 	const normalized = path.replaceAll("\\", "/");
-	if (!previewMediaKind(normalized)) return false;
-	if (IN_PROJECT_SHARED_IMAGE_RE.test(normalized)) return true;
+	const inProject = normalized.lastIndexOf(IN_PROJECT_POOL);
+	if (inProject !== -1) return isPoolFile(normalized.slice(inProject + IN_PROJECT_POOL.length));
 	const root = `${DEV3_HOME.replaceAll("\\", "/")}/worktrees/`;
 	if (!normalized.startsWith(root)) return false;
-	const parts = normalized.slice(root.length).split("/");
-	return parts.length === 3 && parts[1] === "shared-images";
+	const [, pool, ...rest] = normalized.slice(root.length).split("/");
+	return pool === "shared-images" && isPoolFile(rest.join("/"));
 }
 
 /** The URL path (`/shared-media/<token>`) that streams `storedPath`, or null when it is not a stored clip. */

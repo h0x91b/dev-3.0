@@ -300,6 +300,7 @@ export interface RawTask {
 	sharedImages?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedVideos?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedAudio?: Array<{ storedPath?: string; pinnedAt?: number }>;
+	sharedModels?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedArtifacts?: Array<{ storedPath?: string; previousVersions?: Array<{ storedPath?: string }> }>;
 	liveArtifact?: { page?: { storedPath?: string } };
 }

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { harnessOwnerTaskId } from "../../../shared/harness-chats";
 import { type ReplyMediaRequest, storedReplyMedia } from "../../../shared/reply-media";
 import { ReplyFilesContext } from "../../components/pr-review/reply-files";
 import { useStreamedMedia } from "../../hooks/useStreamedMedia";
@@ -11,6 +12,7 @@ import { guessMediaKind, mediaMime, mediaSource, type MediaKind, type MediaRefus
 import { openMediaComments, openReplyMedia, TaskMediaContext } from "../reply-media";
 import { type MediaFrameHandle, RemoteMediaFrame } from "./RemoteMediaFrame";
 import type { BlockMedia } from "./sanitize";
+import ModelThumb, { ModelGlyph } from "../../model3d/ModelThumb";
 
 type Failure = MediaFailure | "offline" | "cookies" | "missing";
 
@@ -26,14 +28,15 @@ type States = Record<string, TileState>;
 const IDLE: TileState = { phase: "idle" };
 /** Asked for already, before the finished reply was drawn anew over the streamed one. */
 const RESUMED: TileState = { phase: "loading", attempt: 0 };
-const ICONS: Record<MediaKind, HarnessIconName> = { image: "image", video: "video", audio: "music" };
+const ICONS: Record<MediaKind, HarnessIconName> = { image: "image", video: "video", audio: "music", model: "box" };
 const UNTITLED: Record<MediaKind | "file", TranslationKey> = {
 	image: "harness.imageUntitled",
 	video: "harness.mediaUntitledVideo",
 	audio: "harness.mediaUntitledAudio",
+	model: "harness.mediaUntitledModel",
 	file: "harness.mediaUntitled",
 };
-const LOAD: Record<MediaKind | "file", TranslationKey> = {
+const LOAD: Record<Exclude<MediaKind, "model"> | "file", TranslationKey> = {
 	image: "harness.loadImage",
 	video: "harness.mediaLoadVideo",
 	audio: "harness.mediaLoadAudio",
@@ -109,7 +112,7 @@ export function MediaGroup({ items }: { items: BlockMedia[] }) {
 		}
 		set([key, next]);
 	};
-	const waiting = tiles.filter((tile) => tile.source.at === "web" && tile.state.phase === "idle");
+	const waiting = tiles.filter((tile) => tile.source.at === "web" && tile.guess !== "model" && tile.state.phase === "idle");
 
 	/** The task's media viewer, on this file, with the block's others beside it. Web pictures the reader loaded follow once downloaded; a web clip only on its own click. */
 	const open = async (tile: Tile, trigger: HTMLElement, hold?: () => number | Promise<number>) => {
@@ -170,7 +173,9 @@ interface TileProps {
 function MediaTile(props: TileProps) {
 	const { source, guess } = props.tile;
 	if (source.at === "refused") return <MediaNotice tile={props.tile} text={REFUSED[source.reason]} href={source.href} host={source.host} />;
+	if (source.at === "web" && guess === "model") return <MediaNotice tile={props.tile} text="harness.mediaModelWeb" href={source.url} host={source.host} />;
 	if (source.at === "web") return <WebTile {...props} source={source} />;
+	if (guess === "model") return <WorktreeModel {...props} path={source.path} />;
 	return guess === "video" || guess === "audio" ? <WorktreePlayer {...props} path={source.path} kind={guess} /> : <WorktreePicture {...props} path={source.path} />;
 }
 
@@ -205,6 +210,7 @@ const fitted = (width: number, height: number): CSSProperties =>
 function WebTile({ tile, many, set, onOpen, comments, source }: TileProps & { source: Extract<MediaSource, { at: "web" }> }) {
 	const t = useT();
 	const { state, guess, label } = tile;
+	const loadable = guess && guess !== "model" ? guess : "file";
 	const frame = useRef<MediaFrameHandle>(null);
 	const [pressed, setPressed] = useState(false);
 	if (state.phase === "idle") {
@@ -213,8 +219,8 @@ function WebTile({ tile, many, set, onOpen, comments, source }: TileProps & { so
 				tile={tile}
 				host={source.host}
 				action={
-					<button type="button" onClick={() => { setPressed(true); set(load); }} aria-label={t("harness.mediaLoadNamed", { action: t(LOAD[guess ?? "file"]), label })} data-testid="harness-media-load">
-						{t(LOAD[guess ?? "file"])}
+					<button type="button" onClick={() => { setPressed(true); set(load); }} aria-label={t("harness.mediaLoadNamed", { action: t(LOAD[loadable]), label })} data-testid="harness-media-load">
+						{t(LOAD[loadable])}
 					</button>
 				}
 			/>
@@ -259,7 +265,7 @@ function WebTile({ tile, many, set, onOpen, comments, source }: TileProps & { so
 			onOpen={(trigger) => onOpen(trigger, kind === "video" ? () => frame.current?.hold() ?? 0 : undefined)}
 			card={!ready && <MediaNotice tile={tile} host={source.host} busy action={<button type="button" onClick={() => set(() => IDLE)}>{t("harness.editCancel")}</button>} />}
 		>
-			<RemoteMediaFrame key={state.attempt} handle={frame} media={{ url: source.url, origin: source.origin, kind: guess, picture: guessMediaKind(source.url) === "image" }} label={label} passive={kind === "image"} onEvent={onEvent} />
+			<RemoteMediaFrame key={state.attempt} handle={frame} media={{ url: source.url, origin: source.origin, kind: guess === "model" ? undefined : guess, picture: guessMediaKind(source.url) === "image" }} label={label} passive={kind === "image"} onEvent={onEvent} />
 		</MediaFigure>
 	);
 }
@@ -281,6 +287,29 @@ function WorktreePicture({ tile, many, set, onOpen, comments, path }: TileProps 
 	return (
 		<MediaFigure kind="image" many={many} label={label} named={!!tile.media.alt} style={fitted(state.width, state.height)} comments={comments} opening={tile.opening} onOpen={onOpen}>
 			<img src={state.dataUrl} alt="" draggable={false} onLoad={(event) => { const { naturalWidth: width, naturalHeight: height } = event.currentTarget; if (width !== state.width) set((now) => (now.phase === "ready" ? { ...now, width, height } : now)); }} data-testid="harness-media-image" />
+		</MediaFigure>
+	);
+}
+
+/** A 3D model is not drawn in the reply: its picture stands for it, and opens it in the media viewer. */
+function WorktreeModel({ tile, many, set, onOpen, comments, path }: TileProps & { path: string }) {
+	const files = useContext(ReplyFilesContext);
+	const { media } = useContext(TaskMediaContext);
+	const { state, label, mediaId } = tile;
+	useEffect(() => {
+		let live = true;
+		void (files?.findModel(path) ?? Promise.resolve(null)).then((found) => {
+			if (live) set(() => (found ? { phase: "ready", attempt: 0, kind: "model", width: 4, height: 3, version: found.version } : { phase: "failed", attempt: 0, reason: "missing" }));
+		});
+		return () => {
+			live = false;
+		};
+	}, [files, path]);
+	if (state.phase === "failed") return <MediaNotice tile={tile} text={FAILED.missing} />;
+	if (state.phase !== "ready") return <MediaNotice tile={tile} busy />;
+	return (
+		<MediaFigure kind="model" many={many} label={label} named style={fitted(360, 270)} comments={comments} opening={tile.opening} onOpen={onOpen}>
+			<ModelThumb item={media.find((item) => item.id === mediaId)} target={files && { projectId: files.projectId, taskId: harnessOwnerTaskId(files.taskId) }} className="object-contain" fallback={<span className="dev3-media-model"><ModelGlyph className="size-10" /></span>} />
 		</MediaFigure>
 	);
 }
@@ -356,16 +385,16 @@ function MediaFigure({ kind, many, label, named, style, soundOnly, focusOnMount,
 	return (
 		<span className="dev3-media-figure" data-kind={kind ?? "loading"} data-testid="harness-media-figure">
 			{card}
-			<span className="dev3-media-stage" style={many && kind === "image" ? undefined : style} data-testid="harness-media-stage">
+			<span className="dev3-media-stage" style={many && (kind === "image" || kind === "model") ? undefined : style} data-testid="harness-media-stage">
 				{children}
-				{kind === "image" && <button ref={picture} {...open} className="dev3-media-open" aria-label={t("harness.mediaOpenImage", { label })} data-testid="harness-media-open" />}
+				{(kind === "image" || kind === "model") && <button ref={picture} {...open} className="dev3-media-open" aria-label={t(kind === "model" ? "harness.mediaOpenModel" : "harness.mediaOpenImage", { label })} data-testid="harness-media-open" />}
 				{comments > 0 && (
 					<span className="dev3-media-comments" role="img" aria-label={t.plural("harness.mediaOpenComments", comments)} title={t.plural("harness.mediaOpenComments", comments)} data-testid="harness-media-comments">
 						<HarnessIcon name="message-square-text" className="size-3.5" />
 						{comments}
 					</span>
 				)}
-				{opening && kind === "image" && <span role="status" className="dev3-media-opening">{t("images.loading")}</span>}
+				{opening && (kind === "image" || kind === "model") && <span role="status" className="dev3-media-opening">{t("images.loading")}</span>}
 			</span>
 			{kind && (named || kind === "video") && (
 				<span className="dev3-media-caption" style={kind === "video" ? { width: style?.width } : undefined}>

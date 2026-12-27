@@ -1,8 +1,9 @@
 import type { Task, SharedArtifact, SharedImage } from "../../shared/types";
 import { isValidNotificationDurationMs, NOTIFICATION_MAX_DURATION_MS, NOTIFICATION_MIN_DURATION_MS } from "../../shared/duration";
-import { compareMismatch, getTaskTitle, isSharedAudio, taskSharedMedia, type SharedMediaRequestItem } from "../../shared/types";
+import { SHARED_MEDIA_LISTS, compareMismatch, getTaskTitle, isSharedAudio, isSharedModel, sharedMediaListOf, taskSharedMedia, type SharedMediaRequestItem } from "../../shared/types";
 import { extname } from "node:path";
-import { SharedImageError, saveSharedClips, saveSharedImage } from "../shared-images";
+import { SharedImageError, saveSharedImage } from "../shared-images";
+import { saveShownMedia } from "../shared-models";
 import { takeOverReplyMedia } from "../reply-media";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { SharedArtifactError, saveSharedArtifact } from "../shared-artifacts";
@@ -16,8 +17,10 @@ import { buildNotificationLogBase, recordNotification } from "./notification-log
 import type { Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
 
-/** What a batch of arrivals was, for the toast: a `show-media` call may mix video and audio. */
-function clipBatchKind(incoming: SharedImage[]): "video" | "audio" | "media" {
+/** What a batch of arrivals was, for the toast: a `show-media` call may mix video, audio and models. */
+function clipBatchKind(incoming: SharedImage[]): "video" | "audio" | "model" | "media" {
+	const models = incoming.filter(isSharedModel).length;
+	if (models > 0) return models === incoming.length ? "model" : "media";
 	const audio = incoming.filter(isSharedAudio).length;
 	return audio === 0 ? "video" : audio === incoming.length ? "audio" : "media";
 }
@@ -77,7 +80,7 @@ async function showSharedMedia(params: Record<string, unknown>, kind: "image" | 
 	// path is invalid, so the agent gets a clear signal and nothing half-lands.
 	let incoming: SharedImage[];
 	try {
-		incoming = kind === "media" ? await saveSharedClips(project, flat) : flat.map((it) => saveSharedImage(project, it.path, it.caption));
+		incoming = kind === "media" ? await saveShownMedia(project, flat) : flat.map((it) => saveSharedImage(project, it.path, it.caption));
 	} catch (err) {
 		if (err instanceof SharedImageError) throw err;
 		throw new Error(`Failed to store ${kind}: ${err instanceof Error ? err.message : String(err)}`);
@@ -89,14 +92,13 @@ async function showSharedMedia(params: Record<string, unknown>, kind: "image" | 
 
 	// Append inside the file lock. The history is uncapped; the stored files sit in the
 	// per-project pool, freed by the user's delete or the media prune (doctor-media.ts).
-	// Clips get their own additive fields: older versions read every sharedImages entry's bytes.
+	// Clips and models get their own additive fields: older versions read every sharedImages entry's bytes.
 	const { task: updated } = await data.updateTaskWith<void>(project, task.id, (current) => {
-		if (kind === "image") return { updates: { sharedImages: [...others(current.sharedImages), ...incoming] }, result: undefined };
-		const audio = incoming.filter(isSharedAudio);
-		const videos = incoming.filter((item) => !isSharedAudio(item));
 		const updates: Partial<Task> = {};
-		if (videos.length > 0) updates.sharedVideos = [...others(current.sharedVideos), ...videos];
-		if (audio.length > 0) updates.sharedAudio = [...others(current.sharedAudio), ...audio];
+		for (const key of SHARED_MEDIA_LISTS) {
+			const added = incoming.filter((item) => sharedMediaListOf(item) === key);
+			if (added.length > 0) updates[key] = [...others(current[key]), ...added];
+		}
 		return { updates, result: undefined };
 	});
 
@@ -243,7 +245,7 @@ export const uiHandlers: Record<string, Handler> = {
 	// UI control: surface images (screenshots, renders, QA captures) an agent wants
 	// the human to look at, bound to the task and kept as a clickable history.
 	"ui.show-image": (params) => showSharedMedia(params, "image"),
-	// Same history and viewer for video and audio clips (`dev3 show-media`).
+	// Same history and viewer for clips and 3D models (`dev3 show-media`).
 	"ui.show-media": (params) => showSharedMedia(params, "media"),
 
 	"ui.show-artifact": async (params) => {

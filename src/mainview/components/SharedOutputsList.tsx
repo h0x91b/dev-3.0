@@ -1,4 +1,4 @@
-import { isSharedAudio, isSharedClip, taskSharedMedia, type SharedArtifact, type SharedImage, type Task } from "../../shared/types";
+import { isSharedAudio, isSharedClip, isSharedModel, isStreamedMedia, taskSharedMedia, type SharedArtifact, type SharedImage, type Task } from "../../shared/types";
 import { isLiveViewerEntry, liveViewerEntry } from "../../shared/live-artifact";
 import { latestArtifactVersion } from "../../shared/artifact-versions";
 import { useT, type TFunction } from "../i18n";
@@ -7,6 +7,7 @@ import { useImageDataUrl } from "../utils/useImageDataUrl";
 import { ArtifactsIcon, ImagesIcon } from "./TaskIcons";
 import Tooltip from "./Tooltip";
 import { useOlderClipsCleanup } from "../shared-media-delete";
+import ModelThumb, { ModelGlyph } from "../model3d/ModelThumb";
 import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 
 interface SharedOutputsListProps {
@@ -52,19 +53,21 @@ function SharedImageThumb({ path, t }: { path: string; t: TFunction }) {
 		</span>;
 }
 
-function SharedImageCard({ image, onOpen, t }: { image: SharedImage; onOpen: () => void; t: TFunction }) {
+function SharedImageCard({ image, target, onOpen, t }: { image: SharedImage; target: { projectId: string; taskId: string }; onOpen: () => void; t: TFunction }) {
 	return (
 		<button
 			type="button"
 			className={`${CARD} flex w-[10rem] flex-col p-2`}
 			data-testid="shared-image-link"
-			aria-label={t(isSharedAudio(image) ? "infoPanel.openSharedAudio" : isSharedClip(image) ? "infoPanel.openSharedVideo" : "infoPanel.openSharedImage", { name: image.name })}
+			aria-label={t(isSharedModel(image) ? "infoPanel.openSharedModel" : isSharedAudio(image) ? "infoPanel.openSharedAudio" : isSharedClip(image) ? "infoPanel.openSharedVideo" : "infoPanel.openSharedImage", { name: image.name })}
 			title={image.caption ? `${image.name} — ${image.caption}` : image.name}
 			onClick={onOpen}
 		>
 			<span className="block h-[5.5rem] w-full overflow-hidden rounded bg-base">
 				{image.removedAt
 					? <span data-testid="shared-media-removed-card" className="flex h-full w-full items-center justify-center text-micro text-fg-muted">{t("sharedMedia.removedBadge")}</span>
+					: isSharedModel(image)
+					? <ModelThumb item={image} target={target} fallback={<span data-testid="shared-model-card" className="flex h-full w-full items-center justify-center text-fg-3"><ModelGlyph className="h-7 w-7" /></span>} />
 					: isSharedAudio(image)
 					// Audio bytes load only in the viewer; a video card streams just enough for its first frame.
 					? <span data-testid="shared-audio-card" title={t("imageViewer.audio")} className={CLIP_TILE} style={{ fontFamily: CLIP_ICON_FONT }}>{"\uf001"}</span>
@@ -168,7 +171,7 @@ export default function SharedOutputsList({ task, projectId }: SharedOutputsList
 					<div className="flex items-center justify-between gap-2">
 						<h3 id="shared-images-heading" className={SECTION_HEADING}>
 							<ImagesIcon className="h-3.5 w-3.5 text-accent" />
-							{t(images.some(isSharedClip) ? "infoPanel.mediaLabel" : "infoPanel.imagesLabel")}
+							{t(images.some(isStreamedMedia) ? "infoPanel.mediaLabel" : "infoPanel.imagesLabel")}
 							<span className="tabular-nums text-accent">{images.filter((item) => !item.removedAt).length}</span>
 						</h3>
 						<DeleteOlderClipsButton images={images} taskId={task.id} projectId={projectId} t={t} />
@@ -176,6 +179,7 @@ export default function SharedOutputsList({ task, projectId }: SharedOutputsList
 					<div className="mt-2 flex flex-wrap items-stretch gap-2">
 						{images.map((image, i) => (
 							<SharedImageCard
+								target={{ projectId, taskId: task.id }}
 								key={image.id}
 								image={image}
 								t={t}
