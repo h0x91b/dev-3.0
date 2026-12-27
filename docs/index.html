@@ -456,6 +456,17 @@ nav.scrolled {
 }
 .btn svg { width: 18px; height: 18px; }
 
+/* Download: the script below fills in the visitor's own system */
+.dl-notes { margin-bottom: 28px; }
+.dl-row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+.dl-next, .dl-other { font-size: 14px; line-height: 1.6; max-width: 620px; margin: 0 auto; text-wrap: balance; }
+.dl-next { color: var(--text-2); margin-bottom: 6px; }
+.dl-row + .dl-next { margin-top: 16px; }
+.dl-other { color: var(--text-3); }
+.btn-detail { font-weight: 500; }
+.dl-other a { color: var(--text-2); text-underline-offset: 3px; }
+#install-linux { scroll-margin-top: 130px; }
+
 /* Hero screenshot area */
 .hero-screenshot {
   position: relative;
@@ -974,6 +985,7 @@ nav.scrolled {
 }
 .step-screenshot {
   width: 100%;
+  height: auto;
   display: block;
 }
 .step-screenshot-placeholder {
@@ -1402,6 +1414,7 @@ nav.scrolled {
 }
 .star-history-frame img {
   width: 100%;
+  height: auto;
   display: block;
 }
 
@@ -1699,15 +1712,24 @@ footer {
     Your projects, your boards, your agents &mdash; your flow.
   </p>
 
-  <div class="hero-actions with-tutorial reveal reveal-delay-3">
-    <a href="https://github.com/h0x91b/dev-3.0/releases/latest" class="btn btn-primary" target="_blank" rel="noopener">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Download
+  <div class="hero-actions with-tutorial reveal reveal-delay-3" data-download>
+    <a href="https://github.com/h0x91b/dev-3.0/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-download-main>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>Download</span>
     </a>
     <a href="https://github.com/h0x91b/dev-3.0" class="btn btn-secondary" target="_blank" rel="noopener">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
       View on GitHub
     </a>
+  </div>
+  <div class="dl-notes reveal reveal-delay-3">
+    <p class="dl-next" data-download-next hidden></p>
+    <p class="dl-other">All systems:
+      <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-arm64-dev-3.0.dmg">Mac (Apple&nbsp;Silicon)</a> &middot;
+      <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-x64-dev-3.0.dmg">Mac (Intel)</a> &middot;
+      <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip">Windows</a> &middot;
+      <a href="#install-linux">Linux</a>
+    </p>
   </div>
 
   <div class="hero-tutorial reveal reveal-delay-3">
@@ -1914,7 +1936,7 @@ footer {
             <div class="window-title">Kanban Board</div>
           </div>
           <!-- Kanban board with siblings popup -->
-          <img loading="lazy" decoding="async" src="screenshots/light-theme-kanban.jpg" alt="Kanban board in light theme" class="step-screenshot"
+          <img loading="lazy" width="1600" height="1034" decoding="async" src="screenshots/light-theme-kanban.jpg" alt="Kanban board in light theme" class="step-screenshot"
                onerror="this.outerHTML='<div class=\'step-screenshot-placeholder\'><svg width=\'40\' height=\'40\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'1.5\' style=\'opacity:0.3\'><rect x=\'2\' y=\'3\' width=\'20\' height=\'18\' rx=\'2\'/><line x1=\'8\' y1=\'3\' x2=\'8\' y2=\'21\'/><line x1=\'14\' y1=\'3\' x2=\'14\' y2=\'21\'/></svg><span>screenshots/light-theme-kanban.jpg</span></div>'">
         </div>
       </div>
@@ -1940,7 +1962,7 @@ footer {
             <div class="window-title">Launch Task &mdash; Multi-agent</div>
           </div>
           <!-- Multi-agent launch: Claude, Cursor, Codex, Gemini -->
-          <img loading="lazy" decoding="async" src="screenshots/multi-agent-launch.jpg" alt="Launch task with multiple AI agents" class="step-screenshot"
+          <img loading="lazy" width="1600" height="990" decoding="async" src="screenshots/multi-agent-launch.jpg" alt="Launch task with multiple AI agents" class="step-screenshot"
                onerror="this.outerHTML='<div class=\'step-screenshot-placeholder\'><svg width=\'40\' height=\'40\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'1.5\' style=\'opacity:0.3\'><circle cx=\'12\' cy=\'12\' r=\'3\'/><path d=\'M12 2v4m0 12v4m-7.07-3.93l2.83-2.83m8.48-8.48l2.83-2.83M2 12h4m12 0h4\'/></svg><span>screenshots/multi-agent-launch.jpg</span></div>'">
         </div>
       </div>
@@ -1966,7 +1988,7 @@ footer {
             <div class="window-title">Terminal &mdash; multiple agents in one task</div>
           </div>
           <!-- Multiple agents running in parallel in split panes -->
-          <img loading="lazy" decoding="async" src="screenshots/terminal-view.jpg" alt="Three AI agents running in parallel in split panes" class="step-screenshot"
+          <img loading="lazy" width="1600" height="990" decoding="async" src="screenshots/terminal-view.jpg" alt="Three AI agents running in parallel in split panes" class="step-screenshot"
                onerror="this.outerHTML='<div class=\'step-screenshot-placeholder\'><svg width=\'40\' height=\'40\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'1.5\' style=\'opacity:0.3\'><polyline points=\'4 17 10 11 4 5\'/><line x1=\'12\' y1=\'19\' x2=\'20\' y2=\'19\'/></svg><span>screenshots/terminal-view.jpg</span></div>'">
         </div>
       </div>
@@ -2005,7 +2027,7 @@ footer {
           <!-- mp4 instead of the original 2.3MB gif — same animation, ~150KB -->
           <video autoplay muted loop playsinline preload="metadata"
                  aria-label="Live per-second progress on kanban cards across columns"
-                 style="width:100%;display:block;border-radius:8px;">
+                 style="width:100%;height:auto;display:block;border-radius:8px;">
             <source src="screenshots/hover-preview.mp4" type="video/mp4">
           </video>
         </div>
@@ -2062,7 +2084,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/new-task-modal.jpg" alt="New Task modal with labels and branch fetch" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="620" height="700" decoding="async" src="screenshots/new-task-modal.jpg" alt="New Task modal with labels and branch fetch" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2082,7 +2104,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/multi-attempt.jpg" alt="One task with 3 parallel attempts running simultaneously" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="1600" height="1034" decoding="async" src="screenshots/multi-attempt.jpg" alt="One task with 3 parallel attempts running simultaneously" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2119,7 +2141,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/dev-server.jpg" alt="Dev Server controls — launch, restart, stop in one click" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="970" height="464" decoding="async" src="screenshots/dev-server.jpg" alt="Dev Server controls — launch, restart, stop in one click" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2140,7 +2162,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/keyboard-shortcuts.jpg" alt="Keyboard Shortcuts panel showing the tmux keymap — panes, layout, windows, sessions" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="1500" height="1379" decoding="async" src="screenshots/keyboard-shortcuts.jpg" alt="Keyboard Shortcuts panel showing the tmux keymap — panes, layout, windows, sessions" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2159,7 +2181,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/spaces-rail-filter.jpg" alt="Dashboard filtered to the Products space from the spaces rail" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="1600" height="900" decoding="async" src="screenshots/spaces-rail-filter.jpg" alt="Dashboard filtered to the Products space from the spaces rail" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2179,7 +2201,7 @@ footer {
           </p>
         </div>
         <div class="feature-hero-visual">
-          <img loading="lazy" decoding="async" src="screenshots/shell-prompt-styles-crop.jpg" alt="Shell prompt styles with live previews, the selected one showing its source" style="width:100%;display:block;border-radius:8px;">
+          <img loading="lazy" width="856" height="610" decoding="async" src="screenshots/shell-prompt-styles-crop.jpg" alt="Shell prompt styles with live previews, the selected one showing its source" style="width:100%;height:auto;display:block;border-radius:8px;">
         </div>
       </div>
 
@@ -2312,7 +2334,7 @@ footer {
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=h0x91b/dev-3.0&type=date&theme=dark&legend=top-left&sealed_token=WnGGefyKijPrjGxSOkU0sy1POJy10qROzjxTQzjREVPRgboUHeKms8QoKfbjBhpAELRp43hLJuFfAmV8FzzqoajmuVhitbt_3JqKSxG1EJz2woJLCMrTPB-I_TYHK3f0Z3gPFlkM_nhrZe6rSBmJKso_yWZNlHbWTmZW097ch2-bCE-H5utUdU0ar_4O">
           <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=h0x91b/dev-3.0&type=date&legend=top-left&sealed_token=WnGGefyKijPrjGxSOkU0sy1POJy10qROzjxTQzjREVPRgboUHeKms8QoKfbjBhpAELRp43hLJuFfAmV8FzzqoajmuVhitbt_3JqKSxG1EJz2woJLCMrTPB-I_TYHK3f0Z3gPFlkM_nhrZe6rSBmJKso_yWZNlHbWTmZW097ch2-bCE-H5utUdU0ar_4O">
-          <img loading="lazy" decoding="async" src="https://api.star-history.com/chart?repos=h0x91b/dev-3.0&type=date&legend=top-left&sealed_token=WnGGefyKijPrjGxSOkU0sy1POJy10qROzjxTQzjREVPRgboUHeKms8QoKfbjBhpAELRp43hLJuFfAmV8FzzqoajmuVhitbt_3JqKSxG1EJz2woJLCMrTPB-I_TYHK3f0Z3gPFlkM_nhrZe6rSBmJKso_yWZNlHbWTmZW097ch2-bCE-H5utUdU0ar_4O" alt="Star History Chart"
+          <img loading="lazy" width="800" height="533" decoding="async" src="https://api.star-history.com/chart?repos=h0x91b/dev-3.0&type=date&legend=top-left&sealed_token=WnGGefyKijPrjGxSOkU0sy1POJy10qROzjxTQzjREVPRgboUHeKms8QoKfbjBhpAELRp43hLJuFfAmV8FzzqoajmuVhitbt_3JqKSxG1EJz2woJLCMrTPB-I_TYHK3f0Z3gPFlkM_nhrZe6rSBmJKso_yWZNlHbWTmZW097ch2-bCE-H5utUdU0ar_4O" alt="Star History Chart"
              onerror="this.parentElement.parentElement.innerHTML='<div style=\'padding:48px;color:var(--text-3);font-family:var(--font-mono);font-size:14px\'>Star the repo to see the chart grow!<br><br><a href=&quot;https://github.com/h0x91b/dev-3.0&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot; style=&quot;color:var(--accent);text-decoration:none&quot;>github.com/h0x91b/dev-3.0</a></div>'">
         </picture>
       </a>
@@ -2398,7 +2420,7 @@ footer {
           <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-x64-dev-3.0.dmg">Intel</a>
         </p>
       </div>
-      <div class="install-card">
+      <div class="install-card" id="install-linux">
         <div class="install-card-head">
           <h3>Linux</h3>
           <span class="install-card-badge" style="background: var(--green-glow); color: var(--green); border-color: rgba(52, 211, 153, 0.2);">x64 &amp; arm64</span>
@@ -2466,10 +2488,13 @@ dev3 remote</code>
     </div>
 
     <div class="reveal reveal-delay-4" style="margin-top: 40px;">
-      <a href="https://github.com/h0x91b/dev-3.0/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" style="font-size: 16px; padding: 16px 32px;">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download latest release
-      </a>
+      <div class="dl-row" data-download>
+        <a href="https://github.com/h0x91b/dev-3.0/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-download-main>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download latest release</span>
+        </a>
+      </div>
+      <p class="dl-next" data-download-next hidden></p>
       <p style="margin-top: 16px; font-size: 13px; color: var(--text-3);">
         macOS (Apple Silicon &amp; Intel), Linux, and Windows x64 &mdash; the Windows build is brand new, may still be rough, and is unsigned at this time
         <br><span style="font-size: 11px; color: var(--text-4);">Free &amp; open source (Apache 2.0) &bull; Upgrade anytime: <code style="color: var(--text-3); background: rgba(255,255,255,0.04); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px;">brew trust h0x91b/dev3 && brew upgrade --cask dev3</code></span>
@@ -2511,7 +2536,7 @@ dev3 remote</code>
             <div class="window-dot window-dot-green"></div>
             <div class="window-title">Remote Access &mdash; QR login</div>
           </div>
-          <img loading="lazy" decoding="async" src="screenshots/remote-access.jpg" alt="Remote Access modal with a QR code to open the UI on a phone" class="step-screenshot">
+          <img loading="lazy" width="1600" height="1005" decoding="async" src="screenshots/remote-access.jpg" alt="Remote Access modal with a QR code to open the UI on a phone" class="step-screenshot">
         </div>
       </div>
     </div>
@@ -2917,9 +2942,9 @@ dev3 remote</code>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
           Get started on GitHub
         </a>
-        <a href="https://github.com/h0x91b/dev-3.0/releases/latest" class="btn btn-secondary" target="_blank" rel="noopener">
+        <a href="#get-started" class="btn btn-secondary">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download latest release
+          Download
         </a>
       </div>
     </div>
@@ -2953,6 +2978,73 @@ dev3 remote</code>
 
 <!-- SCRIPTS -->
 <script>
+// Download: start the right file. Without this script the button opens the latest release.
+(function () {
+  const files = 'https://github.com/h0x91b/dev-3.0/releases/latest/download/';
+  const site = 'https://dev3.h0x91b.com/';
+  const ua = navigator.userAgent;
+  // iPadOS calls itself a Mac; a Mac has no touch screen.
+  const handheld = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const system = handheld ? 'handheld' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
+  if (!system) return;
+
+  const next = {
+    // A browser cannot tell the two kinds of Mac apart, so both are offered.
+    mac: 'Not sure which Mac? Open the Apple menu, then About This Mac: “Chip: Apple M…” means Apple Silicon. Next: open the file, drag dev-3.0 to Applications and start it.',
+    windows: 'Next: extract the zip and run bin\\launcher.exe. Windows warns about an unknown publisher: choose More info, then Run anyway.',
+    linux: 'Next: run the commands in a terminal and open the link they print.',
+    handheld: 'dev-3.0 installs on a computer: Mac, Windows or Linux.',
+  };
+
+  function toFile(link, label, href, detail) {
+    link.querySelector('span').textContent = label;
+    if (detail) {
+      const sub = document.createElement('span');
+      sub.className = 'btn-detail';
+      sub.textContent = detail;
+      link.append(sub);
+    }
+    link.href = href;
+    link.removeAttribute('target');
+  }
+
+  function linkButton(main, label, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-primary';
+    button.textContent = label;
+    button.addEventListener('click', () => onClick(button));
+    main.before(button);
+  }
+
+  document.querySelectorAll('[data-download]').forEach(box => {
+    const main = box.querySelector('[data-download-main]');
+    if (system === 'mac') {
+      const intel = main.cloneNode(true);
+      toFile(main, 'Download for Mac', files + 'stable-macos-arm64-dev-3.0.dmg', 'Apple Silicon');
+      toFile(intel, 'Download for Mac', files + 'stable-macos-x64-dev-3.0.dmg', 'Intel');
+      main.after(intel);
+    } else if (system === 'windows') {
+      toFile(main, 'Download for Windows', files + 'stable-win-x64-dev-3.0.zip');
+    } else if (system === 'linux') {
+      toFile(main, 'Install on Linux', '#install-linux');
+    } else {
+      if (navigator.share) {
+        linkButton(main, 'Send the link to your computer', () => navigator.share({ title: 'dev-3.0', url: site }).catch(() => {}));
+      }
+      linkButton(main, 'Copy link for your computer', button => navigator.clipboard.writeText(site).then(() => {
+        button.textContent = 'Link copied';
+        setTimeout(() => { button.textContent = 'Copy link for your computer'; }, 2000);
+      }));
+      main.remove();
+    }
+  });
+  document.querySelectorAll('[data-download-next]').forEach(note => {
+    note.textContent = next[system];
+    note.hidden = false;
+  });
+})();
+
 // Scroll reveal
 const observer = new IntersectionObserver((entries) => {
   entries.forEach(entry => {
