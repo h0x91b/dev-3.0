@@ -429,6 +429,10 @@ export interface Task {
 	 * while the task is in To Do; ignored on every other project kind.
 	 */
 	ownWorktree?: boolean;
+	/** A job the user gave in plain words: its coordinator's chat shows it as a card. Additive, set at creation. */
+	coordinatorJob?: boolean;
+	/** dev3 opened this coordinator with no first message: its brief goes in the system prompt. Additive, set at creation. */
+	quietStart?: boolean;
 	/**
 	 * Virtual ("Operations") tasks only: absolute top level of a local git repo the
 	 * user attached to read its diff here. Read-only — never written to or removed.

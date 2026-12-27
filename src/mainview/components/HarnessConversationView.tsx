@@ -87,6 +87,7 @@ import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
 import { DEFAULT_PRIORITY, type SharedMediaLists } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
+import type { CoordinatorJob } from "../../shared/coordinator-jobs";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
 import { useTranscriptScroll } from "../harness/transcript-scroll";
@@ -99,6 +100,7 @@ import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
 import { useAdoptions } from "../unsent-text";
+import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
 import { useKindProposals } from "../harness/subagent-kinds";
@@ -1170,6 +1172,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	};
 	const waitingCards = useWaitingCards(projectId, taskId);
 	const taskApprovals = useTaskApprovals(projectId, taskId);
+	const jobs = useCoordinatorJobs(projectId, taskId);
 	const seenCards = useSeenCards();
 	const awayCards = useMemo(() => waitingCards.filter(({ key }) => !seenCards.has(key)), [waitingCards, seenCards]);
 	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
@@ -1601,7 +1604,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// A send still starting has no run to show live yet.
 	const starting = !live && !hasNewer && running === null ? state.conversation.runningPrompt : undefined;
 	const preview = recovery?.preview ?? (starting && !onlyDiscussions(starting.parts) ? starting : undefined);
-	const empty = messages.length === 0 && !live && !recovery && !preview && !handoff && !chat?.continuationError;
+	const empty = messages.length === 0 && jobs.length === 0 && !live && !recovery && !preview && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
 	// The record says whether a preparing chat still migrates: a newer choice drops the mark. Settling keeps the answer.
@@ -1769,7 +1772,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		);
 	});
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
-	const streamRows = groupTopics(messages, messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row)));
+	const gapRows = messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row));
+	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} />;
+	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
+	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
+	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at).map(jobCard);
+	const opensWithJob = !hasOlder && jobs.length > 0 && (messages.length === 0 || jobs[0].at < messages[0].at);
+	const streamRows = groupTopics(messages, gapRows.map((row, index) => (jobRows[index].length ? <Fragment key={`jobs:${messages[index].id}`}>{jobRows[index]}{row}</Fragment> : row)));
 	const showLivePrompt = livePrompt !== null && !liveFolded && !quietLive;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
@@ -1839,7 +1848,9 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
 							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
+							{opensWithJob && <CoordinatorIntro folder={jobs[0].folder} />}
 							{streamRows}
+							{latestJobs}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
 							{livePrompt && showLivePrompt && onlyDiscussions(livePrompt.parts) && <DiscussionTrace {...livePromptTime} parts={livePrompt.parts} topics={topics} has={discussions.has} onShow={discussions.show} />}
 							{livePrompt && showLivePrompt && !onlyDiscussions(livePrompt.parts) && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
