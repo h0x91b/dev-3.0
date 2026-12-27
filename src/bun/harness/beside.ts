@@ -1,14 +1,18 @@
 /**
- * What a chat still does with no turn running: its subagents, and the background commands whose end it waits for. Read
+ * What a chat still does with no turn running: its subagents, the background commands whose end it waits for,
+ * and a question its coordinator has. Read
  * from the run ledger, where the desks that run them write. The card, Task Watch and automations all ask here.
  */
 import { awaitedCommands, type CommandRecord, commandAlive, commandState } from "./command-state";
 import { lastRunHeld, type LedgerRecord } from "./ledger";
+import { questionState } from "./questions";
 import { liveSubagents, subagentAlive, type SubagentRecord, subagentState } from "./subagent-state";
 
 export interface WorkBeside {
 	subagents: SubagentRecord[];
 	commands: CommandRecord[];
+	/** Its question waits for the task's coordinator, and nothing here waits for the user. */
+	coordinator?: { seq: number; asked?: true };
 	/** They run, but the card waits for them no longer. */
 	released?: true;
 }
@@ -18,7 +22,14 @@ export function workBeside(records: readonly LedgerRecord[], dir: string): WorkB
 	const subagents = liveSubagents(records);
 	const running = awaitedCommands(records);
 	const commands = running.length && !lastRunHeld(records, dir) ? running : [];
-	return subagents.length || commands.length ? { subagents, commands } : null;
+	const coordinator = heldByCoordinator(records);
+	return subagents.length || commands.length || coordinator ? { subagents, commands, ...(coordinator ? { coordinator } : {}) } : null;
+}
+
+function heldByCoordinator(records: readonly LedgerRecord[]): WorkBeside["coordinator"] {
+	const { open } = questionState(records);
+	const held = open[0]?.coordinator;
+	return held && open.every((question) => question.coordinator) ? { seq: held.seq, ...(open.every((question) => question.coordinator?.asked) ? { asked: true as const } : {}) } : undefined;
 }
 
 /** The commands a card let go of while they still run: it says so, instead of looking finished. */

@@ -23,13 +23,14 @@ function useElapsed({ elapsedMs = 0, receivedAt }: ShownBackgroundWork): string 
 export default function BackgroundWorkLine({ work }: { work: ShownBackgroundWork }) {
 	const t = useT();
 	const elapsed = useElapsed(work);
-	const { subagents, commands, command, released } = work;
-	const reason = released ? t.plural("task.commandsStillRun", commands) : subagents && commands ? t("task.waitsForWork") : commands ? t.plural("task.waitsForCommands", commands) : t.plural("task.waitsForSubagents", subagents);
+	const { subagents, commands, command, released, coordinator } = work;
+	const held = coordinator && !subagents && !commands ? t(coordinator.asked ? "task.coordinatorAsked" : "task.waitsForCoordinator", { seq: String(coordinator.seq) }) : null;
+	const reason = held ?? (released ? t.plural("task.commandsStillRun", commands) : subagents && commands ? t("task.waitsForWork") : commands ? t.plural("task.waitsForCommands", commands) : t.plural("task.waitsForSubagents", subagents));
 	return (
-		<Tooltip content={command ?? reason} detail={t(released ? "task.commandsStillRunHint" : "task.waitsForWorkHint")}>
+		<Tooltip content={command ?? reason} detail={t(held ? "task.waitsForCoordinatorHint" : released ? "task.commandsStillRunHint" : "task.waitsForWorkHint")}>
 			<div className="flex min-w-0 basis-full flex-col gap-0.5 text-micro text-fg-2" data-testid="task-card-background-work">
 				<span className="flex min-w-0 items-center gap-1">
-					<HarnessIcon name="terminal" className="size-3 shrink-0" />
+					<HarnessIcon name={held ? "askBubble" : "terminal"} className="size-3 shrink-0" />
 					<span className="min-w-0 truncate">{reason}</span>
 					{command && <time className="shrink-0 tabular-nums text-fg-3">{elapsed}</time>}
 				</span>

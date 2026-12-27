@@ -6,6 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import type { HarnessAnswerBy } from "../../shared/harness-conversation";
+import type { PassReason, QuestionHolder, QuestionSource } from "./coordinated-questions";
 import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
 import { type AnswerChoice, composeAnswer } from "./question-answer";
@@ -70,7 +72,7 @@ export class QuestionDesk {
 	 * The question is stored before the reply, so the id the agent gets is always one the user can answer. `topic`, in a
 	 * coordinator's chat: the topic and task the call names, and the topic the stored question goes into.
 	 */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string }): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
 		// The same words about another task, or in another named topic, are another question.
@@ -86,8 +88,8 @@ export class QuestionDesk {
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
 		// Only for a question that is really asked: a repeated or refused one opens no topic.
 		const about = topic ? { topicId: topic.open(), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
-		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...about });
-		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question, id };
+		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...(!topic && call.recommended !== undefined ? { recommended: call.recommended } : {}), ...route, ...about });
+		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id, ...(route.coordinator ? { coordinator: route.coordinator.seq } : {}) }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);
 		return { reply, asked: call.question, id };
@@ -119,6 +121,26 @@ export class QuestionDesk {
 		const { text, picks } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
 		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...(picks ? { picks } : {}) })) ? open.question : null;
+	}
+
+	/** An answer that came through the task's coordinator; the question's text when this one counts. */
+	answerThrough(chat: QuestionChat, id: string, text: string, by: HarnessAnswerBy): string | null {
+		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
+		if (!open) return null;
+		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text: text.slice(0, MAX_ANSWER_CHARS), notice, by })) ? open.question : null;
+	}
+
+	/** The coordinator put the question to the user as its own question `asked`. */
+	front(chat: QuestionChat, id: string, asked: string): void {
+		appendLedger(chat.dir, { type: "question-fronted", at: this.at(), id, asked });
+	}
+
+	/** The user is asked from here on; the question's text, or null when the coordinator did not have it. */
+	pass(chat: QuestionChat, id: string, why: PassReason): string | null {
+		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
+		if (!open?.coordinator) return null;
+		appendLedger(chat.dir, { type: "question-passed", at: this.at(), id, why });
+		return open.question;
 	}
 
 	/**
@@ -168,7 +190,7 @@ export class QuestionDesk {
 		this.take(chat.key, id);
 		this.carry(chat.key, notice.notice, wait.runId);
 		const about = { ok: true as const, questionId: id, notice: notice.notice };
-		if (notice.kind === "answered") wait.resolve({ ...about, status: "answered", answer: notice.answer ?? "" });
+		if (notice.kind === "answered") wait.resolve({ ...about, status: "answered", answer: notice.answer ?? "", ...(notice.by ? { by: notice.by } : {}) });
 		else if (notice.kind === "dismissed") wait.resolve({ ...about, status: "dismissed" });
 		else wait.resolve({ ...about, status: "timeout", ...(typeof idleSeconds === "number" ? { idleSeconds } : {}) });
 		return true;

@@ -1096,6 +1096,7 @@ const common = {
 	"sessionPanel.waitingBadge_other": "{count} decisiones te esperan",
 	"sessionPanel.openFileDiff": "Abrir el diff de {path} (+{insertions} −{deletions})",
 	"sessionPanel.answerPrefix": "Responder:",
+	"sessionPanel.questionHeld": "Con el coordinador:",
 	"sessionPanel.usage": "Uso",
 	"sessionPanel.usageTokens": "Tokens",
 	"sessionPanel.usageCost": "Coste (estimado)",

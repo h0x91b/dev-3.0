@@ -1,6 +1,6 @@
 # Human attention is the scarcest resource: question priority and coordinator autonomy
 
-Status on 2026-12-27: the direction is decided. **Built: question priority, and the list of what a coordinator decided itself**, and the switches that say how much it may decide (see below). "Ask me next time" and a child's question going to the coordinator first are not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
+Status on 2026-12-27: the direction is decided. **Built: question priority, and the list of what a coordinator decided itself**, and the switches that say how much it may decide (see below). A child's question goes to the coordinator first (`decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md`). "Ask me next time" is not built. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
 
 ## Context
 

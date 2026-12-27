@@ -17,7 +17,7 @@ export type Located = { project: Project; task: Task };
 export const isFinished = (task: Task) => task.status === "completed" || task.status === "cancelled";
 
 /** The creators of `task`, nearest first. */
-async function creatorsOf(task: Task): Promise<Located[]> {
+export async function creatorsOf(task: Task): Promise<Located[]> {
 	const chain: Located[] = [];
 	const seen = new Set([task.id]);
 	for (let id = parentTaskIdOf(task); id && !seen.has(id);) {

@@ -80,6 +80,7 @@ import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
 import { decisionExtension } from "./decision-tool";
+import { taskQuestionExtension } from "./task-question-tool";
 import { type HarnessTopicHost, topicExtension } from "./topic-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
@@ -402,7 +403,7 @@ export interface HarnessTurnHooks {
 	replyInDiscussion?: HarnessDiscussionHost;
 	/** Runs what `bash` asks for on the host; without it, pi runs it inside the turn. */
 	runCommand?: HarnessCommandHost;
-	/** Answers `manage_topic` and `settle_question` (only with `request.topics`) and `report_decision` (only with `request.taskWatch`) on the host. */
+	/** Answers `manage_topic` and `settle_question` (only with `request.topics`) and `report_decision` and `answer_task_question` (only with `request.taskWatch`) on the host. */
 	callTopic?: HarnessTopicHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
 	launchSubagent?: HarnessSubagentHost;
@@ -1000,7 +1001,7 @@ export function startHarnessTurn(
 						if (blocks) openQuestions.delete(blocks);
 						answered();
 					});
-				}, { topics: request.topics }) }]),
+				}, { topics: request.topics, coordinator: !!request.taskWatch }) }]),
 				...(launch
 					? [
 							{
@@ -1033,7 +1034,7 @@ export function startHarnessTurn(
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
 				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic) }] : []),
-				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: decisionExtension(callTopic) }] : []),
+				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
 					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]

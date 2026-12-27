@@ -6,8 +6,9 @@
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import type { HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
+import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
+import { answeredBy } from "./coordinated-questions";
 import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
@@ -28,6 +29,7 @@ export interface QuestionNotice {
 	toolCallId: string;
 	question: string;
 	answer?: string;
+	by?: HarnessAnswerBy;
 	/** The question held a turn: its call's stored result may have carried this already. */
 	waited: boolean;
 }
@@ -51,7 +53,7 @@ interface Entry extends OpenQuestion {
 	recorded?: true;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; fromChat?: true };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** The last state of each records array: a reader hands out the same one until the ledger changes. */
@@ -84,7 +86,15 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}) });
+			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
+		} else if (record.type === "question-fronted") {
+			const entry = entries.get(record.id);
+			if (entry?.coordinator) entry.coordinator = { ...entry.coordinator, asked: record.asked };
+		} else if (record.type === "question-passed") {
+			const entry = entries.get(record.id);
+			if (!entry?.coordinator) continue;
+			entry.passed = { why: record.why, projectId: entry.coordinator.projectId, seq: entry.coordinator.seq };
+			delete entry.coordinator;
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) entry.settled.notice = record.notice;
@@ -95,7 +105,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.fromChat ? { fromChat: true as const } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -122,12 +132,16 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(settled.picks ? { picks: settled.picks } : {}),
 			...(entry.topicId ? { topicId: entry.topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),
+			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
-		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}) });
+		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}) });
 	}
 	return state;
 }
+
+/** The open questions that wait for the user here: not those the coordinator has. */
+export const forUser = (state: QuestionState): readonly OpenQuestion[] => state.open.filter((question) => !question.coordinator);
 
 /** The question an older dev3 left waiting gets a record of its own, so any later run may go beside it. */
 export function adoptLegacyQuestion(dir: string, records: readonly LedgerRecord[]): readonly LedgerRecord[] {
@@ -147,8 +161,8 @@ export function questionsAskedAfter(records: readonly LedgerRecord[], at: string
 }
 
 /** How an answer's message starts: what tells whether pi stored it. */
-function answerOpening(id: string): string {
-	return `[dev3] The user answered your question ${id} `;
+function answerOpening(id: string, by?: HarnessAnswerBy): string {
+	return `[dev3] ${by && by.words !== "asked" ? "Your coordinator" : "The user"} answered your question ${id} `;
 }
 
 /**
@@ -164,7 +178,7 @@ export function lostAnswers(records: readonly LedgerRecord[], sessionFile: strin
 	const { settled } = questionState(records);
 	return settled.flatMap((each) => {
 		const notice = notices.get(each.id);
-		return each.outcome === "answered" && !each.undelivered && notice && taken.has(notice) && !sessionHolds(sessionFile, answerOpening(each.id)) ? [each.id] : [];
+		return each.outcome === "answered" && !each.undelivered && notice && taken.has(notice) && !sessionHolds(sessionFile, answerOpening(each.id, each.by)) ? [each.id] : [];
 	});
 }
 
@@ -191,7 +205,7 @@ export function quotedQuestion(question: string): string {
 /** The message that brings a notice to the agent when no call waits for it. */
 export function noticeText(notice: QuestionNotice, idleSeconds?: number | null): string {
 	const about = `question ${notice.id} ${quotedQuestion(notice.question)}`;
-	if (notice.kind === "answered") return `${answerOpening(notice.id)}${quotedQuestion(notice.question)}:\n\n${notice.answer ?? ""}`.trim();
+	if (notice.kind === "answered") return `${answerOpening(notice.id, notice.by)}${quotedQuestion(notice.question)}:\n\n${notice.by ? answeredBy(notice.by, notice.answer ?? "") : notice.answer ?? ""}`.trim();
 	if (notice.kind === "dismissed") return `[dev3] The user dismissed your ${about} without answering it. No answer is coming: do not treat it as answered or as their consent. Ask again only if you still cannot go on without it.`;
 	return `[dev3] About your ${about}: ${timeoutText(notice.id, idleSeconds)}`;
 }

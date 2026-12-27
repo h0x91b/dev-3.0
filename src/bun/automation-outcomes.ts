@@ -12,7 +12,7 @@ import { approvalSummary } from "./harness/approvals";
 import { harnessTurnFailure, type HarnessTurnChange } from "./harness/board";
 import { latestRun, openRetryWait, pendingApproval, readLedger } from "./harness/ledger";
 import { runLockLive } from "./harness/lock";
-import { questionState } from "./harness/questions";
+import { forUser, questionState } from "./harness/questions";
 import { workBeside } from "./harness/beside";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -38,7 +38,7 @@ export function runOutcomeOf(task: Task, dir: string, asksWhoPays: boolean): Aut
 	const live = runLockLive(dir) || !!run?.planned || !!openRetryWait(records) || !!workBeside(records, dir);
 	const done = !live && (run?.marked("completed") || (!!end && !failure && end.outcome !== "aborted"));
 
-	const [question] = questionState(records).open;
+	const [question] = forUser(questionState(records));
 	const parked = approvalSummary(pendingApproval(records)?.calls);
 	const waits: AutomationRunOutcome | null = question ? { state: "waiting", waitsFor: "question", detail: clip(question.question) }
 		: parked ? { state: "waiting", waitsFor: "approval", detail: clip(parked) }

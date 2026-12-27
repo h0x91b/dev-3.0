@@ -73,6 +73,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["settle_question", `<inline:${TOPIC_EXTENSION}>`],
 	// Tells the user what the coordinator decided; it approves nothing.
 	["report_decision", `<inline:${DECISION_EXTENSION}>`],
+	// Words for a task that asked; the host checks they are the user's, or within what the user lets the coordinator decide.
+	["answer_task_question", `<inline:${DECISION_EXTENSION}>`],
 ]);
 
 export const PARKED_REASON =
@@ -105,7 +107,7 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
-const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);
+const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "answer_task_question", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);
 
 /**
  * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,

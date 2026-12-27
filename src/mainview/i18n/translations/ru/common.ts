@@ -1215,6 +1215,7 @@ const common = {
 	"sessionPanel.waitingBadge_other": "{count} решения ждут вас",
 	"sessionPanel.openFileDiff": "Открыть дифф {path} (+{insertions} −{deletions})",
 	"sessionPanel.answerPrefix": "Ответить:",
+	"sessionPanel.questionHeld": "У координатора:",
 	"sessionPanel.usage": "Расход",
 	"sessionPanel.usageTokens": "Токены",
 	"sessionPanel.usageCost": "Стоимость (оценка)",

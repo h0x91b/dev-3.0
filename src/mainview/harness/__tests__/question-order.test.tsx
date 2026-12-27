@@ -7,10 +7,10 @@ import { DecisionDock } from "../DecisionDock";
 vi.mock("../../rpc", () => ({ api: { request: {} }, isElectrobun: false }));
 
 let news = false;
-const decided = { count: 2, card: <p>own decisions</p> };
+const decided = { key: "decided" as const, label: "Decided for you · 2", card: <p>own decisions</p> };
 const dock = (...questions: [string, TaskPriority][]) => (
 	<I18nProvider>
-		<DecisionDock taskId="t" decided={news ? decided : null} decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
+		<DecisionDock taskId="t" aside={news ? decided : null} decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
 	</I18nProvider>
 );
 const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
