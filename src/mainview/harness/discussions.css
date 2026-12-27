@@ -37,9 +37,9 @@
 	scrollbar-width: thin;
 }
 
-/* The rest of the card needs about 15rem, so in a low window the field gives way. 40px keeps Send inside. */
+/* The rest of the card needs about 15rem, so in a low window the field gives way. 2.5rem keeps Send inside. */
 .harness-discussion-field {
-	min-height: 40px;
+	min-height: 2.5rem;
 	max-height: max(4.5rem, min(calc(var(--discussion-view, 100dvh) * 0.32), calc(var(--discussion-view, 100dvh) * 0.8 - 15rem)));
 	overflow-y: auto;
 }

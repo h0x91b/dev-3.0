@@ -289,14 +289,14 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, onCanc
 					placeholder={placeholder}
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={onKeyDown}
-					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[56px] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
+					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3.5rem,56px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
 					data-own-size=""
 					data-testid="harness-discussion-field"
 				/>
 				<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
 					if (!isTouchPrimary()) fieldRef.current?.focus({ preventScroll: true });
 					void send();
-				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:-inset-y-1.5 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:w-[44px] ${PRESS}`} data-testid="harness-discussion-send">
+				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:bottom-auto [@media(pointer:coarse)]:after:top-1/2 [@media(pointer:coarse)]:after:-translate-y-1/2 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:size-[44px] ${PRESS}`} data-testid="harness-discussion-send">
 					<HarnessIcon name="send-horizontal" className="size-4" />
 				</button>
 			</div>
@@ -437,10 +437,12 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 					onChange={onDraft}
 					onGrow={onGrow}
 					onSend={async (words) => {
+						const sent = replyDraftOf(taskId, discussion.id)?.messageId;
 						setCardBusy(taskId, discussion.id, true);
 						try {
 							await onSend(words);
-							onDraft("");
+							// Another window may have saved other words meanwhile: they stay.
+							if (replyDraftOf(taskId, discussion.id)?.messageId === sent) onDraft("");
 						} finally {
 							setCardBusy(taskId, discussion.id, false);
 						}
