@@ -1,3 +1,4 @@
+Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. Subagents at work pause at a batch too, and no longer hold the restart until their end.
 Updated on 2026-12-26 by `decisions/2026/12/26/update-waits-ten-minutes-for-commands.md`. For an automatic restart no chat pauses while a background command holds it.
 
 # A restart a person asked for pauses the agents until it is over

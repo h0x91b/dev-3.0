@@ -527,6 +527,11 @@ export class HarnessAccountWorker {
 		});
 	}
 
+	/** Stops a turn's time limits while it waits for a restart outside a batch, or lets them go on. */
+	suspend(runId: string, paused: boolean): void {
+		this.live.get(runId)?.suspend?.(paused);
+	}
+
 	/** Answers a turn's `task_watch` call through the handler its caller gave; a turn without one is refused, never hung. */
 	private answerTaskWatch(runId: string, callId: string, call: HarnessTaskWatchHostCall): void {
 		const handler = this.live.get(runId)?.onTaskWatch;

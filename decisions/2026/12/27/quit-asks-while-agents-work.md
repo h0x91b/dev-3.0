@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. A quit that waits no longer waits for whole subagents, and Quit Now loses none.
+
 # Quitting asks while agents work, and can wait for them
 
 Supersedes the dialog and its setting in `decisions/2026/06/03/quit-confirmation-before-quit-gate.md`; the single

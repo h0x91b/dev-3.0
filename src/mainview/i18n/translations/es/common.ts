@@ -239,7 +239,7 @@ const common = {
 	"quit.waitingStarts_other": "dev3 se cierra cuando {count} tareas se hayan iniciado.",
 	"quit.whenStarted": "Salir al iniciarse",
 	"quit.choiceNote": "Si esperas, cada chat termina antes su paso actual. Si sales ahora, ese paso se corta y el agente comprobará después qué llegó a hacer.",
-	"quit.subagentsNote": "Antes terminan los subagentes, lo que puede tardar. Salir ahora los detiene.",
+	"quit.subagentsNote": "Lo mismo vale para sus subagentes, que siguen en el próximo inicio.",
 	"quit.commandsNote": "Los comandos en segundo plano se detienen al salir. Se avisa a los agentes.",
 	"quit.draftsNote_one": "dev3 aún no ha guardado el texto sin enviar de {count} sitio de esta ventana. Si sales ahora, se pierde.",
 	"quit.draftsNote_other": "dev3 aún no ha guardado el texto sin enviar de {count} sitios de esta ventana. Si sales ahora, se pierde.",

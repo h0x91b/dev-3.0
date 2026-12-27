@@ -10,7 +10,8 @@ import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { beforeFailedRequests, canContinue, continuationMessage, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
-import { appendLedger } from "./ledger";
+import { appendLedger, readLedger } from "./ledger";
+import { subagentState } from "./subagent-state";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { ToolDiscovery } from "./tool-discovery";
@@ -522,6 +523,12 @@ export function startHarnessTurn(
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
+	/** A subagent whose start is on record though its call never got the answer. */
+	const startedSubagent = (toolCallId: string): string | undefined => {
+		if (request.subagent) return undefined;
+		const child = subagentState(readLedger(request.sessionDir)).children.filter((each) => each.toolCallId === toolCallId).pop();
+		return child && `${child.handle} ("${child.label}")`;
+	};
 	const commands = request.compact ? undefined : runCommand;
 	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
 	let readNow: ((steer: HarnessSteer) => void) | undefined;
@@ -1435,7 +1442,7 @@ export function startHarnessTurn(
 			await steering;
 		}
 		const prepare = session.agent.prepareNextTurnWithContext;
-		if (prepare && hooks.onBatch && !request.subagent) {
+		if (prepare && hooks.onBatch) {
 			const notify = hooks.onBatch;
 			const agent = session.agent;
 			/** Waits at a complete, stored batch for as long as a restart needs it. */
@@ -1467,7 +1474,7 @@ export function startHarnessTurn(
 			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
-			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch()), display: true }, { triggerTurn: true });
+			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch(), startedSubagent), display: true }, { triggerTurn: true });
 		} else if (goOn) {
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
 			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : goOnNote(sessionManager.getBranch()), { triggerTurn: true });
@@ -1505,7 +1512,7 @@ export function startHarnessTurn(
 			next ??= host({ action: "next" }).then((reply) => (reply.ok ? reply.text : ""));
 			const message = new Promise<HarnessSteer>((resolve) => (readNow = resolve));
 			// Its silence is no hang: only its time limit runs.
-			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true, commands: true });
 			const came = await Promise.race([next, message, stop]);
 			readNow = undefined;
 			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false });

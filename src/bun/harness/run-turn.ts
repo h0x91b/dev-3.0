@@ -12,6 +12,7 @@ import type { LongRetryPlan } from "./long-retry";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
 import { worktreeIdentity } from "./continuation";
+import { noteSubagentsQuit } from "./subagent-running";
 import { changedSession, PLANNED_RESUME, sessionDigest, steerDigest, syncFile } from "./planned-restart";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -197,6 +198,7 @@ export function recordHarnessQuit(): void {
 			// Each task has its own ledger. One unavailable directory must not skip the others.
 		}
 	}
+	noteSubagentsQuit();
 }
 
 function cancelledTurn(runId: string, piVersion: string): HarnessTurnResult {

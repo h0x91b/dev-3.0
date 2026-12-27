@@ -19,6 +19,7 @@ describe("subagents beside their parent (H13a)", () => {
 		follow: { ended: unknown[]; answers: string[]; wrote: unknown[]; same: boolean; turns: number[]; half: string };
 		"follow-asks": unknown;
 		choosing: unknown;
+		restart: unknown;
 		foreign: unknown;
 	}
 	const out = () => observed as Out;
@@ -57,6 +58,10 @@ describe("subagents beside their parent (H13a)", () => {
 			old: { cards: 1, ran: "1\n" },
 			launched: { cards: 0, ran: "0\n1\n" },
 		});
+	});
+
+	it("goes on after a restart in the middle of a batch: no call, request or result twice, and the one in line starts", () => {
+		expect(out().restart).toEqual({ before: { ended: 0, asked: 3 }, stored: ["a:settled", "b:settled"], ran: "a\nb\n", childCalls: ["a", "a", "b", "b"] });
 	});
 
 	it("ends each child once and tells of it once when a Stop meets its finish", () => {
