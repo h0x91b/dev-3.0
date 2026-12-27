@@ -222,6 +222,19 @@ export async function handleAuthRefresh(req: Request, ctx: AuthHandlerContext = 
 }
 
 /**
+ * A request body as its chunks. Never `for await` over `req.body` itself: when all of it arrived between the first
+ * touch and the loop, which a small file does, Bun 1.3.14 throws "undefined is not a function".
+ */
+async function* chunksOf(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+	const reader = body.getReader();
+	try {
+		for (let part = await reader.read(); !part.done; part = await reader.read()) yield part.value;
+	} finally {
+		await reader.cancel().catch(() => {});
+	}
+}
+
+/**
  * POST /upload — one attached file, streamed to disk. Gated like `/rpc`: origin, then session cookie. A page cannot send
  * it over its socket, which closes on a message over 16 MB. Exported for handler-level tests.
  */
@@ -233,7 +246,7 @@ export async function handleUpload(req: Request, url: URL): Promise<Response> {
 	const { saveUploadStream, UploadTooLargeError } = await import("./uploaded-files");
 	try {
 		if (Number(req.headers.get("content-length")) > MAX_UPLOAD_BYTES) throw new UploadTooLargeError();
-		const saved = req.body && await saveUploadStream(projectId, req.body as unknown as AsyncIterable<Uint8Array>, {
+		const saved = req.body && await saveUploadStream(projectId, chunksOf(req.body), {
 			filename: url.searchParams.get("name") ?? undefined,
 			mimeType: req.headers.get("content-type") ?? undefined,
 		});
