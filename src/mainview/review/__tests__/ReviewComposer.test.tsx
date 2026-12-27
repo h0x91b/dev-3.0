@@ -9,7 +9,7 @@ vi.mock("../../utils/platform", async (importOriginal) => ({
 	isMac: () => platform.mac,
 }));
 
-const PLACEHOLDER = "Leave a comment on this line...";
+const PLACEHOLDER = "Leave a comment...";
 
 function renderComposer() {
 	const onSubmit = vi.fn();

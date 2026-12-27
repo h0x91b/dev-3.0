@@ -189,7 +189,7 @@ describe("TaskImageViewer A/B compare — comments on images", () => {
 		expect(sideLayer("a").querySelectorAll("[data-testid='review-marker']")).toHaveLength(1);
 		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker']")).toHaveLength(1);
 		expect(screen.getByTestId("compare-review-composer")).toHaveTextContent("A/B · 2 markers");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#2 is new on B");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "#2 is new on B");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());

@@ -219,7 +219,7 @@ describe("FilePreviewModal review comments", () => {
 
 		const composer = await screen.findByTestId("file-review-composer");
 		expect(composer).toHaveTextContent("a.ts:2–3 · two");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Rename these");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "Rename these");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		expect(reviewApi().addReviewComment).toHaveBeenCalledWith(expect.objectContaining({
@@ -248,7 +248,7 @@ describe("FilePreviewModal review comments", () => {
 		fireEvent.mouseUp(screen.getByText("two").closest("[data-preview-line]")!.parentElement!.parentElement as HTMLElement);
 		await user.click(await screen.findByTestId("file-preview-comment-selection"));
 		await screen.findByTestId("file-review-composer");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Rename these");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "Rename these");
 		await user.keyboard("{Control>}{Enter}{/Control}");
 
 		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));

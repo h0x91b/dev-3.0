@@ -280,7 +280,7 @@ const infoPanel = {
 	"infoPanel.diffOnlyTestsBody_other": "Скрыто {count} тестовых файлов. Включите «С тестами», чтобы посмотреть.",
 	"infoPanel.diffOnlyTestsEnable": "Показать тесты",
 	"infoPanel.diffCommentAdd": "Добавить комментарий",
-	"infoPanel.diffCommentPlaceholder": "Оставьте комментарий к этой строке...",
+	"infoPanel.diffCommentPlaceholder": "Оставьте комментарий...",
 	"infoPanel.diffCommentCancel": "Отмена",
 	"infoPanel.diffCommentSubmit": "Добавить комментарий",
 	"infoPanel.diffCommentSubmitSend": "Отправить сразу",

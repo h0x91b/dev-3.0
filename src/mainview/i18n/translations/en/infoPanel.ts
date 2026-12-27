@@ -256,7 +256,7 @@ const infoPanel = {
 	"infoPanel.diffOnlyTestsBody_other": "{count} test files are hidden. Enable “Include tests” to view them.",
 	"infoPanel.diffOnlyTestsEnable": "Show test files",
 	"infoPanel.diffCommentAdd": "Add inline comment",
-	"infoPanel.diffCommentPlaceholder": "Leave a comment on this line...",
+	"infoPanel.diffCommentPlaceholder": "Leave a comment...",
 	"infoPanel.diffCommentCancel": "Cancel",
 	"infoPanel.diffCommentSubmit": "Add comment",
 	"infoPanel.diffCommentSubmitSend": "Send now",

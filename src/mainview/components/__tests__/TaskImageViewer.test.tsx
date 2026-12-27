@@ -183,7 +183,7 @@ describe("TaskImageViewer comment mode", () => {
 		expect(markerNumbers()).toEqual([1, 2, 3]);
 		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point", "box", "arrow"]);
 		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 3 markers");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#2 overlaps #1, #3 is cut off");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "#2 overlaps #1, #3 is cut off");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
 		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
@@ -210,19 +210,19 @@ describe("TaskImageViewer comment mode", () => {
 	it("keeps a draft whose last marker is removed as a whole-image comment once it has text", async () => {
 		const user = await openMarking();
 		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
-		await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "Whole layout is off");
+		await user.type(await screen.findByPlaceholderText("Leave a comment..."), "Whole layout is off");
 		await user.click(screen.getByRole("button", { name: "Point 1" }));
 		await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
 		expect(markerNumbers()).toEqual([]);
 		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · Whole image");
-		expect(screen.getByPlaceholderText("Leave a comment on this line...")).toHaveValue("Whole layout is off");
+		expect(screen.getByPlaceholderText("Leave a comment...")).toHaveValue("Whole layout is off");
 	});
 
 	it("sends an image comment to the agent on the send shortcut, after its still", async () => {
 		const user = await openMarking();
 		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
 		await screen.findByTestId("image-review-composer");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Toolbar overlaps #1");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "Toolbar overlaps #1");
 		// isMac() is false in the test environment, so the combo is Ctrl+Enter.
 		await user.keyboard("{Control>}{Enter}{/Control}");
 
@@ -238,7 +238,7 @@ describe("TaskImageViewer comment mode", () => {
 	it("keeps a new comment's numbered markers after leaving the image and coming back", async () => {
 		const user = await openMarking();
 		for (const x of [100, 200, 300]) fireEvent.pointerDown(markerLayer(), { button: 0, clientX: x, clientY: 60 });
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 #2 #3");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "#1 #2 #3");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(savedMarkers()).toHaveLength(3));
 
@@ -393,7 +393,7 @@ describe("TaskImageViewer video review", () => {
 		expect(pause).toHaveBeenCalled();
 		const composer = await screen.findByTestId("video-review-composer");
 		expect(composer).toHaveTextContent("demo.mp4 · 1:10.250");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Button flickers");
+		await user.type(screen.getByPlaceholderText("Leave a comment..."), "Button flickers");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 		expect(reviewApi().addReviewComment).toHaveBeenCalledWith(expect.objectContaining({
 			taskId: "t1",
@@ -450,7 +450,7 @@ describe("TaskImageViewer video review", () => {
 			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 400, clientY: 225 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 720, clientY: 405 });
-			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 is cut off");
+			await user.type(screen.getByPlaceholderText("Leave a comment..."), "#1 is cut off");
 			await user.click(screen.getByRole("button", { name: "Add comment" }));
 			const points = [{ n: 1, x: 0.25, y: 0.2 }, { n: 2, x: 0.5, y: 0.5 }, { n: 3, x: 0.9, y: 0.9 }];
 			// Stored and drawn before the still exists.
@@ -491,12 +491,12 @@ describe("TaskImageViewer video review", () => {
 			at(70.25);
 			stageVideo(video);
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
-			await user.type(await screen.findByPlaceholderText("Leave a comment on this line..."), "Jank here");
+			await user.type(await screen.findByPlaceholderText("Leave a comment..."), "Jank here");
 			await user.click(screen.getByRole("button", { name: "Point 1" }));
 			await user.click(screen.getByRole("button", { name: "Remove marker 1" }));
 			expect(markerNumbers()).toEqual([]);
 			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("demo.mp4 · 1:10.250");
-			expect(screen.getByPlaceholderText("Leave a comment on this line...")).toHaveValue("Jank here");
+			expect(screen.getByPlaceholderText("Leave a comment...")).toHaveValue("Jank here");
 		});
 
 		it("still stores the comment and its markers when no still can be made", async () => {
@@ -506,7 +506,7 @@ describe("TaskImageViewer video review", () => {
 			at(5);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
-			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "here");
+			await user.type(screen.getByPlaceholderText("Leave a comment..."), "here");
 			await user.click(screen.getByRole("button", { name: "Add comment" }));
 			await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
 			const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };

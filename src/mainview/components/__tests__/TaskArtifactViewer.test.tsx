@@ -328,7 +328,7 @@ describe("TaskArtifactViewer comment mode", () => {
 		const composer = await screen.findByTestId("artifact-review-composer");
 		expect(composer).toHaveTextContent("Artifact v · Overview › Agent success 94.2%");
 
-		await userEvent.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Wrong number");
+		await userEvent.type(screen.getByPlaceholderText("Leave a comment..."), "Wrong number");
 		await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
 
 		expect(reviewApi().addReviewComment).toHaveBeenCalledWith(expect.objectContaining({

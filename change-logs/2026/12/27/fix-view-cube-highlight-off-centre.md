@@ -1,0 +1,1 @@
+Fixed the 3D view cube when a side has a long name (Russian, Spanish, Portuguese): the highlighted edges and corners were pushed aside and the name sat off centre. The comment box also no longer says "on this line" when you comment on a picture, a video or a model.
