@@ -776,6 +776,7 @@ const harness = {
 	"harness.failureKeyHint": "Revisa la clave guardada para esta cuenta.",
 	"harness.awsSession": "Tu sesión de AWS ha caducado",
 	"harness.awsSessionHint": "Inicia sesión en AWS y la respuesta seguirá sola.",
+	"harness.awsSessionFirst": "Primero inicia sesión en AWS.",
 	"harness.awsSignIn": "Iniciar sesión en AWS",
 	"harness.awsCancel": "Cancelar inicio de sesión",
 	"harness.awsOpenPage": "Abrir la página de inicio de sesión",

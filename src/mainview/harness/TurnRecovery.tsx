@@ -54,10 +54,12 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 	}, [copied]);
 	const awsSession = cause?.session === "aws-sso";
 	const aws = useAwsSignIn({ projectId, taskId, runId }, awsSession);
+	// The host takes such a run up again after the sign-in, one it never stored (no `goesOn`) included; "send it again" would double it.
+	const resumes = awsSession && action === "retry";
 	const aboutAccount = cause && ["sign-in", "account-changed", "access"].includes(cause.kind);
 	const hint = () => {
 		if (failure) return failure;
-		if (awsSession) return "";
+		if (resumes) return "";
 		if (goesOn) return t("harness.retryGoesOn");
 		if (hungTwice) return t("harness.hungTwice");
 		if (kept) return t("harness.messageKept");
@@ -92,7 +94,7 @@ export function TurnRecovery({ projectId, taskId, recovery, blocked, signedIn, r
 				<HarnessIcon name="triangle-alert" className="mt-0.5 size-4 shrink-0 text-danger-strong" />
 				<div className="space-y-0.5 text-pretty">
 					<h3 className="font-semibold">{cause ? providerFailureTitle(t, cause) : t(titles[reason])}</h3>
-					{cause && <p>{providerFailureHint(t, locale, cause)}</p>}
+					{cause && <p>{resumes ? t("harness.awsSessionHint") : providerFailureHint(t, locale, cause)}</p>}
 					{next && <p>{next}</p>}
 					{awsSession && <AwsSignInStatus state={aws.state} />}
 					{aboutAccount && account && <p className="text-fg-2">{t("harness.failureAccount")} <RunAccountName run={account} /></p>}

@@ -59,7 +59,7 @@ export class AwsSignIns {
 	/** By chat, its reply that waits for a sign-in. */
 	private readonly waiting = new Map<string, AwsSignInChat & { key: string }>();
 
-	/** SSO sessions whose sign-in the user cancelled: only a click opens the next one. */
+	/** SSO sessions whose sign-in was cancelled, failed or timed out: only a click opens the next one. */
 	private readonly declined = new Set<string>();
 
 	constructor(private readonly deps: AwsSignInDeps) {}
@@ -116,6 +116,8 @@ export class AwsSignIns {
 		const fail = (error: AwsSignInError) => {
 			if (this.logins.get(key) !== entry) return;
 			entry.state = { phase: "failed", error };
+			// The other two open no page: trying again only says what is missing.
+			if (error === "failed" || error === "timeout") this.declined.add(key);
 			this.deps.changed();
 		};
 		if (!login) return fail("no-sso-profile");

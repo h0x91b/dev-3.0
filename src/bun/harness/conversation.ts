@@ -237,6 +237,8 @@ interface TaskTurn {
 	previews?: DiscussionPreviews;
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
+	/** One of them was no failure: the model answered this turn. */
+	answered?: true;
 	/** The batch the turn asks about right now (H4b-2b); `answered` once the user's one answer went to the worker. */
 	live: LiveApproval | null;
 	/** Resolves once the turn has ended or the send failed. */
@@ -746,7 +748,7 @@ export interface ConversationDeps {
 	questionClock?: QuestionClock;
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
-	/** A turn ended because its AWS session had; `again`: it had already gone on from a failed one. */
+	/** A turn ended because its AWS session had; `again`: it went on from a failed one and got no answer either. */
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
@@ -3816,7 +3818,9 @@ export class HarnessConversations {
 				stream.flush();
 				endText();
 				const { stopReason } = event.message as { stopReason?: unknown };
-				previews.messageEnded(stopReason !== "error" && stopReason !== "aborted");
+				const whole = stopReason !== "error" && stopReason !== "aborted";
+				if (whole) entry.answered = true;
+				previews.messageEnded(whole);
 				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
@@ -4125,7 +4129,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
-					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !!(entry.goOn || entry.retry) });
+					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !!(entry.goOn || entry.retry) && !entry.answered });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);

@@ -772,6 +772,7 @@ const harness = {
 	"harness.failureKeyHint": "Confira a chave salva para esta conta.",
 	"harness.awsSession": "Sua sessão da AWS expirou",
 	"harness.awsSessionHint": "Entre na AWS e a resposta continuará sozinha.",
+	"harness.awsSessionFirst": "Primeiro, entre na AWS.",
 	"harness.awsSignIn": "Entrar na AWS",
 	"harness.awsCancel": "Cancelar login",
 	"harness.awsOpenPage": "Abrir a página de login",

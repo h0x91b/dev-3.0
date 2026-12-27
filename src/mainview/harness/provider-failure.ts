@@ -17,7 +17,7 @@ export function providerFailureTitle(t: TFunction, failure: HarnessProviderFailu
 
 /** What the user can do about it. A time is named only when the provider gave one. */
 export function providerFailureHint(t: TFunction, locale: string, failure: HarnessProviderFailure, now = new Date()): string {
-	if (failure.session === "aws-sso") return t("harness.awsSessionHint");
+	if (failure.session === "aws-sso") return t("harness.awsSessionFirst");
 	const provider = failedProviderName(failure);
 	if (failure.retryAt) {
 		const at = new Date(failure.retryAt);

@@ -759,6 +759,7 @@ const harness = {
 	"harness.failureKeyHint": "Check the key saved for this account.",
 	"harness.awsSession": "Your AWS session has expired",
 	"harness.awsSessionHint": "Sign in to AWS and the reply goes on by itself.",
+	"harness.awsSessionFirst": "Sign in to AWS first.",
 	"harness.awsSignIn": "Sign in to AWS",
 	"harness.awsCancel": "Cancel sign-in",
 	"harness.awsOpenPage": "Open the sign-in page",

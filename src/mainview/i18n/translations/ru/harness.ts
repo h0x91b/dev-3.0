@@ -837,6 +837,7 @@ const harness = {
 	"harness.failureKeyHint": "Проверьте ключ, сохранённый для этого аккаунта.",
 	"harness.awsSession": "Сессия AWS истекла",
 	"harness.awsSessionHint": "Войдите в AWS, и ответ продолжится сам.",
+	"harness.awsSessionFirst": "Сначала войдите в AWS.",
 	"harness.awsSignIn": "Войти в AWS",
 	"harness.awsCancel": "Отменить вход",
 	"harness.awsOpenPage": "Открыть страницу входа",

@@ -12,7 +12,7 @@ import { type ConversationDeps, HarnessConversations } from "../conversation";
 import { appendLedger, openRetryWait, readLedger, runStarts } from "../ledger";
 import { markDev3HostThread, runLockLive } from "../lock";
 import { passesByItself } from "../long-retry";
-import type { HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
 markDev3HostThread();
 
@@ -96,12 +96,13 @@ describe("a chat that failed on something that passes", () => {
 			abort: () => true,
 			models: async () => [{ provider: "fake", id: "m", name: "M" }],
 			steer: () => true,
-			runTurn: async (request: HarnessTurnRequest) => {
+			runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
 				requests.push({ ...request, sentAt: Date.now() - zero });
 				await Promise.resolve();
 				const { hang, ...result } = answers(request);
 				await hang;
 				store(request, result);
+				if (request.goOn && result.tools) onEvent?.({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content: [] } } satisfies HarnessEvent);
 				// As the worker leaves it: the three short retries are spent, or the provider named a time too far off for one.
 				if (!request.goOn && result.outcome === "error") {
 					const due = Date.parse(result.failure?.retryAt ?? "");
@@ -208,6 +209,11 @@ describe("a chat that failed on something that passes", () => {
 		expect(requests[1]).toMatchObject({ goOn: {}, prompt: "" });
 		expect(ended[1]).toMatchObject({ again: true });
 		expect(host.awsSignInAccount(project, task(), runId)).toBeNull();
+		// It worked again before the next session ended: that is a new expiry, not the same failure.
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure, tools: 1 });
+		expect(await host.retry(project, task(), requests[1].runId)).toBe(true);
+		await tick();
+		expect(ended[2]).toMatchObject({ again: false });
 	});
 
 	it("starts at once with a new message, from the user or an agent, and never sends the old one twice", async () => {

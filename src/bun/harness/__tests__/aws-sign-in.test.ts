@@ -8,7 +8,7 @@ import { type AwsSignInDeps, AwsSignIns } from "../aws-sign-in";
 const CONFIG = `
 [profile bedrock]
 sso_session = corp
-[profile role]
+[profile "role"] ; quoted, as the AWS CLI accepts it
 source_profile = bedrock
 role_arn = arn:aws:iam::111111111111:role/x
 [profile other]
@@ -122,6 +122,19 @@ describe("signing in to AWS for chats whose session ended", () => {
 		expect(started).toHaveLength(1);
 		await host.start(chat("b"), "bedrock", true);
 		expect(started).toHaveLength(2);
+	});
+
+	it("opens one page, not one per chat, when the sign-in it opened by itself fails or times out, until a click", async () => {
+		for (const [error, limitMs] of [["failed", undefined], ["timeout", 20]] as const) {
+			const { host, started } = signIns({ limitMs });
+			await host.sessionEnded(chat("a"), "bedrock", false);
+			if (error === "failed") started[0].end(1);
+			await vi.waitFor(() => expect(host.state("bedrock")).toEqual({ phase: "failed", error }));
+			for (const next of ["b", "c", "a"]) await host.sessionEnded(chat(next), "role", false);
+			expect(started).toHaveLength(1);
+			await host.start(chat("b"), "bedrock", true);
+			expect(started).toHaveLength(2);
+		}
 	});
 
 	it("goes on when the command ended though the browser it opened still holds its output", async () => {
