@@ -11,10 +11,11 @@ import type { AppAction, Route } from "../../state";
 import SignInChoiceButton from "../global-settings/SignInChoiceButton";
 import { SignInProviderMark } from "../global-settings/SignInProviderMark";
 import AiNeedsDialog from "./AiNeedsDialog";
+import FinishedExample from "./FinishedExample";
 import { setFirstStartOpen } from "./open-store";
 
 /** Fixed words only: which step a new install got to. Never a folder, a file or a word of the job. */
-type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" | "own_projects" | "sample_code" | "sample_files";
+type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" | "own_projects" | "sample_code" | "sample_files" | "example";
 const track = (step: Step) => trackEvent("first_start", { step });
 
 const EXAMPLES = ["documents", "research", "video", "data", "code"] as const;
@@ -70,6 +71,7 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 	const signIn = useHarnessSignIn();
 	const [changingAi, setChangingAi] = useState(false);
 	const [needsOpen, setNeedsOpen] = useState(false);
+	const [exampleOpen, setExampleOpen] = useState(false);
 	const [folder, setFolder] = useState<Folder | null>(null);
 	const [sample, setSample] = useState<"none" | "making" | "made" | "failed">("none");
 	const [folderError, setFolderError] = useState<Extract<PickedFolder, { ok: false }>["reason"] | null>(null);
@@ -158,6 +160,14 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 	// A click may replace an example, never a word of theirs.
 	const examplesShown = !ask.trim() || EXAMPLES.some((id) => example(id) === ask);
 	const how = !folder ? null : folder.kind === "repo" ? t("firstStart.ownCopy") : ai?.kind === "cli" ? t("firstStart.cliAsks", { name: ai.name }) : t("firstStart.asksFirst");
+
+	if (exampleOpen) {
+		return (
+			<div className="h-full overflow-y-auto px-4 py-4 md:px-7 md:py-5" data-help-id="dashboard.first-start">
+				<div className="max-w-[52rem] mx-auto"><FinishedExample onBack={() => setExampleOpen(false)} /></div>
+			</div>
+		);
+	}
 
 	return (
 		<div className="h-full overflow-y-auto px-4 py-4 md:px-7 md:py-5" data-testid="first-start" data-help-id="dashboard.first-start">
@@ -260,7 +270,7 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 				<p role="status" className="sr-only">{connected ? t("firstStart.connected", { name: aiName(ai) }) : ""} {folder ? folder.name : ""}</p>
 			</div>
 			{signIn.modal}
-			{needsOpen ? <AiNeedsDialog onClose={() => setNeedsOpen(false)} /> : null}
+			{needsOpen ? <AiNeedsDialog onClose={() => setNeedsOpen(false)} onExample={() => { track("example"); setNeedsOpen(false); setExampleOpen(true); }} /> : null}
 		</div>
 	);
 }
