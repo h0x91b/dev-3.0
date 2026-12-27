@@ -89,6 +89,15 @@ const running = (pid: string) => {
 		return false;
 	}
 };
+/** On a full CPU a killed process can still show for a moment before it is gone; one that was missed is there to the end. */
+const outlives = async (pid: string, limitMs = 5_000) => {
+	const deadline = performance.now() + limitMs;
+	while (running(pid)) {
+		if (performance.now() > deadline) return true;
+		await Bun.sleep(50);
+	}
+	return false;
+};
 const sessionBytes = (chat: string) => readdirSync(join(sessions, chat)).filter((name) => name.endsWith(".jsonl")).map((name) => statSync(join(sessions, chat, name)).size);
 
 const neighbour = turn("neighbour", "NEIGHBOUR");
@@ -106,7 +115,7 @@ if (scenario === "stop") {
 	worker.abort("neighbour");
 	const stopped = await neighbour;
 	const bytes = sessionBytes("neighbour");
-	out.stop = { result: stopped, tookMs: stopped.endedAt - stoppedAt, commandRunning: running(lines("command.pid")[0]), neighbours: worker.liveTurnCount };
+	out.stop = { result: stopped, tookMs: stopped.endedAt - stoppedAt, commandRunning: await outlives(lines("command.pid")[0]), neighbours: worker.liveTurnCount };
 	writeFileSync(release, "");
 	out.blocker = await blocker;
 	writeFileSync(finish, "");
@@ -118,7 +127,7 @@ if (scenario === "stop") {
 	out.endedAfterBlockMs = now() - blockedAt;
 	if (worker.isAlive) writeFileSync(finish, "");
 	out.neighbour = await neighbour;
-	out.commandRunning = running(lines("command.pid")[0]);
+	out.commandRunning = await outlives(lines("command.pid")[0]);
 	// Only now is an ended worker's command let go: had any of it survived, it would write its end.
 	writeFileSync(finish, "");
 	await Bun.sleep(1_500);
