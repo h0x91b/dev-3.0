@@ -12,12 +12,13 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import type { TaskApproval } from "../../shared/task-approvals";
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -65,6 +66,12 @@ import { isScratchPlaceholderDescription } from "../board-operations/task-metada
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
 	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && !task.hibernated && task.runtimeState?.runtime !== "tearing-down";
+}
+
+/** A conversation's permission question that waits for the user now. */
+export async function openApproval(ids: { projectId: string; taskId: string }): Promise<HarnessApproval | null> {
+	const { project, task } = await loadHarnessTask(ids);
+	return conversations.openApproval(project, task);
 }
 
 /** A hibernated task is parked, not gone: what is sent to it waits in its inbox until it wakes. */
@@ -598,6 +605,11 @@ export const harnessConversationHandlers = {
 			const entryId = places.get(card.cardId);
 			return entryId === undefined ? [] : [{ ...card, entryId }];
 		}).sort(byUrgency);
+	},
+	/** Permission questions of the tasks this coordinator started; `decideHarnessApproval` for that task answers one. */
+	async getTaskApprovals(params: { projectId: string; taskId: string }): Promise<TaskApproval[] | null> {
+		if (!isOwnHarnessEnabled()) return null;
+		return (await import("../task-approvals")).taskApprovals({ projectId: params.projectId, taskId: params.taskId });
 	},
 	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
 		const { project, task } = await harnessTask(params);

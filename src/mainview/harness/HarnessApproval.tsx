@@ -15,6 +15,8 @@ interface ApprovalCardProps {
 	docked?: boolean;
 	projectId?: string;
 	taskId?: string;
+	/** Another task asks, named as text with its ref: this chat only shows the question. */
+	from?: string;
 }
 
 const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge" } as const;
@@ -24,7 +26,7 @@ const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approva
  * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
  * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
  */
-export function ApprovalCard({ approval, onDecide, docked = false, projectId, taskId }: ApprovalCardProps) {
+export function ApprovalCard({ approval, onDecide, docked = false, projectId, taskId, from }: ApprovalCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const [sending, setSending] = useState(false);
@@ -33,6 +35,7 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 	const first = approval.calls[0]?.toolCallId ?? "";
 	const headingId = `harness-approval-${first}`;
 	const subagentId = `${headingId}-subagent`;
+	const fromId = `${headingId}-from`;
 	useEffect(() => setError(null), [first]);
 	const decide = async (run: boolean) => {
 		if (inFlight.current) return;
@@ -76,10 +79,10 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 	const note = (
 		<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
 			{approval.live
-				? t(approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
+				? t(from ? "harness.approvalTaskLiveWaits" : approval.subagent ? "harness.approvalSubagentLiveWaits" : "harness.approvalLiveWaits", {
 						time: clockMinute(approval.live.until, locale)?.minute ?? "",
 					})
-				: t("harness.approvalWriteDeclines")}
+				: t(from ? "harness.approvalTaskWaits" : "harness.approvalWriteDeclines")}
 		</p>
 	);
 	const failure = error && (
@@ -88,11 +91,16 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 		</p>
 	);
 	return (
-		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={approval.subagent ? `${subagentId} ${headingId}` : headingId} data-testid="harness-approval">
+		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={[from && fromId, approval.subagent && subagentId, headingId].filter(Boolean).join(" ")} data-testid="harness-approval">
 			{docked && (
 				<p className={`mb-1.5 flex items-center gap-1.5 ${DOCKED_EYEBROW}`}>
 					<DecisionIcon decisionKey={APPROVAL_DECISION} />
 					{t("harness.dockApprovalKind")}
+				</p>
+			)}
+			{from && (
+				<p id={fromId} className="mb-1 text-xs text-fg-2 text-pretty" data-testid="harness-approval-from">
+					<TaskRefText text={from} contextProjectId={projectId} taskId={taskId && harnessOwnerTaskId(taskId)} pathLinks={false} />
 				</p>
 			)}
 			{approval.subagent && (

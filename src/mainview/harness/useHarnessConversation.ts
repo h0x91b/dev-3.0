@@ -23,6 +23,7 @@ import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { dropDiscussionPreviews, endDiscussionPreviews, followDiscussionPreviews, readDiscussionPreviews, writeDiscussionPreview } from "./discussion-preview-store";
 import { forUser, pendingDecisions, publishDecisionCount } from "./decision-count";
+import { useTaskApprovals } from "./task-approvals";
 import { useWaitingCards } from "./waiting-cards";
 import { subscribeReads } from "./discussion-store";
 import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
@@ -550,7 +551,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		return () => window.removeEventListener("rpc:globalSettingsUpdated", onSettings);
 	}, [reload]);
 
-	const waitingCards = useWaitingCards(projectId, taskId).length;
+	const waitingCards = useWaitingCards(projectId, taskId).length + useTaskApprovals(projectId, taskId).length;
 	// The window may learn the setting after the conversation was read: the topics count from then on.
 	const questionsShow = useCoordinatorQuestions();
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
