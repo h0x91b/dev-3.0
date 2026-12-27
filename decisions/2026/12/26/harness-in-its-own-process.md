@@ -1,6 +1,11 @@
 # The harness runs in a process of its own
 
-On in Canary builds since 2026-12-26, off in every other one. `DEV3_HARNESS_PROCESS=0` turns it off, `1` on. Stable is the user's decision.
+On in Canary builds since 2026-12-26 and, by the user's decision of 2026-12-27, in stable ones on every platform. Off in
+a source checkout. `DEV3_HARNESS_PROCESS=0` turns it off, `1` on.
+
+Behind that decision: a day of real use on one Mac (10 starts, 8 in-app updates, no crash, 1082 of 1082 turns ended, all
+26 paused chats went on), and `scripts/verify-packaged-harness.ts` on bundles of all five release platforms. Its real
+memory is `footprintMb` in the `harness-memory` log lines; RSS counts freed pages and read three times as much.
 
 ## Context
 

@@ -16,9 +16,9 @@ export function configureHarnessProcess(workersDir: string): void {
 	paths = { linkPath: resolve(workersDir, "harness-link-worker.js"), processPath: resolve(workersDir, "harness-process.js") };
 }
 
-/** On in Canary builds alone, until it has run there for real: `DEV3_HARNESS_PROCESS` says otherwise, `1` or `0`. */
+/** On in every released build; a source checkout has no channel. `DEV3_HARNESS_PROCESS` says otherwise, `1` or `0`. */
 export function harnessProcessOn(channel: string = BUILD_CHANNEL, choice = process.env.DEV3_HARNESS_PROCESS): boolean {
-	return choice === "1" || (choice !== "0" && channel === "canary");
+	return choice === "1" || (choice !== "0" && (channel === "canary" || channel === "stable"));
 }
 
 /** dev3 is on its way out and its harness process with it: the last line the log gets about it. */
