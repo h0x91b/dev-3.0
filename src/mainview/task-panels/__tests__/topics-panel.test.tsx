@@ -141,7 +141,7 @@ describe("replying to a question", () => {
 		await show([thread()], { open: [question()], settled: [] });
 		await user.click(screen.getByRole("radio", { name: /Open it/ }));
 		await user.type(screen.getByTestId("topic-field"), "as a draft{Enter}");
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, text: "as a draft", sendId: expect.any(String) }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, text: "as a draft", sendId: expect.any(String), draft: expect.anything() }));
 		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Answer sent: Open it. as a draft", expect.anything()));
 	});
@@ -150,7 +150,7 @@ describe("replying to a question", () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question()], settled: [] });
 		await user.type(screen.getByTestId("topic-field"), "Why now?{Enter}");
-		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "Why now?", messageId: expect.any(String), sendId: expect.any(String) }));
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "Why now?", messageId: expect.any(String), sendId: expect.any(String), draft: expect.anything() }));
 		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
 		expect(toast.success).not.toHaveBeenCalled();
 		await waitFor(() => expect(shownCards()).toEqual([]));
@@ -172,7 +172,7 @@ describe("replying to a question", () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question({ options: [] })], settled: [] });
 		await user.type(screen.getByTestId("topic-field"), "Tomorrow{Enter}");
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Tomorrow", sendId: expect.any(String) }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Tomorrow", sendId: expect.any(String), draft: expect.anything() }));
 	});
 
 	it("keeps no words to send twice when the connection lost the answer's reply", async () => {

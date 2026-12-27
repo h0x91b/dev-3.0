@@ -7,7 +7,8 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_STACK_GAP, CARD_WIDTH, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, newDiscussionOf, replyDraftOf } from "./discussion-store";
+import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf } from "./discussion-store";
+import { sendingUnsent, useAdoptions } from "../unsent-text";
 import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
 import { openTopic } from "./topic-store";
 import { topicName } from "./topics";
@@ -244,6 +245,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		onShown();
 	}, [scrollRef, onShown]);
 
+	const adopted = useAdoptions(openingKey(taskId));
 	const draftKey = draftHere ? `${draftHere.entryId}:${draftHere.nth}:${draftHere.quote}` : null;
 	useEffect(() => {
 		if (!draftKey) return;
@@ -331,7 +333,6 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								active={lit === discussion.id}
 								writable={writable}
 								lost={placed !== undefined && placed.lines.length === 0}
-								draft={replyDraftOf(taskId, discussion.id)?.text ?? ""}
 								onDraft={(text) => keepReplyDraft(taskId, discussion.id, text)}
 								onActive={() => setActive(discussion.id)}
 								onFold={() => fold(discussion, false)}
@@ -376,9 +377,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
 					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onActive={() => setActive(NEW)} testId="harness-discussion-new">
 						<div className="pt-2">
-							<DiscussionForm key={draftKey} fieldRef={field} initial={newDiscussionOf(taskId)?.text ?? ""} placeholder={t("harness.discussionPlaceholder")} onChange={(text) => {
+							<DiscussionForm key={`${draftKey}:${adopted}`} fieldRef={field} initial={newDiscussionOf(taskId)?.text ?? ""} placeholder={t("harness.discussionPlaceholder")} onChange={(text) => {
 								const kept = newDiscussionOf(taskId);
-								if (kept) kept.text = text;
+								if (kept) keepNewDiscussion(taskId, { ...kept, text });
 							}} onCancel={onDraftClose} onSend={onDraftSend} />
 						</div>
 					</DiscussionFrame>
@@ -422,6 +423,10 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const t = useT();
 	const discussions = known ?? NONE;
 	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
+	const adopted = useAdoptions(openingKey(taskId));
+	useEffect(() => {
+		if (adopted) setDraft(newDiscussionOf(taskId)?.anchor ?? null);
+	}, [adopted, taskId]);
 	/** The words on their way: the card of their thread can come back before the request does, and then it stands for the draft. */
 	const [sending, setSending] = useState<string | null>(null);
 	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor?.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
@@ -453,7 +458,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		if (!kept) return;
 		setSending(text);
 		try {
-			const { discussionId } = await api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId });
+			const { discussionId } = await sendingUnsent(openingKey(taskId), kept.text, (outgoing) => api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId, draft: outgoing }));
 			if (!list.current.some((each) => each.id === discussionId)) await reload();
 			if (newDiscussionOf(taskId) === kept) {
 				keepNewDiscussion(taskId, null);
@@ -466,7 +471,8 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	}, [projectId, taskId, reload, bring]);
 	const send = useCallback(async (discussionId: string, text: string) => {
 		const messageId = replyDraftOf(taskId, discussionId)?.messageId ?? crypto.randomUUID();
-		await api.request.replyHarnessDiscussion({ projectId, taskId, discussionId, text, messageId });
+		const words = replyDraftOf(taskId, discussionId)?.text ?? text;
+		await sendingUnsent(replyBoxKey(taskId, discussionId), words, (draft) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId, text, messageId, draft }));
 	}, [projectId, taskId]);
 	const open = useCallback((discussion: HarnessDiscussion, next: boolean) => {
 		hold();

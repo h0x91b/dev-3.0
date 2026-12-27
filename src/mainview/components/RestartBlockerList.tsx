@@ -4,7 +4,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import type { RestartChat } from "../../shared/restart-wait";
 import { ACTIVE_STATUSES, getTaskTitle, taskSeqLabel, type Project, type Task } from "../../shared/types";
 import { focusHarnessChat } from "../harness/chat-selection";
-import { type UnsentDraftKind, useUnsentDraftSpots } from "../harness/unsent-drafts";
+import { isChatSpot, type UnsavedKind, useUnsavedSpots } from "../harness/unsent-drafts";
 import { useHeaderFlyout } from "../hooks/useHeaderFlyout";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { type TranslationKey, useT } from "../i18n";
@@ -23,13 +23,13 @@ const DRAFT_LABEL = {
 	text: "update.blockerText",
 	attachments: "update.blockerAttachments",
 	stash: "update.blockerStash",
-} as const satisfies Record<UnsentDraftKind, TranslationKey>;
+} as const satisfies Record<UnsavedKind, TranslationKey>;
 
 interface Blocker {
 	key: string;
 	taskId: string;
 	chatId: string | null;
-	/** Null for a draft restored from storage: its task tells the project once found. */
+	/** Null for text whose chat never showed here: its task tells the project once found. */
 	projectId: string | null;
 	reasons: TranslationKey[];
 }
@@ -78,9 +78,9 @@ export function useBlockerTasks(blockers: { taskId: string; projectId: string | 
 export interface RestartBlockerListProps {
 	/** The conversations the host's restart gate waits for. */
 	chats: RestartChat[];
-	/** A restart is pending, so this window's unsent chat input holds it too and is listed. */
+	/** A restart is pending, so what this window could not save holds it too and is listed. */
 	waiting: boolean;
-	/** Windows or tabs whose unsent input the host says is now the only thing left. */
+	/** Windows or tabs whose unsaved text the host says is now the only thing left. */
 	draftsHeld: number;
 	tasks: Task[];
 	projects: Project[];
@@ -97,7 +97,7 @@ export interface RestartBlockerListProps {
 export default function RestartBlockerList({ chats, waiting, draftsHeld, tasks, projects, currentProjectId, navigate, onOpen }: RestartBlockerListProps) {
 	const t = useT();
 	const { maskClass } = useProjectPrivacy();
-	const spots = useUnsentDraftSpots();
+	const spots = useUnsavedSpots().filter(isChatSpot);
 	const drafts = waiting ? spots : [];
 
 	const rows = new Map<string, Blocker>();

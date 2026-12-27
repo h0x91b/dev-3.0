@@ -30,7 +30,8 @@ already waits for agents and pauses them (`restart-waits-for-dev3-agent-work.md`
 ## Risks
 
 - A quit can wait long for a subagent. The dialog says so, and "Quit Now" is always there.
-- Unsent text lives in the window and is lost by a quit. The dialog warns; a quit with nothing at work does not ask.
+- Unsent text was lost by a quit. Since `unsent-text-on-disk.md` it is kept, and the dialog warns only about text that
+  could not be saved.
 - Windows gets no notice of a session's end; the turns go on after the next start as after a kill.
 
 ## Alternatives considered

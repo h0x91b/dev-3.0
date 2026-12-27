@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch } from "react";
+import { forgetTaskForm, keepTaskForm, unsentTaskForm } from "../unsent-task-form";
 import { toast } from "../toast";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { DEFAULT_PRIORITY, hasGitWorkflow, orderProjectsForDisplay, projectDisplayName, presetPromptForTaskType, titleFromDescription, withPresetPrompt, withoutPresetPrompt, type GlobalSettings, type Project, type Task, type TaskPriority, type TaskType } from "../../shared/types";
@@ -70,7 +71,7 @@ function sameLabelIds(left: string[], right: string[]): boolean {
 	return left.length === right.length && left.every((id) => right.includes(id));
 }
 
-function CreateTaskModal({ project: initialProject, projects, dispatch, initialText, onClose, onCreateAndRun, onProjectChange, onOpenAutomations, draftTask }: CreateTaskModalProps) {
+function CreateTaskModal({ project: initialProject, projects, dispatch, initialText, onClose: closeForm, onCreateAndRun: createAndRun, onProjectChange, onOpenAutomations, draftTask }: CreateTaskModalProps) {
 	const t = useT();
 	const privacy = useProjectPrivacy();
 	const trapRef = useFocusTrap<HTMLDivElement>();
@@ -89,14 +90,24 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const [selectedProjectId, setSelectedProjectId] = useState(initialProject.id);
 	const selectedProject = availableProjects.find((candidate) => candidate.id === selectedProjectId) ?? initialProject;
 	const project = selectedProject;
-	const [description, setDescription] = useState(draftTask?.description ?? initialText ?? "");
+	// A form a restart cut off opens again with its words; a saved draft or a given text starts from its own.
+	const [unsent] = useState(() => (draftTask || initialText ? null : unsentTaskForm(initialProject.id)));
+	const onClose = () => {
+		if (unsent) forgetTaskForm(unsent.key);
+		closeForm();
+	};
+	const onCreateAndRun = createAndRun && ((task: Task, inProject: Project) => {
+		if (unsent) forgetTaskForm(unsent.key);
+		createAndRun(task, inProject);
+	});
+	const [description, setDescription] = useState(draftTask?.description ?? (initialText || unsent?.form?.text || ""));
 	const [creating, setCreating] = useState(false);
 	const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>(draftTask?.labelIds ?? []);
 	const [epicId, setEpicId] = useState<string | null>(draftTask?.epicId ?? null);
 	const [priority, setPriority] = useState<TaskPriority>(draftTask?.priority ?? DEFAULT_PRIORITY);
 	const [labelPickerOpen, setLabelPickerOpen] = useState(false);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
-	const [customTitle, setCustomTitle] = useState<string | null>(draftTask?.customTitle ?? null);
+	const [customTitle, setCustomTitle] = useState<string | null>(draftTask?.customTitle ?? unsent?.form?.title ?? null);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [selectedBranch, setSelectedBranch] = useState<string | null>(draftTask?.existingBranch ?? null);
 	// Whether the user actually touched the branch picker. The initial auto-fill of
@@ -405,6 +416,10 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			setOpsFolderConflict(false);
 		}
 	}
+
+	useEffect(() => {
+		if (unsent) keepTaskForm(unsent.key, { projectId: project.id, text: description, title: customTitle });
+	}, [unsent, project.id, description, customTitle]);
 
 	// "Save as draft" needs at least one filled field, so the board never fills up
 	// with empty ghost cards.

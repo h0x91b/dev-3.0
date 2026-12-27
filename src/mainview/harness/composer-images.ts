@@ -69,6 +69,9 @@ function readBase64(file: Blob): Promise<string> {
 	});
 }
 
+/** A picture read back from disk, as a tray image of its own. */
+export const trayImage = (image: Omit<TrayImage, "key">): TrayImage => ({ key: keyOf(), ...image });
+
 /** Reads the files that fit into tray images; the refusals name every limit a file hit. */
 export async function readImageFiles(current: readonly TrayImage[], files: readonly File[]): Promise<{ images: TrayImage[]; refused: TrayRefusal[] }> {
 	const { admitted, refused } = admitImages(current, files);

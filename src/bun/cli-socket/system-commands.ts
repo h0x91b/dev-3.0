@@ -214,14 +214,14 @@ export const systemHandlers: Record<string, Handler> = {
 /** What `dev3 update` prints when the server's restart does not run at once, by what holds it. */
 export function deferredUpdateMessage({ waiting, drafts, typing, underWay }: { waiting: number; drafts: number; typing: boolean; underWay: boolean }): string {
 	if (underWay) return "A restart of this server is already under way.";
-	const after = "each pauses after its current step and nothing new starts. It installs and the server restarts by itself once they paused, nobody has typed in the app for 30 seconds and no chat holds unsent text. They go on after the restart. Cancel the wait from the Update chip in the app.";
+	const after = "each pauses after its current step and nothing new starts. It installs and the server restarts by itself once they paused, nobody has typed in the app for 30 seconds and all unsent text is saved. They go on after the restart. Cancel the wait from the Update chip in the app.";
 	if (waiting > 0) {
 		const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
 		return `${what} still working, so the update waits instead of cutting their turns off: ${after}`;
 	}
 	if (drafts > 0) {
 		const where = drafts === 1 ? "1 window or tab" : `${drafts} windows or tabs`;
-		return `A dev3 Agent chat in ${where} holds unsent text, so the update waits: it installs and the server restarts by itself once that text is sent or cleared. The Update chip in the app can restart anyway, after asking, or cancel the wait.`;
+		return `Unsent text in ${where} is not saved yet, so the update waits: it installs and the server restarts by itself once that text is saved, sent or cleared. The Update chip in the app can restart anyway, after asking, or cancel the wait.`;
 	}
 	if (typing) return "Someone is typing in the app, so the update waits: the server restarts by itself after 30 seconds without typing. Cancel the wait from the Update chip in the app.";
 	return "The update waits: the server restarts by itself shortly. Cancel the wait from the Update chip in the app.";

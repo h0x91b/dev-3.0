@@ -80,14 +80,14 @@ export function shouldCreditFocus(
 
 type ClientBeat = Pick<
 	RendererBeat,
-	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "typingIdleMs" | "unsentDraft" | "projectId" | "taskId"
+	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "typingIdleMs" | "unsavedInput" | "projectId" | "taskId"
 >;
 
 /** clientId → its latest heartbeat and when it arrived (host clock). */
 const clientBeats = new Map<string, { beat: ClientBeat; at: number }>();
 
 /**
- * A page whose chats hold unsent input, kept far longer than its beats: a hidden window beats about once a minute, and
+ * A page with typed text that is not on disk, kept far longer than its beats: a hidden window beats about once a minute, and
  * losing it from view must not let a restart drop its draft. It goes when the page says so, says goodbye, or falls
  * silent for this long (closed without a goodbye: its draft is gone anyway).
  */
@@ -100,15 +100,25 @@ const lastTypedAt = new Map<string, number>();
 /** Fed by every renderer heartbeat — desktop windows and remote browser tabs alike. */
 export function recordClientBeat(beat: ClientBeat, at: number = Date.now()): void {
 	clientBeats.set(beat.clientId, { beat, at });
+	lastSeenAt.set(beat.clientId, at);
 	const idle = beat.typingIdleMs;
 	if (typeof idle === "number" && Number.isFinite(idle)) lastTypedAt.set(beat.clientId, Math.max(lastTypedAt.get(beat.clientId) ?? 0, at - Math.max(0, idle)));
-	if (beat.unsentDraft === true) draftHolders.set(beat.clientId, { since: draftHolders.get(beat.clientId)?.since ?? at, seenAt: at });
-	else if (beat.unsentDraft === false) draftHolders.delete(beat.clientId);
+	if (beat.unsavedInput === true) draftHolders.set(beat.clientId, { since: draftHolders.get(beat.clientId)?.since ?? at, seenAt: at });
+	else if (beat.unsavedInput === false) draftHolders.delete(beat.clientId);
+}
+
+/** When each page last beat; kept apart from the beats, which a hidden page (about one a minute) loses within seconds. */
+const lastSeenAt = new Map<string, number>();
+
+/** Whether this page is still there: it beat lately and never said goodbye. */
+export function isClientBeating(clientId: string): boolean {
+	return Date.now() - (lastSeenAt.get(clientId) ?? 0) < DRAFT_HOLDER_STALE_MS;
 }
 
 /** The page said goodbye (closed, reloaded). */
 export function forgetClientBeat(clientId: string): void {
 	clientBeats.delete(clientId);
+	lastSeenAt.delete(clientId);
 	draftHolders.delete(clientId);
 	lastTypedAt.delete(clientId);
 }
@@ -188,6 +198,7 @@ export function msUntilClientsQuiet(windowMs: number, now: number, since = 0, by
 /** Test seam: each suite starts with no clients. */
 export function resetClientBeats(): void {
 	clientBeats.clear();
+	lastSeenAt.clear();
 	draftHolders.clear();
 	lastTypedAt.clear();
 }

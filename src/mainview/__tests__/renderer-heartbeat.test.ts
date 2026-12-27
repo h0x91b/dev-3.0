@@ -17,7 +17,7 @@ import { resetUserInputActivity } from "../user-input-activity";
 import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
-import { registerUnsentDraftSource, unsentDraftsChanged } from "../harness/unsent-drafts";
+import { countAttachingTo } from "../harness/unsent-drafts";
 
 const heartbeat = api.request.rendererHeartbeat as unknown as ReturnType<typeof vi.fn>;
 const heartbeatStop = api.request.rendererHeartbeatStop as unknown as ReturnType<typeof vi.fn>;
@@ -58,7 +58,7 @@ describe("startRendererHeartbeat", () => {
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
 			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "typingIdleMs", "unsentDraft", "viewport", "visible",
+			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "typingIdleMs", "unsavedInput", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -69,32 +69,20 @@ describe("startRendererHeartbeat", () => {
 		expect(closed.artifactIdleMs).not.toBeNull();
 	});
 
-	it("says only whether a chat holds unsent input, and beats at once when that changes, not on every keystroke", () => {
+	it("says only whether text here is unsaved, and beats at once when that changes", () => {
 		const last = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
-		let held: { chatKey: string; kind: "text" }[] = [];
-		const unregister = registerUnsentDraftSource(() => held);
-		try {
-			stop = startRendererHeartbeat("win-a");
-			expect(last().unsentDraft).toBe(false);
-			const before = heartbeat.mock.calls.length;
-			held = [{ chatKey: "t1", kind: "text" }];
-			unsentDraftsChanged();
-			unsentDraftsChanged();
-			vi.advanceTimersByTime(0);
-			expect(heartbeat).toHaveBeenCalledTimes(before + 1);
-			expect(last().unsentDraft).toBe(true);
-			expect(JSON.stringify(last())).not.toContain("t1");
-			unsentDraftsChanged(); // more typing into the same draft: the flag did not change
-			vi.advanceTimersByTime(0);
-			expect(heartbeat).toHaveBeenCalledTimes(before + 1);
-			held = [];
-			unsentDraftsChanged();
-			vi.advanceTimersByTime(0);
-			expect(heartbeat).toHaveBeenCalledTimes(before + 2);
-			expect(last().unsentDraft).toBe(false);
-		} finally {
-			unregister();
-		}
+		stop = startRendererHeartbeat("win-a");
+		expect(last().unsavedInput).toBe(false);
+		const before = heartbeat.mock.calls.length;
+		countAttachingTo("t1", 1);
+		countAttachingTo("t1", 1);
+		vi.advanceTimersByTime(0);
+		expect(heartbeat).toHaveBeenCalledTimes(before + 1);
+		expect(last().unsavedInput).toBe(true);
+		expect(JSON.stringify(last())).not.toContain("t1");
+		countAttachingTo("t1", -2);
+		vi.advanceTimersByTime(0);
+		expect(last().unsavedInput).toBe(false);
 	});
 
 	it("ignores artifact input with no viewer open or the page hidden — artifact script can forge it", () => {

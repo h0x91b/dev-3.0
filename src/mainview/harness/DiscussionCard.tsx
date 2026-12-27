@@ -6,6 +6,8 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
+import { useAdoptions } from "../unsent-text";
+import { replyBoxKey, replyDraftOf } from "./discussion-store";
 import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
@@ -256,7 +258,6 @@ interface DiscussionCardProps {
 	writable: boolean;
 	/** The quoted text is no longer in the reply on screen. */
 	lost: boolean;
-	draft: string;
 	onDraft: (text: string) => void;
 	onActive: () => void;
 	onFold: () => void;
@@ -267,9 +268,14 @@ interface DiscussionCardProps {
 }
 
 /** One thread: every message in it, where the newest one is, a follow-up, Resolve, and the removal that cannot be undone. */
-export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, draft, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry }: DiscussionCardProps) {
+export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry }: DiscussionCardProps) {
 	const t = useT();
-	const [writing, setWriting] = useState(draft !== "");
+	const draft = () => replyDraftOf(taskId, discussion.id)?.text ?? "";
+	const [writing, setWriting] = useState(() => draft() !== "");
+	const adopted = useAdoptions(replyBoxKey(taskId, discussion.id));
+	useEffect(() => {
+		if (adopted) setWriting(draft() !== "");
+	}, [adopted]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [refused, setRefused] = useState(false);
@@ -336,8 +342,9 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 			{refused && working && <p role="status" className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-remove-wait">{t("harness.discussionRemoveBusy")}</p>}
 			{writing && writable && (
 				<DiscussionForm
+					key={adopted}
 					fieldRef={field}
-					initial={draft}
+					initial={draft()}
 					placeholder={t("harness.discussionReplyPlaceholder")}
 					onChange={onDraft}
 					onCancel={stopWriting}

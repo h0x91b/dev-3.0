@@ -5,7 +5,7 @@ import { I18nProvider } from "../../i18n";
 import { _resetAttachmentPreview, AttachmentPreviewHost, closeAttachmentPreviewOf } from "../AttachmentPreview";
 import { _resetComposerPastes } from "../composer-pastes";
 import HarnessComposer, { _resetComposerMemory } from "../HarnessComposer";
-import { hasUnsentDraft } from "../unsent-drafts";
+import { hasUnsavedInput } from "../unsent-drafts";
 
 const request = vi.hoisted(() => ({
 	sendHarnessMessage: vi.fn(),
@@ -71,14 +71,14 @@ describe("editing a draft's pasted text", () => {
 		await waitFor(() => expect(sentPastes()).toEqual([[long("twin"), long("other"), `  new\n${long("twin")}\n\n`]]));
 	});
 
-	it("brings an unsaved edit back with its chat, and counts it as unsent meanwhile", async () => {
+	it("brings an unsaved edit back with its chat, and counts it as unsaved meanwhile", async () => {
 		const view = render(<Chat taskId="t1" />);
 		paste(long("a"));
 		fireEvent.input(await open(1), { target: { value: "half done" } });
 		act(() => closeAttachmentPreviewOf("p1/t1"));
 		view.rerender(<Chat taskId="t2" />);
 		expect(screen.queryByTestId("harness-attachment-preview")).toBeNull();
-		expect(hasUnsentDraft()).toBe(true);
+		expect(hasUnsavedInput()).toBe(true);
 		view.rerender(<Chat taskId="t1" />);
 		expect(await editor()).toHaveValue("half done");
 		await userEvent.click(save());

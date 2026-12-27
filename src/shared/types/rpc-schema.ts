@@ -72,6 +72,7 @@ import type { ChatMediaRequest } from "../reply-media";
 import type { LiveArtifact, SharedArtifact, SharedImage, SharedMediaDeleteSummary } from "./shared-media";
 import type { ScriptPlacement, ScriptRunner, ScriptSource, WorktreeScripts } from "./package-scripts";
 import type { NativeTaskAgent, TaskSessionState } from "./task-lifecycle";
+import type { UnsentEntry, UnsentSave, UnsentSaved, UnsentSend } from "../unsent-text";
 import type { Automation, AutomationDraft } from "./automations";
 import type { NoteSource } from "./task-notes";
 import type { BranchStatus, MergeRoute, TaskDiffMode, TaskDiffResponse, TaskRebaseOutcome, UnsavedWork } from "./git-status";
@@ -1219,7 +1220,7 @@ export type AppRPCSchema = {
 				 * `later`: sent with Tab, so it waits for the end of a turn the view did not know of; Enter steers that turn.
 				 * `composed`: dev3 wrote the text and the user only sent it.
 				 */
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true; composed?: true; sendId?: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true; later?: true; composed?: true; sendId?: string; draft?: UnsentSend };
 				/** `queued`: a turn already runs, or a restart is under way: the message steers that turn or waits in the queue. */
 				response: { runId: string } | { queued: string };
 			};
@@ -1228,13 +1229,32 @@ export type AppRPCSchema = {
 			 * runs, queued when the turn cannot take it now. Progress arrives as `harnessConversationEvent`.
 			 */
 			steerHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend };
 				response: HarnessSteerResult;
 			};
 			/** The composer's Tab while a turn runs: the message waits in the queue and goes after the run; idle, it goes now. */
 			queueHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend };
 				response: { id: string };
+			};
+			/** Every message box with unsent text on disk; attachments are named, not included. */
+			listUnsentText: {
+				params: Record<string, never>;
+				response: { entries: UnsentEntry[] };
+			};
+			/** Saves one box's text, or clears it (`value: null`). A value another page changed meanwhile is never overwritten. */
+			saveUnsentText: {
+				params: UnsentSave;
+				response: UnsentSaved;
+			};
+			/** Keeps a picture or a long paste for the box `key` names; the box's value refers to it by the id. */
+			putUnsentAttachment: {
+				params: { key: string; data: string };
+				response: { id: string };
+			};
+			readUnsentAttachment: {
+				params: { key: string; id: string };
+				response: { data: string | null };
 			};
 			/** What became of the send, steer, queue, edit, compact, answer or topic reply the view named `sendId`, once its own answer was lost. */
 			getHarnessDelivery: {
@@ -1292,7 +1312,7 @@ export type AppRPCSchema = {
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
@@ -1305,12 +1325,12 @@ export type AppRPCSchema = {
 			 * the same one twice opens it once. The agent answers in the thread, never in the main conversation.
 			 */
 			discussHarnessReply: {
-				params: { taskId: string; projectId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string };
+				params: { taskId: string; projectId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string; draft?: UnsentSend };
 				response: { discussionId: string };
 			};
 			/** The user's follow-up in a discussion; it opens a resolved one again. */
 			replyHarnessDiscussion: {
-				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string; sendId?: string };
+				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string; sendId?: string; draft?: UnsentSend };
 				response: { ok: true };
 			};
 			/** Resolves a discussion, or opens it again. It stops no turn: a late answer still arrives in it. */
@@ -1400,12 +1420,12 @@ export type AppRPCSchema = {
 			};
 			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
 			editHarnessMessage: {
-				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string };
+				params: { taskId: string; projectId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend };
 				response: { runId: string };
 			};
 			/** The composer's `/compact [instructions]`: a turn that summarizes the conversation for the model; refused while a question or approval waits. */
 			compactHarnessConversation: {
-				params: { taskId: string; projectId: string; instructions: string; sendId?: string };
+				params: { taskId: string; projectId: string; instructions: string; sendId?: string; draft?: UnsentSend };
 				response: { runId: string };
 			};
 			/** Text search over the chat's whole saved history (its current session, active branch), a page of hits at a time. */
@@ -2662,8 +2682,8 @@ export type AppRPCSchema = {
 					artifactInputIdleMs?: number;
 					/** Since the last key or click, 0 while a key is held, null when untouched: a pending restart waits on it. */
 					typingIdleMs?: number | null;
-					/** Some dev3 Agent chat in this page holds unsent input (never the input itself): a pending restart waits on it. */
-					unsentDraft?: boolean;
+					/** This page holds typed text that is not on disk (never the text itself): a pending restart waits on it. */
+					unsavedInput?: boolean;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
@@ -3216,6 +3236,10 @@ export type AppRPCSchema = {
 			 */
 			agentRateLimitsUpdated: AgentRateLimitsReport;
 			updateDownloadProgress: { status: string; progress?: number };
+			/** Unsent text changed on disk; `by` is the page that did it. */
+			unsentTextChanged: { key: string; rev: number; value: unknown; by: string };
+			/** Everything typed in this closed task is gone. */
+			unsentTextForgotten: { owner: string };
 			/** The host's restart gate changed: waiting for dev3 Agent work, restarting, or a deferred restart failed. */
 			restartWaitChanged: RestartWaitState;
 			/**

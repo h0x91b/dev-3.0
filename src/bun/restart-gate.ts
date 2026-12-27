@@ -2,8 +2,8 @@
  * The one place an app restart waits for dev3 Agent work (decisions/2026/12/21/restart-waits-for-dev3-agent-work.md).
  * Work takes a lease; a restart asked for while any lease is out waits, and runs once the last one goes. The gate seals
  * in that same tick, so no turn starts between "nothing works" and the restart. There is no timeout: no turn is cut off.
- * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for every unsent chat draft in
- * any window (`draftsHeld`), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
+ * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for text not on disk yet in
+ * any window (`draftsHeld`; decisions/2026/12/27/unsent-text-on-disk.md), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
  * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
  * An automatic one pauses the agents too, but only once no background command holds it: until then they work on
  * (decisions/2026/12/26/update-waits-ten-minutes-for-commands.md).

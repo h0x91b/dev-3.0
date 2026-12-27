@@ -145,6 +145,8 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	systemLoadUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:systemLoadUpdated", { detail: payload })),
 	agentRateLimitsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentRateLimitsUpdated", { detail: payload })),
 	updateDownloadProgress: (payload) => window.dispatchEvent(new CustomEvent("rpc:updateDownloadProgress", { detail: payload })),
+	unsentTextChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:unsentTextChanged", { detail: payload })),
+	unsentTextForgotten: (payload) => window.dispatchEvent(new CustomEvent("rpc:unsentTextForgotten", { detail: payload })),
 	restartWaitChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: payload })),
 	cloneProgress: (payload) => window.dispatchEvent(new CustomEvent("rpc:cloneProgress", { detail: payload })),
 	columnAgentFailed: (payload) => window.dispatchEvent(new CustomEvent("rpc:columnAgentFailed", { detail: payload })),

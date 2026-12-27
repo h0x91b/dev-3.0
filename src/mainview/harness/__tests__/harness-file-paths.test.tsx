@@ -6,7 +6,7 @@ import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { _resetComposerImages } from "../composer-images";
-import { unsentDraftSpots } from "../unsent-drafts";
+import { unsavedSpots } from "../unsent-drafts";
 
 const request = vi.hoisted(() => ({
 	getAgentRateLimits: async () => null,
@@ -130,7 +130,7 @@ describe("attaching a file that is not a picture", () => {
 		await waitFor(() => expect(input().value).toBe(`keep ${PATH} this`));
 	});
 
-	it("holds Send and counts as unsent until the upload lands", async () => {
+	it("holds Send and counts as unsaved until the upload lands", async () => {
 		const uploads = holdUploads();
 		await renderView();
 		type("see");
@@ -139,11 +139,11 @@ describe("attaching a file that is not a picture", () => {
 		expect(fireEvent.keyDown(input(), { key: "Tab", code: "Tab" })).toBe(false);
 		fireEvent.keyDown(input(), { key: "Enter" });
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
-		expect(unsentDraftSpots().map((spot) => spot.kind)).toContain("attachments");
+		expect(unsavedSpots().map((spot) => spot.kind)).toContain("attachments");
 		await waitFor(() => expect(uploads.count()).toBe(1));
 		await uploads.land();
 		await waitFor(() => expect(send()).toBeEnabled());
-		expect(unsentDraftSpots().map((spot) => spot.kind)).not.toContain("attachments");
+		expect(unsavedSpots().map((spot) => spot.kind)).not.toContain("attachments");
 	});
 
 	it("keeps a path that lands while a send is in flight, outside the sent text", async () => {

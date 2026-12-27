@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-27 by `decisions/2026/12/27/unsent-text-on-disk.md`. The stash is on disk with its images, not in `sessionStorage`.
+
 # dev3 chat composer keys: Escape stops, ↑/↓ recall, ⌃S stashes
 
 Superseded in part on 2026-12-23 by `decisions/2026/12/23/escape-interrupts-for-a-pending-steer.md`: with a steer of the user's pending, Escape interrupts the step for it instead of stopping the turn.

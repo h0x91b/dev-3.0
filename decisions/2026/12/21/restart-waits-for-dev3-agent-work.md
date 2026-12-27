@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-27 by `decisions/2026/12/27/unsent-text-on-disk.md`. Unsent text is on disk, so only text that could not be saved holds a restart.
+
 Partially superseded on 2026-12-23 by `decisions/2026/12/23/manual-restart-parks-agents.md`. While a restart a person asked for waits, no new turn starts, and typing or drafts hold only the restart itself.
 
 Partially superseded on 2026-12-23 by `decisions/2026/12/23/async-subagents.md`. Subagents hold leases of their own, also after their parent's turn ended.

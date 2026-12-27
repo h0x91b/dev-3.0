@@ -1,7 +1,10 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { REVIEW_CHAT_EXCERPT_LIMIT, type ReviewChatTextAnchor, type ReviewComment } from "../../shared/review";
+import { unsentKey } from "../../shared/unsent-text";
 import { useT } from "../i18n";
+import { useAdoptions } from "../unsent-text";
+import { unsentBox } from "./unsent-box";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { ReviewComposer } from "../review/ReviewComposer";
 import { ReviewThreadView } from "../review/ReviewThreadView";
@@ -16,8 +19,9 @@ interface ReplyDraft {
 	body: string;
 }
 
-/** An open reply comment per task, kept in memory for this window so switching tasks and back loses nothing. */
-const drafts = new Map<string, ReplyDraft>();
+/** An open reply comment per chat: switching tasks or a restart loses nothing. */
+const drafts = unsentBox<ReplyDraft>("comment", ({ body }) => body);
+const draftKey = (chatKey: string) => unsentKey(chatKey, "comment");
 
 export function forgetReplyCommentDrafts(): void {
 	drafts.clear();
@@ -73,19 +77,23 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 	const reviewTask = useMemo(() => ({ id: owner, review: stored }), [owner, stored]);
 	const review = useTaskReview(reviewTask, projectId);
 	const send = useReviewSend(owner, projectId, review);
-	const [pending, setPending] = useState<string | null>(() => drafts.get(taskId)?.excerpt ?? null);
+	const [pending, setPending] = useState<string | null>(() => drafts.get(draftKey(taskId))?.excerpt ?? null);
+	const adopted = useAdoptions(draftKey(taskId));
+	useEffect(() => {
+		if (adopted) setPending(drafts.get(draftKey(taskId))?.excerpt ?? null);
+	}, [adopted, taskId]);
 	// Read by submit: a second submit before the re-render finds it spent and adds nothing.
 	const pendingRef = useRef<string | null>(null);
 	pendingRef.current = pending;
 	const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
 	const close = useCallback(() => {
-		drafts.delete(taskId);
+		drafts.delete(draftKey(taskId));
 		setPending(null);
 		composerInput.current?.focus();
 	}, [composerInput, taskId]);
 
 	const start = useCallback((excerpt: string) => {
-		drafts.set(taskId, { excerpt, body: "" });
+		drafts.set(draftKey(taskId), { excerpt, body: "" });
 		setPending(excerpt);
 	}, [taskId]);
 	const textMenu = useChatTextMenu({ taskId, scrollRef, onComment: start, onDiscuss });
@@ -96,8 +104,8 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 	}, { enabled: pending !== null || textMenu.isOpen, popup: textMenu.isOpen });
 
 	const keepDraftBody = useCallback((body: string) => {
-		const draft = drafts.get(taskId);
-		if (draft) draft.body = body;
+		const draft = drafts.get(draftKey(taskId));
+		if (draft && draft.body !== body) drafts.set(draftKey(taskId), { ...draft, body });
 	}, [taskId]);
 
 	const submit = (body: string, andSend: boolean) => {
@@ -141,11 +149,12 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 					{pending !== null && (
 						<div data-testid="reply-comment-composer">
 							<ReviewComposer
+								key={adopted}
 								anchorLabel=""
 								title={t("harness.replyCommentComposerTitle")}
 								placeholder={t("harness.replyCommentPlaceholder")}
 								context={<ReplyQuote text={pending} />}
-								initialValue={drafts.get(taskId)?.body}
+								initialValue={drafts.get(draftKey(taskId))?.body}
 								onTextChange={keepDraftBody}
 								onCancel={close}
 								onSubmit={(body) => submit(body, false)}

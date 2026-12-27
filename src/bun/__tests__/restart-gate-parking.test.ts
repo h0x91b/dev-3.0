@@ -23,7 +23,7 @@ let pages: Map<string, { typedAt: number | null; draft: boolean }>;
 function beat(id: string): void {
 	const page = pages.get(id)!;
 	const now = Date.now();
-	recordClientBeat({ clientId: id, visible: true, desktop: true, focused: true, inputIdleMs: 0, typingIdleMs: page.typedAt === null ? null : now - page.typedAt, unsentDraft: page.draft }, now);
+	recordClientBeat({ clientId: id, visible: true, desktop: true, focused: true, inputIdleMs: 0, typingIdleMs: page.typedAt === null ? null : now - page.typedAt, unsavedInput: page.draft }, now);
 }
 
 function act(id: string, draft = pages.get(id)?.draft ?? false): void {
