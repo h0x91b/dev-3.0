@@ -14,7 +14,7 @@ import {
 	type WatchTargetMemory,
 } from "../shared/task-watch-memory";
 import { getTaskTitle, parentTaskIdOf, type Project, type Task, type TaskStatus } from "../shared/types";
-import { formatTaskRef } from "../shared/task-refs";
+import { formatTaskRef, parseTaskHandle } from "../shared/task-refs";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, taskNotFoundError } from "./cli-socket/task-resolution";
 import { loadTaskWatchSnapshot, watchDependenciesFor, watchEventsFor } from "./task-watch-snapshot";
 import type { WatchDependency } from "../shared/task-watch-obligations";
@@ -42,6 +42,8 @@ export interface WatchRefs {
 	targetRef?: string;
 	/** Board a bare `seq:N` target resolves on; absent = search every board. */
 	targetProjectId?: string;
+	/** Bare `seq:N` targets and dependencies mean the parent's own board, and no other is searched. */
+	bareSeqOnParentBoard?: boolean;
 	/** The task whose agent asks (its worktree, or the native tool's own task). A write must come from the parent itself. */
 	requesterTaskId?: string;
 }
@@ -85,10 +87,20 @@ async function resolveParent(ref: string): Promise<{ project: Project; task: Tas
 	return found;
 }
 
-async function resolveTarget(refs: WatchRefs, parent: Task): Promise<{ project: Project; task: Task }> {
-	if (!refs.targetRef?.trim()) throw new WatchMemoryError("Name the watched task.");
-	const found = await resolveTaskFromParams({ taskId: refs.targetRef.trim(), ...(refs.targetProjectId ? { projectId: refs.targetProjectId } : {}) });
-	if (found.task.id === parent.id) throw new WatchMemoryError("A task cannot watch itself.");
+async function resolveOnParentBoard(seq: number, parentProject: Project): Promise<{ project: Project; task: Task }> {
+	const found = await resolveTaskAcrossProjects(`seq:${parentProject.id}/${seq}`);
+	if (!found) throw new WatchMemoryError(`No task seq:${seq} on this board. Name a task on another board as seq:<project>/${seq} or by its full id.`);
+	return found;
+}
+
+async function resolveTarget(refs: WatchRefs, parent: { project: Project; task: Task }): Promise<{ project: Project; task: Task }> {
+	const ref = refs.targetRef?.trim();
+	if (!ref) throw new WatchMemoryError("Name the watched task.");
+	const handle = refs.bareSeqOnParentBoard ? parseTaskHandle(ref) : null;
+	const found = handle && !handle.project
+		? await resolveOnParentBoard(handle.seq, parent.project)
+		: await resolveTaskFromParams({ taskId: ref, ...(refs.targetProjectId ? { projectId: refs.targetProjectId } : {}) });
+	if (found.task.id === parent.task.id) throw new WatchMemoryError("A task cannot watch itself.");
 	return found;
 }
 
@@ -128,7 +140,7 @@ export function toWatchMemoryOp(
 	}
 }
 
-async function resolveDependencies(op: WatchMemoryRequestOp, refs: WatchRefs, parent: Task): Promise<WatchTargetKey[] | null | undefined> {
+async function resolveDependencies(op: WatchMemoryRequestOp, refs: WatchRefs, parent: { project: Project; task: Task }): Promise<WatchTargetKey[] | null | undefined> {
 	if (op.kind !== "set" || !op.dependsOn) return op.kind === "set" ? op.dependsOn as null | undefined : undefined;
 	const keys: WatchTargetKey[] = [];
 	for (const targetRef of op.dependsOn) {
@@ -157,7 +169,7 @@ async function noticesOn(parentTaskId: string): Promise<boolean> {
 /** Read-only: the parent's record and overlay for one target. Reading acknowledges nothing. */
 export async function readWatchMemoryTarget(refs: WatchRefs, nowMs: number = Date.now()): Promise<WatchMemoryTargetView> {
 	const parent = await resolveParent(refs.parentRef);
-	const target = await resolveTarget(refs, parent.task);
+	const target = await resolveTarget(refs, parent);
 	const memory = await loadWatchMemory(parent.task.id);
 	const observed = await watchEventsFor(target.project, target.task);
 	const key = { projectId: target.project.id, taskId: target.task.id };
@@ -179,11 +191,11 @@ export async function applyWatchMemory(refs: WatchRefs, op: WatchMemoryRequestOp
 	if (refs.requesterTaskId && refs.requesterTaskId !== parent.task.id) {
 		throw new WatchMemoryError(`A task writes only its own watch memory; ${formatTaskRef(parent.task.seq)} is another task. Drop --parent.`);
 	}
-	const target = await resolveTarget(refs, parent.task);
+	const target = await resolveTarget(refs, parent);
 	const isChild = parentTaskIdOf(target.task) === parent.task.id;
 	const observed = await watchEventsFor(target.project, target.task);
 	const key = { projectId: target.project.id, taskId: target.task.id };
-	const dependsOn = await resolveDependencies(op, refs, parent.task);
+	const dependsOn = await resolveDependencies(op, refs, parent);
 	const result = await mutateWatchMemory(parent.task.id, key, toWatchMemoryOp(op, isChild, observed, dependsOn), nowMs, await closedTargets(parent.task.id));
 	const memory = await loadWatchMemory(parent.task.id);
 	return {
