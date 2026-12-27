@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { MessageOfferView, OfferBlockReason, OfferNotSentReason, OfferWaitReason } from "../../shared/message-offers";
+import type { MessageOfferView, OfferBlockReason, OfferWaitReason } from "../../shared/message-offers";
 import { offerCardKey } from "../../shared/waiting-cards";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
@@ -25,8 +25,10 @@ const BLOCKED: Record<OfferBlockReason, TranslationKey> = {
 	"approval-open": "messageOffer.blocked.approvalOpen",
 	"source-closed": "messageOffer.blocked.sourceClosed",
 };
-const NOT_SENT: Record<Exclude<OfferNotSentReason, "refused">, TranslationKey> = {
+const NOT_SENT: Record<Exclude<NonNullable<MessageOfferView["notSent"]>["reason"], "refused">, TranslationKey> = {
 	busy: "messageOffer.notSent.busy",
+	restart: "messageOffer.notSent.restart",
+	restarted: "messageOffer.notSent.restarted",
 	changed: "messageOffer.notSent.changed",
 	blocked: "messageOffer.notSent.blocked",
 	unreached: "messageOffer.notSent.unreached",

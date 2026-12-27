@@ -50,6 +50,8 @@ const messageOffer = {
 	"messageOffer.blocked.approvalOpen": "Não pode ser enviada agora: o agente espera sua resposta na tarefa.",
 	"messageOffer.blocked.sourceClosed": "Não pode ser enviada: esta tarefa está encerrada.",
 	"messageOffer.notSent.busy": "Não enviada: a tarefa estava ocupada. Tente de novo.",
+	"messageOffer.notSent.restart": "Não enviada: o dev3 está prestes a reiniciar. Envie depois da reinicialização.",
+	"messageOffer.notSent.restarted": "Não enviada: o dev3 estava prestes a reiniciar.",
 	"messageOffer.notSent.refused": "Não enviada: {detail}",
 	"messageOffer.notSent.changed": "Não enviada: a tarefa mudou nesse meio-tempo.",
 	"messageOffer.notSent.blocked": "Não enviada: a tarefa não podia receber mensagens naquele momento.",

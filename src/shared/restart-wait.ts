@@ -5,6 +5,12 @@
 
 import { harnessChatId, harnessOwnerTaskId } from "./harness-chats";
 
+/** The refusal of work that starts nothing until the restart is over: agents and logs read it as it is, a window in its own words. */
+export const RESTART_HELD_ERROR = "dev3 is about to restart, so nothing new starts. Try again after the restart, or cancel it.";
+
+/** Whether an RPC failed only because a restart is pending; the transport may wrap the text. */
+export const isRestartHeld = (error: unknown): boolean => String((error as Error | null)?.message ?? error).includes(RESTART_HELD_ERROR);
+
 /** Who asked for the restart. Every value is a restart of the dev3 process itself, never a plain quit. */
 export type RestartSource = "update" | "update-auto" | "update-cli" | "update-silent" | "move-to-applications";
 

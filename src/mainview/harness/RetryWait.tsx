@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isRestartHeld } from "../../shared/restart-wait";
 import type { HarnessRecovery } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -47,10 +48,14 @@ export function RetryWait({ projectId, taskId, recovery, wait, blocked, refresh 
 		setBusy(true);
 		setFailure("");
 		// A try may have begun by itself meanwhile: the conversation as the host has it says which.
-		const done = await call().catch(() => false);
+		let held = false;
+		const done = await call().catch((error) => {
+			held = isRestartHeld(error);
+			return false;
+		});
 		await refresh();
 		if (!mounted.current) return;
-		if (!done) setFailure(t("harness.waitUnchanged"));
+		if (!done) setFailure(t(held ? "harness.restartHeld" : "harness.waitUnchanged"));
 		setBusy(false);
 	};
 	const { runId, failure: cause } = recovery;

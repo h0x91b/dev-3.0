@@ -255,4 +255,26 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 		expect(sent.split("send button").length - 1).toBe(1);
 		expect(queued(p2, "t2")).toContain("send button");
 	});
+
+	it("tells the user's click on an inline task button that the restart refused it, never that the task was busy", async () => {
+		const { gate, conversations } = await waiting();
+		const { context } = await conversations.offerTarget(p2, t2);
+		const click = () => conversations.deliverOffer(p2, t2, "ship it", context);
+		await expect(click()).resolves.toEqual({ sent: false, reason: "restart" });
+		expect(queued(p2, "t2")).toEqual([]);
+
+		// The same offer goes once turns start again.
+		gate.cancel();
+		await expect(click()).resolves.toEqual({ sent: true, mode: "started" });
+		running.get("t2")!.finish();
+		await ended("t2");
+
+		// A task that is busy by itself keeps its own reason, until a restart is what holds it.
+		await conversations.compact(p2, t2, "");
+		const compacting = await conversations.offerTarget(p2, t2);
+		const late = () => conversations.deliverOffer(p2, t2, "and this", compacting.context);
+		await expect(late()).resolves.toEqual({ sent: false, reason: "busy" });
+		gate.requestRestart({ source: "update", perform: fakeUpdater() });
+		await expect(late()).resolves.toEqual({ sent: false, reason: "restart" });
+	});
 });

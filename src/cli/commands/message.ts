@@ -234,6 +234,7 @@ export async function handleMessage(
 			heldBehindPrompt?: boolean;
 			queuedForHarness?: boolean;
 			receiptKnown?: boolean;
+			restartPending?: boolean;
 			queuedInClaude?: boolean;
 			takenByClaude?: boolean;
 			resolution?: ReminderResolution;
@@ -259,6 +260,7 @@ export async function handleMessage(
 				messageId: data.messageId ?? null,
 				...(data.heldBehindPrompt ? { heldBehindPrompt: true } : {}),
 				...(data.queuedForHarness ? { queuedForHarness: true } : {}),
+				...(data.restartPending ? { restartPending: true } : {}),
 				...(data.queuedInClaude ? { queuedInClaude: true } : {}),
 				...(data.routedTo ? { routedTo: data.routedTo.ref } : {}),
 			})}\n`);
@@ -286,6 +288,13 @@ export async function handleMessage(
 			return;
 		}
 		if (data.queuedForHarness) {
+			if (data.restartPending) {
+				process.stdout.write(
+					`Message queued for task ${shortId}: dev3 is about to restart, so no new turn starts until then. ` +
+						`An idle agent gets it after the restart. Do not send it again.\n${reminderLine}`,
+				);
+				return;
+			}
 			if (data.receiptKnown) {
 				process.stdout.write(`Message queued for task ${shortId}. Do not send it again.\n${reminderLine}`);
 				return;

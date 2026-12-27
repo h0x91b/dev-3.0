@@ -14,6 +14,7 @@ import { hasChat, provenDev3Agent, senderIdentity, sendingChatId } from "../harn
 import { UNPROVEN_NOTE_ERROR, coordinatorReminderRequiredError, readReplyReminderParams, readResolveId } from "../../shared/reply-reminder";
 import { type ReplyReminderRequest, boundToItsAgent, ownNotes, replySenderOf } from "../reply-reminders";
 import type { AgentMessageSource, ReplySender, ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../../shared/types";
+import { restartGate } from "../restart-gate";
 import { type Handler, log, withSenderVariant } from "./shared";
 import { isFinished, keepReportForUser, reportRecipients, reportSender, reroutedText } from "./report-routing";
 import { formatTaskRefFor } from "../../shared/task-refs";
@@ -51,7 +52,9 @@ async function stampedSource(params: Record<string, unknown>, targetTaskId: stri
 /** Agents that read the full "queued" receipt in this run of dev3; the short one that follows says all they must do. */
 const toldAboutQueue = new Set<string>();
 
-function queueReceipt(source: AgentMessageSource | null): { queuedForHarness: true; receiptKnown?: true } {
+function queueReceipt(source: AgentMessageSource | null): { queuedForHarness: true; receiptKnown?: true; restartPending?: true } {
+	// Said every time: the short receipt would leave the sender expecting an answer now.
+	if (restartGate.refusesTurns()) return { queuedForHarness: true, restartPending: true };
 	const agent = source?.chatId ?? source?.agent?.agentProcess ?? (source?.dev3Agent ? "dev3" : null);
 	if (!source || !agent) return { queuedForHarness: true };
 	const key = `${source.taskId}:${agent}`;

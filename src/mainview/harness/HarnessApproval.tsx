@@ -3,6 +3,7 @@ import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, 
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
+import { errorText } from "./error-text";
 import { clockMinute } from "./StreamRow";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { APPROVAL_DECISION, DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW } from "./DecisionDock";
@@ -41,7 +42,7 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 		try {
 			await onDecide({ parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, run);
 		} catch (err) {
-			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+			setError(t("harness.sendFailed", { error: errorText(t, err) }));
 		} finally {
 			inFlight.current = false;
 			setSending(false);

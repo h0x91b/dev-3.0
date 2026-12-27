@@ -50,6 +50,7 @@ export function useMessageOffer(projectId: string, taskId: string, offerId: stri
 
 	const recipient = offer?.recipient;
 	const settled = offer?.state.kind === "sent" || offer?.state.kind === "typed" || offer?.state.kind === "unknown";
+	const restartRefused = offer?.notSent?.reason === "restart";
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const refresh = () => {
@@ -70,6 +71,7 @@ export function useMessageOffer(projectId: string, taskId: string, offerId: stri
 			if (id && (id === recipient?.taskId || taskId.startsWith(id))) refresh();
 		};
 		window.addEventListener("rpc:messageOfferChanged", onOffer);
+		if (restartRefused) window.addEventListener("rpc:restartWaitChanged", refresh);
 		if (recipient && !settled) {
 			window.addEventListener("rpc:harnessConversationEvent", onConversation);
 			window.addEventListener("rpc:taskUpdated", onTask);
@@ -78,11 +80,12 @@ export function useMessageOffer(projectId: string, taskId: string, offerId: stri
 		return () => {
 			clearTimeout(timer);
 			window.removeEventListener("rpc:messageOfferChanged", onOffer);
+			window.removeEventListener("rpc:restartWaitChanged", refresh);
 			window.removeEventListener("rpc:harnessConversationEvent", onConversation);
 			window.removeEventListener("rpc:taskUpdated", onTask);
 			window.removeEventListener("focus", refresh);
 		};
-	}, [load, offerId, taskId, recipient?.taskId, recipient?.conversationId, settled]);
+	}, [load, offerId, taskId, recipient?.taskId, recipient?.conversationId, settled, restartRefused]);
 
 	const send = useCallback(async () => {
 		if (inFlight.current) return;

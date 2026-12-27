@@ -50,6 +50,8 @@ const messageOffer = {
 	"messageOffer.blocked.approvalOpen": "Сейчас отправить нельзя: агент ждёт вашего ответа в самой задаче.",
 	"messageOffer.blocked.sourceClosed": "Отправить нельзя: эта задача закрыта.",
 	"messageOffer.notSent.busy": "Не отправлено: задача была занята. Попробуйте ещё раз.",
+	"messageOffer.notSent.restart": "Не отправлено: dev3 скоро перезапустится. Отправьте после перезапуска.",
+	"messageOffer.notSent.restarted": "Не отправлено: dev3 готовился к перезапуску.",
 	"messageOffer.notSent.refused": "Не отправлено: {detail}",
 	"messageOffer.notSent.changed": "Не отправлено: задача успела измениться.",
 	"messageOffer.notSent.blocked": "Не отправлено: в тот момент задача не принимала сообщения.",

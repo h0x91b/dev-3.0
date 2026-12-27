@@ -22,6 +22,7 @@ import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { deliverHarnessOffer } from "../rpc-handlers/harness-conversation";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
+import { restartGate } from "../restart-gate";
 import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock, terminalRoute } from "./recipient";
 import { type AttemptResult, claimAttempt, isOfferId, isPutAway, lastAttempt, type OfferTarget, putAway, readOffer, recentOffers, type StoredOffer, writeOffer, writeResult } from "./store";
 import { awaitSubmission } from "./submissions";
@@ -167,6 +168,7 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 	const now = settled ? null : await check(source, loaded);
 	const question = now?.questions.find((entry) => entry.id === offer.answers) ?? now?.questions[0];
 	const agent = task ? agentName(task, offer.target) : null;
+	const state = settled ?? now!.verdict;
 	return {
 		id: offer.id,
 		text: offer.text,
@@ -182,10 +184,10 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 			agent: agent && visibleApprovalText(agent),
 			...(offer.target.kind === "terminal" ? { terminal: task ? terminalRoute(task) : ("manual" as const) } : {}),
 		},
-		state: settled ?? now!.verdict,
+		state,
 		...(question ? { question: { text: clip(visibleApprovalText(question.text)), answers: question.id === offer.answers } } : {}),
 		...(now?.working && now.verdict.kind === "ready" ? { working: true as const } : {}),
-		...(last?.kind === "not-sent" ? { notSent: { reason: last.reason, ...(last.detail ? { detail: visibleApprovalText(last.detail) } : {}) } } : {}),
+		...(last?.kind === "not-sent" ? { notSent: { reason: last.reason === "restart" && !(state.kind === "ready" && restartGate.refusesTurns()) ? "restarted" : last.reason, ...(last.detail ? { detail: visibleApprovalText(last.detail) } : {}) } } : {}),
 	};
 }
 

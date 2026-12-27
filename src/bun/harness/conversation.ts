@@ -746,7 +746,7 @@ export interface ChatOfferTarget {
 }
 
 /** What became of a click on an inline task button; `sent: false` means nothing was sent. */
-export type OfferDelivery = { sent: true; mode: "started" | "steered" | "answered" } | { sent: false; reason: "changed" | "busy" | "approval" | "refused"; detail?: string };
+export type OfferDelivery = { sent: true; mode: "started" | "steered" | "answered" } | { sent: false; reason: "changed" | "busy" | "restart" | "approval" | "refused"; detail?: string };
 
 export interface HarnessTurnContext {
 	/** The user's profile topics, unless the label under answers is off. */
@@ -1502,7 +1502,8 @@ export class HarnessConversations {
 			}
 			const entry = this.turns.get(task.id);
 			if (entry) {
-				if (!this.takesSteers(entry) || moved(readLedger(dir))) return { sent: false, reason: "busy" };
+				if (!this.takesSteers(entry)) return { sent: false, reason: this.gate.refusesTurns() ? "restart" : "busy" };
+				if (moved(readLedger(dir))) return { sent: false, reason: "busy" };
 				await this.steer(project, task, text);
 				return { sent: true, mode: "steered" };
 			}
@@ -1515,7 +1516,8 @@ export class HarnessConversations {
 			return { sent: true, mode: "started" };
 		} catch (error) {
 			if (error instanceof OfferContextChangedError) return { sent: false, reason: "changed" };
-			if (error instanceof RestartSealedError || error instanceof HarnessTaskBusyError) return { sent: false, reason: "busy" };
+			if (error instanceof RestartSealedError) return { sent: false, reason: "restart" };
+			if (error instanceof HarnessTaskBusyError) return { sent: false, reason: "busy" };
 			// Nothing on disk took the text: it was refused whole. Otherwise nobody can say, and it must not go twice.
 			const untouched = !moved(readLedger(dir)) && this.waiting(project, task).every((message) => before.has(message.id));
 			if (!untouched) throw error;

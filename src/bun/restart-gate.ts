@@ -12,7 +12,7 @@
  */
 import { createLogger } from "./logger";
 import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
-import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
+import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, RESTART_HELD_ERROR, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
 
@@ -43,7 +43,7 @@ export interface Lease {
 /** Thrown by work refused because a restart runs, or a person asked for one that waits. Callers queue what they can. */
 export class RestartSealedError extends Error {
 	constructor() {
-		super("dev3 is about to restart, so nothing new starts. Try again after the restart, or cancel it.");
+		super(RESTART_HELD_ERROR);
 		this.name = "RestartSealedError";
 	}
 }

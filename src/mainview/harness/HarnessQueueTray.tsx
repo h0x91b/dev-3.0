@@ -3,6 +3,7 @@ import type { HarnessQueue, HarnessQueueItem } from "../../shared/harness-conver
 import { type TFunction, type TranslationKey, useT } from "../i18n";
 import { matchesShortcut } from "../keymap";
 import { api } from "../rpc";
+import { errorText } from "./error-text";
 import { SpeakerBadge } from "./StreamRow";
 import { HarnessIcon } from "./HarnessIcon";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
@@ -190,7 +191,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 
 	if (items.length === 0) return null;
 
-	const fail = (key: TranslationKey) => (err: unknown) => onError(t(key, { error: String((err as Error)?.message ?? err) }));
+	const fail = (key: TranslationKey) => (err: unknown) => onError(t(key, { error: errorText(t, err) }));
 	const params = { projectId, taskId };
 
 	const move = (ids: string[], moved: string) => {
