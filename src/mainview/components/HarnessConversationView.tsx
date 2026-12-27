@@ -5,7 +5,7 @@ import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
+import { ApprovalCard, approvalHeading, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -1462,9 +1462,10 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
 	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
 	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
+	const waitingApprovalHeading = waitingApproval?.folder ? approvalHeading(t, waitingApproval) : null;
 	useEffect(() => {
-		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
-	}, [waitingApprovalId, waitingApprovalCall, t]);
+		if (waitingApprovalId) setAnnouncement(waitingApprovalHeading ?? t("harness.approvalAnnounce", { call: waitingApprovalCall }));
+	}, [waitingApprovalId, waitingApprovalCall, waitingApprovalHeading, t]);
 
 	const payment = readyConversation?.composer.payment ?? null;
 	const paymentAsked = payment && !payment.declined ? harnessAccountText(t, readyConversation?.composer.accounts?.find((account) => account.id === payment.accountId) ?? payment, payment.provider) : null;
@@ -1626,7 +1627,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	escapeStops.current = running !== null && !decisionOpen;
 	const decisions: DockedDecision[] = [
 		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
-		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: approvalHeading(t, dockedApproval), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
 		...taskApprovals.map((asked) => ({
 			key: taskApprovalDecision(asked),
 			label: asked.task.title,

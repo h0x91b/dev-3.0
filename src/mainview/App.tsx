@@ -13,6 +13,7 @@ import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTur
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
+import { attentionText } from "./attention-text";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
@@ -2514,11 +2515,11 @@ function App() {
 			const detail = (e as CustomEvent).detail as WebNotificationDetail;
 			if (!detail?.body) return;
 			if (isProjectSilencedForDisplay(detail.projectId)) return;
-			showWebNotificationOrToast(detail, openTaskFromNotification);
+			showWebNotificationOrToast({ ...detail, body: attentionText(t, detail.body) }, openTaskFromNotification);
 		}
 		window.addEventListener("rpc:webNotification", onWebNotification);
 		return () => window.removeEventListener("rpc:webNotification", onWebNotification);
-	}, [openTaskFromNotification]);
+	}, [openTaskFromNotification, t]);
 
 	// Listen for port scan updates
 	useEffect(() => {

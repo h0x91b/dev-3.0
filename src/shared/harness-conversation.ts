@@ -542,6 +542,18 @@ export interface HarnessParkedCall {
 export interface HarnessApprovalCall extends HarnessParkedCall {
 	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
 	detail: string | null;
+	/** The file it writes, in a plain folder: the card then asks in plain words. */
+	file?: HarnessApprovalFile;
+}
+
+/** Exactly one of `content`, the whole new text, and `edits`. */
+export interface HarnessApprovalFile {
+	/** From the folder, or in full when `outside`. */
+	path: string;
+	exists: boolean;
+	outside?: true;
+	content?: string;
+	edits?: { before: string; after: string }[];
 }
 
 /** A batch the agent's last turn parked, waiting for the user. */
@@ -557,6 +569,8 @@ export interface HarnessApproval {
 	live?: { until: string };
 	/** Asked by a subagent (H9), whether or not its parent's turn still runs: unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
 	subagent?: { id: string; label: string };
+	/** The task works right in this folder of the user's. */
+	folder?: string;
 }
 
 /** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */

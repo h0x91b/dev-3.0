@@ -1,3 +1,4 @@
+import { attentionText } from "../attention-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TaskRefText } from "./TaskRefText";
 import { toast } from "../toast";
@@ -55,7 +56,7 @@ function TerminalPreviewPopover({
 	agents,
 }: TerminalPreviewPopoverProps) {
 	const t = useT();
-	const reasons = (attentionReasons ?? []).map((r) => r.trim()).filter(Boolean);
+	const reasons = (attentionReasons ?? []).map((r) => attentionText(t, r.trim())).filter(Boolean);
 	const hasReason = reasons.length > 0;
 	const [editing, setEditing] = useState(false);
 	const [value, setValue] = useState("");

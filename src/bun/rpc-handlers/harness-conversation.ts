@@ -18,12 +18,13 @@ import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import { inPlainWords } from "../plain-approval";
 import type { CoordinatorJob, GivenJob } from "../../shared/coordinator-jobs";
 import type { TaskApproval } from "../../shared/task-approvals";
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
-import { ACTIVE_STATUSES, getTaskTitle, type HarnessSkillList, type Project, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, getTaskTitle, taskUsesWorktree, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
@@ -272,6 +273,10 @@ const defaultDeps: ConversationDeps = {
 		return paths ? bundledVersionOf(paths.chunkPath) : null;
 	},
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
+	readApproval: (project, task, approval) => {
+		const { name, kind, gitWorkflow } = project as Project;
+		return task.worktreePath && !taskUsesWorktree({ kind, gitWorkflow }, task as Task) ? inPlainWords(approval, { path: task.worktreePath, name }) : approval;
+	},
 	workBeside: ({ taskId }, work) => noteBackgroundWork(taskId, work, getPushMessage()),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
