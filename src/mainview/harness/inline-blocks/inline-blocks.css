@@ -284,17 +284,27 @@
 	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
 	overscroll-behavior-x: contain;
 }
-.dev3-ui.dev3-block table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); overflow-wrap: normal; }
+.dev3-ui.dev3-block table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); overflow-wrap: normal; }
 .dev3-ui.dev3-block caption { padding: 10px 14px 0; caption-side: top; color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); text-align: start; }
 .dev3-ui.dev3-block :is(th, td) { max-width: 22rem; padding: 8px 14px; text-align: start; vertical-align: top; }
-.dev3-ui.dev3-block th { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 600; white-space: nowrap; }
+.dev3-ui.dev3-block th { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 600; }
 .dev3-ui.dev3-block thead th { border-bottom: 1px solid rgb(var(--dev3-border) / .8); }
 .dev3-ui.dev3-block tbody tr + tr > :is(td, th), .dev3-ui.dev3-block tfoot tr > :is(td, th) { border-top: 1px solid rgb(var(--dev3-border) / .45); }
 .dev3-ui.dev3-block tbody th { color: rgb(var(--dev3-text-primary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); font-weight: 600; }
-.dev3-ui.dev3-block :is(th, td).num { text-align: end; white-space: nowrap; }
-/* A cell's code and numbers keep their width; a table too wide for the column scrolls in its frame. */
-.dev3-ui.dev3-block :is(th, td) code { overflow-wrap: normal; white-space: nowrap; }
-.dev3-ui.dev3-block :is(th, td):has(code) { max-width: none; }
+.dev3-ui.dev3-block :is(th, td).num { text-align: end; }
+/* As in a reply table: a short value never breaks, prose wraps down to a floor, and only then does the frame scroll.
+   Never `nowrap` on a cell that has a `max-width`: the column stops there and the text runs on over the next one. */
+.dev3-ui.dev3-block :is(th, td)[data-short] { max-width: none; white-space: nowrap; }
+.dev3-ui.dev3-block :is(th, td):not([data-short]) { min-width: 7.5rem; }
+.dev3-ui.dev3-block :is(th, td)[data-long-word] { min-width: 11rem; overflow-wrap: anywhere; }
+.dev3-ui.dev3-block :is(th, td) code { overflow-wrap: inherit; }
+.dev3-ui.dev3-block :is(th, td) pre { white-space: pre-wrap; overflow-wrap: break-word; }
+.dev3-ui.dev3-block :is(th, td):not([data-short]) :is(.pill, .status, .dev3-block-link-host) { white-space: normal; }
+/* Block, not grid: WebKit keeps the row height of a grid in a cell when the column gets narrower, and facts side by side do not fit one. */
+.dev3-ui.dev3-block :is(th, td) :is(ul.checklist, ol.steps, dl.kv) { display: block; }
+.dev3-ui.dev3-block :is(th, td) dl.kv > dd { padding-top: 0; border-top: 0; }
+.dev3-ui.dev3-block :is(th, td) :is(.checklist, .steps) > li + li { margin-top: 7px; }
+.dev3-ui.dev3-block :is(th, td):has(code) { max-width: 72ch; }
 .dev3-ui.dev3-block :is(th, td).pick { background: rgb(var(--dev3-accent) / .07); }
 .dev3-ui.dev3-block thead :is(th).pick { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); }
 .dev3-ui.dev3-block td.good { color: rgb(var(--dev3-success)); }

@@ -3,6 +3,7 @@ import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "stream
 import { HarnessIcon } from "../HarnessIcon";
 import { useLocale, useT } from "../../i18n";
 import { TaskRefLink } from "../../components/TaskRefText";
+import { cellTextAttrs } from "../../components/pr-review/table-cells";
 import { refUri } from "../../../shared/task-refs";
 import { MAX_BLOCK_SOURCE_CHARS, sanitizeBlock, type BlockNode } from "./sanitize";
 import { INLINE_BLOCK_LANGUAGE } from "./language";
@@ -51,6 +52,12 @@ function inMediaRun(nodes: BlockNode[], index: number): boolean {
 	return isMedia(nodes[before]);
 }
 
+function blockText(node: BlockNode): string {
+	if (node.kind === "text") return node.text;
+	if (node.kind === "ref") return refUri(node.ref);
+	return node.kind === "element" ? `${node.children.map(blockText).join("")}${node.linkHost ? ` ${node.linkHost}` : ""}` : "";
+}
+
 function renderNodes(nodes: BlockNode[], list?: ListStyle): ReactNode[] {
 	return nodes.map((node, index) => {
 		if (node.kind === "text") return node.text;
@@ -59,6 +66,7 @@ function renderNodes(nodes: BlockNode[], list?: ListStyle): ReactNode[] {
 		const { tag, attrs, children, linkHost } = node;
 		const props: Record<string, unknown> = { key: index, ...attrs };
 		if (tag === "a") Object.assign(props, { target: "_blank", rel: "noopener noreferrer" });
+		if (tag === "td" || tag === "th") Object.assign(props, cellTextAttrs(blockText(node)));
 		const listStyle = attrs.className?.split(" ").find((token) => token === "checklist" || token === "steps");
 		const kids = renderNodes(children, listStyle);
 		if (tag === "li" && list) kids.unshift(<ListMark key="mark" style={list} classes={attrs.className} />);
