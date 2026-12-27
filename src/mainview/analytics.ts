@@ -9,6 +9,7 @@ import { countryForTimezone, currentTimezone } from "../shared/timezone-country"
 import type { Route } from "./state";
 import { api } from "./rpc";
 import { redactPaths } from "../shared/redact-paths";
+import { agentTelemetryId } from "../shared/telemetry-agent";
 import { telemetryEnabled } from "./telemetry";
 import { randomUUID } from "./uuid";
 
@@ -80,21 +81,6 @@ export function analyticsVersion(appVersion: string, buildChannel: string | unde
 	if (channel === "dev") return "dev";
 	if (channel === "stable") return appVersion;
 	return `${channel}-${appVersion}`;
-}
-
-// Agents registered by the app (App.tsx) so events like `task_moved` can carry
-// a human-readable agent name without threading the agents list everywhere.
-let knownAgents: CodingAgent[] = [];
-
-/** Register the current agent list so analytics can resolve agent names by id. */
-export function registerAgents(agents: CodingAgent[]): void {
-	knownAgents = agents;
-}
-
-/** Resolve an agent's display name from its id, "unknown" if not found/null. */
-export function agentNameFromId(agentId: string | null | undefined): string {
-	if (!agentId) return "unknown";
-	return knownAgents.find((a) => a.id === agentId)?.name ?? "unknown";
 }
 
 /** Erase the IP the removed geolocation lookup used to cache on this machine. */
@@ -507,7 +493,7 @@ export function trackDiffView(): void {
  * Track a single agent launch ("which agents are people using right now").
  *
  * Fires one `agent_launched` event per agent instance started, carrying just
- * the agent name and the permission mode so GA4 can break usage down by those.
+ * the agent's telemetry id and the permission mode so GA4 can break usage down by those.
  *
  * `agentId`/`configId` may be null — the caller's default-resolution mirrors
  * the launch path, so we resolve the same fallbacks here (default agent →
@@ -532,7 +518,7 @@ export function trackAgentLaunched(
 		: null;
 
 	trackEvent("agent_launched", {
-		agent_name: agent?.name ?? "unknown",
+		agent_name: agentTelemetryId(agent?.id),
 		permission_mode: config?.permissionMode ?? "default",
 	});
 }

@@ -65,7 +65,7 @@ function gaHits(fetchMock: ReturnType<typeof vi.fn>) {
 		.map((c) => JSON.parse((c[1] as { body: string }).body));
 }
 
-describe("the user's IP never leaves the machine", () => {
+describe("what never leaves the machine", () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
@@ -90,6 +90,17 @@ describe("the user's IP never leaves the machine", () => {
 
 		const hosts = fetchMock.mock.calls.map((c) => String(c[0]));
 		expect(hosts.every((url) => url.startsWith("https://www.google-analytics.com/"))).toBe(true);
+	});
+
+	it("sends an agent as its built-in id or `custom`, never by a name the user typed", () => {
+		initAnalytics("1.0.0");
+		fetchMock.mockClear();
+		const agent = (id: string) => ({ id, name: "SECRET project bot", baseCommand: "x", configurations: [] });
+		const agents = [agent("SECRET-id"), agent("builtin-claude")];
+		for (const { id } of agents) trackAgentLaunched(agents, id, null);
+		const bodies = gaHits(fetchMock);
+		expect(bodies.map((body) => body.events[0].params.agent_name)).toEqual(["custom", "builtin-claude"]);
+		expect(JSON.stringify(bodies)).not.toContain("SECRET");
 	});
 
 	it("sends no ip_override field to GA", async () => {

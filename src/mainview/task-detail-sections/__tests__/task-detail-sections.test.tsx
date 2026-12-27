@@ -20,7 +20,7 @@ vi.mock("../../rpc", () => ({
 		},
 	},
 }));
-vi.mock("../../analytics", () => ({ trackEvent: vi.fn(), agentNameFromId: vi.fn(() => "unknown") }));
+vi.mock("../../analytics", () => ({ trackEvent: vi.fn() }));
 
 const project = { id: "p1", name: "P", path: "/p", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "2025-01-01T00:00:00Z" } as Project;
 const task = {

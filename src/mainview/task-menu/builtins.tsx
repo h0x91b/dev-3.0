@@ -7,7 +7,8 @@ import type { BuiltinPlugin } from "../plugins/runtime";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
 import { toast } from "../toast";
-import { trackEvent, agentNameFromId } from "../analytics";
+import { trackEvent } from "../analytics";
+import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { messageNamingTask, taskIdentityInfo } from "../utils/taskDialogInfo";
 import { formatBytes } from "../utils/formatBytes";
@@ -64,8 +65,8 @@ async function moveToCustomColumn({ task, project, dispatch, t }: TaskMenuScope,
 		dispatch({ type: "updateTask", task: updated });
 		trackEvent("task_moved", {
 			from_status: task.status,
-			to_status: `custom:${customColumnId}`,
-			agent_name: agentNameFromId(task.agentId),
+			to_status: "custom",
+			agent_name: agentTelemetryId(task.agentId),
 		});
 	} catch (err) {
 		toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
@@ -76,7 +77,7 @@ async function moveToProject({ task, project, dispatch, t }: TaskMenuScope, targ
 	try {
 		await api.request.moveTaskToProject({ taskId: task.id, fromProjectId: project.id, toProjectId: target.id });
 		dispatch({ type: "removeTask", taskId: task.id });
-		trackEvent("task_moved_to_project", { from_project_id: project.id, to_project_id: target.id });
+		trackEvent("task_moved_to_project");
 		toast.success(t("task.movedToProject", { project: target.name }));
 	} catch (err) {
 		toast.error(t("task.failedMoveToProject", { error: String(err) }), { taskId: task.id });
@@ -386,7 +387,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 			try {
 				await api.request.deleteTask({ taskId: task.id, projectId: project.id });
 				dispatch({ type: "removeTask", taskId: task.id });
-				trackEvent("task_deleted", { project_id: project.id });
+				trackEvent("task_deleted");
 			} catch (err) {
 				toast.error(t("task.failedDelete", { error: String(err) }), { taskId: task.id });
 			}

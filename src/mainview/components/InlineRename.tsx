@@ -56,7 +56,7 @@ export default function InlineRename({
 		try {
 			const updated = await api.request.renameTask({ taskId, projectId, customTitle: trimmed });
 			if (dispatch) dispatch({ type: "updateTask", task: updated });
-			trackEvent("task_renamed", { project_id: projectId });
+			trackEvent("task_renamed");
 			setEditing(false);
 		} catch (err) {
 			toast.error(t("task.failedRename", { error: String(err) }), { taskId });

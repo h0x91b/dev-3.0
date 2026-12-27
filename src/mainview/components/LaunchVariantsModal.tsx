@@ -325,7 +325,7 @@ function LaunchVariantsModal({
 				// First element is the updated source task, rest are new attempts
 				const [updatedSource, ...newAttempts] = result;
 				dispatch({ type: "addAttempts", sourceTaskId: task.id, newAttempts, updatedSource });
-				trackEvent("task_add_attempts", { project_id: project.id, attempt_count: newAttempts.length });
+				trackEvent("task_add_attempts", { attempt_count: newAttempts.length });
 				posthog.capture("task_add_attempts", { attempt_count: newAttempts.length });
 				for (const variant of variants) {
 					trackAgentLaunched(agents, variant.agentId, variant.configId);
@@ -338,7 +338,7 @@ function LaunchVariantsModal({
 					variants,
 				});
 				dispatch({ type: "spawnVariants", sourceTaskId: task.id, variants: resultTasks });
-				trackEvent("task_spawned", { project_id: project.id, variant_count: resultTasks.length });
+				trackEvent("task_spawned", { variant_count: resultTasks.length });
 				posthog.capture("task_spawned", { variant_count: resultTasks.length, target_status: targetStatus });
 				for (const variant of variants) {
 					trackAgentLaunched(agents, variant.agentId, variant.configId);
@@ -373,7 +373,6 @@ function LaunchVariantsModal({
 			});
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("task_launch_scheduled", {
-				project_id: project.id,
 				variant_count: variants.length,
 				delay_ms: delayMs,
 				schedule_mode: scheduleMode,

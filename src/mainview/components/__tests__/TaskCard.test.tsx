@@ -51,7 +51,6 @@ vi.mock("../../rpc", () => ({
 
 vi.mock("../../analytics", () => ({
 	trackEvent: vi.fn(),
-	agentNameFromId: vi.fn(() => "unknown"),
 }));
 
 vi.mock("../../utils/confirmTaskCompletion", () => ({
@@ -650,7 +649,7 @@ describe("TaskCard", () => {
 
 			await waitFor(() => {
 				expect(dispatch).toHaveBeenCalledWith({ type: "removeTask", taskId: "t1" });
-				expect(mockedTrackEvent).toHaveBeenCalledWith("task_deleted", { project_id: "p1" });
+				expect(mockedTrackEvent).toHaveBeenCalledWith("task_deleted");
 			});
 		});
 	});

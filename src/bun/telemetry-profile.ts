@@ -19,6 +19,7 @@ import { detectRosetta } from "./rosetta";
 import { resolveInstallMethod } from "./self-update";
 import { resolveInstallDate } from "./install-date";
 import { createLogger } from "./logger";
+import { agentTelemetryId } from "../shared/telemetry-agent";
 import {
 	cpuArchLabel,
 	daysSince,
@@ -42,14 +43,14 @@ async function safe<T>(what: string, fn: () => Promise<T> | T, fallback: T): Pro
 	}
 }
 
-/** Name of the agent preset new tasks launch with, resolved the way a launch resolves it. */
-async function resolveDefaultAgentName(): Promise<string> {
+/** The agent preset new tasks launch with, resolved the way a launch resolves it. */
+async function resolveDefaultAgentId(): Promise<string> {
 	const [settings, agents] = await Promise.all([loadSettings(), getAllAgents()]);
 	const agent =
 		agents.find((a) => a.id === settings.defaultAgentId) ??
 		agents.find((a) => a.isDefault) ??
 		agents[0];
-	return agent?.name ?? UNKNOWN;
+	return agentTelemetryId(agent?.id);
 }
 
 /** Projects and their tasks, counted across real and virtual boards. */
@@ -75,7 +76,7 @@ function resolveTerminalBackend(): string {
 export async function collectTelemetryProfile(nowMs: number = Date.now()): Promise<TelemetryProfile> {
 	const [counts, defaultAgent, terminalBackend, installedAt] = await Promise.all([
 		safe("project/task counts", countProjectsAndTasks, { projects: 0, tasks: 0 }),
-		safe("default agent", resolveDefaultAgentName, UNKNOWN),
+		safe("default agent", resolveDefaultAgentId, UNKNOWN),
 		safe("terminal backend", () => resolveTerminalBackend(), UNKNOWN),
 		safe("install date", () => resolveInstallDate(nowMs), nowMs),
 	]);

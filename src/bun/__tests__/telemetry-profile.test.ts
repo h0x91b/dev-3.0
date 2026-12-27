@@ -80,8 +80,10 @@ describe("collectTelemetryProfile", () => {
 	});
 
 	// The telemetry contract: names, paths and titles never leave the machine.
-	it("leaks no project name, path or task title into the profile", async () => {
+	it("leaks no project name, path, task title or typed agent name into the profile", async () => {
+		mocks.getAllAgents.mockResolvedValue([{ id: "a1", name: "typed-name", isDefault: true }]);
 		const serialized = JSON.stringify(await collectTelemetryProfile(NOW));
+		expect(serialized).not.toContain("typed-name");
 		expect(serialized).not.toContain("name-of-");
 		expect(serialized).not.toContain("/secret/");
 		expect(serialized).not.toContain("secret");
