@@ -13,6 +13,7 @@ Decisions about questions and coordinators were drawn from one user's own habits
 - **Opt-out.** Nothing is counted while telemetry is off, and days kept from before are deleted. `telemetryEnabled()` is asked before the take and before each event.
 - **PostHog, not GA4.** GA4 shows a custom parameter only after someone registers it, and allows 25 per event.
 - **A message** is one the user sent to an agent, a dev3 button that writes for him included. A task's first description and an edit of a sent message are not counted. A terminal counts only what the prompt hook proves to be the user's.
+- **Talk about a passage of a reply** is counted by where it was written: `discussions_started` beside the text, `chat_comments` sent to the chat. Follow-ups are not, a repeated send neither. It is the baseline for the menu that offers both.
 
 ## Risks
 

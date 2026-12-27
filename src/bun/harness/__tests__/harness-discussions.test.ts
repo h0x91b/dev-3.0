@@ -136,7 +136,8 @@ describe("discussions in a conversation", () => {
 	it("opens one thread per message id, wakes an idle agent with it, and shows the answer there", async () => {
 		const id = randomUUID();
 		const [first, second] = await Promise.all([open("Why 30?", id), open("Why 30?", id)]);
-		expect(first).toEqual(second);
+		expect(first.discussionId).toBe(second.discussionId);
+		expect([first, second].filter(({ started }) => started)).toHaveLength(1);
 		await running();
 		expect(requests[0].prompt).toContain(`[dev3] Discussion ${first.discussionId}`);
 		expect(requests[0].prompt).toContain("> 30-second timeout");
