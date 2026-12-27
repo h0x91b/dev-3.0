@@ -305,19 +305,20 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		} else {
 			const found = "id" in record && record.type.startsWith("discussion-") ? threads.get(resolve(record.id)) : undefined;
 			if (!found) continue;
-			const thread = record.type === "discussion-notice" || record.type === "discussion-replied" || record.type === "discussion-resolved" || record.type === "discussion-read" ? writable(found.id) : found;
 			if (record.type === "discussion-message") say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
 			else if (record.type === "discussion-notice") {
-				const message = thread.messages.find((each) => each.id === record.messageId);
+				const message = writable(found.id).messages.find((each) => each.id === record.messageId);
 				if (message && own(message) && !message.answered) message.notice = record.notice;
 			} else if (record.type === "discussion-replied") {
 				const id = discussionAnswerId(record.runId, record.toolCallId);
-				if (thread.messages.some((each) => each.id === id)) continue;
+				if (found.messages.some((each) => each.id === id)) continue;
+				const thread = writable(found.id);
 				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
 				thread.messages.push({ id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
 			} else if (record.type === "discussion-read") {
-				if (record.to > (thread.readTo ?? "")) thread.readTo = record.to;
+				if (record.to > (found.readTo ?? "")) writable(found.id).readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
+				const thread = writable(found.id);
 				delete thread.resolvedBy;
 				if (record.resolved) {
 					thread.resolvedAt = record.at;
