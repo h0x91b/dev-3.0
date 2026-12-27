@@ -8,6 +8,8 @@ export type WheelStep = [dy: number, phase: "none" | "began" | "changed" | "ende
 export interface Browser {
 	eval<T = unknown>(js: string): Promise<T>;
 	wheel(steps: WheelStep[]): Promise<void>;
+	/** Where the pointer rests for the wheel. */
+	aim(x: number, y: number): void;
 	/** Presses at one point of the page, moves along the others and lets go. */
 	drag(points: [number, number][]): Promise<void>;
 	shot(path: string): Promise<void>;
@@ -20,6 +22,9 @@ export interface Size {
 	width: number;
 	height: number;
 }
+
+/** px per second a synthetic finger moves at. */
+export const TOUCH_SPEED = 4000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -66,9 +71,10 @@ export async function openWebKit(url: string, size: Size): Promise<Browser> {
 		child.stdin.flush();
 	});
 	await send({ do: "open", url });
-	const x = size.width / 2;
-	const y = size.height / 3;
+	let x = size.width / 2;
+	let y = size.height / 3;
 	return {
+		aim: (toX, toY) => void ([x, y] = [toX, toY]),
 		eval: (js) => send({ do: "eval", js: `return await (async () => { ${js} })()` }),
 		wheel: (steps) => send({ do: "wheel", steps, x, y }),
 		async drag(points) {
@@ -99,14 +105,15 @@ export async function openChromium(url: string, size: Size, touch = false): Prom
 	const page = await context.newPage();
 	const cdp = await context.newCDPSession(page);
 	await page.goto(url);
-	const x = size.width / 2;
-	const y = size.height / 3;
+	let x = size.width / 2;
+	let y = size.height / 3;
 	return {
+		aim: (toX, toY) => void ([x, y] = [toX, toY]),
 		eval: (js) => page.evaluate(`(async () => { ${js} })()`),
 		async wheel(steps) {
 			if (touch) {
 				const distance = steps.reduce((sum, [dy]) => sum + dy, 0);
-				await cdp.send("Input.synthesizeScrollGesture", { x, y: distance > 0 ? size.height * 0.25 : size.height * 0.6, yDistance: Math.round(distance), speed: 4000, gestureSourceType: "touch", preventFling: false });
+				await cdp.send("Input.synthesizeScrollGesture", { x, y, yDistance: Math.round(distance), speed: TOUCH_SPEED, gestureSourceType: "touch", preventFling: false });
 				return;
 			}
 			await page.mouse.move(x, y);

@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { type Browser, flick, openChromium, openWebKit } from "./browsers";
+import { type Browser, flick, openChromium, openWebKit, TOUCH_SPEED } from "./browsers";
 import { recorder, type Frame, type Trace } from "./recorder";
 
 const { values: args } = parseArgs({ options: { browser: { type: "string", default: "webkit" }, scenario: { type: "string", default: "slow,normal,fast,down,keys,bar,arrows,search" }, width: { type: "string", default: "1280" }, height: { type: "string", default: "860" }, touch: { type: "boolean", default: false }, out: { type: "string" }, shots: { type: "string" }, film: { type: "string" }, task: { type: "string", default: "Long synthetic" } } });
@@ -34,6 +34,12 @@ export interface Result {
 	nodes: number;
 }
 
+function note(result: Result, extra: number): void {
+	if (Math.abs(extra) > Math.abs(result.worst)) result.worst = extra;
+	if (Math.abs(extra) >= 2) result.jumps++;
+	result.moved += Math.abs(extra);
+}
+
 function judge(scenario: string, { frames, turns, nodes }: Trace): Result {
 	let pending = 0;
 	let still = 0;
@@ -48,10 +54,14 @@ function judge(scenario: string, { frames, turns, nodes }: Trace): Result {
 		const extra = Math.abs(move - frame.input) <= 1 ? 0 : move < low - 1 ? move - low : move > high + 1 ? move - high : 0;
 		frame.extra = extra;
 		pending -= move - extra;
-		if (Math.abs(extra) > Math.abs(result.worst)) result.worst = extra;
-		if (Math.abs(extra) >= 2) result.jumps++;
-		result.moved += Math.abs(extra);
 		result.distance += Math.abs(move);
+		// A finger's scroll says nothing of its input: what goes backwards, or faster than it can, is a jump.
+		if (args.touch) {
+			const most = i ? (Math.max(34, frame.at - frames[i - 1].at) / 1000) * TOUCH_SPEED * 2 + 20 : 0;
+			const forward = scenario === "down" ? -move : move;
+			frame.extra = forward < -1 ? move : forward > most ? move - Math.sign(move) * most : 0;
+		}
+		note(result, frame.extra);
 		const gap = i ? frame.at - frames[i - 1].at : 0;
 		result.frame = Math.max(result.frame, gap);
 		still = Math.abs(frame.input) > 2 && Math.abs(pending) > 30 && Math.abs(move) < 1 ? still + gap : 0;
@@ -84,6 +94,7 @@ async function main() {
 		const opened = await browser.eval<{ first: number; steady: number; rows: number; screens: number; replies: number }>(`${recorder}; return await window.__chatScroll.open(${JSON.stringify(args.task)})`);
 		console.log("open", JSON.stringify(opened));
 		await sleep(1500);
+		browser.aim(...(await browser.eval<[number, number]>("return window.__chatScroll.middle()")));
 		console.log("settled", JSON.stringify(await browser.eval("return window.__chatScroll.size()")));
 		const back = async (speed: number, flicks: number, rest: number, target: number, sign = 1) => {
 			for (let i = 0; i < flicks; i++) {

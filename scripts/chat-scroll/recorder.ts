@@ -67,7 +67,7 @@ window.__chatScroll = (() => {
 		const began = performance.now();
 		let edges = '';
 		const tick = () => {
-			if (!running) return;
+			if (!running) { observer.disconnect(); probe.remove(); return; }
 			const top = now(line);
 			const rows = el.querySelectorAll('[data-entry-id]');
 			const ends = (rows[0]?.getAttribute('data-entry-id') ?? '') + (rows[rows.length - 1]?.getAttribute('data-entry-id') ?? '');
@@ -78,10 +78,13 @@ window.__chatScroll = (() => {
 			line = pick(el);
 			next();
 		};
-		// Right after the frame is laid out and painted: earlier, a size observer has not yet put a change right.
-		const painted = new MessageChannel();
-		painted.port1.onmessage = tick;
-		const next = () => requestAnimationFrame(() => painted.port2.postMessage(0));
+		// Each frame as it is painted: a size observer made last hears of its box after the chat's own put the frame right.
+		const probe = document.createElement('i');
+		probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden';
+		document.body.append(probe);
+		const observer = new ResizeObserver(tick);
+		observer.observe(probe);
+		const next = () => requestAnimationFrame(() => { probe.style.width = probe.style.width === '1px' ? '2px' : '1px'; });
 		next();
 	};
 	return {
@@ -99,9 +102,12 @@ window.__chatScroll = (() => {
 			return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, screens: +(el.scrollHeight / el.clientHeight).toFixed(1), rows: el.querySelectorAll('[data-entry-id]').length, messages: text.length, nodes: el.querySelectorAll('*').length };
 		},
 		async open(title) {
-			const card = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.includes(title));
+			const find = () => [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.includes(title));
+			while (!find()) await wait(200);
+			const card = find();
 			const from = performance.now();
 			card.click();
+			for (const button of document.querySelectorAll('button')) if (button.textContent.trim() === 'Got it') button.click();
 			while (!scroller()?.querySelector('[data-entry-id]')) await new Promise((resolve) => requestAnimationFrame(resolve));
 			const first = performance.now() - from;
 			let height = -1;
@@ -123,6 +129,10 @@ window.__chatScroll = (() => {
 			const by = key === 'Home' ? el.scrollTop : el.clientHeight * 0.875;
 			input += Math.min(by, el.scrollTop);
 			el.scrollTop -= by;
+		},
+		middle() {
+			const rect = scroller().getBoundingClientRect();
+			return [rect.left + rect.width / 2, rect.top + rect.height / 2];
 		},
 		bar() {
 			const rect = scroller().getBoundingClientRect();

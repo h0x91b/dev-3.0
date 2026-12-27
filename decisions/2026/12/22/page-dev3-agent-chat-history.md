@@ -1,5 +1,7 @@
 # A dev3 Agent chat is read through a window of 50 rows that slides over its session file
 
+> Partly superseded on 2026-12-27 by `decisions/2026/12/27/chat-history-room-instead-of-scroll-writes.md`: the window holds 100 rows, pages are counted by messages with words and load 9,000 px ahead, and nothing waits for a touch scroll to rest.
+
 ## Context
 The chat view got the newest 200 messages (up to 1 MB of tool output) on every read and could not go further back. Chats of ten thousand messages exist, and search needs a way to open any saved message.
 
