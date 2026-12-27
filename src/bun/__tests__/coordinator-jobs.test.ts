@@ -34,7 +34,8 @@ beforeAll(async () => {
 	tasks = async () => data.loadTasks(await data.getProject("proj-1"));
 });
 beforeEach(() => void (launched.length = 0));
-afterAll(() => {
+afterAll(async () => {
+	await vi.dynamicImportSettled();
 	board?.cleanup();
 	process.env.HOME = originalHome;
 });
