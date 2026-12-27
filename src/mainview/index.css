@@ -2461,3 +2461,14 @@ html[data-reordering] * {
 	cursor: grabbing !important;
 	user-select: none !important;
 }
+
+/* ---- Settings: the row a jump or a search result lands on, tinted for a moment.
+   Colour only, nothing moves, so reduced motion needs no variant. */
+.settings-entry-landed {
+	border-radius: 0.5rem;
+	animation: settings-entry-landed 2.4s ease-out;
+}
+@keyframes settings-entry-landed {
+	0%, 55% { background-color: rgb(var(--accent) / 0.12); box-shadow: 0 0 0 0.75rem rgb(var(--accent) / 0.12); }
+	100% { background-color: transparent; box-shadow: 0 0 0 0.75rem transparent; }
+}
