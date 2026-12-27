@@ -347,12 +347,19 @@ let underWay: string | null = null;
 export function writeLogOffThread(): void {
 	if (waiting) return;
 	waiting = [];
-	process.on("exit", () => {
-		// The write under way may not finish any more: twice is better than never.
-		const rest = [...(underWay === null ? [] : [underWay]), ...(waiting ?? [])];
-		waiting = null;
-		if (rest.length > 0) appendToFile(rest.join("\n"));
-	});
+	process.on("exit", writeLogOnTheSpot);
+}
+
+/**
+ * For the end of the app: writes what waits, and from here every line before its call returns. The desktop app leaves
+ * through the native `_exit`, which runs no "exit" listener, so its quit has to call this itself.
+ */
+export function writeLogOnTheSpot(): void {
+	if (!waiting) return;
+	// The write under way may not finish any more: twice is better than never.
+	const rest = [...(underWay === null ? [] : [underWay]), ...waiting];
+	waiting = null;
+	if (rest.length > 0) appendToFile(rest.join("\n"));
 }
 
 function writeNext(): void {
@@ -363,6 +370,7 @@ function writeNext(): void {
 	ensureDir(filePath);
 	appendFile(filePath, `${text}\n`, (error) => {
 		underWay = null;
+		if (!waiting) return;
 		// Its fallback makes the folder again.
 		if (error) appendToFile(text);
 		else pruneLogFilesIfNeeded();
