@@ -123,6 +123,61 @@ export interface ReviewMediaCompareAnchor {
 	still?: string;
 }
 
+/** Three numbers in the model file's own axes and units, after its node transforms. */
+export type ReviewModelVector = readonly [number, number, number];
+
+/** The place on a 3D model a point is pinned to: it stays there whichever way the model is turned. */
+export interface ReviewModelSpot {
+	/** Name of the node or mesh, the nearest named one above it when it has none; null when nothing is named. */
+	part: string | null;
+	material: string | null;
+	position: ReviewModelVector;
+	normal: ReviewModelVector;
+	/** Texture coordinates there, when the model has them. */
+	uv?: readonly [number, number];
+	/** The model itself covers the spot in the comment's view. */
+	hidden?: boolean;
+}
+
+/** How the model was seen: enough for the viewer to stand there again, and for the agent to rebuild the camera. */
+export interface ReviewModelView {
+	/** Degrees: 0 is the front, 90 the right side. */
+	azimuth: number;
+	/** Degrees: 90 is straight above. */
+	elevation: number;
+	/** The viewer's own scale, where the model's largest side is 2. */
+	distance: number;
+	target: ReviewModelVector;
+	projection: "perspective" | "orthographic";
+	/** The file's axis that was shown pointing up. */
+	up: "y" | "z";
+	/** The way of drawing, or the single map that was shown. */
+	surface: string;
+	/** Width by height of the picture; markers are fractions of it. */
+	aspect: number;
+	/** Camera position and the point it looks at, in the file's own axes and units. */
+	eye: ReviewModelVector;
+	lookAt: ReviewModelVector;
+}
+
+/** A comment on a 3D model: points pinned to its surface, shapes drawn over one view of it, or both. */
+export interface ReviewModelViewAnchor {
+	kind: "model-view";
+	/** `SharedImage.id` of the model. */
+	imageId: string;
+	name: string;
+	/** Absolute path of the stored copy, so the agent can open it. */
+	path: string;
+	caption: string | null;
+	view: ReviewModelView;
+	/** Numbered together; a pinned one carries its `spot`, and its `x`/`y` is where `view` shows it. */
+	points: ReviewMarker[];
+	/** `describeReviewAnchor` text, for builds that do not know this kind. */
+	excerpt: string;
+	/** Absolute path of a PNG of that view with the markers drawn, when the viewer could make one. */
+	still?: string;
+}
+
 export type ReviewMarkerKind = "point" | "box" | "arrow" | "ellipse" | "freehand";
 
 /**
@@ -149,6 +204,8 @@ export interface ReviewMarker {
 	sw?: number;
 	/** Free-hand ink, a {@link FREEHAND_PALETTE} name; absent on strokes drawn before colours, which are yellow. */
 	color?: FreehandColor;
+	/** A point pinned to a 3D model's surface. */
+	spot?: ReviewModelSpot;
 }
 
 const MARKER_KINDS: readonly ReviewMarkerKind[] = ["box", "arrow", "ellipse", "freehand"];
@@ -387,6 +444,33 @@ function markerPromptLine(marker: ReviewMarker): string {
 	return `<point n="${n}" x="${pct(marker.x)}" y="${pct(marker.y)}"/>`;
 }
 
+const vectorText = (vector: readonly number[]): string => vector.map((value) => Number(value.toPrecision(5))).join(" ");
+
+function pinnedPointLine(marker: ReviewMarker, spot: ReviewModelSpot): string {
+	const attrs = [`n="${Math.trunc(Number(marker.n))}"`];
+	if (spot.part) attrs.push(`part="${escapeAttribute(spot.part)}"`);
+	if (spot.material) attrs.push(`material="${escapeAttribute(spot.material)}"`);
+	attrs.push(`position="${vectorText(spot.position)}"`, `normal="${vectorText(spot.normal)}"`);
+	if (spot.uv) attrs.push(`uv="${vectorText(spot.uv)}"`);
+	attrs.push(`x="${formatFramePercent(marker.x)}"`, `y="${formatFramePercent(marker.y)}"`);
+	if (spot.hidden) attrs.push(`hidden="yes"`);
+	return `<point ${attrs.join(" ")}/>`;
+}
+
+const SIDES = ["front", "front right", "right", "back right", "back", "back left", "left", "front left"] as const;
+
+/** `front right, from above (azimuth 35°, elevation 27°)`: the side in words, then exactly. */
+export function modelViewName({ azimuth, elevation }: Pick<ReviewModelView, "azimuth" | "elevation">): string {
+	const side = SIDES[((Math.round(azimuth / 45) % 8) + 8) % 8];
+	const words = elevation > 75 ? "top" : elevation < -75 ? "bottom" : `${side}${elevation > 12 ? ", from above" : elevation < -12 ? ", from below" : ""}`;
+	return `${words} (azimuth ${Math.round(azimuth)}°, elevation ${Math.round(elevation)}°)`;
+}
+
+export function modelViewExcerpt(name: string, view: ReviewModelView, points: readonly ReviewMarker[]): string {
+	const parts = [...new Set(points.flatMap((marker) => (marker.spot?.part ? [marker.spot.part] : [])))];
+	return `${name} › ${parts.length ? parts.slice(0, 3).join(", ") : modelViewName(view)}`;
+}
+
 /** The stroke cut down to at most {@link PROMPT_FREEHAND_POINTS} points, as `x,y x,y …` percents. */
 function promptFreehandPoints(marker: ReviewMarker): string {
 	const points = freehandPoints(marker);
@@ -434,6 +518,7 @@ export type ReviewAnchor =
 	| ReviewImageRegionAnchor
 	| ReviewVideoTimeAnchor
 	| ReviewMediaCompareAnchor
+	| ReviewModelViewAnchor
 	| ReviewFileRangeAnchor
 	| ReviewTerminalTextAnchor
 	| ReviewChatTextAnchor;
@@ -565,6 +650,7 @@ export function describeReviewAnchor(anchor: ReviewAnchor): string {
 	if (anchor.kind === "image-region") return `${anchor.name} (${formatRegion(anchor)})`;
 	if (anchor.kind === "video-time") return videoMomentExcerpt(anchor.name, anchor);
 	if (anchor.kind === "media-compare") return compareExcerpt(anchor);
+	if (anchor.kind === "model-view") return modelViewExcerpt(anchor.name, anchor.view, anchor.points);
 	if (anchor.kind === "file-range") {
 		const range = anchor.startLine === null ? "" : anchor.endLine === null || anchor.endLine === anchor.startLine ? `:${anchor.startLine}` : `:${anchor.startLine}-${anchor.endLine}`;
 		return `${anchor.path}${range}`;
@@ -602,7 +688,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -683,6 +769,22 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 		};
 		return [`<compare ${attrs.join(" ")}>`, ...side("A", anchor.a), ...side("B", anchor.b), "</compare>"];
 	}
+	if (anchor.kind === "model-view") {
+		const { view } = anchor;
+		const attrs = [
+			`src="${escapeAttribute(anchor.path)}"`,
+			`name="${escapeAttribute(anchor.name)}"`,
+			`view="${modelViewName(view)}"`,
+			`up="${view.up}"`,
+			`projection="${view.projection}"`,
+			`camera="${vectorText(view.eye)}"`,
+			`target="${vectorText(view.lookAt)}"`,
+			`shown="${escapeAttribute(view.surface)}"`,
+		];
+		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		return [`<model ${attrs.join(" ")}>`, ...sortedMarkers(anchor.points).map((marker) => (marker.spot ? pinnedPointLine(marker, marker.spot) : markerPromptLine(marker))), "</model>"];
+	}
 	if (anchor.kind === "file-range") {
 		const line = anchor.startLine === null
 			? ""
@@ -708,6 +810,7 @@ export const REVIEW_FOOTER = {
 	video: "A <video> entry points at a moment of a clip you shared with `dev3 show-media` or showed in a reply (`src` is the copy I watched); to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.",
 	compare: "A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.",
 	markers: "A <point>, <box>, <ellipse>, <arrow> or <freehand> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`; a <freehand> is a line I drew by hand, usually around the thing I mean: `points` traces it simplified, its box bounds it, `color` is its ink on the still, and its number sits in the middle of what it encloses); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.",
+	model: "A <model> entry points at a 3D model you shared with `dev3 show-media` or showed in a reply (`src` is the copy I looked at). `still` is a PNG of the view I had with my markers drawn on it: open it first. A <point> with `position` is pinned to the model's surface: `part` is the node or mesh, `material` its material, `position` and `normal` are in the file's own axes and units after its node transforms, `uv` is the place on the texture, and hidden=\"yes\" means the model covers it in the still. A <box>, <ellipse>, <arrow> or <freehand> is drawn over that view only, in percent of the still's width and height from its top-left corner. `camera` and `target` rebuild the view in the same axes. My comment refers to the markers by number.",
 	terminal: "A <terminal> entry quotes text from your own terminal output.",
 	quote: "A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.",
 	replies: "<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.",
@@ -745,6 +848,7 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "video-time")) lines.push(REVIEW_FOOTER.video);
 	if (entries.some((entry) => entry.anchor.kind === "media-compare")) lines.push(REVIEW_FOOTER.compare);
 	if (entries.some((entry) => hasMarkers(entry.anchor))) lines.push(REVIEW_FOOTER.markers);
+	if (entries.some((entry) => entry.anchor.kind === "model-view")) lines.push(REVIEW_FOOTER.model);
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) lines.push(REVIEW_FOOTER.terminal);
 	if (entries.some((entry) => entry.anchor.kind === "chat-text")) lines.push(REVIEW_FOOTER.quote);
 	if (entries.some((entry) => entry.replies?.length)) lines.push(REVIEW_FOOTER.replies);
@@ -781,10 +885,10 @@ export function updateReviewCommentBody(comments: ReviewComment[] | undefined, i
 	));
 }
 
-/** Attaches the marked still to an image or video comment once it is saved; any other comment is left alone. */
+/** Attaches the marked still to an image, video or model comment once it is saved; any other comment is left alone. */
 export function setReviewCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
 	return (comments ?? []).map((comment) => (
-		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region" || comment.anchor.kind === "media-compare")
+		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region" || comment.anchor.kind === "media-compare" || comment.anchor.kind === "model-view")
 			? { ...comment, anchor: { ...comment.anchor, still } }
 			: comment
 	));

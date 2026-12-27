@@ -3,8 +3,9 @@
  */
 import {
 	AmbientLight, BufferGeometry, Color, DirectionalLight, Euler, Float32BufferAttribute, LineBasicMaterial, LineSegments, Material, Mesh, NeutralToneMapping, Object3D, OrthographicCamera, PCFShadowMap,
-	PerspectiveCamera, PlaneGeometry, PMREMGenerator, Quaternion, Scene, ShadowMaterial, Vector3, WebGLRenderer, type Texture, type WebGLRenderTarget,
+	PerspectiveCamera, PlaneGeometry, PMREMGenerator, Quaternion, Raycaster, Scene, ShadowMaterial, Vector2, Vector3, WebGLRenderer, type Texture, type WebGLRenderTarget,
 } from "three";
+import type { ReviewModelSpot, ReviewModelView } from "../../shared/review";
 import { buildModel, type BuiltModel } from "./build-model";
 import type { GpuFormats, MapKind, ModelDoc, UpAxis } from "./model-doc";
 import { between, fit, FOV, halfHeight, HOME, type OrbitState, type Vec3 } from "./orbit";
@@ -18,6 +19,12 @@ const HALF_SIZE = 1;
 const SHADOW_REACH = 2.6;
 /** A stored preview is seen in both themes. */
 const PREVIEW_GROUND = 0x2a2e36;
+
+/** A black model on a near-black page has no outline: there the stage takes this grey instead. */
+const DARK_PAGE_GROUND = "#5a5f69";
+const STILL_SIDE = 1600;
+
+const tuple = (vector: Vector3): Vec3 => [vector.x, vector.y, vector.z];
 
 export class NoWebGlError extends Error {}
 
@@ -59,6 +66,9 @@ export class ModelScene {
 	private up: UpAxis = "y";
 	private half: Vec3 = [1, 1, 1];
 	private state: OrbitState = { ...HOME, distance: 4, target: [0, 0, 0] };
+	/** Width by height of the picture a comment was drawn on; the camera steps back until it fits the stage. */
+	private framed: number | null = null;
+	private readonly ray = new Raycaster();
 	private frame = 0;
 	private turn: { from: OrbitState; to: OrbitState; since: number } | null = null;
 	private size = { width: 1, height: 1 };
@@ -76,6 +86,9 @@ export class ModelScene {
 			throw new NoWebGlError(error instanceof Error ? error.message : String(error));
 		}
 		const { renderer } = this;
+		// The defaults are a whole model wide.
+		this.ray.params.Points.threshold = 0.01;
+		this.ray.params.Line.threshold = 0.01;
 		renderer.debug.checkShaderErrors = false;
 		renderer.toneMapping = NeutralToneMapping;
 		renderer.shadowMap.enabled = true;
@@ -237,11 +250,12 @@ export class ModelScene {
 	paint(): void {
 		const { backdrop, light } = this.options;
 		const page = this.setup.colors?.() ?? { background: "#16181d", line: "#c8ccd2" };
-		const background = backdrop === "light" ? "#f1f2f4" : backdrop === "dark" ? "#0d0e11" : page.background;
-		const color = new Color(background);
+		const luminance = ({ r, g, b }: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+		const own = luminance(new Color(page.background)) < 0.1 ? DARK_PAGE_GROUND : page.background;
+		const color = new Color(backdrop === "light" ? "#f1f2f4" : backdrop === "dark" ? "#0d0e11" : own);
 		this.scene.background = backdrop === "surroundings" ? (this.environments.get(light)?.texture ?? color) : color;
 		// Lines read against what is behind them, not against the page.
-		const bright = backdrop === "surroundings" ? light === "outdoor" : 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.25;
+		const bright = backdrop === "surroundings" ? light === "outdoor" : luminance(color) > 0.25;
 		const ink = backdrop === "theme" ? page.line : bright ? "#1f2329" : "#d5d9e0";
 		if (this.grid) (this.grid.material as LineBasicMaterial).color.set(ink);
 		this.line.color.set(this.surface === "texturedWire" ? (bright ? "#0b0d10" : "#ffffff") : ink);
@@ -289,13 +303,22 @@ export class ModelScene {
 	/** Moves the camera at once. A turn under way ends here. */
 	look(state: OrbitState): void {
 		this.turn = null;
-		this.state = state;
+		this.state = this.framed === null ? state : { ...state, distance: state.distance * this.stepBack };
+		this.framed = null;
 		this.changed();
 	}
 
 	/** Turns smoothly to a view; at once for a reader who asked for less motion. */
-	turnTo(state: OrbitState): void {
-		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return this.look(state);
+	turnTo(state: OrbitState, framed: number | null = null): void {
+		// One step back becomes the other's distance, so nothing jumps.
+		const distance = this.state.distance * this.stepBack;
+		this.framed = framed;
+		this.state = { ...this.state, distance: distance / this.stepBack };
+		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+			this.turn = null;
+			this.state = state;
+			return this.changed();
+		}
 		this.turn = { from: this.state, to: state, since: performance.now() };
 		this.invalidate();
 	}
@@ -316,7 +339,9 @@ export class ModelScene {
 		this.size = { width, height };
 		this.renderer.setSize(width, height, !this.setup.still);
 		// Drawn in the same task: a resized canvas is blank until then.
-		if (this.ready) this.draw();
+		if (!this.ready) return;
+		this.draw();
+		this.setup.onCamera?.(this.state);
 	}
 
 	invalidate(): void {
@@ -366,8 +391,108 @@ export class ModelScene {
 			const high = halfHeight(distance);
 			Object.assign(camera, { top: high, bottom: -high, left: -high * this.aspect, right: high * this.aspect, near: distance - 30, far: distance + 30 });
 		}
+		camera.zoom = 1 / this.stepBack;
 		camera.updateProjectionMatrix();
+		camera.updateMatrixWorld();
 		return camera;
+	}
+
+	private get stepBack(): number {
+		return this.framed === null ? 1 : Math.max(1, this.framed / this.aspect);
+	}
+
+	/** Where a picture of this shape lies on the stage, in pixels: all of it when the camera is held to it. */
+	frameOf(aspect: number, stepBack = this.stepBack): { left: number; top: number; width: number; height: number } {
+		const { width, height } = this.size;
+		const high = height / stepBack;
+		return { left: (width - high * aspect) / 2, top: (height - high) / 2, width: high * aspect, height: high };
+	}
+
+	/** Width by height of the picture the camera is held to; the stage's own when it is free. */
+	get shape(): number {
+		return this.framed ?? this.aspect;
+	}
+
+	/** Ends a turn and keeps this very picture in sight while the stage narrows. */
+	hold(): ReviewModelView {
+		this.turn = null;
+		this.framed ??= this.aspect;
+		return this.view();
+	}
+
+	/** The view of now, in the viewer's terms and in the file's. */
+	view(): ReviewModelView {
+		const { azimuth, elevation, distance, target } = this.state;
+		this.stand.updateWorldMatrix(true, false);
+		const eye = this.stand.worldToLocal(this.lens().position.clone());
+		return { azimuth, elevation, distance, target, projection: this.options.projection, up: this.up, surface: this.surface, aspect: this.shape, eye: tuple(eye), lookAt: tuple(this.stand.worldToLocal(new Vector3(...target))) };
+	}
+
+	/** Whether the camera stands where a view was taken from, so what was drawn over it fits. */
+	isAt(view: ReviewModelView): boolean {
+		const near = (a: number, b: number) => Math.abs(a - b) < 1e-4;
+		const { azimuth, elevation, distance, target } = this.state;
+		return !this.turn && this.framed === view.aspect && this.up === view.up && this.options.projection === view.projection
+			&& near(azimuth, view.azimuth) && near(elevation, view.elevation) && near(distance, view.distance) && target.every((value, i) => near(value, view.target[i]));
+	}
+
+	/** What the surface is at a point of the view (-1…1 across, -1…1 up); null beside the model. */
+	pick(at: { x: number; y: number }): ReviewModelSpot | null {
+		if (!this.model) return null;
+		this.ray.setFromCamera(new Vector2(at.x, at.y), this.lens());
+		this.ray.far = Number.POSITIVE_INFINITY;
+		const [hit] = this.ray.intersectObjects(this.model.drawn.map(({ object }) => object), false);
+		if (!hit) return null;
+		const { object, face, instanceId } = hit;
+		const back = this.ray.ray.direction.clone().negate();
+		const normal = face ? face.normal.clone() : null;
+		if (normal && instanceId !== undefined) {
+			const matrix = object.matrixWorld.clone();
+			(object as unknown as { getMatrixAt(i: number, m: typeof matrix): void }).getMatrixAt(instanceId, matrix);
+			normal.transformDirection(matrix);
+		}
+		const world = normal ? normal.transformDirection(object.matrixWorld) : back.clone();
+		// The side that was clicked, also on a sheet seen from behind.
+		if (world.dot(back) < 0) world.negate();
+		const source = this.originals.get(object);
+		const material = Array.isArray(source) ? source[face?.materialIndex ?? 0] : source;
+		// A packed file keeps raw coordinates and lets the texture scale them: the place on the picture is what helps.
+		const { map } = (material ?? {}) as { map?: Texture | null };
+		const uv = (map?.channel === 1 ? hit.uv1 : hit.uv)?.clone();
+		if (uv && map) {
+			if (map.matrixAutoUpdate) map.updateMatrix();
+			uv.applyMatrix3(map.matrix);
+		}
+		let named: Object3D | null = object;
+		while (named && named !== this.stand && !named.name) named = named.parent;
+		return {
+			part: (named !== this.stand && named?.name) || null,
+			material: material?.name || null,
+			position: tuple(this.stand.worldToLocal(hit.point.clone())),
+			normal: tuple(world.applyQuaternion(this.stand.quaternion.clone().invert())),
+			...(uv ? { uv: [uv.x, uv.y] as const } : {}),
+		};
+	}
+
+	/** Where a spot of the surface is on the stage, 0…1 from its top left, and whether it is turned away from the camera. */
+	place({ position, normal }: ReviewModelSpot): { x: number; y: number; away: boolean } {
+		const camera = this.lens();
+		this.stand.updateWorldMatrix(true, false);
+		const point = this.stand.localToWorld(new Vector3(...position));
+		const out = new Vector3(...normal).applyQuaternion(this.stand.quaternion);
+		const back = camera instanceof PerspectiveCamera ? camera.position.clone().sub(point) : new Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
+		const at = point.project(camera);
+		return { x: (at.x + 1) / 2, y: (1 - at.y) / 2, away: out.dot(back) < 0 };
+	}
+
+	/** Whether the model itself stands between the camera and a spot. It reads every triangle: not for each frame. */
+	covers(spot: ReviewModelSpot): boolean {
+		const { x, y, away } = this.place(spot);
+		if (away || !this.model) return away;
+		this.ray.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), this.lens());
+		const point = this.stand.localToWorld(new Vector3(...spot.position));
+		this.ray.far = Math.max(0, point.distanceTo(this.ray.ray.origin) - 0.008);
+		return this.ray.intersectObjects(this.model.drawn.map(({ object }) => object), false).length > 0;
 	}
 
 	draw(): void {
@@ -382,15 +507,43 @@ export class ModelScene {
 		ground.visible = shown;
 	}
 
+	/** A picture of a view with everything as it is on stage, and where it shows each spot. The stage has its own back in the same task. */
+	still(view: ReviewModelView, spots: readonly ReviewModelSpot[]): { canvas: HTMLCanvasElement; places: { x: number; y: number; hidden: boolean }[] } {
+		const { state, size, options, up, framed, turn } = this;
+		const ratio = this.renderer.getPixelRatio();
+		const canvas = document.createElement("canvas");
+		canvas.width = Math.round(view.aspect >= 1 ? STILL_SIDE : STILL_SIDE * view.aspect);
+		canvas.height = Math.round(canvas.width / view.aspect);
+		const stand = (way: UpAxis) => { this.up = way; this.standUp(); this.renderer.shadowMap.needsUpdate = true; };
+		if (view.up !== up) stand(view.up);
+		this.size = { width: canvas.width, height: canvas.height };
+		this.options = { ...options, projection: view.projection };
+		this.state = { azimuth: view.azimuth, elevation: view.elevation, distance: view.distance, target: view.target };
+		this.framed = null;
+		this.renderer.setPixelRatio(1);
+		this.renderer.setSize(canvas.width, canvas.height, false);
+		this.draw();
+		// Read in the task that drew it: the buffer is not kept past it.
+		canvas.getContext("2d")?.drawImage(this.canvas, 0, 0);
+		const places = spots.map((spot) => { const { x, y } = this.place(spot); return { x, y, hidden: this.covers(spot) }; });
+		Object.assign(this, { state, size, options, framed, turn });
+		if (view.up !== up) stand(up);
+		this.renderer.setPixelRatio(ratio);
+		this.renderer.setSize(size.width, size.height, false);
+		this.draw();
+		return { canvas, places };
+	}
+
 	/** The view a model opens in, as a PNG on a plain ground. The stage has its own picture back in the same task. */
 	async picture(width: number, height: number): Promise<Blob | null> {
-		const { state, size, options } = this;
+		const { state, size, options, framed } = this;
 		const { background } = this.scene;
 		const ratio = this.renderer.getPixelRatio();
 		const copy = document.createElement("canvas");
 		copy.width = width;
 		copy.height = height;
 		this.size = { width, height };
+		this.framed = null;
 		this.options = { ...options, grid: false };
 		this.scene.background = new Color(PREVIEW_GROUND);
 		this.state = fit({ ...HOME, distance: 1, target: [0, 0, 0] }, this.half, width / height, options.projection);
@@ -399,7 +552,7 @@ export class ModelScene {
 		this.draw();
 		// Read in the task that drew it: the buffer is not kept past it.
 		copy.getContext("2d")?.drawImage(this.canvas, 0, 0);
-		Object.assign(this, { state, size, options });
+		Object.assign(this, { state, size, options, framed });
 		this.scene.background = background;
 		this.renderer.setPixelRatio(ratio);
 		this.renderer.setSize(size.width, size.height, false);

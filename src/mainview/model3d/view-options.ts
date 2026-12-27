@@ -31,6 +31,25 @@ const KEY = "dev3-model-view";
 const oneOf = <T extends string>(list: readonly T[], value: unknown, fallback: T): T => list.find((each) => each === value) ?? fallback;
 const between = (value: unknown, low: number, high: number, fallback: number) => (typeof value === "number" && value >= low && value <= high ? value : fallback);
 
+const SURFACE_KEY = "dev3-model-surface";
+
+/** The way of drawing stays for the next model, too; a single map does not, since that model may not have it. */
+export function readShading(): ShadingMode {
+	try {
+		return oneOf(SHADING_MODES, localStorage.getItem(SURFACE_KEY), "textured");
+	} catch {
+		return "textured";
+	}
+}
+
+export function writeShading(surface: SurfaceView): void {
+	try {
+		if (SHADING_MODES.some((mode) => mode === surface)) localStorage.setItem(SURFACE_KEY, surface);
+	} catch {
+		// It lasts for this viewer only.
+	}
+}
+
 /** The look a person set stays for the next model. */
 export function readViewOptions(): ViewOptions {
 	let saved: Partial<Record<keyof ViewOptions, unknown>> = {};

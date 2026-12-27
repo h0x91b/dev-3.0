@@ -188,6 +188,9 @@ function physical(material: Material, bare: boolean): Material {
 }
 
 const SKIPPED_FIELDS = new Set(["uuid", "id", "type", "version", "defines", "userData", "precision", "blendColor"]);
+/** glTF names are cleaned for animation paths ("Left arm" → "Left_arm"); a comment should name the part as its author did. */
+const ownName = ({ name, userData }: Object3D): string => (typeof userData.name === "string" && userData.name ? userData.name : name);
+
 const TEXTURE_FIELDS = ["name", "wrapS", "wrapT", "magFilter", "minFilter", "anisotropy", "format", "type", "rotation", "channel", "flipY", "colorSpace", "generateMipmaps", "premultiplyAlpha", "unpackAlignment"] as const;
 const MAP_FIELDS: [MapKind, string][] = [["baseColor", "map"], ["roughness", "roughnessMap"], ["metallic", "metalnessMap"], ["normal", "normalMap"], ["ao", "aoMap"], ["emissive", "emissiveMap"]];
 
@@ -332,7 +335,7 @@ class DocWriter {
 		root.traverse((object) => at.set(object, order.push(object) - 1));
 		for (const object of order) {
 			object.updateMatrix();
-			const node: NodeDoc = { parent: object === root ? -1 : (at.get(object.parent!) ?? -1), name: object.name, matrix: object.matrix.toArray() };
+			const node: NodeDoc = { parent: object === root ? -1 : (at.get(object.parent!) ?? -1), name: ownName(object), matrix: object.matrix.toArray() };
 			this.nodes.push(node);
 			const drawn = object as unknown as SkinnedMesh & InstancedMesh & { isPoints?: boolean; isLine?: boolean; isLineSegments?: boolean; isLineLoop?: boolean };
 			const kind: ObjectKind | null = drawn.isSkinnedMesh ? "skinned" : drawn.isInstancedMesh ? "instanced" : drawn.isMesh ? "mesh" : drawn.isPoints ? "points" : drawn.isLineSegments ? "lineSegments" : drawn.isLineLoop ? "lineLoop" : drawn.isLine ? "line" : null;

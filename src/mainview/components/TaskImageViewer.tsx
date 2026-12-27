@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, isSharedModel, isStreamedMedia, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
-import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
+import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewModelViewAnchor, modelViewExcerpt, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, regionLabel } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
@@ -37,7 +37,8 @@ import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-
 import { formatBytes } from "../utils/formatBytes";
 import type { OpenedFromChat } from "../harness/reply-media";
 import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
-import type { ModelKeys } from "../model3d/ModelStage";
+import type { ModelKeys, ModelReview } from "../model3d/ModelStage";
+import type { ModelMarking } from "../model3d/ModelMarks";
 import ModelThumb, { ModelGlyph } from "../model3d/ModelThumb";
 
 /** Brings three.js with it, so it loads when a model is first opened. */
@@ -336,7 +337,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// A video's first marker starts a fresh draft, so before it the next stroke is colour 1 whatever is left over.
 	const strokeColor = freehandInk({ color: nextFreehandColor(clip === "video" && !pendingMoment ? [] : draftMarks) });
 	const isModel = Boolean(current && isSharedModel(current));
-	const canComment = Boolean(projectId && taskId) && !isModel;
+	const canComment = Boolean(projectId && taskId);
 	/** Has a stage of its own: none of the picture's zoom, fit and marking. */
 	const isClip = clip !== null || isModel;
 	const hasClips = useMemo(() => images.some(isStreamedMedia), [images]);
@@ -357,6 +358,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const imageComments = useMemo(
 		() => (current ? review.comments.filter((comment) => comment.anchor.kind === "image-region" && comment.anchor.imageId === current.id) : []),
 		[current, review.comments],
+	);
+	const modelComments = useMemo(
+		() => (current && isModel ? review.comments.filter((comment): comment is ReviewComment & { anchor: ReviewModelViewAnchor } => comment.anchor.kind === "model-view" && comment.anchor.imageId === current.id) : []),
+		[current, isModel, review.comments],
 	);
 	const videoComments = useMemo(
 		() => (current && clip === "video"
@@ -849,6 +854,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const heldFrameKey = useRef<string | null>(null);
 	/** The keys of the model on stage. */
 	const modelKeys = useRef<ModelKeys | null>(null);
+	const modelReview = useRef<ModelReview | null>(null);
+	const hintOnStage = useCallback((text: string) => setStageHint({ text }), []);
 	// Keyboard navigation + f = fullscreen. Capture phase + stopPropagation
 	// because this lightbox is a modal that owns the keyboard while open: the
 	// App-level Escape listener is registered first and would otherwise navigate
@@ -1211,6 +1218,26 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			? () => saveMarkedStill(projectId, `${fileStem(name)}-markers.png`, () => captureImageStill(imageUrl, marks))
 			: null);
 	};
+	const addModelComment = async (body: string, andSend: boolean) => {
+		if (!imageDraft || !current || !projectId) return;
+		const shot = modelReview.current?.capture([...draftMarks].sort((a, b) => a.n - b.n));
+		if (!shot) { hintOnStage(t("modelViewer.commentNeedsModel")); return; }
+		clearMarks();
+		const { view, points, still } = shot;
+		const { name } = current;
+		const anchor: ReviewModelViewAnchor = {
+			kind: "model-view",
+			imageId: current.id,
+			name,
+			path: current.storedPath,
+			caption: current.caption ? clipReviewExcerpt(current.caption) : null,
+			view,
+			points,
+			excerpt: modelViewExcerpt(name, view, points),
+		};
+		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor };
+		await addWithStill(comment, andSend, () => saveMarkedStill(projectId, `${fileStem(name)}-view-markers.png`, still));
+	};
 	const addMomentComment = async (body: string, andSend: boolean) => {
 		if (!pendingMoment || !current) return;
 		const moment = pendingMoment;
@@ -1301,8 +1328,29 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			: pausedTime === null ? "playing"
 			: freshFrame ? "fresh"
 			: comparing || videoBox !== null ? "ready" : "playing")
-		: comparing || imageReady ? "ready" : "none";
-	const commentsHere = comparing ? compareComments : clip === "video" ? videoComments : imageComments;
+		: comparing || imageReady || modelOnStage ? "ready" : "none";
+	const activateModelComment = (id: string) => {
+		activateImageComment(id);
+		const view = modelComments.find((comment) => comment.id === id)?.anchor.view;
+		if (view) modelReview.current?.open(view);
+	};
+	const modelMarking: ModelMarking | undefined = canComment && modelOnStage ? {
+		on: annotate,
+		tool: markTool,
+		stroke,
+		strokeColor,
+		draft: draftMarks,
+		saved: imageDraft || !commentMode ? [] : modelComments.map((comment, i) => ({
+			commentId: comment.id, points: comment.anchor.points, view: comment.anchor.view, active: comment.id === activeCommentId,
+			label: t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(modelComments.length) }),
+		})),
+		selected: selectedMark,
+		onSelect: setSelectedMark,
+		onAdd: addImageMark,
+		onRemove: removeMark,
+		onActivate: activateModelComment,
+	} : undefined;
+	const commentsHere = comparing ? compareComments : isModel ? modelComments : clip === "video" ? videoComments : imageComments;
 	const copyLabel = t(isModel ? "imageViewer.copyModelPath" : clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
 	const downloadLabel = t(isModel ? "imageViewer.downloadModel" : clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
 	const sidePickLabel = (action: FileAction) => (
@@ -1509,6 +1557,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						tool={markTool}
 						onTool={chooseMarkTool}
 						surface={annotateSurface}
+						model={isModel}
 						comments={{ count: commentsHere.length, open: commentMode, onToggle: () => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); } }}
 						stroke={{ width: strokeWidth, onWidth: (width) => { setStrokeWidth(width); chooseMarkTool("freehand"); } }}
 						onUndo={canUndoMark ? undoMark : undefined}
@@ -1519,7 +1568,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						<div aria-hidden="true" data-testid="annotate-stage-ring" className="pointer-events-none absolute inset-0 z-20 ring-2 ring-inset ring-accent/60" />
 					)}
 					{clip !== "audio" && stageStatus && (
-						<div role="status" data-testid="video-stage-status" className="pointer-events-none absolute left-1/2 top-3 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white shadow-[0_1px_4px_rgb(0_0_0/0.4)]">
+						<div role="status" data-testid="video-stage-status" className={`pointer-events-none absolute left-1/2 ${modelOnStage ? "top-14 z-20" : "top-3 z-10"} max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white shadow-[0_1px_4px_rgb(0_0_0/0.4)]`}>
 							{stageStatus}
 						</div>
 					)}
@@ -1546,7 +1595,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					</>) : (<>
 					{modelOnStage && (
 						<Suspense fallback={<div className="absolute inset-0 flex items-center justify-center text-sm text-fg-3">{t("imageViewer.loading")}</div>}>
-							<ModelStage item={current} projectId={projectId} taskId={taskId} keys={modelKeys} onMenu={setMenu} onOpenInApp={() => openItem(current)}>{chevrons}</ModelStage>
+							<ModelStage item={current} projectId={projectId} taskId={taskId} keys={modelKeys} marking={modelMarking} review={modelReview} asideOpen={commentMode} onHint={hintOnStage} onMenu={setMenu} onOpenInApp={() => openItem(current)}>{chevrons}</ModelStage>
 						</Suspense>
 					)}
 					<div
@@ -1719,6 +1768,28 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onPickTextChange={onDraftText}
 						hint={t("imageViewer.compareCommentHint")}
 						empty={t(clip === "video" ? "imageViewer.videoReviewEmpty" : "imageViewer.reviewEmpty")}
+					/>
+				)}
+				{canComment && commentMode && current && isModel && !comparing && (
+					<ReviewAside
+						testId="model-review"
+						comments={modelComments}
+						review={review}
+						send={heldSend}
+						sendAllHeldLabel={stillsInFlight.length > 0 ? savingLabel : null}
+						activeCommentId={activeCommentId}
+						onActivate={activateModelComment}
+						labelFor={(comment, i) => {
+							const { points } = comment.anchor as ReviewModelViewAnchor;
+							const part = points.find((marker) => marker.spot?.part)?.spot?.part;
+							return `${i + 1} · ${part ?? t.plural("imageViewer.markerCount", points.length)}`;
+						}}
+						pendingLabel={imageDraft ? `${current.name} · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : null}
+						onSubmitPick={(body, andSend) => { void addModelComment(body, andSend); }}
+						onCancelPick={cancelDraft}
+						onPickTextChange={onDraftText}
+						hint={t("modelViewer.commentHint")}
+						empty={t("modelViewer.reviewEmpty")}
 					/>
 				)}
 				{canComment && commentMode && current && !isClip && !comparing && (

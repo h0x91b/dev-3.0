@@ -17,6 +17,8 @@ interface MediaAnnotateBarProps {
 	tool: ReviewMarkerKind;
 	onTool: (kind: ReviewMarkerKind) => void;
 	surface: AnnotateSurface;
+	/** A 3D model is on stage: points stick to it, shapes are drawn over the view. */
+	model?: boolean;
 	comments: { count: number; open: boolean; onToggle: () => void };
 	/** The free-hand tool's line width; its picker shows only while that tool is chosen. */
 	stroke: { width: FreehandWidth; onWidth: (width: FreehandWidth) => void };
@@ -33,19 +35,19 @@ const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
  * aside, docked between the viewer chrome and the stage so none of it reads as
  * part of the picture. The strip tints while annotating; the stage draws its own ring.
  */
-export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, comments, stroke, onUndo }: MediaAnnotateBarProps) {
+export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, model = false, comments, stroke, onUndo }: MediaAnnotateBarProps) {
 	const t = useT();
 	const toggleKeys = keys("media-markers");
 	const undoKeys = keys("media-marker-undo");
 	const widthKeys = [keys("media-stroke-thinner"), keys("media-stroke-thicker")].filter(Boolean).join(" / ");
 	const hint = !on
-		? t("imageViewer.annotateHintOff")
+		? t(model ? "modelViewer.annotateHintOff" : "imageViewer.annotateHintOff")
 		: surface === "playing"
 			? t("imageViewer.annotateHintPlaying")
 			: surface === "fresh"
 				? t("imageViewer.annotateHintFresh")
 				: surface === "ready"
-					? t(`imageViewer.annotateHint.${tool}`)
+					? model ? t(tool === "point" ? "modelViewer.annotateHint.point" : "modelViewer.annotateHint.shape") : t(`imageViewer.annotateHint.${tool}`)
 					: null;
 	return (
 		<div
@@ -149,7 +151,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 				}`}
 			>
 				<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf075"}</span>
-				<span>{t("imageViewer.comments")}</span>
+				<span className="max-sm:sr-only">{t("imageViewer.comments")}</span>
 				{comments.count > 0 && (
 					<span data-testid="image-viewer-comment-count" className="min-w-5 rounded-full bg-base px-1.5 py-0.5 text-center font-mono text-micro leading-none tabular-nums text-fg-2">{comments.count}</span>
 				)}

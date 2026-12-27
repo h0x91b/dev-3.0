@@ -14,6 +14,9 @@ A model is one more kind in the task's Media (`Task.sharedModels`, its own list 
 - **Closing frees the GPU** (`ModelScene.dispose`, then `forceContextLoss`, because WebKit keeps a dropped context until a garbage collection). A frame is drawn only when something changed.
 - **The view cube sets each face's own matrix.** With `preserve-3d` it came apart in WebKit, which the macOS app runs on.
 - Thumbnails are drawn once by whoever sees the model first and stored beside it. A remote client does not download more than 12 MB for one.
+- **A comment is a `model-view` anchor**, a new kind with an `excerpt`, which an older app shows as text. A pinned point is stored in the file's own axes, so it holds when the up axis or the window changes. Shapes are fractions of one view; the camera steps back (`framed`) when the stage is narrower than that view, so they stay on their place. The agent gets part, material, position, normal, texture coordinates, the camera and a PNG.
+- **Covered points are found by ray only after the camera stands still**, one a task: a ray reads every triangle (819k: under 90 ms). While it moves only the surface's direction counts.
+- **The dark theme's stage is a mid grey**, not the page's colour: black leather on near-black has no outline.
 
 ## Risks
 
@@ -23,4 +26,5 @@ A model is one more kind in the task's Media (`Task.sharedModels`, its own list 
 
 - **`<model-viewer>`**: glTF only, no wireframe, clay, maps or view cube.
 - **Babylon.js**: equal features, but 75 MB unpacked for the core against 21 MB, and no official FBX or DAE loader.
+- **A picture of the view first, then the image tools** for comments: no part or position for the agent, and every new angle would be a new picture.
 - **Rendering in the worker too** (OffscreenCanvas): input and the view cube would lag behind across threads, and parsing was the slow part.

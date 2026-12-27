@@ -12,6 +12,7 @@ vi.mock("three", async (original) => ({
 		debug = {};
 		shadowMap = {};
 		setPixelRatio() {}
+		setSize() {}
 		dispose = gpu.dispose;
 		forceContextLoss = gpu.forceContextLoss;
 	},
