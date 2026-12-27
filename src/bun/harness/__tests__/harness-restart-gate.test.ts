@@ -256,6 +256,28 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 		expect(queued(p2, "t2")).toContain("send button");
 	});
 
+	it("takes a held click once, however often a crash repeats it", async () => {
+		const { gate, conversations } = await waiting();
+		const { context } = await conversations.offerTarget(p2, t2);
+		const id = "0b2f6c1e-1111-4111-8111-111111111111";
+		const release = (from: typeof conversations) => from.deliverOffer(p2, t2, "ship it", context, undefined, id);
+		await expect(release(conversations)).resolves.toEqual({ sent: false, reason: "restart" });
+		expect(queued(p2, "t2")).toEqual([]);
+		gate.cancel();
+		await expect(release(conversations)).resolves.toMatchObject({ sent: true });
+		// Another held click for this chat, right behind it, no longer fits.
+		await expect(conversations.deliverOffer(p2, t2, "wait", context, undefined, "0b2f6c1e-2222-4222-8222-222222222222")).resolves.toEqual({ sent: false, reason: "changed" });
+		await turnRuns("t2");
+		// The next dev3 finds the claim without a result, before and after the turn took the message.
+		await expect(release(conversations)).resolves.toMatchObject({ sent: true });
+		running.get("t2")!.finish();
+		await ended("t2");
+		await expect(release(host(new RestartGate()))).resolves.toMatchObject({ sent: true });
+		await settle();
+		expect(requests.filter((request) => request.prompt.includes("ship it"))).toHaveLength(1);
+		expect(queued(p2, "t2")).toEqual([]);
+	});
+
 	it("tells the user's click on an inline task button that the restart refused it, never that the task was busy", async () => {
 		const { gate, conversations } = await waiting();
 		const { context } = await conversations.offerTarget(p2, t2);

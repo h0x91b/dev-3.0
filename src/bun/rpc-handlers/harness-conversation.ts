@@ -402,14 +402,14 @@ export async function harnessOfferTarget(ids: { projectId: string; taskId: strin
 	return conversations.offerTarget(project, task);
 }
 
-/** The user's click on an inline task button: their own message to that chat, as the composer sends it. */
-export async function deliverHarnessOffer(ids: { projectId: string; taskId: string }, text: string, expected: ChatOfferContext, answers?: string): Promise<OfferDelivery> {
+/** The user's click on an inline task button: their own message to that chat, as the composer sends it. `heldId`: see `deliverOffer`. */
+export async function deliverHarnessOffer(ids: { projectId: string; taskId: string }, text: string, expected: ChatOfferContext, answers?: string, heldId?: string): Promise<OfferDelivery> {
 	await afterChoices(ids);
 	const { project, task } = await harnessTask(ids);
 	assertAwake(task);
 	if (!harnessTaskTakesMessages(task)) return { sent: false, reason: "changed" };
 	conversations.reopen(task.id);
-	return conversations.deliverOffer(project, task, text, expected, answers);
+	return conversations.deliverOffer(project, task, text, expected, answers, heldId);
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */

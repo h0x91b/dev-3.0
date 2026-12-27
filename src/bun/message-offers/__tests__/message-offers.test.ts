@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ vi.mock("../../data", () => ({ getProject: vi.fn(), getTask: vi.fn(), loadTasks:
 vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: vi.fn(() => true) }));
 vi.mock("../../agents", () => ({ getAllAgents: vi.fn(async () => [{ id: "cc", name: "Claude", baseCommand: "claude" }]) }));
 vi.mock("../../rpc-handlers/harness-conversation", () => ({ harnessOfferTarget: vi.fn(), deliverHarnessOffer: vi.fn() }));
+vi.mock("../../turn-attention", () => ({ raiseTurnAttention: vi.fn() }));
 vi.mock("../../rpc-handlers/shared-pure", () => ({ getPushMessage: () => push }));
 const typing = vi.hoisted(() => ({ possible: true }));
 vi.mock("../terminal", () => ({ canTypeIntoTerminals: () => typing.possible, mainTerminalAgent: vi.fn(async () => author), typeIntoTerminal: vi.fn() }));
@@ -41,7 +42,9 @@ import { chatAgentHandle } from "../../../shared/agent-handle";
 import * as data from "../../data";
 import { isOwnHarnessEnabled } from "../../harness-visibility";
 import { deliverHarnessOffer, harnessOfferTarget } from "../../rpc-handlers/harness-conversation";
-import { offerHost, putAwayOffer, sendOffer, viewOffer } from "../service";
+import { restartGate } from "../../restart-gate";
+import { raiseTurnAttention } from "../../turn-attention";
+import { cancelOffer, offerHost, putAwayOffer, releaseHeldOffers, sendOffer, viewOffer, waitingOffers } from "../service";
 import { writeClaudeInboxLink } from "../../../shared/claude-inbox";
 import { ACK_TIMEOUT_MS, ackFromClaude, resetClaudeInboxForTests, setClaudeInboxEndpoint, takeForClaude } from "../../claude-inbox";
 import { agentPromptLedger } from "../../agent-prompt-ledger";
@@ -129,7 +132,7 @@ describe("the user's click", () => {
 	it("sends the stored text to the pinned conversation with the context it was shown for", async () => {
 		const id = await offer();
 		expect((await sendOffer(source, id)).state).toMatchObject({ kind: "sent", mode: "started" });
-		expect(deliverHarnessOffer).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "dst" }, text, chat.context, undefined);
+		expect(deliverHarnessOffer).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", taskId: "dst" }, text, chat.context, undefined, undefined);
 	});
 
 	it("goes once for a double click, a second window and a replay", async () => {
@@ -171,6 +174,81 @@ describe("the user's click", () => {
 			await expect(sendOffer(where, what)).rejects.toThrow(/does not belong/);
 		}
 		expect(deliverHarnessOffer).not.toHaveBeenCalled();
+	});
+});
+
+describe("a click while dev3 waits to restart", () => {
+	const DEAD_PID = 999_999_999;
+	beforeEach(() => {
+		restartGate.hold("another chat's work");
+		restartGate.requestRestart({ source: "update", perform: async () => ({ restarting: true }) });
+		vi.mocked(deliverHarnessOffer).mockImplementation(async () => (restartGate.refusesTurns() ? { sent: false, reason: "restart" } : { sent: true, mode: "started" }));
+		vi.mocked(data.loadProjects).mockImplementation(async () => projects);
+		vi.mocked(data.loadTasks).mockImplementation(async (project) => tasks.filter((task) => task.projectId === project.id));
+	});
+	afterEach(() => restartGate.resetForTests());
+	const sends = () => vi.mocked(deliverHarnessOffer).mock.calls.length;
+	const click = async () => {
+		const id = await offer();
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "held" });
+		vi.mocked(deliverHarnessOffer).mockClear();
+		return id;
+	};
+	/** The dev3 that took the click is gone; the next one starts with its files. */
+	const nextDev3 = () => {
+		for (const name of files().filter((each) => /claim|result/.test(each))) {
+			const path = join(offersFolder(), name);
+			const record = JSON.parse(readFileSync(path, "utf8"));
+			if (record.pid) writeFileSync(path, JSON.stringify({ ...record, pid: DEAD_PID, instance: "gone" }));
+		}
+		restartGate.resetForTests();
+	};
+
+	it("goes once after the restart, also when that dev3 crashed between its claim and the send", async () => {
+		const id = await click();
+		expect(await waitingOffers(source)).toEqual([]);
+		// It claimed the send and died: the claim has no result.
+		writeFileSync(join(offersFolder(), `${id}.2.claim`), JSON.stringify({ pid: DEAD_PID, instance: "crashed", then: "held" }));
+		nextDev3();
+		await Promise.all([releaseHeldOffers(), releaseHeldOffers()]);
+		await releaseHeldOffers();
+		expect((await viewOffer(source, id)).state).toMatchObject({ kind: "sent" });
+		// Under the offer's own id, which the chat takes once if the crash came after the send (`deliverOffer`).
+		expect(vi.mocked(deliverHarnessOffer).mock.calls.map((call) => call[4])).toEqual([id]);
+	});
+
+	it("goes at once when the restart is cancelled, and never when the user cancelled the click", async () => {
+		const [goes, stays] = [await click(), await click()];
+		expect(await cancelOffer(source, stays)).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "cancelled" } });
+		restartGate.cancel();
+		await vi.waitFor(async () => expect((await viewOffer(source, goes)).state.kind).toBe("sent"));
+		nextDev3();
+		await releaseHeldOffers();
+		expect(sends()).toBe(1);
+		expect(vi.mocked(deliverHarnessOffer).mock.calls[0][4]).toBe(goes);
+	});
+
+	it("does not go once the task moved on: it then waits on the user until he puts it away", async () => {
+		const id = await click();
+		chat.context.input = "r2";
+		vi.mocked(deliverHarnessOffer).mockResolvedValue({ sent: false, reason: "changed" });
+		nextDev3();
+		await releaseHeldOffers();
+		expect((await viewOffer(source, id)).state).toEqual({ kind: "changed", reason: "input" });
+		expect((await waitingOffers(source)).map(({ card }) => card.cardId)).toEqual([id]);
+		expect(raiseTurnAttention).toHaveBeenCalledOnce();
+		await putAwayOffer(source, id);
+		expect(await waitingOffers(source)).toEqual([]);
+	});
+
+	it("is left to another dev3 that still runs and keeps it", async () => {
+		const id = await click();
+		const path = join(offersFolder(), `${id}.1.result.json`);
+		writeFileSync(path, JSON.stringify({ kind: "held", pid: process.ppid, instance: "other" }));
+		restartGate.resetForTests();
+		await releaseHeldOffers();
+		expect(sends()).toBe(0);
+		expect((await viewOffer(source, id)).state.kind).toBe("held");
 	});
 });
 

@@ -4,6 +4,8 @@ Superseded in part on 2026-12-22 by `decisions/2026/12/22/send-to-claude-termina
 
 Superseded in part again on 2026-12-22 by `decisions/2026/12/22/type-offers-into-unconnected-terminals.md`: "A terminal gets no key from dev3" and the rejection of typing no longer hold for the user's own click.
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/held-click-goes-after-the-restart.md`: "It is never queued" and "a claim a dead process left never sends again" no longer hold for a click made while dev3 waits to restart.
+
 ## Context
 
 A dev3 Agent coordinator that needed the user's permission in another task could only say "go to that task and type yes". `dev3 message` cannot carry it: it arrives as another agent's message, and must.

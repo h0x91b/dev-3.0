@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { HarnessConversationEvent } from "../../shared/harness-conversation";
 import type { Task } from "../../shared/types";
 import { WAITING_CARD_KINDS, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 
 /**
@@ -73,6 +74,7 @@ class WaitingCards {
 		window.addEventListener("rpc:harnessConversationEvent", this.onConversation);
 		window.addEventListener("rpc:taskUpdated", this.onTask);
 		window.addEventListener("focus", this.onFocus);
+		window.addEventListener(RPC_STATUS_EVENT, this.onConnection);
 		for (const kind of WAITING_CARD_KINDS) {
 			void this.refresh(kind);
 			this.polls.set(kind, setInterval(() => {
@@ -87,6 +89,7 @@ class WaitingCards {
 		window.removeEventListener("rpc:harnessConversationEvent", this.onConversation);
 		window.removeEventListener("rpc:taskUpdated", this.onTask);
 		window.removeEventListener("focus", this.onFocus);
+		window.removeEventListener(RPC_STATUS_EVENT, this.onConnection);
 		for (const kind of WAITING_CARD_KINDS) {
 			clearTimeout(this.timers.get(kind));
 			clearInterval(this.polls.get(kind));
@@ -114,6 +117,10 @@ class WaitingCards {
 	};
 	private onFocus = () => {
 		for (const kind of WAITING_CARD_KINDS) this.soon(kind);
+	};
+	/** News said while the page was cut off, by a dev3 that has just started, reaches nobody. */
+	private onConnection = (event: Event) => {
+		if ((event as CustomEvent<{ state: string }>).detail?.state === "connected") this.onFocus();
 	};
 	/** Also one that is no longer listed may fit again, but only its own card follows that closely. */
 	private offersFor(matches: (taskId: string) => boolean): boolean {

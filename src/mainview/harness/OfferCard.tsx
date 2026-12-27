@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { MessageOfferView, OfferBlockReason, OfferWaitReason } from "../../shared/message-offers";
+import { type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { MessageOfferView, OfferBlockReason, OfferNotSentReason, OfferWaitReason } from "../../shared/message-offers";
 import { offerCardKey } from "../../shared/waiting-cards";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
@@ -25,10 +25,10 @@ const BLOCKED: Record<OfferBlockReason, TranslationKey> = {
 	"approval-open": "messageOffer.blocked.approvalOpen",
 	"source-closed": "messageOffer.blocked.sourceClosed",
 };
-const NOT_SENT: Record<Exclude<NonNullable<MessageOfferView["notSent"]>["reason"], "refused">, TranslationKey> = {
+const NOT_SENT: Record<Exclude<OfferNotSentReason, "refused">, TranslationKey> = {
 	busy: "messageOffer.notSent.busy",
 	restart: "messageOffer.notSent.restart",
-	restarted: "messageOffer.notSent.restarted",
+	cancelled: "messageOffer.notSent.cancelled",
 	changed: "messageOffer.notSent.changed",
 	blocked: "messageOffer.notSent.blocked",
 	unreached: "messageOffer.notSent.unreached",
@@ -68,23 +68,44 @@ function SendIcon() {
 export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: string; reserve: string; projectId: string; taskId: string }) {
 	const t = useT();
 	const id = useId();
-	const { offer, error, sending, send, reload } = useMessageOffer(projectId, taskId, offerId);
+	const { offer, error, sending, send, cancel, reload } = useMessageOffer(projectId, taskId, offerId);
 	const place = useWaitingCardPlace(offerCardKey(offerId));
 	const status = useRef<HTMLParagraphElement>(null);
 	const hadFocus = useRef(false);
-	const readyAt = useRef(0);
+	const shownAt = useRef(0);
 	const quote = useRef<HTMLQuoteElement>(null);
 	const [copy, setCopy] = useState<"copied" | "failed" | null>(null);
 	const ready = offer?.state.kind === "ready";
+	const held = offer?.state.kind === "held";
+	const action = ready ? "send" : held ? "cancel" : null;
+	const actedOn = useRef(action);
 	useEffect(() => {
-		if (ready) readyAt.current = performance.now();
-	}, [ready]);
+		if (action) shownAt.current = performance.now();
+	}, [action]);
 	// The button goes once it did its job: a keyboard user standing on it lands on the outcome, not on the page.
 	useLayoutEffect(() => {
-		if (ready || !hadFocus.current) return;
+		const before = actedOn.current;
+		actedOn.current = action;
+		if (before === action || !hadFocus.current) return;
 		hadFocus.current = false;
 		status.current?.focus();
-	}, [ready]);
+	}, [action]);
+	// Cancel comes where Send was: the second half of a double click must not reach it.
+	const act = (run: () => Promise<void>) => {
+		if (sending || performance.now() - shownAt.current < CLICK_GUARD_MS) return;
+		setCopy(null);
+		void run();
+	};
+	const focusKept = {
+		onFocus: () => {
+			hadFocus.current = true;
+		},
+		onBlur: () => {
+			hadFocus.current = false;
+		},
+		// The composer keeps its focus, and with it the draft's caret and the phone's keyboard.
+		onMouseDown: (event: MouseEvent) => event.preventDefault(),
+	};
 
 	if (!offer) {
 		return (
@@ -114,6 +135,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 		: state.kind === "queued" ? t(state.after === "step" ? "messageOffer.queuedStep" : "messageOffer.queued")
 		: state.kind === "sending" ? t("messageOffer.sending")
 		: state.kind === "waiting" ? t(WAITING[state.reason])
+		: state.kind === "held" ? t("messageOffer.held")
 		: state.kind === "changed" ? t(`messageOffer.changed.${state.reason}`)
 		: state.kind === "blocked" ? t(BLOCKED[state.reason])
 		: state.kind === "typed" ? t("messageOffer.typed")
@@ -176,22 +198,11 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 						{!manual && (
 							<button
 								type="button"
-								onFocus={() => {
-									hadFocus.current = true;
-								}}
-								onBlur={() => {
-									hadFocus.current = false;
-								}}
+								{...focusKept}
 								aria-disabled={sending || undefined}
 								aria-busy={sending || undefined}
 								aria-describedby={`${id}-to ${id}-text ${id}-note`}
-								// The composer keeps its focus, and with it the draft's caret and the phone's keyboard.
-								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => {
-									if (sending || performance.now() - readyAt.current < CLICK_GUARD_MS) return;
-									setCopy(null);
-									void send();
-								}}
+								onClick={() => act(send)}
 								className={`primary inline-flex max-w-full items-center justify-center gap-2 text-sm active:!scale-[0.96] motion-reduce:active:!scale-100 max-sm:w-full ${TOUCH_TARGET} aria-disabled:cursor-default aria-disabled:opacity-60`}
 								data-testid="offer-send"
 							>
@@ -210,6 +221,12 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 				{outcome}
 				{(stuck || state.kind === "typed" || state.kind === "waiting") && recipient.seq > 0 && <> {link}</>}
 			</p>
+			{held && error && <p role="alert" className="mb-0 mt-2 break-words text-xs text-danger">{error}</p>}
+			{held && (
+				<button type="button" {...focusKept} aria-disabled={sending || undefined} aria-describedby={`${id}-to ${id}-text`} onClick={() => act(cancel)} className={`mt-3 max-w-full text-sm max-sm:w-full ${TOUCH_TARGET} aria-disabled:cursor-default aria-disabled:opacity-60`} data-testid="offer-cancel">
+					{t("messageOffer.cancel")}
+				</button>
+			)}
 			{!ready && copyButton && <div className="mt-3">{copyButton}{copyFailed}</div>}
 		</section>
 	);
