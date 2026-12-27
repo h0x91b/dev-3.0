@@ -1,0 +1,1 @@
+In "Ask" mode dev3 Agent no longer stops to ask your permission for dev3's own housekeeping: it sets the title, note and labels of its own task by itself. Every other command and change still waits for your answer, and a title you wrote stays.

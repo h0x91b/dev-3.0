@@ -1623,6 +1623,19 @@ describe("an inline task button's click (deliverOffer)", () => {
 	});
 });
 
+it("lets the agent describe its own task only where every command asks, and only that task", async () => {
+	for (const [configId, offered] of [["dev3-ask-changes", true], [DEV3_MODE_NEVER_ASK, false]] as const) {
+		const written: unknown[] = [];
+		const { conversations } = service({ turnContext: async () => ({ ownTask: true }), describeTask: async (ids, details) => (written.push([ids, details]), { ok: true, text: "" }) });
+		await conversations.send(project, { ...task, configId }, "work");
+		expect(requests[requests.length - 1]?.ownTask).toBe(offered ? true : undefined);
+		expect(await topicTo({ action: "describe", toolCallId: "c", details: { title: "T" } })).toMatchObject({ ok: offered });
+		expect(written).toEqual(offered ? [[{ projectId: project.id, taskId: task.id }, { title: "T" }]] : []);
+		release();
+		await vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
+	}
+});
+
 describe("a coordinator's topics", () => {
 	const ledger = () => readLedger(taskDir());
 	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));

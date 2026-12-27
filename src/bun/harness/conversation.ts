@@ -108,6 +108,7 @@ import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
+import type { OwnTaskDetails } from "./own-task-tool";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
@@ -216,6 +217,8 @@ interface TaskTurn {
 	coordinator?: true;
 	/** Its topics are on too: the user's messages open topics. */
 	topics?: true;
+	/** It may write its task's title, note and labels through `describe_task`. */
+	ownTask?: true;
 	/** Of work dev3 goes on with by itself: whether it began with topics. */
 	keptTopics?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
@@ -743,6 +746,8 @@ export interface ConversationDeps {
 	coordinatorChat?: (task: ConversationTask) => boolean;
 	/** What the user lets a coordinator settle on this board, read at the moment it reports a decision. */
 	autonomy?: (projectId: string) => AutonomyInForce;
+	/** Writes the title, note and labels of the conversation's own task. */
+	describeTask?: (ids: TaskIds, details: OwnTaskDetails) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
@@ -792,6 +797,8 @@ export interface HarnessTurnContext {
 	messageOffers?: HarnessOfferHost;
 	/** Only a coordinator's primary conversation: topics, their tools and the fields its questions carry. */
 	topics?: true;
+	/** The conversation speaks for its task, so it may describe it. */
+	ownTask?: true;
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -3275,9 +3282,10 @@ export class HarnessConversations {
 		}
 	}
 
-	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` calls. */
+	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` and `describe_task` calls. */
 	private async onTopic(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessTopicCall): Promise<HarnessTopicReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		if (call.action === "describe") return entry.ownTask && this.deps.describeTask ? this.deps.describeTask({ projectId: project.id, taskId: task.id }, call.details) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
@@ -4189,7 +4197,8 @@ export class HarnessConversations {
 			entry.topics = topics;
 			if (extra.taskWatch) entry.coordinator = true;
 			entry.profileTopics = extra.profileTopics;
-			return { ...extra, topics };
+			entry.ownTask = extra.ownTask && this.approvalsOn(task) ? true : undefined;
+			return { ...extra, topics, ownTask: entry.ownTask };
 		});
 		// Open questions keep the card on the user while the turn works and after it ends.
 		const openNow = (): { open?: string[]; waits?: true } => {
