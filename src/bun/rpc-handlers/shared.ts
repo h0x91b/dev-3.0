@@ -32,7 +32,8 @@ import type { UserProfileNotice } from "../../shared/user-profile";
 import { Utils } from "../electrobun-platform";
 import { dlopen, FFIType } from "bun:ffi";
 import type { CliToastMessageKey, RendererLogLevel, SharedArtifact, SharedImage, Task } from "../../shared/types";
-import { formatStatus, getTaskTitle } from "../../shared/types";
+import { type AttentionWords, sayAttention, statusReason } from "../../shared/attention-reasons";
+import { getTaskTitle } from "../../shared/types";
 import { plainRefs } from "../../shared/task-refs";
 import { createLogger } from "../logger";
 import { postNativeTaskNotification } from "../native-notifications";
@@ -434,6 +435,13 @@ function pushWebNotification(opts: {
 	});
 }
 
+/** The app window's own words for a system notification, which no window can translate; null in English. */
+let attentionWords: AttentionWords | null = null;
+
+export function setAttentionWords({ words }: { words: AttentionWords | null }): void {
+	attentionWords = words;
+}
+
 /**
  * Deliver a task notification to the OS. Prefers the native shim
  * (src/bun/native-notifications.ts), else Electrobun's fire-and-forget path.
@@ -458,18 +466,19 @@ function deliverTaskNotification(
 	const title = `#${task.seq} ${getTaskTitle(task)}`;
 	// Nothing in an OS notification is a link: a quoted `<seq:N>` reads as its chip does.
 	body = plainRefs(body);
+	const shown = attentionWords ? sayAttention(body, attentionWords) : body;
 	const nativePosted = postNativeTaskNotification({
 		taskId: task.id,
 		projectId: task.projectId,
 		title,
 		subtitle: projectName,
-		body,
+		body: shown,
 		silent: true,
 	});
 	if (!nativePosted) {
 		Utils.showNotification({
 			title,
-			body,
+			body: shown,
 			...(projectName ? { subtitle: projectName } : {}),
 			silent: true,
 		});
@@ -491,7 +500,7 @@ function deliverTaskNotification(
 
 export function notifyWatchedTaskStatusChange(task: Task, oldStatus: string, newStatus: string, projectName: string): void {
 	if (!task.watched || oldStatus === newStatus) return;
-	deliverTaskNotification(task, `${formatStatus(oldStatus)} → ${formatStatus(newStatus)}`, projectName);
+	deliverTaskNotification(task, statusReason(oldStatus, newStatus), projectName);
 }
 
 /** Fire a native OS notification on behalf of `dev3 notify --desktop`. */
@@ -515,6 +524,7 @@ export function _resetWatchedNotificationState(): void {
 	activeContext = { projectId: null, taskId: null };
 	notificationSuppressionSources.clear();
 	queuedTerminalNotifications.length = 0;
+	attentionWords = null;
 }
 
 /**

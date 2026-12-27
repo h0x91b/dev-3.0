@@ -13,7 +13,7 @@ import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTur
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
-import { attentionText } from "./attention-text";
+import { attentionText, attentionWords } from "./attention-text";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
@@ -2505,6 +2505,11 @@ function App() {
 		window.addEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 	}, [markSharedItemsRead]);
+
+	// The system draws the app's own notifications, out of this window's reach. A browser translates its own below.
+	useEffect(() => {
+		if (isElectrobun) void api.request.setAttentionWords?.({ words: locale === "en" ? null : attentionWords(t) })?.catch?.(() => {});
+	}, [locale, t]);
 
 	// Browser Web Notifications (remote mode). The desktop WKWebView already shows
 	// the native banner, so it ignores this push; only browsers act on it, falling
