@@ -41,6 +41,17 @@ Litmus test when choosing a default or flag polarity: *"who is typing this, and 
 
 Litmus test when shipping a feature: *"does this produce something countable a developer would be proud to watch tick up?"* If yes — emit the data now, and surface it on the cockpit when it motivates. See §5 (Productivity Stats surface), §9 (budgets), §10 (placement rules), and `UX_DECISIONS.md` (2026-06-29).
 
+### 1.2 Human attention is the scarcest resource — `Proposed`
+
+**Many agents, one person: every question, badge and card is paid for with their attention.** Before adding one, ask whether the agent could avoid asking, then whether it is in the right order.
+
+- Questions reach the person through the coordinator when there is one, highest priority (P0 to P4) first, then the oldest.
+- What an agent settles instead of asking is always visible, with its reason.
+- How much a coordinator may settle is the person's setting. Nothing else moves it: not past answers, not silence.
+- Saving attention never costs control: no answer is never consent.
+
+Decided, not built yet. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
+
 ## 2. Product overview
 
 ### Product type — `Observed`

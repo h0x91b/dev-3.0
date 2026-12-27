@@ -15,6 +15,10 @@ The same text is injected as the system prompt at launch, and for every agent ex
 - When it fails, **cut prose; do not raise the cap.** Raising it moves the failure into the OS, where there is no message. A new adapter adds its command to that test's `AGENT_COMMANDS`.
 - Nothing else warns you: POSIX has no comparable limit, so a body written on macOS looks fine until Windows refuses to launch.
 
+## Questions to the user and coordinator autonomy
+
+Before you change `ask_user`, the coordinator brief (`src/shared/types/prompts.ts`) or anything that decides when an agent asks, read `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`. It says what is decided, only proposed, and not built yet. The rule that no change may break: silence, a dismissal or past answers never give an agent more rights.
+
 ## CLI exit codes
 
 Public `dev3` exit codes are a documented contract.
