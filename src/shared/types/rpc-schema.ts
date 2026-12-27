@@ -1,4 +1,5 @@
 import type { HarnessImageGenView } from "../image-gen";
+import type { AttentionWords } from "../attention-reasons";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
@@ -3007,6 +3008,8 @@ export type AppRPCSchema = {
 				params: { projectId: string | null; taskId: string | null };
 				response: void;
 			};
+			/** The app window's language, as the phrases a system notification needs; null for the host's own English. */
+			setAttentionWords: { params: { words: AttentionWords | null }; response: void };
 			getAutoHibernateSuggestion: { params: {}; response: AutoHibernateSuggestion | null };
 			presentAutoHibernateSuggestion: { params: { id: string }; response: void };
 			respondAutoHibernateSuggestion: {

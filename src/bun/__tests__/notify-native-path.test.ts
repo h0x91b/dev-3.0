@@ -2,7 +2,8 @@
 // notification, the legacy Electrobun path must NOT fire. Neither path may ever
 // push task navigation — an OS notification click only foregrounds the app.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Task } from "../../shared/types";
+import { approvalReason, questionReason } from "../../shared/attention-reasons";
+import type { Task, TaskStatus } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({
 	PATHS: {
@@ -44,6 +45,7 @@ const {
 	setFocusMode,
 	pushAgentClosedTask,
 	pushCliAttention,
+	setAttentionWords,
 	setStreamerPrivacy,
 } = await import("../rpc-handlers/shared");
 
@@ -71,6 +73,16 @@ beforeEach(() => {
 });
 
 describe("native notification channel routing", () => {
+	it("says dev3's own reasons in the window's language, and never touches what an agent wrote", () => {
+		vi.mocked(postNativeTaskNotification).mockReturnValue(true);
+		setAttentionWords({ words: { question: "Агент спрашивает: {question}", approval: "Разрешите: {call}", file: "Сохранить {file}?", statuses: { "in-progress": "Агент работает", "review-by-user": "Ваше ревью" } as Record<TaskStatus, string> } });
+		notifyWatchedTaskStatusChange(makeTask(), "in-progress", "review-by-user", "P");
+		for (const body of [questionReason("Price in $& or {file}?"), approvalReason("write: a.csv"), approvalReason("bash: ls"), "Build done → ship it"]) notifyFromCliDesktop({ task: makeTask(), body });
+		expect(vi.mocked(postNativeTaskNotification).mock.calls.map(([sent]) => sent.body)).toEqual([
+			"Агент работает → Ваше ревью", "Агент спрашивает: Price in $& or {file}?", "Сохранить a.csv?", "Разрешите: bash: ls", "Build done → ship it",
+		]);
+	});
+
 	it("skips the legacy path and never pushes task navigation when the shim posts", () => {
 		vi.mocked(postNativeTaskNotification).mockReturnValue(true);
 		const push = vi.fn();

@@ -49,7 +49,8 @@ import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { isOptionKeyDown } from "../modifier-state";
 import { permissionRegistry } from "../permission-requests/registry";
-import { getActiveContext, getPushMessage, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
+import type { AttentionWords } from "../../shared/attention-reasons";
+import { getActiveContext, getPushMessage, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setAttentionWords, setStreamerPrivacy, setTerminalFocus } from "./shared";
 import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
@@ -1267,6 +1268,7 @@ export const appHandlers = {
 	setWindowTitleContext,
 	setTerminalFocus: setTerminalFocusHandler,
 	setActiveContext: setActiveContextHandler,
+	setAttentionWords: async (params: { words: AttentionWords | null }) => setAttentionWords(params),
 	getAutoHibernateSuggestion: async () => getAutoHibernateSuggestion(),
 	presentAutoHibernateSuggestion: async (params: { id: string }) => presentAutoHibernateSuggestion(params.id),
 	respondAutoHibernateSuggestion,
