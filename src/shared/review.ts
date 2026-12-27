@@ -588,7 +588,7 @@ export interface ReviewComment {
 	body: string;
 	createdAt: string;
 	anchor: ReviewAnchor;
-	/** The dev3 Agent chat it is for (`harnessConversationKey`): the one that showed the picture. Absent: the main agent. */
+	/** The dev3 Agent chat it is for (`harnessConversationKey`): the one that showed the picture or the reply. Absent: the main agent. */
 	conversation?: string;
 	/** Set once the comment was handed to the agent; keeps it out of the next batch. */
 	sentAt?: string;

@@ -112,7 +112,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 		const excerpt = pendingRef.current;
 		if (excerpt === null || excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT) return;
 		pendingRef.current = null;
-		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor: { kind: "chat-text", excerpt } };
+		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor: { kind: "chat-text", excerpt }, conversation: taskId };
 		void review.add(comment);
 		close();
 		if (andSend) send.sendOne(comment);
