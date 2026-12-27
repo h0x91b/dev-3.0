@@ -1372,6 +1372,21 @@ describe("handlers.saveGlobalSettings", () => {
 		);
 	});
 
+	it("never replaces a default agent the user chose, even when he returns to the stock one", async () => {
+		const stock = { defaultAgentId: "builtin-claude", defaultConfigId: "c1", defaultAgentStock: true } as GlobalSettings;
+		const savedMark = async (stored: GlobalSettings, sent: GlobalSettings) => {
+			vi.mocked(loadSettings).mockResolvedValue(stored);
+			await handlers.saveGlobalSettings(sent);
+			return vi.mocked(saveSettings).mock.lastCall?.[0].defaultAgentStock;
+		};
+
+		expect(await savedMark(stock, { ...stock, theme: "light" })).toBe(true);
+		const codex = { ...stock, defaultAgentId: "builtin-codex" };
+		expect(await savedMark(stock, codex)).toBeUndefined();
+		// The renderer's snapshot still carries the mark; the stored choice removed it.
+		expect(await savedMark({ ...codex, defaultAgentStock: undefined }, stock)).toBeUndefined();
+	});
+
 	describe("log retention", () => {
 		it("saves the new value and prunes both logs at once when it is lowered", async () => {
 			const { pruneAllLogs } = await import("../log-retention");

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { harnessReadinessFrom, type ProbeEnv, withDev3Readiness } from "../harness-readiness";
+import { harnessReadinessFrom, type ProbeEnv, settledStockDefault, withDev3Readiness } from "../harness-readiness";
 import type { AgentCheckResult } from "../../shared/types";
 
 /**
@@ -53,5 +53,23 @@ describe("harnessReadinessFrom", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("settledStockDefault", () => {
+	const codexLogin = { "/home/u/.codex/auth.json": { tokens: {} } };
+	const settle = (files: Record<string, unknown>, over: Partial<ProbeEnv> = {}, claudeInstalled = true) =>
+		settledStockDefault("builtin-claude", harnessReadinessFrom([agent("claude", claudeInstalled), agent("codex")], probeEnv({ files, ...over })));
+
+	it("moves off Claude only when it cannot run and another agent is known to be signed in", () => {
+		expect(settle(codexLogin)).toBe("builtin-codex");
+		expect(settle(codexLogin, {}, false)).toBe("builtin-codex");
+		expect(settle({})).toBeNull();
+	});
+
+	it("keeps a Claude that runs without a claude.ai login", () => {
+		expect(settle(codexLogin, { env: { CLAUDE_CODE_USE_BEDROCK: "1" } })).toBe("builtin-claude");
+		expect(settle({ ...codexLogin, "/home/u/.claude/settings.json": { apiKeyHelper: "/bin/key" } })).toBe("builtin-claude");
+		expect(settle({ ...codexLogin, "/acc/a1/api-profile.json": {} }, { claudeAccountDirs: () => ["/acc/a1"] })).toBe("builtin-claude");
 	});
 });
