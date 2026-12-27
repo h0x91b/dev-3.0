@@ -10,6 +10,7 @@ import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
 import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
@@ -194,6 +195,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const seq = discussion?.taskSeq;
 	const openLabel = seq === undefined ? "" : `${t("topics.openTask", { seq: String(seq) })}: ${name}`;
 	const messages = discussion?.messages ?? [];
+	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
 	const first = messages[0];
 	const short = name.length <= 80 && !/[\r\n]/.test(first?.text.trim() ?? "");
@@ -362,7 +364,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	// One row says the user's words still wait, in the box the reply's first line will take.
 	const waiting = messages.filter((message) => message.from === "user" && discussionWaits(message)).pop();
 	const stateMessage = (message: HarnessDiscussionMessage) => !discussionWaits(message) && <DiscussionMessageState message={message} busy={sending || !writable} onRetry={() => retry(message)} />;
-	const waitingRow = (message: HarnessDiscussionMessage) => message === waiting && <DiscussionMessageState key={`waiting:${message.id}`} message={message} busy onRetry={() => retry(message)} className="leading-5" />;
+	const waitingRow = (message: HarnessDiscussionMessage) => message === waiting && !(written.length && message.state === "answering") && <DiscussionMessageState key={`waiting:${message.id}`} message={message} busy onRetry={() => retry(message)} className="leading-5" />;
 
 	return (
 		<TaskRefScopeContext.Provider value={{ projectId, taskId: owner }}>
@@ -429,18 +431,19 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							{t.plural("topics.earlier", older)}
 						</button>
 					)}
-					{entries.filter((entry) => !folded.has(entry)).map(({ message, question, context }) => {
+					{[...entries.filter((entry) => !folded.has(entry)), ...written.map(({ id, text }) => ({ message: { id, text, at: "", from: "agent" as const }, question: undefined, context: undefined, writing: true }))].map(({ message, question, context, ...entry }) => {
+						const writing = "writing" in entry;
 						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
 						if (!message) return question && <SettledQuestion key={question.id} question={question} discussion={discussion} projectId={projectId} taskId={taskId} />;
 						const textKey = `${key}\u0000${message.id}`;
 						return (
 							<Fragment key={message.id}>
-								<div ref={message.id === newest ? latest : undefined} className="flex min-w-0 flex-col" data-testid="topic-message" data-from={message.from}>
+								<div ref={message.id === newest ? latest : undefined} className="flex min-w-0 flex-col" aria-busy={writing || undefined} data-testid={writing ? "topic-writing" : "topic-message"} data-from={message.from}>
 									{message.from === "user" ? (
 										<p className={BUBBLE}><TaskRefText text={message.text.trim() || t("topics.picture")} pathLinks={false} /></p>
 									) : (
 										<Clamp open={view.expanded.has(textKey)} onOpen={() => unfold(textKey)}>
-											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} compact="answer" />
+											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />
 										</Clamp>
 									)}
 									{stateMessage(message)}

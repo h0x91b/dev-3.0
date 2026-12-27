@@ -21,6 +21,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
+import { dropDiscussionPreviews, endDiscussionPreviews, followDiscussionPreviews, readDiscussionPreviews, writeDiscussionPreview } from "./discussion-preview-store";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 import { useWaitingCards } from "./waiting-cards";
 import { subscribeReads } from "./discussion-store";
@@ -292,6 +293,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				return;
 			}
 			setState({ status: "ready", conversation });
+			readDiscussionPreviews(projectId, taskId, conversation.runningRunId, conversation.runningDiscussionPreviews, missed);
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact, runningPrompt } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
@@ -342,6 +344,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		void reload();
 		return () => { generation.current++; };
 	}, [reload]);
+	useEffect(() => followDiscussionPreviews(projectId, taskId), [projectId, taskId]);
 
 	useEffect(() => {
 		const onEvent = (e: Event) => {
@@ -396,6 +399,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				resumed.current = follows && !event.prompt ? event.runId : null;
 				if (resumed.current) void reload();
 				if (at) newest.current = at;
+				endDiscussionPreviews(projectId, taskId);
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
 				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
@@ -407,9 +411,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				if (!reading.current) void reload();
 				return;
 			}
+			if (event.kind === "discussion-preview") return writeDiscussionPreview(projectId, taskId, event.runId, event);
+			if (event.kind === "discussion-preview-dropped") return dropDiscussionPreviews(projectId, taskId, event.runId, event.toolCallIds);
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
+				endDiscussionPreviews(projectId, taskId);
 				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}), ...(event.retrying ? { retrying: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
@@ -422,6 +429,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "restarted") {
 				if (active.current) retire(active.current);
 				active.current = null;
+				endDiscussionPreviews(projectId, taskId);
 				setLiveStats(null);
 				setLive(null);
 				setEnded(null);

@@ -1,7 +1,7 @@
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
-import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
+import type { HarnessDiscussion, HarnessDiscussionPart, HarnessDiscussionPreview } from "./harness-discussions";
 import type { HarnessAnswerTopic } from "./harness-answer-topics";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessProviderFailure } from "./harness-provider-failure";
@@ -986,6 +986,8 @@ export interface HarnessConversation {
 	runningEnded?: number;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The answers in discussions the running turn is writing, as shown so far. */
+	runningDiscussionPreviews?: HarnessDiscussionPreview[];
 	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */
 	runningToolResults?: Record<string, HarnessToolResult>;
 	/** The running turn is the user's `/compact`. */
@@ -1112,6 +1114,10 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
 		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
+		/** An answer in a discussion as it is written: `text` continues what the view has at `from`. */
+		| ({ kind: "discussion-preview"; from: number } & HarnessDiscussionPreview)
+		/** These calls ended without an answer: what they showed goes. */
+		| { kind: "discussion-preview-dropped"; toolCallIds: string[] }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/** The subagents changed: this replaces what the view has. `runId` is the running turn's, or empty. */

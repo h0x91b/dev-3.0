@@ -422,6 +422,7 @@ const harness = {
 	"harness.discussionSending": "Ждёт агента",
 	"harness.discussionApproval": "Ждёт вашего решения по вызову агента",
 	"harness.discussionAnswering": "Агент отвечает",
+	"harness.discussionWriting": "отвечает…",
 	"harness.discussionStopped": "Остановлено до ответа",
 	"harness.discussionFailed": "Агент не смог ответить",
 	"harness.discussionFailedWhy": "Агент не смог ответить: {error}",

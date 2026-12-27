@@ -47,8 +47,10 @@ export function hostEvent(event: { type: string } & Fields): HarnessEvent {
 	const { type } = event;
 	try {
 		if (type === "message_update") {
-			const { partial: _partial, ...delta } = (event.assistantMessageEvent ?? {}) as Fields;
-			return { type, assistantMessageEvent: delta };
+			const { partial, ...delta } = (event.assistantMessageEvent ?? {}) as Fields;
+			// Its arguments show in their thread as they are written: the host must know which call they are.
+			const call = delta.type === "toolcall_start" ? ((partial as Fields | undefined)?.content as Block[] | undefined)?.[delta.contentIndex as number] : undefined;
+			return { type, assistantMessageEvent: call?.name === DISCUSSION_TOOL ? { ...delta, toolCall: { id: call.id, name: call.name } } : delta };
 		}
 		if (type === "agent_end" || type === "turn_end") {
 			const { messages: _messages, message: _message, toolResults: _toolResults, ...rest } = event;

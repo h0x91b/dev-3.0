@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type ReactNode, type RefObject, type WheelEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionMessage, discussionNeedsRetry, discussionWaits, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
 import { confirm } from "../confirm";
 import { type TranslationKey, useLocale, useT } from "../i18n";
@@ -6,6 +6,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
+import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
 import { useReadWhenSeen } from "./useReadWhenSeen";
@@ -68,28 +69,104 @@ export function DiscussionMessageState({ message, busy, onRetry, className = "mt
 	);
 }
 
-function Message({ message, projectId, taskId, last, onRetry, busy, itemRef }: { itemRef?: RefObject<HTMLLIElement | null>; message: HarnessDiscussionMessage; projectId: string; taskId: string; last: boolean; onRetry: () => void; busy: boolean }) {
+/** `writing`: the agent still writes it, and no answer is there yet. The row stays the same one when it becomes the answer. */
+const Message = memo(function Message({ id, at, from, text, state, writing = false, projectId, taskId, last, onRetry, busy, itemRef }: { itemRef?: RefObject<HTMLLIElement | null>; id: string; at: string; from: HarnessDiscussionMessage["from"]; text: string; /** The message, while something is said of where it is. */ state?: HarnessDiscussionMessage; writing?: boolean; projectId: string; taskId: string; last: boolean; onRetry: (messageId: string) => void; busy: boolean }) {
 	const t = useT();
 	const [locale] = useLocale();
-	const time = clockMinute(message.at, locale);
-	const mine = message.from === "user";
+	const time = writing ? null : clockMinute(at, locale);
+	const mine = from === "user";
 	return (
-		<li ref={itemRef} className="harness-discussion-message relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2.5" data-last={last || undefined} data-from={message.from} data-testid="harness-discussion-message">
+		<li ref={itemRef} className="harness-discussion-message relative grid shrink-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2.5" data-last={last || undefined} data-from={from} aria-busy={writing || undefined} data-testid={writing ? "harness-discussion-writing" : "harness-discussion-message"}>
 			<SpeakerBadge kind={mine ? "you" : "agent"} />
 			<div className="min-w-0">
-				<p className="text-xs leading-5">
+				{/* In a long answer it stays in sight: what is still being written must not look finished. */}
+				<p className={`text-xs leading-5 ${writing ? "sticky -top-3 z-[1] bg-overlay" : ""}`}>
 					<span className="font-semibold text-fg">{t(mine ? "harness.you" : "harness.agent")}</span>
 					{time && <time dateTime={time.iso} title={time.full} className="ms-1.5 tabular-nums text-fg-3">{time.minute}</time>}
+					{writing && (
+						<span className="ms-2 text-fg-3">
+							<span aria-hidden className="harness-discussion-pulse me-1.5 inline-block size-1.5 rounded-full bg-accent align-middle" />
+							{t("harness.discussionWriting")}
+						</span>
+					)}
 				</p>
 				{mine ? (
-					<p className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]"><TaskRefText text={message.text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
+					<p className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]"><TaskRefText text={text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 				) : (
-					<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} compact="answer" />
+					<HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />
 				)}
-				<DiscussionMessageState message={message} busy={busy} onRetry={onRetry} />
+				{state && <DiscussionMessageState message={state} busy={busy} onRetry={() => onRetry(id)} />}
 			</div>
 		</li>
 	);
+});
+
+/** A list this close to its end follows it. */
+const AT_END_PX = 2;
+/** How long an accepted answer keeps the height it was written at: it is drawn once more, whole. */
+const FLOOR_MS = 500;
+
+/** Keeps a thread's list at its newest words until the reader scrolls up in it, and again once they are back at the end. */
+function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, content: string, writing: boolean) {
+	const [scrolls, setScrolls] = useState(false);
+	const following = useRef(true);
+	const top = useRef(0);
+	/**
+	 * The row being written never gets lower. WebKit lays new Markdown out empty for a moment and cuts `scrollTop` to
+	 * that shorter list (`transcript-scroll-floor` decision), which would look like the reader scrolling up.
+	 */
+	const floor = useRef<{ row: HTMLElement; width: number } | null>(null);
+	const lift = useCallback(() => {
+		if (floor.current) floor.current.row.style.minHeight = "";
+		floor.current = null;
+	}, []);
+	const settle = useCallback(() => {
+		const node = list.current;
+		if (!node) return;
+		const row = node.lastElementChild as HTMLElement | null;
+		if (floor.current && (floor.current.row !== row || floor.current.width !== row.clientWidth)) lift();
+		if (row && (writing || floor.current)) {
+			floor.current ??= { row, width: row.clientWidth };
+			row.style.minHeight = `${row.getBoundingClientRect().height}px`;
+		}
+		setScrolls(node.scrollHeight > node.clientHeight + 1);
+		if (following.current) node.scrollTop = node.scrollHeight;
+		top.current = node.scrollTop;
+	}, [list, writing, lift]);
+	useEffect(() => {
+		if (writing) return;
+		const timer = setTimeout(lift, FLOOR_MS);
+		return () => clearTimeout(timer);
+	}, [writing, lift]);
+	const settleNow = useRef(settle);
+	settleNow.current = settle;
+	// What the user just sent is shown wherever they were.
+	useLayoutEffect(() => {
+		following.current = true;
+		settleNow.current();
+	}, [own]);
+	useLayoutEffect(() => {
+		settle();
+		// Markdown lands after its text did, and grows the row on its own.
+		const row = list.current?.lastElementChild;
+		if (!row || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(settle);
+		observer.observe(row);
+		return () => observer.disconnect();
+	}, [content, settle, list]);
+	const onScroll = useCallback(() => {
+		const node = list.current;
+		if (!node) return;
+		if (node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_PX) following.current = true;
+		else if (node.scrollTop < top.current) following.current = false;
+		top.current = node.scrollTop;
+	}, [list]);
+	// Pulling the list up lets go at once: a piece landing before the first scroll event would undo it.
+	const letGo = useCallback(() => {
+		if ((list.current?.scrollTop ?? 0) > 0) following.current = false;
+	}, [list]);
+	const onWheel = useCallback((event: WheelEvent) => void (event.deltaY < 0 && letGo()), [letGo]);
+	return { scrolls, handlers: { onScroll, onWheel, onTouchMove: letGo, onTouchEnd: onScroll } };
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
@@ -200,19 +277,14 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	const field = useRef<HTMLTextAreaElement>(null);
 	const replyButton = useRef<HTMLButtonElement>(null);
 	const list = useRef<HTMLOListElement>(null);
-	const [scrolls, setScrolls] = useState(false);
 	const { messages } = discussion;
+	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	const resolved = !!discussion.resolvedAt;
 	const newest = [...messages].reverse().find((message) => message.from === "agent")?.id;
 	const answer = useRef<HTMLLIElement>(null);
 	useReadWhenSeen(answer, projectId, taskId, discussion);
 	// The newest message is the one to read: a long thread opens on it.
-	useLayoutEffect(() => {
-		const node = list.current;
-		if (!node) return;
-		setScrolls(node.scrollHeight > node.clientHeight + 1);
-		node.scrollTop = node.scrollHeight;
-	}, [messages.length, messages[messages.length - 1]?.state]);
+	const { scrolls, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
 	const run = async (action: () => Promise<void>) => {
 		if (busy) return;
 		setBusy(true);
@@ -225,6 +297,9 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 			setBusy(false);
 		}
 	};
+	const retry = useRef<(messageId: string) => void>(() => {});
+	retry.current = (messageId) => void run(() => onRetry(messageId));
+	const onRetryMessage = useCallback((messageId: string) => retry.current(messageId), []);
 	const remove = async (anchor: HTMLElement) => {
 		if (working) return setRefused(true);
 		const sure = await confirm({
@@ -242,14 +317,19 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 		setWriting(false);
 		requestAnimationFrame(() => replyButton.current?.focus({ preventScroll: true }));
 	};
+	// One keyed list: an answer that is accepted takes over the row it was written in, so nothing is drawn anew. While it
+	// is written its row says so, in place of the line under the user's message.
+	const all: (HarnessDiscussionMessage & { writing?: true })[] = [...messages, ...written.map((each) => ({ ...each, at: "", from: "agent" as const, writing: true as const }))];
+	const rows = all.map((message, index) => {
+		const state = message.state && !(written.length && message.state === "answering") ? message : undefined;
+		return <Message key={message.id} id={message.id} at={message.at} from={message.from} text={message.text} state={state} writing={message.writing} itemRef={message.id === newest ? answer : undefined} projectId={projectId} taskId={taskId} last={index === all.length - 1} busy={busy || !writable} onRetry={onRetryMessage} />;
+	});
 	const anchored = discussion.anchor.quote;
 	const quote = anchored.replace(/\s+/g, " ");
 	return (
 		<DiscussionFrame cardRef={cardRef} quote={anchored} name={t("harness.discussionLabel", { quote })} resolved={resolved} active={active} onFold={onFold} onActive={onActive} testId="harness-discussion" id={discussion.id}>
-			<ol ref={list} {...(scrolls && { tabIndex: 0, "aria-label": t("harness.discussionMessages") })} className="harness-discussion-messages flex flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3">
-				{messages.map((message, index) => (
-					<Message key={message.id} itemRef={message.id === newest ? answer : undefined} message={message} projectId={projectId} taskId={taskId} last={index === messages.length - 1} busy={busy || !writable} onRetry={() => void run(() => onRetry(message.id))} />
-				))}
+			<ol ref={list} {...handlers} {...(scrolls && { tabIndex: 0, "aria-label": t("harness.discussionMessages") })} className="harness-discussion-messages flex flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3">
+				{rows}
 			</ol>
 			{lost && <p className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-lost">{t("harness.discussionLost")}</p>}
 			{error && <p role="alert" className="px-3 pb-2 text-xs text-danger-strong [overflow-wrap:anywhere]">{error}</p>}

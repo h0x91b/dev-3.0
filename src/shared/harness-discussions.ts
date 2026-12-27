@@ -47,6 +47,19 @@ export interface HarnessDiscussionMessage {
 }
 
 /**
+ * An answer still being written: the text so far of the call `toolCallId`. Shown in its thread and nowhere stored; the
+ * call can still fail, and only a message of the thread is an answer.
+ */
+export interface HarnessDiscussionPreview {
+	toolCallId: string;
+	discussionId: string;
+	text: string;
+}
+
+/** The id of the message a call's answer becomes: a preview shows under it, so the two are one row. */
+export const discussionAnswerId = (runId: string, toolCallId: string): string => `${runId}:${toolCallId}`;
+
+/**
  * Whose turn it is in a coordinator's thread. `user`: the agent asked, or its turn ended without an answer. `agent`: the
  * user wrote or decided, or the agent said it goes on. `none`: nobody owes anything; an unread answer still shows once.
  */

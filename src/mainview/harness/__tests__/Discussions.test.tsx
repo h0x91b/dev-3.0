@@ -187,6 +187,40 @@ describe("discussing a reply while its turn still runs", () => {
 	});
 });
 
+describe("an answer still being written", () => {
+	const run = (event: object) => push({ runId: "run-2", ...event });
+	const writes = (toolCallId: string, from: number, text: string, discussionId = "d-1") => run({ kind: "discussion-preview", toolCallId, discussionId, from, text });
+	const asked: HarnessDiscussion["messages"][number] = { id: "m1", at, from: "user", text: "Why 30?", state: "answering" };
+	const other = thread({ id: "d-2", messages: [{ ...asked, id: "m9", text: "And here?" }] });
+	const card = (id: string) => screen.getAllByTestId("harness-discussion").find((each) => each.dataset.discussionId === id) as HTMLElement;
+
+	it("grows in its own thread, is no message of it, and becomes the answer once", async () => {
+		await show({ runningRunId: "run-2", discussions: [thread({ messages: [asked] }), other] });
+		writes("c1", 0, "Peak");
+		writes("c1", 4, " latency");
+		writes("c1", 4, " latency");
+		expect(await within(card("d-1")).findByText("Peak latency")).toBeInTheDocument();
+		expect(within(card("d-1")).getAllByTestId("harness-discussion-message")).toHaveLength(1);
+		expect(within(card("d-2")).queryByTestId("harness-discussion-writing")).toBeNull();
+		run({ kind: "discussions", discussions: [thread({ messages: [{ ...asked, state: undefined }, { id: "run-2:c1", at, from: "agent", text: "Peak latency" }] }), other] });
+		expect(within(card("d-1")).getAllByText("Peak latency")).toHaveLength(1);
+		expect(within(card("d-1")).queryByTestId("harness-discussion-writing")).toBeNull();
+	});
+
+	it("goes when its call fails, and with its turn", async () => {
+		await show({ runningRunId: "run-2", discussions: [thread({ messages: [asked] })] });
+		writes("c1", 0, "Half an ans");
+		await screen.findByText("Half an ans");
+		run({ kind: "discussion-preview-dropped", toolCallIds: ["c1"] });
+		writes("c1", 11, "wer");
+		expect(screen.queryByTestId("harness-discussion-writing")).toBeNull();
+		writes("c2", 0, "Another half");
+		await screen.findByText("Another half");
+		run({ kind: "turn-ended", outcome: "aborted" });
+		expect(screen.queryByTestId("harness-discussion-writing")).toBeNull();
+	});
+});
+
 describe("a discussion's card", () => {
 	it("is read only once its answer is on screen", async () => {
 		vi.spyOn(document, "hasFocus").mockReturnValue(true);
