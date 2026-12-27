@@ -6,7 +6,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
 import { useAdoptions } from "../unsent-text";
-import { replyBoxKey, replyDraftOf } from "./discussion-store";
+import { claimMemoryNote, discussionUnread, hasMemoryNote, replyBoxKey, replyDraftOf } from "./discussion-store";
 import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
@@ -37,7 +37,7 @@ export function DiscussionFrame({ cardRef, quote, name, resolved = false, active
 	return (
 		<section ref={cardRef} tabIndex={-1} aria-label={name} data-testid={testId} data-discussion-id={id} data-active={active || undefined} data-resolved={resolved || undefined} onPointerDown={() => { pressed.current = true; }} onPointerUp={() => setTimeout(() => { pressed.current = false; })} onPointerCancel={() => { pressed.current = false; }} onPointerLeave={() => { pressed.current = false; }} onClick={onActive} onFocus={() => !pressed.current && onActive()} className="harness-discussion pointer-events-auto flex flex-col rounded-xl bg-overlay text-fg outline-none">
 			<header className="harness-discussion-head flex min-h-11 items-center gap-2 border-b border-edge px-3">
-				<HarnessIcon name={resolved ? "circle-check" : "message-square-text"} className={`size-4 shrink-0 ${resolved ? "text-success" : "text-accent"}`} />
+				<HarnessIcon name={resolved ? "circle-check" : "text-discuss"} className={`size-4 shrink-0 ${resolved ? "text-success" : "text-accent"}`} />
 				<h3 className={`min-w-0 flex-1 truncate font-mono text-xs ${resolved ? "text-fg-3" : "text-accent-emphasis"}`} title={quote}>{t("harness.discussionQuote", { quote: quote.replace(/\s+/g, " ") })}</h3>
 				{onFold && (
 					<button type="button" onClick={onFold} aria-label={t("harness.discussionFold")} title={t("harness.discussionFold")} className={ICON_BUTTON} data-testid="harness-discussion-fold">
@@ -288,6 +288,12 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	const resolved = !!discussion.resolvedAt;
 	const newest = [...messages].reverse().find((message) => message.from === "agent")?.id;
 	const answer = useRef<HTMLLIElement>(null);
+	// Read before the answer is marked as seen, so only news takes one of the few showings.
+	const news = newest !== undefined && discussionUnread(taskId, discussion);
+	const [remembers, setRemembers] = useState(() => hasMemoryNote(discussion.id));
+	useLayoutEffect(() => {
+		if (news) setRemembers(claimMemoryNote(discussion.id));
+	}, [news, discussion.id]);
 	useReadWhenSeen(answer, projectId, taskId, discussion);
 	// The newest message is the one to read: a long thread opens on it.
 	const { scrolls, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
@@ -337,6 +343,7 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 			<ol ref={list} {...handlers} {...(scrolls && { tabIndex: 0, "aria-label": t("harness.discussionMessages") })} className="harness-discussion-messages flex flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3">
 				{rows}
 			</ol>
+			{remembers && !resolved && <p className="pb-2.5 pe-3 ps-[2.875rem] text-xs text-fg-3" data-testid="harness-discussion-memory">{t("harness.discussionMemory")}</p>}
 			{lost && <p className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-lost">{t("harness.discussionLost")}</p>}
 			{error && <p role="alert" className="px-3 pb-2 text-xs text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
 			{refused && working && <p role="status" className="px-3 pb-2 text-xs text-fg-3" data-testid="harness-discussion-remove-wait">{t("harness.discussionRemoveBusy")}</p>}

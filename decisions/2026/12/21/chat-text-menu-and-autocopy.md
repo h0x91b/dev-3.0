@@ -1,3 +1,5 @@
+> Superseded in part on 2026-12-27 by `decisions/2026/12/27/text-menu-shows-where-the-answer-comes.md`: what the menu offers besides copying is two tiles with pictures, and both copy actions share a row.
+
 # One text menu for dev3 Agent chat, with automatic copy of a finished selection
 
 ## Context

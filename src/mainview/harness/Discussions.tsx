@@ -24,8 +24,9 @@ const MEASURE_REM = 48;
 /** On the stream while cards stand in its margin: a reply then has one column of prose, however wide the pane (`reply-layout.css`). */
 const CARDS_BESIDE_ATTR = "data-cards-beside";
 /** The lane markers sit in where the text reaches the chat's edge. */
-const LANE = 34;
+const LANE = 46;
 const MARKER = 26;
+const MARKER_WIDTH = 38;
 const QUOTE_SHOWN = 80;
 
 interface Placed {
@@ -195,7 +196,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		for (const item of boxes) {
 			if (item.open) continue;
 			const last = item.lines[item.lines.length - 1];
-			const right = tight ? left + width - MARKER : Math.min(left + width - MARKER, Math.max(textRight, last?.right ?? 0) + 6);
+			const right = tight ? left + width - MARKER_WIDTH : Math.min(left + width - MARKER_WIDTH, Math.max(textRight, last?.right ?? 0) + 6);
 			const top = Math.max(floor, last ? (last.top + last.bottom - MARKER) / 2 : item.top);
 			floor = top + MARKER + 2;
 			result[item.id] = { lines: item.lines, marker: { left: Math.round(right), top: Math.round(top) } };
@@ -380,9 +381,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 						data-discussion-id={discussion.id}
 						data-resolved={resolved || undefined}
 						data-unread={unread || undefined}
-						className="harness-discussion-marker pointer-events-auto absolute flex size-[26px] items-center justify-center rounded-full text-micro font-semibold tabular-nums outline-none transition-[background-color,color,scale] duration-150 after:absolute after:-inset-x-1 after:-inset-y-1 after:content-[''] motion-safe:active:scale-[0.96] [@media(pointer:coarse)]:after:-inset-[9px]"
+						className="harness-discussion-marker pointer-events-auto absolute flex h-[26px] w-[38px] items-center justify-center gap-[3px] rounded-full text-micro font-semibold tabular-nums outline-none transition-[background-color,color,scale] duration-150 after:absolute after:-inset-x-1 after:-inset-y-1 after:content-[''] motion-safe:active:scale-[0.96] [@media(pointer:coarse)]:after:-inset-[9px]"
 					>
-						{resolved ? <HarnessIcon name="circle-check" className="size-4" /> : discussion.messages.length}
+						{resolved ? <HarnessIcon name="circle-check" className="size-4" /> : <><HarnessIcon name="text-discuss" className="size-[14px]" />{discussion.messages.length}</>}
 						{unread && <span aria-hidden className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-base" />}
 					</button>
 				);
@@ -548,10 +549,10 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 }
 
 /** One line of the main conversation that leads to a thread. */
-export function ThreadLine({ label, title, action, onShow }: { label: string; title: string; action: string; /** Absent where there is nowhere to go: no button. */ onShow?: () => void }) {
+export function ThreadLine({ icon = "message-square-text", label, title, action, onShow }: { icon?: "message-square-text" | "text-discuss"; label: string; title: string; action: string; /** Absent where there is nowhere to go: no button. */ onShow?: () => void }) {
 	return (
 		<li className="flex min-h-6 min-w-0 max-w-full items-center gap-2 text-xs text-fg-3">
-			<HarnessIcon name="message-square-text" className="size-3.5 shrink-0 text-accent" />
+			<HarnessIcon name={icon} className="size-3.5 shrink-0 text-accent" />
 			<span className="min-w-0 truncate" title={title}>{label}</span>
 			{onShow && (
 				<button type="button" onClick={onShow} className="relative shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent outline-none after:absolute after:-inset-2 after:content-[''] hover:bg-accent/10 hover:text-accent-emphasis" data-testid="harness-discussion-show">
@@ -570,7 +571,7 @@ export function DiscussionTrace({ parts, entries, topics = false, has, onShow, .
 		<StreamRow {...time} entries={entries} glyph="you">
 			<ul className="flex flex-col items-start gap-1" data-testid="harness-discussion-trace">
 				{threads.map((part) => (
-					<ThreadLine key={part.id} label={part.entryId ? t("harness.discussionTrace", { quote: flat(part.quote) }) : t("topics.trace", { name: flat(part.quote) || t("topics.picture") })} title={part.quote} action={t(part.entryId ? "harness.discussionShow" : "topics.openTopic")} onShow={part.entryId || (topics && has(part.id)) ? () => onShow(part.id) : undefined} />
+					<ThreadLine key={part.id} icon={part.entryId ? "text-discuss" : undefined} label={part.entryId ? t("harness.discussionTrace", { quote: flat(part.quote) }) : t("topics.trace", { name: flat(part.quote) || t("topics.picture") })} title={part.quote} action={t(part.entryId ? "harness.discussionShow" : "topics.openTopic")} onShow={part.entryId || (topics && has(part.id)) ? () => onShow(part.id) : undefined} />
 				))}
 			</ul>
 		</StreamRow>
