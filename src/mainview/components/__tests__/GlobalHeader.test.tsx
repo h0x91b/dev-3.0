@@ -77,8 +77,7 @@ import { resetUpdateDownloadProgressForTests } from "../../hooks/useUpdateDownlo
 import { resetRestartWaitForTests } from "../../hooks/useRestartWait";
 import type { RestartWaitState } from "../../../shared/restart-wait";
 import { confirm } from "../../confirm";
-import { noteDraftProject, registerUnsentDraftSource } from "../../harness/unsent-drafts";
-import { harnessConversationKey } from "../../../shared/harness-chats";
+import { _resetUnsavedInput, countAttachingTo, noteDraftProject } from "../../harness/unsent-drafts";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -496,32 +495,29 @@ describe("GlobalHeader — update countdown", () => {
 
 		describe("unsent chat drafts", () => {
 			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts, source: "update", since: 1, failure: null });
-			let unregister: () => void = () => {};
 			beforeEach(() => {
-				unregister = registerUnsentDraftSource(() => [{ chatKey: "t1", kind: "text" }, { chatKey: harnessConversationKey("t1", "side"), kind: "stash" }]);
+				countAttachingTo("t1", 1);
 				noteDraftProject("t1", "p1");
 				vi.mocked(confirm).mockReset();
 			});
-			afterEach(() => unregister());
+			afterEach(() => _resetUnsavedInput());
 
 			it("says unsent text holds it, lists where in this window, opens the chat, and restarts anyway only after the user agrees", async () => {
 				const navigate = vi.fn();
 				renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 1, projectId: "p1", title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
 				await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 				pushWait(draftWait(2));
-				expect(chip()).toHaveTextContent("Waiting for unsent text");
+				expect(chip()).toHaveTextContent("Waiting for unsaved text");
 
 				act(() => { fireEvent.click(chip()); });
-				expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("Unsent text in dev3 Agent chats in 2 windows or tabs holds the restart");
 				act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
 				const rows = within(screen.getByTestId("update-blockers"));
-				expect(rows.getByRole("button", { name: /Fix login.*Unsent message/ })).toBeInTheDocument();
-				expect(rows.getByRole("button", { name: /Fix login.*Stashed draft/ })).toBeInTheDocument();
+				expect(rows.getByRole("button", { name: /Fix login.*Attachment not saved/ })).toBeInTheDocument();
 				expect(screen.getByTestId("update-cancel-restart")).toBeEnabled();
 
 				vi.mocked(confirm).mockResolvedValueOnce(false);
 				await act(async () => { fireEvent.click(screen.getByTestId("update-restart-anyway")); await vi.advanceTimersByTimeAsync(0); });
-				expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Restart and lose unsent text?", danger: true, focusCancel: true, cancelLabel: "Keep Waiting" }));
+				expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Restart and lose unsaved text?", danger: true, focusCancel: true, cancelLabel: "Keep Waiting" }));
 				expect(mockedApi.request.discardDraftsAndRestart).not.toHaveBeenCalled();
 
 				vi.mocked(confirm).mockResolvedValueOnce(true);
@@ -531,7 +527,7 @@ describe("GlobalHeader — update countdown", () => {
 				expect(mockedApi.request.discardDraftsAndRestart).toHaveBeenCalledWith({ clientId: "win-a" });
 				setHeartbeatClientId(null);
 
-				act(() => { fireEvent.click(rows.getByRole("button", { name: /Unsent message/ })); });
+				act(() => { fireEvent.click(rows.getByRole("button", { name: /Attachment not saved/ })); });
 				expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
 			});
 

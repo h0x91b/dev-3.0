@@ -2,12 +2,15 @@ import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { DeliveryUnknownError } from "./send-delivery";
+import { type UnsentSend, unsentKey } from "../../shared/unsent-text";
+import { sendingUnsent } from "../unsent-text";
+import { unsentBox } from "./unsent-box";
 
 /** What a question card sends: indexes into the host's record of the question, never the options' text. */
 export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
 
-/** What the user picked and typed so far, per question: it waits through task switches and turns. */
-const drafts = new Map<string, readonly HarnessQuestionPick[]>();
+export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
+
 const listeners = new Set<() => void>();
 const changed = () => {
 	for (const listener of listeners) listener();
@@ -16,6 +19,28 @@ const subscribe = (listener: () => void) => {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
 };
+/** What the user picked and typed so far, per question: it waits through task switches, turns and restarts. */
+const drafts = unsentBox<{ picks: readonly HarnessQuestionPick[] }>("picks", ({ picks }) => picks.map((pick) => pick.text?.trim()).filter(Boolean).join("\n"), changed, ({ picks }) => picks.some(hasAnswer));
+/** The user's own words on a plain question. */
+export const answerWords = unsentBox<{ text: string }>("answer", ({ text }) => text);
+export const picksKey = (taskId: string, questionId: string) => unsentKey(taskId, "picks", questionId);
+export const answerKey = (taskId: string, questionId: string) => unsentKey(taskId, "answer", questionId);
+
+/** What an answer to this question takes off the disk. */
+export function answering<T>(taskId: string, questionId: string, send: (draft: UnsentSend) => Promise<T>): Promise<T> {
+	const picks = picksKey(taskId, questionId);
+	const words = answerKey(taskId, questionId);
+	return drafts.get(picks) ? sendingUnsent(picks, "", send) : sendingUnsent(words, answerWords.get(words)?.text ?? "", send);
+}
+
+/** Closed here, in another window or by the agent: what was typed for them has nowhere to go. */
+export function forgetClosedQuestions(taskId: string, questionIds: readonly string[]): void {
+	for (const id of questionIds) {
+		if (drafts.get(picksKey(taskId, id))) drafts.delete(picksKey(taskId, id));
+		if (answerWords.get(answerKey(taskId, id))) answerWords.delete(answerKey(taskId, id));
+	}
+}
+
 /** Test-only: forget every draft between tests. */
 export const _resetPickDrafts = () => {
 	drafts.clear();
@@ -23,15 +48,14 @@ export const _resetPickDrafts = () => {
 };
 
 export const NO_PICK: HarnessQuestionPick = { options: [] };
-export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
 
 /** One draft per question: a card drawn twice (above the composer and in Topics) shows and sends the same. */
 export function usePickDraft(taskId: string, questionId: string, count: number): [readonly HarnessQuestionPick[], (index: number, change: Partial<HarnessQuestionPick>) => void, () => void] {
-	const key = `${taskId}\u0000${questionId}`;
+	const key = picksKey(taskId, questionId);
 	const empty = useMemo(() => Array.from({ length: count }, () => NO_PICK), [count]);
-	const picks = useSyncExternalStore(subscribe, () => drafts.get(key)) ?? empty;
+	const picks = useSyncExternalStore(subscribe, () => drafts.get(key))?.picks ?? empty;
 	const change = (index: number, patch: Partial<HarnessQuestionPick>) => {
-		drafts.set(key, (drafts.get(key) ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)));
+		drafts.set(key, { picks: (drafts.get(key)?.picks ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)) });
 		changed();
 	};
 	const forget = () => {

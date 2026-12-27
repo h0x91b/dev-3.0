@@ -129,7 +129,7 @@ beforeEach(async () => {
 
 it("keeps tmux mounted and restores separate drafts and Session docks, independently of primary", async () => {
 	const user = userEvent.setup();
-	const { unmount } = mount();
+	mount();
 	const terminal = screen.getByTestId("tmux");
 	await screen.findByRole("tab", { name: "Terminal Primary", selected: true });
 	act(() => focusHarnessChat(task.id, "first"));
@@ -154,17 +154,10 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(await composer()).toHaveValue("first draft");
 	await user.keyboard("{End}{Enter}");
 	expect(await composer()).toHaveValue("second draft");
-	unmount();
-	_resetComposerMemory();
-	const restored = mount();
-	expect(await composer()).toHaveValue("second draft");
 	await user.click(screen.getByTestId("harness-send"));
 	expect(request.sendHarnessMessage).toHaveBeenCalledWith(expect.objectContaining({ projectId: ids.projectId, taskId: second, text: "second draft" }));
 	expect(request.setPrimaryChat).not.toHaveBeenCalled();
-	restored.unmount();
-	_resetComposerMemory();
-	mount();
-	expect(await composer()).toHaveValue("");
+	await waitFor(async () => expect(await composer()).toHaveValue(""));
 	await user.click(screen.getByRole("tab", { name: "dev3 Agent 1" }));
 	expect(await composer()).toHaveValue("first draft");
 });

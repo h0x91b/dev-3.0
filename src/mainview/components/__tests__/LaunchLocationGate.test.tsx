@@ -78,7 +78,7 @@ describe("LaunchLocationGate", () => {
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
 		pushWait({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts: 1, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once unsent chat text in 1 window or tab is sent or cleared");
+		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once the unsent text in 1 window or tab is saved");
 		expect(screen.getByTestId("launch-location-discard")).toHaveTextContent("Restarting now loses it");
 		await user.click(screen.getByRole("button", { name: "Keep Waiting" }));
 		expect(screen.queryByTestId("launch-location-discard")).not.toBeInTheDocument();

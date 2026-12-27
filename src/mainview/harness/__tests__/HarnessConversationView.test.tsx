@@ -874,7 +874,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 
 		fireEvent.click(options[1]);
 		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1 }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1, draft: expect.anything() }));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		pushQuestions(settles({ id: "ask-2", toolCallId: "ask-2", outcome: "answered", at: "", answer: "SQLite" }).questions);
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
@@ -980,11 +980,11 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.getAllByTestId("harness-question")).toHaveLength(2);
 		fireEvent.click(tabs[1]);
 		fireEvent.click(within(group() as HTMLElement).getByRole("button", { name: "b" }));
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "q-2", option: 1 }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "q-2", option: 1, draft: expect.anything() }));
 		pushQuestions({ open: [first], settled: [{ id: "q-2", toolCallId: "call_0", outcome: "answered", at: "", answer: "b", undelivered: true }] });
 		await waitFor(() => expect(screen.queryByRole("tablist")).toBeNull());
 		fireEvent.click(within(group() as HTMLElement).getByRole("button", { name: "3000" }));
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "q-1", option: 0 }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "q-1", option: 0, draft: expect.anything() }));
 		expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(2);
 	});
 
@@ -1034,7 +1034,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answer" } });
 		await waitFor(() => expect(card.getByRole("button", { name: "Send answer" })).toBeEnabled());
 		fireEvent.click(card.getByRole("button", { name: "Send answer" }));
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", text: "half an answer" }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", text: "half an answer", draft: expect.anything() }));
 		cleanup();
 		renderView();
 		card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
@@ -2030,22 +2030,6 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			await screen.findByText("newest reply");
 			await waitFor(() => expect(input().value).toBe("chat two draft"));
 			expect(screen.queryByTestId("harness-stash-strip")).toBeNull();
-		});
-
-		it("keeps its text across a reload of the window", async () => {
-			request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
-			renderView();
-			await screen.findByText("newest reply");
-			type("survives");
-			ctrlS();
-			cleanup();
-			const { _resetComposerStash } = await import("../composer-stash");
-			_resetComposerStash({ reload: true });
-			renderView();
-			await screen.findByText("newest reply");
-			expect(screen.getByTestId("harness-stash-strip")).toHaveTextContent("1 draft stashed");
-			ctrlS();
-			expect(input().value).toBe("survives");
 		});
 	});
 });

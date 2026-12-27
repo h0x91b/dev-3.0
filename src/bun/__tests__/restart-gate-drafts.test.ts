@@ -27,7 +27,7 @@ function beat(id: string): void {
 	const now = Date.now();
 	page.lastBeatAt = now;
 	recordClientBeat(
-		{ clientId: id, visible: !page.hidden, desktop: true, focused: !page.hidden, inputIdleMs: 0, typingIdleMs: page.typedAt === null ? null : now - page.typedAt, unsentDraft: page.draft },
+		{ clientId: id, visible: !page.hidden, desktop: true, focused: !page.hidden, inputIdleMs: 0, typingIdleMs: page.typedAt === null ? null : now - page.typedAt, unsavedInput: page.draft },
 		now,
 	);
 }

@@ -20,7 +20,7 @@ export default function LaunchLocationGate({ issue }: { issue: NonNullable<Launc
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const reducedMotion = useReducedMotion();
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-	/** Asking, inline, whether to relaunch and lose the unsent drafts that hold it: a dialog here would sit under the gate. */
+	/** Asking, inline, whether to relaunch and lose the unsaved text that holds it: a dialog here would sit under the gate. */
 	const [askDiscard, setAskDiscard] = useState(false);
 	const fromInstaller = issue.kind !== "read-only";
 	const restartWait = useRestartWait();
@@ -39,7 +39,7 @@ export default function LaunchLocationGate({ issue }: { issue: NonNullable<Launc
 			.then((res) => {
 				// Success: the app quits on its own a moment later; stay in "moving".
 				if (!res.ok) setPhase({ kind: "failed", error: res.error });
-				// Held (agents, typing, unsent drafts): the relaunch follows the host's gate; a draft is asked about at once.
+				// Held (agents, typing, unsaved text): the relaunch follows the host's gate; that text is asked about at once.
 				else if (typeof res.waiting === "number") {
 					setPhase({ kind: "waiting" });
 					setAskDiscard((res.drafts ?? 0) > 0);

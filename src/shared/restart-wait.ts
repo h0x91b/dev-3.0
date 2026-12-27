@@ -69,7 +69,7 @@ export interface RestartWaitState {
 	commandsOnly: boolean;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
 	typing: boolean;
-	/** No work is left and nobody types, and unsent dev3 Agent chat input in this many windows or tabs holds the restart. */
+	/** No work is left and nobody types, and unsent text that is not on disk in this many windows or tabs holds the restart. */
 	drafts: number;
 	source: RestartSource | null;
 	/** Epoch ms the pending restart was first asked for. */

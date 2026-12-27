@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import type { QuitWork } from "../../shared/restart-wait";
 import { getTaskTitle, taskSeqLabel, type Project, type Task } from "../../shared/types";
-import { useUnsentDraftSpots } from "../harness/unsent-drafts";
+import { useUnsavedSpots } from "../harness/unsent-drafts";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useRestartWait } from "../hooks/useRestartWait";
 import { useT } from "../i18n";
@@ -34,7 +34,7 @@ export default function QuitDialog({ tasks, projects, onClose }: QuitDialogProps
 	const [busy, setBusy] = useState(false);
 	const wait = useRestartWait();
 	const quitWait = useQuitWait();
-	const unsentChats = new Set(useUnsentDraftSpots().map(({ chatKey }) => chatKey)).size;
+	const unsavedBoxes = new Set(useUnsavedSpots().map(({ chatKey }) => chatKey)).size;
 	useEscapeKey(onClose);
 
 	useEffect(() => {
@@ -128,7 +128,7 @@ export default function QuitDialog({ tasks, projects, onClose }: QuitDialogProps
 					)}
 					{chats.length > 0 && !quitWait && <p className="text-fg-2">{t("quit.choiceNote")}</p>}
 					{besides.length > 0 && <p className="text-fg-2">{besides.join(" ")}</p>}
-					{unsentChats > 0 && <p className="text-danger" data-testid="quit-drafts">{t.plural("quit.draftsNote", unsentChats)}</p>}
+					{unsavedBoxes > 0 && <p className="text-danger" data-testid="quit-drafts">{t.plural("quit.draftsNote", unsavedBoxes)}</p>}
 				</div>
 				<div className="flex flex-wrap items-center justify-end gap-2 pt-1">
 					{quitWait ? (

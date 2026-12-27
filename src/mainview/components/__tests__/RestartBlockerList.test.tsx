@@ -7,7 +7,7 @@ vi.mock("../../rpc", () => ({ api: { request: { getAllProjectTasks: vi.fn(), get
 vi.mock("../../harness/chat-selection", () => ({ focusHarnessChat: vi.fn() }));
 
 import { api } from "../../rpc";
-import { _resetUnsentDrafts } from "../../harness/unsent-drafts";
+import { _resetUnsavedInput } from "../../harness/unsent-drafts";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
 import RestartBlockerList, { type RestartBlockerListProps } from "../RestartBlockerList";
@@ -37,7 +37,7 @@ beforeEach(() => {
 	request.getTasks.mockResolvedValue([]);
 });
 afterEach(() => {
-	_resetUnsentDrafts();
+	_resetUnsavedInput();
 	setStreamerMode(false);
 	setSensitiveProjectIds([], true);
 });

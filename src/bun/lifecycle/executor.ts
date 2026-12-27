@@ -30,6 +30,7 @@ import {
 	taskResetConsentMatches,
 } from "../../shared/types";
 import { completionAskAbsorbsMergeOffer, voidAgentRequestsForTask } from "../agent-requests";
+import { forgetUnsentText } from "../unsent-text-service";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { defaultReviewConfigId } from "../../shared/review-default";
 import { getAllAgents } from "../agents";
@@ -1764,6 +1765,7 @@ export async function executeLifecycleEffect(
 		}
 		case "deleteTaskRecord":
 			await data.deleteTask(ctx.project, ctx.task.id);
+			forgetUnsentText(ctx.task.id);
 			voidAgentRequestsForTask(ctx.task.id);
 			return {};
 		case "persistColumn": {
@@ -1866,6 +1868,7 @@ export async function executeLifecycleEffect(
 				: await data.updateTask(ctx.project, ctx.task.id, taskUpdates);
 			ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, taskUpdates);
 			ctx.stateTask = ctx.task;
+			forgetUnsentText(ctx.task.id);
 			// Every pending approval belongs to the run that just ended — a completion
 			// dialog left open here would ask to complete a task that already is.
 			voidAgentRequestsForTask(ctx.task.id);

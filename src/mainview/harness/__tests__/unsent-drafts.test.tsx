@@ -1,15 +1,18 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessConversation } from "../../../shared/harness-conversation";
-import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { _resetComposerImages } from "../composer-images";
 import { _resetComposerPastes } from "../composer-pastes";
-import { CHAT_DRAFT_STORAGE_PREFIX, hasUnsentDraft, onUnsentDraftsChanged, unsentDraftSpots } from "../unsent-drafts";
-import { msSinceTyping, resetUserInputActivity } from "../../user-input-activity";
+import { hasUnsavedInput } from "../unsent-drafts";
+import { _resetUnsentText, startUnsentText } from "../../unsent-text";
+import { UnsentTextStore } from "../../../bun/unsent-text";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const request = vi.hoisted(() => ({
 	getAgentRateLimits: async () => null,
@@ -26,6 +29,10 @@ const request = vi.hoisted(() => ({
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
 	compactHarnessConversation: vi.fn(),
 	setHarnessModel: vi.fn(),
+	listUnsentText: vi.fn(),
+	saveUnsentText: vi.fn(),
+	putUnsentAttachment: vi.fn(),
+	readUnsentAttachment: vi.fn(),
 }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -68,15 +75,23 @@ async function renderView(taskId = ids.taskId) {
 
 const input = () => screen.getByTestId("harness-composer-input") as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(input(), { target: { value } });
-const spots = () => unsentDraftSpots().map(({ chatKey, kind, projectId }) => `${kind} ${chatKey} ${projectId ?? "?"}`);
+
+let root = "";
+let disk: UnsentTextStore;
+afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	_resetComposerMemory();
 	_resetComposerImages();
 	_resetComposerPastes();
-	sessionStorage.clear();
-	resetUserInputActivity();
+	_resetUnsentText();
+	root = mkdtempSync(join(tmpdir(), "unsent-"));
+	disk = new UnsentTextStore(root);
+	request.listUnsentText.mockImplementation(async () => ({ entries: disk.list() }));
+	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => disk.save(params));
+	request.putUnsentAttachment.mockImplementation(async ({ key, data }: { key: string; data: string }) => ({ id: disk.putBlob(key, data) }));
+	request.readUnsentAttachment.mockImplementation(async ({ key, id }: { key: string; id: string }) => ({ data: disk.readBlob(key, id) }));
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true }]);
@@ -85,50 +100,76 @@ beforeEach(() => {
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 });
 
-describe("unsent chat drafts this page reports (the restart waits for them)", () => {
-	it("the main chat's typed text counts, with its project, and stops counting once sent", async () => {
-		await renderView();
-		expect(hasUnsentDraft()).toBe(false);
-		type("half a thought");
-		expect(spots()).toEqual(["text t1 p1"]);
-		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
-		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledOnce());
-		await waitFor(() => expect(hasUnsentDraft()).toBe(false));
-	});
+/** The page dies without a word and starts again on the same disk. */
+async function restartPage(view: { unmount: () => void }) {
+	view.unmount();
+	_resetUnsentText();
+	_resetComposerMemory();
+	await startUnsentText();
+	return renderView();
+}
+const saved = () => waitFor(() => expect(JSON.stringify(disk.list())).toContain("half a thought"));
 
-	it("a chat switched away from keeps counting, and so does the one switched to", async () => {
+describe("unsent text on disk", () => {
+	it("comes back in its own chat after a kill, a picture and a stash with it, and never in another chat", async () => {
+		await startUnsentText();
 		const view = await renderView();
-		type("for t1");
-		view.rerender(
-			<I18nProvider>
-				<HarnessConversationView projectId={ids.projectId} taskId="t2" navigate={vi.fn()} />
-			</I18nProvider>,
-		);
-		await waitFor(() => expect(input().value).toBe(""));
-		type("for t2");
-		expect(spots()).toEqual(["text t1 p1", "text t2 p1"]);
-	});
-
-	it("a Ctrl+S stash counts as unsent, and so does an added chat's draft restored from this window's storage", async () => {
-		await renderView();
 		type("set aside");
 		fireEvent.keyDown(input(), { key: "s", code: "KeyS", ctrlKey: true });
+		type("half a thought");
+		const picture = new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" });
+		fireEvent.change(screen.getByTestId("harness-attach-input"), { target: { files: [picture] } });
+		await waitFor(() => expect(JSON.stringify(disk.list())).toContain("a.png"));
+		await saved();
+		const back = await restartPage(view);
+		expect(input().value).toBe("half a thought");
+		expect(await screen.findByTestId("harness-tray-image")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-stash-preview")).toHaveTextContent("set aside");
+		back.unmount();
+		await renderView("t2");
 		expect(input().value).toBe("");
-		expect(spots()).toEqual(["stash t1 p1"]);
-
-		const added = harnessConversationKey("t9", "side");
-		sessionStorage.setItem(`${CHAT_DRAFT_STORAGE_PREFIX}${added}`, "from before the reload");
-		expect(spots()).toEqual(["stash t1 p1", `text ${added} ?`]);
+		expect(screen.queryByTestId("harness-tray-image")).toBeNull();
 	});
 
-	it("a draft change tells the heartbeat at once and counts as input, so an agreement to lose drafts never covers it", async () => {
+	it("a sent message does not come back, even when dev3 dies before the page hears its answer", async () => {
+		await startUnsentText();
+		const view = await renderView();
+		type("half a thought");
+		await saved();
+		request.sendHarnessMessage.mockImplementation((params: { text: string; draft: Parameters<UnsentTextStore["take"]>[0] }) => {
+			disk.take(params.draft);
+			return new Promise(() => {});
+		});
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		// A save already on its way arrives after the send.
+		type("half a thought, and more");
+		await waitFor(() => expect(JSON.stringify(disk.list())).toContain(", and more"));
+		await restartPage(view);
+		expect(input().value).toBe(", and more");
+	});
+
+	it("follows another window, and keeps both texts when the two typed at once", async () => {
+		await startUnsentText();
 		await renderView();
-		const changed = vi.fn();
-		const stop = onUnsentDraftsChanged(changed);
-		expect(msSinceTyping(Date.now())).toBeNull();
-		type("x");
-		expect(changed).toHaveBeenCalled();
-		expect(msSinceTyping(Date.now())).toBeLessThan(1_000);
-		stop();
+		const elsewhere = (text: string, base: number) => disk.save({ key: "t1/draft", base, value: { text }, idleMs: 5_000, by: "other" }) as { rev: number };
+		const { rev } = elsewhere("from the phone", 0);
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:unsentTextChanged", { detail: { key: "t1/draft", rev, value: { text: "from the phone" }, by: "other" } })));
+		expect(input().value).toBe("from the phone");
+		elsewhere("typed there meanwhile", rev);
+		type("half a thought");
+		expect(await screen.findByTestId("harness-stash-preview")).toHaveTextContent("typed there meanwhile");
+		await saved();
+		expect(input().value).toBe("half a thought");
+	});
+
+	it("text the disk refuses holds a restart; saved text does not", async () => {
+		await startUnsentText();
+		await renderView();
+		type("half a thought");
+		await saved();
+		await waitFor(() => expect(hasUnsavedInput()).toBe(false));
+		request.saveUnsentText.mockRejectedValueOnce(new Error("disk full"));
+		type("no room");
+		await waitFor(() => expect(hasUnsavedInput()).toBe(true));
 	});
 });

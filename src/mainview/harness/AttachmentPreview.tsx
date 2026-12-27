@@ -12,7 +12,8 @@ import { HarnessIcon } from "./HarnessIcon";
 import { type AttachmentRead, READ_FAILED, READ_REMOVED, useAttachmentRead } from "./read-cache";
 import { PastedTextArea, type PasteEditState } from "./PastedTextArea";
 import { openReplyMedia } from "./reply-media";
-import { registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
+import { noteDraftInput } from "../user-input-activity";
+import { registerWindowOnlyText, unsavedChanged } from "./unsent-drafts";
 
 /** One attachment the preview can show: a message's image or pasted text, read through the row's own cache. */
 export interface PreviewItem {
@@ -66,10 +67,10 @@ const parkedEdits = new Map<string, ParkedEdit>();
 /** The open editor's unsaved edit, null when there is nothing to lose. */
 let openEdit: (() => ParkedEdit | null) | null = null;
 
-// An edit nobody saved is unsent input too: a pending restart waits for it.
-registerUnsentDraftSource(function* () {
+// An edit nobody saved is in this window only: a pending restart waits for it.
+registerWindowOnlyText(function* () {
 	const editing = current?.owner && openEdit?.() ? [current.owner] : [];
-	for (const owner of [...parkedEdits.keys(), ...editing]) yield { chatKey: owner.slice(owner.indexOf("/") + 1), kind: "attachments" as const };
+	for (const owner of [...parkedEdits.keys(), ...editing]) yield owner.slice(owner.indexOf("/") + 1);
 });
 
 /** The edit `conversation` was left with, handed over once. */
@@ -178,7 +179,8 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 		const text = editedText();
 		const next = { dirty: text !== null, blank: text !== null && !text.trim(), refused: false };
 		if (next.dirty !== edit.dirty || next.blank !== edit.blank || edit.refused) setEdit(next);
-		unsentDraftsChanged();
+		noteDraftInput();
+		unsavedChanged();
 	};
 	const readEdit = useRef<() => ParkedEdit | null>(() => null);
 	readEdit.current = () => {
@@ -197,7 +199,7 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 
 	const close = () => {
 		closeAttachmentPreview();
-		if (edit.dirty) unsentDraftsChanged();
+		if (edit.dirty) unsavedChanged();
 		// After the trap lets go: the card that opened it, when it is still there (a live row may have been replaced).
 		requestAnimationFrame(() => {
 			const target = trigger?.isConnected ? trigger : fallback?.isConnected ? fallback : null;

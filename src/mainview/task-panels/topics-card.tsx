@@ -2,6 +2,8 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffec
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
+import type { UnsentSend } from "../../shared/unsent-text";
+import { sendingUnsent } from "../unsent-text";
 import { plainRefs } from "../../shared/task-refs";
 import { getTaskTitle, type Task } from "../../shared/types";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
@@ -9,14 +11,14 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { useQuestionHint } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
-import type { HarnessAnswerChoice } from "../harness/question-answer";
+import { answering, type HarnessAnswerChoice } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -264,10 +266,13 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			throw cause;
 		}
 	};
-	const answer = async (questionId: string, choice: HarnessAnswerChoice) => {
+	const answer = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
 		// With another question still open the topic stays with the user.
 		const to = open.every((each) => each.id === questionId) ? "agent" : null;
-		const { answered } = await moving(to, () => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId })));
+		const { answered } = await moving(to, () => {
+			const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
+			return words === undefined ? answering(taskId, questionId, request) : sendingUnsent(replyBoxKey(taskId, draftKey), words, request);
+		});
 		if (answered) {
 			// The card may leave the list with the answer: the toast says it went.
 			const question = open.find((each) => each.id === questionId);
@@ -296,11 +301,11 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		void run(async () => {
 			if (target) {
 				const choice = option === undefined ? { text: own } : { option, ...(own ? { text: own } : {}) };
-				if (!(await answer(target.id, choice))) return setError(t("topics.gone"));
+				if (!(await answer(target.id, choice, text))) return setError(t("topics.gone"));
 				view.picks.delete(target.id);
 			} else if (discussion) {
 				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
-				await moving("agent", () => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId, sendId })));
+				await moving("agent", () => sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId, sendId, draft }))));
 				acted("agent");
 			}
 			write("");

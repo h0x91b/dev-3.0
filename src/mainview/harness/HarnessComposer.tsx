@@ -46,9 +46,12 @@ import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { useKeypadLineBreak } from "./keypad-line-break";
-import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
+import { _resetComposerStash, loadStashed, MAX_STASHED_DRAFTS, newestStashed, onStashChanged, popStashedDraft, stashDraft, stashedDrafts, stashKept, stashKey, type StoredDraft } from "./composer-stash";
 import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkills } from "./skill-list";
-import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
+import { countAttachingTo, isAttachingTo, noteDraftProject } from "./unsent-drafts";
+import { parseUnsentKey, type StoredAttachments, type UnsentSend, unsentKey } from "../../shared/unsent-text";
+import { flushUnsent, forgetUnsent, outgoing, registerUnsentKind, saveUnsent, settleOutgoing } from "../unsent-text";
+import { type Attachments, loadAttachments, NO_STORED, storeAttachments } from "./stored-attachments";
 
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 
@@ -60,32 +63,41 @@ const NO_ACCOUNT_MESSAGE = {
 	ready: "harness.accountSignedOut",
 } as const satisfies Record<HarnessAccountStatus | "none", TranslationKey>;
 
-/** Only an added chat's plain text survives a reload of this window. Attachments stay in the bounded tray. */
+/** Each chat's unsent words, on disk too: every change here is saved (`unsent-text.ts`). */
 const drafts = new Map<string, string>();
-const draftKey = (id: string) => `${CHAT_DRAFT_STORAGE_PREFIX}${id}`;
+const draftKey = (id: string) => unsentKey(id, "draft");
+const recalledKey = (id: string) => unsentKey(id, "recalled");
+const editKey = (id: string) => unsentKey(id, "edit");
 
-function textDraft(id: string): string {
-	const text = drafts.get(id);
-	if (text !== undefined || harnessOwnerTaskId(id) === id) return text ?? "";
-	try { return sessionStorage.getItem(draftKey(id)) ?? ""; } catch { return ""; }
+const textDraft = (id: string): string => drafts.get(id) ?? "";
+
+/** A draft's attachments that are only on disk so far: read when its chat shows. */
+const storedDrafts = new Map<string, StoredAttachments>();
+
+function saveDraft(id: string): void {
+	const empty = () => !textDraft(id).trim() && !attachmentDrafts.has(id) && !storedDrafts.has(id);
+	saveUnsent(draftKey(id), async () => (empty() ? afterStash(id) : toStored(draftKey(id), { text: textDraft(id), ...(attachmentDrafts.get(id) ?? NO_ATTACHMENTS) }, storedDrafts.get(id))), empty());
+}
+
+/** A box emptied into the stash is cleared on disk only once the stash is there. */
+async function afterStash(id: string): Promise<null> {
+	await flushUnsent(stashKey(id));
+	return null;
+}
+
+/** Words and attachments as the disk holds them: the attachments by name. */
+async function toStored(key: string, held: { text: string } & Attachments, stored: StoredAttachments = NO_STORED): Promise<StoredDraft> {
+	const now = await storeAttachments(key, held);
+	const images = [...stored.images, ...now.images];
+	const pastes = [...stored.pastes, ...now.pastes];
+	return { text: held.text, ...(images.length ? { images } : {}), ...(pastes.length ? { pastes } : {}) };
 }
 
 function rememberText(id: string, text: string): void {
 	drafts.set(id, text);
-	unsentDraftsChanged();
-	if (harnessOwnerTaskId(id) === id) return;
-	try {
-		// A full store must not restore an older draft after a reload.
-		sessionStorage.removeItem(draftKey(id));
-		if (text) sessionStorage.setItem(draftKey(id), text);
-	} catch { /* Blocked or full: switching still keeps the draft in this window. */ }
+	saveDraft(id);
 }
 
-/** What a message carries besides its words. */
-interface Attachments {
-	images: TrayImage[];
-	pastes: TrayPaste[];
-}
 const NO_ATTACHMENTS: Attachments = { images: [], pastes: [] };
 /** Attachments wait with the draft, the oldest tasks' dropped past a size bound (review 2693 W3). */
 const attachmentDrafts = new Map<string, Attachments>();
@@ -97,7 +109,10 @@ export const MAX_DRAFT_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /** Pasted text counts as it sits in memory: two bytes a character. */
 const draftBytes = ({ images, pastes }: Attachments) => images.reduce((bytes, image) => bytes + image.bytes, 0) + pastes.reduce((bytes, paste) => bytes + paste.text.length * 2, 0);
 export function rememberAttachmentDraft(taskId: string, draft: Attachments): void {
-	unsentDraftsChanged();
+	keepAttachments(taskId, draft);
+	saveDraft(taskId);
+}
+function keepAttachments(taskId: string, draft: Attachments): void {
 	attachmentDrafts.delete(taskId);
 	clearedDrafts.delete(taskId);
 	if (draft.images.length === 0 && draft.pastes.length === 0) return void pinnedDrafts.delete(taskId);
@@ -109,6 +124,12 @@ export function rememberAttachmentDraft(taskId: string, draft: Attachments): voi
 		if (pinnedDrafts.has(key)) continue;
 		attachmentDrafts.delete(key);
 		clearedDrafts.add(key);
+		// On disk they stay: only this window's memory lets go of them.
+		void storeAttachments(draftKey(key), each).then((stored) => {
+			if (!clearedDrafts.delete(key)) return;
+			storedDrafts.set(key, stored);
+			draftTargets.get(key)?.();
+		}, () => {});
 		total -= draftBytes(each);
 	}
 }
@@ -140,19 +161,76 @@ interface Browse {
 }
 const browses = new Map<string, Browse>();
 
-/** Attaches under way in each chat (pictures read, files uploaded): its Send waits, and so does a pending restart. */
-const attaching = new Map<string, number>();
+/** The user's changes to recalled prompts, kept while the browse lasts. */
+function saveRecalled(id: string): void {
+	const changed = [...(browses.get(id)?.copies.values() ?? []), ...(heldCopies.has(id) ? [heldCopies.get(id)!] : [])].filter(copyChanged);
+	if (!changed.length) return forgetUnsent(recalledKey(id), () => afterStash(id));
+	saveUnsent(recalledKey(id), async () => ({ copies: await Promise.all(changed.map((copy) => toStored(recalledKey(id), copy))) }));
+}
+function dropBrowse(id: string): void {
+	browses.delete(id);
+	saveRecalled(id);
+}
 
-// What every chat of this page holds unsent: a pending restart waits for it (`unsent-drafts.ts`).
-registerUnsentDraftSource(function* () {
-	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
-	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
-	for (const chatKey of heldCopies.keys()) yield { chatKey, kind: "text" as const };
-	for (const chatKey of attaching.keys()) yield { chatKey, kind: "attachments" as const };
-	for (const [chatKey, browse] of browses) {
-		for (const copy of browse.copies.values()) if (copyChanged(copy)) yield { chatKey, kind: "text" as const };
-	}
+/** An edit of a sent message that its composer left, or that a restart cut short: it goes on when its chat shows. */
+export interface KeptEdit extends StoredDraft {
+	entryId: string;
+}
+const keptEdits = new Map<string, KeptEdit>();
+
+/** The composers on screen, to show again what the memory holds for their chat. */
+const draftTargets = new Map<string, () => void>();
+
+registerUnsentKind("draft", {
+	adopt: (key, value) => {
+		const { chatKey } = parseUnsentKey(key);
+		const { text = "", images = [], pastes = [] } = (value ?? {}) as Partial<StoredDraft>;
+		drafts.set(chatKey, text);
+		keepAttachments(chatKey, NO_ATTACHMENTS);
+		if (images.length || pastes.length) storedDrafts.set(chatKey, { images, pastes });
+		else storedDrafts.delete(chatKey);
+		draftTargets.get(chatKey)?.();
+	},
+	setAside: (key, value) => stashKept(parseUnsentKey(key).chatKey, value as StoredDraft),
 });
+registerUnsentKind("recalled", {
+	// Its browse is over: the changed prompts wait in the stash.
+	adopt: (key, value, leftover) => {
+		if (!leftover) return;
+		const { chatKey } = parseUnsentKey(key);
+		void (async () => {
+			for (const copy of (value as { copies: StoredDraft[] }).copies) await stashKept(chatKey, copy);
+			forgetUnsent(key);
+		})();
+	},
+	setAside: async (key, value) => {
+		for (const copy of (value as { copies?: StoredDraft[] } | null)?.copies ?? []) await stashKept(parseUnsentKey(key).chatKey, copy);
+	},
+});
+registerUnsentKind("edit", {
+	adopt: (key, value, leftover) => {
+		if (leftover) keptEdits.set(parseUnsentKey(key).chatKey, value as KeptEdit);
+	},
+	setAside: (key, value) => stashKept(parseUnsentKey(key).chatKey, value as StoredDraft),
+});
+
+/** Reads a draft's attachments from disk into its box; Send waits for them. */
+function loadDraftAttachments(id: string): void {
+	const stored = storedDrafts.get(id);
+	if (!stored || isAttachingTo(id)) return;
+	countAttaching(id, 1);
+	void loadAttachments(draftKey(id), stored).then(({ lost, ...loaded }) => {
+		// Another window changed them meanwhile: those are read next.
+		if (storedDrafts.get(id) !== stored) return;
+		storedDrafts.delete(id);
+		keepAttachments(id, joinAttachments(loaded, attachmentDrafts.get(id) ?? NO_ATTACHMENTS));
+		if (lost) clearedDrafts.add(id);
+		draftTargets.get(id)?.();
+	}).catch((err) => console.warn("[unsent-text] could not read a draft's attachments", String((err as Error)?.message ?? err))).finally(() => {
+		countAttaching(id, -1);
+		if (storedDrafts.has(id) && storedDrafts.get(id) !== stored) loadDraftAttachments(id);
+	});
+}
 
 /** Chats with a send under way, with the recalled prompt it left from. Outside the composer: a chat shown again must not send twice. */
 const sendingChats = new Map<string, HistoryCopy | null>();
@@ -297,10 +375,7 @@ function recallSteer(projectId: string, taskId: string, id: string): Promise<{ o
 }
 
 function countAttaching(taskId: string, by: number): void {
-	const left = (attaching.get(taskId) ?? 0) + by;
-	if (left > 0) attaching.set(taskId, left);
-	else attaching.delete(taskId);
-	unsentDraftsChanged();
+	countAttachingTo(taskId, by);
 	for (const watch of watchers) watch();
 }
 
@@ -310,10 +385,11 @@ function markSending(taskId: string, on: boolean, from: HistoryCopy | null = nul
 		sendFailures.delete(taskId);
 	} else {
 		sendingChats.delete(taskId);
+		for (const key of [draftKey(taskId), recalledKey(taskId), editKey(taskId)]) settleOutgoing(key);
 		const held = heldCopies.get(taskId);
 		heldCopies.delete(taskId);
 		if (held && (held.text.trim() || held.images.length || held.pastes.length)) stashDraft(taskId, { text: held.text, images: held.images, pastes: held.pastes, caret: held.caret }, { keep: true });
-		unsentDraftsChanged();
+		if (held) saveRecalled(taskId);
 	}
 	for (const watch of watchers) watch();
 }
@@ -338,7 +414,7 @@ function landPaths(taskId: string, place: UploadPlace, paths: string): void {
 		rememberText(taskId, appendText(textDraft(taskId), paths));
 	} else if (browse && [...browse.copies.values()].some((copy) => copy === place)) {
 		place.text = appendText(place.text, paths);
-		unsentDraftsChanged();
+		saveRecalled(taskId);
 	}
 }
 
@@ -354,7 +430,7 @@ function cutStored(taskId: string, gone: SentDraft): void {
 			if (id === browse.shown) browses.delete(taskId);
 			else browse.copies.delete(id);
 		}
-		unsentDraftsChanged();
+		saveRecalled(taskId);
 	} else {
 		rememberText(taskId, cutSent(textDraft(taskId), gone.text));
 		const held = attachmentDrafts.get(taskId);
@@ -362,7 +438,7 @@ function cutStored(taskId: string, gone: SentDraft): void {
 		if (browse) browse.origin = cutSnapshot(browse.origin, gone);
 	}
 	// An emptied draft takes back a stashed one, as it does on screen.
-	if (browses.has(taskId) || textDraft(taskId) || attachmentDrafts.has(taskId) || !stashedDrafts(taskId).length) return;
+	if (browses.has(taskId) || textDraft(taskId) || attachmentDrafts.has(taskId) || !newestStashed(taskId) || newestStashed(taskId)?.stored) return;
 	const back = popStashedDraft(taskId);
 	if (!back) return;
 	rememberText(taskId, back.text);
@@ -396,7 +472,9 @@ export function _resetComposerMemory(): void {
 	landedRecalls.clear();
 	unsettledRecalls.clear();
 	pickUps.clear();
-	attaching.clear();
+	storedDrafts.clear();
+	keptEdits.clear();
+	draftTargets.clear();
 	uploadTargets.clear();
 	sendingChats.clear();
 	heldCopies.clear();
@@ -434,6 +512,8 @@ export interface HarnessEdit {
 	text: string;
 	images?: HarnessMessageImage[];
 	pastes?: HarnessPastedPart[];
+	/** What the user had made of it before dev3 restarted or they left the chat: the edit goes on from there. */
+	resume?: KeptEdit;
 }
 
 /** The model or account pick each chat is saving. Kept outside the composer, which moves between chats. */
@@ -482,6 +562,8 @@ interface HarnessComposerProps {
 	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
+	/** Goes on with an edit left unsent; false when its message can no longer be edited. */
+	onEditResume?: (kept: KeptEdit) => boolean;
 	/** The user sends a message; the returned call says it went into the conversation, not for one kept in the queue. */
 	onSending?: () => () => void;
 	/** The host refused a Send because a turn this view does not know runs: the view reads the conversation again. */
@@ -497,7 +579,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onEditResume, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -510,7 +592,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [dragging, setDragging] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const attachButton = useRef<HTMLButtonElement>(null);
-	const isAttaching = attaching.has(taskId);
+	const isAttaching = isAttachingTo(taskId);
 	const sending = sendingChats.has(taskId);
 	const [loadingAttachments, setLoadingAttachments] = useState(false);
 	const [waking, setWaking] = useState(false);
@@ -605,23 +687,35 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				const copy = browse.copies.get(browse.shown);
 				if (copy && copyChanged(copy) && sendingChats.get(taskId) === copy) heldCopies.set(taskId, copy);
 				else if (copy && !copy.loading && copyChanged(copy) && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
+				saveRecalled(taskId);
 			}
 			stash.current ??= textDraft(taskId);
 			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 			original.current = editing.text;
 			editedPastes.current.clear();
 			endedHere.current = false;
-			textRef.current = editing.text;
-			setText(editing.text);
-			updateImages([]);
-			updatePastes([]);
+			textRef.current = editing.resume?.text ?? editing.text;
+			setText(textRef.current);
+			setImages((imagesRef.current = []));
+			setPastes((pastesRef.current = []));
 			setRefused([]);
 			setError(null);
 			if (sendFailures.get(taskId)?.edit) noteFailure(taskId, null);
 			const entryId = editing.entryId;
 			const storedImages = editing.images ?? [];
 			const storedPastes = editing.pastes ?? [];
-			if (storedImages.length || storedPastes.length) {
+			const resume = editing.resume;
+			if (resume) {
+				setLoadingAttachments(true);
+				void loadAttachments(editKey(taskId), { images: resume.images ?? [], pastes: resume.pastes ?? [] }).then((loaded) => {
+					if (editingId.current !== entryId) return;
+					updateImages([...loaded.images, ...imagesRef.current]);
+					updatePastes([...loaded.pastes, ...pastesRef.current]);
+					if (loaded.lost) setRefused(["cleared"]);
+				}, () => editingId.current === entryId && setRefused(["cleared"])).finally(() => {
+					if (editingId.current === entryId) setLoadingAttachments(false);
+				});
+			} else if (storedImages.length || storedPastes.length) {
 				// Send waits for them: an edit sent before they land would drop them (review 2693 N5).
 				setLoadingAttachments(true);
 				void Promise.all([
@@ -645,7 +739,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					setRefused([...new Set([...missedReads([...loaded.reads, ...loadedPastes.reads]), ...admitted.refused, ...pasteRefused])]);
 				});
 			}
-			requestAnimationFrame(() => returnToBox(editing.text.length));
+			requestAnimationFrame(() => returnToBox(textRef.current.length));
 		} else if (stash.current !== null) {
 			// An edit ended from outside (a turn started) keeps its typed text, merged like a not-run send.
 			const kept = !endedHere.current && text.trim() && text !== original.current;
@@ -664,6 +758,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setRefused([]);
 			setLoadingAttachments(false);
 			stashedAttachments.current = null;
+			forgetUnsent(editKey(taskId));
 		}
 	}, [editing?.entryId]);
 	const editingId = useRef<string | null>(null);
@@ -671,14 +766,67 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const textRef = useRef(text);
 	textRef.current = text;
 	const editingRef = useRef(editing);
-	// An edit in progress lives only in the box: the draft memory keeps the draft it borrowed the box from.
+	/** An edit in progress is its own text on disk, beside the draft it borrowed the box from. */
+	const editInBox = (): (() => Promise<KeptEdit>) | null => {
+		const edit = editingRef.current;
+		if (!edit) return null;
+		const box = { text: textRef.current, images: imagesRef.current, pastes: pastesRef.current };
+		const same = box.text === original.current && !editedPastes.current.size && box.images.length === (edit.images?.length ?? 0) && box.pastes.length === (edit.pastes?.length ?? 0);
+		return same && !edit.resume ? null : async () => ({ entryId: edit.entryId, ...(await toStored(editKey(taskId), box)) });
+	};
+	const saveEdit = () => {
+		// Its attachments are still being read: they are saved with the words once they are here.
+		if (loadingAttachments) return;
+		const edit = editInBox();
+		if (edit) saveUnsent(editKey(taskId), edit);
+		else forgetUnsent(editKey(taskId));
+	};
+	const leaveEdit = useRef(editInBox);
+	leaveEdit.current = editInBox;
+	useEffect(() => noteDraftProject(taskId, projectId), [taskId, projectId]);
+	const resumeEdit = useRef(onEditResume);
+	resumeEdit.current = onEditResume;
 	useEffect(() => {
-		noteDraftProject(taskId, projectId);
-		return registerUnsentDraftSource(() => {
-			const box = textRef.current;
-			return editingRef.current && ((box.trim() && box !== original.current) || editedPastes.current.size > 0) ? [{ chatKey: taskId, kind: "text" as const }] : [];
-		});
-	}, [taskId, projectId]);
+		const show = () => {
+			const memory = { text: textDraft(taskId), ...(attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS) };
+			if (storedDrafts.has(taskId)) loadDraftAttachments(taskId);
+			if (editingRef.current) {
+				stash.current = memory.text;
+				stashedAttachments.current = { images: memory.images, pastes: memory.pastes };
+				return;
+			}
+			const browse = browses.get(taskId);
+			if (browse) return void Object.assign(browse.origin, memory);
+			const box = inputRef.current;
+			const at = box && document.activeElement === box ? box.selectionStart : null;
+			if (memory.text !== textRef.current) setText((textRef.current = memory.text));
+			setImages((imagesRef.current = memory.images));
+			setPastes((pastesRef.current = memory.pastes));
+			if (at !== null) requestAnimationFrame(() => returnToBox(Math.min(at, memory.text.length)));
+			if (clearedDrafts.delete(taskId)) setRefused(["cleared"]);
+		};
+		draftTargets.set(taskId, show);
+		loadDraftAttachments(taskId);
+		void loadStashed(taskId).catch(() => {});
+		const kept = keptEdits.get(taskId);
+		if (kept && !editingRef.current) {
+			keptEdits.delete(taskId);
+			// Its message is out of reach, a turn runs say: the words wait in the stash.
+			if (!resumeEdit.current?.(kept)) {
+				void stashKept(taskId, kept).then(() => forgetUnsent(editKey(taskId)));
+			}
+		}
+		return () => {
+			if (draftTargets.get(taskId) === show) draftTargets.delete(taskId);
+			const left = editingRef.current && leaveEdit.current();
+			if (left) void left().then((edit) => keptEdits.set(taskId, edit), () => {});
+		};
+	}, [taskId]);
+	useEffect(() => onStashChanged((chatId) => {
+		if (chatId !== taskId) return;
+		setStashed(stashedDrafts(taskId));
+		void loadStashed(taskId).catch(() => {});
+	}), [taskId]);
 	editingRef.current = editing;
 	/** The chat this composer shows; null once it left the screen. */
 	const shownTask = useRef<string | null>(taskId);
@@ -704,15 +852,21 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setImages(next);
 		imagesRef.current = next;
 		const copy = shownCopy();
-		if (copy) copy.images = next;
-		else if (!editing) rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
+		if (copy) {
+			copy.images = next;
+			saveRecalled(taskId);
+		} else if (editing) saveEdit();
+		else rememberAttachmentDraft(taskId, { images: next, pastes: pastesRef.current });
 	};
 	const updatePastes = (next: TrayPaste[]) => {
 		setPastes(next);
 		pastesRef.current = next;
 		const copy = shownCopy();
-		if (copy) copy.pastes = next;
-		else if (!editing) rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
+		if (copy) {
+			copy.pastes = next;
+			saveRecalled(taskId);
+		} else if (editing) saveEdit();
+		else rememberAttachmentDraft(taskId, { images: imagesRef.current, pastes: next });
 	};
 	/** What the box holds now, as a place a file can be given to. */
 	const boxPlace = (): UploadPlace => (editingRef.current ?? shownCopy() ?? null);
@@ -720,7 +874,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const attach = async (files: File[], dropped: boolean) => {
 		if (files.length === 0) return;
 		// An earlier file still on its way keeps what was typed since: it must not split that word either.
-		if (!attaching.has(taskId)) typedSinceAttach.current = false;
+		if (!isAttachingTo(taskId)) typedSinceAttach.current = false;
 		setRefused([]);
 		// Decided now: the box may hold another message by the time an upload lands. A send in flight already left.
 		const place = sending ? null : boxPlace();
@@ -754,7 +908,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (copy) copy.pasteEdited = true;
 		else if (editing) editedPastes.current.add(key);
 		updatePastes(pastesRef.current.map((paste) => (paste.key === key ? editedPaste(paste, edited) : paste)));
-		if (copy || editing) unsentDraftsChanged();
 		setRefused([]);
 		return true;
 	};
@@ -777,10 +930,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setText(value);
 		textRef.current = value;
 		const copy = shownCopy();
-		if (copy) copy.text = value;
+		if (copy) {
+			copy.text = value;
+			saveRecalled(taskId);
+		}
 		// An edit's text is not the draft: the draft is what comes back afterwards.
-		else if (!editing) rememberText(taskId, value);
-		if (copy || editing) unsentDraftsChanged();
+		else if (editing) saveEdit();
+		else rememberText(taskId, value);
 		if (error) setError(null);
 		if (skillsNote) setSkillsNote(null);
 	};
@@ -863,7 +1019,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const endBrowse = (): boolean => {
 		const browse = browses.get(taskId);
 		if (!browse) return false;
-		browses.delete(taskId);
+		dropBrowse(taskId);
 		setLoadingAttachments(false);
 		setDismissedAt(null);
 		showSnapshot(browse.origin, browse.origin.caret);
@@ -1061,6 +1217,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
 	const sendKeys = ["harness-steer", "harness-queue"].map((id) => paletteShortcutKeys(id, isMac(), isRemote())).filter(Boolean).join(" / ");
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
+	/** What this send takes out of the box, for dev3 to take from disk with it. */
+	const taken = (): { draft: UnsentSend } => ({ draft: outgoing(editing ? editKey(taskId) : from ? recalledKey(taskId) : draftKey(taskId), text) });
 	const payload = () => ({
 		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
 		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
@@ -1157,7 +1315,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		try {
 			if (name === "compact") {
 				try {
-					await sendOnce({ projectId, taskId }, (sendId) => api.request.compactHarnessConversation({ projectId, taskId, instructions: args, sendId }), () => noteLost(taskId));
+					await sendOnce({ projectId, taskId }, (sendId) => api.request.compactHarnessConversation({ projectId, taskId, instructions: args, sendId, ...taken() }), () => noteLost(taskId));
 					clearDraft();
 				} catch (err) {
 					noteFailure(taskId, failureOf(err, "harness.compactFailed", "harness.compactUnknown"));
@@ -1195,12 +1353,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		// Its own turn may start before the answer lands: that end is a send, not an interruption.
 		endedHere.current = true;
 		try {
-			const { runId } = await sendOnce({ projectId, taskId }, (sendId) => api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload(), sendId }), () => noteFailure(taskId, { key: "harness.sendChecking", error: "", checking: true, edit: true }));
+			const { runId } = await sendOnce({ projectId, taskId }, (sendId) => api.request.editHarnessMessage({ projectId, taskId, entryId: edit.entryId, text, ...payload(), sendId, ...taken() }), () => noteFailure(taskId, { key: "harness.sendChecking", error: "", checking: true, edit: true }));
 			noteFailure(taskId, null);
 			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			landed?.();
+			settleOutgoing(editKey(taskId));
 			endEdit();
 		} catch (err) {
 			sent.delete(taskId);
@@ -1260,6 +1419,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	/** `text`, `images` and `pastes` are what this render sent; the composer now showing the chat takes them out. */
 	const clearDraft = () => {
 		const gone = { text, images, pastes, from };
+		settleOutgoing(from ? recalledKey(taskId) : draftKey(taskId));
 		noteFailure(taskId, null);
 		const held = heldCopies.get(taskId);
 		if (held && held === from) Object.assign(held, cutSnapshot(held, gone));
@@ -1290,6 +1450,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setStashNotice(t("harness.stashSaved"));
 	};
 	const restoreStashed = () => {
+		if (newestStashed(taskId)?.stored) {
+			const from = taskId;
+			void loadStashed(from).then(() => shownTask.current === from && restoreStashedRef.current(), (err) => setError(String((err as Error)?.message ?? err)));
+			return;
+		}
 		const draft = popStashedDraft(taskId);
 		setStashed(stashedDrafts(taskId));
 		if (!draft) return;
@@ -1297,11 +1462,17 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		updateImages(draft.images);
 		updatePastes(draft.pastes);
 		setRefused([]);
-		if (draft.imagesLost) setError(t("harness.stashImagesLost"));
+		if (draft.lost) setError(t("harness.stashImagesLost"));
 		setStashNotice(t("harness.stashRestored"));
 		const at = Math.min(draft.caret, draft.text.length);
 		setCaret(at);
 		requestAnimationFrame(() => returnToBox(at));
+	};
+
+	const restoreStashedRef = useRef(restoreStashed);
+	restoreStashedRef.current = () => {
+		// The box may have been typed in while the attachments were read.
+		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length) restoreStashed();
 	};
 
 	/** Steers on their way to dev3, from the box or the tray: each settles with the ids the running turn took. */
@@ -1325,7 +1496,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setError(null);
 		try {
 			sent.set(taskId, { text, images, pastes, runId: null });
-			const request = sendOnce({ projectId, taskId }, (sendId) => api.request.steerHarnessMessage({ projectId, taskId, text, ...payload(), sendId }), () => noteLost(taskId));
+			const request = sendOnce({ projectId, taskId }, (sendId) => api.request.steerHarnessMessage({ projectId, taskId, text, ...payload(), sendId, ...taken() }), () => noteLost(taskId));
 			trackSteers(request.then((result) => (result.mode === "steered" ? [result.id] : [])));
 			const result = await request;
 			clearDraft();
@@ -1349,7 +1520,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		markSending(taskId, true, from);
 		setError(null);
 		try {
-			await sendOnce({ projectId, taskId }, (sendId) => api.request.queueHarnessMessage({ projectId, taskId, text, ...payload(), sendId }), () => noteLost(taskId));
+			await sendOnce({ projectId, taskId }, (sendId) => api.request.queueHarnessMessage({ projectId, taskId, text, ...payload(), sendId, ...taken() }), () => noteLost(taskId));
 			clearDraft();
 		} catch (err) {
 			noteFailure(taskId, failureOf(err, "harness.queueFailed"));
@@ -1486,7 +1657,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}), sendId }), () => noteLost(taskId));
+			const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}), sendId, ...taken() }), () => noteLost(taskId));
 			clearDraft();
 			// A turn this view missed has it, or a restart holds it: the fresh read shows which.
 			if ("queued" in result) {

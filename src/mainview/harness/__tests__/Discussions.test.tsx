@@ -110,7 +110,7 @@ describe("discussing text of a reply", () => {
 		const field = await screen.findByRole("textbox", { name: "Message in this discussion" });
 		await waitFor(() => expect(field).toHaveFocus());
 		await user.type(field, "Why 30?{Enter}");
-		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "Why 30?", messageId: expect.any(String), anchor: expect.objectContaining({ entryId: "a1", quote: QUOTE, nth: 0 }) }));
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "Why 30?", messageId: expect.any(String), anchor: expect.objectContaining({ entryId: "a1", quote: QUOTE, nth: 0 }), draft: expect.anything() }));
 		expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("my draft");
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
@@ -286,7 +286,7 @@ describe("a coordinator's chat", () => {
 		// Separate radio groups: the copy it was picked in still shows it.
 		expect(within(card).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
 		fireEvent.click(within(dock).getByTestId("harness-sheet-send"));
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }] }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }], draft: expect.anything() }));
 	});
 
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {
@@ -296,7 +296,7 @@ describe("a coordinator's chat", () => {
 		expect(await screen.findAllByTestId("topic-option")).toHaveLength(2);
 		expect(screen.queryByTestId("topics-waiting")).toBeNull();
 		fireEvent.click(within(screen.getByTestId("harness-question")).getByRole("button", { name: "Yes" }));
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0 }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", option: 0, draft: expect.anything() }));
 		push({ kind: "questions", questions: { open: [], settled: [{ id: "q1", toolCallId: "c9", outcome: "answered", at, answer: "Yes", question: "Open the PR?" }] } });
 		await waitFor(() => expect(screen.queryByTestId("harness-question")).toBeNull());
 		expect(screen.queryByTestId("topic-option")).toBeNull();

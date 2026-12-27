@@ -24,6 +24,7 @@ import { startViewportDiagnostics } from "./viewport-diagnostics";
 import { startRendererHeartbeat } from "./renderer-heartbeat";
 import { setHostOptionProbe } from "./host-option-poll";
 import { setHeldKeyLog } from "./user-input-activity";
+import { startUnsentText } from "./unsent-text";
 import { startPageMemoryReports } from "./page-memory-report";
 import { adoptHostBeigeTone, applyThemeToDocument, getInitialThemeState, getWindowInjectedThemeState } from "./theme-bootstrap";
 import { initThemeColorSync } from "./theme-color";
@@ -155,6 +156,12 @@ startPageMemoryReports();
 // screen reader believes.
 document.documentElement.lang = resolveInitialLocale();
 
+// The boxes show what was typed before a restart from their first frame on; a slow host only delays it.
+const unsentText = Promise.race([
+	startUnsentText().catch((err) => console.warn("[main] could not read the unsent text", err)),
+	new Promise((resolve) => setTimeout(resolve, 3_000)),
+]);
+
 async function bootstrap() {
 	debugLog("boot", "[main] bootstrap() starting...");
 	try {
@@ -196,6 +203,7 @@ async function bootstrap() {
 	// The plugin runtime (Cordis root + every built-in plugin, see builtin-plugins.ts) is up before the first render.
 	startPlugins(BUILTIN_PLUGINS);
 
+	await unsentText;
 	debugLog("boot", "[main] Rendering React app...");
 	// RootErrorBoundary wraps the providers (not just <App/>) so a crash in
 	// I18nProvider/MobileProvider themselves still renders a visible fallback

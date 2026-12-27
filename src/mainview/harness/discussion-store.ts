@@ -1,5 +1,7 @@
 import type { HarnessDiscussion, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
+import { unsentKey } from "../../shared/unsent-text";
 import { api } from "../rpc";
+import { unsentBox } from "./unsent-box";
 
 /** What this window keeps about discussions: unsent words, which cards are folded, and which answers were seen. */
 
@@ -10,14 +12,21 @@ export interface NewDiscussion {
 	messageId: string;
 }
 
-const opening = new Map<string, NewDiscussion>();
-const replies = new Map<string, { text: string; messageId: string }>();
+const draftReaders = new Set<() => void>();
+const draftsChanged = () => {
+	for (const reader of draftReaders) reader();
+};
+/** On disk too: a restart loses neither the words nor their message's id, so dev3 knows them when they come again. */
+const opening = unsentBox<NewDiscussion>("discussion", ({ text }) => text);
+const replies = unsentBox<{ text: string; messageId: string }>("reply", ({ text }) => text, draftsChanged);
+export const openingKey = (taskId: string) => unsentKey(taskId, "discussion");
+export const replyBoxKey = (taskId: string, discussionId: string) => unsentKey(taskId, "reply", discussionId);
 const replyKey = (taskId: string, discussionId: string) => `${taskId}\u0000${discussionId}`;
 
-export const newDiscussionOf = (taskId: string): NewDiscussion | null => opening.get(taskId) ?? null;
+export const newDiscussionOf = (taskId: string): NewDiscussion | null => opening.get(openingKey(taskId)) ?? null;
 export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): void {
-	if (draft) opening.set(taskId, draft);
-	else opening.delete(taskId);
+	if (draft) opening.set(openingKey(taskId), draft);
+	else opening.delete(openingKey(taskId));
 }
 
 /** An anchored thread also has a margin card: its Topics card keeps words and a message id of its own. */
@@ -30,10 +39,6 @@ export const isThread = (discussion: HarnessDiscussion, id: string) => discussio
 const busyCards = new Set<string>();
 /** Why a card's last action failed: it shows in a card opened anew too. */
 const draftFailures = new Map<string, string>();
-const draftReaders = new Set<() => void>();
-const draftsChanged = () => {
-	for (const reader of draftReaders) reader();
-};
 export function subscribeReplyDrafts(onChange: () => void): () => void {
 	draftReaders.add(onChange);
 	return () => draftReaders.delete(onChange);
@@ -52,10 +57,10 @@ export function setCardFailure(taskId: string, discussionId: string, failure: st
 	draftsChanged();
 }
 
-export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyKey(taskId, discussionId));
+export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyBoxKey(taskId, discussionId));
 /** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
-	const key = replyKey(taskId, discussionId);
+	const key = replyBoxKey(taskId, discussionId);
 	const before = replies.get(key);
 	if (text) replies.set(key, { text, messageId: before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID() });
 	else replies.delete(key);
@@ -114,8 +119,8 @@ export function keepDiscussionOpen(taskId: string, discussion: HarnessDiscussion
 /** Nothing of a removed thread stays in this window. */
 export function forgetDiscussion(taskId: string, discussionId: string): void {
 	const key = replyKey(taskId, discussionId);
-	replies.delete(key);
-	replies.delete(key + TOPICS_DRAFT);
+	replies.delete(replyBoxKey(taskId, discussionId));
+	replies.delete(replyBoxKey(taskId, discussionId + TOPICS_DRAFT));
 	draftFailures.delete(key);
 	draftFailures.delete(key + TOPICS_DRAFT);
 	draftsChanged();
@@ -129,18 +134,20 @@ export const mergedBusy = (taskId: string, discussion: HarnessDiscussion): boole
 /** Moves the unsent words of the topics merged into this one below its own. */
 export function absorbReplyDrafts(taskId: string, discussion: HarnessDiscussion): void {
 	const into = replyKey(taskId, topicDraftKey(discussion.id, discussion));
+	const intoBox = replyBoxKey(taskId, topicDraftKey(discussion.id, discussion));
 	for (const from of (discussion.absorbed ?? []).flatMap((id) => [id, id + TOPICS_DRAFT])) {
 		const old = replyKey(taskId, from);
 		// Both warnings stay: either may say that words have already arrived.
 		const failures = [draftFailures.get(into), draftFailures.get(old)].filter((each) => each !== undefined);
 		if (draftFailures.delete(old)) draftFailures.set(into, failures.join("\n"));
-		const draft = replies.get(old);
+		const oldBox = replyBoxKey(taskId, from);
+		const draft = replies.get(oldBox);
 		if (draft) {
-			const own = replies.get(into)?.text;
-			replies.delete(old);
+			const own = replies.get(intoBox)?.text;
+			replies.delete(oldBox);
 			// Alone, the words keep their id, so the host knows them when they come again. Joined, they are a new message.
-			if (!own?.trim()) replies.set(into, draft);
-			else if (draft.text.trim()) replies.set(into, { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() });
+			if (!own?.trim()) replies.set(intoBox, draft);
+			else if (draft.text.trim()) replies.set(intoBox, { text: `${own}\n${draft.text}`, messageId: crypto.randomUUID() });
 		}
 	}
 	draftsChanged();

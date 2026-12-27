@@ -92,7 +92,8 @@ import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { useAdoptions } from "../unsent-text";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
 import { useKindProposals } from "../harness/subagent-kinds";
@@ -423,25 +424,23 @@ const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming, 
 	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} entryId={entryId} quotable />;
 });
 
-/** What the user typed as a question's answer: it waits with the question, through task switches and turns. */
-const answerDrafts = new Map<string, string>();
-const answerDraftKey = (taskId: string, questionId: string) => `${taskId}\u0000${questionId}`;
 /** Test-only: forget every answer draft between tests. */
-export const _resetAnswerDrafts = () => answerDrafts.clear();
+export const _resetAnswerDrafts = () => answerWords.clear();
 
 /** An open `ask_user` question (H4b-1), by its kind. Only its card answers it, while the agent works too; the composer's messages never do. */
 export function QuestionCard(props: QuestionCardProps) {
+	const adopted = useAdoptions(answerKey(props.taskId, props.question.id));
 	if (props.question.items) return <DecisionSheetCard {...props} />;
 	if (props.question.pictures) return <PictureQuestionCard {...props} />;
-	return <PlainQuestionCard {...props} />;
+	return <PlainQuestionCard key={adopted} {...props} />;
 }
 
 /** One question: an option, its text taken from the host's record, or the user's own words typed here. */
 function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
 	const id = useId();
-	const draftKey = answerDraftKey(taskId, question.id);
-	const [draft, setDraft] = useState(() => answerDrafts.get(draftKey) ?? "");
+	const draftKey = answerKey(taskId, question.id);
+	const [draft, setDraft] = useState(() => answerWords.get(draftKey)?.text ?? "");
 	const free = question.options.length === 0;
 	const [writing, setWriting] = useState(() => free || draft !== "");
 	const field = useRef<HTMLTextAreaElement | null>(null);
@@ -450,10 +449,10 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 	const describedBy = hint ? questionHintId(id) : undefined;
 	const updateDraft = (value: string) => {
 		setDraft(value);
-		if (value) answerDrafts.set(draftKey, value);
-		else answerDrafts.delete(draftKey);
+		if (value) answerWords.set(draftKey, { text: value });
+		else answerWords.delete(draftKey);
 	};
-	const state = useQuestionActions(question.id, onAnswer, onDismiss, () => answerDrafts.delete(draftKey));
+	const state = useQuestionActions(question.id, onAnswer, onDismiss, () => answerWords.delete(draftKey));
 	const { sending, send } = state;
 	const sendText = () => {
 		const text = draft.trim();
@@ -1055,13 +1054,15 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	);
 	const answerQuestion = useCallback(
 		async (questionId: string, choice: HarnessAnswerChoice) => {
-			const { answered } = await api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice });
+			const { answered } = await answering(taskId, questionId, (draft) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, draft }));
 			// Closed already (another window, the agent withdrew it): this view was behind, so it reads the conversation again.
 			if (!answered) await reload();
 			return answered;
 		},
 		[projectId, taskId, reload],
 	);
+	const settledQuestions = state.status === "ready" ? state.conversation.questions?.settled : undefined;
+	useEffect(() => forgetClosedQuestions(taskId, (settledQuestions ?? []).map((question) => question.id)), [taskId, settledQuestions]);
 	useEffect(() => () => {
 		closeAttachmentPreviewOf(`${projectId}/${taskId}`);
 		closeExpandedChartOf(`${projectId}/${taskId}`);
@@ -1907,6 +1908,11 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				editing={activeEdit}
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
+				onEditResume={(kept) => {
+					if (!editable || editable.id !== kept.entryId) return false;
+					setEditing({ entryId: editable.id, text: editable.text, resume: kept });
+					return true;
+				}}
 				onSending={paging.onSending}
 				onBehind={reload}
 				dropRef={dropFiles}
