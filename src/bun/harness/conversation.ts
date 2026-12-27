@@ -96,7 +96,7 @@ import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
-import type { QuestionEvent } from "../../shared/attention-report";
+import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
 import { questionEvent } from "./question-tally";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
@@ -706,6 +706,7 @@ export interface ConversationDeps {
 	replied?: (ids: TaskIds, text: string) => void;
 	/** A question was asked or ended, for the anonymous day counters. */
 	countQuestion?: (ids: TaskIds, event: QuestionEvent) => void;
+	countOwnDecision?: (event: OwnDecisionEvent) => void;
 	/** A question went out with one picture per option. */
 	asked?: (ids: TaskIds, questionId: string, options: readonly string[]) => void;
 	/** A queued file that could not be sent was dropped (never its text). */
@@ -3036,6 +3037,7 @@ export class HarnessConversations {
 		const asked = askedBefore(readLedger(dir), decision.question);
 		if (asked) return { ok: false, error: `Not recorded: the user was shown this question (${asked}), so it is theirs to decide. Is it another matter? Then say in the question what it is about` };
 		appendLedger(dir, { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
+		this.deps.countOwnDecision?.("decided_for_you");
 		this.pushQuestions(project, task);
 		return { ok: true, text: "Recorded as your own decision; the user can read it and ask you to undo it. Passing it on, call it yours, never the user's word." };
 	}
@@ -3069,6 +3071,7 @@ export class HarnessConversations {
 		try {
 			await this.steer(project, task, text);
 			appendLedger(dir, { type: "decision-undo", at: new Date().toISOString(), id });
+			this.deps.countOwnDecision?.("undo_asked");
 		} finally {
 			this.undoing.delete(key);
 		}

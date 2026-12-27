@@ -1,0 +1,1 @@
+The anonymous daily report now counts what coordinators decided themselves and how often users asked to undo it, and says which of the four autonomy switches are on. It never says what a decision was about, and opting out of telemetry stops it.

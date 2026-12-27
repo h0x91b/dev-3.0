@@ -6,7 +6,7 @@ import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
-import { countQuestion, countUserMessage } from "../attention-counts";
+import { countOwnDecision, countQuestion, countUserMessage } from "../attention-counts";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
@@ -287,6 +287,7 @@ const defaultDeps: ConversationDeps = {
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
 	countQuestion,
+	countOwnDecision,
 	asked: (ids, questionId, options) => keepShownImages(ids, options.map((option, index) => ({ image: { of: "question", questionId, index }, alt: plainRefs(option) })), (image) => readChatImage(ids, image), tellTask),
 	imageGen: filingImageGenHost,
 	terminal: harnessTerminalHost,

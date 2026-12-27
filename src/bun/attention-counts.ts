@@ -4,7 +4,7 @@
  * buckets. Nothing is counted while telemetry is off. What a key may hold: `src/shared/attention-report.ts`.
  */
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import { type AttentionCounts, type AttentionEvent, attentionEvents, type AttentionSource, type MessageAgent, messageKey, openKey, type QuestionEvent, questionCounts } from "../shared/attention-report";
+import { type AttentionCounts, type AttentionEvent, attentionEvents, type AttentionSource, type MessageAgent, messageKey, openKey, type OwnDecisionEvent, type QuestionEvent, questionCounts } from "../shared/attention-report";
 import { BUILD_VERSION } from "../shared/build-info.generated";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -13,6 +13,7 @@ import { harnessTaskDataDir } from "../shared/project-storage";
 import { ACTIVE_STATUSES, isCoordinatorTask, type Project, type Task, taskOrigin } from "../shared/types";
 import { telemetryOptOutSync } from "./analytics-identity";
 import { dayOf } from "./failure-counts";
+import { readAutonomy } from "./harness/autonomy-store";
 import { readLedger } from "./harness/ledger";
 import { questionEvent } from "./harness/question-tally";
 import { questionState } from "./harness/questions";
@@ -77,6 +78,11 @@ const openEvents = (project: Project, task: Task): QuestionEvent[] =>
 /** The user's own message to `task`'s agent. An answer to a question is not one. */
 export function countUserMessage(task: Pick<Task, "taskType" | "origin">, agent: MessageAgent): void {
 	counting(async () => write({ [messageKey(await sourceOf(task), agent)]: 1 }));
+}
+
+/** A coordinator settled something itself, or the user asked it to undo that. */
+export function countOwnDecision(event: OwnDecisionEvent): void {
+	counting(async () => write({ [event]: 1 }));
 }
 
 /** A question of the chat `ids` names was asked or ended. */
@@ -157,5 +163,6 @@ export async function takeAttentionEvents(now = new Date()): Promise<AttentionEv
 	});
 	if (!taken.length) return [];
 	const coordinatorOnBoard = (await allTasks().catch(() => [])).some(({ task }) => isCoordinatorTask(task) && ACTIVE_STATUSES.includes(task.status));
-	return taken.flatMap(({ day, ...counted }) => attentionEvents({ ...counted, coordinatorOnBoard }, new Date(`${day}T12:00:00`).getTime()));
+	const autonomy = readAutonomy().all;
+	return taken.flatMap(({ day, ...counted }) => attentionEvents({ ...counted, coordinatorOnBoard, autonomy }, new Date(`${day}T12:00:00`).getTime()));
 }
