@@ -1,5 +1,7 @@
 # Claude subscription in third-party harnesses: how it would work, and why dev3 does not
 
+> Superseded in part on 2026-12-27 by `decisions/2026/12/27/a-notice-before-the-claude-sign-in.md`: dev3 Agent does offer this sign-in now. The maintainer allows it as an informed choice, with a notice before it starts, because the risk is the user's own to take. The policy facts and the technical shape below still hold.
+
 ## Context
 
 With managed omp accounts (`omp-managed-accounts-via-agent-dir`), dev3 can give omp a ChatGPT/Codex subscription. The same question comes up for Claude Pro/Max. This record keeps the technical shape on file for us, or for anyone who does it instead of us, together with the provider's position.
