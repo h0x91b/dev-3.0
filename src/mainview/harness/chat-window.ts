@@ -15,6 +15,9 @@ export interface ChatWindow {
 	hasOlder: boolean;
 	/** Newer stored messages are not in it: the running turn is out of sight, and the view cannot follow it. */
 	hasNewer: boolean;
+	/** How many messages lie past each end, about; the older ones are not counted before the first page. */
+	older: number | null;
+	newer: number;
 	/** The runs that wrote its older pages: the conversation itself names only the newest ones. */
 	runs: HarnessRunFacts;
 }
@@ -36,7 +39,7 @@ export interface InView {
 }
 
 export function openWindow(tail: ChatTail): ChatWindow {
-	return { sessionId: tail.sessionId, messages: tail.messages, hasOlder: tail.truncated, hasNewer: false, runs: tail.runs };
+	return { sessionId: tail.sessionId, messages: tail.messages, hasOlder: tail.truncated, hasNewer: false, older: tail.truncated ? null : 0, newer: 0, runs: tail.runs };
 }
 
 const newestOf = (messages: readonly HarnessTranscriptMessage[]): string | undefined => messages[messages.length - 1]?.id;
@@ -48,8 +51,8 @@ const newestOf = (messages: readonly HarnessTranscriptMessage[]): string | undef
 function endAtTail(window: ChatWindow, tail: ChatTail): ChatWindow {
 	const newest = newestOf(tail.messages);
 	const at = newest === undefined ? -1 : window.messages.findIndex((message) => message.id === newest);
-	if (at < 0) return { ...window, hasNewer: true };
-	return { ...window, hasNewer: false, messages: at === window.messages.length - 1 ? window.messages : window.messages.slice(0, at + 1) };
+	if (at < 0) return { ...window, hasNewer: true, newer: Math.max(1, window.newer) };
+	return { ...window, hasNewer: false, newer: 0, messages: at === window.messages.length - 1 ? window.messages : window.messages.slice(0, at + 1) };
 }
 
 /** The window after the newest messages were read again. One the reader took away from the end stays as it is. */
@@ -57,11 +60,11 @@ export function withTail(window: ChatWindow | null, tail: ChatTail, following: b
 	if (!window || window.sessionId !== tail.sessionId || window.messages.length === 0) return openWindow(tail);
 	if (window.hasNewer) return endAtTail(window, tail);
 	const joins = tail.messages.length > 0 ? window.messages.findIndex((message) => message.id === tail.messages[0].id) : -1;
-	if (joins >= 0) return { ...withRuns(window, tail.runs), messages: joins === 0 ? tail.messages : [...window.messages.slice(0, joins), ...tail.messages], hasOlder: joins === 0 ? tail.truncated : window.hasOlder };
+	if (joins >= 0) return { ...withRuns(window, tail.runs), messages: joins === 0 ? tail.messages : [...window.messages.slice(0, joins), ...tail.messages], ...(joins === 0 && !tail.truncated ? { hasOlder: false, older: 0 } : {}) };
 	const first = tail.messages.findIndex((message) => message.id === window.messages[0].id);
 	if (first >= 0) return { ...withRuns(window, tail.runs), messages: tail.messages.slice(first) };
 	// So much was stored meanwhile that the two do not touch.
-	return following ? openWindow(tail) : { ...window, hasNewer: true };
+	return following ? openWindow(tail) : { ...window, hasNewer: true, newer: tail.messages.length };
 }
 
 function withRuns(window: ChatWindow, more: HarnessRunFacts): ChatWindow {
@@ -74,13 +77,13 @@ export function withPage(window: ChatWindow, side: HistorySide, page: StoredPage
 	const known = new Set(window.messages.map((message) => message.id));
 	const fresh = page.messages.filter((message) => !known.has(message.id));
 	const joined = side === "older"
-		? { ...window, messages: [...fresh, ...window.messages], hasOlder: page.hasOlder }
-		: endAtTail({ ...window, messages: [...window.messages, ...fresh] }, tail);
+		? { ...window, messages: [...fresh, ...window.messages], hasOlder: page.hasOlder, older: page.older }
+		: endAtTail({ ...window, newer: page.newer, messages: [...window.messages, ...fresh] }, tail);
 	return withRuns(joined, page.runs);
 }
 
 export function windowAround(page: StoredPage, tail: ChatTail): ChatWindow {
-	return endAtTail({ sessionId: tail.sessionId, messages: page.messages, hasOlder: page.hasOlder, hasNewer: page.hasNewer, runs: page.runs }, tail);
+	return endAtTail({ sessionId: tail.sessionId, messages: page.messages, hasOlder: page.hasOlder, hasNewer: page.hasNewer, older: page.older, newer: page.newer, runs: page.runs }, tail);
 }
 
 /** Each message's row, counted from the first: a run of work shown as one story is one row. */
@@ -151,7 +154,7 @@ export function fitWindow(window: ChatWindow, taken: number, inView: InView | nu
 	drop(nearer, over, kept);
 	drop(farther, overRows, farther === "older" ? end : start);
 	if (start === 0 && end === messages.length - 1) return pruneRuns(window);
-	return pruneRuns({ ...window, messages: messages.slice(start, end + 1), hasOlder: window.hasOlder || start > 0, hasNewer: window.hasNewer || end < messages.length - 1 });
+	return pruneRuns({ ...window, messages: messages.slice(start, end + 1), hasOlder: window.hasOlder || start > 0, hasNewer: window.hasNewer || end < messages.length - 1, older: window.older === null ? null : window.older + start, newer: window.newer + messages.length - 1 - end });
 }
 
 /** Forgets the runs that wrote none of its messages, all but the one started next: it says where the last one ends. */

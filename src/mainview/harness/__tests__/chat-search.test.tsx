@@ -65,6 +65,27 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe("the find shortcut", () => {
+	it("opens this chat's search from inside it, before a listener of the page that was there first", async () => {
+		const page = vi.fn();
+		const onKey = (event: KeyboardEvent) => event.ctrlKey && event.key === "f" && page();
+		window.addEventListener("keydown", onKey);
+		try {
+			const user = userEvent.setup();
+			render(<Chat />);
+			await user.click(screen.getByRole("textbox", { name: "Message" }));
+			await user.keyboard("{Control>}f{/Control}");
+			expect(query()).toBeTruthy();
+			expect(page).not.toHaveBeenCalled();
+			await user.click(screen.getByRole("textbox", { name: "Elsewhere" }));
+			await user.keyboard("{Control>}f{/Control}");
+			expect(page).toHaveBeenCalledOnce();
+		} finally {
+			window.removeEventListener("keydown", onKey);
+		}
+	});
+});
+
 describe("stepping", () => {
 	it("Enter takes the newest message first, then an older one", async () => {
 		const user = userEvent.setup();

@@ -1,5 +1,7 @@
 # The chat keeps a scroll floor and holds the reader's line itself
 
+> Partly superseded on 2026-12-27 by `decisions/2026/12/27/chat-history-room-instead-of-scroll-writes.md`: a held line no longer moves by writing `scrollTop`; the room above the rows takes the change. The floor and following the bottom stay.
+
 ## Context
 In the dev3 Agent chat the view jumped far up into history with no input, often to the very top, while a reply streamed or as a turn ended. A reader in the history lost their line, and a follower sometimes stopped following.
 

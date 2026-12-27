@@ -15,15 +15,20 @@ export interface ChatLocator {
 }
 
 /** The most rows a chat view holds, the streaming reply included. A run of tool calls folded into one step is one row. */
-export const MAX_WINDOW_ROWS = 50;
+export const MAX_WINDOW_ROWS = 100;
 /** The most stored messages behind those rows: one folded step can stand for hundreds of tool calls. */
-export const MAX_WINDOW_MESSAGES = 200;
+export const MAX_WINDOW_MESSAGES = 800;
 /** The text those messages may hold together; the message being read stays however long it is. */
-export const MAX_WINDOW_CHARS = 2_000_000;
-/** Messages one page asks for. */
-export const HISTORY_PAGE_MESSAGES = 20;
-/** The newest messages a view opens with. */
-export const TAIL_MESSAGES = 50;
+export const MAX_WINDOW_CHARS = 4_000_000;
+/** Messages with words one page asks for: a reply of tool calls only folds away and does not count. */
+export const HISTORY_PAGE_MESSAGES = 12;
+/** The newest messages with words a view opens with. */
+export const TAIL_MESSAGES = 40;
+/** The most stored messages one page of them brings, those without words included. */
+export const MAX_PAGE_MESSAGES = 200;
+
+/** Whether a message shows words of its own, not only a folded step of tool calls. */
+export const hasWords = (message: HarnessTranscriptMessage): boolean => message.role !== "assistant" || message.blocks.some((block) => block.kind === "text");
 
 /** The text a message holds, tool bodies included: what the window's size is counted by. */
 export function messageChars(message: HarnessTranscriptMessage): number {
@@ -36,7 +41,8 @@ export function messageChars(message: HarnessTranscriptMessage): number {
 	}, 0);
 }
 
-export type HistoryAnchor = { before: string } | { after: string } | { around: string };
+/** `at`: around the shown message with this many before it, for a place in the history nothing is loaded from yet. */
+export type HistoryAnchor = { before: string } | { after: string } | { around: string } | { at: number };
 
 /** What the ledger holds about the runs that wrote a page, by run id: `getHarnessConversation` names only the newest ones. */
 export interface HarnessRunFacts {
@@ -55,8 +61,11 @@ export type HarnessHistoryPage =
 			/** Stored messages remain past this page's ends. */
 			hasOlder: boolean;
 			hasNewer: boolean;
+			/** How many of them, about: an entry that turns out to show nothing is counted. */
+			older: number;
+			newer: number;
 			runs: HarnessRunFacts;
-			/** `around` only: the shown message standing for the anchor, itself unless the anchor is never shown. */
+			/** `around` and `at` only: the shown message standing for the anchor, itself unless the anchor is never shown. */
 			target?: string;
 	  }
 	/** The conversation restarted, or the anchor is no longer on its active branch. */

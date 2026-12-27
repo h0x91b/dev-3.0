@@ -17,7 +17,7 @@ export interface ReadingPlace {
 	scrollTop: number;
 }
 
-/** Marks a row that says more messages can load: never the line a reader holds. */
+/** Marks the room for messages past an end (`runway.ts`), beside the rows and never among them. */
 export const PAGE_EDGE_ATTR = "data-page-edge";
 
 const ENTRY_ROW = "[data-entry-id]";
@@ -36,8 +36,6 @@ export function captureReadingPlace(scroller: HTMLElement, content: HTMLElement)
 	let cut: HeldLine | null = null;
 	let around: HeldLine | null = null;
 	for (const row of content.children) {
-		// The page edges stay where they are while messages come in beside them.
-		if (row.hasAttribute(PAGE_EDGE_ATTR)) continue;
 		const rowRect = row.getBoundingClientRect();
 		if (rowRect.bottom <= topLine) continue;
 		if (rowRect.top >= view.bottom) break;
@@ -68,16 +66,15 @@ function replacementsOf(line: HeldLine, content: HTMLElement): Element[] {
 }
 
 /**
- * Scrolls by as much as the held line moved. With `rescaled`, a line cut by the top edge keeps the same share of it
- * above; otherwise its top stays put, so a paragraph still being written grows downwards.
+ * How far the held line moved down in the content, 0 when it is lost. With `rescaled`, a line cut by the top edge keeps
+ * the same share of it above; otherwise its top stays put, so a paragraph still being written grows downwards.
  */
-export function restoreReadingPlace(scroller: HTMLElement, content: HTMLElement, place: ReadingPlace, rescaled = false): void {
+export function readingShift(scroller: HTMLElement, content: HTMLElement, place: ReadingPlace, rescaled = false): number {
 	const topOf = (element: Element) => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 	const hold = (line: HeldLine, element: Element) => {
 		const above = place.scrollTop - line.top;
 		const stretch = rescaled && above > 0 && line.height > 0 ? above * (element.getBoundingClientRect().height / line.height - 1) : 0;
-		const shift = topOf(element) - line.top + stretch;
-		if (Math.abs(shift) >= 1) scroller.scrollTop += shift;
+		return topOf(element) - line.top + stretch;
 	};
 	let row: { line: HeldLine; element: Element } | null = null;
 	let repeated: { line: HeldLine; elements: Element[] } | null = null;
@@ -94,10 +91,7 @@ export function restoreReadingPlace(scroller: HTMLElement, content: HTMLElement,
 			if (element) row = { line, element };
 		}
 	}
-	if (!repeated) {
-		if (row) hold(row.line, row.element);
-		return;
-	}
+	if (!repeated) return row ? hold(row.line, row.element) : 0;
 	const { line, elements } = repeated;
-	hold(line, elements.reduce((best, element) => (Math.abs(topOf(element) - line.top) < Math.abs(topOf(best) - line.top) ? element : best)));
+	return hold(line, elements.reduce((best, element) => (Math.abs(topOf(element) - line.top) < Math.abs(topOf(best) - line.top) ? element : best)));
 }

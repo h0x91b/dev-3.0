@@ -962,17 +962,22 @@ function beganBefore(messages: readonly HarnessTranscriptMessage[], first: numbe
 	return started === "" || messages[0].at >= started;
 }
 
-/** An end of the window with more messages past it. They load as the reader comes near; the button is for one who cannot scroll there. */
-function PageEdge({ side, status, onLoad }: { side: HistorySide; status: EdgeStatus; onLoad: (side: HistorySide) => void }) {
+/**
+ * The room for the messages past an end of the window; `useTranscriptScroll` gives it its height. They load long before
+ * the reader comes to it. Its line stays in sight for one who jumps in, and its button is for one who cannot scroll there.
+ */
+function PageEdge({ side, more, status, onLoad }: { side: HistorySide; more: boolean; status: EdgeStatus; onLoad: (side: HistorySide) => void }) {
 	const t = useT();
 	const loading = status === "loading";
 	const older = side === "older";
 	return (
-		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted`} data-testid={`harness-${side}-edge`} data-status={status}>
+		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex shrink-0 flex-col overflow-clip ${older ? "justify-start" : "justify-end"}`} data-testid={`harness-${side}-edge`} data-status={status}>
+			{more && <div className={`sticky flex min-h-9 shrink-0 items-center justify-center gap-3 text-xs text-fg-muted ${older ? "top-[45%]" : "bottom-[45%]"}`}>
 			{status === "failed" && <span role="alert" className="text-danger-strong">{t(older ? "harness.olderFailed" : "harness.newerFailed")}</span>}
 			<button type="button" aria-disabled={loading} aria-busy={loading} onClick={() => !loading && onLoad(side)} className={`ghost px-2 py-1 text-xs ${TOUCH_TARGET}`}>
 				{t(status === "failed" ? "harness.retry" : loading ? (older ? "harness.olderLoading" : "harness.newerLoading") : older ? "harness.loadOlder" : "harness.loadNewer")}
 			</button>
+			</div>}
 		</div>
 	);
 }
@@ -1131,11 +1136,12 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		jumpMoved.current();
 		onPageMove(direction);
 	}, [onPageMove]);
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: onReaderMove });
+	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
-	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
+	view.current ??= { isFollowing, centre, landOn, room, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
 	const { onMove: onJumpMove, ...userJump } = useUserJump({
 		projectId, taskId, paging, view, atEnd: stuck && !hasNewer,
@@ -1762,7 +1768,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			}}
 		>
 			<div className="relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
@@ -1782,15 +1788,15 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 							? <HandoffProgress conversationKey={taskId} handoff={handoff} migrating={migrating} source={handoffSource} />
 							: <HandoffFailed handoff={handoff} migrating={migrating} />
 					) : (
-						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
+						<>
+						<PageEdge side="older" more={hasOlder} status={paging.edges.older} onLoad={paging.load} />
+						{/* The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover. */}
 						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-2 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
-							{hasOlder && <PageEdge side="older" status={paging.edges.older} onLoad={paging.load} />}
 							{handoff && !hasOlder && (
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
 							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
 							{streamRows}
-							{hasNewer && <PageEdge side="newer" status={paging.edges.newer} onLoad={paging.load} />}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
 							{livePrompt && showLivePrompt && onlyDiscussions(livePrompt.parts) && <DiscussionTrace {...livePromptTime} parts={livePrompt.parts} topics={topics} has={discussions.has} onShow={discussions.show} />}
 							{livePrompt && showLivePrompt && !onlyDiscussions(livePrompt.parts) && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
@@ -1841,6 +1847,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
 							{completion && completionWaits && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
 						</div>
+						{hasNewer && <PageEdge side="newer" more status={paging.edges.newer} onLoad={paging.load} />}
+						</>
 					)}
 					</OpenableTopics.Provider>
 					</AnswerActionsContext.Provider>

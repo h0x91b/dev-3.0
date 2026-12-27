@@ -118,7 +118,7 @@ import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultV
 import { endsTurn } from "./host-event";
 import { findCardMessages, findUserMessage, readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
-import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
+import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, hasWords, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { readHarnessUsage } from "./session-usage";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readStoredToolCalls, readUserMessageImage, readUserMessageText, textOf } from "./transcript";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
@@ -557,11 +557,12 @@ async function readTail(dir: string, sessionId: string): Promise<{ messages: Har
 	return page ? { messages: page.messages, truncated: page.hasOlder } : tail;
 }
 
-/** What a chat view opens with: `limit` messages, or from `from` on, within the window's text limit. */
+/** What a chat view opens with: `limit` messages with words, or from `from` on, within the window's text limit. */
 function newestMessages(all: HarnessTranscriptMessage[], truncated: boolean, view: { limit?: number; from?: string }): { messages: HarnessTranscriptMessage[]; truncated: boolean; earlierPrompts?: HarnessTranscriptMessage[] } {
 	if (!view.limit) return { messages: all, truncated };
 	const known = view.from ? all.findIndex((message) => message.id === view.from) : -1;
-	const wanted = known >= 0 ? known : Math.max(0, all.length - view.limit);
+	let wanted = known >= 0 ? known : all.length;
+	for (let words = 0; known < 0 && wanted > 0 && words < view.limit; ) if (hasWords(all[--wanted])) words++;
 	let first = all.length;
 	for (let chars = 0; first > wanted; first--) {
 		chars += messageChars(all[first - 1]);

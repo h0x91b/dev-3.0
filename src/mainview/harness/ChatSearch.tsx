@@ -63,21 +63,28 @@ export function ChatSearch(props: ChatSearchProps) {
 	}, [openRef, show]);
 	const isOpen = open !== null;
 	useEffect(() => {
+		// Heard before the page's own listeners: the task sidebar takes the same key for its search from anywhere.
+		const onFind = (e: globalThis.KeyboardEvent) => {
+			if (!matchesShortcut(e, "harness-chat-search") || !isKeyInChat(e, viewRef.current, clickedInside.current)) return;
+			if (!viewRef.current?.contains(e.target as Node) && document.querySelector('[aria-modal="true"]')) return;
+			e.preventDefault();
+			e.stopPropagation();
+			show();
+		};
+		window.addEventListener("keydown", onFind, { capture: true });
+		return () => window.removeEventListener("keydown", onFind, { capture: true });
+	}, [viewRef, clickedInside, show]);
+	useEffect(() => {
+		if (!isOpen) return;
 		const onKey = (e: globalThis.KeyboardEvent) => {
-			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
-			if (matchesShortcut(e, "harness-chat-search")) {
-				e.preventDefault();
-				e.stopPropagation();
-				show();
-			} else if (isOpen && e.key === "Escape" && !e.isComposing) {
-				e.preventDefault();
-				e.stopPropagation();
-				close();
-			}
+			if (e.key !== "Escape" || e.isComposing || !isKeyInChat(e, viewRef.current, clickedInside.current)) return;
+			e.preventDefault();
+			e.stopPropagation();
+			close();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [viewRef, clickedInside, show, close, isOpen]);
+	}, [viewRef, clickedInside, close, isOpen]);
 	return open && <ChatSearchPanel {...props} initialQuery={open.query} focus={open.focus} onClose={close} />;
 }
 

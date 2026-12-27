@@ -1,5 +1,6 @@
 import "./discussions.css";
 import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
 import { useT } from "../i18n";
@@ -14,6 +15,7 @@ import { openTopic } from "./topic-store";
 import { topicName } from "./topics";
 import { HarnessIcon } from "./HarnessIcon";
 import { StreamRow } from "./StreamRow";
+import { ROWS_MOVED_EVENT } from "./transcript-scroll";
 
 const STREAM = '[data-testid="harness-stream"]';
 /** The id a discussion not sent yet goes by in the layout. */
@@ -99,6 +101,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	const threads = useMemo(() => discussions.filter(isAnchored).filter((each) => onScreen.has(each.anchor.entryId)).map((discussion) => ({ discussion, open: discussionOpen(taskId, discussion) })), [discussions, onScreen, taskId, revision]);
 	const draftHere = draft && onScreen.has(draft.entryId) ? draft : null;
 	const items = useMemo(() => [...threads.map(({ discussion, open }) => ({ id: discussion.id, anchor: discussion.anchor, open })), ...(draftHere ? [{ id: NEW, anchor: draftHere, open: true }] : [])], [threads, draftHere]);
+	// Counted over the whole chat, loaded or not: text that wrapped anew as a card came and went would jump under the reader.
+	const anyOpen = useMemo(() => !!draftHere || discussions.some((each) => isAnchored(each) && discussionOpen(taskId, each)), [draftHere, discussions, taskId, revision]);
+	const anyOpenRef = useRef(anyOpen);
+	anyOpenRef.current = anyOpen;
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const activeRef = useRef(active);
@@ -117,7 +123,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const scroller = scrollRef.current;
 		const stream = scroller?.querySelector<HTMLElement>(STREAM);
 		const now = itemsRef.current;
-		if (!scroller || !stream || now.length === 0 || !stream.clientWidth) {
+		if (!scroller || !stream || (now.length === 0 && !anyOpenRef.current) || !stream.clientWidth) {
 			applyStyles(new Map());
 			found.current.clear();
 			setLayout((current) => (current === NOWHERE ? current : NOWHERE));
@@ -144,7 +150,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		}).filter((item) => item.roots.length > 0);
 		const gutter = places[0] ? toX(places[0].roots[0].getBoundingClientRect().left) - left : 0;
 		const measured = MEASURE_REM * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
-		const reserve = margin && places.some((item) => item.open);
+		const reserve = margin && anyOpenRef.current;
 		const textRight = left + gutter + Math.min(measured, (reserve ? width - CARD_WIDTH - CARD_GAP : width) - gutter);
 		if (reserve) give(stream, { paddingInlineEnd: `${Math.round(left + width - textRight + pad)}px` });
 		const tight = !margin && width - gutter < measured + LANE;
@@ -196,7 +202,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 
 	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
 	useLayoutEffect(measure);
-	const none = items.length === 0;
+	const none = items.length === 0 && !anyOpen;
 	useEffect(() => {
 		const scroller = scrollRef.current;
 		const stream = scroller?.querySelector(STREAM);
@@ -210,12 +216,16 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(measure);
 		});
+		// The rows moved in the content and kept their size: the cards go with them before it paints.
+		const onRowsMoved = (event: Event) => ((event as CustomEvent<boolean>).detail ? measure() : flushSync(measure));
+		scroller.addEventListener(ROWS_MOVED_EVENT, onRowsMoved);
 		observer.current = watch;
 		watch.observe(scroller);
 		watch.observe(stream);
 		for (const card of cards.current.values()) watch.observe(card);
 		return () => {
 			observer.current = null;
+			scroller.removeEventListener(ROWS_MOVED_EVENT, onRowsMoved);
 			cancelAnimationFrame(frame);
 			watch.disconnect();
 		};

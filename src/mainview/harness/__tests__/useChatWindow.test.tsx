@@ -12,14 +12,14 @@ const VIEW = 400;
 const TOTAL = 400;
 const say = (n: number): HarnessTranscriptMessage => ({ id: `m${n}`, role: "user", text: `m${n}`, at: `t${String(n).padStart(6, "0")}` });
 const all = Array.from({ length: TOTAL }, (_, n) => say(n));
-const stored = (limit = 50) => ({ sessionId: "s", messages: all.slice(-limit), truncated: true, runStarts: {}, runStats: {} }) as unknown as HarnessConversation;
+const stored = (limit = MAX_WINDOW_ROWS) => ({ sessionId: "s", messages: all.slice(-limit), truncated: true, runStarts: {}, runStats: {} }) as unknown as HarnessConversation;
 
 function pageOf({ sessionId, anchor, limit }: { sessionId: string; anchor: HistoryAnchor; limit: number }): HarnessHistoryPage {
-	const id = "before" in anchor ? anchor.before : "after" in anchor ? anchor.after : anchor.around;
+	const id = "before" in anchor ? anchor.before : "after" in anchor ? anchor.after : "at" in anchor ? `m${anchor.at}` : anchor.around;
 	const at = all.findIndex((message) => message.id === id);
 	if (at < 0 || sessionId !== "s") return { status: "gone" };
 	const [from, to] = "before" in anchor ? [at - limit, at] : "after" in anchor ? [at + 1, at + 1 + limit] : [at - limit / 2, at + limit / 2];
-	return { status: "ok", messages: all.slice(Math.max(0, from), to), hasOlder: from > 0, hasNewer: to < TOTAL, runs: { starts: {}, stats: {} }, ...("around" in anchor ? { target: id } : {}) };
+	return { status: "ok", messages: all.slice(Math.max(0, from), to), hasOlder: from > 0, hasNewer: to < TOTAL, older: Math.max(0, from), newer: Math.max(0, TOTAL - to), runs: { starts: {}, stats: {} }, ...("around" in anchor || "at" in anchor ? { target: id } : {}) };
 }
 
 /** The hook over a column of equal rows: the view keeps its first row in place as the real scroll position does. */
@@ -51,7 +51,11 @@ function open(conversation = stored(), liveRows = 0) {
 		following = false;
 		top = Math.max(0, [...stream.children].indexOf(place as Element) * ROW - (VIEW - ROW) / 2);
 	});
-	const view = { current: { isFollowing: () => following, centre, scroller: () => scroller, stream: () => stream, jumpToLatest: () => { following = true; top = bottom(); } } as ChatView };
+	/** Room past the rows, as `useTranscriptScroll` keeps it; `past` is how far into it the view stands. */
+	let past = 0;
+	const landOn = vi.fn();
+	const room = () => ({ above: past > 0 ? -past : top, below: bottom() - top, older: 100_000, newer: 100_000 });
+	const view = { current: { isFollowing: () => following, centre, landOn, room, scroller: () => scroller, stream: () => stream, jumpToLatest: () => { following = true; top = bottom(); } } as ChatView };
 	const refreshTail = vi.fn(async () => {});
 	const hook = renderHook(({ conversation: read, liveRows: taken }) => {
 		const paging = useChatWindow({ projectId: "p", taskId: "t", conversation: read, liveRows: taken, refreshTail, view, openStep: vi.fn() });
@@ -67,6 +71,16 @@ function open(conversation = stored(), liveRows = 0) {
 			hook.result.current.onMove(up ? "up" : "down");
 		});
 	};
+	/** Drags the view into the room above the rows, to this share of it from the top. */
+	const drag = async (share: number) => {
+		await act(async () => {
+			past = 100_000 * (1 - share);
+			following = false;
+			hook.result.current.onMove("up");
+		});
+		await waitFor(() => expect(landOn).toHaveBeenCalled());
+		past = 0;
+	};
 	const ids = () => hook.result.current.window!.messages.map((message) => message.id);
 	/** The answer comes after a commit, which `act` makes only once its callback is done. */
 	const reveal = async (entryId: string, sessionId = "s") => {
@@ -74,7 +88,7 @@ function open(conversation = stored(), liveRows = 0) {
 		await act(async () => { result = hook.result.current.nav.reveal({ sessionId, entryId }); });
 		return result;
 	};
-	return { ...hook, reveal, scroll, ids, lastId: () => ids()[ids().length - 1], centre, refreshTail, topId: () => stream.children[Math.floor(top / ROW)]?.getAttribute("data-entry-id") };
+	return { ...hook, reveal, scroll, drag, landOn, ids, lastId: () => ids()[ids().length - 1], centre, refreshTail, topId: () => stream.children[Math.floor(top / ROW)]?.getAttribute("data-entry-id") };
 }
 
 beforeEach(() => {
@@ -84,13 +98,25 @@ beforeEach(() => {
 describe("useChatWindow", () => {
 	it("loads older messages near the top, keeps the reader's line and lets go of the newest", async () => {
 		const chat = open();
-		await chat.scroll(300);
-		await waitFor(() => expect(chat.ids()[0]).toBe("m330"));
+		await chat.scroll(8300);
+		await waitFor(() => expect(Number(chat.ids()[0].slice(1))).toBeLessThan(300));
 		expect(chat.ids()).toHaveLength(MAX_WINDOW_ROWS);
-		expect(chat.topId()).toBe("m353");
+		expect(chat.topId()).toBe("m383");
 		expect(chat.result.current.window).toMatchObject({ hasNewer: true });
-		await chat.scroll(4700);
+		await chat.scroll(9600);
 		await waitFor(() => expect(chat.lastId()).toBe("m399"));
 		expect(chat.result.current.window).toMatchObject({ hasNewer: false });
+	});
+
+	it("opens the history where the scrollbar was dragged to, without the pages between", async () => {
+		const chat = open();
+		await waitFor(() => expect(chat.result.current.window?.older).not.toBeNull());
+		request.getHarnessHistoryPage.mockClear();
+		const older = chat.result.current.window!.older!;
+		await chat.drag(0.25);
+		const target = `m${Math.round(older * 0.25)}`;
+		expect(chat.landOn).toHaveBeenCalledWith(target);
+		expect(chat.ids()).toContain(target);
+		expect(request.getHarnessHistoryPage.mock.calls[0][0].anchor).toEqual({ at: Math.round(older * 0.25) });
 	});
 });

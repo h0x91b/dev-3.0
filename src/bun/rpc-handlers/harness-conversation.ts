@@ -535,10 +535,11 @@ function pageSize(value: unknown): number | undefined {
 }
 
 function historyAnchor(value: unknown): HistoryAnchor | null {
-	const { before, after, around } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	const { before, after, around, at } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	if (typeof before === "string") return { before };
 	if (typeof after === "string") return { after };
-	return typeof around === "string" ? { around } : null;
+	if (typeof around === "string") return { around };
+	return typeof at === "number" && Number.isInteger(at) && at >= 0 ? { at } : null;
 }
 
 export const harnessConversationHandlers = {
@@ -560,7 +561,7 @@ export const harnessConversationHandlers = {
 	async findHarnessUserMessage(params: { projectId: string; taskId: string; sessionId: string; anchor: HistoryAnchor }): Promise<HarnessUserMessagePlace> {
 		const { project, task } = await harnessTask(params);
 		const anchor = historyAnchor(params.anchor);
-		if (!anchor || "around" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
+		if (!anchor || "around" in anchor || "at" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
 		return conversations.findUserMessage(project, task, params.sessionId, anchor);
 	},
 	/** The chat's cards of one kind that wait for the user's click, most urgent first. */

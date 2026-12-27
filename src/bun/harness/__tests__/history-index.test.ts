@@ -121,6 +121,25 @@ describe("history pages", () => {
 		expect(await walkForward(s, whole[0].id, limit)).toEqual(whole);
 	});
 
+	it("counts a page by messages with words, says how many lie past it, and opens at a place in the history", async () => {
+		const s = new Session();
+		const said: string[] = [];
+		for (let turn = 0; turn < 30; turn++) {
+			said.push(s.user(`ask ${turn}`));
+			for (let call = 0; call < 5; call++) s.tool("bash", '{"type":"text"}');
+			said.push(s.reply(`answer ${turn}`));
+		}
+		s.save();
+		const TOTAL = 30 * 7;
+		const tail = await page(s, "tail", 6);
+		expect(ids(tail.messages).filter((id) => said.includes(id))).toEqual(said.slice(-6));
+		expect(tail).toMatchObject({ older: TOTAL - tail.messages.length, newer: 0 });
+		const middle = await page(s, { at: 70 }, 6);
+		expect(middle.target).toBe(said[20]);
+		expect(middle.older + middle.messages.length + middle.newer).toBe(TOTAL);
+		expect(ids(middle.messages).indexOf(said[20])).toBe(70 - middle.older);
+	});
+
 	it.each([2])("shows what is stored before a lost entry, and marks where it is missing (pages of %i)", async (limit) => {
 		const s = new Session();
 		const early = s.user("early");
