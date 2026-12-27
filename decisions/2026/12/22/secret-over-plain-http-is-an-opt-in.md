@@ -7,7 +7,7 @@
 In Chrome at a non-loopback `http://` host the input is `disabled`; focus trap, keyboard guard and RPC all work once it is enabled. The rest of that session (access token, terminal input) already crosses the same unencrypted connection.
 
 ## Decision
-`SecretRequestModal` keeps the field locked on such a page, says what the risk is, and offers a checkbox that unlocks it. The acceptance lives in component state, so every request asks again, and withdrawing it clears the field. `secretTransportAllowed()` is unchanged: HTTPS, loopback and the desktop app never see the checkbox. A disabled field is now dimmed.
+`SecretRequestModal` keeps the field locked on such a page, says what the risk is, and offers a checkbox that unlocks it. The acceptance is bound to the request id, so every request asks again, and withdrawing it clears the field. `secretTransportAllowed()` is unchanged: HTTPS, loopback and the desktop app never see the checkbox. A disabled field is now dimmed.
 
 ## Risks
 A user who accepts sends the value in clear text over the network path to dev3; anyone able to read that traffic gets it. The warning says so before the field unlocks.

@@ -39,6 +39,22 @@ describe("secret dialog", () => {
 		expect(screen.getByRole("dialog")).toHaveClass("ph-no-capture");
 		expect(screen.getByRole("button", { name: "Decline" })).toHaveFocus();
 	});
+	it("asks for plain HTTP consent again for the next secret, with an empty field", async () => {
+		vi.stubGlobal("location", { protocol: "http:", hostname: "10.0.0.5" });
+		try {
+			const { rerender } = mount();
+			const user = userEvent.setup();
+			await user.click(screen.getByRole("checkbox"));
+			await user.keyboard("first-secret");
+			rerender(<I18nProvider><SecretRequestModal request={{ ...request, requestId: "r2", env: "NEXT" }} onDone={() => {}} /></I18nProvider>);
+			const input = screen.getByLabelText("Secret for NEXT");
+			expect(screen.getByRole("checkbox")).not.toBeChecked();
+			expect(input).toBeDisabled();
+			expect(input).toHaveValue("");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 	it("submits once and clears the field before the RPC completes", async () => {
 		let submitted: unknown;
 		respond.mockImplementation((params) => { submitted = { ...params }; return new Promise(() => {}); });

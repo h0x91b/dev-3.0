@@ -16,14 +16,15 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState(false);
 	const encrypted = secretTransportAllowed(window.location);
-	// Asked again for every request: accepting plain HTTP once must not cover the next secret.
-	const [plainHttpAccepted, setPlainHttpAccepted] = useState(false);
+	// Bound to the request: accepting plain HTTP once must not cover the next secret.
+	const [plainHttpAcceptedFor, setPlainHttpAcceptedFor] = useState<string | null>(null);
+	const plainHttpAccepted = plainHttpAcceptedFor === request.requestId;
 	const transportAllowed = encrypted || plainHttpAccepted;
 
 	useEffect(() => {
 		const input = inputRef.current;
 		return () => { if (input) input.value = ""; };
-	}, []);
+	}, [request.requestId]);
 
 	async function respond(approved: boolean) {
 		if (busyRef.current || (approved && !transportAllowed)) return;
@@ -84,7 +85,7 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 									<input id="secret-accept-http" type="checkbox" checked={plainHttpAccepted} disabled={busy}
 										onChange={(event) => {
 											if (!event.target.checked && inputRef.current) inputRef.current.value = "";
-											setPlainHttpAccepted(event.target.checked);
+											setPlainHttpAcceptedFor(event.target.checked ? request.requestId : null);
 										}}
 										className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0" />
 									<span>{t("secret.acceptInsecure")}</span>

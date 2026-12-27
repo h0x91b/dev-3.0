@@ -36,13 +36,19 @@ describe("secret handlers", () => {
 		expect(await result).toEqual({ status: "finished", exitCode: 0 });
 	});
 	it.each<[string, Partial<Task>, RegExp]>([
-		["hibernated", { hibernated: true }, /dev3 task wake --task task-0001 --shell/],
+		["hibernated", { hibernated: true }, /dev3 task wake --task task-0001 --project p --shell/],
 		["missing", { worktreePath: undefined }, /no worktree/],
 		["completed", { status: "completed" }, /is completed/],
 	])("refuses a %s task before asking for a value", async (_state, patch, message) => {
 		vi.mocked(data.loadTasks).mockResolvedValue([{ ...task, ...patch } as Task]);
 		await expect(secretCliHandlers["secret.run"]!(params)).rejects.toThrow(message);
 		expect(await secretHandlers.listSecretRequests()).toEqual([]);
+	});
+	it("names the target's project in the wake hint, so a caller on another board wakes the right task", async () => {
+		vi.mocked(data.getProject).mockImplementation(async (id) => ({ id }) as Awaited<ReturnType<typeof data.getProject>>);
+		vi.mocked(data.loadTasks).mockImplementation(async (project) => project.id === "bbbbbbbb-2222" ? [{ ...task, hibernated: true }] : []);
+		const refusal = secretCliHandlers["secret.run"]!({ ...params, projectId: "bbbbbbbb-2222" });
+		await expect(refusal).rejects.toThrow(/<seq:bbbbbbbb\/7>.*--task task-0001 --project bbbbbbbb-2222 --shell/);
 	});
 	it("rechecks the task run after approval", async () => {
 		const { result, request } = await pending();
