@@ -112,6 +112,15 @@ describe("comments on selected reply text", () => {
 		expect(screen.queryByTestId("reply-comments-dock")).not.toBeInTheDocument();
 	});
 
+	it("sends a comment to the chat it was written in, not to the task's main agent", async () => {
+		const user = userEvent.setup();
+		render(<I18nProvider><Conversation taskId="t1_chat_second" /></I18nProvider>);
+		await openComposer(user);
+		await user.type(screen.getByRole("textbox", { name: "Ask about this text or request a change" }), "Why?");
+		await user.click(screen.getByRole("button", { name: /Send now/ }));
+		await waitFor(() => expect(request.sendAgentMessageNow).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", conversation: "t1_chat_second" })));
+	});
+
 	it("adds and sends once when Send now is clicked twice before a re-render", async () => {
 		const user = userEvent.setup();
 		renderConversation();
