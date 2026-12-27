@@ -11,6 +11,7 @@ import {
 	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../../shared/cli-exit-codes";
 import type { ParsedArgs } from "../args";
+import { rejectWordsWith } from "../flag-validation";
 import { isExecutableFile } from "../../bun/executable";
 import { compressAllDiffSnapshots, measurePlainDiffSnapshots } from "../../bun/diff-snapshots";
 import { checkRepositoryAccess, type RepoAccessDeps } from "./doctor-repo-access";
@@ -568,6 +569,7 @@ function renderMedia(report: MediaReport, pruned: MediaPruneOutcome[] | null): s
 }
 
 function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
+	rejectWordsWith(args, "prune-orphans");
 	const olderThanDays = durationFlag(args, "prune-older-than");
 	const mediaPolicy = {
 		mediaDays: durationFlag(args, "prune-media-older-than"),

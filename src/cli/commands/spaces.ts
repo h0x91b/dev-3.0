@@ -17,22 +17,6 @@ import { rejectUnknownFlags } from "../flag-validation";
 
 const PROJECT_REQUIRED = "--project <id> is required (or run from the project's worktree or checkout)";
 
-/**
- * `parseArgs` gives a bare flag the next word as its value, so `--no-space foo`
- * would swallow `foo`. For flags that never take one, hand that word back.
- */
-export function withBooleanFlags(args: ParsedArgs, keys: readonly string[]): ParsedArgs {
-	const flags = { ...args.flags };
-	const positional = [...args.positional];
-	for (const key of keys) {
-		const value = flags[key];
-		if (value === undefined || value === "true") continue;
-		flags[key] = "true";
-		positional.push(value);
-	}
-	return { ...args, flags, positional };
-}
-
 /** A value flag's value, or undefined; a bare `--flag` (parsed as "true") is a usage error. */
 export function flagValue(args: ParsedArgs, key: string): string | undefined {
 	const value = args.flags[key];
@@ -169,7 +153,6 @@ export async function handleSpaces(
 	socketPath: string,
 	context: CliContext | null,
 ): Promise<void> {
-	args = withBooleanFlags(args, ["json", "no-space"]);
 	switch (subcommand) {
 		case undefined:
 		case "list":

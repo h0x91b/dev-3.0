@@ -5,7 +5,7 @@ import { formatCountdown } from "../../shared/duration";
 import { exitError, exitUsage, printTable } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { rejectUnknownFlags } from "../flag-validation";
+import { rejectUnknownFlags, rejectWordsWith } from "../flag-validation";
 import { describeScheduledTime } from "../../shared/schedule-at";
 import { replyReminderDeliveryTime } from "../../shared/reply-reminder";
 import type { ReplyReminderListing, ScheduledMessageListing } from "../../shared/scheduled-message-listing";
@@ -29,6 +29,7 @@ export async function handleScheduledQueue(
 	nowMs: number = Date.now(),
 ): Promise<void> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", "variant", "list", "cancel", "json"]);
+	rejectWordsWith(args, "list");
 	const listing = "list" in args.flags;
 	const cancel = args.flags.cancel;
 	if (listing && cancel !== undefined) exitUsage("Use either --list or --cancel <id>, not both.");

@@ -7,7 +7,7 @@ import { exitError, exitUsage, printTable } from "../output";
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
-import { flagValue, isUnknownMethod, withBooleanFlags } from "./spaces";
+import { flagValue, isUnknownMethod } from "./spaces";
 
 /** Exit for a failed epic request, with the dedicated codes for a bad ref or a refused create. */
 export function exitEpicRequestFailed(resp: CliResponse, fallback: string): never {
@@ -100,7 +100,6 @@ export async function handleEpic(
 	socketPath: string,
 	context: CliContext | null,
 ): Promise<void> {
-	args = withBooleanFlags(args, ["json", "all"]);
 	switch (subcommand) {
 		case undefined:
 		case "list":

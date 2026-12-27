@@ -13,6 +13,14 @@ describe("parseArgs", () => {
 			flags: { project: "abc", status: "in-progress", title: "foo=bar", help: "true" },
 		});
 	});
+
+	it("never gives a switch the next word, except where the command's own flag takes one", () => {
+		expect(parseArgs(["--task", "seq:1", "--json", "body"])).toMatchObject({ positional: ["body"], flags: { task: "seq:1", json: "true" } });
+		expect(parseArgs(["--json", "-"])).toMatchObject({ positional: ["-"], flags: { json: "true" } });
+		expect(parseArgs(["--force", "seq:5", "--dry-run", "x"])).toMatchObject({ positional: ["seq:5", "x"], flags: { force: "true", "dry-run": "true" } });
+		expect(parseArgs(["--wait", "25", "--json"], "sender inbox").flags).toEqual({ wait: "25", json: "true" });
+		expect(parseArgs(["set", "seq:12", "--clear", "next"], "task watch").flags).toEqual({ clear: "next" });
+	});
 });
 
 describe("resolveFileArgs", () => {

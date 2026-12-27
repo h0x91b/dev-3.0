@@ -3,7 +3,7 @@ import { sendRequest } from "../socket-client";
 import { printTable, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { rejectUnknownFlags } from "../flag-validation";
+import { rejectUnknownFlags, rejectWordsWith } from "../flag-validation";
 import { BULK_FLAGS, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
 
@@ -146,6 +146,7 @@ function reportKeptUserLabels(now: string[], requested: string[]): void {
 
 async function clearTaskLabels(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", "clear"]);
+	rejectWordsWith(args, "clear");
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (!projectId) {
 		exitUsage("--project <id> is required (or run from the project's worktree or checkout)");

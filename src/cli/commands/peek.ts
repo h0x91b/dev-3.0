@@ -2,7 +2,7 @@ import { sendRequest } from "../socket-client";
 import { exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { rejectUnknownFlags } from "../flag-validation";
+import { rejectUnknownFlags, rejectWordsWith } from "../flag-validation";
 import { PEEK_MAX_LINES, renderTaskPeek, type TaskPeekSnapshot } from "../../shared/task-peek";
 import { CLI_EXIT_CODE_PEEK_FOLLOW_UNSUPPORTED } from "../../shared/cli-exit-codes";
 import {
@@ -29,6 +29,7 @@ export async function handlePeek(
 	context: CliContext | null,
 ): Promise<void> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", "pane", "lines", "json", "follow", "interval"]);
+	rejectWordsWith(args, "follow");
 	const intervalMs = parseFollowInterval(args);
 
 	const rawTaskId = args.flags.task || args.flags["task-id"] || context?.taskId;

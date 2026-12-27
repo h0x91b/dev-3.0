@@ -85,7 +85,7 @@ export async function handleNotify(
 		durationMs = parsedDurationMs;
 	}
 
-	// `--desktop` is a boolean flag (no value or any value except an explicit "false").
+	// `--desktop` is a boolean flag (only an explicit `--desktop=false` turns it off).
 	const desktop = "desktop" in args.flags && args.flags.desktop !== "false";
 	if (desktop && durationMs !== undefined) {
 		exitUsage("--duration applies to in-app toasts and cannot be combined with --desktop.");
@@ -152,8 +152,6 @@ export async function handleAttention(
 	rejectUnknownFlags(args, ["task", "task-id", "project", "reason", "clear"]);
 
 	const clear = "clear" in args.flags;
-	// `--clear "text"` would silently swallow the text as the flag's value, so a
-	// valued --clear is a usage error rather than a half-understood command.
 	if (clear && args.flags.clear !== "true") {
 		exitUsage("--clear takes no value. Lower the badge with `dev3 attention --clear`.");
 	}

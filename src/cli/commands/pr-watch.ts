@@ -3,7 +3,7 @@ import { formatPrRef } from "../../shared/task-refs";
 import { parseGitHubRef } from "../../shared/github-refs";
 import { exitError, exitUsage } from "../output";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { rejectUnknownFlags } from "../flag-validation";
+import { rejectUnknownFlags, rejectWordsWith } from "../flag-validation";
 import { sendRequest } from "../socket-client";
 import { CLI_EXIT_CODE_GITHUB_NO_ACCESS, CLI_EXIT_CODE_PR_WATCH_NO_PR, CLI_EXIT_CODE_PR_WATCH_PR_FINISHED } from "../../shared/cli-exit-codes";
 import { PR_WATCH_NO_ACCESS_PREFIX, PR_WATCH_NO_PR_PREFIX, PR_WATCH_PR_FINISHED_PREFIX, parsePrWatchUntil, type PrWatchRequest } from "../../shared/pr-watch";
@@ -36,6 +36,8 @@ function prFlagError(raw: string): string {
  */
 export async function handlePrWatch(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["until", "pr", "task", "task-id", "project", "off", "list"]);
+	rejectWordsWith(args, "off");
+	rejectWordsWith(args, "list");
 	const off = requireValuelessFlag(args, "off");
 	const list = requireValuelessFlag(args, "list");
 	if (off && list) exitUsage(`--off and --list cannot be combined.\n${WATCH_USAGE}`);

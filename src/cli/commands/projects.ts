@@ -22,7 +22,7 @@ import { sendRequest } from "../socket-client";
 import { printTable, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { rejectUnknownFlags } from "../flag-validation";
-import { exitRequestFailed, flagValue, flagValues, isUnknownMethod, spaceNames, withBooleanFlags } from "./spaces";
+import { exitRequestFailed, flagValue, flagValues, isUnknownMethod, spaceNames } from "./spaces";
 
 const ADD_TIMEOUT_MS = 2 * 60_000;
 // The whole clone happens inside this one request.
@@ -232,7 +232,6 @@ async function setSetting(args: ParsedArgs, socketPath: string, context: CliCont
 }
 
 export async function handleProjects(subcommand: string | undefined, args: ParsedArgs, socketPath: string, context: CliContext | null = null): Promise<void> {
-	args = withBooleanFlags(args, ["json", "init", "no-git-workflow", "no-space"]);
 	switch (subcommand) {
 		case undefined:
 		case "list":

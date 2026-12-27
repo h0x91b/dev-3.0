@@ -10,6 +10,13 @@ export function rejectUnknownFlags(args: ParsedArgs, allowed: readonly string[])
 	exitUsage(`Unknown option${unknown.length === 1 ? "" : "s"}: ${formatted}\n${unknown.map((flag) => flagHint(flag, allowed)).join("\n")}`);
 }
 
+/** Refuse a leftover word next to a switch, where ignoring it would act on something other than what was named. */
+export function rejectWordsWith(args: ParsedArgs, flag: string): void {
+	if (flag in args.flags && args.positional.length > 0) {
+		exitUsage(`--${flag} takes no value or other argument (got "${args.positional[0]}").`);
+	}
+}
+
 /** Names agents reach for that differ from the real flag by more than a typo. */
 const OTHER_NAMES: Record<string, readonly string[]> = {
 	"final-reply": ["resolve"],

@@ -31,9 +31,8 @@ const VALUE_FLAGS = new Set(["project", "file"]);
 export const OFFLINE_CONFIG_SUBCOMMANDS: ReadonlySet<string> = new Set(["schema", "validate"]);
 
 /**
- * Re-parse the raw words after `dev3 config <sub>`. The shared parser lets a
- * bare `--local` swallow the next word as its value, which would turn
- * `set --local clonePaths node_modules` into `--local=clonePaths`.
+ * Re-parse the raw words after `dev3 config <sub>`: unlike the shared parser,
+ * words after `--` are positionals here, so a value may start with dashes.
  */
 export function parseConfigArgs(words: string[]): ParsedArgs {
 	const flags: Record<string, string> = {};

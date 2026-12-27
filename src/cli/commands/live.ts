@@ -4,7 +4,7 @@ import { LIVE_READ_ONLY_PREFIX, LIVE_REV_CONFLICT_PREFIX } from "../../shared/li
 import { CLI_EXIT_CODE_LIVE_READ_ONLY, CLI_EXIT_CODE_LIVE_REV_CONFLICT } from "../../shared/cli-exit-codes";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { rejectUnknownFlags } from "../flag-validation";
+import { rejectUnknownFlags, rejectWordsWith } from "../flag-validation";
 import { exitError, exitUsage, printTable } from "../output";
 import { sendRequest } from "../socket-client";
 import { readStdin } from "../stdin";
@@ -171,6 +171,7 @@ export async function handleLive(subcommand: string | undefined, args: ParsedArg
 		}
 		case "ack": {
 			rejectUnknownFlags(args, [...TARGET_FLAGS, "all"]);
+			rejectWordsWith(args, "all");
 			const all = args.flags.all === "true";
 			const ids = args.positional.map(Number);
 			if (!all && (ids.length === 0 || ids.some((id) => !Number.isInteger(id)))) exitUsage("Usage: dev3 live ack <event-id...> | --all");
@@ -180,6 +181,7 @@ export async function handleLive(subcommand: string | undefined, args: ParsedArg
 		}
 		case "clear": {
 			rejectUnknownFlags(args, [...TARGET_FLAGS, "data"]);
+			rejectWordsWith(args, "data");
 			const result = await request<{ clearedData: boolean }>(socketPath, "live.clear", { ...target(args, context), data: args.flags.data === "true" });
 			process.stdout.write(result.clearedData ? "Live page removed and its data wiped.\n" : "Live page removed; its data is kept.\n");
 			return;
