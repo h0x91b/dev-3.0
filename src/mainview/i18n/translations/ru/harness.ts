@@ -667,6 +667,7 @@ const harness = {
 	"harness.copyDiff": "Скопировать diff",
 	"harness.copyAsMarkdown": "Скопировать как Markdown",
 	"harness.copyMessage": "Скопировать сообщение",
+	"harness.copyQuote": "Скопировать цитату",
 	"harness.copyCode": "Копировать",
 	"harness.copyCodeAria": "Копировать код",
 	"harness.copyCodeNamed": "Копировать код {language}",

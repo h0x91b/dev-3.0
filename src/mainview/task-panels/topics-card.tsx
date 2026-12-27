@@ -24,6 +24,7 @@ import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { revealTopicEntry, type TopicView } from "../harness/topic-store";
 import { useReadWhenSeen } from "../harness/useReadWhenSeen";
+import { UserText } from "../harness/UserText";
 import { type Topic, type TopicMove, type TopicPlace, topicName } from "../harness/topics";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -117,10 +118,10 @@ function SettledQuestion({ question, discussion, projectId, taskId }: { question
 			) : pictures && options && outcome === "answered" ? (
 				<>
 					<PictureRecord projectId={projectId} taskId={taskId} questionId={question.id} options={options} pick={picks?.[0]} />
-					{!picks && own && <p className={BUBBLE} data-testid="topic-answer"><TaskRefText text={own} pathLinks={false} /></p>}
+					{!picks && own && <UserText text={own} className={BUBBLE} data-testid="topic-answer" />}
 				</>
 			) : own ? (
-				<p className={BUBBLE} data-testid="topic-answer"><TaskRefText text={own} pathLinks={false} /></p>
+				<UserText text={own} className={BUBBLE} data-testid="topic-answer" />
 			) : (
 				<p className="text-fg-3">
 					{t(outcome === "withdrawn" ? "harness.questionWithdrawnLabel" : "topics.noAnswer")}
@@ -445,7 +446,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							<Fragment key={message.id}>
 								<div ref={message.id === newest ? latest : undefined} className="flex min-w-0 flex-col" aria-busy={writing || undefined} data-testid={writing ? "topic-writing" : "topic-message"} data-from={message.from}>
 									{message.from === "user" ? (
-										<p className={BUBBLE}><TaskRefText text={message.text.trim() || t("topics.picture")} pathLinks={false} /></p>
+										<UserText text={message.text.trim() || t("topics.picture")} className={BUBBLE} />
 									) : (
 										<Clamp open={view.expanded.has(textKey)} onOpen={() => unfold(textKey)}>
 											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />

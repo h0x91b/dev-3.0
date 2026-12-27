@@ -7,6 +7,8 @@ export const REPLY_STREAMING_ATTR = "data-reply-streaming";
 export const REPLY_ENTRY_ATTR = "data-reply-entry";
 /** Marks the root of chat text the selection menu serves: an agent reply, or the text of the user's own message. */
 export const CHAT_TEXT_ATTR = "data-chat-text";
+/** Set on the text of a quote block in the user's message, holding its mark: copying it as Markdown puts the marks back. */
+export const USER_QUOTE_ATTR = "data-user-quote";
 
 /** Controls, hidden and assistive-only nodes: a quote holds only the text the user saw selected. */
 const NOT_QUOTED = [

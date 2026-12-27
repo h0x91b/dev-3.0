@@ -44,6 +44,7 @@ import { HarnessSleepCard } from "./HarnessSleepCard";
 import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
 import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
+import { ComposerQuoteBackdrop } from "./ComposerQuoteBackdrop";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { useKeypadLineBreak } from "./keypad-line-break";
 import { _resetComposerStash, loadStashed, MAX_STASHED_DRAFTS, newestStashed, onStashChanged, popStashedDraft, stashDraft, stashedDrafts, stashKept, stashKey, type StoredDraft } from "./composer-stash";
@@ -1945,37 +1946,40 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					<div className="px-1 pt-1 empty:hidden">
 						<AttachmentTray conversation={`${projectId}/${taskId}`} images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} onEditPaste={editPaste} />
 					</div>
-					<textarea
-						ref={inputRef}
-						rows={1}
-						value={text}
-						disabled={!writable}
-						onChange={(e) => {
-							uploadCaret.current = null;
-							typedSinceAttach.current = true;
-							if (!failure?.checking) noteFailure(taskId, null);
-							updateText(e.target.value);
-							setCaret(e.target.selectionStart);
-						}}
-						onSelect={(e) => {
-							uploadCaret.current = null;
-							setCaret(e.currentTarget.selectionStart);
-						}}
-						onKeyDown={onKeyDown}
-						onBlur={() => {
-							pressSpent.current = false;
-						}}
-						onPaste={onPaste}
-						aria-label={t("harness.composerLabel")}
-						aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", shownError ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
-						aria-autocomplete="list"
-						aria-controls={suggesting ? listId : undefined}
-						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
-						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : hibernated ? "harness.asleepPlaceholder" : "harness.composerPlaceholder")}
-						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base placeholder:truncate focus:shadow-none focus-visible:outline-none sm:text-chat"
-						style={chatTextScaleStyle(textScale)}
-						data-testid="harness-composer-input"
-					/>
+					<div className="relative">
+						<ComposerQuoteBackdrop input={inputRef} text={text} />
+						<textarea
+							ref={inputRef}
+							rows={1}
+							value={text}
+							disabled={!writable}
+							onChange={(e) => {
+								uploadCaret.current = null;
+								typedSinceAttach.current = true;
+								if (!failure?.checking) noteFailure(taskId, null);
+								updateText(e.target.value);
+								setCaret(e.target.selectionStart);
+							}}
+							onSelect={(e) => {
+								uploadCaret.current = null;
+								setCaret(e.currentTarget.selectionStart);
+							}}
+							onKeyDown={onKeyDown}
+							onBlur={() => {
+								pressSpent.current = false;
+							}}
+							onPaste={onPaste}
+							aria-label={t("harness.composerLabel")}
+							aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", shownError ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
+							aria-autocomplete="list"
+							aria-controls={suggesting ? listId : undefined}
+							aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
+							placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : hibernated ? "harness.asleepPlaceholder" : "harness.composerPlaceholder")}
+							className="relative block max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base placeholder:truncate focus:shadow-none focus-visible:outline-none sm:text-chat"
+							style={chatTextScaleStyle(textScale)}
+							data-testid="harness-composer-input"
+						/>
+					</div>
 					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`} data-testid="harness-control-row">
 						{choice && (
 							<>

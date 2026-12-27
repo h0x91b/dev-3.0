@@ -63,7 +63,7 @@
 		background: linear-gradient(95deg, rgb(var(--accent) / 0.17), rgb(var(--accent) / 0.05));
 	}
 
-	.harness-prompt p {
+	.harness-prompt :is(p, [data-has-quotes]) {
 		max-width: 48rem;
 		text-wrap: balance;
 	}

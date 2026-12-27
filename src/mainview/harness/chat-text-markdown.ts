@@ -1,4 +1,4 @@
-import { CHAT_TEXT_ATTR, isUnseen } from "./reply-selection";
+import { CHAT_TEXT_ATTR, isUnseen, USER_QUOTE_ATTR } from "./reply-selection";
 
 /**
  * A fragment of rendered chat text as Markdown: emphasis, inline code, links, headings, lists,
@@ -224,6 +224,9 @@ function codeOf(pre: Element, range: Range): string {
 	const whole = range.startContainer === pre || !pre.contains(range.startContainer) || !pre.contains(range.endContainer);
 	const text = rawText(pre, range).replace(/\n$/, "");
 	if (!text) return "";
+	const quoteMark = pre.getAttribute(USER_QUOTE_ATTR);
+	// The user's own quote block: part of it is plain text, all of it goes back as it was typed.
+	if (quoteMark) return whole ? `${quoteMark}\n${text}\n${quoteMark}` : text;
 	if (!whole && !text.includes("\n")) return codeSpan(text);
 	const language = pre.closest("[data-streamdown='code-block']")?.getAttribute("data-language") ?? "";
 	const longest = Math.max(0, ...Array.from(text.matchAll(/^`{3,}/gm), (run) => run[0].length));
