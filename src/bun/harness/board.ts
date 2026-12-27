@@ -3,6 +3,7 @@
  * moves follow the terminal hooks' table (`getAgentHookTargetStatus`); a turn that ends is
  * `review-by-user` even with Automatic AI Review on, as no harness reviewer exists yet.
  */
+import { approvalReason as approvalWords, questionReason as questionWords } from "../../shared/attention-reasons";
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
@@ -66,13 +67,8 @@ function clipReason(text: string): string {
 	return flat.length > MAX_REASON_ERROR_CHARS ? `${flat.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : flat;
 }
 
-function questionReason(question: string): string {
-	return `The agent asks: ${clipReason(question)}`;
-}
-
-function approvalReason(summary: string): string {
-	return `Approval needed: ${clipReason(summary)}`;
-}
+const questionReason = (question: string): string => questionWords(clipReason(question));
+const approvalReason = (summary: string): string => approvalWords(clipReason(summary));
 
 /** The badge reasons what closed had raised, unless another open one reads the same. */
 export function closedReasons(change: HarnessTurnChange): string[] {

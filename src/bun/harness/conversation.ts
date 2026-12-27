@@ -701,6 +701,8 @@ export interface ConversationDeps {
 	bundledPiVersion: () => string | null;
 	/** Moves the task's card for a turn that started or ended (H4a), in the order it is called for one task. */
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
+	/** The approval as the user reads it: in plain words where the task works right in their folder. */
+	readApproval?: (project: StorageProject, task: ConversationTask, approval: HarnessApproval) => HarnessApproval;
 	/** What the task waits for with no turn running, for its card; null: nothing, or a turn runs. */
 	workBeside?: (ids: TaskIds, work: WorkBeside | null) => void;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
@@ -1116,7 +1118,7 @@ export class HarnessConversations {
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
 			const { messages, truncated, earlierPrompts } = newestMessages(withUserParts(transcript.messages, ledger, readInboxLog(dir)), transcript.truncated, view);
-			const approval = this.askingNow(task.id)?.approval ?? (runningRunId ? null : await this.approvalView(project, task, ledger));
+			const approval = this.readable(project, task, this.askingNow(task.id)?.approval ?? (runningRunId ? null : await this.approvalView(project, task, ledger)));
 			const state = this.runState(project, task);
 			const latest = runningRunId ? null : latestRun(ledger);
 			const resumingRunId = now?.planned?.runId ?? (latest?.planned ? latest.start.runId : undefined);
@@ -2603,9 +2605,13 @@ export class HarnessConversations {
 		return this.commands.returnLost(dir, session) || subagents;
 	}
 
+	private readable(project: StorageProject, task: ConversationTask, approval: HarnessApproval | null): HarnessApproval | null {
+		return approval && (this.deps.readApproval?.(project, task, approval) ?? approval);
+	}
+
 	/** What waits for the user's Run or Don't run now: the turn's own question, a subagent's, else the parked batch. */
 	private pushApproval(project: StorageProject & { id: string }, task: ConversationTask): void {
-		const send = (approval: HarnessApproval | null) => this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "approval", approval });
+		const send = (approval: HarnessApproval | null) => this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "approval", approval: this.readable(project, task, approval) });
 		const live = () => this.askingNow(task.id)?.approval ?? null;
 		this.showOneQuestion(task.id);
 		const now = live();
@@ -3661,9 +3667,9 @@ export class HarnessConversations {
 	/** What waits for the user's Run or Don't run and can still run; null when nothing does. */
 	async openApproval(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessApproval | null> {
 		const now = this.askingNow(task.id);
-		if (now || this.turns.has(task.id) || this.runState(project, task).newerVersion) return now?.approval ?? null;
+		if (now || this.turns.has(task.id) || this.runState(project, task).newerVersion) return this.readable(project, task, now?.approval ?? null);
 		const parked = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
-		return parked && !parked.expired ? parked : null;
+		return parked && !parked.expired ? this.readable(project, task, parked) : null;
 	}
 
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */

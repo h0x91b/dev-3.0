@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefText } from "../components/TaskRefText";
-import { useLocale, useT } from "../i18n";
+import { type TFunction, useLocale, useT } from "../i18n";
+import { ApprovalFiles, plainApproval } from "./ApprovalFiles";
 import { errorText } from "./error-text";
 import { clockMinute } from "./StreamRow";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -21,9 +22,17 @@ interface ApprovalCardProps {
 
 const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge" } as const;
 
+/** One command for a task in the user's own folder: they may not know what a command is. */
+const isPlainCommand = ({ folder, calls }: HarnessApproval): boolean => !!folder && calls.length === 1 && calls[0].name === "bash";
+
+/** What is asked, as the card and the bar above it name it. */
+export function approvalHeading(t: TFunction, approval: HarnessApproval): string {
+	return plainApproval(t, approval)?.heading ?? t(isPlainCommand(approval) ? "approvalFile.command" : approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading");
+}
+
 /**
  * The batch the agent parked (H4b-2a): the host decides, the card only asks. Run is secondary and Don't run a ghost:
- * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
+ * neither is pre-focused; only a new file in a plain folder makes it the main button. There is no "always allow" (UX plan). Every call shows in full, as it would run
  * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
  */
 export function ApprovalCard({ approval, onDecide, docked = false, projectId, taskId, from }: ApprovalCardProps) {
@@ -51,12 +60,13 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 			setSending(false);
 		}
 	};
+	const plain = plainApproval(t, approval);
 	const button = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 	const actions = (
 		<div className={`flex flex-wrap items-center gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`} data-testid="harness-approval-actions">
 			{approval.reviewable ? (
-				<button type="button" disabled={sending} onClick={() => void decide(true)} className={button}>
-					{t("harness.approvalRun")}
+				<button type="button" disabled={sending} onClick={() => void decide(true)} className={plain?.safe ? `primary ${button}` : button}>
+					{plain?.yes ?? t("harness.approvalRun")}
 				</button>
 			) : (
 				<p className="w-full text-xs text-fg-3 text-pretty" data-testid="harness-approval-too-large">
@@ -71,7 +81,7 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 				className={approval.reviewable ? `ghost ${button}` : button}
 				data-testid="harness-approval-deny"
 			>
-				{t("harness.approvalDeny")}
+				{plain?.no ?? t("harness.approvalDeny")}
 			</button>
 		</div>
 	);
@@ -95,7 +105,7 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 			{docked && (
 				<p className={`mb-1.5 flex items-center gap-1.5 ${DOCKED_EYEBROW}`}>
 					<DecisionIcon decisionKey={APPROVAL_DECISION} />
-					{t("harness.dockApprovalKind")}
+					{t(approval.folder ? "approvalFile.kind" : "harness.dockApprovalKind")}
 				</p>
 			)}
 			{from && (
@@ -110,9 +120,10 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 			)}
 			<h4 id={headingId} className={docked ? "text-sm font-semibold text-fg" : "text-xs font-semibold text-fg-3"}>
 				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
-				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
+				{approvalHeading(t, approval)}
 			</h4>
-			<ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
+			{isPlainCommand(approval) && <p className="mt-1 text-sm text-fg-2 text-pretty">{t("approvalFile.commandBody")}</p>}
+			{plain ? <ApprovalFiles files={plain.files} /> : <ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
 				{approval.calls.map((call) => (
 					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
 						{call.detail !== null ? (
@@ -127,7 +138,7 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 						)}
 					</li>
 				))}
-			</ul>
+			</ul>}
 			{approval.expired ? (
 				<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-expired">
 					{t(EXPIRED_KEY[approval.expired])}
