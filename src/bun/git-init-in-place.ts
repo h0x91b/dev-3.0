@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { FirstVersionPlan, GitInitOffer } from "../shared/types";
 import { IGNORED_FOLDER_JUNK } from "./folder-junk";
 import * as git from "./git";
+import { gitInstalled } from "./git-binary";
 import { createLogger } from "./logger";
 
 const log = createLogger("git-init-in-place");
@@ -56,7 +57,7 @@ function placeholderState(path: string): GitInitOffer["placeholder"] {
  * a parent repo or a git dir, or git cannot vouch for it (e.g. dubious ownership).
  */
 export async function probeGitInit(path: string): Promise<GitInitOffer | null> {
-	if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) return null;
+	if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory() || !gitInstalled()) return null;
 
 	const inside = await git.run(["git", "rev-parse", "--is-inside-work-tree"], path);
 	let mode: GitInitOffer["mode"];

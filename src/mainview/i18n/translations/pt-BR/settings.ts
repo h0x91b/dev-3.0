@@ -565,6 +565,8 @@ const settings = {
 	"plainFolder.gitBody": "Se você conhece Git: cada tarefa trabalha em sua própria cópia, e você decide quais alterações voltam para a sua pasta. Para isso, o dev3 primeiro salva uma versão dos seus arquivos com o Git. Você vê a lista antes de qualquer coisa ser salva.",
 	"plainFolder.git": "Usar o Git…",
 	"plainFolder.insideRepo": "O Git não é oferecido: “{folder}” está dentro de um repositório Git maior, “{repo}”, que não guarda os arquivos dela. Agentes que trabalham em cópias não os veriam.",
+	"git.missing": "O Git não está instalado neste computador. Instale-o em git-scm.com e tente de novo.",
+	"plainFolder.gitMissing": "O Git não está instalado neste computador, então os agentes só podem trabalhar diretamente na pasta. É um projeto de código? Instale antes o Git em git-scm.com e adicione a pasta de novo: assim cada tarefa poderá ter a própria cópia.",
 	"plainFolder.gitUnreadable": "O Git não é oferecido: ele não consegue ler “{folder}”.",
 	"plainFolder.reviewTitle": "Salvar uma primeira versão com o Git",
 	"plainFolder.changed": "Os arquivos mudaram enquanto você olhava a lista. Nada foi salvo. Confira a nova lista.",

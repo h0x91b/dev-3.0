@@ -8,7 +8,8 @@ import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { cardsForFinishedTasks, isFinishedTask, type FinishedTaskDetail } from "../../shared/finished-task-cards";
 import { terminalIsSecondary } from "../harness-sender";
-import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
+import { gitInstalled } from "../git-binary";
+import { GIT_MISSING_ERROR, ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
@@ -252,6 +253,7 @@ async function resolveOpsRepo(project: Project, opsWorkDir?: string | null, want
  */
 async function resolveOwnWorktree(project: Project, requested: boolean | undefined): Promise<boolean> {
 	if (requested !== true || project.kind === "virtual" || hasGitWorkflow(project)) return false;
+	if (!gitInstalled()) throw new Error(GIT_MISSING_ERROR);
 	if (!(await git.isGitRepo(project.path))) throw new Error(OWN_WORKTREE_NOT_A_REPO_ERROR);
 	return true;
 }

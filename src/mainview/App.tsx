@@ -1876,12 +1876,16 @@ function App() {
 		return () => window.removeEventListener("mouseup", handleMouseUp);
 	}, [dispatch]);
 
-	// Check gh availability after requirements pass (non-blocking)
+	// Asked again when a project is added, since the first one on GitHub is what makes gh matter; answered once per run.
+	const ghAnswered = useRef(false);
+	const projectCount = state.projects.length;
 	useEffect(() => {
-		if (reqStatus !== "passed") return;
+		if (reqStatus !== "passed" || ghAnswered.current) return;
 		if (isGhWarningDismissed()) return;
 		api.request.checkGhAvailable()
-			.then(({ available, notInstalled }) => {
+			.then(({ available, notInstalled, needed }) => {
+				if (!needed || ghAnswered.current) return;
+				ghAnswered.current = true;
 				if (!available) {
 					setGhWarning({ notInstalled });
 				}
@@ -1889,7 +1893,7 @@ function App() {
 			.catch(() => {
 				// Ignore — don't block the app if this check fails
 			});
-	}, [reqStatus]);
+	}, [reqStatus, projectCount]);
 
 	// Load projects + restore the last route. Extracted from the mount effect so
 	// the bootstrap "Retry" button can re-run it when a load hangs (remote/mobile).

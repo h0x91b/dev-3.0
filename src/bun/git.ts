@@ -16,6 +16,8 @@ import {
 import { createLogger } from "./logger";
 import { CloneProgressParser } from "./clone-progress";
 import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
+import { GIT_MISSING_ERROR } from "../shared/types";
+import { gitInstalled } from "./git-binary";
 import { spawn } from "./spawn";
 import { programCrumb, traceJob } from "./stall-breadcrumbs";
 import { DEV3_HOME } from "./paths";
@@ -190,6 +192,8 @@ export async function run(
 ): Promise<GitRunResult> {
 	const finalCmd = withGitDefaults(cmd);
 	const timeoutMs = opts?.timeoutMs ?? defaultTimeoutFor(finalCmd);
+	// The same "no" as from a git that failed, which every caller handles already.
+	if (finalCmd[0] === "git" && !gitInstalled()) return { ok: false, stdout: "", stderr: GIT_MISSING_ERROR };
 	log.debug("Executing git command", { cwd, command: finalCmd });
 	const proc = spawn(finalCmd, {
 		cwd,
@@ -3786,6 +3790,7 @@ export async function cloneRepo(
 	targetDir: string,
 	onProgress?: (lines: string[]) => void,
 ): Promise<{ ok: boolean; path: string; error?: string }> {
+	if (!gitInstalled()) return { ok: false, path: targetDir, error: GIT_MISSING_ERROR };
 	log.info("Cloning repository", { url, targetDir });
 	// `run()` buffers output until exit, so it can't surface live progress.
 	// `--progress` forces git to emit progress even though stderr is a pipe

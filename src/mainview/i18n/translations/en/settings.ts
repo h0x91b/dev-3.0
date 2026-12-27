@@ -564,6 +564,8 @@ const settings = {
 	"plainFolder.gitBody": "If you know Git: each task works in its own copy, and you decide which changes come back to your folder. For that, dev3 first saves a version of your files with Git. You see the list before anything is saved.",
 	"plainFolder.git": "Use Git instead…",
 	"plainFolder.insideRepo": "Git is not offered: \"{folder}\" is inside a bigger Git repository, \"{repo}\", that does not keep its files. Agents working in copies would not see them.",
+	"git.missing": "Git is not installed on this computer. Install it from git-scm.com, then try again.",
+	"plainFolder.gitMissing": "Git is not installed on this computer, so agents can only work directly in the folder. Is it a code project? Install Git from git-scm.com first, then add it again: each task can then get its own copy.",
 	"plainFolder.gitUnreadable": "Git is not offered: it cannot read \"{folder}\".",
 	"plainFolder.reviewTitle": "Save a first version with Git",
 	"plainFolder.changed": "The files changed while you were looking. Nothing was saved. Check the new list.",

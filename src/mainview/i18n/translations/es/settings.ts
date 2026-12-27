@@ -567,6 +567,8 @@ const settings = {
 	"plainFolder.gitBody": "Si conoces Git: cada tarea trabaja en su propia copia y tú decides qué cambios vuelven a tu carpeta. Para eso, dev3 guarda primero una versión de tus archivos con Git. Verás la lista antes de que se guarde nada.",
 	"plainFolder.git": "Usar Git…",
 	"plainFolder.insideRepo": "No se ofrece Git: «{folder}» está dentro de un repositorio Git mayor, «{repo}», que no guarda sus archivos. Los agentes que trabajan en copias no los verían.",
+	"git.missing": "Git no está instalado en este equipo. Instálalo desde git-scm.com y vuelve a intentarlo.",
+	"plainFolder.gitMissing": "Git no está instalado en este equipo, así que los agentes solo pueden trabajar directamente en la carpeta. ¿Es un proyecto de código? Instala antes Git desde git-scm.com y vuelve a añadirla: así cada tarea podrá tener su propia copia.",
 	"plainFolder.gitUnreadable": "No se ofrece Git: no puede leer «{folder}».",
 	"plainFolder.reviewTitle": "Guardar una primera versión con Git",
 	"plainFolder.changed": "Los archivos cambiaron mientras mirabas la lista. No se guardó nada. Revisa la nueva lista.",

@@ -10,7 +10,7 @@ import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
 import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
-import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
+import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
 import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
@@ -18,6 +18,7 @@ import * as data from "../data";
 import * as spacesData from "../spaces-data";
 import { pushSpacesUpdated } from "./spaces";
 import * as git from "../git";
+import { gitInstalled } from "../git-binary";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import { loadSettings } from "../settings";
@@ -423,9 +424,10 @@ async function addProjectImpl(
 			log.warn("Rejected git project inside dev-3.0 data dir", { path: params.path });
 			return { ok: false, error: "Cannot add a project inside the dev-3.0 data directory" };
 		}
-		const isRepo = await git.isGitRepo(params.path);
 		// With the git workflow off, the folder needs neither a repository nor a commit.
 		const gitless = params.gitWorkflow === false;
+		if (!gitless && !gitInstalled()) return { ok: false, error: GIT_MISSING_ERROR, notGitRepo: true, gitMissing: true };
+		const isRepo = await git.isGitRepo(params.path);
 		const gitInit = opts.offerGitInit && !gitless ? await probeGitInit(params.path) : null;
 		if (!isRepo && !gitless) {
 			log.warn("Not a git repo", { path: params.path, offerGitInit: !!gitInit });
@@ -654,6 +656,7 @@ async function initAndAddProject(params: { path: string; name?: string; initNonE
 			return { ok: false, error: "Cannot add a project inside the dev-3.0 data directory" };
 		}
 
+		if (!gitInstalled()) return { ok: false, error: GIT_MISSING_ERROR, notGitRepo: true, gitMissing: true };
 		const offer = await probeGitInit(params.path);
 		if (!offer) {
 			if (await git.isGitRepo(params.path)) {

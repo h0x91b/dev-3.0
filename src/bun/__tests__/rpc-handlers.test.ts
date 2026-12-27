@@ -3500,6 +3500,20 @@ describe("handlers.checkSystemRequirements", () => {
 			expect.any(Array),
 		);
 	});
+
+	it("lets the app start without Git only while no project depends on it", async () => {
+		mockSpawnSync.mockReturnValue({ exitCode: 1, stdout: new Uint8Array() });
+		vi.mocked(accessSync).mockImplementation((path) => { if (/\bgit(\.exe)?$/.test(String(path))) throw new Error("ENOENT"); });
+		const git = async () => (await handlers.checkSystemRequirements()).find((result) => result.id === "git");
+		const plain = { id: "p", gitWorkflow: false } as Project;
+
+		vi.mocked(data.loadProjects).mockResolvedValue([plain]);
+		expect(await git()).toMatchObject({ installed: false, optional: true });
+		vi.mocked(data.loadProjects).mockResolvedValue([plain, { id: "g" } as Project]);
+		expect(await git()).toMatchObject({ installed: false, optional: false });
+		vi.mocked(data.loadProjects).mockRejectedValue(new Error("unreadable"));
+		expect(await git()).toMatchObject({ optional: false });
+	});
 });
 
 // ================================================================
