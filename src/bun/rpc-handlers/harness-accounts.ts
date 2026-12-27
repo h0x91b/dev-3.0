@@ -26,6 +26,7 @@ import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
+import { settleStockDefaultAgent } from "./settings-config";
 import { getPushMessage } from "./shared";
 
 function defaultDeps(): SignInDeps {
@@ -38,6 +39,7 @@ function defaultDeps(): SignInDeps {
 			forgetUsageReadings(accountId, deps.root);
 			pushDev3AgentLimits();
 			getPushMessage()?.("harnessAccountsChanged", {});
+			void settleStockDefaultAgent();
 			relookUpOwners(accountId);
 		},
 	};

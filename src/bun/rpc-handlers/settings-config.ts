@@ -55,14 +55,14 @@ import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
 import { dropQueuedAgentMessagePopups, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
 import { pushRestoreSummary } from "./restore-summary";
 import { binaryCandidatesOnPath, resolveGitPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
-import { harnessReadinessFrom, withDev3Readiness } from "../harness-readiness";
+import { harnessReadinessFrom, settledStockDefault, withDev3Readiness } from "../harness-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
 import { gitInstalled } from "../git-binary";
@@ -326,7 +326,7 @@ async function getRepoConfigSources(params: { projectId: string; worktreePath?: 
 
 async function getGlobalSettings(): Promise<GlobalSettings> {
 	log.debug("→ getGlobalSettings");
-	const settings = await loadSettings();
+	const settings = await settleStockDefaultAgent();
 	log.debug("← getGlobalSettings", { settings });
 	return settings;
 }
@@ -462,6 +462,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		}),
 		externalApps: externalAppsToStore(params.externalApps),
 		simplifiedModeSource: stored.simplifiedModeSource,
+		defaultAgentStock: stored.defaultAgentStock && sameDefaultAgent(stored, params) ? true : undefined,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
 		// legacy key, so the stored toggles stand in for it rather than being reseeded.
@@ -1168,6 +1169,52 @@ async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
 
 	log.info("<- checkAgentAvailability", { results: results.map((r) => `${r.agentId}:${r.installed}`) });
 	return results;
+}
+
+const DEFAULT_AGENT_FIELDS = ["defaultAgentId", "defaultConfigId", "defaultLaunchAgentId", "defaultLaunchConfigId", "defaultLaunchAccountId"] as const;
+
+function sameDefaultAgent(a: GlobalSettings, b: GlobalSettings): boolean {
+	return DEFAULT_AGENT_FIELDS.every((field) => (a[field] ?? undefined) === (b[field] ?? undefined));
+}
+
+/**
+ * On a new installation where nobody chose the default agent, a default that cannot run gives way to a signed-in one.
+ * It happens once: from then on it is an ordinary saved default. Everyone else only pays for reading the settings.
+ */
+export async function settleStockDefaultAgent(): Promise<GlobalSettings> {
+	const settings = await loadSettings();
+	if (!settings.defaultAgentStock) return settings;
+	stockDefaultCheck ??= settleStockDefaultNow(settings)
+		.catch((error: unknown) => {
+			log.warn("Could not check the stock default agent", { error: String(error) });
+			return settings;
+		})
+		.finally(() => { stockDefaultCheck = null; });
+	return stockDefaultCheck;
+}
+let stockDefaultCheck: Promise<GlobalSettings> | null = null;
+
+async function settleStockDefaultNow(settings: GlobalSettings): Promise<GlobalSettings> {
+	const settled = settledStockDefault(settings.defaultAgentId, await checkHarnessReadiness());
+	if (!settled) return settings;
+	let choice: Partial<GlobalSettings> = {};
+	if (settled === DEV3_AGENT_ID) {
+		choice = { defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK };
+	} else if (settled !== settings.defaultAgentId) {
+		const agent = (await agents.getAllAgents()).find((a) => a.id === settled);
+		const configId = agent?.defaultConfigId ?? agent?.configurations[0]?.id;
+		if (!configId) return settings;
+		choice = { defaultAgentId: settled, defaultConfigId: configId };
+	}
+	return serializeSettingsWrite(async () => {
+		const stored = await loadSettings();
+		if (!stored.defaultAgentStock) return stored;
+		const next: GlobalSettings = { ...stored, ...choice, defaultAgentStock: undefined };
+		await saveSettings(next);
+		log.info("Settled the default agent nobody chose", { from: stored.defaultAgentId, to: settled });
+		getPushMessage()?.("globalSettingsUpdated", next);
+		return next;
+	});
 }
 
 /** Availability plus credential evidence — see `harness-readiness.ts` for why the

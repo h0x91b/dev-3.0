@@ -1099,6 +1099,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"defaultLaunchAgentId",
 	"defaultLaunchConfigId",
 	"defaultLaunchAccountId",
+	// A new installation's mark that nobody chose the default agent yet; the host owns it.
+	"defaultAgentStock",
 	// The same for the Coordinator agent row, registered under coordinatorAgentId.
 	"coordinatorLaunchAgentId",
 	"coordinatorLaunchConfigId",
@@ -1159,6 +1161,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"defaultLaunchAgentId",
 	"defaultLaunchConfigId",
 	"defaultLaunchAccountId",
+	"defaultAgentStock",
 	"taskSortOrder",
 	"updateChannel",
 	"theme",
