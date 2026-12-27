@@ -44,7 +44,10 @@ function judge(scenario: string, { frames, turns, nodes }: Trace): Result {
 	let pending = 0;
 	let still = 0;
 	const result: Result = { scenario, worst: 0, jumps: 0, moved: 0, stop: 0, frame: 0, turns, distance: 0, nodes };
+	// Before the reader's first move the view follows the reply being written, line by line.
+	const reading = scenario === "stream" ? Math.max(0, frames.findIndex((frame) => frame.input !== 0)) : 0;
 	frames.forEach((frame, i) => {
+		if (i < reading) return;
 		pending += frame.input;
 		const { move } = frame;
 		// Up to all of the input may still be on its way, and WebKit may tell the page of it a frame after it moved.
