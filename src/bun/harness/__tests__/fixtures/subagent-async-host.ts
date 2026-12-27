@@ -231,12 +231,14 @@ const live: Record<string, () => Promise<unknown>> = {
 	async restart() {
 		const it = chat("restart", {
 			parent: (step, messages) => (step === 0 ? spawn("restart", ["a", "b"]) : { text: `have ${heard(messages).length}` }),
-			child: (name, step) => (step === 0 ? `echo ${name} >> restart.txt; sleep 0.3` : { text: `answer ${name}` }),
+			// Still at work when the restart is asked for, however slow the machine; it gives up by itself after 30 s.
+			child: (name, step) => (step === 0 ? `echo ${name} >> restart.txt; for _ in $(seq 1500); do [ -e restart.asked ] && break; sleep 0.02; done` : { text: `answer ${name}` }),
 		}, { limits: { running: 1 } });
 		await it.send();
 		await until("the first child works and its parent is idle", () => it.ends() === 1 && it.kinds("subagent-tool-started").length === 1);
 		const gone = Promise.withResolvers<void>();
 		it.gate.requestRestart({ source: "update", perform: async () => (gone.resolve(), { restarting: true }) });
+		writeFileSync(join(worktree, "restart.asked"), "");
 		await gone.promise;
 		const before = { ended: it.records().filter((record) => record.type === "subagent-ended").length, asked: calls.filter((call) => call.scenario === "restart").length };
 		const { conversations, gate } = it.next();

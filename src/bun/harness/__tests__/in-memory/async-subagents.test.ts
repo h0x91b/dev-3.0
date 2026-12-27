@@ -6,7 +6,8 @@ beforeAll(async () => {
 	observed = await runAsyncSubagentsInMemory();
 }, IN_MEMORY_LIMIT_MS);
 
-describe("subagents beside their parent (H13a)", () => {
+// The scenarios run once, above: a retry would only read the same result again.
+describe("subagents beside their parent (H13a)", { retry: 0 }, () => {
 	interface Out {
 		five: {
 			independentAt: number; requests: { at: number; heard: string[] }[]; stored: string[]; endedAt: { at: number; id: string }[]; names: Record<string, string>; sizes: number[];
