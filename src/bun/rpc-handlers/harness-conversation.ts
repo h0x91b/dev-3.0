@@ -631,6 +631,9 @@ export const harnessConversationHandlers = {
 	async startCoordinatorJob(params: { projectId: string; taskId: string }): Promise<void> {
 		await (await import("../coordinator-jobs")).startJob(params);
 	},
+	async seeCoordinatorJob(params: { projectId: string; taskId: string }): Promise<void> {
+		await (await import("../coordinator-jobs")).seeJob(params);
+	},
 	/** Permission questions of the tasks this coordinator started; `decideHarnessApproval` for that task answers one. */
 	async getTaskApprovals(params: { projectId: string; taskId: string }): Promise<TaskApproval[] | null> {
 		if (!isOwnHarnessEnabled()) return null;

@@ -1,8 +1,10 @@
-import type { Project, Task } from "../shared/types";
+import { parentTaskIdOf, type Project, type Task } from "../shared/types";
 import { onItsWay } from "./card-delivery";
 import { loadSettings } from "./settings";
 import { moveTerminalCard } from "./terminal-card-move";
-import { dropQueuedAttentionReason, getPushMessage, isNotificationSuppressed, notifyFromCliDesktop, pushCliAttention, setFocusMode } from "./rpc-handlers";
+import { dropQueuedAttentionReason, getActiveContext, getPushMessage, isAppForeground, isNotificationSuppressed, notifyFromCliDesktop, pushCliAttention, setFocusMode } from "./rpc-handlers";
+
+const onItsCoordinator = (task: Task): boolean => !!task.coordinatorJob && isAppForeground() && getActiveContext().taskId === parentTaskIdOf(task);
 
 /** A turn that stopped on the user: badge it and tell the OS, since they have likely walked away. */
 export async function raiseTurnAttention(project: Project, task: Task, reason: string): Promise<void> {
@@ -12,7 +14,8 @@ export async function raiseTurnAttention(project: Project, task: Task, reason: s
 	} else {
 		getPushMessage()?.("cliAttention", { taskId: task.id, reason });
 	}
-	notifyFromCliDesktop({ task, body: reason, projectName: project.name });
+	// The coordinator's chat on screen already shows a job's question or failure on its card.
+	if (!onItsCoordinator(task)) notifyFromCliDesktop({ task, body: reason, projectName: project.name });
 }
 
 /**

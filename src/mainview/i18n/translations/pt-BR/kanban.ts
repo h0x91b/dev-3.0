@@ -401,7 +401,7 @@ const kanban = {
 	"task.confirmResetMessageNoBranch": "Isso para o agente e exclui o worktree, incluindo tudo o que não tiver commit nele. Uma branch só é excluída se o dev3 a criou para esta tarefa. Antes disso, uma nota da tarefa registra como recuperar os commits dela.\n\nO cartão continua em A fazer com título, descrição, notas, etiquetas e configurações, e começa do zero na próxima vez.",
 	"task.attachedWorktreeNote": "Se o repositório anexado for um worktree do git, ele é removido; a branch dele é mantida.",
 	"task.confirmResetMessageVirtual": "Isso para a sessão do agente. A pasta de trabalho e seus arquivos são mantidos.\n\nO cartão continua em A fazer com título, descrição, notas, etiquetas e configurações, e inicia uma sessão nova na próxima vez.",
-	"task.gitWorkflowOff": "O fluxo de trabalho do Git está desativado neste projeto",
+	"task.gitWorkflowOff": "Trabalha diretamente na sua pasta",
 	"task.confirmResetMessageOpsWorktree": "Isso para o agente e exclui o worktree, incluindo tudo o que não tiver commit nele. A branch {branch} é mantida.\n\nO cartão continua em A fazer com título, descrição, notas, etiquetas e configurações, e começa do zero na próxima vez.",
 	"task.confirmResetLabel": "Redefinir tarefa",
 	"task.confirmResetCancel": "Manter como está",

@@ -401,7 +401,7 @@ const kanban = {
 	"task.confirmResetMessageNoBranch": "This stops the agent and deletes the worktree, including everything uncommitted in it. A branch is deleted only if dev3 created it for this task. Before that, a task note records how to recover its commits.\n\nThe card stays in To Do with its title, description, notes, labels and settings, and starts fresh next time.",
 	"task.attachedWorktreeNote": "If the attached repository is a git worktree, it is removed; its branch is kept.",
 	"task.confirmResetMessageVirtual": "This stops the agent session. The working folder and its files are kept.\n\nThe card stays in To Do with its title, description, notes, labels and settings, and starts a fresh session next time.",
-	"task.gitWorkflowOff": "Git workflow is off for this project",
+	"task.gitWorkflowOff": "Works directly in your folder",
 	"task.confirmResetMessageOpsWorktree": "This stops the agent and deletes the worktree, including everything uncommitted in it. Branch {branch} is kept.\n\nThe card stays in To Do with its title, description, notes, labels and settings, and starts fresh next time.",
 	"task.confirmResetLabel": "Reset task",
 	"task.confirmResetCancel": "Keep as is",

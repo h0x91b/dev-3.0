@@ -431,6 +431,8 @@ export interface Task {
 	ownWorktree?: boolean;
 	/** A job the user gave in plain words: its coordinator's chat shows it as a card. Additive, set at creation. */
 	coordinatorJob?: boolean;
+	/** This job waits in To Do for another one that works in the same folder. Additive. */
+	coordinatorJobWaits?: boolean;
 	/** dev3 opened this coordinator with no first message: its brief goes in the system prompt. Additive, set at creation. */
 	quietStart?: boolean;
 	/**

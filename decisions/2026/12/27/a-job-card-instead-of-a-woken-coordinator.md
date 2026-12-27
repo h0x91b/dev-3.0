@@ -26,3 +26,10 @@ The first screen for newcomers ends in one sentence: what he wants done. The use
 - **Let the coordinator's model create the job:** 6 or 7 extra calls for a job of 4 to 6.
 - **Store cards in the chat's session:** a second copy of the task's state that must be kept in step.
 - **A handoff note to the job, as other started tasks get:** it says an agent started it, which is false here and would send its questions to the coordinator.
+
+## Added the same night: states that must be true
+
+- **The coordinator's card follows its jobs** (`coordinator-card.ts`): Has Questions while a job waits for the user, Agent is Working while one works, Your Review after. Its own turn, question or failure wins. Coordinators without such jobs keep today's behaviour.
+- **A result on screen counts as seen.** In a folder of the user's own the job is then completed, because nothing is merged or removed there. A job in a worktree or a managed folder keeps its place: completing it would delete that folder.
+- **One job at a time in a shared folder.** A later one waits in To Do (`coordinatorJobWaits`) and starts when no job works or asks there. "Start now anyway" skips the wait. The start is the user's earlier yes, so nothing asks again.
+- **No notification for what is on screen:** a job's question or failure sends none while its coordinator's chat is open in the focused window. The badge stays.

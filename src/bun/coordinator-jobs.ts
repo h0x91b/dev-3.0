@@ -8,14 +8,15 @@ import { coordinatorDev3Account, coordinatorDev3Default, dev3Start } from "../sh
 import { DEV3_AGENT_ID, isDev3Variant, launchDefault } from "../shared/dev3-agent";
 import type { HarnessConversation } from "../shared/harness-conversation";
 import { formatTaskRef } from "../shared/task-refs";
-import { getTaskTitle, isCoordinatorTask, type LaunchVariant, parentTaskIdOf, type Project, type Task } from "../shared/types";
+import { getTaskTitle, isCoordinatorTask, type LaunchVariant, parentTaskIdOf, taskUsesWorktree, type Project, type Task } from "../shared/types";
 import { readCoordinatorDev3Block } from "./coordinator-dev3-readiness";
+import { busyInFolder, jobsMoved } from "./coordinator-card";
 import * as data from "./data";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { createLogger } from "./logger";
 import { harnessTaskTakesMessages, jobConversation } from "./rpc-handlers/harness-conversation";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
-import { createTask, launchTaskWithAgentChoice } from "./rpc-handlers/task-lifecycle";
+import { createTask, moveTask, launchTaskWithAgentChoice } from "./rpc-handlers/task-lifecycle";
 import { loadSettings } from "./settings";
 
 const log = createLogger("coordinator-jobs");
@@ -77,15 +78,26 @@ export function giveJob(params: { projectId: string; ask: string; coordinatorTit
 				await data.deleteTask(project, job.id).catch(() => undefined);
 				throw error;
 			});
-		} else if (params.start) await startBelow(project, job);
+		} else {
+			if (params.start) await startInTurn(project, job);
+			await jobsMoved({ projectId: project.id, taskId: coordinator.id });
+		}
 		return { coordinator: coordinator && { projectId: project.id, taskId: coordinator.id }, job: { projectId: project.id, taskId: job.id } };
 	})().finally(() => giving.delete(key));
 	giving.set(key, given);
 	return given;
 }
 
+/** In a folder of the user's own, two jobs at once could write over each other: the later one waits. */
+async function startInTurn(project: Project, job: Task): Promise<void> {
+	if (taskUsesWorktree(project, job) || !busyInFolder(project, await data.loadTasks(project), job.id)) return startBelow(project, job);
+	const task = await data.updateTask(project, job.id, { coordinatorJobWaits: true });
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+}
+
 /** The card says why a start was refused, and offers it again. */
 async function startBelow(project: Project, job: Task): Promise<void> {
+	if (job.coordinatorJobWaits) await data.updateTask(project, job.id, { coordinatorJobWaits: false });
 	try {
 		await startTask(job);
 	} catch (error) {
@@ -102,12 +114,35 @@ async function startTask(task: Task): Promise<void> {
 	await launch(task, "in-progress", { agentId, configId, ...(accountId ? { accountId } : {}) });
 }
 
-/** The card's Start: the user's yes to this one job, so no launch dialog follows. */
-export async function startJob(ids: { projectId: string; taskId: string }): Promise<void> {
+const starting = new Map<string, Promise<void>>();
+
+/** The card's Start: the user's yes to this one job, so no launch dialog follows. A job whose turn came starts the same way. */
+export function startJob(ids: { projectId: string; taskId: string }): Promise<void> {
+	const running = starting.get(ids.taskId) ?? startFromCard(ids).finally(() => starting.delete(ids.taskId));
+	starting.set(ids.taskId, running);
+	return running;
+}
+
+async function startFromCard(ids: { projectId: string; taskId: string }): Promise<void> {
 	const project = await data.getProject(ids.projectId);
 	const task = await data.getTask(project, ids.taskId);
 	if (!task.coordinatorJob) throw new Error("Only a job given to a coordinator starts from its card");
-	if (task.status === "todo") await startBelow(project, task);
+	if (task.status !== "todo") return;
+	await startBelow(project, task);
+	const coordinator = parentTaskIdOf(task);
+	if (coordinator) await jobsMoved({ projectId: project.id, taskId: coordinator });
+}
+
+/**
+ * The user has the result on screen. In a folder of their own that ends the job: there is nothing to merge or remove.
+ * A job in a worktree or a managed folder keeps its place, as completing it would delete that folder.
+ */
+export async function seeJob(ids: { projectId: string; taskId: string }): Promise<void> {
+	const project = await data.getProject(ids.projectId);
+	const task = await data.getTask(project, ids.taskId);
+	if (!task.coordinatorJob || task.status !== "review-by-user") return;
+	getPushMessage()?.("cliAttention", { taskId: task.id, reason: "", clear: true });
+	if (project.kind !== "virtual" && !taskUsesWorktree(project, task)) await moveTask({ projectId: project.id, taskId: task.id, newStatus: "completed", ifStatus: "review-by-user", clientPlayedSound: true });
 }
 
 /** Null for a chat that is no coordinator's: its view stops asking. */
@@ -116,8 +151,12 @@ export async function coordinatorJobs(source: { projectId: string; taskId: strin
 	const tasks = await data.loadTasks(project);
 	const own = tasks.find((task) => task.id === source.taskId);
 	if (!own || !isCoordinatorTask(own)) return null;
-	return Promise.all(tasks.filter((task) => isJobOf(task, own.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((task) => readJob(project, task)));
+	// What it waited for was closed by hand, or dev3 was not running when its turn came.
+	if (tasks.some((task) => isJobOf(task, own.id) && task.coordinatorJobWaits && task.status === "todo") && !busyInFolder(project, tasks)) void jobsMoved(source);
+	return Promise.all(tasks.filter((task) => isJobOf(task, own.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(async (task) => ({ ...await readJob(project, task), ...(task.coordinatorJobWaits && task.status === "todo" ? { behind: titleOf(busyInFolder(project, tasks, task.id)) } : {}) })));
 }
+
+const titleOf = (task: Task | null) => (task ? getTaskTitle(task) : undefined);
 
 async function readJob(project: Project, task: Task): Promise<CoordinatorJob> {
 	const chat = isDev3Variant(task) && task.status !== "todo" ? await jobConversation({ projectId: task.projectId, taskId: task.id }).catch(() => null) : null;
@@ -126,7 +165,7 @@ async function readJob(project: Project, task: Task): Promise<CoordinatorJob> {
 
 /** A job in a terminal, or one not started: the card is all there is to go by. */
 function fromCard(task: Task): CoordinatorJobState {
-	if (task.status === "todo") return task.preparationError ? "failed" : "new";
+	if (task.status === "todo") return task.preparationError ? "failed" : task.coordinatorJobWaits ? "queued" : "new";
 	if (task.status === "cancelled") return "stopped";
 	if (task.status === "user-questions") return "waits";
 	return task.status === "in-progress" ? "working" : "done";
@@ -159,11 +198,11 @@ function fromChat(task: Task, chat: HarnessConversation): FromChat {
 	const error = chat.unsentTurn?.error ?? (last?.role === "assistant" ? last.error : undefined);
 	if (chat.recovery?.wait) return { ...base, state: "working", retrying: true };
 	const failure = chat.recovery?.failure ?? (last?.role === "assistant" ? last.failure : undefined);
-	if (chat.recovery || chat.unsentTurn || error) return { ...base, ...result, state: "failed", ...(error ? { error } : {}), ...(failure ? { failure } : {}) };
+	if (chat.recovery || chat.unsentTurn || error) return { ...base, ...result, state: "failed", ...(error ? { error } : {}), ...(failure ? { failure } : {}), ...(chat.recovery?.action === "retry" ? { retryRunId: chat.recovery.runId } : {}) };
 	return { ...base, ...result, state: "done" };
 }
 
-const STATE_WORDS: Record<CoordinatorJobState, string> = { new: "not started", working: "working", waits: "waits for the user's answer", stopped: "stopped by the user", failed: "failed", done: "done" };
+const STATE_WORDS: Record<CoordinatorJobState, string> = { new: "not started", queued: "waits for another job in the same folder", working: "working", waits: "waits for the user's answer", stopped: "stopped by the user", failed: "failed", done: "done" };
 
 /** What a coordinator must know of jobs it did not start, once the user writes to it; null when there are none. */
 export async function jobsNote(ids: { projectId: string; taskId: string }): Promise<string | null> {

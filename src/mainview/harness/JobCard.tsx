@@ -1,9 +1,11 @@
-import { useEffect, useId, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { CoordinatorJob, CoordinatorJobState } from "../../shared/coordinator-jobs";
 import { PathLink } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { activateTerminalPath } from "../terminal-path-open";
+import { useResolvedTextPath } from "../text-path-links";
 import { openTaskBySeq } from "../task-ref-open";
 import { coordinatedRead } from "./coordinated-read";
 import { errorText } from "./error-text";
@@ -25,6 +27,7 @@ export const useCoordinatorJobs = jobs.use;
 
 const STATE: Record<CoordinatorJobState, { key: TranslationKey; tone: string }> = {
 	new: { key: "jobCard.new", tone: "text-accent" },
+	queued: { key: "jobCard.queued", tone: "text-fg-3" },
 	working: { key: "jobCard.working", tone: "text-accent" },
 	waits: { key: "jobCard.waits", tone: "text-warning-strong" },
 	stopped: { key: "jobCard.stopped", tone: "text-fg-3" },
@@ -58,6 +61,50 @@ function useWorkTime(job: CoordinatorJob): string | null {
 	return ms >= 1_000 ? formatSubagentDuration(ms, locale) : null;
 }
 
+/** The result counts as seen once its card is on screen in a focused window; the job then stops calling the user. */
+function useSeen(job: CoordinatorJob, done: boolean): RefObject<HTMLElement | null> {
+	const card = useRef<HTMLElement | null>(null);
+	const { projectId, taskId } = job;
+	useEffect(() => {
+		const node = card.current;
+		if (!done || !node) return;
+		let seen = false;
+		let told = false;
+		const mark = () => {
+			if (!seen || told || !document.hasFocus()) return;
+			told = true;
+			void api.request.seeCoordinatorJob({ projectId, taskId }).catch(() => { told = false; });
+		};
+		const observer = new IntersectionObserver((changes) => {
+			seen = changes[changes.length - 1].isIntersecting;
+			mark();
+		});
+		observer.observe(node);
+		window.addEventListener("focus", mark);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("focus", mark);
+		};
+	}, [done, projectId, taskId]);
+	return card;
+}
+
+/** More than this and the files stay links in the answer and the list. */
+const MOST_FILES = 2;
+
+/** Shows only once the file is found where the job said it is. */
+function OpenFileButton({ file, job, primary }: { file: string; job: CoordinatorJob; primary: boolean }) {
+	const t = useT();
+	const found = useResolvedTextPath(file, job.projectId, job.taskId);
+	if (!found || found.kind !== "file") return null;
+	return (
+		<button type="button" className={`${primary ? "primary " : ""}inline-flex max-w-full items-center justify-center gap-2 text-sm max-sm:w-full ${TOUCH_TARGET}`} onClick={() => void activateTerminalPath(found, t, undefined, job.taskId)}>
+			<HarnessIcon name="file-pen-line" className="size-4 shrink-0" />
+			<span className="truncate">{t("jobCard.openFile", { file: nameOf(file) })}</span>
+		</button>
+	);
+}
+
 /** What the coordinator is for, above the first job of a chat that starts with one. */
 export function CoordinatorIntro({ folder }: { folder: string }) {
 	const t = useT();
@@ -70,7 +117,7 @@ export function CoordinatorIntro({ folder }: { folder: string }) {
 }
 
 /** One job from its start to its result, changed in place. dev3 draws it: the coordinator's model is never asked. */
-export function JobCard({ job, projectId, coordinatorId, onAsk }: { job: CoordinatorJob; projectId: string; coordinatorId: string; onAsk: () => void }) {
+export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { job: CoordinatorJob; projectId: string; coordinatorId: string; onAsk: () => void; onAccounts: () => void }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = useId();
@@ -78,9 +125,11 @@ export function JobCard({ job, projectId, coordinatorId, onAsk }: { job: Coordin
 	const [error, setError] = useState<string | null>(null);
 	const [whole, setWhole] = useState(false);
 	const time = useWorkTime(job);
+	const card = useSeen(job, job.state === "done");
+	const aboutAccount = job.state === "failed" && !!job.failure && ["sign-in", "account-changed", "access"].includes(job.failure.kind);
 	const { key, tone } = STATE[job.state];
-	// The answer links a file it names; only the others are said here.
-	const files = job.files.filter((file) => !job.result?.includes(nameOf(file)));
+	// The first have their buttons and the answer links what it names; only the others are said here.
+	const files = job.files.slice(MOST_FILES).filter((file) => !job.result?.includes(nameOf(file)));
 	const long = (job.result?.length ?? 0) > LONG_RESULT_CHARS;
 	const act = async (run: () => Promise<unknown>) => {
 		if (busy) return;
@@ -99,7 +148,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk }: { job: Coordin
 	const button = `inline-flex items-center justify-center gap-2 text-sm max-sm:w-full ${TOUCH_TARGET}`;
 	return (
 		<StreamRow>
-			<section className="dev3-ui card" aria-labelledby={headingId} data-testid="job-card" data-state={job.state}>
+			<section ref={card} className="dev3-ui card" aria-labelledby={headingId} data-testid="job-card" data-state={job.state}>
 				<div className="flex items-center gap-3">
 					<span role="status" className={`inline-flex items-center gap-1.5 text-xs font-semibold ${tone}`}>
 						{job.state === "done" ? <HarnessIcon name="circle-check" className="size-3.5" /> : <span aria-hidden className="size-2 rounded-full bg-current" />}
@@ -109,6 +158,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk }: { job: Coordin
 				</div>
 				<h4 id={headingId} className="mt-1.5 text-base font-semibold text-fg text-pretty [overflow-wrap:anywhere]">{job.state === "new" ? job.ask : job.title}</h4>
 				{job.state === "working" && <p className="mt-1 text-sm text-fg-2">{job.retrying ? t("jobCard.retrying") : doingWords(t, job.doing)}</p>}
+				{job.state === "queued" && <p className="mt-1 text-sm text-fg-2 text-pretty">{job.behind ? t("jobCard.behind", { title: job.behind }) : t("jobCard.behindAny")}</p>}
 				{job.state === "waits" && <p className="mt-1 text-sm text-fg-2 text-pretty">{t("jobCard.waitsBody")}</p>}
 				{job.state === "failed" && <p className="mt-1 text-sm text-fg-2 text-pretty [overflow-wrap:anywhere]">{failureText(t, job) ?? t("jobCard.failedBody")}{job.failure && <span className="block text-fg-3">{providerFailureHint(t, locale, job.failure)}</span>}</p>}
 				{job.result && (
@@ -127,7 +177,10 @@ export function JobCard({ job, projectId, coordinatorId, onAsk }: { job: Coordin
 				)}
 				{error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
 				<div className="mt-3 flex flex-wrap gap-2">
-					{job.startable && <button type="button" disabled={busy} className={`primary ${button}`} onClick={() => void act(() => api.request.startCoordinatorJob(ids))}>{t(job.state === "failed" ? "jobCard.startAgain" : "jobCard.start")}</button>}
+					{job.state !== "working" && job.state !== "waits" && job.files.slice(0, MOST_FILES).map((file, index) => <OpenFileButton key={file} file={file} job={job} primary={index === 0 && job.state === "done"} />)}
+					{aboutAccount && <button type="button" className={`primary ${button}`} onClick={onAccounts}>{t(job.failure?.credential === "api_key" ? "jobCard.fixKey" : "jobCard.signIn")}</button>}
+					{job.retryRunId && <button type="button" disabled={busy} className={aboutAccount ? button : `primary ${button}`} onClick={() => void act(() => api.request.retryHarnessTurn({ ...ids, runId: job.retryRunId! }).then(({ retried }) => { if (!retried) throw new Error(t("harness.retryUnavailable")); }))}>{t("jobCard.tryAgain")}</button>}
+					{job.startable && <button type="button" disabled={busy} className={job.state === "queued" ? button : `primary ${button}`} onClick={() => void act(() => api.request.startCoordinatorJob(ids))}>{t(job.state === "failed" ? "jobCard.startAgain" : job.state === "queued" ? "jobCard.startNow" : "jobCard.start")}</button>}
 					{job.state === "done" && <button type="button" className={button} onClick={onAsk}>{t("jobCard.ask")}</button>}
 					{!job.startable && <button type="button" className={button} onClick={() => void openTaskBySeq({ seq: job.seq, ...ids }, { t, taskId: coordinatorId })}>{t(job.state === "done" ? "jobCard.how" : job.state === "working" || job.state === "waits" ? "jobCard.watch" : "jobCard.open")}</button>}
 					{job.state === "working" && job.runId && <button type="button" disabled={busy} className={`ghost ${button}`} onClick={() => void act(() => api.request.abortHarnessTurn({ ...ids, runId: job.runId }))}>{t("jobCard.stop")}</button>}
