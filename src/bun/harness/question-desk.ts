@@ -86,7 +86,7 @@ export class QuestionDesk {
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
 		// Only for a question that is really asked: a repeated or refused one opens no topic.
 		const about = topic ? { topicId: topic.open(), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
-		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...about });
+		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...about });
 		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);

@@ -81,7 +81,7 @@ import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
 import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
-import type { SharedMediaLists } from "../../shared/types";
+import { DEFAULT_PRIORITY, type SharedMediaLists } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
@@ -1614,7 +1614,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		...(docksQuestions ? openQuestions : []).map((question) => ({
 			key: questionDecision(question.id),
 			label: plainRefs(visibleApprovalText(question.question)),
-			tall: !!question.items || !!question.pictures || !!question.context || !!question.consequences,
+			priority: question.priority ?? DEFAULT_PRIORITY,
+			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences,
 			card: (
 				<QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />
 			),

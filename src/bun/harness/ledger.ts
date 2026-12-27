@@ -4,6 +4,7 @@
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
+import type { TaskPriority } from "../../shared/types/task-priority";
 import type { KnowledgeLevel } from "../../shared/user-profile";
 import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor, TopicTurn } from "../../shared/harness-discussions";
@@ -297,7 +298,7 @@ export type LedgerRecord =
 	| { type: "command-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
-	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number }
+	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number; priority?: TaskPriority; waits?: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
 	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */

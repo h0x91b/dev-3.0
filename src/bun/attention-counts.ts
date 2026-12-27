@@ -14,6 +14,7 @@ import { ACTIVE_STATUSES, isCoordinatorTask, type Project, type Task, taskOrigin
 import { telemetryOptOutSync } from "./analytics-identity";
 import { dayOf } from "./failure-counts";
 import { readLedger } from "./harness/ledger";
+import { questionEvent } from "./harness/question-tally";
 import { questionState } from "./harness/questions";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -65,9 +66,13 @@ async function allTasks(): Promise<{ project: Project; task: Task }[]> {
 	return (await Promise.all(projects.map(async (project) => (await data.loadTasks(project).catch(() => [])).map((task) => ({ project, task }))))).flat();
 }
 
-const openIn = (project: Project, task: Task): number =>
-	[...(isDev3Variant(task) ? [task.id] : []), ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))]
-		.reduce((open, key) => open + questionState(readLedger(harnessTaskDataDir(DEV3_HOME, liveStorage(project), key))).open.length, 0);
+const ledgersOf = (project: Project, task: Task) =>
+	[...(isDev3Variant(task) ? [task.id] : []), ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))].map((key) => readLedger(harnessTaskDataDir(DEV3_HOME, liveStorage(project), key)));
+
+const openIn = (project: Project, task: Task): number => ledgersOf(project, task).reduce((open, records) => open + questionState(records).open.length, 0);
+
+const openEvents = (project: Project, task: Task): QuestionEvent[] =>
+	ledgersOf(project, task).flatMap((records) => questionState(records).open.flatMap(({ id }) => questionEvent(records, id) ?? []));
 
 /** The user's own message to `task`'s agent. An answer to a question is not one. */
 export function countUserMessage(task: Pick<Task, "taskType" | "origin">, agent: MessageAgent): void {
@@ -95,10 +100,10 @@ export function countUnanswered(project: Project, task: Task): void {
 	// Deleting a finished task would count its questions again.
 	if (!ACTIVE_STATUSES.includes(task.status)) return;
 	counting(async () => {
-		const open = openIn(project, task);
-		if (!open) return;
+		const open = openEvents(project, task);
+		if (!open.length) return;
 		const source = await sourceOf(task);
-		for (let n = 0; n < open; n++) write(questionCounts(source, { kind: "ended", outcome: "never_answered" }));
+		for (const { priority } of open) write(questionCounts(source, { kind: "ended", outcome: "never_answered", priority }));
 	});
 }
 

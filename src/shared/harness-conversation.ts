@@ -1,3 +1,4 @@
+import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
@@ -625,6 +626,10 @@ export interface HarnessQuestion {
 	context?: string;
 	consequences?: string[];
 	recommended?: number;
+	/** Its own, never its task's; absent on a question of an older dev3, which reads as the default. */
+	priority?: TaskPriority;
+	/** The agent's one line on what waits for the answer: a P0, P1 or P2 has it. */
+	waits?: string;
 	at?: string;
 	/** The agent's turn is held for the answer until then. */
 	waitUntil?: string;
@@ -632,7 +637,7 @@ export interface HarnessQuestion {
 	timedOut?: true;
 }
 
-/** The conversation's questions: the open ones oldest first, and the settled ones. */
+/** The conversation's questions: the open ones in the order to answer them (`questionOrder`), and the settled ones. */
 export interface HarnessQuestions {
 	open: HarnessQuestion[];
 	settled: HarnessSettledQuestion[];

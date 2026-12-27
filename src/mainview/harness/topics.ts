@@ -3,7 +3,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { harnessChatId } from "../../shared/harness-chats";
 import type { HarnessConversation, HarnessQuestion, HarnessQuestions, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import type { HarnessDiscussion, TopicTurn } from "../../shared/harness-discussions";
-import { isCoordinatorTask, type Task } from "../../shared/types";
+import { comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPriority } from "../../shared/types";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionUnread } from "./discussion-store";
 import { coordinatorQuestionsNow } from "./topic-store";
@@ -66,13 +66,16 @@ export function topicPlace({ discussion, open }: Topic, unread: boolean): TopicP
 	return unread && !(discussion.resolvedAt && discussion.resolvedBy !== "agent") ? "user" : "none";
 }
 
-/** What For you and In progress are ordered by, the longest there first. */
+/** What For you and In progress are ordered by within one priority, the longest there first. */
 export function turnSince({ discussion, open }: Topic, place: TopicPlace): string {
 	if (!discussion) return open[0]?.at ?? "";
 	// For you for its unread news alone, it waits since the agent wrote that.
 	if (place === "user" && (discussion.turn ?? "none") === "none") return discussion.messages.filter((message) => message.from === "agent").pop()?.at ?? "";
 	return discussion.turnAt ?? "";
 }
+
+/** Its most serious open question's; one with nothing asked stands among the ordinary ones. */
+export const topicPriority = ({ open }: Topic): TaskPriority => open.map((question) => question.priority ?? DEFAULT_PRIORITY).sort(comparePriority)[0] ?? DEFAULT_PRIORITY;
 
 /** What is For you: the tab's badge, the Show rail and the line above the composer count it. */
 export function waitingTopicCount(taskId: string, { discussions, questions }: Pick<HarnessConversation, "discussions" | "questions">): number {

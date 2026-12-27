@@ -84,7 +84,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}) });
+			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}) });
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) entry.settled.notice = record.notice;

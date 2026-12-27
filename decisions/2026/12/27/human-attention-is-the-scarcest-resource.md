@@ -1,6 +1,6 @@
 # Human attention is the scarcest resource: question priority and coordinator autonomy
 
-Status on 2026-12-27: the direction is decided, **nothing here is built yet**. Each part below is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
+Status on 2026-12-27: the direction is decided. **Built: question priority** (see below). Everything about autonomy is not. Each part is marked **Decided** or **Proposed**. When a part ships, mark it here and point its entry point to this record in one line.
 
 ## Context
 
@@ -26,13 +26,18 @@ Two gains follow: order the questions, so that limited time goes to the serious 
 
 Rules that already exist and stay: a recommended option is marked, never picked; a dismissal or a timeout is never permission; the agent records an answer given in chat only by a literal quote (`decisions/2026/12/22/ask-user-async-by-default.md`, `decisions/2026/12/24/coordinator-topics.md`).
 
+## Built: question priority
+
+- **`ask_user` takes `priority` and `waits`** (`src/bun/harness/ask-user.ts`; the levels are defined in the tool text, and only there). Without a priority a question is P3. P0 to P2 need `waits`, one line the person reads: what waits for the answer, or what is expensive to undo. Without it the question is refused, so a level has to be argued. A P0 on a sheet is refused too.
+- **The definitions were tried on real questions before they shipped.** 146 past questions of one user were labelled with the first wording: 61% of the coordinator's became P2, because nearly every question parks some task. The shipped wording says that finished work waiting for a yes, a planned pause and a design discussion are P3. A second agent, given only the tool text, then labelled 60 of them: none P0, 1 P1, 4 P2, 50 P3, 5 P4.
+- **Order:** `questionOrder` (`src/shared/question-order.ts`), applied by the host, so the bar above the composer, the Session panel and Topics agree.
+- **Nothing moves under the pointer** (`useSteadyOrder`): what arrives while it rests on the list goes to the end. The question in front stays until it is answered, or until the person comes back to the window with neither pointer nor focus in the bar; then the first in order is in front.
+- **Telemetry** counts by the priority the agent gave (`src/shared/attention-report.ts`).
+
 ## Proposed, not confirmed
 
 - **Three autonomy levels.** "Ask me everything". "Settle the details", the default: easy to undo and about how, so nothing the person would see or feel. "Settle almost everything": reversible product choices too.
 - **What stays with the person at every level** unless they gave an explicit word: money, deleting data, releases, merging somebody else's pull request, security and access, anything that cannot be undone. Autonomy is not a permission: it grants no push, merge or publication, and existing explicit grants work as before.
-- **What each priority means.** P0: damage or loss is happening now, or everything waits. P1: important work has stopped, or a deadline is hours away. P2: one task has stopped, or the choice is expensive to change later. P3: ordinary. P4: minor and quick.
-- **Against inflated priorities:** for P0 to P2 the agent adds one short line saying what waits on the answer. The person can change a question's priority.
-- **The list never moves under the pointer.** A question that arrives while the person looks does not push the one in front away; the order is applied when they move on.
 - **"Decided for you" entries** say what and why, with an undo that asks the agent to revert and says so, and "Ask me next time", which records an explicit rule the person can see and remove. Such a rule can only make the coordinator ask more, never less.
 - **"Accept the recommendations"** on a sheet: one press takes every recommended answer the person has seen. Risky items and items the agent is unsure about are excluded, stand first and are answered by hand.
 - **A question the person has already been shown stays theirs.** Raising the autonomy, or withdrawing the question, does not let the coordinator settle it.
@@ -55,7 +60,7 @@ The profile may learn because a wrong guess costs one badly worded answer. The a
 ## Risks
 
 - The priority and "easy to undo, about how" are the agent's judgement. dev3 can enforce the level and record what was reported, but it cannot detect a decision the agent never reported.
-- Levels can still inflate. If most questions are P0 or P1, the order is worthless: look at the distribution before adding rules.
+- Levels can still inflate. If most questions are P0 to P2, the order is worthless: look at the distribution before adding rules. The trial was one model reading one person's past questions, knowing the purpose; no live agent was measured.
 - Undoing late can be expensive once other work builds on a decision.
 - Terminal coordinators have no dev3 question cards. What they can support is open.
 
@@ -66,6 +71,7 @@ The profile may learn because a wrong guess costs one badly worded answer. The a
 - **A percent slider for autonomy:** nobody can say what 70% allows. A few named levels can be described.
 - **A global inbox for all boards:** one more place to visit, and it bypasses the coordinator, who can make a question unnecessary.
 - **Deciding when the person does not answer:** turns absence into consent.
+- **A menu to change a question's priority:** answering takes less time than sorting.
 - **Learning the limit from past answers:** see above. It also moves without the person noticing.
 
 ## How to continue

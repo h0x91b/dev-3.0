@@ -2,14 +2,14 @@ import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState, useSyncE
 import { answerWithoutNote, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type FinishedTopicsCursor, type HarnessDiscussion, type TopicTurn } from "../../shared/harness-discussions";
 import { plainRefs } from "../../shared/task-refs";
-import { getTaskTitle, type Task } from "../../shared/types";
+import { comparePriority, getTaskTitle, type Task } from "../../shared/types";
 import { discussionUnread, isThread } from "../harness/discussion-store";
 import { TaskMediaContext, useTaskMedia } from "../harness/reply-media";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { OpenableTopics } from "../harness/RecordedAnswerNote";
 import { setTopicsOnScreen, subscribeTopics, takeWantedTopic, type TopicFilter, topicVersion, topicView, useCoordinatorQuestions, wantedTopic } from "../harness/topic-store";
-import { coordinatorTopics, deriveTopics, type Topic, type TopicMove, type TopicPlace, topicName, topicPlace, turnSince } from "../harness/topics";
+import { coordinatorTopics, deriveTopics, type Topic, type TopicMove, type TopicPlace, topicName, topicPlace, topicPriority, turnSince } from "../harness/topics";
 import { runningRunIdOf, type TailRead, useHarnessConversation } from "../harness/useHarnessConversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
@@ -179,7 +179,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		: [
 				// A drawn card keeps its place; a new or returning one is added at the end.
 				...[...drawn.current.keys()].flatMap((key) => byKey.get(key) ?? []),
-				...listed.filter(({ topic, place }) => place === filter && !drawn.current.has(topic.key)).sort((a, b) => turnSince(a.topic, a.place).localeCompare(turnSince(b.topic, b.place))),
+				...listed.filter(({ topic, place }) => place === filter && !drawn.current.has(topic.key)).sort((a, b) => comparePriority(topicPriority(a.topic), topicPriority(b.topic)) || turnSince(a.topic, a.place).localeCompare(turnSince(b.topic, b.place))),
 			];
 	for (const { topic } of cardList) drawn.current.set(topic.key, topic);
 	const cardOf = (key: string | null | undefined) => cardList.find(({ topic }) => topic.key === key);

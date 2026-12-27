@@ -1,6 +1,8 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import PriorityBadge from "../components/PriorityBadge";
+import { useSteadyOrder } from "../harness/useSteadyOrder";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { plainRefs } from "../../shared/task-refs";
@@ -142,12 +144,13 @@ const ROW_LINK = "group -mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.
 const ROW_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
 /** `over`: the content holds chips, so the button is stretched under it instead of around it. */
-function RowLink({ onClick, icon, testId, title, label, over = false, children }: { onClick: () => void; icon?: keyof typeof ICONS; testId: string; title?: string; label?: string; over?: boolean; children: React.ReactNode }) {
+function RowLink({ onClick, icon, lead, testId, title, label, over = false, children }: { onClick: () => void; icon?: keyof typeof ICONS; /** In the icon's place. */ lead?: React.ReactNode; testId: string; title?: string; label?: string; over?: boolean; children: React.ReactNode }) {
 	if (over) {
 		return (
 			<div className={`relative ${ROW_LINK}`}>
 				<button type="button" onClick={onClick} data-testid={testId} title={title} aria-label={label} className={`absolute inset-0 rounded-md ${ROW_FOCUS}`} />
 				{icon && <RowIcon name={icon} />}
+				{lead}
 				<span className={`flex min-w-0 ${OVER_CONTROL}`}>{children}</span>
 			</div>
 		);
@@ -162,6 +165,7 @@ function RowLink({ onClick, icon, testId, title, label, over = false, children }
 			className={`${ROW_LINK} ${ROW_FOCUS}`}
 		>
 			{icon && <RowIcon name={icon} />}
+			{lead}
 			{children}
 		</button>
 	);
@@ -231,6 +235,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 
 function WaitingSection({ projectId, taskId, conversation, running, cards, topics }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean; cards: readonly WaitingCard[]; topics: boolean }) {
 	const t = useT();
+	const { shown: open, hold } = useSteadyOrder(conversation?.questions.open ?? [], (question) => question.id);
 	if (!conversation) {
 		return (
 			<Section title={t("sessionPanel.waiting")} testId="session-waiting">
@@ -238,7 +243,7 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 			</Section>
 		);
 	}
-	const { questions, queued } = conversation;
+	const { queued } = conversation;
 	const approval = waitingApproval(conversation);
 	const pending = pendingDecisions(conversation) + cards.length;
 	// In the order of the bar above the composer: a permission request runs out, an unsent message waits for good.
@@ -273,14 +278,16 @@ function WaitingSection({ projectId, taskId, conversation, running, cards, topic
 					/>
 				</RowLink>
 			)}
-			{questions.open.map((question) => (
-				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} icon="question" testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
+			<div {...hold} className="contents">
+			{open.map((question) => (
+				<RowLink key={question.id} onClick={() => (topics ? openTopic(taskId, questionTopicKey(question)) : revealDecision(taskId, { kind: "question", questionId: question.id }))} lead={<PriorityBadge priority={question.priority} />} testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
 						<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 					</span>
 				</RowLink>
 			))}
+			</div>
 			{rowsOf("offer", "send")}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">

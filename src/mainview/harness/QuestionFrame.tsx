@@ -7,6 +7,8 @@ import { CHAT_SEARCH_ATTR } from "./chat-search-highlight";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, questionDecision } from "./DecisionDock";
 import type { HarnessAnswerChoice, useQuestionActions } from "./question-answer";
 import { clockMinute } from "./StreamRow";
+import PriorityBadge from "../components/PriorityBadge";
+import { QuestionWaits } from "./QuestionWaits";
 import { TOUCH_TARGET } from "./touch-target";
 
 export interface QuestionCardProps {
@@ -84,10 +86,13 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 		// Every text on the card, its options included, resolves its references as this task's.
 		<TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}>
 		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-question" data-question-id={question.id}>
-			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
-				{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
-				{t("harness.questionHeading")}
-			</h4>
+			<div className="flex items-center gap-2">
+				<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
+					{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
+					{t("harness.questionHeading")}
+				</h4>
+				<PriorityBadge priority={question.priority} />
+			</div>
 			{/* A Topics card, which is not docked, already shows the context where the question was asked. */}
 			{docked && question.context && (
 				<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2 text-pretty" data-testid="harness-question-context">
@@ -97,6 +102,7 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
 				<TaskRefText text={question.question} pathLinks={false} />
 			</p>
+			<QuestionWaits question={question} className="mt-1" />
 			{children}
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}

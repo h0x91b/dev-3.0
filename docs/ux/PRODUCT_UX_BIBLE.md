@@ -50,7 +50,7 @@ Litmus test when shipping a feature: *"does this produce something countable a d
 - How much a coordinator may settle is the person's setting. Nothing else moves it: not past answers, not silence.
 - Saving attention never costs control: no answer is never consent.
 
-Decided, not built yet. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
+Question priority is built, autonomy is not. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
 
 ## 2. Product overview
 

@@ -17,6 +17,8 @@ import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { useQuestionHint } from "../harness/QuestionFrame";
+import PriorityBadge from "../components/PriorityBadge";
+import { QuestionWaits } from "../harness/QuestionWaits";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { answering, type HarnessAnswerChoice } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
@@ -142,7 +144,11 @@ function OpenQuestion({ question, picked, onPick, writable, running, projectId, 
 	}
 	return (
 		<>
-			<p className={QUOTE}><TaskRefText text={question.question} pathLinks={false} /></p>
+			<div className="flex items-start gap-2">
+				<span className="flex h-7 items-center"><PriorityBadge priority={question.priority} /></span>
+				<p className={`min-w-0 flex-1 ${QUOTE}`}><TaskRefText text={question.question} pathLinks={false} /></p>
+			</div>
+			<QuestionWaits question={question} />
 			{question.options.length > 0 && (
 				<fieldset disabled={!writable} className="m-0 min-w-0 divide-y divide-edge overflow-hidden rounded-[10px] border border-edge p-0">
 					<legend className="sr-only">{question.question}</legend>

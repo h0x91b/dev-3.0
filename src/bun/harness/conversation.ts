@@ -13,6 +13,7 @@ import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInp
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
+import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange } from "./context-choices";
@@ -2676,7 +2677,7 @@ export class HarnessConversations {
 		// A deadline a crash left behind holds no turn: the card must not say the agent is waiting.
 		const running = this.turns.has(taskId) || runLockLive(dir);
 		return {
-			open: state.open.map(({ deadline, ...question }) => ({ ...question, ...(deadline && running ? { waitUntil: deadline } : {}) })),
+			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...(deadline && running ? { waitUntil: deadline } : {}) })),
 			settled: this.settledView(taskId, heard, state.settled.slice(-MAX_SETTLED_QUESTIONS)),
 		};
 	}

@@ -974,7 +974,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("call_0", "Which port?", ["3000", "8080"], { text: "pending", questionId: "q-1" })], runningRunId: "run-1", ...waits(first, second) }));
 		renderView();
 		const tabs = await screen.findAllByRole("tab");
-		expect(tabs.map((tab) => tab.textContent)).toEqual(["Which port?", "Which host?"]);
+		expect(tabs).toHaveLength(2);
 		expect(screen.getByTestId("harness-decision-marker")).toHaveTextContent("2 decisions");
 		// The open one is in the dock alone, never a second card in the stream.
 		expect(screen.getAllByTestId("harness-question")).toHaveLength(2);

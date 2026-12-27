@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appendLedger, type LedgerRecord, readLedger } from "../ledger";
 import { type QuestionChat, QuestionDesk } from "../question-desk";
 import { lostAnswers, questionState } from "../questions";
+import { questionOrder } from "../../../shared/question-order";
 import { handClock } from "./fixtures/hand-clock";
 
 const at = "2026-12-22T10:00:00.000Z";
@@ -86,6 +87,12 @@ describe("the question desk", () => {
 			expect(desk.outstanding(on, () => null)).toEqual([]);
 			expect(on.expired).not.toHaveBeenCalled();
 		}
+	});
+
+	it("orders by priority, then by age", () => {
+		for (const [id, priority] of [["old"], ["low", "P4"], ["urgent", "P1"], ["later", "P1"], ["done", "P0"]]) appendLedger(chat.dir, asked(id, priority ? { priority } : {}));
+		appendLedger(chat.dir, answered("done"));
+		expect(questionOrder(open()).map((each) => each.id)).toEqual(["urgent", "later", "old", "low"]);
 	});
 
 	it("takes an older dev3's answer file for the question it names, and drops any other", () => {
