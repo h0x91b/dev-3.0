@@ -156,9 +156,9 @@ const SKILL_REVIEW_TASK_AND_DESCRIPTION = `
 
 ## Editing a description never reaches a running agent
 
-\`--type\` is the ONLY flag that tells a live agent anything. The description is the launch prompt and is never re-delivered, so \`dev3 task update --description\` on a running task changes the board only. Correcting a live brief takes both: the \`--description\` edit for the record, and \`dev3 message --task <id> --subject "brief updated"\`. Not yet started → the edit alone.
+\`--type\` is the ONLY flag that tells a live agent anything. The description is only the launch prompt: \`task update --description\` on a running task changes only the board. To correct a live brief, edit \`--description\` and send \`dev3 message --task <id> --subject "brief updated"\`. Not yet started → the edit alone.
 
-\`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
+\`--task <id>\` targets another task (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: background it), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed. Update \`--title\`/\`--description\` one task at a time.
 `;
 
 const SKILL_CUSTOM_COLUMNS = `
@@ -413,11 +413,11 @@ Read the tail yourself; peek does not classify state. \`last output unknown\` me
 const askToLaunchHead = `
 ## Asking to start another task (user approval required)
 
-You may ask the user to start another task; you never launch anything yourself. A move or \`--run\` **blocks up to 10 minutes** while they pick an agent and approve or decline:
+You may ask the user to start another task, never launch one yourself. A move or \`--run\` **blocks up to 10 minutes** while they pick an agent and decide:
 
-- **An existing To Do task** → \`dev3 task move --task seq:<N> --status in-progress\`. Not yours, so it becomes an approval request.
+- **An existing To Do task** → \`dev3 task move --task seq:<N> --status in-progress\`. Asks the user.
 - **After another task finishes** → \`dev3 task update --task seq:<N> --start-after seq:<M> [--until merged]\` (or on \`task create\`); it asks when it fires. Never poll.
-- **A throwaway peer agent** → \`dev3 task create --scratch --run\`. It starts idle, with **no prompt by design**: drive it with messages.
+- **A throwaway peer agent** → \`dev3 task create --scratch --run\`. It starts idle, **no prompt by design**: drive it with messages.
 
 It **inherits your priority** unless it has its own. Approval returns its \`seq\` and reply command. Its first prompt names you, takes its description as the brief and asks for reports as file paths. Add standing instructions with \`--handoff-file <path>\`; \`--agent <id> --config <id>\` (from \`dev3 agent list\`) preselects the picker. **Declined** → exit 10, nothing launched: ask what to change. **Timeout** → a shown dialog may be approved later, an unseen one is withdrawn. An unanswered dialog **approves itself** (1 min default); a retry joins it.
 
@@ -425,7 +425,7 @@ Only for work that needs its own session, never to escape your scope or several 
 
 **If you coordinate:** children request their own completion. Never tell one not to close, to stay open or to wait for you: name the check or report still due. Withdraw such holds, never a user's. Request only for finished children that never asked. This wins over a role brief that mentions "no-self-close"; a user's hold wins over both.
 
-Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
+The approval dialog shows \`--reason "<why>"\`; only \`task move|hibernate|wake\`, \`task create --scratch --run\` and \`agent spawn|resume|promote|exit\` take it.
 
 `;
 
