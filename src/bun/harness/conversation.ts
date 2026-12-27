@@ -3662,11 +3662,7 @@ export class HarnessConversations {
 			shownThinking.clear();
 			const times = thinking.take();
 			if (typeof message.timestamp !== "number") return;
-			try {
-				appendThinkingTimes(this.dir(project, task.id), message.timestamp, times);
-			} catch {
-				// A time is a nicety: losing it never fails the turn.
-			}
+			appendThinkingTimes(this.dir(project, task.id), message.timestamp, times);
 		};
 		/** The results the agent takes in: their spend is this turn's. */
 		const countSubagents = (taken: readonly HarnessUserPart[] | undefined) => {

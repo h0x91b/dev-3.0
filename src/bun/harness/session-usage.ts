@@ -4,12 +4,13 @@
  * for at the end of every turn (`decisions/2026/12/24/session-usage-running-totals.md`).
  */
 import { type FileHandle, open } from "node:fs/promises";
+import { join } from "node:path";
 import type { HarnessUsageLimits } from "../../shared/harness-conversation";
 import { traceJob } from "../stall-breadcrumbs";
 import { tokensOf } from "./context-tokens";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_TOOL } from "./protocol";
-import { findHarnessSessionFile, headOf, Line, parseLine } from "./transcript";
+import { findHarnessSessionFile, findHarnessSessionFileLater, headOf, Line, parseLine } from "./transcript";
 import { costOf, count, type SubagentUsageRecord, type UsageLine, type UsageRecord, UsageTotals } from "./usage-totals";
 
 /** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */
@@ -235,13 +236,24 @@ async function sessionUsage(path: string, file: FileHandle): Promise<SessionUsag
 	}
 }
 
+/** Sessions whose file was found once. */
+const sessionsSeen = new Set<string>();
+const MAX_SESSIONS_SEEN = 1_000;
+
 /**
  * Sums every reply on the active branch, compacted ones included. What a codemode call, a compaction or a branch
  * summary spent goes to the reply before it, on that reply's provider; a subagent's follows its own `billing`.
  * The context is the newest answered reply's request, unknown when a compaction is newer than it.
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const path = findHarnessSessionFile(dir, sessionId);
+	// A chat that has begun is read on every reply: its folder is then listed off this thread, as the file is read.
+	const key = join(dir, sessionId);
+	const begun = sessionsSeen.has(key);
+	const path = begun ? await findHarnessSessionFileLater(dir, sessionId) : findHarnessSessionFile(dir, sessionId);
+	if (path && !begun) {
+		if (sessionsSeen.size >= MAX_SESSIONS_SEEN) sessionsSeen.clear();
+		sessionsSeen.add(key);
+	}
 	if (!path) return new UsageTotals().usage();
 	const file = await open(path, "r");
 	try {

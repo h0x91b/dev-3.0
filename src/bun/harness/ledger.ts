@@ -10,7 +10,7 @@ import type { HarnessDiscussionAnchor, TopicTurn } from "../../shared/harness-di
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
 import { type FailedAgentExtension, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
@@ -316,11 +316,12 @@ export type LedgerRecord =
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
 	| { type: "new-conversation"; at: string; generation: number };
 
-/** Whether the file ends mid-line: a crash tore its last append. */
-function endsTorn(path: string): boolean {
-	if (!existsSync(path)) return false;
-	const size = statSync(path).size;
-	if (size === 0) return false;
+/** How long each file was after this process added a whole line: still that long, it cannot end mid-line. */
+const wholeTo = new Map<string, number>();
+
+/** Whether the file of `size` bytes ends mid-line: a crash tore its last append. */
+function endsTorn(path: string, size: number): boolean {
+	if (size === 0 || wholeTo.get(path) === size) return false;
 	const fd = openSync(path, "r");
 	try {
 		const last = Buffer.alloc(1);
@@ -334,9 +335,13 @@ function endsTorn(path: string): boolean {
 export function appendLedger(dir: string, record: LedgerRecord): void {
 	const path = join(dir, LEDGER_FILE);
 	// After a torn line, start a fresh one, or this record would be glued to it and lost with it.
-	const lead = endsTorn(path) ? "\n" : "";
-	// One write per line with O_APPEND: two writers never interleave inside a line.
-	traceBlocking("harness log write", () => appendFileSync(path, `${lead}${JSON.stringify(record)}\n`));
+	traceBlocking("harness log write", () => {
+		const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+		const line = `${endsTorn(path, size) ? "\n" : ""}${JSON.stringify(record)}\n`;
+		// One write per line with O_APPEND: two writers never interleave inside a line.
+		appendFileSync(path, line);
+		wholeTo.set(path, size + Buffer.byteLength(line));
+	});
 }
 
 const isLedgerRecord = (value: unknown): value is LedgerRecord => typeof (value as { type?: unknown } | null)?.type === "string";
