@@ -568,7 +568,7 @@ export async function recordFavoriteUsages(
 		const now = Date.now();
 		let changed = false;
 		for (const { agentId, configId, harnessThinkingLevel, bedrockProfile, accountId } of clean) {
-			const account = agentId === DEV3_AGENT_ID ? accountId : bedrockProfile === null ? NO_AWS_PROFILE_ACCOUNT : bedrockProfile;
+			const account = agentId === DEV3_AGENT_ID ? accountId : (bedrockProfile ?? NO_AWS_PROFILE_ACCOUNT);
 			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel, account);
 			if (next !== favorites) {
 				favorites = next;

@@ -687,9 +687,11 @@ function AgentConfigPicker({
 	// list is loading or unknown). Every other agent's favorite carries none.
 	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
 	// Only where the account decides who pays and the row shows it: an AWS profile, or a dev3 account the user picked.
+	// An agent without profiles has no pick to hold, and its row shows None all the same.
+	const awsNone = !!onBedrockProfileChange && (bedrockProfile === null || (bedrockProfile === undefined && !inheritAws && !wantsAwsPick));
 	// With no pick, the row shows the default account and the launch pays with it, so that is the one a favorite names.
-	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (bedrockProfile === null ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
-	const accountUnread = isDev3 && !accountId && !launch.accounts;
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (awsNone ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
+	const accountUnread = isDev3 ? !accountId && !launch.accounts : onAws && !!onBedrockProfileChange && wantsAwsPick && !awsPickValid;
 	// A favorite resolved to the model the account lists (another provider key) still names the current combo. One that names
 	// no account does not: the same combo can be saved for this account beside it.
 	const currentChip = favoriteChips.find(

@@ -123,20 +123,45 @@ describe("AgentConfigPicker — AWS profile", () => {
 		vi.mocked(api.request.listBedrockAccounts).mockResolvedValue([]);
 	});
 
-	it("keeps None in a favorite, so applying it never leaves another AWS account paying", async () => {
+	it.each([
+		["picked", null, bedrockAgent],
+		["all an agent without profiles has", undefined, { ...bedrockAgent, providerConfig: { bedrock: { profiles: [] } } }],
+	])("keeps None in a favorite, so applying it never leaves another AWS account paying: %s", async (_name, none, savedOn) => {
 		const onPick = vi.fn();
 		const onToggleFavorite = vi.fn();
-		const launch = (profile: string | null, account?: string) => (
+		const launch = (agent: CodingAgent, profile: string | null | undefined, account?: string) => (
 			<I18nProvider>
-				<AgentConfigPicker idPrefix="t" agents={[bedrockAgent]} agentId="claude-bedrock" configId="auto" onChange={() => {}} bedrockProfile={profile} onBedrockProfileChange={onPick} showFavorites favorites={account ? [{ agentId: "claude-bedrock", configId: "auto", uses: 1, lastUsedAt: 1, account }] : []} onToggleFavorite={onToggleFavorite} />
+				<AgentConfigPicker idPrefix="t" agents={[agent]} agentId="claude-bedrock" configId="auto" onChange={() => {}} bedrockProfile={profile} onBedrockProfileChange={onPick} showFavorites favorites={account ? [{ agentId: "claude-bedrock", configId: "auto", uses: 1, lastUsedAt: 1, account }] : []} onToggleFavorite={onToggleFavorite} />
 			</I18nProvider>
 		);
-		const { rerender } = render(launch(null));
+		const { rerender } = render(launch(savedOn, none));
 		fireEvent.click(document.getElementById("t-favorites")!);
 		fireEvent.click(await screen.findByRole("menuitem", { name: /Save as favorite/ }));
-		rerender(launch("og", onToggleFavorite.mock.calls[0][3]));
+		rerender(launch(bedrockAgent, "og", onToggleFavorite.mock.calls[0][3]));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /None/ }));
 		expect(onPick.mock.calls).toEqual([[null]]);
+	});
+
+	it("saves no favorite before it is known which AWS profile the row stands on", async () => {
+		let read = (_: { profile: string }) => {};
+		vi.mocked(api.request.getRememberedBedrockProfile).mockReturnValueOnce(new Promise((resolve) => (read = resolve)) as never);
+		const onToggleFavorite = vi.fn();
+		function Launch() {
+			const [profile, setProfile] = useState<string | null | undefined>();
+			return (
+				<I18nProvider>
+					<AgentConfigPicker idPrefix="t" projectId="p1" agents={[bedrockAgent]} agentId="claude-bedrock" configId="auto" onChange={() => {}} bedrockProfile={profile} onBedrockProfileChange={setProfile} showFavorites favorites={[]} onToggleFavorite={onToggleFavorite} />
+				</I18nProvider>
+			);
+		}
+		render(<Launch />);
+		fireEvent.click(document.getElementById("t-favorites")!);
+		const save = await screen.findByRole("menuitem", { name: /Save as favorite/ });
+		expect(save).toBeDisabled();
+		read({ profile: "og" });
+		await waitFor(() => expect(save).toBeEnabled());
+		fireEvent.click(save);
+		expect(onToggleFavorite.mock.calls[0][3]).toBe("og");
 	});
 
 	it("puts a favorite's own AWS account on the launch, and leaves the account alone for one that is gone", async () => {
