@@ -37,7 +37,7 @@ import { harnessClaudeDir } from "../harness-task-env";
 import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
-import { type ChatImage, clipVersion, imageVersion, keepFinishedReply, keepReplyMedia, keepShownImages } from "../reply-media";
+import { type ChatImage, clipVersion, imageVersion, keepFinishedReply, keepReplyMedia, keepShownImages, modelVersion, worktreeModel } from "../reply-media";
 import type { ChatImageRef, ChatMediaRequest } from "../../shared/reply-media";
 import { plainRefs } from "../../shared/task-refs";
 import { mintFileLink } from "../file-links";
@@ -804,6 +804,13 @@ export const harnessConversationHandlers = {
 		// Pinned to the path just checked: a symlink swapped in later serves nothing.
 		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
 		return { url: ptyHttpUrl(getPtyPort(), path), path, version: await clipVersion(file) };
+	},
+	/** Whether a reply's `<media>` names a 3D model in the worktree, and the version its stored copy will carry. */
+	async findHarnessModel(params: { projectId: string; taskId: string; src: string }) {
+		if (!isOwnHarnessEnabled() || typeof params.src !== "string") return null;
+		const { task } = await harnessTask(params);
+		const model = task.worktreePath ? await worktreeModel(task.worktreePath, params.src) : null;
+		return model && { version: await modelVersion(model) };
 	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);

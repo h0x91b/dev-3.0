@@ -90,6 +90,15 @@ const keymap = {
 	"keymap.shortcut.mediaZoomIn": "Media viewer: zoom in",
 	"keymap.shortcut.mediaZoomOut": "Media viewer: zoom out",
 	"keymap.shortcut.mediaZoomReset": "Media viewer: reset zoom",
+	"keymap.shortcut.modelViewFront": "Media viewer, 3D model, front view",
+	"keymap.shortcut.modelViewBack": "Media viewer, 3D model, back view",
+	"keymap.shortcut.modelViewLeft": "Media viewer, 3D model, left view",
+	"keymap.shortcut.modelViewRight": "Media viewer, 3D model, right view",
+	"keymap.shortcut.modelViewTop": "Media viewer, 3D model, top view",
+	"keymap.shortcut.modelViewBottom": "Media viewer, 3D model, bottom view",
+	"keymap.shortcut.modelFit": "Media viewer, 3D model: fit to view",
+	"keymap.shortcut.modelProjection": "Media viewer, 3D model: perspective / orthographic",
+	"keymap.shortcut.modelOrbit": "Media viewer, 3D model: rotate (with Alt: pan)",
 	"keymap.shortcut.mediaCompare": "Media viewer: compare two versions A/B (on / off)",
 	"keymap.shortcut.mediaCompareLayout": "Media viewer, comparing: switch side by side ↔ wipe",
 	"keymap.shortcut.mediaCompareSwap": "Media viewer, comparing: swap A and B",
@@ -105,6 +114,7 @@ const keymap = {
 
 	// Why a shortcut cannot be rebound (Settings → Keyboard)
 	"keymap.fixed.digitFamily": "One binding covers nine keys, so it can only move as a whole.",
+	"keymap.fixed.arrowFamily": "One binding covers the four arrow keys, so it can only move as a whole.",
 	"keymap.fixed.holdModifier": "Cycling needs a modifier you hold down, which a plain combo can't express.",
 	"keymap.fixed.chordSequence": "A sequence of keys pressed one after another, not a combo.",
 	"keymap.fixed.reserved": "Reserved — it is how you get out of every dialog and mode.",

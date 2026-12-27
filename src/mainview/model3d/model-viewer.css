@@ -1,0 +1,64 @@
+/* The media viewer's 3D parts. The view cube (`ViewCube.tsx`): six faces of nine sides each, turned with the camera. */
+.view-cube {
+	--cube: 84px;
+	width: calc(var(--cube) * 1.5);
+	height: calc(var(--cube) * 1.5);
+	display: grid;
+	place-items: center;
+}
+
+.view-cube-body {
+	position: relative;
+	width: var(--cube);
+	height: var(--cube);
+}
+
+.view-cube-face {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	grid-template: 24% 1fr 24% / 24% 1fr 24%;
+	background: rgb(var(--surface-overlay) / 0.94);
+	color: rgb(var(--text-primary));
+	box-shadow: inset 0 0 0 1px rgb(var(--text-primary) / 0.45);
+}
+
+.view-cube-side {
+	display: grid;
+	place-items: center;
+	cursor: pointer;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+/* The name may be wider than the middle of its face, and must not take the pointer from the edges beside it. */
+.view-cube-side > span { pointer-events: none; white-space: nowrap; }
+
+.view-cube-side[data-lit] { background: rgb(var(--accent) / 0.55); }
+
+@media (pointer: coarse) {
+	.view-cube { --cube: 92px; }
+}
+
+/* A phone, and a stage cut short by the panel under it: previous and next stay clear of the cube. */
+@media (max-width: 640px) {
+	.view-cube { --cube: 66px; }
+}
+
+/* WebKit draws its own track too dark to see on these panels. `--at` is the value, 0 to 1. */
+.model-range { -webkit-appearance: none; appearance: none; background: transparent; }
+.model-range::-webkit-slider-runnable-track {
+	height: 4px;
+	border-radius: 2px;
+	background: linear-gradient(to right, rgb(var(--accent)) calc(8px + (100% - 16px) * var(--at)), rgb(var(--border-active)) 0);
+}
+.model-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: rgb(var(--accent)); }
+.model-range::-moz-range-track { height: 4px; border-radius: 2px; background: rgb(var(--border-active)); }
+.model-range::-moz-range-progress { height: 4px; border-radius: 2px; background: rgb(var(--accent)); }
+.model-range::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: rgb(var(--accent)); }
+
+@media (forced-colors: active) {
+	.view-cube-face { border: 1px solid CanvasText; background: Canvas; }
+	.view-cube-side[data-lit] { background: Highlight; }
+}

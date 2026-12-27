@@ -4,6 +4,7 @@ import { basename, extname } from "node:path";
 import type { SharedImage } from "../shared/types";
 import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_MEDIA_BYTES, SHARED_AUDIO_EXTS, SHARED_IMAGE_EXTS, SHARED_MEDIA_EXTS, mediaTooLargeDetail } from "../shared/types";
 import { FILE_LINK_CONTENT_TYPES } from "../shared/file-link-types";
+import { isModelPath, modelMime } from "../shared/model-media";
 import { DEV3_HOME } from "./paths";
 import { allProjectWorktreesRoots, projectWorktreesRoot, storesInProject, type StorageProject } from "../shared/project-storage";
 import { isFullyQualifiedPath } from "../shared/absolute-path";
@@ -29,7 +30,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 /** The `Content-Type` a stored shared file is served and recorded with. */
 export function sharedMediaMime(ext: string): string {
-	return MIME_BY_EXT[ext] ?? FILE_LINK_CONTENT_TYPES[`.${ext}`] ?? "application/octet-stream";
+	return MIME_BY_EXT[ext] ?? modelMime(`x.${ext}`) ?? FILE_LINK_CONTENT_TYPES[`.${ext}`] ?? "application/octet-stream";
 }
 
 export function sharedImagesDir(project: StorageProject): string {
@@ -52,7 +53,7 @@ export function isSupportedImage(path: string): boolean {
 	return SUPPORTED_EXTS.has(imageExt(path));
 }
 
-function sanitizeName(name: string): string {
+export function sanitizeName(name: string): string {
 	const base = name.split(/[/\\]/).pop()?.trim() ?? "";
 	const cleaned = base.replace(/[\0-\x1f\x7f]/g, "");
 	return cleaned.slice(0, 120);
@@ -121,19 +122,6 @@ export async function saveSharedClip(project: StorageProject, sourcePath: string
 	return sharedRecord(sourcePath, storedPath, ext, size, caption);
 }
 
-/** Validates every clip before copying any, and removes the earlier copies if a later one fails. */
-export async function saveSharedClips(project: StorageProject, items: { path: string; caption?: string }[]): Promise<SharedImage[]> {
-	for (const it of items) checkSharedClip(it.path);
-	const saved: SharedImage[] = [];
-	try {
-		for (const it of items) saved.push(await saveSharedClip(project, it.path, it.caption));
-	} catch (err) {
-		await Promise.all(saved.map((rec) => unlink(rec.storedPath).catch(() => {})));
-		throw err;
-	}
-	return saved;
-}
-
 /**
  * The container's magic bytes: MP4/M4A carry an `ftyp` box at byte 4, WebM opens
  * with EBML 1A 45 DF A3, WAV with `RIFF`…`WAVE`, OGG with `OggS`, and MP3 with an
@@ -166,7 +154,7 @@ export function hasClipSignature(path: string, ext: string): boolean {
 	}
 }
 
-function checkSource(sourcePath: string): { ext: string; size: number } {
+export function checkSource(sourcePath: string): { ext: string; size: number } {
 	if (!isFullyQualifiedPath(sourcePath, process.platform)) {
 		throw new SharedImageError(`Path must be absolute and free of "..": ${sourcePath}`);
 	}
@@ -195,7 +183,7 @@ export function sharedRecord(sourcePath: string, storedPath: string, ext: string
 		isUnread: true,
 		storedPath,
 		originalPath: sourcePath,
-		name: name || `${AUDIO_EXTS.has(ext) ? "audio" : SUPPORTED_CLIP_EXTS.has(ext) ? "video" : "image"}.${ext}`,
+		name: name || `${isModelPath(`x.${ext}`) ? "model" : AUDIO_EXTS.has(ext) ? "audio" : SUPPORTED_CLIP_EXTS.has(ext) ? "video" : "image"}.${ext}`,
 		mime: sharedMediaMime(ext),
 		bytes: size,
 		createdAt: Date.now(),

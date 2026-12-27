@@ -8,7 +8,8 @@ import { copyFile, readFile, rename, stat, unlink, writeFile } from "node:fs/pro
 import { posix } from "node:path";
 import { parseFragment } from "parse5";
 import type { SharedImage, Task } from "../shared/types";
-import { MAX_SHARED_MEDIA_BYTES, isSharedAudio, isSharedClip, taskSharedMedia } from "../shared/types";
+import { MAX_SHARED_MEDIA_BYTES, SHARED_MEDIA_LISTS, isSharedClip, isSharedModel, isStreamedMedia, mapSharedMedia, sharedMediaListOf, taskSharedMedia } from "../shared/types";
+import { isModelPath } from "../shared/model-media";
 import { harnessOwnerTaskId } from "../shared/harness-chats";
 import { mediaSource } from "../shared/inline-media-source";
 import { type ChatImageRef, type ChatImageRequest, chatImageVersion, type ChatMediaRequest, REPLY_CLIPS_AUTO_BYTES, type ReplyMediaRequest, storedReplyMedia } from "../shared/reply-media";
@@ -17,6 +18,7 @@ import { HARNESS_IMAGE_MAX_BYTES, IMAGE_EXT, imageMimeOf, worktreeFile, worktree
 import { createLogger } from "./logger";
 import { downloadReplyMedia } from "./reply-media-download";
 import { imageExt, newStoredPath, sharedRecord } from "./shared-images";
+import { type ModelFiles, readModelFiles, removeStoredMedia, storeModelFiles } from "./shared-models";
 
 const log = createLogger("reply-media");
 /** The block's own limits (`inline-blocks/sanitize.ts`): more than this draws nothing. */
@@ -36,11 +38,20 @@ export async function clipVersion(path: string): Promise<string> {
 	return `clip:${digest(`${path}\0${size}\0${mtimeMs}`).slice(0, 32)}`;
 }
 
-async function fileDigest(path: string): Promise<string> {
+/** Names a model with its side files the same way: a texture changed since makes it another model. */
+export async function modelVersion(files: ModelFiles): Promise<string> {
+	const parts = await Promise.all([files.path, ...files.companions.map((each) => each.path)].map(clipVersion));
+	return `model:${digest(parts.join("\0")).slice(0, 32)}`;
+}
+
+/** Of one file, or of a model and its side files in a fixed order. */
+async function filesDigest(paths: readonly string[]): Promise<string> {
 	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+	for (const path of paths) for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
 	return hash.digest("hex");
 }
+
+const inNameOrder = <T extends { name: string }>(sides: readonly T[] = []) => [...sides].sort((a, b) => (a.name < b.name ? -1 : 1));
 
 interface ParsedNode {
 	tagName?: string;
@@ -76,10 +87,21 @@ interface Found {
 	version: string;
 	/** A picture, already read: exactly what was hashed is what is stored. */
 	picture?: { bytes: Buffer; ext: string };
+	model?: ModelFiles;
+}
+
+/** A model a reply names, with the side files its own folder holds; null when it is not one, or not in the worktree. */
+export async function worktreeModel(worktreePath: string, src: string): Promise<ModelFiles | null> {
+	const file = await worktreeFile(worktreePath, src).catch(() => null);
+	return file && isModelPath(file.path) ? readModelFiles(file.path).catch(() => null) : null;
 }
 
 /** The file as it is now, by the same rules that let the reply show it. */
 async function find(worktreePath: string, src: string): Promise<Found | null> {
+	if (isModelPath(src.replace(/[?#].*$/, ""))) {
+		const model = await worktreeModel(worktreePath, src);
+		return model && { path: model.path, bytes: model.bytes, version: await modelVersion(model), model };
+	}
 	const clip = await worktreeMediaPath(worktreePath, src);
 	if (clip) {
 		const { size } = await stat(clip);
@@ -94,24 +116,23 @@ async function find(worktreePath: string, src: string): Promise<Found | null> {
 
 const live = (task: Task) => taskSharedMedia(task).filter((item) => !item.removedAt && existsSync(item.storedPath));
 
+type ContentKind = "image" | "clip" | "model";
+const contentKind = (item: SharedImage): ContentKind => (isSharedModel(item) ? "model" : isSharedClip(item) ? "clip" : "image");
+
 /** The record that already holds these bytes; only one of the same size is ever read. */
-async function sameContent(media: readonly SharedImage[], file: { path: string; bytes: number; clip: boolean }): Promise<SharedImage | undefined> {
+async function sameContent(media: readonly SharedImage[], file: { path: string; bytes: number; kind: ContentKind; sides?: readonly { name: string; path: string }[] }): Promise<SharedImage | undefined> {
 	let wanted: string | undefined;
+	const sides = inNameOrder(file.sides);
 	for (const item of media) {
-		if (item.bytes !== file.bytes || isSharedClip(item) !== file.clip) continue;
-		wanted ??= await fileDigest(file.path);
-		if (await fileDigest(item.storedPath) === wanted) return item;
+		const held = inNameOrder(item.companions);
+		if (item.bytes !== file.bytes || contentKind(item) !== file.kind || held.map((each) => each.name).join("\0") !== sides.map((each) => each.name).join("\0")) continue;
+		wanted ??= await filesDigest([file.path, ...sides.map((each) => each.path)]);
+		if (await filesDigest([item.storedPath, ...held.map((each) => each.storedPath)]) === wanted) return item;
 	}
 	return undefined;
 }
 
-const LISTS = ["sharedImages", "sharedVideos", "sharedAudio"] as const;
-
-function changeRecord(task: Task, id: string, change: (item: SharedImage) => SharedImage): Partial<Task> {
-	const updates: Partial<Task> = {};
-	for (const key of LISTS) if (task[key]?.some((item) => item.id === id)) updates[key] = task[key].map((item) => (item.id === id ? change(item) : item));
-	return updates;
-}
+const changeRecord = (task: Task, id: string, change: (item: SharedImage) => SharedImage): Partial<Task> => mapSharedMedia(task, (item) => (item.id === id ? change(item) : item));
 
 type Project = Awaited<ReturnType<typeof data.getProject>>;
 
@@ -132,10 +153,10 @@ async function file(project: Project, taskId: string, record: SharedImage): Prom
 		if (twin) return { updates: {}, result: twin.id };
 		// Neighbours of one block keep their order: the history sorts by this time.
 		const createdAt = Math.max(record.createdAt, (media[media.length - 1]?.createdAt ?? 0) + 1);
-		const key = isSharedAudio(record) ? "sharedAudio" : isSharedClip(record) ? "sharedVideos" : "sharedImages";
+		const key = sharedMediaListOf(record);
 		return { updates: { [key]: [...(task[key] ?? []), { ...record, createdAt }] }, result: record.id };
 	});
-	if (result !== record.id) await unlink(record.storedPath).catch(() => {});
+	if (result !== record.id) await removeStoredMedia(record);
 	return result;
 }
 
@@ -163,11 +184,19 @@ async function keepWorktreeFile(context: Context, worktreePath: string, request:
 	const filed = storedReplyMedia(media, found.version);
 	if (filed) return filed.id;
 	const clip = !found.picture;
-	const twin = await sameContent(media, { path: found.path, bytes: found.bytes, clip });
+	const twin = await sameContent(media, { path: found.path, bytes: found.bytes, kind: found.model ? "model" : clip ? "clip" : "image", sides: found.model?.companions });
 	if (twin) return alsoSeenAs(project, taskId, twin, found.version);
 	if (auto && clip) {
-		const held = media.reduce((sum, item) => sum + (item.fromReply && isSharedClip(item) ? item.bytes : 0), 0);
+		const held = media.reduce((sum, item) => sum + (item.fromReply && isStreamedMedia(item) ? item.bytes : 0), 0);
 		if (held + found.bytes > REPLY_CLIPS_AUTO_BYTES) return null;
+	}
+	if (found.model) {
+		const stored = await storeModelFiles(project, found.model);
+		if (await modelVersion(found.model) !== found.version) {
+			await removeStoredMedia(stored);
+			throw new Error("The model changed while it was copied");
+		}
+		return file(project, taskId, { ...newRecord(context, { from: found.path, storedPath: stored.storedPath, ext: found.model.ext, bytes: found.bytes, alt: request.alt, version: found.version }), ...(stored.companions && { companions: stored.companions }) });
 	}
 	const ext = found.picture?.ext ?? imageExt(found.path);
 	const storedPath = newStoredPath(project, ext);
@@ -211,7 +240,7 @@ async function keepChatImage(context: Context, { image, alt }: ChatImageRequest,
 	const partial = `${storedPath}.partial`;
 	try {
 		await writeFile(partial, bytes, { flag: "wx" });
-		const twin = await sameContent(media, { path: partial, bytes: bytes.length, clip: false });
+		const twin = await sameContent(media, { path: partial, bytes: bytes.length, kind: "image" });
 		if (twin) {
 			await unlink(partial);
 			return alsoSeenAs(project, taskId, twin, ...versions);
@@ -231,7 +260,7 @@ async function keepWebFile(context: Context, url: string, alt: string | undefine
 	const { ext, bytes } = await downloadReplyMedia(url, partial);
 	try {
 		const media = live(await data.getTask(project, taskId));
-		const twin = await sameContent(media, { path: partial, bytes, clip: !Object.values(IMAGE_EXT).includes(ext) });
+		const twin = await sameContent(media, { path: partial, bytes, kind: Object.values(IMAGE_EXT).includes(ext) ? "image" : "clip" });
 		if (twin) {
 			await unlink(partial).catch(() => {});
 			return twin.id;
@@ -299,7 +328,7 @@ export function keepReplyMedia(ids: { projectId: string; taskId: string }, reque
 			}
 		}
 		const task = await data.getTask(project, taskId);
-		if (JSON.stringify(LISTS.map((key) => task[key])) !== JSON.stringify(LISTS.map((key) => before[key]))) filed?.(task);
+		if (JSON.stringify(SHARED_MEDIA_LISTS.map((key) => task[key])) !== JSON.stringify(SHARED_MEDIA_LISTS.map((key) => before[key]))) filed?.(task);
 		return { task, ids: kept };
 	});
 }
@@ -325,13 +354,13 @@ export async function takeOverReplyMedia(task: Task, incoming: readonly SharedIm
 	const replaced = new Set<string>();
 	const records: SharedImage[] = [];
 	for (const item of incoming) {
-		const twin = await sameContent(fromReplies.filter((each) => !replaced.has(each.id)), { path: item.storedPath, bytes: item.bytes, clip: isSharedClip(item) });
+		const twin = await sameContent(fromReplies.filter((each) => !replaced.has(each.id)), { path: item.storedPath, bytes: item.bytes, kind: contentKind(item), sides: item.companions?.map((each) => ({ name: each.name, path: each.storedPath })) });
 		if (!twin) {
 			records.push(item);
 			continue;
 		}
 		replaced.add(twin.id);
-		await unlink(item.storedPath).catch(() => {});
+		await removeStoredMedia(item);
 		const { fromReply: _filed, ...kept } = twin;
 		records.push({ ...kept, name: item.name, originalPath: item.originalPath, createdAt: item.createdAt, isUnread: true, ...(item.caption ? { caption: item.caption } : {}) });
 	}

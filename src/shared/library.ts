@@ -1,15 +1,15 @@
 import { artifactVersions, latestArtifactVersion } from "./artifact-versions";
 import { liveViewerEntry } from "./live-artifact";
-import { getTaskTitle, isDeletableSharedMedia, isSharedAudio, isSharedVideo, type LiveArtifact, type SharedArtifact, type SharedImage, type Task, type TaskStatus } from "./types";
+import { getTaskTitle, isDeletableSharedMedia, isSharedAudio, isSharedModel, isSharedVideo, taskSharedMedia, type LiveArtifact, type SharedArtifact, type SharedImage, type Task, type TaskStatus } from "./types";
 
 /**
  * The Library is a read-only projection of the output records every task already holds
  * (`sharedArtifacts`, `sharedImages`/`Videos`/`Audio`, `liveArtifact`). There is no index file:
  * the item `key` is `(projectId, taskId, recordId)`, so any future archive maps onto it.
  */
-export type LibraryKind = "report" | "video" | "image" | "audio";
+export type LibraryKind = "report" | "video" | "image" | "audio" | "model";
 
-export const LIBRARY_KINDS: readonly LibraryKind[] = ["report", "video", "image", "audio"];
+export const LIBRARY_KINDS: readonly LibraryKind[] = ["report", "video", "image", "audio", "model"];
 
 export interface LibraryItem {
 	key: string;
@@ -60,6 +60,7 @@ interface ProjectRef {
 function mediaKind(image: SharedImage): LibraryKind {
 	if (isSharedVideo(image)) return "video";
 	if (isSharedAudio(image)) return "audio";
+	if (isSharedModel(image)) return "model";
 	return "image";
 }
 
@@ -90,7 +91,7 @@ function base(project: ProjectRef, task: Task) {
 /** Every output record of one task as library items. Pure: the host fills in `missing`. */
 export function taskLibraryItems(project: ProjectRef, task: Task): LibraryItem[] {
 	const items: LibraryItem[] = [];
-	const media = [...(task.sharedImages ?? []), ...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])];
+	const media = taskSharedMedia(task);
 	for (const image of media) {
 		items.push({
 			...base(project, task),

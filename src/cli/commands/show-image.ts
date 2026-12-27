@@ -4,7 +4,8 @@ import { sendRequest } from "../socket-client";
 import { exitError, exitUsage } from "../output";
 import { resolveValue } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_IMAGES_PER_CALL, MAX_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHARED_MEDIA_EXTS, compareMismatch, mediaTooLargeDetail, type SharedMediaRequestItem } from "../../shared/types";
+import { isModelPath } from "../../shared/model-media";
+import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_IMAGES_PER_CALL, MAX_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHOW_MEDIA_EXTS, compareMismatch, mediaTooLargeDetail, type SharedMediaRequestItem } from "../../shared/types";
 
 interface MediaKind {
 	command: string;
@@ -30,7 +31,7 @@ const MEDIA: MediaKind = {
 	command: "show-media",
 	method: "ui.show-media",
 	noun: "media file",
-	exts: SHARED_MEDIA_EXTS,
+	exts: SHOW_MEDIA_EXTS,
 	maxBytes: MAX_SHARED_MEDIA_BYTES,
 	example: "demo.mp4",
 	vsExample: "v1.mp4 --vs v2.mp4",
@@ -64,8 +65,8 @@ export function handleShowImage(argv: string[], socketPath: string, context: Cli
 /**
  * `dev3 show-media <path> [--caption "..."] ...` — the same history and viewer as
  * {@link handleShowImage}, for video (MP4/WebM) and audio (MP3/M4A/WAV/OGG) clips:
- * a QA recording, a demo, a generated voice-over. The viewer plays them in place
- * and never autoplays.
+ * a QA recording, a demo, a generated voice-over, and for 3D models, which bring the
+ * `.bin`, `.mtl` and textures they name in their own folder. The viewer never autoplays.
  *
  * `--vs <path>` after a file shares a second version of it and opens the two
  * compared (side by side or wipe); a `--caption` after the `--vs` path describes
@@ -150,13 +151,13 @@ async function showFiles(kind: MediaKind, argv: string[], socketPath: string, co
 		}
 		const e = ext(abs);
 		if (!supported.has(e)) {
-			const hint = kind === IMAGE && SHARED_MEDIA_EXTS.includes(e) ? " For video or audio, use `dev3 show-media`." : "";
+			const hint = kind === IMAGE && SHOW_MEDIA_EXTS.includes(e) ? " For video, audio or a 3D model, use `dev3 show-media`." : e === "blend" ? " Export the Blender file as GLB and show that." : "";
 			exitUsage(`Unsupported ${kind.noun} type "${e || "(none)"}" for ${path}. Use: ${kind.exts.join(", ")}.${hint}`);
 		}
 		const size = statSync(abs).size;
 		if (size > kind.maxBytes) {
 			const noun = kind.noun[0].toUpperCase() + kind.noun.slice(1);
-			exitUsage(`${noun} too large: ${path} (${mediaTooLargeDetail(size, kind.maxBytes)}).${kind === MEDIA ? " Trim or re-encode it smaller." : ""}`);
+			exitUsage(`${noun} too large: ${path} (${mediaTooLargeDetail(size, kind.maxBytes)}).${kind !== MEDIA ? "" : isModelPath(abs) ? " Decimate it or compress its textures." : " Trim or re-encode it smaller."}`);
 		}
 		return abs;
 	};

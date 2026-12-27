@@ -54,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "harness-chat" | "media-viewer" | "agent-request";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "harness-chat" | "media-viewer" | "model-viewer" | "agent-request";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -302,6 +302,20 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-compare-swap", primary: [{ code: "KeyX", mods: [] }], descKey: "keymap.shortcut.mediaCompareSwap", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-compare-audio", primary: [{ code: "KeyS", mods: [] }], descKey: "keymap.shortcut.mediaCompareAudio", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-compare-loop", primary: [{ code: "KeyO", mods: [] }], descKey: "keymap.shortcut.mediaCompareLoop", category: "view", conflictGroup: "media-viewer" },
+	// A 3D model on the viewer's stage. Zoom and reset are the media viewer's own keys.
+	{ id: "model-view-front", primary: [{ code: "Digit1", mods: [] }], alias: [{ code: "Numpad1", mods: [] }], descKey: "keymap.shortcut.modelViewFront", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-view-back", primary: [{ code: "Digit2", mods: [] }], alias: [{ code: "Numpad2", mods: [] }], descKey: "keymap.shortcut.modelViewBack", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-view-left", primary: [{ code: "Digit3", mods: [] }], alias: [{ code: "Numpad3", mods: [] }], descKey: "keymap.shortcut.modelViewLeft", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-view-right", primary: [{ code: "Digit4", mods: [] }], alias: [{ code: "Numpad4", mods: [] }], descKey: "keymap.shortcut.modelViewRight", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-view-top", primary: [{ code: "Digit5", mods: [] }], alias: [{ code: "Numpad5", mods: [] }], descKey: "keymap.shortcut.modelViewTop", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-view-bottom", primary: [{ code: "Digit6", mods: [] }], alias: [{ code: "Numpad6", mods: [] }], descKey: "keymap.shortcut.modelViewBottom", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-fit", primary: [{ code: "KeyZ", mods: [] }], descKey: "keymap.shortcut.modelFit", category: "view", conflictGroup: "model-viewer" },
+	{ id: "model-projection", primary: [{ code: "KeyO", mods: [] }], descKey: "keymap.shortcut.modelProjection", category: "view", conflictGroup: "model-viewer" },
+	{
+		id: "model-orbit", primary: [], descKey: "keymap.shortcut.modelOrbit", category: "view",
+		remappable: false, fixedReasonKey: "keymap.fixed.arrowFamily",
+		display: { mac: "⇧ + arrows", other: "Shift + arrows" },
+	},
 
 	// A stack of waiting agent requests shares one dialog; only it listens, never in a field.
 	{ id: "agent-request-previous", primary: [{ code: "ArrowLeft", mods: [] }], descKey: "keymap.shortcut.agentRequestPrevious", category: "navigation", conflictGroup: "agent-request" },

@@ -2,16 +2,15 @@ import { createContext, useMemo } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import type { ChatMediaRequest } from "../../shared/reply-media";
 import type { ReviewComment } from "../../shared/review";
-import { type SharedImage, taskSharedMedia, type Task } from "../../shared/types";
+import { type SharedImage, type SharedMediaLists, taskSharedMedia, type Task } from "../../shared/types";
 import { api } from "../rpc";
 
 /** The task's Media and review beside a chat: what a reply's pictures are matched with. */
 export const TaskMediaContext = createContext<{ media: readonly SharedImage[]; review: readonly ReviewComment[] }>({ media: [], review: [] });
 
-type MediaTask = Pick<Task, "sharedImages" | "sharedVideos" | "sharedAudio">;
 /** The value of `TaskMediaContext` for a task, the same until its files or comments change. */
-export function useTaskMedia(task: MediaTask | undefined, review: readonly ReviewComment[] | undefined) {
-	return useMemo(() => ({ media: task ? taskSharedMedia(task) : [], review: review ?? [] }), [task?.sharedImages, task?.sharedVideos, task?.sharedAudio, review]);
+export function useTaskMedia(task: SharedMediaLists | undefined, review: readonly ReviewComment[] | undefined) {
+	return useMemo(() => ({ media: task ? taskSharedMedia(task) : [], review: review ?? [] }), [task?.sharedImages, task?.sharedVideos, task?.sharedAudio, task?.sharedModels, review]);
 }
 
 /** Comments on one stored file that nobody has closed yet, sent or not. */

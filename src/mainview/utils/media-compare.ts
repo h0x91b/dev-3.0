@@ -1,12 +1,12 @@
-import { isSharedAudio, isSharedVideo, type SharedImage } from "../../shared/types";
+import { isSharedAudio, isSharedModel, isSharedVideo, type SharedImage } from "../../shared/types";
 
 /** How the two versions share the stage: two panes, or one frame split by a divider. */
 export type CompareLayout = "side" | "wipe";
 export type CompareSide = "a" | "b";
 
-/** Only like compares with like: two videos or two images. Audio and deleted files never compare. */
+/** Only like compares with like: two videos or two images. Audio, 3D models and deleted files never compare. */
 export function compareKind(item: Pick<SharedImage, "mime" | "removedAt">): "video" | "image" | null {
-	if (item.removedAt || isSharedAudio(item)) return null;
+	if (item.removedAt || isSharedAudio(item) || isSharedModel(item)) return null;
 	return isSharedVideo(item) ? "video" : "image";
 }
 

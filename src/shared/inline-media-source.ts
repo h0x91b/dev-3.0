@@ -4,9 +4,10 @@
  * See `decisions/2026/12/23/inline-media-element.md`.
  */
 import { FILE_LINK_CONTENT_TYPES, fileLinkExt } from "./file-link-types";
+import { modelMime } from "./model-media";
 import { isDrivePath, isRelativeUrl } from "./relative-url";
 
-export type MediaKind = "image" | "video" | "audio";
+export type MediaKind = "image" | "video" | "audio" | "model";
 export type MediaRefusal = "insecure" | "local" | "dev3" | "address";
 
 export type MediaSource =
@@ -49,11 +50,11 @@ export function mediaSource(src: string, appHost?: string): MediaSource {
 
 export function mediaKindOf(type: string | undefined): MediaKind | undefined {
 	const kind = type?.split("/")[0];
-	return kind === "image" || kind === "video" || kind === "audio" ? kind : undefined;
+	return kind === "image" || kind === "video" || kind === "audio" || kind === "model" ? kind : undefined;
 }
 
 export function mediaMime(path: string): string {
-	return FILE_LINK_CONTENT_TYPES[fileLinkExt(path)] ?? "";
+	return FILE_LINK_CONTENT_TYPES[fileLinkExt(path)] ?? modelMime(path) ?? "";
 }
 
 /** What the file most likely is: the agent's hint, else the name's extension. Only a guess until it has loaded. */

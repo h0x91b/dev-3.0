@@ -12,13 +12,14 @@ const LABEL: Record<KindFilter, TranslationKey> = {
 	video: "library.kind.video",
 	image: "library.kind.image",
 	audio: "library.kind.audio",
+	model: "library.kind.model",
 };
 
 // Same segment grammar as the board's Active | All switch.
 const SEGMENT =
 	"rounded-md px-2.5 py-1 text-sm leading-5 font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.96] transition-[color,background-color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none motion-reduce:active:scale-100";
 
-/** One-click type filter for the Library: All · Reports · Video · Images · Audio. */
+/** One-click type filter for the Library: All · Reports · Video · Images · Audio · 3D models. */
 export default function LibraryKindSwitch({ value, onChange }: { value: KindFilter; onChange: (next: KindFilter) => void }) {
 	const t = useT();
 	const refs = useRef<Partial<Record<KindFilter, HTMLButtonElement | null>>>({});

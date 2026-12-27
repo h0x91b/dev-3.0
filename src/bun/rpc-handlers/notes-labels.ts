@@ -1,5 +1,5 @@
 import type { ColumnAgentConfig, CustomColumn, Label, NoteSource, Project, SharedImage, Task, TaskStatus } from "../../shared/types";
-import { LABEL_COLORS } from "../../shared/types";
+import { LABEL_COLORS, isSharedModel, mapSharedMedia } from "../../shared/types";
 import type { AgentMessageLogPage } from "../../shared/agent-message-log";
 import type { NotificationLogPage } from "../../shared/notification-log";
 import * as data from "../data";
@@ -12,6 +12,7 @@ import * as taskNotes from "../board-operations/task-notes";
 import * as labels from "../board-operations/labels";
 import { boardPorts } from "../board-operations/runtime";
 import { USER_ACTOR } from "../board-operations/types";
+import { saveModelPreview as storeModelPreview } from "../shared-models";
 import { deleteSharedMedia as deleteStoredSharedMedia, previewSharedMediaDelete } from "../shared-media-delete";
 
 async function createLabel(params: { projectId: string; name: string; color?: string }): Promise<Label> {
@@ -187,12 +188,8 @@ async function markTaskSharedItemsRead(params: {
 	const itemIds = new Set(params.itemIds);
 	const { task } = await data.updateTaskWith(project, params.taskId, (current) => {
 		if (params.kind === "images") {
-			// "images" is the viewer's whole history: shared images, videos and audio.
-			const markRead = (list: SharedImage[] | undefined) =>
-				list?.map((item) => (itemIds.has(item.id) && item.isUnread ? { ...item, isUnread: false } : item));
-			const updates: Partial<Task> = { sharedImages: markRead(current.sharedImages) ?? [] };
-			if (current.sharedVideos) updates.sharedVideos = markRead(current.sharedVideos);
-			if (current.sharedAudio) updates.sharedAudio = markRead(current.sharedAudio);
+			// "images" is the viewer's whole history, clips and models included.
+			const updates = mapSharedMedia(current, (item) => (itemIds.has(item.id) && item.isUnread ? { ...item, isUnread: false } : item));
 			return { updates, result: undefined };
 		}
 		return {
@@ -218,22 +215,28 @@ async function previewSharedMediaDeletion(params: { taskId: string; projectId: s
 async function setSharedMediaPinned(params: { taskId: string; projectId: string; mediaId: string; pinned: boolean }): Promise<Task> {
 	const project = await data.getProject(params.projectId);
 	const { task } = await data.updateTaskWith(project, params.taskId, (current) => {
-		const toggle = (list: SharedImage[] | undefined) =>
-			list?.map((item) => {
-				if (item.id !== params.mediaId || item.removedAt) return item;
-				if (params.pinned) return item.pinnedAt ? item : { ...item, pinnedAt: Date.now() };
-				const { pinnedAt: _pinnedAt, ...rest } = item;
-				return rest;
-			});
-		const updates: Partial<Task> = {};
-		if (current.sharedImages) updates.sharedImages = toggle(current.sharedImages);
-		if (current.sharedVideos) updates.sharedVideos = toggle(current.sharedVideos);
-		if (current.sharedAudio) updates.sharedAudio = toggle(current.sharedAudio);
+		const updates = mapSharedMedia(current, (item) => {
+			if (item.id !== params.mediaId || item.removedAt) return item;
+			if (params.pinned) return item.pinnedAt ? item : { ...item, pinnedAt: Date.now() };
+			const { pinnedAt: _pinnedAt, ...rest } = item;
+			return rest;
+		});
 		return { updates, result: undefined };
 	});
 	log.info("setSharedMediaPinned", { taskId: params.taskId, pinned: params.pinned });
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	return task;
+}
+
+/** Keeps the picture the first viewer drew of a model, so no other window has to load the whole file for a thumbnail. */
+async function saveModelPreview(params: { taskId: string; projectId: string; mediaId: string; base64: string }): Promise<void> {
+	const project = await data.getProject(params.projectId);
+	const wants = (item: SharedImage) => item.id === params.mediaId && isSharedModel(item) && !item.preview && !item.removedAt;
+	if (!(await data.getTask(project, params.taskId)).sharedModels?.some(wants)) return;
+	const preview = await storeModelPreview(project, params.mediaId, params.base64);
+	if (!preview) throw new Error("Not a preview picture");
+	const { task } = await data.updateTaskWith(project, params.taskId, (current) => ({ updates: mapSharedMedia(current, (item) => (wants(item) ? { ...item, preview } : item)), result: undefined }));
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 }
 
 /** Frees disk by deleting stored show-media clips; records stay as tombstones. */
@@ -311,6 +314,7 @@ export const notesLabelsHandlers = {
 	deleteSharedMedia,
 	previewSharedMediaDelete: previewSharedMediaDeletion,
 	setSharedMediaPinned,
+	saveModelPreview,
 	addTaskNote,
 	updateTaskNote,
 	deleteTaskNote,

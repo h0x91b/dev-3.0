@@ -22,7 +22,7 @@ interface ImageSaveMenuProps {
 	onTogglePin?: () => void;
 	pinned?: boolean;
 	/** What the items save and copy — labels them for a clip instead of an image. */
-	media?: "image" | "video" | "audio";
+	media?: "image" | "video" | "audio" | "model";
 }
 
 /**
@@ -76,7 +76,7 @@ export default function ImageSaveMenu({ at, onDownload, onCopyPath, onCopyImage,
 		>
 			<button type="button" role="menuitem" data-testid="image-save-menu-download" onClick={onDownload} className={item}>
 				<span className={glyph} style={{ fontFamily: ICON }}>{""}</span>
-				{t(media === "audio" ? "imageViewer.downloadAudio" : media === "video" ? "imageViewer.downloadVideo" : "imageViewer.download")}
+				{t(media === "model" ? "imageViewer.downloadModel" : media === "audio" ? "imageViewer.downloadAudio" : media === "video" ? "imageViewer.downloadVideo" : "imageViewer.download")}
 			</button>
 			{onCopyImage && (
 				<button type="button" role="menuitem" data-testid="image-save-menu-copy-image" onClick={onCopyImage} className={item}>
@@ -87,7 +87,7 @@ export default function ImageSaveMenu({ at, onDownload, onCopyPath, onCopyImage,
 			{onCopyPath && (
 				<button type="button" role="menuitem" data-testid="image-save-menu-copy-path" onClick={onCopyPath} className={item}>
 					<span className={glyph} style={{ fontFamily: ICON }}>{""}</span>
-					{t(media === "audio" ? "imageViewer.copyAudioPath" : media === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath")}
+					{t(media === "model" ? "imageViewer.copyModelPath" : media === "audio" ? "imageViewer.copyAudioPath" : media === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath")}
 				</button>
 			)}
 			{onReveal && (
@@ -107,7 +107,7 @@ export default function ImageSaveMenu({ at, onDownload, onCopyPath, onCopyImage,
 			{onDelete && (
 				<button type="button" role="menuitem" data-testid="image-save-menu-delete" onClick={onDelete} className={danger}>
 					<span className={glyph} style={{ fontFamily: ICON }}>{"\uf1f8"}</span>
-					{t(media === "audio" ? "sharedMedia.deleteAudio" : "sharedMedia.deleteVideo")}
+					{t(media === "model" ? "sharedMedia.deleteModel" : media === "audio" ? "sharedMedia.deleteAudio" : "sharedMedia.deleteVideo")}
 				</button>
 			)}
 			{onDeleteOlder && (

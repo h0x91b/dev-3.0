@@ -58,6 +58,9 @@ this page and the website all read from it.
 | Media viewer: compare two versions A/B (on / off) | V | V |
 | Media viewer, comparing: side by side ↔ wipe / swap A and B | W / X | W / X |
 | Media viewer, comparing video: hear A or B / loop 4 s around the playhead | S / O | S / O |
+| Media viewer, 3D model: front / back / left / right / top / bottom | 1 / 2 / 3 / 4 / 5 / 6 | 1 / 2 / 3 / 4 / 5 / 6 |
+| Media viewer, 3D model: fit to view / perspective ↔ orthographic (+ / - / 0 zoom and reset) | Z / O | Z / O |
+| Media viewer, 3D model: rotate (add ⌥ / Alt to pan) | ⇧ + arrows | Shift + arrows |
 | Agent requests dialog: previous / next waiting request | ← / → | ← / → |
 | Split pane vertically / horizontally | ⌘D / ⇧⌘D | Ctrl+Shift+E / Ctrl+Shift+O |
 | Zoom the focused pane (toggle) | ⇧⌘Enter | Ctrl+Shift+Enter |

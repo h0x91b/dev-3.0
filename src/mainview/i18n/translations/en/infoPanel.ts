@@ -351,6 +351,7 @@ const infoPanel = {
 	"infoPanel.openSharedImage": "Open image {name}",
 	"infoPanel.openSharedVideo": "Open video {name}",
 	"infoPanel.openSharedAudio": "Open audio {name}",
+	"infoPanel.openSharedModel": "Open 3D model {name}",
 	"infoPanel.openSharedArtifact": "Open artifact {name}",
 
 	"infoPanel.restoreHidden": "Show hidden controls",

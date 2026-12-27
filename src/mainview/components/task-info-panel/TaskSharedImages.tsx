@@ -1,4 +1,4 @@
-import { isSharedClip, taskSharedMedia, type Task } from "../../../shared/types";
+import { isStreamedMedia, taskSharedMedia, type Task } from "../../../shared/types";
 import { useT } from "../../i18n";
 import Tooltip from "../Tooltip";
 import { ImagesIcon } from "../TaskIcons";
@@ -28,7 +28,7 @@ export default function TaskSharedImages({ task, projectId, compact = false, tou
 	const count = media.filter((item) => !item.removedAt).length;
 
 	const isUnread = media.some((item) => item.isUnread);
-	const hasClips = media.some(isSharedClip);
+	const hasClips = media.some(isStreamedMedia);
 	const baseLabel = t.plural(hasClips ? "infoPanel.mediaBadge" : "infoPanel.imagesBadge", count);
 	const label = isUnread ? `${baseLabel}. ${t("infoPanel.sharedItemsUnread")}` : baseLabel;
 	return (

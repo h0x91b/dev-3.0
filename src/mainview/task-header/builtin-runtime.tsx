@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { isSharedClip, taskSharedMedia, type Project } from "../../shared/types";
+import { isStreamedMedia, taskSharedMedia, type Project } from "../../shared/types";
 import { resolveDevServers } from "../../shared/dev-servers";
 import { useT, type TranslationKey } from "../i18n";
 import { ArtifactsIcon, ImagesIcon } from "../components/TaskIcons";
@@ -102,7 +102,7 @@ function ImagesItem() {
 			className={SHEET_ROW_CLASS}
 		>
 			<ImagesIcon className="h-5 w-5 shrink-0 text-fg-3" />
-			<span className="flex-1 text-sm font-medium">{t(media.some(isSharedClip) ? "infoPanel.mediaLabel" : "infoPanel.imagesLabel")}</span>
+			<span className="flex-1 text-sm font-medium">{t(media.some(isStreamedMedia) ? "infoPanel.mediaLabel" : "infoPanel.imagesLabel")}</span>
 			<span className="text-xs font-semibold text-accent tabular-nums">{media.length}</span>
 		</button>
 	);

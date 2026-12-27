@@ -13,6 +13,8 @@ export interface ReplyFiles {
 	readImage(src: string): Promise<{ dataUrl: string; version?: string } | null>;
 	/** A stream link for a video or audio file in the worktree; rejects for anything else. */
 	mediaUrl(src: string): Promise<{ url: string; version?: string }>;
+	/** Names a 3D model in the worktree; null for anything else. */
+	findModel(src: string): Promise<{ version: string } | null>;
 	/** Web addresses the reader chose to load: Streamdown draws a reply anew when it finishes, and the choice outlives that. */
 	asked: Set<string>;
 }
@@ -38,6 +40,7 @@ export function useReplyFiles(projectId: string, taskId: string): ReplyFiles {
 				reads.set(src, read);
 				return read;
 			},
+			findModel: (src) => api.request.findHarnessModel({ projectId, taskId, src }).catch(() => null),
 			mediaUrl: (src) =>
 				api.request.getHarnessMediaUrl({ projectId, taskId, src }).then((result) => {
 					if (!result) throw new Error("Not a playable file in this task's worktree");

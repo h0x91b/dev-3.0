@@ -90,6 +90,15 @@ const keymap = {
 	"keymap.shortcut.mediaZoomIn": "Visualizador de mídia: aumentar zoom",
 	"keymap.shortcut.mediaZoomOut": "Visualizador de mídia: diminuir zoom",
 	"keymap.shortcut.mediaZoomReset": "Visualizador de mídia: redefinir zoom",
+	"keymap.shortcut.modelViewFront": "Visualizador de mídia, modelo 3D, vista frente",
+	"keymap.shortcut.modelViewBack": "Visualizador de mídia, modelo 3D, vista trás",
+	"keymap.shortcut.modelViewLeft": "Visualizador de mídia, modelo 3D, vista esquerda",
+	"keymap.shortcut.modelViewRight": "Visualizador de mídia, modelo 3D, vista direita",
+	"keymap.shortcut.modelViewTop": "Visualizador de mídia, modelo 3D, vista topo",
+	"keymap.shortcut.modelViewBottom": "Visualizador de mídia, modelo 3D, vista base",
+	"keymap.shortcut.modelFit": "Visualizador de mídia, modelo 3D: ajustar à vista",
+	"keymap.shortcut.modelProjection": "Visualizador de mídia, modelo 3D: perspectiva / ortográfica",
+	"keymap.shortcut.modelOrbit": "Visualizador de mídia, modelo 3D: girar (com Alt, mover)",
 	"keymap.shortcut.mediaCompare": "Visualizador de mídia: comparar duas versões A/B (ligar / desligar)",
 	"keymap.shortcut.mediaCompareLayout": "Visualizador de mídia, comparando: lado a lado ↔ cortina",
 	"keymap.shortcut.mediaCompareSwap": "Visualizador de mídia, comparando: trocar A e B",
@@ -105,6 +114,7 @@ const keymap = {
 
 	// Why a shortcut cannot be rebound (Settings → Keyboard)
 	"keymap.fixed.digitFamily": "Uma única associação cobre nove teclas, então só pode mudar como um todo.",
+	"keymap.fixed.arrowFamily": "Um só atalho cobre as quatro setas, então ele só pode mudar por inteiro.",
 	"keymap.fixed.holdModifier": "Percorrer exige um modificador mantido pressionado, o que uma combinação simples não consegue expressar.",
 	"keymap.fixed.chordSequence": "Uma sequência de teclas pressionadas uma após a outra, não uma combinação.",
 	"keymap.fixed.reserved": "Reservado — é o jeito de sair de todo diálogo e modo.",

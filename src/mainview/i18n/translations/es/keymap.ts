@@ -87,6 +87,15 @@ const keymap = {
 	"keymap.shortcut.mediaZoomIn": "Visor de medios: acercar",
 	"keymap.shortcut.mediaZoomOut": "Visor de medios: alejar",
 	"keymap.shortcut.mediaZoomReset": "Visor de medios: restablecer zoom",
+	"keymap.shortcut.modelViewFront": "Visor de medios, modelo 3D, vista frente",
+	"keymap.shortcut.modelViewBack": "Visor de medios, modelo 3D, vista atrás",
+	"keymap.shortcut.modelViewLeft": "Visor de medios, modelo 3D, vista izquierda",
+	"keymap.shortcut.modelViewRight": "Visor de medios, modelo 3D, vista derecha",
+	"keymap.shortcut.modelViewTop": "Visor de medios, modelo 3D, vista arriba",
+	"keymap.shortcut.modelViewBottom": "Visor de medios, modelo 3D, vista abajo",
+	"keymap.shortcut.modelFit": "Visor de medios, modelo 3D: ajustar a la vista",
+	"keymap.shortcut.modelProjection": "Visor de medios, modelo 3D: perspectiva / ortográfica",
+	"keymap.shortcut.modelOrbit": "Visor de medios, modelo 3D: girar (con Alt, desplazar)",
 	"keymap.shortcut.mediaCompare": "Visor de medios: comparar dos versiones A/B (activar / desactivar)",
 	"keymap.shortcut.mediaCompareLayout": "Visor de medios, comparando: lado a lado ↔ cortinilla",
 	"keymap.shortcut.mediaCompareSwap": "Visor de medios, comparando: intercambiar A y B",
@@ -102,6 +111,7 @@ const keymap = {
 
 	// Por qué un atajo no se puede reasignar (Ajustes → Teclado)
 	"keymap.fixed.digitFamily": "Una asignación cubre nueve teclas, así que solo se mueve entera.",
+	"keymap.fixed.arrowFamily": "Una sola asignación cubre las cuatro flechas, así que solo puede moverse en conjunto.",
 	"keymap.fixed.holdModifier": "El ciclo necesita un modificador mantenido, algo que una combinación no expresa.",
 	"keymap.fixed.chordSequence": "Una secuencia de teclas una tras otra, no una combinación.",
 	"keymap.fixed.reserved": "Reservado: es la salida de cualquier diálogo o modo.",
