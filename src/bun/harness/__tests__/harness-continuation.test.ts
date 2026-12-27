@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canContinue, sessionStamp, worktreeIdentity } from "../continuation";
@@ -28,10 +28,18 @@ describe("conversation identity before a crash continuation", () => {
 		expect(saved({ ...reply, stopReason: "aborted" })()).toBe(false);
 	});
 
+	it("goes on when dev3 ended between a stored line and its point, not after a line cut in half", () => {
+		const check = saved(reply, result);
+		appendFileSync(join(cwd, "session.jsonl"), "\n{}\n");
+		expect(check({ leaf: "1" })).toBe(true);
+		appendFileSync(join(cwd, "session.jsonl"), '{"type":');
+		expect(check({ leaf: "1" })).toBe(false);
+	});
+
 	it("rejects changes to the branch, worktree or session file", () => {
 		const check = saved(reply);
 		expect(check({ entryId: "1" })).toBe(false);
-		expect(check({ leaf: "0" })).toBe(false);
+		expect(check({ leaf: "gone" })).toBe(false);
 		expect(check({ worktree: "other" })).toBe(false);
 		writeFileSync(join(cwd, "session.jsonl"), "changed");
 		expect(check()).toBe(false);

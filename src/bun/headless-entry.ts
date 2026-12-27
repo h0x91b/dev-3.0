@@ -1,5 +1,5 @@
 import { installAgentKillGuard } from "./agent-kill-guard";
-import { recordHarnessShutdown } from "./harness/run-turn";
+import { recordHarnessQuit } from "./harness/run-turn";
 import { noteHarnessQuit } from "./harness/harness-thread";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -663,7 +663,7 @@ function shutdown(signal: string): void {
 		return;
 	}
 	shuttingDown = true;
-	recordHarnessShutdown();
+	recordHarnessQuit();
 	noteHarnessQuit("app-quit");
 	log.info(`Received ${signal}, shutting down`);
 	stopAgentMessageLogWatches();

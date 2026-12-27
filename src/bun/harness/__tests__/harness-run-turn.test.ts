@@ -10,7 +10,7 @@ import { LOCK_FILE, LOCK_TOUCH_MS, markDev3HostThread } from "../lock";
 
 markDev3HostThread();
 import type { HarnessTurnRequest, HarnessTurnResult } from "../protocol";
-import { recordHarnessShutdown, runHarnessTaskTurn } from "../run-turn";
+import { recordHarnessQuit, runHarnessTaskTurn } from "../run-turn";
 
 const settled = (request: HarnessTurnRequest): HarnessTurnResult =>
 	({ runId: request.runId, outcome: "settled", piVersion: "1.7.0" }) as HarnessTurnResult;
@@ -38,18 +38,18 @@ afterEach(() => {
 });
 
 describe("runHarnessTaskTurn", () => {
-	it("records an intentional shutdown before the worker returns and drops the reservation afterwards", async () => {
+	it("records a quit before the worker returns and drops the reservation afterwards", async () => {
 		setOwnHarnessEnabled(true);
 		const { worker } = fakeWorker(async (request) => {
-			recordHarnessShutdown();
+			recordHarnessQuit();
 			return settled(request);
 		});
 		const { dir, turn } = setup(worker);
 		const { runId } = await runHarnessTaskTurn(turn);
-		recordHarnessShutdown();
+		recordHarnessQuit();
 		expect(readLedger(dir)).toMatchObject([
 			{ type: "run-start", runId },
-			{ type: "recovery", runId, state: "shutdown" },
+			{ type: "recovery", runId, state: "quit" },
 			{ type: "run-end", runId },
 		]);
 	});

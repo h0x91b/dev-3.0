@@ -1,5 +1,7 @@
 # Continue interrupted work with a message, not a replay
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/quit-turns-go-on.md`: a run that already went on goes on again after a quit, and up to three times after a crash of dev3.
+
 Superseded in part on 2026-12-26 by `decisions/2026/12/26/resume-after-a-harness-crash.md`: a worker lost in a running dev3 continues too.
 
 ## Context

@@ -9,7 +9,7 @@ import { changedSession, completeBatch, dropOldCompactRequest, PLANNED_RESUME, p
 import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { beforeFailedRequests, canContinue, CONTINUATION_MESSAGE, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
+import { beforeFailedRequests, canContinue, continuationMessage, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
@@ -459,6 +459,8 @@ export function startHarnessTurn(
 	};
 	/** Set once the turn can note where a crash may continue from. */
 	let stamped: () => void = () => {};
+	/** A `partial` mark revokes the point before it: notes where the session stands once more. */
+	let revoked: () => void = () => {};
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
 	let sessionHeaderVersion: number | undefined;
@@ -592,8 +594,10 @@ export function startHarnessTurn(
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
 			? (calls) => {
-					// Approval waits inside message_end, before pi appends the new batch. Revoke the earlier safe point now.
+					// Approval waits inside message_end, before pi appends the new batch: cut off here, none of it ran, and the
+					// agent asks again.
 					mark("partial");
+					revoked();
 					// A subagent's idle deadline pauses while it waits for the user, queued or asked (review 2674 N2).
 					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
 					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
@@ -1266,12 +1270,13 @@ export function startHarnessTurn(
 			return true;
 		};
 		let retryPending = false;
-		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
-		let pointUser = request.planned?.crashBoundary?.entryId;
+		const earlier = request.planned?.crashBoundary ?? request.continuation;
+		const delivered = [...(earlier?.steers ?? [])];
+		let pointUser = earlier?.entryId;
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted || ended()) return;
+			if (!request.worktreeIdentity || parked || cancel.signal.aborted || ended()) return;
 			// pi can take early steers before the very first stream delta.
 			if (!pointUser) {
 				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");
@@ -1291,7 +1296,11 @@ export function startHarnessTurn(
 		// The stamp moves the leaf and the file past the point the last batch noted, so that point is noted again. Never the
 		// first one of a run, nor one for a steer the model has not answered: those wait for the reply, as before.
 		stamped = () => {
-			if ((lastLeaf || request.planned?.crashBoundary) && !steerPendingPoint) checkpointBoundary();
+			if ((lastLeaf || earlier) && !steerPendingPoint) checkpointBoundary();
+		};
+		revoked = () => {
+			lastLeaf = undefined;
+			checkpointBoundary();
 		};
 		/** dev3's own skill text is on its way into the session: pi stores it after its event, so the next one lists it. */
 		let skillsArrive = false;
@@ -1342,12 +1351,16 @@ export function startHarnessTurn(
 				mark("waiting", Number(projected.attempt), Date.now() + event.delayMs);
 				retryPending = true;
 				endBackoff = quiet.hold();
+				// pi takes the failed reply out of the context right after this event.
+				queueMicrotask(checkpointBoundary);
 			}
+			// Our own note to go on is stored right after its event, too.
+			if (event.type === "message_end" && event.message.role === "custom" && request.continuation) queueMicrotask(checkpointBoundary);
 			const streamed = event.type === "message_update" && "delta" in event.assistantMessageEvent && !!event.assistantMessageEvent.delta;
 			if (!partial && (streamed || event.type === "tool_execution_start")) {
 				partial = true;
 				mark("partial");
-				if (streamed) checkpointBoundary();
+				if (streamed) revoked();
 			}
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
@@ -1451,7 +1464,7 @@ export function startHarnessTurn(
 			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
-			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
+			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch()), display: true }, { triggerTurn: true });
 		} else if (goOn) {
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
 			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : goOnNote(sessionManager.getBranch()), { triggerTurn: true });

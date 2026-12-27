@@ -1,5 +1,7 @@
 # After a crash every turn goes on, whoever started it
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/quit-turns-go-on.md`: a quit counts too, more than one try, and a prompt with a resized image goes on.
+
 Supersedes in part `decisions/2026/12/21/harness-inbox-crash-provenance.md`.
 
 ## Context

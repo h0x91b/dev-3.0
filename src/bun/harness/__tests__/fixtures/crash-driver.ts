@@ -23,7 +23,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped", "approved", "denied", "unheard"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "unsigned-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "worker-lost-twice", "images-small", "images-large", "images-stopped", "approved", "denied", "unheard", "quits"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
 /** The worker dies in a dev3 that goes on. */
@@ -37,6 +37,8 @@ const hasImages = (scenario: Scenario) => scenario.startsWith("images-");
 const isDecided = (scenario: Scenario) => scenario === "approved" || scenario === "denied";
 /** A task's launch prompt from the queue, and dev3 dies before the model's first word. */
 const isUnheard = (scenario: Scenario) => scenario === "unheard";
+/** The user quits dev3 again and again in the middle of one turn, more often than a failing turn is tried. */
+const QUITS = 5;
 const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
 const steered = (scenario: Scenario) => scenario === "steer" || scenario === "reminder-taken";
 
@@ -195,7 +197,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		if (large) assert.ok(String(read[0]).startsWith("data:image/") && read[0] !== read[1]);
 		else assert.equal(read[0], `data:image/png;base64,${pictures[0].data}`);
 
-		const goesOn = phase === "recover" && scenario === "images-small";
+		const goesOn = phase === "recover" && scenario !== "images-stopped";
 		if (phase === "recover") {
 			assert.equal(before.length, 1);
 			assert.equal(latestRun(readLedger(data))?.start.inbox?.length, 2);
@@ -214,8 +216,21 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.equal(starts(), 2);
 		const after = userLines();
 		assert.equal(after[0], original);
-		assert.equal(after.length, large ? 2 : 1);
+		assert.equal(after.length, scenario === "images-stopped" ? 2 : 1);
 		assert.equal(after.filter(line => line.includes(prompt)).length, 1);
+	};
+	const quitHost = async (phase: string) => {
+		const { recordHarnessQuit } = await import("../../run-turn");
+		process.on("SIGTERM", () => {
+			recordHarnessQuit();
+			process.kill(process.pid, "SIGKILL");
+		});
+		if (phase === "send") await conversations.send(project, task, prompt);
+		else assert.equal(await conversations.recoverAtBoot(project, task), phase !== "reopen");
+		// The parent asks for the quit inside a model call.
+		if (phase === "send" || phase === "quit") await new Promise(() => {});
+		if (phase === "recover") assert.equal(await ended.promise, "settled");
+		assert.equal(readLedger(data).filter(r => r.type === "run-start").length, QUITS + 1);
 	};
 	const decidedHost = async (phase: string) => {
 		if (phase === "send" && isUnheard(scenario)) {
@@ -245,6 +260,10 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		}
 		if (isDecided(scenario) || isUnheard(scenario)) {
 			await decidedHost(phase);
+			return;
+		}
+		if (scenario === "quits") {
+			await quitHost(phase);
 			return;
 		}
 		if (hasImages(scenario)) {
@@ -290,7 +309,8 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			assert.ok(!latestRun(before)?.end);
 			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || steered(scenario) ? 2 : 1);
 		}
-		const expected = phase === "recover";
+		const again = scenario === "second-crash" && phase === "reopen";
+		const expected = phase === "recover" || again;
 		if (rpc) await rpc.drainHarnessInbox(ids, true);
 		else assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
@@ -309,16 +329,12 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.equal(typeof content === "string" ? content : content[0].text,
 			scenario === "mixed" ? "peer context\n\n" + sent : scenario === "queued" ? composePrompt(sent, attachments.pastes).prompt : sent);
 		assert.equal(users[0].id, original.find(e => e.message?.role === "user")?.id);
-		assert.equal(rows.filter(e => e.type === "custom_message" && e.customType === "dev3-crash-continuation").length, 1);
+		assert.equal(rows.filter(e => e.type === "custom_message" && e.customType === "dev3-crash-continuation").length, again ? 2 : 1);
 		const records = readLedger(data);
-		assert.equal(records.filter(r => r.type === "run-start").length, 2);
-		if (scenario === "second-crash") {
-			assert.equal((await conversations.conversation(project, task)).recovery?.action, "review");
-		} else {
-			assert.equal(latestRun(records)?.end?.outcome, "settled");
-			assert.ok(rows.some(e => e.message?.role === "assistant" && e.message.content[0]?.text === "finished without replay"));
-			assert.ok(!existsSync(join(data, LOCK_FILE)));
-		}
+		assert.equal(records.filter(r => r.type === "run-start").length, again ? 3 : 2);
+		assert.equal(latestRun(records)?.end?.outcome, "settled");
+		assert.ok(rows.some(e => e.message?.role === "assistant" && e.message.content[0]?.text === "finished without replay"));
+		assert.ok(!existsSync(join(data, LOCK_FILE)));
 		if (task.id !== "task") assert.equal(readLedger(harnessTaskDataDir(dev3Home, project, "task")).length, 0);
 	} finally {
 		await worker.terminate();
@@ -345,6 +361,12 @@ async function prove(root: string, scenario: Scenario) {
 	const beforeCrash = ambiguous ? 1 : recheck || steered(scenario) ? 3 : 2;
 	const fake = startFakeOpenAI({ async bashReply(n) {
 		if (isUnheard(scenario)) {
+			blocked.resolve();
+			await release.promise;
+			return null;
+		}
+		if (scenario === "quits" && n > 1) {
+			if (n > QUITS + 1) return null;
 			blocked.resolve();
 			await release.promise;
 			return null;
@@ -392,8 +414,33 @@ async function prove(root: string, scenario: Scenario) {
 			assert.equal(wire.join("").split("peer context").length, 2);
 			assert.equal(wire.join("").split('"image_url":{').length, 3);
 			assert.equal(wire.join("").split(readFileSync(join(dir, "second.png")).toString("base64")).length, 2);
-			assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, scenario === "images-small" ? 1 : 0);
+			assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task")).length, scenario === "images-stopped" ? 0 : 1);
 			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, one side effect, the request and both images once`);
+			return;
+		}
+		if (scenario === "quits") {
+			for (const phase of ["send", ...Array(QUITS - 1).fill("quit"), "recover", "reopen"]) {
+				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
+					cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
+				});
+				const timer = setTimeout(() => proc.kill("SIGKILL"), 45_000);
+				const quits = phase === "send" || phase === "quit";
+				if (quits) {
+					await Promise.race([blocked.promise, proc.exited.then(code => assert.fail(`Host exited before barrier: ${code}`))]);
+					proc.kill("SIGTERM");
+				}
+				const code = await proc.exited;
+				clearTimeout(timer);
+				if (quits) {
+					release.resolve();
+					blocked = Promise.withResolvers<void>();
+					release = Promise.withResolvers<void>();
+				} else assert.equal(code, 0, `${scenario}: ${phase} failed`);
+				assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
+			}
+			assert.equal(fake.requests.length, QUITS + 2);
+			assert.equal(fake.requests[fake.requests.length - 1].raw.filter(line => line.includes(prompt)).length, 1);
+			console.log(`PASS ${scenario}: went on by itself after each of ${QUITS} quits, one side effect`);
 			return;
 		}
 		if (isDecided(scenario) || isUnheard(scenario)) {
@@ -465,11 +512,11 @@ async function prove(root: string, scenario: Scenario) {
 				clearTimeout(timer);
 			}
 			assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
-			assert.equal(fake.requests.length, beforeCrash + (phase === "send" ? 0 : ambiguous || recheck ? 2 : 1));
+			assert.equal(fake.requests.length, beforeCrash + (phase === "send" ? 0 : ambiguous || recheck || (scenario === "second-crash" && phase === "reopen") ? 2 : 1));
 			if (phase !== "send") {
 				const wire = fake.requests[beforeCrash].raw;
 				assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
-				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, 1);
+				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task")).length, 1);
 				if (scenario === "queued" || scenario === "steer") {
 					assert.equal(wire.join("").split(png).length, 2);
 					assert.equal(wire.join("").split("pasted context").length, 2);

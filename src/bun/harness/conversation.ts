@@ -3466,7 +3466,9 @@ export class HarnessConversations {
 			this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", retrying: true }));
 			return false;
 		}
-		if (!latest?.start.checkpoint || latest.end || latest.marked("cancelled") || latest.marked("shutdown")) return false;
+		// dev3 may have ended between the worker's death and the try that follows it.
+		const lost = latest?.end?.outcome === "interrupted" && !latest.end.stoppedBy;
+		if (!latest?.start.checkpoint || (latest.end && !lost) || latest.marked("cancelled")) return false;
 		return this.retry(project, task, latest.start.runId, true).catch((error) => {
 			if (error instanceof HarnessPaymentQuestionError) return false;
 			throw error;
@@ -3514,7 +3516,7 @@ export class HarnessConversations {
 		entry.goOn = options.goOn;
 		entry.planned = options.planned;
 		// The click's own prompt is kept too: a crash must not make the user click again.
-		if ((newMessage && !edit) || approval) entry.input = { text: typed, images, pastes, ...(options.composed ? { composed: options.composed } : {}) };
+		if (newMessage || approval) entry.input = { text: typed, images, pastes, ...(options.composed ? { composed: options.composed } : {}) };
 		if (!compact && !options.planned && !options.goOn && !options.retry?.entryId && !options.retry?.continuation) {
 			entry.shown = { text: clipPrompt(pieces ? typed : prompt), at: new Date().toISOString(), ...(parts ? { parts: parts.map(clipPart) } : {}), ...(images.length ? { images: images.length } : {}), ...(edit ? { replaces: edit.entryId } : {}) };
 		}
