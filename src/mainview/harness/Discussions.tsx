@@ -21,6 +21,8 @@ const STREAM = '[data-testid="harness-stream"]';
 /** The id a discussion not sent yet goes by in the layout. */
 const NEW = "new";
 const MEASURE_REM = 48;
+/** On the stream while cards stand in its margin: a reply then has one column of prose, however wide the pane (`reply-layout.css`). */
+const CARDS_BESIDE_ATTR = "data-cards-beside";
 /** The lane markers sit in where the text reaches the chat's edge. */
 const LANE = 34;
 const MARKER = 26;
@@ -125,6 +127,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const now = itemsRef.current;
 		if (!scroller || !stream || (now.length === 0 && !anyOpenRef.current) || !stream.clientWidth) {
 			applyStyles(new Map());
+			stream?.removeAttribute(CARDS_BESIDE_ATTR);
 			found.current.clear();
 			setLayout((current) => (current === NOWHERE ? current : NOWHERE));
 			return;
@@ -152,6 +155,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const measured = MEASURE_REM * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 		const reserve = margin && anyOpenRef.current;
 		const textRight = left + gutter + Math.min(measured, (reserve ? width - CARD_WIDTH - CARD_GAP : width) - gutter);
+		stream.toggleAttribute(CARDS_BESIDE_ATTR, reserve);
 		if (reserve) give(stream, { paddingInlineEnd: `${Math.round(left + width - textRight + pad)}px` });
 		const tight = !margin && width - gutter < measured + LANE;
 		const boxes = places.map((item) => {
