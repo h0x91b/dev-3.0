@@ -1041,7 +1041,8 @@ export class SubagentDesk {
 				void this.finish(child, unstarted(child.id, "aborted"));
 				continue;
 			}
-			// It worked before it waited: what it did, spent and left running counts.
+			// It worked before it waited: what it did, spent and left running counts. No restart may cut that short.
+			child.lease ??= child.chat.lease();
 			dropRunningSubagent(child.chat.dir, child.request.sessionId);
 			void this.endCommands(child).then(() => this.whole(child, unstarted(child.id, "aborted"))).then((result) => this.finish(child, result));
 		}

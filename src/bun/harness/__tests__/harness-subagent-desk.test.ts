@@ -199,7 +199,7 @@ it("asks for no second AWS sign-in when dev3 restarts before the child is back a
 });
 
 it("ends a child stopped while it waits for AWS with what it did, only after its commands", async () => {
-	const { desk, launch, chat, turns, tick, ends } = setup();
+	const { desk, launch, chat, turns, tick, ends, leases } = setup();
 	let ended!: () => void;
 	const scope = { ...chat(), awsSessionEnded: () => {}, commands: { call: vi.fn(), end: () => new Promise<void>((resolve) => (ended = resolve)) } };
 	launch("bedrock", {}, { chat: scope, from: parent({ cwd: dir }) });
@@ -218,8 +218,10 @@ it("ends a child stopped while it waits for AWS with what it did, only after its
 	expect(desk.stop(scope.key, "user-aborted")).toBe(1);
 	await tick();
 	expect(ends()).toEqual([]);
+	expect(leases.out).toBe(1);
 	ended();
 	await desk.settled(scope.key);
+	expect(leases.out).toBe(0);
 	expect(ends().map(({ details }) => [details.outcome, details.stopCause, details.sessionFile])).toEqual([["aborted", "user-aborted", `subagents/qa_${sessionId}.jsonl`]]);
 	expect(readFileSync(join(dir, "subagents", `${sessionId}.answer.md`), "utf8")).toBe("found it");
 });
