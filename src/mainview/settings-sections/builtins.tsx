@@ -265,6 +265,7 @@ function BuiltinSystemSection() {
 			onUpdateChannelChange={s.handleUpdateChannelChange}
 			onRemoteTunnelChange={s.handleRemoteTunnelChange}
 			onRemotePortChange={s.handleRemotePortChange}
+			onLocalNetworkAccessToggle={s.handleLocalNetworkAccessToggle}
 			onRemoteSilentUpdateToggle={s.handleRemoteSilentUpdateToggle}
 			onRemoteConfirmTabCloseToggle={s.handleRemoteConfirmTabCloseToggle}
 			onRemoteAutoFullscreenToggle={s.handleRemoteAutoFullscreenToggle}

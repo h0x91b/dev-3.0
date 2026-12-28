@@ -20,6 +20,7 @@ export default function SystemSettingsSection({
 	onUpdateChannelChange,
 	onRemoteTunnelChange,
 	onRemotePortChange,
+	onLocalNetworkAccessToggle,
 	onRemoteSilentUpdateToggle,
 	onRemoteConfirmTabCloseToggle,
 	onRemoteAutoFullscreenToggle,
@@ -38,6 +39,7 @@ export default function SystemSettingsSection({
 	onUpdateChannelChange: (channel: UpdateChannel) => void;
 	onRemoteTunnelChange: (tunnel: RemoteTunnelSettings | undefined) => void;
 	onRemotePortChange: (port: number | undefined) => void;
+	onLocalNetworkAccessToggle: (enabled: boolean) => void;
 	onRemoteSilentUpdateToggle: (enabled: boolean) => void;
 	onRemoteConfirmTabCloseToggle: (enabled: boolean) => void;
 	onRemoteAutoFullscreenToggle: (enabled: boolean) => void;
@@ -87,6 +89,28 @@ export default function SystemSettingsSection({
 			{/* Not a setting, so no registry entry: a status that only exists while
 			    remote access is down, sitting above the controls that fix it. */}
 			<RemoteAccessDownNotice status={remoteAccessStatus} onRetry={retryRemoteAccess} />
+
+			<SettingsEntry anchor="local-network-access">
+				<div>
+					<p className="block text-fg text-sm font-semibold mb-2">
+						{t("settings.localNetworkAccess")}
+					</p>
+					<p className="text-fg-3 text-sm mb-3">
+						{t("settings.localNetworkAccessDesc")}
+					</p>
+					<SettingsToggle
+						checked={globalSettings.localNetworkAccess !== false}
+						disabled={remoteAccessStatus?.localNetwork === "flags"}
+						ariaLabel={t("settings.localNetworkAccess")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onLocalNetworkAccessToggle(globalSettings.localNetworkAccess === false)}
+					/>
+					{remoteAccessStatus?.localNetwork === "flags" ? (
+						<p className="text-fg-muted text-xs mt-2">{t("settings.localNetworkAccessFlags")}</p>
+					) : null}
+				</div>
+			</SettingsEntry>
 
 			<SettingsEntry anchor="remote-tunnel">
 				<div>

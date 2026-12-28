@@ -2,7 +2,8 @@
  * Remote Access Server.
  *
  * A single HTTP + WebSocket server on 0.0.0.0:random that serves the full UI
- * to any browser on the local network. Replaces the previous browser-rpc-server.
+ * to any browser on the local network (loopback only when the desktop switch or
+ * `--host` says so). Replaces the previous browser-rpc-server.
  *
  * Features:
  *   - Static file serving (built Vite assets from dist/)
@@ -34,7 +35,7 @@ import { getCurrentUiTheme } from "./theme-state";
 import { clampBeigeTone, type BeigeTone } from "../shared/beige-palette";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { buildSignInLink } from "../shared/remote-sign-in-link";
-import { isLoopbackListen, resolveListenHost } from "./remote-listen-host";
+import { isLoopbackListen, resolveDesktopListenHost, resolveListenHost } from "./remote-listen-host";
 import { ptyWsUrl } from "./pty-server-access";
 import { SHARED_MEDIA_ROUTE, serveSharedMedia } from "./shared-media-stream";
 import { FILE_LINK_ROUTE, serveFileLink } from "./file-links";
@@ -702,6 +703,9 @@ async function proxyHttpToLocalhost(req: Request, port: number, rest: string, se
 }
 
 let serverPort = 0;
+/** The address really bound, which every advertised URL follows. Null until a first start. */
+let boundHost: string | null = null;
+let activeServer: { stop(closeActiveConnections?: boolean): Promise<void> } | null = null;
 
 interface StartOptions {
 	rpcHandler: RpcRequestHandler;
@@ -753,7 +757,10 @@ export function resolveListenPort(): number {
 	return n;
 }
 
-export async function startRemoteAccessServer(options: StartOptions): Promise<void> {
+export async function startRemoteAccessServer(
+	options: StartOptions,
+	bind: { host?: string; port?: number } = {},
+): Promise<void> {
 	assertStaticCodeStrongEnough();
 	await initSecret();
 	requestHandler = options.rpcHandler;
@@ -762,9 +769,10 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 	qrConsumedCallback = options.onQrTokenConsumed ?? null;
 	lastRpcClientGoneCallback = options.onLastRpcClientGone ?? null;
 
-	const requestedPort = resolveListenPort();
+	const requestedPort = bind.port ?? resolveListenPort();
+	const listenHost = bind.host ?? resolveListenHost(); // 0.0.0.0 unless pinned via DEV3_REMOTE_HOST
 	const server = Bun.serve<WsData>({
-		hostname: resolveListenHost(), // 0.0.0.0 unless pinned via DEV3_REMOTE_HOST
+		hostname: listenHost,
 		port: requestedPort, // 0 = random, otherwise pinned via DEV3_REMOTE_PORT
 		async fetch(req, server) {
 			const url = new URL(req.url);
@@ -1003,8 +1011,10 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 		},
 	});
 
+	activeServer = server;
+	boundHost = listenHost;
 	serverPort = server.port ?? 0;
-	log.info(`Remote access server running on port ${serverPort}`);
+	log.info(`Remote access server running on port ${serverPort}`, { host: listenHost });
 
 	// Print access URL to console
 	printAccessInfo();
@@ -1030,8 +1040,14 @@ export function setRemoteAccessStatusHook(hook: (status: RemoteAccessStatus) => 
 	statusHook = hook;
 }
 
+function localNetworkState(): RemoteAccessStatus["localNetwork"] {
+	// Only the desktop app starts guarded; `dev3 remote` obeys its own flags.
+	if (!lastStartOptions) return "flags";
+	return isLoopbackListen(boundHost ?? undefined) ? "off" : "on";
+}
+
 export function getRemoteAccessStatus(): RemoteAccessStatus {
-	return { running: serverPort !== 0, port: serverPort, failure: startFailure };
+	return { running: serverPort !== 0, port: serverPort, failure: startFailure, localNetwork: localNetworkState() };
 }
 
 /**
@@ -1042,11 +1058,13 @@ export function getRemoteAccessStatus(): RemoteAccessStatus {
  * on, because a pin exists precisely to keep an external URL or a Docker mapping
  * valid, and quietly moving it breaks that without saying so.
  */
-export async function startRemoteAccessServerGuarded(options: StartOptions): Promise<RemoteAccessStatus> {
+export async function startRemoteAccessServerGuarded(options: StartOptions, port?: number): Promise<RemoteAccessStatus> {
 	lastStartOptions = options;
-	const requestedPort = resolveListenPort();
+	const requestedPort = port ?? resolveListenPort();
+	const host = resolveDesktopListenHost(loadSettingsSync().localNetworkAccess);
+	boundHost = host;
 	try {
-		await startRemoteAccessServer(options);
+		await startRemoteAccessServer(options, { host, port: requestedPort });
 		startFailure = null;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
@@ -1070,9 +1088,37 @@ export async function retryRemoteAccessServer(): Promise<RemoteAccessStatus> {
 	return startRemoteAccessServerGuarded(lastStartOptions);
 }
 
+let networkSwitchQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Move the desktop app's listener to where the `localNetworkAccess` setting says, on
+ * the same port. A socket cannot change its address, so the old listener stops first and
+ * takes every connection with it. Only network devices stay out: local pages reconnect,
+ * and so do public-link sessions, whose tunnel runs here and dials loopback.
+ */
+export function applyLocalNetworkAccess(): Promise<RemoteAccessStatus> {
+	const run = async (): Promise<RemoteAccessStatus> => {
+		const options = lastStartOptions;
+		const host = resolveDesktopListenHost(loadSettingsSync().localNetworkAccess);
+		if (!options || host === boundHost) return getRemoteAccessStatus();
+		const port = serverPort;
+		const previous = activeServer;
+		activeServer = null;
+		serverPort = 0;
+		await previous?.stop(true);
+		log.info("Local network access changed, rebinding", { host, port });
+		return startRemoteAccessServerGuarded(options, port || undefined);
+	};
+	const result = networkSwitchQueue.then(run, run);
+	networkSwitchQueue = result.catch(() => {});
+	return result;
+}
+
 /** Test seam — module state survives between cases. */
 export function resetRemoteAccessStartState(): void {
 	lastStartOptions = null;
+	activeServer = null;
+	boundHost = null;
 	startFailure = null;
 	statusHook = null;
 	serverPort = 0;
@@ -1092,7 +1138,7 @@ export function getConnectedClientCount(): number {
  * While true, sleep prevention is forced on regardless of the user setting, and
  * the update toast refuses to run its auto-restart countdown.
  *
- * The LAN server itself is always listening, so "the server exists" can never be
+ * The server itself is always listening, so "the server exists" can never be
  * the signal — it would be permanently true. `starting` counts: the user has just
  * asked for the tunnel deliberately, and that is the state the header already
  * paints as remote-on.
@@ -1115,7 +1161,7 @@ export function pushToBrowserClients(name: string, payload: any): void {
 
 function getLocalIp(): string {
 	// A loopback bind is unreachable on any LAN address.
-	if (isLoopbackListen()) return "localhost";
+	if (isLoopbackListen(boundHost ?? undefined)) return "localhost";
 	const interfaces = networkInterfaces();
 	for (const name of Object.keys(interfaces)) {
 		for (const iface of (interfaces[name] ?? [])) {
@@ -1136,7 +1182,7 @@ function getLocalIp(): string {
 export function getLocalInterfaces(): RemoteNetInterface[] {
 	const out: RemoteNetInterface[] = [];
 	// Same spelling getLocalIp() advertises, so the picker's selected value is one of its options.
-	if (isLoopbackListen()) {
+	if (isLoopbackListen(boundHost ?? undefined)) {
 		return [{ name: "loopback", address: "localhost", internal: true }];
 	}
 	const interfaces = networkInterfaces();

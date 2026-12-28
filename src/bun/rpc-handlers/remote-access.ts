@@ -16,17 +16,17 @@ async function getRemoteAccessQR(params: { tunnel?: boolean; host?: string }): P
 	const tunnelProvider = resolveRemoteTunnelProvider().kind;
 	const tunnelState = getTunnelState();
 
+	const withoutAddress = () => ({
+		qrDataUrl: "", accessUrl: "", tunnelState: getTunnelState(), tunnelBinaryInstalled, tunnelProvider,
+		tunnelFailureReason: getMainTunnelFailureReason(), interfaces: getLocalInterfaces(),
+		selectedHost: resolveAccessHost(params?.host), staticCodeActive: getStaticCode() !== null,
+		signInLink: null, serverStatus,
+	});
+
 	// Nothing is listening, so there is nothing to tunnel to and no URL worth
 	// minting: a QR built on port 0 is a link that looks real and cannot work.
 	// The modal renders the failure instead and offers the way out.
-	if (!serverStatus.running) {
-		return {
-			qrDataUrl: "", accessUrl: "", tunnelState, tunnelBinaryInstalled, tunnelProvider,
-			tunnelFailureReason: getMainTunnelFailureReason(), interfaces: getLocalInterfaces(),
-			selectedHost: resolveAccessHost(params?.host), staticCodeActive: getStaticCode() !== null,
-			signInLink: null, serverStatus,
-		};
-	}
+	if (!serverStatus.running) return withoutAddress();
 
 	// Opening Remote Access is an explicit request to share the app, so the
 	// public tunnel is the default when cloudflared is available. Callers that
@@ -39,6 +39,9 @@ async function getRemoteAccessQR(params: { tunnel?: boolean; host?: string }): P
 			await new Promise<void>((resolve) => setTimeout(resolve, TUNNEL_DNS_SETTLE_DELAY_MS));
 		}
 	}
+
+	// Kept off the local network: without a public link no other device can use an address.
+	if (serverStatus.localNetwork === "off" && getTunnelState() !== "connected") return withoutAddress();
 
 	const host = params?.host;
 	const qrDataUrl = await generateQrDataUrl(host);

@@ -101,6 +101,7 @@ import KeyboardShortcutsModal, { type ShortcutsTab } from "./components/Keyboard
 import UpdatePopoverSimulatorModal from "./components/UpdatePopoverSimulatorModal";
 import RemoteAccessDialog from "./components/RemoteAccessDialog";
 import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
+import RemoteAccessLocalOnlyNotice from "./components/RemoteAccessLocalOnlyNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
@@ -3665,6 +3666,11 @@ function App() {
 		&& tunnelWanted
 		&& remoteQR.tunnelBinaryInstalled
 		&& (tunnelStarting || remoteQR.tunnelState === "starting");
+	const localNetworkOff = remoteQR?.serverStatus?.localNetwork === "off";
+	// The public link is then the only address another device can use.
+	const noRemoteAddress = localNetworkOff
+		&& !tunnelUrlPending
+		&& remoteQR.tunnelState !== "connected";
 	const remoteCopyLabel = qrConsumed
 		? "remote.copyUrl"
 		: remoteUrlCopyState === "copying"
@@ -3917,7 +3923,7 @@ function App() {
 					header={<h2 id="remote-access-dialog-title" className="text-fg text-lg font-semibold">{t("remote.title")}</h2>}
 					footer={remoteQR.serverStatus && !remoteQR.serverStatus.running ? undefined : (
 						<div className="flex items-center justify-center gap-2">
-							<button
+							{!noRemoteAddress && <button
 								type="button"
 								onClick={async () => {
 									if (qrConsumed || tunnelUrlPending || remoteUrlCopyState === "copying") return;
@@ -3956,7 +3962,7 @@ function App() {
 									</span>
 								)}
 								{t(remoteCopyLabel)}
-							</button>
+							</button>}
 							<button
 								type="button"
 								onClick={closeRemoteQR}
@@ -3981,6 +3987,8 @@ function App() {
 						</>
 					) : (
 					<>
+						{!noRemoteAddress && (
+						<>
 						<p className="text-fg-2 text-sm">{t("remote.subtitle")}</p>
 						<div className="flex justify-center relative">
 							{tunnelUrlPending ? (
@@ -4095,6 +4103,17 @@ function App() {
 								)}
 							</div>
 						)}
+						</>
+						)}
+
+						{localNetworkOff && (
+							<RemoteAccessLocalOnlyNotice
+								onOpenSettings={() => {
+									closeRemoteQR();
+									navigate({ screen: "settings", section: "system", anchor: "local-network-access" });
+								}}
+							/>
+						)}
 
 						{/* Tunnel toggle */}
 						<div className="bg-base rounded-lg p-3 text-left space-y-2">
@@ -4208,7 +4227,7 @@ function App() {
 										type="button"
 										data-testid="remote-stop-tunnel"
 										onClick={stopRemoteTunnel}
-										title={t("remote.stopTunnelHint")}
+										title={localNetworkOff ? undefined : t("remote.stopTunnelHint")}
 										className="ml-auto min-h-6 px-2 py-1.5 rounded-lg border border-edge text-fg-2 text-xs hover:text-fg hover:bg-elevated hover:border-edge-active transition-[color,background-color,border-color,transform] active:scale-[0.96]"
 									>
 										{t("remote.stopTunnel")}
