@@ -98,6 +98,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 	);
 	const total = liveContext(usage)?.tokens ?? null;
 	const cacheNote = !manifest ? null : total === null ? t("contextPanel.cacheNoteUnknown") : t("contextPanel.cacheNote", { tokens: formatTokens(total) });
+	const running = state.status === "ready" && runningRunIdOf(state.conversation, live) !== null;
 	const anchors = { skills: `${ids}-skills`, mcp: `${ids}-mcp`, rest: `${ids}-rest` };
 
 	if (loaded.status !== "ready") {
@@ -116,7 +117,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 	return (
 		<div className="harness-session h-full min-h-0 overflow-y-auto p-4 [container-type:inline-size]" data-testid="context-panel">
 			<div className="flex flex-col gap-3">
-				<PendingCard choices={choices} manifest={manifest} total={total} running={state.status === "ready" && runningRunIdOf(state.conversation, live) !== null} />
+				<PendingCard choices={choices} manifest={manifest} total={total} running={running} />
 				<div className="grid grid-cols-1 items-start gap-3 [@container(min-width:42rem)]:grid-cols-2">
 					<div className="flex min-w-0 flex-col gap-3">
 						{manifest ? (
@@ -138,7 +139,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 						<SkillsCard id={anchors.skills} items={skills} choices={choices} contextWindow={fullAt(model)?.tokens} foreign={foreign} cacheNote={cacheNote} taskId={taskId} />
 					</div>
 					<div className="flex min-w-0 flex-col gap-3">
-						<McpCard id={anchors.mcp} items={(manifest?.items ?? []).filter((item) => item.section === "mcp")} choices={choices} foreign={foreign} cacheNote={cacheNote} readKey={manifest?.runId ?? ""} />
+						<McpCard id={anchors.mcp} projectId={projectId} taskId={taskId} running={running} manifestAt={manifest ? Date.parse(manifest.at) : 0} items={(manifest?.items ?? []).filter((item) => item.section === "mcp")} choices={choices} foreign={foreign} readKey={manifest?.runId ?? ""} />
 						{manifest && (
 							<div id={anchors.rest} tabIndex={-1} className="flex scroll-mt-3 flex-col gap-3 outline-none">
 								<h3 className="px-1 pt-1 text-xs font-medium text-fg-2">{t("contextPanel.rest")}</h3>

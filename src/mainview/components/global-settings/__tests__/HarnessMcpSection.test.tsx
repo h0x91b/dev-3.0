@@ -14,9 +14,6 @@ vi.mock("../../../rpc", () => ({
 			approveHarnessMcpServer: vi.fn(),
 			disableHarnessMcpServer: vi.fn(),
 			removeHarnessMcpServer: vi.fn(),
-			listHarnessMcpImports: vi.fn(),
-			discoverHarnessMcpServers: vi.fn(),
-			importHarnessMcpServers: vi.fn(),
 			testHarnessMcpServer: vi.fn(),
 		},
 	},
@@ -40,7 +37,8 @@ function server(patch: Partial<HarnessMcpServerView> = {}): HarnessMcpServerView
 		env: [{ name: "API_KEY", refs: [], shown: SECRET_MASK, masked: true }, { name: "TOKEN", refs: ["GH_TOKEN"], shown: "${GH_TOKEN}", masked: false }],
 		hash: "hash-1",
 		state: "off",
-		source: { kind: "import", app: "claude-code", path: "~/.claude.json" },
+		apps: ["claude-code"],
+		source: { kind: "import", app: "claude-code", path: "~/.claude.json", edited: true },
 		problems: [],
 		...patch,
 	};
@@ -55,14 +53,14 @@ beforeEach(() => {
 	vi.mocked(isRemote).mockReturnValue(false);
 	vi.mocked(confirm).mockResolvedValue(true);
 	vi.mocked(api.request.listHarnessMcpServers).mockResolvedValue(overview([server()]));
-	vi.mocked(api.request.discoverHarnessMcpServers).mockResolvedValue({ found: [], unreadable: [] });
+	vi.mocked(api.request.approveHarnessMcpServer).mockResolvedValue(server({ state: "on" }));
+	vi.mocked(api.request.testHarnessMcpServer).mockResolvedValue({ ok: true, tools: [], durationMs: 1 });
 });
 
 describe("HarnessMcpSection", () => {
-	it("turns a server on only through the consent, which shows its source, exact command and variables masked", async () => {
+	it("turns on a server of the user's own only through the consent, which shows its source, exact command and variables masked", async () => {
 		render(<HarnessMcpSection t={t} />);
 		const row = await screen.findByTestId("harness-mcp-row-files");
-		expect(within(row).getByTestId("harness-mcp-state")).toHaveTextContent("harness.mcp.state.off");
 		fireEvent.click(within(row).getByRole("switch"));
 		expect(api.request.approveHarnessMcpServer).not.toHaveBeenCalled();
 		const dialog = await screen.findByTestId("harness-mcp-consent");
@@ -72,7 +70,20 @@ describe("HarnessMcpSection", () => {
 		expect(within(dialog).getByTestId("harness-mcp-consent-env")).toHaveTextContent('harness.mcp.consent.envBase:{"names":"PATH, HOME"}');
 		expect(document.activeElement).toBe(screen.getByTestId("harness-mcp-consent-cancel"));
 		fireEvent.click(screen.getByTestId("harness-mcp-consent-confirm"));
-		await waitFor(() => expect(api.request.approveHarnessMcpServer).toHaveBeenCalledWith({ name: "files", hash: "hash-1" }));
+		await waitFor(() => expect(api.request.approveHarnessMcpServer).toHaveBeenCalledWith({ name: "files", hash: "hash-1", reviewed: true }));
+	});
+
+	it("turns on a server another app has set up with the one click, then says it is not running", async () => {
+		const found = server({ found: "claude-code:files", trusted: true, source: { kind: "import", app: "claude-code", path: "~/.claude.json", name: "files" } });
+		vi.mocked(api.request.listHarnessMcpServers).mockResolvedValueOnce(overview([found])).mockResolvedValue(overview([{ ...found, found: undefined, state: "on" }]));
+		vi.mocked(api.request.testHarnessMcpServer).mockResolvedValue({ ok: false, offline: true, error: "refused", durationMs: 4 });
+		render(<HarnessMcpSection t={t} />);
+		const row = await screen.findByTestId("harness-mcp-row-files");
+		expect(api.request.testHarnessMcpServer).not.toHaveBeenCalled();
+		fireEvent.click(within(row).getByRole("switch"));
+		expect(await screen.findByTestId("harness-mcp-test-result")).toHaveTextContent("contextPanel.mcp.offline");
+		expect(api.request.approveHarnessMcpServer).toHaveBeenCalledWith({ name: "files", hash: "hash-1", found: "claude-code:files" });
+		expect(screen.queryByTestId("harness-mcp-consent")).not.toBeInTheDocument();
 	});
 
 	it("switches an approved server off without a dialog, and tests it on request", async () => {
@@ -103,7 +114,6 @@ describe("HarnessMcpSection", () => {
 		const offRow = await screen.findByTestId("harness-mcp-row-files");
 		expect(within(offRow).getByRole("switch")).toHaveAttribute("tabindex", "-1");
 		expect(screen.queryByTestId("harness-mcp-add")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("harness-mcp-import")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("harness-mcp-edit")).not.toBeInTheDocument();
 		expect(screen.getByTestId("harness-mcp-remote")).toBeInTheDocument();
 		const onRow = screen.getByTestId("harness-mcp-row-web");

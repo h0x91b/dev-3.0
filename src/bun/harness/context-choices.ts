@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changeContextChoices, type HarnessContextChange, type HarnessContextChoices, type HarnessContextChoicesState, NO_CONTEXT_CHOICES, parseContextChoices } from "../../shared/harness-context-choices";
+import { changeContextChoices, type HarnessContextChange, type HarnessContextChoices, type HarnessContextChoicesState, loadContextServer, NO_CONTEXT_CHOICES, parseContextChoices } from "../../shared/harness-context-choices";
 import { atomicWriteFile } from "../atomic-write";
 import { withFileLock } from "../file-lock";
 
@@ -33,6 +33,8 @@ async function update(dir: string, change: (state: HarnessContextChoicesState) =
 }
 
 export const saveContextChange = (dir: string, change: HarnessContextChange): Promise<HarnessContextChoicesState> => update(dir, (state) => changeContextChoices(state, change, randomUUID()));
+
+export const saveServerLoad = (dir: string, server: string, approval: string): Promise<HarnessContextChoicesState> => update(dir, (state) => loadContextServer(state, server, approval));
 
 /** A message went out with `sent`; a click made since then still waits. */
 export const markChoicesApplied = (dir: string, sent: HarnessContextChoices): Promise<HarnessContextChoicesState> => update(dir, ({ chosen }) => ({ chosen, applied: sent }));

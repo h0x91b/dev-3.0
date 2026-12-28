@@ -9,10 +9,14 @@ vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
 /** `harness-task-env.test.ts` covers how the folder is resolved; here only that the list reads the one it names. */
 vi.mock("../harness-task-env", () => ({ harnessClaudeDir: vi.fn(async (_project: unknown, _task: unknown, _worktree: string, home: string) => `${home}/.claude`) }));
 
+const approveForChat = vi.hoisted(() => vi.fn());
+vi.mock("../harness/mcp-store", () => ({ harnessMcpStore: () => ({ approveForChat }) }));
+
 import * as data from "../data";
 import { writeSkill } from "../harness/__tests__/fixtures/skill-tree";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
+import { runAsRemoteRpc } from "../rpc-origin";
 
 let scratch = "";
 let worktree = "";
@@ -49,5 +53,16 @@ describe("listHarnessSkills", () => {
 		expect(skills.map((skill) => [skill.name, skill.source])).toEqual([["ideation-2", "project"], ["video-x", "global"]]);
 		theTask({ foreignCode: true });
 		expect((await list({ foreignCode: false })).skills.map((skill) => skill.name)).toEqual(["video-x"]);
+	});
+});
+
+describe("loadHarnessMcpServer", () => {
+	const load = () => harnessConversationHandlers.loadHarnessMcpServer({ projectId: "p1", taskId: "t1", server: { name: "unreal", hash: "h", reviewed: true } });
+
+	it("gives no consent on someone else's code or from a remote session", async () => {
+		await expect(runAsRemoteRpc(load)).rejects.toThrow(/desktop app only/);
+		theTask({ foreignCode: true });
+		await expect(load()).rejects.toThrow(/someone else's code/);
+		expect(approveForChat).not.toHaveBeenCalled();
 	});
 });
