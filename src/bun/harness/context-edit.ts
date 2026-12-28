@@ -39,6 +39,7 @@ import type { RemovedDiscussions } from "./discussion-cleanup";
 import { isErased, type StoredEntry } from "./discussion-erase";
 import { type MeterMessage, tokens as short } from "./meter";
 import { RESPONSE_STYLE_MESSAGE_TYPE } from "../../shared/harness-response-style";
+import { isOldResultStub } from "./old-results";
 import type { SectionUse } from "./system-cut";
 import type { ExtensionFactory } from "./turn";
 
@@ -738,6 +739,18 @@ function planResult(plan: ContextEditPlan, done: string | null, nothing: string)
 	return { content: [{ type: "text" as const, text: text.join("\n") }], details: done === null ? { refused: plan.refused } : { drafts: plan.drafts, freedTokens: plan.freedTokens, ...(plan.refused.length ? { refused: plan.refused } : {}) } };
 }
 
+/** Where every edit has the provider read the chat anew, one that frees less than this costs more than it saves. */
+export const MIN_FREED_TOKENS = 10_000;
+/** The share of the hard limit from which any room counts. */
+const NEAR_FULL = 0.9;
+
+/** Why this call's edits are not worth it on this model; null: queue them. Beside an edit already queued they are free. */
+export function tooSmallEdit(freed: number, pending: readonly unknown[], last: Pick<LastRequest, "model" | "total" | "full"> | null): string | null {
+	if (!last?.model.dropsReasoningAfterEdit || freed >= MIN_FREED_TOKENS || pending.length > 0) return null;
+	if (last.full !== null && last.total >= NEAR_FULL * last.full) return null;
+	return `Not done: this frees only ~${short(freed)} tokens, and on this model any edit makes the provider read the chat anew, which costs more. Put at least ${short(MIN_FREED_TOKENS)} into one call; if there is not that much to clear, carry on with your work without a cleanup.`;
+}
+
 /** What the skill lifecycle knows of the entries the context tools touch, by entry id with the skills' names. */
 export interface SkillTexts {
 	/** Pinned: `context_edit` leaves them alone. */
@@ -841,6 +854,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 				// A fold counts once, by its record: its message's edit is bookkeeping.
 				const count = plan.gone.length + plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
 				if (count === 0) return planResult(plan, null, "Nothing was edited:");
+				const small = tooSmallEdit(plan.freedTokens, pending, ledger.last);
+				if (small) return planResult({ ...plan, refused: [] }, null, small);
 				const inForce = skills.inForce(ctx);
 				const lost = new Set(plan.drafts.flatMap((draft) => (draft.type === "context_edit" && !refolded.has(draft.targetId) ? (inForce.get(draft.targetId) || []) : [])));
 				plan.notes.push(...[...lost].map(skillTaken));
@@ -876,6 +891,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			async execute(_toolCallId: string, params: TopicFoldRequest, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
 				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" }, ledger.last ?? undefined, skills.inForce(ctx));
 				if (plan.drafts.length === 0) return planResult(plan, null, "Nothing was folded:");
+				const small = tooSmallEdit(plan.freedTokens, pending, ledger.last);
+				if (small) return planResult({ ...plan, refused: [] }, null, small);
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
 				return planResult(plan, `Queued the fold of ${folded} messages (~${short(plan.freedTokens)} tokens to free, estimated). It takes effect from your next call: its meter line says what the context holds then, and how far the target is.`, "");
@@ -886,12 +903,12 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Read folded context",
 			exposure: "model-only",
 			description:
-				`Read back what you folded, word for word: a block (an image comes back as an image), a folded topic's list of messages, or one of those messages; at most ${READ_MAX_CHARS} characters a call.`,
+				`Read back what you folded, or an old result dev3 took out, word for word: a block (an image comes back as an image), a folded topic's list of messages, one of those messages, or the result; at most ${READ_MAX_CHARS} characters a call.`,
 			promptSnippet: "Read back a folded block's original by lines",
 			parameters: {
 				type: "object",
 				properties: {
-					id: { type: "string", description: "An id a fold marker names: <entry>/b1, <from>/topic, or a message id from a topic's list" },
+					id: { type: "string", description: "An id a marker names: <entry>/b1, <from>/topic, a message id from a topic's list, or an old result's id" },
 					offset: { type: "integer", minimum: 1, description: "The first line to read, from 1 (default 1)" },
 					limit: { type: "integer", minimum: 1, description: `How many lines (default ${READ_DEFAULT_LINES}, at most ${READ_MAX_LINES})` },
 				},
@@ -931,6 +948,8 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 		if (isErased(source as StoredEntry)) return { kind: "refused", text: `[${id}]: ${USER_REMOVED}.` };
 		return readLines(originalText(source), offset, limit, "message");
 	}
+	const shortened = view.byId.get(id);
+	if (shortened?.messages.length && isOldResultStub((shortened.messages[0] as { content?: unknown }).content)) return readLines(originalText(shortened.sourceEntry), offset, limit, "result");
 	const ref = parseBlockId(id);
 	const fold = ref && view.foldsOf(ref.entryId).find((candidate) => candidate.block.n === ref.n);
 	if (!ref || !fold) return { kind: "refused", text: `Only a folded block, a folded topic or one of its messages can be read, by an id a marker names: [${id}] is not one.` };

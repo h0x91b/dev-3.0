@@ -24,7 +24,7 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { chatTokens, confirmedTokens, type ProjectionEntry, type RequestLedger } from "./context-projection";
-import { briefLine, fullTokens, METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokenPoints, tokens as tokenWords } from "./meter";
+import { briefLine, fullTokens, METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, oldResultsToTakeOut, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokenPoints, tokens as tokenWords } from "./meter";
 import { countModel } from "./context-tokens";
 import { bringsResult, delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
@@ -1174,6 +1174,16 @@ export function startHarnessTurn(
 			choicesApplied = true;
 			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
 		};
+		/** After a pause that outlived the cache, old large results go before this message's first request reads the chat anew. */
+		const takeOldResultsOut = (live: AgentSession) => {
+			const { sessionManager: store, model } = live;
+			const kept = new Set([...skills.inForce(skillContext(live)).keys(), ...skills.held(skillContext(live)).keys()]);
+			const drafts = oldResultsToTakeOut(store.getBranch(), store.buildSessionProjection().entries as never, model, Date.now(), kept);
+			if (!drafts.length) return;
+			for (const { targetId, replacement } of drafts) live.sessionManager.appendContextEdit(targetId, replacement);
+			refreshContext(live);
+			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
+		};
 		let skillsSent = "";
 		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
@@ -1425,6 +1435,7 @@ export function startHarnessTurn(
 			applyContextChoices(session);
 			tools.applyChoices(sessionManager as never, request.contextChoices.tools);
 		}
+		if (!request.subagent && !request.compact && !request.planned && !request.continuation) takeOldResultsOut(session);
 		// After an edit: the branch it left may have loaded other tools. A parked call from before tools loaded on demand
 		// needs its tool declared once more to run.
 		const parkedMcp = (request.decision?.decision === "run" ? request.decision.calls : []).filter((call) => call.name.startsWith("mcp__") && !staleMcpCall(call, mcp?.launches ?? []));
