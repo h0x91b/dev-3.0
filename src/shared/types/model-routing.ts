@@ -76,7 +76,7 @@ export interface ModelCatalogView {
 		wireKey?: string;
 		baseUrl?: string;
 		/** Wire protocol of a `custom` endpoint; absent means OpenAI-shaped. */
-		apiFormat?: "openai" | "anthropic";
+		apiFormat?: "openai" | "anthropic" | "gemini";
 		/** Opt-in usage endpoint of a `custom` provider; absent means not tracked. */
 		usageSource?: "kimi-code";
 		hasKey: boolean;

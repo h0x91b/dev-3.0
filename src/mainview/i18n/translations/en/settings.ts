@@ -1128,6 +1128,7 @@ const settings = {
 	"connect.apiFormatLabel": "API format",
 	"connect.apiFormat.openai": "OpenAI-compatible",
 	"connect.apiFormat.anthropic": "Anthropic-compatible",
+	"connect.apiFormat.gemini": "Gemini-compatible",
 	"connect.apiFormatHint": "Which shape the endpoint expects. Either way the agent talks only to dev3's local proxy, which translates.",
 	"connect.baseUrlLabel": "Endpoint URL",
 	"connect.willAdd": "What you get right away",

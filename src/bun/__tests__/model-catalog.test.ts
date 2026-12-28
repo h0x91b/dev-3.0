@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODEX_PROVIDER_KEY, buildSidecarConfig, nativeModelIdForWireName, resolveModelRoleLaunch, validateCatalog, type ModelCatalog } from "../../shared/model-catalog";
+import { CODEX_PROVIDER_KEY, buildSidecarConfig, nativeModelIdForWireName, providerCannotListModels, resolveModelRoleLaunch, validateCatalog, type ModelCatalog } from "../../shared/model-catalog";
 
 /** A catalog with one key per provider kind the UI can offer. */
 function catalog(): ModelCatalog {
@@ -51,6 +51,28 @@ describe("buildSidecarConfig", () => {
 		expect(config.providers["custom-my-box"].network_config?.allow_private_network).toBe(true);
 		expect(config.providers.openai.network_config?.allow_private_network).toBeUndefined();
 		expect(config.providers.openrouter.network_config?.allow_private_network).toBeUndefined();
+	});
+
+	it("serves a Gemini-format endpoint through the sidecar's native Gemini provider, with the API version in its base URL and no listing", () => {
+		// Gemini's own shape keeps each tool call's thought signature; the OpenAI shape loses it on the way to Claude Code.
+		const base = catalog();
+		const gemini: ModelCatalog = {
+			providers: [
+				...base.providers,
+				{ id: "p-gw", kind: "custom", label: "GW", baseUrl: "https://gw.example.com/", apiFormat: "gemini" },
+				{ id: "p-gw2", kind: "custom", label: "GW Pinned", baseUrl: "https://gw.example.com/v1", apiFormat: "gemini" },
+			],
+			models: [...base.models, { id: "m-neon", providerId: "p-gw", name: "neon", modelId: "gemini-4-neon" }],
+		};
+		const config = buildSidecarConfig(gemini);
+		expect(config.providers["custom-gw"].custom_provider_config?.base_provider_type).toBe("gemini");
+		expect(config.providers["custom-gw"].custom_provider_config?.allowed_requests.list_models).toBe(false);
+		expect(config.providers["custom-gw"].network_config?.base_url).toBe("https://gw.example.com/v1beta");
+		// A version the user typed is theirs to choose, so it is not stripped as it is for the OpenAI shape.
+		expect(config.providers["custom-gw-pinned"].network_config?.base_url).toBe("https://gw.example.com/v1");
+		expect(config.providers["custom-my-box"].network_config?.base_url).toBe("https://llm.example.com");
+		expect(providerCannotListModels(gemini, "m-neon")).toBe(true);
+		expect(providerCannotListModels(gemini, "m-local")).toBe(false);
 	});
 
 	it("gates every provider behind one local session key, with absolute sqlite stores that log token counts, never bodies", () => {
