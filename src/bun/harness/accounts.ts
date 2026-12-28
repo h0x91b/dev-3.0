@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { codexLoginKey, parseCodexIdentity } from "../../shared/agent-accounts";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -185,18 +186,45 @@ type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | 
 
 /** The account's sign-ins, from its own auth.json; an owner the token does not name comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
-	const dir = harnessAccountDir(root, id);
-	return unchangedRead([join(dir, "auth.json"), join(dir, PROFILE_FILE)], () => readSignIns(dir)).map((signIn) => ({ ...signIn }));
+	return accountFiles(root, id).signIns.map((signIn) => ({ ...signIn }));
 }
 
-function readSignIns(dir: string): HarnessSignIn[] {
-	let signIns: HarnessSignIn[];
+/**
+ * Provider → which subscription its sign-in spends, for telling that a terminal agent's login spends the same one. Only
+ * where the provider named both the person and the organization or workspace: an email proves nothing. Host only, never sent on.
+ */
+export function harnessSubscriptionKeys(root: string, id: string): Readonly<Record<string, string>> {
+	return accountFiles(root, id).subscriptions;
+}
+
+interface AccountFiles {
+	signIns: HarnessSignIn[];
+	subscriptions: Record<string, string>;
+}
+
+function accountFiles(root: string, id: string): AccountFiles {
+	const dir = harnessAccountDir(root, id);
+	return unchangedRead([join(dir, "auth.json"), join(dir, PROFILE_FILE)], () => readAccountFiles(dir));
+}
+
+function readAccountFiles(dir: string): AccountFiles {
+	let auth: Record<string, { access?: unknown } | undefined>;
 	try {
-		signIns = parseHarnessSignIns(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")));
+		auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
 	} catch {
-		return [];
+		return { signIns: [], subscriptions: {} };
 	}
 	const looked = readProfiles(dir);
+	const signIns = readSignIns(dir, parseHarnessSignIns(auth), looked);
+	const oauth = (provider: string) => signIns.some((signIn) => signIn.provider === provider && signIn.type === "oauth");
+	const claude = oauth("anthropic") ? looked.anthropic?.subscription : null;
+	const access = auth?.["openai-codex"]?.access;
+	// The token itself names the workspace and the person, under the same claims as a terminal Codex login's.
+	const codex = oauth("openai-codex") && typeof access === "string" ? codexLoginKey(parseCodexIdentity({ tokens: { id_token: access } })) : null;
+	return { signIns, subscriptions: { ...(claude ? { anthropic: claude } : {}), ...(codex ? { "openai-codex": codex } : {}) } };
+}
+
+function readSignIns(dir: string, signIns: HarnessSignIn[], looked: ReturnType<typeof readProfiles>): HarnessSignIn[] {
 	return signIns.map((signIn) => {
 		if (signIn.type !== "oauth") return signIn;
 		const chatgpt = signIn.provider === "openai";
@@ -211,6 +239,15 @@ export function listHarnessAccounts(root: string = defaultHarnessAccountsRoot())
 	const registry = loadRegistry(root);
 	const accounts: HarnessAccountInfo[] = registry.accounts.map((entry) => ({ ...entry, signIns: readHarnessSignIns(root, entry.id) }));
 	return { accounts, defaultId: registry.defaultId };
+}
+
+/** The ids alone; none when the registry cannot be read. */
+export function registeredHarnessAccountIds(root: string = defaultHarnessAccountsRoot()): string[] {
+	try {
+		return loadRegistry(root).accounts.map(({ id }) => id);
+	} catch {
+		return [];
+	}
 }
 
 export function isRegisteredHarnessAccount(id: string, root: string = defaultHarnessAccountsRoot()): boolean {

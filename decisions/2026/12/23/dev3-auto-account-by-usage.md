@@ -1,5 +1,8 @@
 # dev3 Agent launches pick a model first, and Auto picks a subscription by its own measured usage
 
+> **Superseded in part on 2026-12-28** by [one-usage-figure-per-subscription](../28/one-usage-figure-per-subscription.md): a terminal agent's usage does count for
+> Auto where the subscription's own ids match. A matching label still proves nothing.
+
 > **Superseded in part** by [subagents-take-auto-by-default](../26/subagents-take-auto-by-default.md): a reading no longer
 > becomes unknown after 5 hours. Each window counts until its own reset. Only an account never measured is unknown.
 

@@ -211,15 +211,18 @@ function assess(
 	const { short, long } = classifyWindows(snap);
 	if (!short && !long) return { ...out, status: "no-limits" };
 
-	const ageHours = Math.max(0, now - snap.capturedAt) / 3_600_000;
-	const stale = now - snap.capturedAt > p.freshMs;
-	const shortReset = short?.resetsAt != null && short.resetsAt <= now;
+	// Each window has its own age: one of them can come from an older reading, or from another agent on the subscription.
+	const ageOf = (w: RateLimitWindow | null) => Math.max(0, now - (w?.measuredAt ?? snap.capturedAt));
+	const isReset = (w: RateLimitWindow) => w.expired === true || (w.resetsAt != null && w.resetsAt <= now);
+	const drift = (w: RateLimitWindow | null, perHour: number, cap: number) => (ageOf(w) > p.freshMs ? Math.min(cap, (perHour * ageOf(w)) / 3_600_000) : 0);
+	const stale = [short, long].some((w) => w && !isReset(w) && ageOf(w) > p.freshMs);
+	const shortReset = short != null && isReset(short);
 	// Eligibility reads the measured (drifted) usage; reservations only rank. A
 	// reservation is a guess that expires in minutes, so letting it make an account
 	// hot deferred a burst until a reset hours away. A short window the reading
 	// left out counts like one that rolled over, and still drifts while stale.
 	let shortMeasured = !short || shortReset ? p.resetFloor : short.usedPercent;
-	if (!shortReset && stale) shortMeasured += Math.min(p.staleShortCap, p.staleShortPpPerHour * ageHours);
+	if (!shortReset) shortMeasured += drift(short, p.staleShortPpPerHour, p.staleShortCap);
 	shortMeasured = Math.min(100, shortMeasured);
 	const shortEff = Math.min(100, shortMeasured + load.short);
 
@@ -228,9 +231,9 @@ function assess(
 	let tau = 1;
 	let weeklyResetsAt: number | null = null;
 	if (long) {
-		const longReset = long.resetsAt != null && long.resetsAt <= now;
+		const longReset = isReset(long);
 		weeklyMeasured = longReset ? p.resetFloor : long.usedPercent;
-		if (!longReset && stale) weeklyMeasured += Math.min(p.staleWeeklyCap, p.staleWeeklyPpPerHour * ageHours);
+		if (!longReset) weeklyMeasured += drift(long, p.staleWeeklyPpPerHour, p.staleWeeklyCap);
 		weeklyMeasured = Math.min(100, weeklyMeasured);
 		weeklyEff = Math.min(100, weeklyMeasured + load.weekly);
 		if (!longReset && long.resetsAt != null && long.windowMinutes) {

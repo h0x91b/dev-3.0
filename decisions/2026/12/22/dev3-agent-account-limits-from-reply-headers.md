@@ -1,5 +1,8 @@
 # dev3 Agent account limits come from reply headers and show in the composer
 
+> **Superseded in part on 2026-12-28** by [one-usage-figure-per-subscription](../28/one-usage-figure-per-subscription.md): the header, its menu and the terminal
+> agents' Auto do count these readings now, where the ids prove that both logins spend one subscription.
+
 ## Context
 
 The header's limit gauge reads Claude Code's status line and Codex session files. A dev3 Agent chat writes neither, so its account's 5-hour and 7-day limits showed nowhere.

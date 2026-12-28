@@ -40,10 +40,11 @@ function defaultDeps(): SignInDeps {
 		accountsChanged: (accountId) => {
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
 			forgetUsageReadings(accountId, deps.root);
+			// Before the push: the old owner's terminal figures must not show on the new sign-in.
+			relookUpOwners(accountId);
 			pushDev3AgentLimits();
 			getPushMessage()?.("harnessAccountsChanged", {});
 			void settleStockDefaultAgent();
-			relookUpOwners(accountId);
 		},
 	};
 }
@@ -81,7 +82,10 @@ async function fillMissingOwners(): Promise<void> {
 		return;
 	}
 	const added = await Promise.all(accounts.map((id) => fillProfiles(id, harnessAccountDir(deps.root, id), ownerLookups, fetchProfile)));
-	if (added.some(Boolean)) getPushMessage()?.("harnessAccountsChanged", {});
+	if (!added.some(Boolean)) return;
+	getPushMessage()?.("harnessAccountsChanged", {});
+	// Whose a sign-in is also says whether a terminal agent uses the same subscription.
+	pushDev3AgentLimits();
 }
 
 /** A sign-in landed: it may be another person's account, so its owners are looked up again. */

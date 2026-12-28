@@ -258,6 +258,8 @@ const dashboard = {
 	"rateLimits.defaultSwitched": "{label} es ahora la cuenta predeterminada para los nuevos lanzamientos",
 	"rateLimits.makeDefault": "Hacer que {label} sea la cuenta predeterminada",
 	"rateLimits.used": "usado",
+	"rateLimits.expired": "desconocido · se reinició hace {time}",
+	"rateLimits.expiredHint": "La ventana se reinició después de la última lectura y nadie la ha medido aún. Lo hará la próxima respuesta de esta suscripción.",
 	"rateLimits.percentUsed": "{percent}% usado",
 	"rateLimits.resetsIn": "se restablece en {time}",
 	"rateLimits.credits": "créditos: {balance}",

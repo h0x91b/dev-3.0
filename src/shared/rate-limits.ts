@@ -37,6 +37,8 @@ export interface RateLimitWindow {
 	/** Claude only: when the session that reported this window provably measured it (epoch ms).
 	 *  A retained window can be older than its snapshot's `capturedAt`. */
 	measuredAt?: number;
+	/** The window has reset since it was measured, so nobody knows how much of it is used now. `usedPercent` is then 0 and must not be shown. */
+	expired?: true;
 }
 
 export interface MonthlyCreditLimit {
@@ -118,7 +120,7 @@ export function isRateLimitSnapshotRecent(snapshot: AgentRateLimitSnapshot, nowM
 }
 
 /** Identity of the login behind a snapshot: managed account, pinned dir, or system. */
-export function rateLimitLoginKey(snapshot: AgentRateLimitSnapshot): string {
+export function rateLimitLoginKey(snapshot: Pick<AgentRateLimitSnapshot, "source" | "accountId" | "configDir" | "providerId">): string {
 	const base = `${snapshot.source}:${snapshot.accountId ?? "system"}`;
 	if (snapshot.providerId) return `${base}:provider:${snapshot.providerId}`;
 	return snapshot.configDir ? `${base}:dir:${snapshot.configDir}` : base;
@@ -211,12 +213,17 @@ export function newerRateLimitSnapshot(
 	return b.capturedAt > a.capturedAt ? b : a;
 }
 
-/** A window past its reset time has started over, but the reading taken before the
- *  reset still holds the old percentage: read it as 0% until a fresh reading lands. */
+/** When a window measured at `measuredAt` starts over: as reported, else a full length later at the latest. */
+export function windowResetAt(window: RateLimitWindow, measuredAt: number): number | null {
+	return window.resetsAt ?? (window.windowMinutes ? measuredAt + window.windowMinutes * 60_000 : null);
+}
+
+/** A window past its reset has started over, and the reading from before says nothing of it: marks it as `expired`. */
 export function withElapsedResets(snapshot: AgentRateLimitSnapshot, nowMs: number): AgentRateLimitSnapshot {
-	const elapsed = (w: RateLimitWindow) => w.resetsAt != null && w.resetsAt <= nowMs && w.usedPercent !== 0;
+	const resetAt = (w: RateLimitWindow) => windowResetAt(w, w.measuredAt ?? snapshot.capturedAt);
+	const elapsed = (w: RateLimitWindow) => !w.expired && (resetAt(w) ?? Number.POSITIVE_INFINITY) <= nowMs;
 	if (!snapshot.windows.some(elapsed)) return snapshot;
-	return { ...snapshot, windows: snapshot.windows.map((w) => (elapsed(w) ? { ...w, usedPercent: 0 } : w)) };
+	return { ...snapshot, windows: snapshot.windows.map((w) => (elapsed(w) ? { ...w, resetsAt: resetAt(w), usedPercent: 0, expired: true as const } : w)) };
 }
 
 /** Whether a reading carries any limit at all. A Claude session on a plan that
@@ -260,10 +267,11 @@ export function scopeRateLimitSnapshots(
 	return snapshots.filter((s) => s.source !== "claude" || (s.configDir ?? null) === scope.configDir);
 }
 
-/** The most-used window within one account snapshot. */
+/** The most-used window within one account snapshot, of those whose use is known. */
 export function worstSnapshotWindow(snapshot: AgentRateLimitSnapshot): RateLimitWindow | null {
 	let worst: RateLimitWindow | null = null;
 	for (const window of snapshot.windows) {
+		if (window.expired) continue;
 		if (!worst || window.usedPercent > worst.usedPercent) worst = window;
 	}
 	return worst;

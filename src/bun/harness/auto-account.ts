@@ -1,5 +1,5 @@
 /**
- * "Auto" for dev3 accounts: which subscription runs a model, from the limits each account's own replies reported.
+ * "Auto" for dev3 accounts: which subscription runs a model, from the freshest limits known of each: its own replies', or a terminal agent's on the same subscription.
  * It never takes an API key, never another model or provider, and never an account that was never measured while there
  * is a choice. A reading counts at any age: a window past its reset is free, one before it keeps its last value. Rules and why: decisions/2026/12/23/dev3-auto-account-by-usage.md.
  */
@@ -8,7 +8,7 @@ import { harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-
 import type { HarnessComposerAccount, HarnessModelOption } from "../../shared/harness-conversation";
 import { currentWindows, type HarnessAutoAccount, type HarnessAutoPick, type HarnessAutoPreview, type HarnessAutoRefusal, type HarnessAutoRequest, type HarnessUsageReading, lastMeasuredAt, spentUntil, withKnownResets } from "../../shared/harness-usage";
 import { harnessComposerAccounts } from "./accounts";
-import { harnessAccountRefusedUntil, readUsageReadings } from "./usage-readings";
+import { harnessAccountRefusedUntil, subscriptionReading } from "./usage-readings";
 
 export { isHarnessAccountRefused, noteHarnessAccountRefused } from "./usage-readings";
 
@@ -22,7 +22,7 @@ export interface HarnessAutoDeps {
 const defaultDeps: HarnessAutoDeps = {
 	accounts: async () => harnessComposerAccounts(),
 	models: async (accountId) => (await import("../rpc-handlers/harness-conversation")).harnessConversationHandlers.listHarnessModels({ accountId }),
-	reading: (accountId, provider) => readUsageReadings(accountId)[provider] ?? null,
+	reading: (accountId, provider) => subscriptionReading(accountId, provider),
 	now: () => Date.now(),
 };
 let deps = defaultDeps;
