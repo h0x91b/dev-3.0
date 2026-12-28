@@ -107,7 +107,7 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 								text={question.options[index]}
 								detail={question.consequences?.[index]}
 								note={index === question.recommended ? t("topics.advised") : undefined}
-								noteClassName="text-role-agent"
+								noteClassName="text-xs text-role-agent"
 								className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}
 								input={{ type: "radio", name: id, checked: picked, disabled: readOnly || state.sending, onChange: () => change(0, { options: [index] }), onClick: () => picked && change(0, { options: [] }), className: "shrink-0", "data-testid": "harness-picture-option" }}
 							/>

@@ -1937,7 +1937,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				{announcement}
 			</p>
 			{replyComments.dock}
-			{!docksQuestions && !readOnly && <TopicsWaiting taskId={taskId} />}
+			{topics && !readOnly && <TopicsWaiting taskId={taskId} asks={!docksQuestions} />}
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}

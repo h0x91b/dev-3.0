@@ -9,6 +9,7 @@ import { getTaskTitle, type Task } from "../../shared/types";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
+import { useChatTextScale } from "../harness/chat-text-size";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
 import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
@@ -16,7 +17,7 @@ import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { useQuestionHint } from "../harness/QuestionFrame";
+import { ANSWER_FIELD_TYPE, useQuestionHint } from "../harness/QuestionFrame";
 import PriorityBadge from "../components/PriorityBadge";
 import { QuestionWaits } from "../harness/QuestionWaits";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
@@ -48,9 +49,9 @@ function answerLine(question: HarnessQuestion, choice: HarnessAnswerChoice): str
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-raised-hover hover:text-fg after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${FOCUS}`;
-const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
-const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 [overflow-wrap:anywhere]";
-const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-semibold [overflow-wrap:anywhere]";
+const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-sm-plus font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
+const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 font-mono text-chat [overflow-wrap:anywhere]";
+const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat font-semibold [overflow-wrap:anywhere]";
 
 export interface TopicCardProps {
 	topic: Topic;
@@ -77,26 +78,48 @@ export interface TopicCardProps {
 	reload: () => Promise<void>;
 }
 
-/** A long text shows its first eight lines until the user asks for the rest. */
+/** A long text shows eight lines (13 em) until the user asks for the rest; one a little longer shows whole. */
+const CLAMP_EM = 13;
+const CLAMP_SLACK_EM = 5;
+/** What the fold never cuts through: a drawn chart or diagram, a picture, a video. A failed chart is code. */
+const DRAWN = '.dev3-chart-body, .dev3-diagram-body, .dev3-media-figure:not([data-kind="audio"]), img, iframe';
+
 function Clamp({ open, onOpen, children }: { open: boolean; onOpen: () => void; children: ReactNode }) {
 	const t = useT();
 	const box = useRef<HTMLDivElement>(null);
-	const [clipped, setClipped] = useState(false);
+	/** Where the reply folds, in px from its top; null where it shows whole. */
+	const [fold, setFold] = useState<number | null>(null);
 	useLayoutEffect(() => {
 		const node = box.current;
-		if (!node || open) return;
-		const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+		const text = node?.firstElementChild;
+		if (!node || !text || open) return;
+		// Only the content is measured, which the fold does not change.
+		const measure = () => {
+			const em = Number.parseFloat(getComputedStyle(node).fontSize);
+			const { top, height } = text.getBoundingClientRect();
+			const line = CLAMP_EM * em;
+			const reply = text.querySelector(".dev3-reply-md")?.firstElementChild;
+			// While streaming, each block sits in a wrapper with no box of its own.
+			const blocks = Array.from(reply?.children ?? []).flatMap((each) => (each.matches("div[dir]:not([class])") ? Array.from(each.children) : [each]));
+			const cut = blocks.find((block) => {
+				const at = block.getBoundingClientRect();
+				return at.top - top < line && at.bottom - top > line && (block.matches(DRAWN) || !!block.querySelector(DRAWN));
+			});
+			const end = cut ? cut.getBoundingClientRect().bottom - top : line;
+			setFold(height - end > CLAMP_SLACK_EM * em ? end : null);
+		};
 		measure();
 		const observer = new ResizeObserver(measure);
-		observer.observe(node.firstElementChild ?? node);
+		observer.observe(text);
 		return () => observer.disconnect();
 	}, [open]);
+	const clipped = fold !== null && !open;
 	return (
 		<div>
-			<div ref={box} className={open ? "" : "max-h-40 overflow-hidden"}>
+			<div ref={box} className={`text-chat ${clipped ? "overflow-hidden" : ""}`} style={clipped ? { maxHeight: fold } : undefined}>
 				<div>{children}</div>
 			</div>
-			{clipped && !open && (
+			{clipped && (
 				<button type="button" onClick={onOpen} className={`${TEXT_BUTTON} -ms-2`} data-testid="topic-show-all">
 					{t("topics.showAll")}
 				</button>
@@ -160,8 +183,8 @@ function OpenQuestion({ question, picked, onPick, writable, running, projectId, 
 								text={option}
 								detail={question.consequences?.[at]}
 								note={advised ? t("topics.advised") : undefined}
-								noteClassName="ms-auto text-role-agent"
-								className={`flex min-h-9 cursor-pointer items-center gap-2.5 px-3 py-1.5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-accent ${picked === at ? "bg-accent/10" : advised ? "bg-role-agent/[0.08]" : "hover:bg-raised-hover"} ${TOUCH_TARGET}`}
+								noteClassName="ms-auto text-sm-plus text-role-agent"
+								className={`flex min-h-9 cursor-pointer items-center gap-2.5 px-3 py-1.5 font-mono text-chat transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-accent ${picked === at ? "bg-accent/10" : advised ? "bg-role-agent/[0.08]" : "hover:bg-raised-hover"} ${TOUCH_TARGET}`}
 								input={{
 									type: "radio",
 									name: `topic-${question.id}`,
@@ -184,6 +207,28 @@ function OpenQuestion({ question, picked, onPick, writable, running, projectId, 
 }
 
 /** One topic: what it is about, what was said, what waits, and one row to reply. */
+/** What only the user can do: shown whole, never folded. */
+function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"]> }) {
+	const t = useT();
+	const rows = [
+		[t("topics.actionReason"), action.reason],
+		[t("topics.actionWhere"), action.where],
+		[t("topics.actionTodo"), action.todo],
+	];
+	return (
+		<div className={`flex flex-col gap-1.5 rounded-lg px-3 py-2.5 font-mono text-chat [overflow-wrap:anywhere] ${action.over ? "bg-base" : "bg-warning/10"}`} data-testid="topic-action">
+			{rows.map(([label, text], index) => (
+				<div key={label}>
+					<div className="font-sans text-sm-plus text-fg-3">{label}</div>
+					<div className={index === 2 && !action.over ? "font-semibold" : undefined}>
+						<TaskRefText text={text} pathLinks={false} />
+					</div>
+				</div>
+			))}
+		</div>
+	);
+}
+
 export function TopicCard({ topic, place, current, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
@@ -198,11 +243,15 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
+	const textScale = useChatTextScale();
 
 	const task = discussion?.taskSeq === undefined ? undefined : tasks.find((each) => each.projectId === projectId && each.seq === discussion.taskSeq);
 	const name = task ? getTaskTitle(task) : topicName(topic, t("topics.picture"));
 	const seq = discussion?.taskSeq;
 	const openLabel = seq === undefined ? "" : `${t("topics.openTask", { seq: String(seq) })}: ${name}`;
+	// One task holds several matters: the topic's own title tells them apart.
+	const ownTitle = task && discussion?.title && discussion.title !== name ? discussion.title : undefined;
+	const label = ownTitle ?? name;
 	const messages = discussion?.messages ?? [];
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
@@ -216,6 +265,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		...settled.map((question) => ({ at: question.at, question })),
 	].sort((a, b) => a.at.localeCompare(b.at));
 	const olderKey = `${key}\u0000older`;
+	const quoteKey = `${key}\u0000quote`;
 	const entryId = (entry: (typeof entries)[number]) => entry.message?.id ?? entry.question?.id ?? "";
 	// An open question's context never folds.
 	const foldable = entries.filter((entry) => !entry.context);
@@ -243,8 +293,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		const input = field.current;
 		if (!input) return;
 		input.style.height = "auto";
-		if (input.scrollHeight) input.style.height = `${Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 160)}px`;
-	}, [text]);
+		if (input.scrollHeight) input.style.height = `${Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 200)}px`;
+	}, [text, textScale]);
 
 	const run = async (action: () => Promise<void>, failed: "harness.sendFailed" | "harness.discussionActionFailed" = "harness.discussionActionFailed") => {
 		if (cardBusy(taskId, draftKey)) return;
@@ -369,8 +419,6 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			else if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, false);
 		});
 
-	// For you with no turn of the user's is news: the agent wrote, and nothing is owed.
-	const state = place === "user" ? (discussion && discussion.turn !== "user" ? "new" : "waits") : place === "agent" ? "agent" : "finished";
 	const time = clockDated(topic.at, locale);
 	const closeLabel = t(open.length > 0 ? "topics.closeQuestion" : "topics.close");
 	// One row says the user's words still wait, in the box the reply's first line will take.
@@ -383,10 +431,10 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			<section
 				ref={cardRef}
 				tabIndex={-1}
-				aria-label={name}
+				aria-label={label}
 				onClick={onCurrent}
 				onFocus={onCurrent}
-				className={`flex shrink-0 scroll-my-3 flex-col rounded-xl border bg-elevated text-xs leading-5 text-fg outline-none ${current ? "border-accent" : "border-edge"}`}
+				className={`flex shrink-0 scroll-my-3 flex-col rounded-xl border bg-elevated text-sm text-fg outline-none ${current ? "border-accent" : "border-edge"}`}
 				data-testid="topic-card"
 				data-topic={key}
 				data-place={place}
@@ -395,22 +443,23 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 				<header className="flex items-start gap-3 rounded-t-[11px] border-b border-edge bg-raised px-4 py-2.5">
 					<div className="min-w-0 flex-1">
 						{seq === undefined ? (
-							<h3 className="line-clamp-2 text-sm-plus font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{name}</h3>
+							<h3 className="line-clamp-2 text-chat font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{name}</h3>
 						) : (
-							<button type="button" onClick={() => void openTaskBySeq({ seq, projectId, taskId: task?.id }, { t, taskId: owner })} title={openLabel} aria-label={openLabel} className={`group block min-h-6 max-w-full rounded text-start text-sm-plus font-semibold text-fg [overflow-wrap:anywhere] ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-open-task">
-								<span className="line-clamp-2" data-testid="topic-head">
+							<button type="button" onClick={() => void openTaskBySeq({ seq, projectId, taskId: task?.id }, { t, taskId: owner })} title={openLabel} aria-label={openLabel} className={`group block min-h-6 max-w-full rounded text-start [overflow-wrap:anywhere] ${ownTitle ? "text-sm-plus font-medium text-fg-2" : "text-chat font-semibold text-fg"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-open-task">
+								<span className="line-clamp-2" data-testid={ownTitle ? undefined : "topic-head"}>
 									<span className="tabular-nums text-accent">#{seq}</span> <span className="group-hover:underline">{name}</span>
 								</span>
 							</button>
 						)}
+						{ownTitle && <h3 className="line-clamp-2 text-chat font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{ownTitle}</h3>}
 						<div className="flex flex-wrap items-center gap-x-3">
-							<p className={`flex items-center gap-1.5 ${state === "waits" ? "text-warning-strong" : state === "new" ? "text-accent-emphasis" : "text-fg-3"}`} data-testid="topic-state">
+							<p className={`flex items-center gap-1.5 text-sm-plus ${place === "user" ? "text-warning-strong" : "text-fg-3"}`} data-testid="topic-state">
 								<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-								{t(state === "waits" ? "topics.waits" : state === "new" ? "topics.newAnswer" : state === "agent" ? "topics.waitsAgent" : "topics.finished")}
+								{t(place === "user" ? "topics.waits" : place === "agent" ? "topics.waitsAgent" : "topics.finished")}
 								{time && <time dateTime={time.iso} title={time.full} className="tabular-nums">{time.label}</time>}
 							</p>
 							{discussion && (
-								<button type="button" onClick={locate} className={`relative rounded text-xs font-medium text-accent transition-colors after:absolute after:-inset-1 after:content-[''] hover:text-accent-emphasis hover:underline ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-locate">
+								<button type="button" onClick={locate} className={`relative rounded text-sm-plus font-medium text-accent transition-colors after:absolute after:-inset-1 after:content-[''] hover:text-accent-emphasis hover:underline ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-locate">
 									{t("topics.showInChat")}
 								</button>
 							)}
@@ -436,16 +485,29 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							</button>
 						</div>
 					)}
+					{discussion?.anchor && (
+						<Clamp open={view.expanded.has(quoteKey)} onOpen={() => unfold(quoteKey)}>
+							<blockquote className="whitespace-pre-wrap border-s-[3px] border-edge ps-3 font-mono text-chat text-fg-2 [overflow-wrap:anywhere]" data-testid="topic-quote">
+								<span className="sr-only">{t("topics.selectedText")}</span>
+								{discussion.anchor.quote}
+							</blockquote>
+						</Clamp>
+					)}
+					{discussion?.action && <UserAction action={discussion.action} />}
 					{headed && stateMessage(headed)}
 					{headed && waitingRow(headed)}
 					{older > 0 && (
-						<button type="button" onClick={() => unfold(olderKey)} className={`${TEXT_BUTTON} -ms-2 self-start`} data-testid="topic-earlier">
-							{t.plural("topics.earlier", older)}
-						</button>
+						<div className="flex items-center gap-3">
+							<span aria-hidden className="h-px flex-1 bg-edge" />
+							<button type="button" onClick={() => unfold(olderKey)} className={`inline-flex min-h-8 items-center rounded-full border border-edge bg-raised px-3.5 text-sm-plus font-medium text-accent transition-colors hover:bg-raised-hover hover:text-accent-emphasis ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-earlier">
+								{t.plural("topics.showHidden", older)}
+							</button>
+							<span aria-hidden className="h-px flex-1 bg-edge" />
+						</div>
 					)}
 					{[...entries.filter((entry) => !folded.has(entry)), ...written.map(({ id, text }) => ({ message: { id, text, at: "", from: "agent" as const }, question: undefined, context: undefined, writing: true }))].map(({ message, question, context, ...entry }) => {
 						const writing = "writing" in entry;
-						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
+						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap font-mono text-chat [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
 						if (!message) return question && <SettledQuestion key={question.id} question={question} discussion={discussion} projectId={projectId} taskId={taskId} />;
 						const textKey = `${key}\u0000${message.id}`;
 						return (
@@ -455,7 +517,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 										<UserText text={message.text.trim() || t("topics.picture")} className={BUBBLE} />
 									) : (
 										<Clamp open={view.expanded.has(textKey)} onOpen={() => unfold(textKey)}>
-											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />
+											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} />
 										</Clamp>
 									)}
 									{stateMessage(message)}
@@ -492,9 +554,9 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								readOnly={sending}
 								onChange={(event) => write(event.target.value)}
 								onKeyDown={onKeyDown}
-								aria-label={t("topics.replyLabel", { name })}
+								aria-label={t("topics.replyLabel", { name: label })}
 								placeholder={t(plain.some((question) => question.options.length > 0) ? "topics.ownWords" : "topics.replyPlaceholder")}
-								className={`min-h-[34px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] text-xs leading-5 text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent max-sm:text-base [@media(pointer:coarse)]:text-base ${TOUCH_TARGET}`}
+								className={`min-h-[38px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] ${ANSWER_FIELD_TYPE} text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent ${TOUCH_TARGET}`}
 								data-own-size=""
 								data-testid="topic-field"
 							/>
@@ -508,7 +570,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								}}
 								disabled={!ready}
 								aria-busy={sending}
-								className={`min-h-[34px] shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
+								className={`min-h-[38px] shrink-0 rounded-lg border px-3 text-sm-plus font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
 								{t("topics.reply")}
 							</button>
 						</div>

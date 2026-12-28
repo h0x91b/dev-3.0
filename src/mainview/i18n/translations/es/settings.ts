@@ -470,7 +470,7 @@ const settings = {
 	"settings.harnessAutoCopySelection": "Copiar el texto seleccionado automáticamente",
 	"settings.harnessAutoCopySelectionDesc": "Al terminar de seleccionar texto en un chat de dev3 Agent, se copia al portapapeles como texto sin formato. Copiar y Copiar como Markdown del menú del texto funcionan igualmente.",
 	"settings.coordinatorQuestions": "Dónde se muestran las preguntas de un coordinador",
-	"settings.coordinatorQuestionsDesc": "Para el chat principal de dev3 Agent de un coordinador. Temas es una pestaña del panel lateral que reúne todas las preguntas y conversaciones en un solo lugar.",
+	"settings.coordinatorQuestionsDesc": "Para el chat principal de dev3 Agent de un coordinador. Temas es una pestaña del panel lateral que reúne todas las preguntas y asuntos abiertos en un solo lugar.",
 	"settings.coordinatorQuestionsChat": "En el chat",
 	"settings.coordinatorQuestionsChatDesc": "Tarjetas encima del campo de mensaje. Sin pestaña Temas.",
 	"settings.coordinatorQuestionsTopics": "En Temas",

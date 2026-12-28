@@ -5,6 +5,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { CHAT_SEARCH_ATTR } from "./chat-search-highlight";
+import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, questionDecision } from "./DecisionDock";
 import type { HarnessAnswerChoice, useQuestionActions } from "./question-answer";
 import { clockMinute } from "./StreamRow";
@@ -19,7 +20,7 @@ export interface QuestionCardProps {
 	onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean>;
 	/** Closes the question unanswered; true once it went, false when it no longer waits. */
 	onDismiss?: (questionId: string) => Promise<boolean>;
-	/** A turn runs: the agent works on, or waits for this answer (`question.waitUntil`). */
+	/** A turn runs: an agent that waits for this answer (`question.waitUntil`) says until when. */
 	running?: boolean;
 	projectId: string;
 	taskId: string;
@@ -30,33 +31,37 @@ export interface QuestionCardProps {
 }
 
 export const ANSWER_CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
+/** The chat's type in a reply or answer field, 16 px at least where a tap would zoom the page. Wants `data-own-size`. */
+export const ANSWER_FIELD_TYPE = "font-mono [font-size:max(16px,calc(1rem*var(--dev3-text-scale,1)))] leading-normal sm:[@media(pointer:fine)]:text-chat";
 const ANSWER_FIELD_MAX_PX = 128;
 
 /** `id`: the card's own `useId`, as one question may be drawn twice. */
 export const questionHeadingId = (id: string): string => `${id}-heading`;
 export const questionHintId = (id: string): string => `${id}-wait`;
 
-/** What answering now means for the agent: it waits until a time, went on already, or works meanwhile. */
+/** What answering now means for the agent: it waits until a time, or went on already. */
 export function useQuestionHint(question: HarnessQuestion, running: boolean): string | null {
 	const t = useT();
 	const [locale] = useLocale();
 	const until = running && question.waitUntil ? clockMinute(question.waitUntil, locale) : null;
 	if (until) return t("harness.questionWaitsUntil", { time: until.minute });
 	if (question.timedOut) return t("harness.questionTimedOut");
-	return running ? t("harness.questionAgentWorks") : null;
+	return null;
 }
 
 /** One line that grows with the text: the kit's tall textarea would push the question out of the docked card. */
 export function AnswerField({ value, onChange, onKeyDown, label, describedBy, placeholder, testId, inputRef, disabled }: { disabled?: boolean; value: string; onChange: (value: string) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void; label: string; describedBy?: string; placeholder: string; testId: string; inputRef?: Ref<HTMLTextAreaElement | null> }) {
 	const field = useRef<HTMLTextAreaElement>(null);
 	useImperativeHandle<HTMLTextAreaElement | null, HTMLTextAreaElement | null>(inputRef, () => field.current, []);
+	// The decision dock stands outside the chat's scaled areas.
+	const textScale = useChatTextScale();
 	useLayoutEffect(() => {
 		const node = field.current;
 		if (!node) return;
 		node.style.height = "auto";
 		// Behind another tab nothing has a size yet; a height read there would leave the field squashed once in front.
 		if (node.scrollHeight) node.style.height = `${Math.min(node.scrollHeight + node.offsetHeight - node.clientHeight, ANSWER_FIELD_MAX_PX)}px`;
-	}, [value]);
+	}, [value, textScale]);
 	return (
 		<textarea
 			ref={field}
@@ -68,7 +73,9 @@ export function AnswerField({ value, onChange, onKeyDown, label, describedBy, pl
 			aria-describedby={describedBy}
 			placeholder={placeholder}
 			disabled={disabled}
-			className="!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none"
+			className={`!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none ${ANSWER_FIELD_TYPE}`}
+			style={chatTextScaleStyle(textScale)}
+			data-own-size=""
 			data-testid={testId}
 		/>
 	);

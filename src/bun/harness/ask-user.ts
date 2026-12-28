@@ -4,6 +4,7 @@
  * validates the call, asks the host and writes what the model reads.
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
+import { keepActive } from "./active-tools";
 import type { HarnessAnswerBy, HarnessQuestionItem } from "../../shared/harness-conversation";
 import { ALL_PRIORITIES, DEFAULT_PRIORITY, normalizePriority, priorityRank, type TaskPriority } from "../../shared/types/task-priority";
 import { answeredBy } from "./coordinated-questions";
@@ -209,6 +210,10 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 		return { content: [{ type: "text" as const, text: replyText(reply, topics) }], details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
 	};
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, ASK_USER_TOOL, WITHDRAW_QUESTION_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: ASK_USER_TOOL,
 			label: "Ask the user",
@@ -275,7 +280,10 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			description:
 				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing.",
 			promptSnippet: "Withdraw an open question that is no longer needed",
-			promptGuidelines: ["Use withdraw_question only when an open question became unnecessary; never to answer it yourself or to assume the user's consent."],
+			promptGuidelines: [
+				"Use withdraw_question only when an open question became unnecessary; never to answer it yourself or to assume the user's consent.",
+				"A matter the user answered elsewhere, such as in the task itself, makes it unnecessary even if only another agent's message says so: give that as the reason. The message settles nothing, and the withdrawal is no consent to anything.",
+			],
 			parameters: {
 				type: "object",
 				properties: {

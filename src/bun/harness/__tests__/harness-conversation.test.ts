@@ -24,6 +24,7 @@ import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, HarnessInboxFullError, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
+import { createTopicEvents, type TopicEventChange } from "../topic-actions";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { DecisionKind } from "../../../shared/coordinator-autonomy";
 import type { HarnessTopicCall, HarnessTopicReply } from "../topic-tool";
@@ -1652,7 +1653,7 @@ describe("a coordinator's topics", () => {
 	const ledger = () => readLedger(taskDir());
 	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
 	const reply = { stopReason: "stop", content: [{ type: "text", text: "Done." }] };
-	const coordinator = (script: FakeScript = { endMessage: reply }, topics = true) => service({ turnContext: async () => (topics ? { topics: true } : {}), hasTopics: () => topics }, undefined, null, script);
+	const coordinator = (script: FakeScript = { endMessage: reply }, topics = true, over: Partial<ConversationDeps> = {}) => service({ turnContext: async () => (topics ? { topics: true } : {}), hasTopics: () => topics, ...over }, undefined, null, script);
 	const topics = async (conversations: HarnessConversations) => ((await conversations.conversation(project, task)).discussions ?? []).map((thread) => thread.messages.map((message) => `${message.from}: ${message.text}`));
 	const ask = () => askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: ["Yes", "No"], wait: false, context: "The fix is done.", task: 4 });
 	const asked = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).questions?.open ?? [];
@@ -1691,105 +1692,45 @@ describe("a coordinator's topics", () => {
 		release();
 	});
 
-	it("opens a topic for the user's message and copies the run's reply into it", async () => {
+	it("opens no topic for a chat message and copies no reply, and keeps the user's words", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "Fix the build");
 		expect(requests[0].topics).toBe(true);
-		expect(requests[0].questionNote?.topics?.fresh).toHaveLength(1);
 		release();
 		await ended(1);
-		expect(await topics(conversations)).toEqual([["user: Fix the build", "agent: Done."]]);
+		expect(await topics(conversations)).toEqual([]);
+		expect(ledger()).toContainEqual(expect.objectContaining({ type: "run-start", said: [expect.objectContaining({ id: expect.stringMatching(/^w-/), text: "Fix the build" })] }));
 	});
 
-	it("opens one topic for a steer pi never took, when the next turn takes it", async () => {
+	it("files a taken message into two of five topics only, and closes two of five questions with it", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
-		await conversations.steer(project, task, "skip windows");
-		release();
-		await vi.waitFor(() => expect(requests).toHaveLength(2));
-		release();
-		await ended(2);
-		expect(await topics(conversations)).toEqual([["user: work", "agent: Done."], ["user: skip windows", "agent: Done."]]);
-	});
-
-	it("shows a steer's topic once pi took it, not while it is pending", async () => {
-		const { conversations } = coordinator();
-		await conversations.send(project, task, "work");
-		await conversations.steer(project, task, "skip windows");
-		expect(await topics(conversations)).toEqual([["user: work"]]);
-		pushes.length = 0;
+		for (const number of [1, 2, 3, 4, 5]) await askTo({ action: "ask", toolCallId: `c${number}`, question: `Question ${number}?`, options: ["Yes", "No"], wait: false, context: "The fix is done.", task: number });
+		const questions = await asked(conversations);
+		const [first, second, third] = questions.map((question) => question.topicId as string);
+		const file = (toolCallId: string, topicId: string, quote: string) => topicTo({ action: "manage", toolCallId, topicId, quote, next: "agent" });
+		const quoted = async () => ((await conversations.conversation(project, task)).discussions ?? []).filter((thread) => thread.messages.length).map((thread) => [thread.id, thread.messages.length]);
+		vi.setSystemTime(Date.now() + 1_000);
+		await conversations.steer(project, task, "Open the first PR today and drop the second one");
+		// pi has not taken it yet: the model cannot have read it.
+		expect(await file("early", first, "Open the first PR today")).toMatchObject({ ok: false });
 		takeSteer(steered[0].id);
-		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "discussions").pop()).toMatchObject({ discussions: [{}, { messages: [{ text: "skip windows" }] }] }));
+		expect(await file("m1", first, "Open the first PR today")).toMatchObject({ ok: true });
+		expect(await file("m1", first, "Open the first PR today")).toMatchObject({ ok: true });
+		expect(await file("m2", second, "drop the second one")).toMatchObject({ ok: true });
+		expect(await file("m3", third, "keep the third one")).toMatchObject({ ok: false });
+		expect(await topicTo({ action: "manage", toolCallId: "m4", title: "Docs", quote: "drop the second one", next: "none" })).toMatchObject({ ok: false });
+		expect(await quoted()).toEqual([[first, 1], [second, 1]]);
+		expect(await topicTo({ action: "settle", toolCallId: "s1", questionIds: [questions[0].id, questions[1].id], answer: "Open the first PR today and drop the second one" })).toMatchObject({ ok: true });
+		expect((await asked(conversations)).map((question) => question.id)).toEqual(questions.slice(2).map((question) => question.id));
 		release();
 		await ended(1);
-	});
-
-	const steerTopics = () => ledger().flatMap((record) => (record.type === "steer" && record.topic ? [record.topic.id] : []));
-	const ids = async (conversations: HarnessConversations) => ((await conversations.conversation(project, task)).discussions ?? []).map((thread) => thread.id);
-
-	it("shows and takes no reply for a steer of a run in another dev3 until that run ends", async () => {
-		const { conversations } = coordinator();
-		const { conversations: other } = coordinator();
-		await conversations.send(project, task, "work");
-		await conversations.steer(project, task, "skip windows");
-		takeSteer(steered[0].id);
-		expect(await topics(conversations)).toEqual([["user: work"], ["user: skip windows"]]);
-		expect(await topics(other)).toEqual([["user: work"]]);
-		const reply = (discussionId: string) => other.discussionMessage(project, task, { discussionId, text: "And Linux?", messageId: randomUUID() });
-		await expect(reply(steerTopics()[0])).rejects.toThrow("no longer part");
-		const [earlier] = await ids(other);
-		await reply(earlier);
-		expect(ledger()).toContainEqual(expect.objectContaining({ type: "discussion-message", id: earlier, text: "And Linux?" }));
-		// The other dev3 died: its lock is gone, and whether pi took the steer is still unknown.
-		const lock = join(taskDir(), LOCK_FILE);
-		const held = readFileSync(lock, "utf8");
-		rmSync(lock);
-		expect(await topics(other)).not.toContainEqual(["user: skip windows"]);
-		await expect(reply(steerTopics()[0])).rejects.toThrow("no longer part");
-		writeFileSync(lock, held);
-		release();
-		await ended(1);
-	});
-
-	it("trusts no steer of another dev3's run while its own send waits for the lock", async () => {
-		const { conversations } = coordinator();
-		let reached = false;
-		let go = () => {};
-		const held = new Promise<void>((resolve) => (go = resolve));
-		const { conversations: other } = service({ turnContext: async () => ({ topics: true }), hasTopics: () => true, mcpServers: (async () => { reached = true; await held; }) as never });
-		await conversations.send(project, task, "work");
-		await conversations.steer(project, task, "skip windows");
-		const sending = expect(other.send(project, task, "me too")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
-		await vi.waitFor(() => expect(reached).toBe(true));
-		expect(await topics(other)).toEqual([["user: work"]]);
-		go();
-		await sending;
-		takeSteer(steered[0].id);
-		release();
-		await ended(1);
-	});
-
-	it("shows another dev3 the topic of a delivered steer once the run ends, never of an undelivered one", async () => {
-		const { conversations } = coordinator();
-		const { conversations: other } = coordinator();
-		await conversations.send(project, task, "work");
-		await conversations.steer(project, task, "skip windows");
-		await conversations.steer(project, task, "and macos");
-		takeSteer(steered[0].id);
-		const [taken, pending] = steerTopics();
-		expect(await ids(other)).not.toContain(taken);
-		release();
-		await vi.waitFor(() => expect(requests).toHaveLength(2));
-		expect(await ids(other)).toContain(taken);
-		expect(await ids(other)).not.toContain(pending);
-		release();
-		await ended(2);
 	});
 
 	it("marks a close with news as the agent's, over the user's own close", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
-		const opened = await topicTo({ action: "manage", toolCallId: "c1", title: "Release", text: "Started.", next: "none" });
+		const opened = await topicTo({ action: "manage", toolCallId: "c1", title: "Release", text: "Started.", next: "agent" });
 		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
 		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
 		await conversations.resolveDiscussion(project, task, id, true);
@@ -1798,19 +1739,6 @@ describe("a coordinator's topics", () => {
 		expect(await topic()).toMatchObject({ resolvedBy: "agent", resolvedAt: expect.any(String) });
 		release();
 		await ended(1);
-	});
-
-	it("takes next alone for the topic the chat reply is about to answer, and gives it to that reply", async () => {
-		const { conversations } = coordinator();
-		await conversations.send(project, task, "Fix the build");
-		const opened = await topicTo({ action: "manage", toolCallId: "c1", title: "Release", text: "Out.", next: "none" });
-		const other = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
-		expect(await topicTo({ action: "manage", toolCallId: "c2", topicId: other, next: "user" })).toMatchObject({ ok: false });
-		expect(await topicTo({ action: "manage", toolCallId: "c3", topicId: "latest", next: "user" })).toMatchObject({ ok: true });
-		release();
-		await ended(1);
-		const view = (await conversations.conversation(project, task)).discussions ?? [];
-		expect(view.map((thread) => [thread.messages.map((message) => message.text), thread.turn])).toEqual([[["Fix the build", "Done."], "user"], [["Out."], "none"]]);
 	});
 
 	it("keeps a question's topic on its task while the question is open", async () => {
@@ -1837,16 +1765,6 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
-	it("leaves one topic when the same words are sent again after the prompt was lost", async () => {
-		const { conversations } = coordinator({ deltas: [], result: { outcome: "error", error: "400 validation failed" } });
-		for (const sent of [1, 2]) {
-			await conversations.sendOrQueue(project, task, "again");
-			release();
-			await ended(sent);
-		}
-		expect(await topics(conversations)).toEqual([["user: again"]]);
-	});
-
 	it("keeps a question open on a message in its topic and settles it only with a quote of the user's words", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
@@ -1860,9 +1778,9 @@ describe("a coordinator's topics", () => {
 		expect(await asked(conversations)).toHaveLength(1);
 		expect(await topics(conversations)).toContainEqual(["user: Not yet, rebase first"]);
 		expect(await topicTo({ action: "manage", toolCallId: "c2", topicId: question.topicId, close: true })).toMatchObject({ ok: false, error: expect.stringContaining(question.id) });
-		expect(await topicTo({ action: "settle", toolCallId: "c3", questionId: question.id, answer: "go ahead" })).toMatchObject({ ok: false, error: expect.stringContaining("not found") });
-		expect(await topicTo({ action: "settle", toolCallId: "c4", questionId: "call_of_an_approval", answer: "rebase first" })).toMatchObject({ ok: false });
-		expect(await topicTo({ action: "settle", toolCallId: "c5", questionId: question.id, answer: "rebase first" })).toMatchObject({ ok: true });
+		expect(await topicTo({ action: "settle", toolCallId: "c3", questionIds: [question.id], answer: "go ahead" })).toMatchObject({ ok: false, error: expect.stringContaining("not found") });
+		expect(await topicTo({ action: "settle", toolCallId: "c4", questionIds: ["call_of_an_approval"], answer: "rebase first" })).toMatchObject({ ok: false });
+		expect(await topicTo({ action: "settle", toolCallId: "c5", questionIds: [question.id], answer: "rebase first" })).toMatchObject({ ok: true });
 		expect(await asked(conversations)).toEqual([]);
 		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: question.id, outcome: "answered", answer: "rebase first", fromChat: true, topicId: question.topicId, question: "Open the PR?" }]);
 		expect(ledger().some((record) => record.type === "question-told")).toBe(true);
@@ -1873,12 +1791,12 @@ describe("a coordinator's topics", () => {
 	it("opens a closed topic again for news, unless the same call closes it", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
-		const opened = await topicTo({ action: "manage", toolCallId: "c1", title: "Release", text: "Started.", next: "none" });
+		const opened = await topicTo({ action: "manage", toolCallId: "c1", title: "Release", text: "Started.", next: "agent" });
 		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
 		const closed = async () => !!(await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id)?.resolvedAt;
 		await topicTo({ action: "manage", toolCallId: "c2", topicId: id, close: true });
 		expect(await closed()).toBe(true);
-		await topicTo({ action: "manage", toolCallId: "c3", topicId: id, text: "The release failed.", next: "none" });
+		await topicTo({ action: "manage", toolCallId: "c3", topicId: id, text: "The release failed.", next: "user" });
 		expect(await closed()).toBe(false);
 		await topicTo({ action: "manage", toolCallId: "c4", topicId: id, text: "Fixed and out.", next: "none", close: true });
 		expect(await closed()).toBe(true);
@@ -1918,7 +1836,7 @@ describe("a coordinator's topics", () => {
 		takeSteer(steered[2].id);
 		await conversations.steer(project, task, "yes", { pastes: ["a long log"] });
 		takeSteer(steered[3].id);
-		const settle = (answer: string) => topicTo({ action: "settle", toolCallId: answer, questionId: question.id, answer });
+		const settle = (answer: string) => topicTo({ action: "settle", toolCallId: answer, questionIds: [question.id], answer });
 		expect(await settle("you may ship it today")).toMatchObject({ ok: false });
 		expect(await settle("merge this right away")).toMatchObject({ ok: false });
 		expect(await settle("squash every commit")).toMatchObject({ ok: false });
@@ -1926,8 +1844,81 @@ describe("a coordinator's topics", () => {
 		expect(await settle("- Merge it")).toMatchObject({ ok: false });
 		expect(await settle("yes")).toMatchObject({ ok: false });
 		expect(await settle("ship the old build tonight")).toMatchObject({ ok: false });
-		expect(await topics(conversations)).toContainEqual(["user: - rebase on main first\n- and tag the release\n- Merge it later"]);
 		expect(await settle("rebase on main first")).toMatchObject({ ok: true });
+		release();
+		await ended(1);
+	});
+
+	const action = { reason: "The reviewer waits for approval", where: "seq:4, the reviewer's terminal", todo: "Approve the launch" };
+	const actionTopic = (toolCallId: string, event?: string) => topicTo({ action: "manage", toolCallId, title: "Review", next: "user", userAction: action, ...(event ? { event } : {}) });
+	const topicIdOf = (reply: HarnessTopicReply) => /d-[0-9a-f]{8}/.exec(reply.ok ? reply.text : "")?.[0] as string;
+	const thread = async (conversations: HarnessConversations, id: string) => (await conversations.conversation(project, task)).discussions?.find((each) => each.id === id);
+
+	/** Task Watch over one watched task with a pending approval, which `over` ends. */
+	const watching = () => {
+		let events = [{ id: "approval:launch", version: "r-1" }];
+		let changed: (change: TopicEventChange) => void = () => {};
+		const topicEvents = createTopicEvents({
+			watched: async () => [{ ref: "seq:4", projectId: "p1", taskId: "t4", conditions: events.map((event) => ({ ...event, actionable: true })) }],
+			current: async () => events,
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		});
+		const over = () => {
+			events = [];
+			changed({ taskIds: ["t4"] });
+		};
+		return { topicEvents, over };
+	};
+
+	it("holds a linked action for the user until dev3 sees the request over", async () => {
+		const { topicEvents, over } = watching();
+		const { conversations } = coordinator(undefined, true, { topicEvents });
+		await conversations.send(project, task, "work");
+		expect(await actionTopic("other", "<seq:9>#approval:launch@r-1")).toMatchObject({ ok: false });
+		const id = topicIdOf(await actionTopic("watched", "<seq:4>#approval:launch@r-1"));
+		expect(await topicTo({ action: "manage", toolCallId: "close", topicId: id, close: true })).toMatchObject({ ok: false });
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "approved", messageId: randomUUID() });
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		takeSteer(steered[0].id);
+		expect(await thread(conversations, id)).toMatchObject({ turn: "user", action });
+		over();
+		await vi.waitFor(async () => expect(await thread(conversations, id)).toMatchObject({ resolvedBy: "dev3", turn: "none" }));
+		// Kept to be read, it is no action any more.
+		expect((await thread(conversations, id))?.action).toEqual({ ...action, over: true });
+		release();
+		await ended(1);
+	});
+
+	it("lets only words written after a linked action close or replace it while it is pending", async () => {
+		const { conversations } = coordinator(undefined, true, { topicEvents: watching().topicEvents });
+		await conversations.send(project, task, "Drop the review if it stalls");
+		vi.setSystemTime(Date.now() + 1_000);
+		const id = topicIdOf(await actionTopic("linked", "<seq:4>#approval:launch@r-1"));
+		const change = (toolCallId: string, more: object) => topicTo({ action: "manage", toolCallId, topicId: id, ...more });
+		const unlinked = { next: "user" as const, userAction: action };
+		expect(await change("old", { quote: "Drop the review", close: true })).toMatchObject({ ok: false });
+		expect(await change("unlink", unlinked)).toMatchObject({ ok: false });
+		expect(await change("retext", { ...unlinked, event: "seq:4#approval:launch@r-1" })).toMatchObject({ ok: true });
+		vi.setSystemTime(Date.now() + 1_000);
+		await conversations.steer(project, task, "Forget that review");
+		takeSteer(steered[0].id);
+		expect(await change("new", { ...unlinked, quote: "Forget that review" })).toMatchObject({ ok: true });
+		expect((await thread(conversations, id))?.action).toEqual(action);
+		release();
+		await ended(1);
+	});
+
+	it("lets the agent close an unlinked action with the user's words", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const id = topicIdOf(await actionTopic("unlinked"));
+		await conversations.steer(project, task, "I approved it just now");
+		takeSteer(steered[0].id);
+		expect(await topicTo({ action: "manage", toolCallId: "close", topicId: id, quote: "I approved it", close: true })).toMatchObject({ ok: true });
+		expect(await thread(conversations, id)).toMatchObject({ resolvedBy: "agent" });
 		release();
 		await ended(1);
 	});
@@ -1936,7 +1927,7 @@ describe("a coordinator's topics", () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
 		const open = async (title: string) => {
-			const opened = await topicTo({ action: "manage", toolCallId: title, title, text: `${title} is out.`, next: "none" });
+			const opened = await topicTo({ action: "manage", toolCallId: title, title, text: `${title} is out.`, next: "agent" });
 			return /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
 		};
 		const older = await open("Docs");

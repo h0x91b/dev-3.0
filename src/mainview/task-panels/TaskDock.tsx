@@ -13,7 +13,7 @@ import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, setTaskDockSide, useTaskDock, useTaskDockHidden, useTaskDockSide } from "./dock-store";
 import { holdCursor, useDockDrag } from "./dock-drag";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
-import { getTaskPanelsRegistry, panelBadgeCount, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
+import { getTaskPanelsRegistry, panelBadgeCount, panelOpenable, panelTitle, type TaskPanelBadge, type TaskPanelDef } from "./registry";
 
 const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
@@ -515,6 +515,7 @@ function DockTabs({ dev3, taskId, tabs, active, addable, dragProps }: { dev3: bo
 
 const BADGE_PILL = "flex-shrink-0 rounded-full bg-warning/20 px-1.5 text-micro font-bold leading-4 tabular-nums text-warning-strong";
 const BADGE = `ml-1.5 ${BADGE_PILL}`;
+const NEWS_DOT = "size-1.5 flex-shrink-0 rounded-full bg-accent";
 
 /** A tab's title and its count (Session: what waits on the user); the count's meaning is read with the title. */
 function PanelTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
@@ -525,27 +526,31 @@ function PanelTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string;
 function BadgedTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
 	const t = useT();
 	const count = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId));
+	const news = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId, def.badge!.dot));
+	const said = [count > 0 && badgeLabel(def.badge!, t, count), news > 0 && badgeLabel(def.badge!.dot!, t, news)].filter(Boolean).join(", ");
 	return (
 		<>
 			<span className="truncate">
 				{title}
-				{count > 0 && <span className="sr-only">{`, ${badgeLabel(def, t, count)}`}</span>}
+				{said && <span className="sr-only">{`, ${said}`}</span>}
 			</span>
 			{count > 0 && <span aria-hidden="true" data-testid="task-dock-badge" className={BADGE}>{count}</span>}
+			{news > 0 && <span aria-hidden="true" data-testid="task-dock-dot" className={`ml-1.5 ${NEWS_DOT}`} />}
 		</>
 	);
 }
 
-function badgeLabel(def: TaskPanelDef, t: TFunction, count: number): string {
+function badgeLabel(badge: Pick<TaskPanelBadge, "label">, t: TFunction, count: number): string {
 	try {
-		return def.badge!.label(t, count);
+		return badge.label(t, count);
 	} catch {
 		return String(count);
 	}
 }
 
-/** The open panels' counts added up, for the Show rail while the dock is hidden. */
-function useBadgeTotal(taskId: string, panels: readonly TaskPanelDef[]): number {
+/** For the Show rail while the dock is hidden: the open panels' counts added up, and what their dots say. */
+function useBadgeTotal(taskId: string, panels: readonly TaskPanelDef[]): { waiting: number; news: string } {
+	const t = useT();
 	const badged = useRef<TaskPanelDef[]>([]);
 	badged.current = panels.filter((def) => def.badge);
 	const key = badged.current.map((def) => def.id).join("\u0000");
@@ -554,7 +559,16 @@ function useBadgeTotal(taskId: string, panels: readonly TaskPanelDef[]): number 
 		return () => offs.forEach((off) => off());
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- resubscribe when the badged panels change
 	}, [key]);
-	return useSyncExternalStore(subscribe, () => badged.current.reduce((sum, def) => sum + panelBadgeCount(def, taskId), 0));
+	const waiting = useSyncExternalStore(subscribe, () => badged.current.reduce((sum, def) => sum + panelBadgeCount(def, taskId), 0));
+	const news = useSyncExternalStore(subscribe, () =>
+		badged.current
+			.flatMap((def) => {
+				const count = panelBadgeCount(def, taskId, def.badge!.dot);
+				return count > 0 ? [badgeLabel(def.badge!.dot!, t, count)] : [];
+			})
+			.join(", "),
+	);
+	return { waiting, news };
 }
 
 function useToggleKeys(): string {
@@ -611,10 +625,10 @@ function ShowDockButton({ dev3, taskId, buttonRef, drawer, panels }: { dev3: boo
 	const t = useT();
 	const keys = useToggleKeys();
 	const left = useTaskDockSide() === "left";
-	const waiting = useBadgeTotal(taskId, panels);
+	const { waiting, news } = useBadgeTotal(taskId, panels);
 	// An agent brought a panel to the front of the closed drawer: a diamond says so, the drawer stays shut.
 	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
-	const name = [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), waiting > 0 && t.plural("taskDock.showWaiting", waiting)].filter(Boolean).join(", ");
+	const name = [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), waiting > 0 && t.plural("taskDock.showWaiting", waiting), news].filter(Boolean).join(", ");
 	return (
 		<div data-testid="task-dock-rail" className={`flex w-9 flex-shrink-0 flex-col items-center border-edge pt-1.5 ${left ? "border-r" : "border-l"}`} style={left ? { order: -1 } : undefined}>
 			<button
@@ -636,6 +650,7 @@ function ShowDockButton({ dev3, taskId, buttonRef, drawer, panels }: { dev3: boo
 				)}
 			</button>
 			{waiting > 0 && <span aria-hidden="true" data-testid="task-dock-show-badge" className={`${BADGE_PILL} mt-2`}>{waiting}</span>}
+			{news && <span aria-hidden="true" data-testid="task-dock-show-dot" className={`mt-2 ${NEWS_DOT}`} />}
 		</div>
 	);
 }

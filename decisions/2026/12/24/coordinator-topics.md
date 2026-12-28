@@ -1,5 +1,7 @@
 # Topics in a coordinator's chat: dev3 opens them, the ledger holds them
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/topics-by-meaning.md`: a chat message opens no topic, the reply is not copied, and a card stays only while its list counts it.
+
 ## Context
 
 A coordinator talks to its user and to many agents in one chat. The user asked something, went to another task, and ten agent messages later the answer was out of sight. A question such as "Allow X to open a PR?" also came without what X had done. The user wanted what waits for them, and their own conversations, in one place, with replies inside each thread.

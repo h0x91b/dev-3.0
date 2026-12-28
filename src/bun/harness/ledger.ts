@@ -106,8 +106,8 @@ export interface PlannedRestart {
 	compactInstructions?: string;
 }
 
-/** The user's own words as a topic took them; `inbox` names the queued message they came from. */
-export interface LedgerTopic {
+/** The user's own words from the chat as a run took them; `inbox` names the queued message they came from. */
+export interface LedgerWords {
 	id: string;
 	text: string;
 	inbox?: string;
@@ -118,6 +118,17 @@ export interface LedgerTopic {
 	/** Their words one by one, when no single text was the whole message: a quote is found in one, never across `text`. */
 	pieces?: string[];
 }
+
+/** The Task Watch event a topic's action waits on, at the version it was linked. */
+export interface LedgerTopicEvent {
+	projectId: string;
+	taskId: string;
+	id: string;
+	version: string;
+}
+
+export const sameEvent = (one: LedgerTopicEvent, other: LedgerTopicEvent | undefined): boolean =>
+	one.projectId === other?.projectId && one.taskId === other.taskId && one.id === other.id && one.version === other.version;
 
 /** A picture an `ask_user` question shows: the path the agent gave, the file it was, and its bytes' hash. */
 export interface LedgerPicture {
@@ -167,8 +178,10 @@ export type LedgerRecord =
 			levels?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
-			/** The user's own messages this run took, each opening a topic (a coordinator's chat only). */
-			topics?: LedgerTopic[];
+			/** The user's own messages this run took (a coordinator's chat only): what a topic quotes and a decision is read from. */
+			said?: LedgerWords[];
+			/** An older dev3's, each of which opened a topic. Read only. */
+			topics?: LedgerWords[];
 			/** The run shows topics; one that goes on after a crash keeps that. */
 			showsTopics?: true;
 			/** Discussions whose reply an edit left behind on the old branch. */
@@ -232,7 +245,7 @@ export type LedgerRecord =
 	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
-	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; topic?: { id: string; text: string; wrote?: string; quoted?: true; pieces?: string[] }; /** Level changes told beside it. */ levels?: string[] }
+	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; said?: LedgerWords; /** An older dev3's `said`, which opened a topic. */ topic?: LedgerWords; /** Level changes told beside it. */ levels?: string[] }
 	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
 	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
@@ -246,7 +259,7 @@ export type LedgerRecord =
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; by?: "agent" }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; by?: "agent" | "dev3" }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
@@ -259,16 +272,20 @@ export type LedgerRecord =
 	| { type: "discussion-blank"; at: string; id: string }
 	/** The agent started a topic, with its own words in it or with a question (`ask_user`). */
 	| { type: "topic-opened"; at: string; id: string; title?: string; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
-	/** The chat reply of `runId`, copied into the topics whose messages it answers. */
+	/** An older dev3's: the chat reply of `runId`, copied into the topics whose messages it answers. Read only. */
 	| { type: "topic-said"; at: string; ids: string[]; runId: string; text: string; messageId: string }
 	/** The agent wrote in a topic on its own. */
 	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn }
-	/** Whose turn it is after the chat reply that run `runId` is about to copy into the topic. */
+	/** An older dev3's: whose turn it is after the reply it was about to copy into the topic. Read only. */
 	| { type: "topic-next"; at: string; id: string; runId: string; next: TopicTurn }
+	/** The agent quoted `text` into topic `id` from the user's chat message `message`, one of a run's `said`. */
+	| { type: "topic-heard"; at: string; id: string; runId: string; toolCallId: string; message: string; text: string; next?: TopicTurn }
+	/** What only the user can do in topic `id`. With `event` the topic waits until dev3 sees that request over. */
+	| { type: "topic-action"; at: string; id: string; runId: string; toolCallId: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent }
 	| { type: "topic-named"; at: string; id: string; title?: string; taskSeq?: number }
 	/** The messages and open questions of `id` belong to `into` from here on. */
 	| { type: "topic-merged"; at: string; id: string; into: string }
-	/** The words run `runId` began with went back to the queue unsent: the turn that takes them opens the topic. */
+	/** The words run `runId` began with went back to the queue unsent: the turn that takes them records them again. */
 	| { type: "input-requeued"; at: string; runId: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
@@ -309,6 +326,8 @@ export type LedgerRecord =
 	| ({ type: "question-received"; at: string } & ReceivedQuestion)
 	/** Whose message is the newest in this chat, written when that changes: the user's or a coordinator's. */
 	| { type: "led"; at: string; by: "user" | "coordinator" }
+	/** In a coordinator's ledger: the user's words that answered a task's question. `settle_question` takes them no second time. */
+	| { type: "words-used"; at: string; questionId: string; quotedFrom: string; text: string }
 	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
 	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; kinds: DecisionKind[]; /** The switches in force then. */ setting: { on: DecisionKind[]; board?: true }; task?: { seq: number; title: string } }
 	/** The user saw every decision up to and including `through`. */

@@ -61,11 +61,12 @@ export const discussionAnswerId = (runId: string, toolCallId: string): string =>
 
 /**
  * Whose turn it is in a coordinator's thread. `user`: the agent asked, or its turn ended without an answer. `agent`: the
- * user wrote or decided, or the agent said it goes on. `none`: nobody owes anything; an unread answer still shows once.
+ * user wrote or decided, or the agent said it goes on. `none`: nobody owes anything; an unread answer is marked in the Archive.
  */
 export type TopicTurn = "user" | "agent" | "none";
 
 export const MAX_TOPIC_TITLE_CHARS = 120;
+export const MAX_TOPIC_ACTION_CHARS = 300;
 /** Finished topics a page of the history holds, and the newest ones the live list carries. */
 export const FINISHED_TOPICS_PAGE = 50;
 
@@ -91,8 +92,11 @@ export interface HarnessDiscussion {
 	resolvedAt?: string;
 	/** The agent has a message of it in hand, or work it began with one: it cannot be removed yet. */
 	busy?: true;
-	/** The agent closed it, not the user: an answer they have not read keeps it in sight. */
-	resolvedBy?: "agent";
+	/** The agent or dev3 closed it, not the user: an answer they have not read keeps it in sight. */
+	resolvedBy?: "agent" | "dev3";
+	/** What only the user can do. `over`: the topic is
+	 * finished, and it is kept only to be read. */
+	action?: { reason: string; where: string; todo: string; over?: true };
 	/** Whose turn it is; only in a coordinator's chat, the host's word. */
 	turn?: TopicTurn;
 	/** Since when the topic is on `turn`'s side, set with it. With `none` it dates its place in the Archive. */

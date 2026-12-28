@@ -48,6 +48,8 @@ export interface TaskPanelBadge {
 	subscribe: (onChange: () => void) => () => void;
 	/** What the count means, for screen readers: "2 waiting on you". */
 	label: (t: TFunction, count: number) => string;
+	/** News that asks for nothing: a dot with no number, beside the count. It changes with `subscribe` too. */
+	dot?: Pick<TaskPanelBadge, "count" | "label">;
 }
 
 /** One kind of panel the task dock can show, a tab per task it is open for. */
@@ -88,11 +90,11 @@ export function panelOpenable(def: TaskPanelDef, task: Task | undefined, convers
 	}
 }
 
-/** A panel's badge count for a task; a throwing `count` counts as none. */
-export function panelBadgeCount(def: TaskPanelDef, taskId: string): number {
-	if (!def.badge) return 0;
+/** A panel's badge count for a task, or its dot's; a throwing `count` counts as none. */
+export function panelBadgeCount(def: TaskPanelDef, taskId: string, source: Pick<TaskPanelBadge, "count"> | undefined = def.badge): number {
+	if (!source) return 0;
 	try {
-		const count = def.badge.count(taskId);
+		const count = source.count(taskId);
 		return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 	} catch (err) {
 		reportSlotItemFailure("taskPanels", def.id, "callback", "badge.count() threw", err);

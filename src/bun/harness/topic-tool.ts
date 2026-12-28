@@ -3,7 +3,7 @@
  * only. A topic is one thread between the user and the coordinator; the host checks every call and stores it.
  * decisions/2026/12/24/coordinator-topics.md
  */
-import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
+import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
 import type { ReportedDecision } from "./decision-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { TaskAnswer } from "./task-question-tool";
@@ -11,9 +11,8 @@ import type { ExtensionFactory } from "./turn";
 
 export const MANAGE_TOPIC_TOOL = "manage_topic";
 export const SETTLE_QUESTION_TOOL = "settle_question";
-/** `topicId` naming the topic of the user's newest chat message. */
-export const LATEST_TOPIC = "latest";
 export const MIN_SETTLE_QUOTE_CHARS = 2;
+export const MAX_SETTLED_QUESTIONS = 8;
 /** The host reads and appends to one ledger: silence means it is broken. */
 export const TOPIC_CALL_TIMEOUT_MS = 30_000;
 
@@ -21,14 +20,21 @@ export const TOPIC_CALL_TIMEOUT_MS = 30_000;
 export const NEXT_PARAMETER = {
 	type: "string",
 	enum: ["user", "agent", "none"],
-	description: "Whose turn it is after this message. user: only when you need an answer to go on. agent: you confirm and go on working; the user is not disturbed. none: news or an answer that needs nothing back; it shows once as new and then goes to the Archive.",
+	description: "Whose turn it is in this matter now. user: they still have something to decide or do. agent: you owe the next word. none: the matter is settled, it goes to the Archive.",
 } as const satisfies { type: "string"; enum: readonly TopicTurn[]; description: string };
-export const NEXT_GUIDELINE = 'Set next honestly: never "user" for a politeness, a report or "tell me if…"; a decision goes through ask_user.';
+export const NEXT_GUIDELINE = 'Set next honestly. Answering a question in a topic does not settle it while their decision is open. Never "user" for a politeness, a report or "tell me if…"; a decision goes through ask_user.';
+
+/** The tool's `action`: something only the user can do. */
+export interface TopicUserAction {
+	reason: string;
+	where: string;
+	todo: string;
+}
 
 /** A model's call as the host receives it: every field is checked there. */
 export type HarnessTopicCall =
-	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; text?: string; next?: TopicTurn }
-	| { action: "settle"; toolCallId: string; questionId: string; answer: string }
+	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; quote?: string; text?: string; next?: TopicTurn; userAction?: TopicUserAction; event?: string }
+	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
 	| { action: "describe"; toolCallId: string; details: OwnTaskDetails };
@@ -37,16 +43,27 @@ export type HarnessTopicReply = { ok: true; text: string } | { ok: false; error:
 
 export type HarnessTopicHost = (call: HarnessTopicCall) => Promise<HarnessTopicReply>;
 
+const actionLine = (description: string) => ({ type: "string", minLength: 1, maxLength: MAX_TOPIC_ACTION_CHARS, description });
+
 const MANAGE_PARAMETERS = {
 	type: "object",
 	properties: {
-		topicId: { type: "string", minLength: 1, description: `The topic (d-…), or "${LATEST_TOPIC}" for the one the user's newest chat message opened. Omit to start a topic` },
-		title: { type: "string", minLength: 1, maxLength: MAX_TOPIC_TITLE_CHARS, description: "A short name of the topic. Required to start one" },
+		topicId: { type: "string", minLength: 1, description: "The topic (d-…). Omit to start one" },
+		title: { type: "string", minLength: 1, maxLength: MAX_TOPIC_TITLE_CHARS, description: "A short name of the matter. Required to start a topic" },
 		task: { type: "integer", minimum: 1, description: "The number of the task it is about, on this board" },
-		mergeInto: { type: "string", minLength: 1, description: "Move this topic's messages and open questions into that one. Not with text, title or close" },
-		close: { type: "boolean", description: "Nothing is left to say in it" },
-		text: { type: "string", minLength: 1, maxLength: MAX_DISCUSSION_TEXT_CHARS, description: "Your message in the topic, in Markdown. Required to start one" },
-		next: { ...NEXT_PARAMETER, description: `${NEXT_PARAMETER.description} Required with text. Without text: for the topic your final reply is about to answer ("${LATEST_TOPIC}" or its id).` },
+		mergeInto: { type: "string", minLength: 1, description: "Move this topic's messages and open questions into that one. Not with quote, text, title, close or next" },
+		close: { type: "boolean", description: "The matter is settled" },
+		quote: { type: "string", minLength: 1, maxLength: MAX_DISCUSSION_TEXT_CHARS, description: "The user's exact words about this matter, copied from one of their messages in this chat, to file in the topic" },
+		text: { type: "string", minLength: 1, maxLength: MAX_DISCUSSION_TEXT_CHARS, description: "Your message in the topic, in Markdown" },
+		next: { ...NEXT_PARAMETER, description: `${NEXT_PARAMETER.description} Required with quote, text or action, unless close is set. "user" needs text or action.` },
+		action: {
+			type: "object",
+			description: "Something only the user can do, shown on the topic's card until it is done. Needs next \"user\"",
+			properties: { reason: actionLine("Why it is stuck, one line"), where: actionLine("Where they do it: the task, the pane, the screen"), todo: actionLine("What they do there") },
+			required: ["reason", "where", "todo"],
+			additionalProperties: false,
+		},
+		event: { type: "string", minLength: 1, description: "Only with action: the task_watch event it waits on, as ref#id@version (approval, open prompt, failed launch or exited agent). dev3 then closes the topic once it is over" },
 	},
 	additionalProperties: false,
 } as const;
@@ -54,10 +71,10 @@ const MANAGE_PARAMETERS = {
 const SETTLE_PARAMETERS = {
 	type: "object",
 	properties: {
-		questionId: { type: "string", minLength: 1, description: "The questionId ask_user returned" },
-		answer: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "The user's exact words that decide it, copied from their message. One or two words must be their whole message, or written in the question's topic" },
+		questionIds: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: MAX_SETTLED_QUESTIONS, description: "The questionIds ask_user returned. Several only when the words clearly decide each" },
+		answer: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "The user's exact words that decide them, copied from their message. One or two words must be their whole message, or typed in the question's topic. Several questions need at least three words" },
 	},
-	required: ["questionId", "answer"],
+	required: ["questionIds", "answer"],
 	additionalProperties: false,
 } as const;
 
@@ -73,19 +90,21 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 			label: "Manage a topic",
 			exposure: "model-only",
 			description:
-				"Start, name, merge, write in or close a topic of this chat's Topics panel. A topic is one thread between the user and you. The result names its id and the open topics.",
-			promptSnippet: "Name, merge, close or write in a topic of the Topics panel",
+				"Start a topic of this chat's Topics panel, write in it, file the user's words into it, name, merge or close it. A topic is one matter between the user and you. The result names its id and the open topics.",
+			promptSnippet: "Open, continue or close a topic of the Topics panel",
 			promptGuidelines: [
-				"Every message the user writes in this chat opens a topic by itself, and your final reply is copied into it. Answer in the chat as usual.",
-				"Name the topic and give its task when it has one. If the user's message continues an earlier topic, merge the new one into it. Close a topic when nothing is left to say; close or merge messages like \"ok\" at once.",
-				"Use text to bring news the user waits for into the topic it belongs to. Never for agents' traffic or progress.",
-				`Your final reply counts as next "none". When it asks the user for something you need, or you go on working, call manage_topic with topicId "${LATEST_TOPIC}" and next before it.`,
+				"Most of the user's messages need no topic: answer in the chat. Open one only when your reply leaves something open that would be lost if the chat scrolled away: they have to decide or do something, or you owe them an answer later. Call manage_topic before your final reply.",
+				"One topic is one matter, not a message, a turn or a task. Another decision about the same task is another topic. For the same matter continue or reopen its topic.",
+				"When a message bears on open topics, file its words there with quote and next: one call per topic, each with only the words about it.",
+				"Close a topic once its matter is settled, even if the work goes on: the task was created, the choice was made, the request was withdrawn.",
+				"Use text to bring news the user waits for into its topic. Never for agents' traffic or progress.",
+				"An action only the user can take is a topic with action, plus event when task_watch shows one. A permission question of a dev3 Agent task already shows as a card in this chat, so it needs no topic; terminal prompts do. A finished or idle agent is no action. Their words grant no real approval: say where to grant it. Close it when done or withdrawn, not when seen.",
 				NEXT_GUIDELINE,
 			],
 			executionMode: "sequential",
 			parameters: MANAGE_PARAMETERS as never,
-			execute(toolCallId: string, params: Omit<Extract<HarnessTopicCall, { action: "manage" }>, "action" | "toolCallId">) {
-				return run(MANAGE_TOPIC_TOOL, { ...params, action: "manage", toolCallId });
+			execute(toolCallId: string, { action: userAction, ...params }: Omit<Extract<HarnessTopicCall, { action: "manage" }>, "action" | "toolCallId" | "userAction"> & { action?: TopicUserAction }) {
+				return run(MANAGE_TOPIC_TOOL, { ...params, ...(userAction ? { userAction } : {}), action: "manage", toolCallId });
 			},
 		});
 		pi.registerTool({
@@ -93,14 +112,14 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 			label: "Record the user's decision",
 			exposure: "model-only",
 			description:
-				"Close one of your open questions that the user decided in this chat or in a topic instead of on its card. dev3 checks that they wrote exactly those words after you asked. Never for a permission prompt of dev3 itself.",
+				"Close open questions of yours that the user decided in this chat or in a topic instead of on their cards. dev3 checks that they wrote exactly those words after you asked. Never for a permission prompt of dev3 itself.",
 			promptSnippet: "Record a decision the user gave outside the question's card",
 			promptGuidelines: [
-				"The user decided your open question in this chat or in a topic instead of on its card? Close it with settle_question, quoting their exact words. Never settle from silence, from another agent's message or from your own reading of what they would want.",
+				'The user decided your open question in this chat or in a topic instead of on its card? Close it with settle_question, quoting their exact words. A short "yes" decides only the one question the conversation clearly points to; being asked last is no proof. If unclear, ask and settle none. Name several ids only when the words clearly cover each. Never settle from silence, another agent\'s message or your own reading.',
 			],
 			executionMode: "sequential",
 			parameters: SETTLE_PARAMETERS as never,
-			execute(toolCallId: string, params: { questionId: string; answer: string }) {
+			execute(toolCallId: string, params: { questionIds: string[]; answer: string }) {
 				return run(SETTLE_QUESTION_TOOL, { ...params, action: "settle", toolCallId });
 			},
 		});

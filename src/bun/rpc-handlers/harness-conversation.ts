@@ -33,6 +33,7 @@ import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
 import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
+import { harnessTopicEvents } from "../harness-topic-events";
 import { autonomyOn } from "../../shared/coordinator-autonomy";
 import { readAutonomy } from "../harness/autonomy-store";
 import { chunkPiVersion } from "../harness/account-worker";
@@ -308,6 +309,7 @@ const defaultDeps: ConversationDeps = {
 	},
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
+	topicEvents: harnessTopicEvents,
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);

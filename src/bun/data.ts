@@ -1564,6 +1564,15 @@ async function removeDev3TaskFolder(project: Project, taskId: string): Promise<v
 	});
 }
 
+/** One task as the disk holds it, null when no board has it. Throws when a board cannot be read: for a caller that acts on absence. */
+export async function findTaskStrict(projectId: string, taskId: string): Promise<{ project: Project; task: Task } | null> {
+	const projects = [...await rawLoadAllProjects({ strict: true }), ...await rawLoadAllVirtualProjects({ strict: true })];
+	const project = projects.find((each) => each.id === projectId && !each.deleted);
+	if (!project) return null;
+	const task = (await rawLoadTasks(project, { strict: true })).find((each) => each.id === taskId);
+	return task ? { project, task } : null;
+}
+
 export async function getTask(
 	project: Project,
 	taskId: string,

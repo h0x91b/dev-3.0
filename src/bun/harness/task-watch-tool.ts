@@ -9,6 +9,7 @@
  * state adds nothing, and a compaction that dropped a sighting brings it back. See
  * decisions/2026/12/21/native-task-watch-tool.md.
  */
+import { keepActive } from "./active-tools";
 import {
 	DIGEST_FOOTER,
 	renderWatchChanges,
@@ -244,9 +245,7 @@ export function taskWatchExtension(options: {
 	return (pi) => {
 		let digestDecided = false;
 		pi.on("before_agent_start", async (event, ctx) => {
-			// pi keeps a tool a session once dropped inactive (a turn without task watch removed it), even when registered again.
-			const active = pi.getActiveTools();
-			if (!active.includes(TASK_WATCH_TOOL)) pi.setActiveTools([...active, TASK_WATCH_TOOL]);
+			keepActive(pi, TASK_WATCH_TOOL);
 			// Once per dev3 turn: a retry or a queued run inside it must not add a second digest.
 			if (digestDecided || !options.turn.digest) return undefined;
 			digestDecided = true;

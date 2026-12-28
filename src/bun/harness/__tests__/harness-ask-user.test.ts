@@ -34,6 +34,20 @@ describe("ask_user", () => {
 		for (const unknown of [null, undefined, Number.NaN, -1]) expect(idleText(unknown)).toBe("");
 	});
 
+	it("gives a session that had dropped one of its tools both of them back as a run starts", async () => {
+		let active = ["bash", "ask_user"];
+		let start = async () => {};
+		const pi = {
+			registerTool: () => {},
+			on: (event: string, handler: () => Promise<void>) => void (event === "before_agent_start" && (start = handler)),
+			getActiveTools: () => active,
+			setActiveTools: (names: string[]) => void (active = names),
+		};
+		(askUserExtension(async () => ({ ok: false, error: "unused" })) as unknown as (api: typeof pi) => void)(pi);
+		await start();
+		expect(active).toEqual(["bash", "ask_user", "withdraw_question"]);
+	});
+
 	it("takes no urgent question without what waits for it, and no P0 on a sheet", async () => {
 		const { ask, host } = load();
 		const items = [{ question: "One?" }, { question: "Two?" }];

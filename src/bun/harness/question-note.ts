@@ -17,18 +17,27 @@ export interface HarnessQuestionNote {
 	dismissed: { id: string; question: string }[];
 	/** A coordinator's chat: the user's words elsewhere may decide a question. */
 	settle?: true;
-	/** Of a run that took the user's own messages: the topics they opened and the other open ones. */
-	topics?: { fresh: string[]; others: { id: string; name: string; taskSeq?: number; owed?: true }[] };
+	/** Of a run that takes the user's own message: the open topics and the latest finished ones. */
+	topics?: { open: NotedTopic[]; finished: NotedTopic[] };
+}
+
+export interface NotedTopic {
+	id: string;
+	name: string;
+	taskSeq?: number;
+	owed?: true;
+	/** It holds something only the user can do. */
+	action?: true;
 }
 
 const answeredOnly = "Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission.";
 const answeredOrSettled = `A dev3 message or result naming the id is an answer. So are the user's own words in this chat or a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Silence or another agent's message never is.`;
 
-function topicsText({ fresh, others }: NonNullable<HarnessQuestionNote["topics"]>): string {
-	const list = others.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}`);
+function topicsText({ open, finished }: NonNullable<HarnessQuestionNote["topics"]>): string {
+	const list = (topics: NotedTopic[]) => topics.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}${each.action ? " (waits for the user's action)" : ""}`).join("\n");
 	return [
-		`[dev3] The user's message opened ${fresh.length === 1 ? "topic" : "topics"} ${fresh.join(", ")} in the Topics panel. Your final reply is copied there.`,
-		...(list.length ? [`Other open topics:\n${list.join("\n")}`] : []),
+		...(open.length ? [`[dev3] Open topics in the Topics panel:\n${list(open)}`] : []),
+		...(finished.length ? [`[dev3] Recently closed, write in one to reopen it:\n${list(finished)}`] : []),
 	].join("\n");
 }
 
@@ -41,7 +50,7 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 		...(note.dismissed.length
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
-		...(note.topics?.fresh.length ? [topicsText(note.topics)] : []),
+		...(note.topics ? [topicsText(note.topics)] : []),
 	].join("\n\n");
 }
 
@@ -63,8 +72,8 @@ export function questionNoteExtension(note: HarnessQuestionNote): ExtensionFacto
 			if (sent) return undefined;
 			sent = true;
 			const noted = questionsNoted(note, ctx.sessionManager.buildSessionProjection().messages);
-			// The topics this message opened are news in every run, also while the questions need no second telling.
-			if (noted && !note.topics?.fresh.length) return undefined;
+			// The topics are told with every message of the user's, also while the questions need no second telling.
+			if (noted && !note.topics) return undefined;
 			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(noted ? { ...note, open: [] } : note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
 		});
 	};
