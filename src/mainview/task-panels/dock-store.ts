@@ -45,18 +45,20 @@ const seats = new Map<string, Seat>();
 const listeners = new Set<() => void>();
 let docksSnapshot: ReadonlyMap<string, TaskDockState> = new Map();
 let seatsVersion = 0;
-let hidden = readHidden();
+const hidden = readHidden();
 let side = readSide();
 /** Tasks whose drawer is open. Never stored: a narrow pane starts with the chat at full width. */
 const openDrawers = new Set<string>();
 /** Tasks whose closed drawer got a panel brought to the front without the user asking (an agent's artifact). */
 const unseenDrawers = new Set<string>();
 
-function readHidden(): boolean {
+/** Owner task ids with a hidden dock, newest last. Anything else stored there hides nothing. */
+function readHidden(): Set<string> {
 	try {
-		return localStorage.getItem(HIDDEN_KEY) === "1";
+		const parsed: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]");
+		return new Set(Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : []);
 	} catch {
-		return false;
+		return new Set();
 	}
 }
 
@@ -132,7 +134,7 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
 export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false, remember: keep = true, front = false }: { activate?: boolean; floating?: boolean; reveal?: boolean; remember?: boolean; front?: boolean } = {}): void {
 	// Bringing a panel to the front is asking to see it: a hidden dock shows again.
 	if (activate && !floating) {
-		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(false);
+		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false);
 		else if (reveal) setTaskDockDrawerOpen(taskId, true);
 		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
@@ -186,11 +188,11 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
 }
 
 /**
- * The user's choice to hide the dock (⌘\), one for every task. A hidden dock keeps its
- * tabs and panels; they wait offscreen until it shows again.
+ * The user's choice to hide the dock (⌘\), one per task, shared by its chats. A hidden dock
+ * keeps its tabs and panels; they wait offscreen until it shows again.
  */
-export function isTaskDockHidden(): boolean {
-	return hidden;
+export function isTaskDockHidden(taskId: string): boolean {
+	return hidden.has(harnessOwnerTaskId(taskId));
 }
 
 /** Marks the dock, its resize handle and the Show button: focus inside them moves with a hide or show. */
@@ -221,14 +223,20 @@ function focusIsOnPanel(taskId: string, panelId: string, active: string | null):
 
 /**
  * `moveFocus`: the dock's own controls pass true; otherwise focus moves only when it is inside the
- * dock, which hiding would strand offscreen. Focus elsewhere (the composer) stays put.
+ * dock of a task on screen, which hiding would strand offscreen. Focus elsewhere stays put.
  */
-export function setTaskDockHidden(next: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
-	if (hidden === next) return;
-	if (moveFocus ?? focusIsInDock()) pendingFocus = next ? { target: "show" } : { target: "tab" };
-	hidden = next;
+export function setTaskDockHidden(taskId: string, next: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
+	const owner = harnessOwnerTaskId(taskId);
+	if (hidden.has(owner) === next) return;
+	if (moveFocus ?? (seats.has(taskId) && focusIsInDock())) pendingFocus = next ? { target: "show" } : { target: "tab" };
+	// Re-read, so this write keeps another window's choices for other tasks.
+	const stored = readHidden();
+	for (const set of [hidden, stored]) {
+		if (next) set.add(owner);
+		else set.delete(owner);
+	}
 	try {
-		if (next) localStorage.setItem(HIDDEN_KEY, "1");
+		if (stored.size > 0) localStorage.setItem(HIDDEN_KEY, JSON.stringify([...stored].slice(-MAX_REMEMBERED)));
 		else localStorage.removeItem(HIDDEN_KEY);
 	} catch { /* storage blocked: the choice only lasts this session */ }
 	seatsVersion++;
@@ -312,13 +320,13 @@ export function isTaskDockDrawer(taskId: string): boolean {
 export function isTaskDockAway(taskId: string): boolean {
 	const seat = seats.get(taskId);
 	if (!seat?.dockable) return false;
-	return seat.drawer ? !openDrawers.has(taskId) : hidden;
+	return seat.drawer ? !openDrawers.has(taskId) : isTaskDockHidden(taskId);
 }
 
 /** Hide, Show and ⌘\ on one task: a drawer opens or closes, any other dock flips the Hide choice. */
 export function setTaskDockShown(taskId: string, shown: boolean, options: { moveFocus?: boolean } = {}): void {
 	if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, shown, options);
-	else setTaskDockHidden(!shown, options);
+	else setTaskDockHidden(taskId, !shown, options);
 }
 
 /** Chat panels follow their conversation. Task-level controls target the dock currently on screen. */
@@ -351,8 +359,8 @@ export function clearTaskDockFocus(): void {
 	pendingFocus = null;
 }
 
-export function useTaskDockHidden(): boolean {
-	return useSyncExternalStore(subscribeTaskDocks, isTaskDockHidden);
+export function useTaskDockHidden(taskId: string): boolean {
+	return useSyncExternalStore(subscribeTaskDocks, () => isTaskDockHidden(taskId));
 }
 
 /** Claims the task's seat for `owner`; `undefined` releases it, but only `owner`'s own. */
@@ -412,7 +420,7 @@ export function resetTaskDocksForTests(): void {
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;
-	hidden = false;
+	hidden.clear();
 	side = "right";
 	openDrawers.clear();
 	unseenDrawers.clear();

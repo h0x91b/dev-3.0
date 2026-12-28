@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
+
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
 2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.
