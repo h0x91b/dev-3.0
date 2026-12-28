@@ -9,7 +9,7 @@
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */
 import { devNull } from "node:os";
-import { harnessMcpNamespace, type HarnessMcpTestResult, type HarnessMcpTool } from "../../shared/harness-mcp";
+import { harnessMcpNamespace, isLoopbackHost, type HarnessMcpTestResult, type HarnessMcpTool } from "../../shared/harness-mcp";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { redactSecrets } from "./mcp-servers";
@@ -40,6 +40,12 @@ function tail(text: string): string {
 	return trimmed.length > STDERR_TAIL_CHARS ? `…${trimmed.slice(-STDERR_TAIL_CHARS)}` : trimmed;
 }
 
+/** Nothing listens at the address: the server is not running. */
+function refusedConnection(error: unknown): boolean {
+	const e = (error ?? {}) as ErrorLike;
+	return (e.code ?? ((e.cause ?? {}) as ErrorLike).code) === "ECONNREFUSED" || /ECONNREFUSED|Unable to connect|ConnectionRefused/i.test(String(e.message ?? error ?? ""));
+}
+
 /** One failure in words a user can act on: what happened and what to change. Never redacted here. */
 export function describeMcpError(error: unknown, launch: HarnessMcpLaunch, stderr?: string): string {
 	const e = (error ?? {}) as ErrorLike;
@@ -64,7 +70,7 @@ export function describeMcpError(error: unknown, launch: HarnessMcpLaunch, stder
 		} else {
 			text = `The server answered HTTP ${status}.`;
 		}
-	} else if (code === "ECONNREFUSED" || /ECONNREFUSED|Unable to connect|ConnectionRefused/i.test(message)) {
+	} else if (refusedConnection(error)) {
 		text = `Could not reach ${launch.transport === "http" ? hostOf(launch.url) : "the server"}: nothing is listening. Is the server running?`;
 	} else if (code === "ENOTFOUND" || /ENOTFOUND|getaddrinfo/i.test(message)) {
 		text = `Unknown host ${launch.transport === "http" ? hostOf(launch.url) : ""}. Check the URL.`.replace(/ \./, ".");
@@ -84,6 +90,14 @@ function hostOf(url: string): string {
 		return new URL(url).host;
 	} catch {
 		return "the server";
+	}
+}
+
+function onThisComputer(url: string): boolean {
+	try {
+		return isLoopbackHost(new URL(url).hostname);
+	} catch {
+		return false;
 	}
 }
 
@@ -249,7 +263,7 @@ export async function probeMcpServer(pi: PiModule, launch: HarnessMcpLaunch, sec
 		const tools = await Promise.race([work, timeout]);
 		return { ok: true, tools, durationMs: elapsed() };
 	} catch (error) {
-		return { ok: false, error: redactSecrets(describeMcpError(error, launch, transport ? stderrOf(transport) : undefined), secrets), durationMs: elapsed() };
+		return { ok: false, error: redactSecrets(describeMcpError(error, launch, transport ? stderrOf(transport) : undefined), secrets), ...(launch.transport === "http" && onThisComputer(launch.url) && typeof (error as ErrorLike)?.status !== "number" && refusedConnection(error) ? { offline: true as const } : {}), durationMs: elapsed() };
 	} finally {
 		clearTimeout(timer);
 		await client.close().catch(() => undefined);

@@ -1,6 +1,6 @@
 /**
  * What the user changed in one dev3 Agent chat's context, from its Context tab: skills taken off the agent's list, skill
- * texts loaded or taken out, MCP servers switched off, tools loaded or taken out. It never touches a skill's file, the shared
+ * texts loaded or taken out, MCP servers loaded or taken out, tools loaded or taken out. It never touches a skill's file, the shared
  * MCP list or another chat (`decisions/2026/12/22/harness-context-choices.md`).
  */
 
@@ -19,7 +19,10 @@ export interface HarnessToolChoice {
 
 export interface HarnessContextChoices {
 	hiddenSkills: string[];
+	/** On in every chat, but not in this one. */
 	serversOff: string[];
+	/** Loaded in this chat alone: the server's name to the approval it was loaded under, which must still stand. */
+	serversOn: Record<string, string>;
 	/** By the skill's catalog name: the newest click on each. */
 	skills: Record<string, HarnessSkillChoice>;
 	/** By the tool's full name (`mcp__server__tool`). */
@@ -37,14 +40,15 @@ export type HarnessContextChange =
 	/** `text: null` takes a waiting click back. */
 	| { kind: "skill-text"; skill: string; text: "loaded" | "unloaded" | null }
 	| { kind: "skill-pin"; skill: string; pinned: boolean }
-	| { kind: "server"; server: string; on: boolean }
+	/** `shared`: it is on in every chat, so off here has to be remembered. Loading any other goes through its consent. */
+	| { kind: "server"; server: string; on: boolean; shared: boolean }
 	| { kind: "tool"; server: string; tool: string; loaded: boolean }
 	/** Everything that waits for the next message, taken back. */
 	| { kind: "undo" }
 	/** The chat follows the shared settings again: every skill listed, every approved server on. What is loaded stays. */
 	| { kind: "inherit" };
 
-export const NO_CONTEXT_CHOICES: HarnessContextChoices = { hiddenSkills: [], serversOff: [], skills: {}, tools: {} };
+export const NO_CONTEXT_CHOICES: HarnessContextChoices = { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, tools: {} };
 
 const MAX_NAME_CHARS = 300;
 const MAX_ENTRIES = 1_000;
@@ -68,6 +72,7 @@ export function parseContextChoices(value: unknown): HarnessContextChoices {
 	return {
 		hiddenSkills: names(raw.hiddenSkills),
 		serversOff: names(raw.serversOff),
+		serversOn: Object.fromEntries(isRecord(raw.serversOn) ? Object.entries(raw.serversOn).slice(0, MAX_ENTRIES).filter((entry): entry is [string, string] => isName(entry[0]) && isName(entry[1])) : []),
 		skills: entries(raw.skills, (entry): HarnessSkillChoice | null => {
 			const text = entry.text === "loaded" || entry.text === "unloaded" ? entry.text : undefined;
 			const pinned = typeof entry.pinned === "boolean" ? entry.pinned : undefined;
@@ -101,7 +106,7 @@ export function changeContextChoices(state: HarnessContextChoicesState, change: 
 			case "skill-listed":
 				return { ...chosen, hiddenSkills: toggled(chosen.hiddenSkills, name, !change.listed) };
 			case "server":
-				return { ...chosen, serversOff: toggled(chosen.serversOff, name, !change.on) };
+				return { ...chosen, serversOff: toggled(chosen.serversOff, name, !change.on && change.shared), serversOn: change.on ? chosen.serversOn : without(chosen.serversOn, name) };
 			case "skill-text": {
 				const before = applied.skills[name];
 				if (change.text === null) return { ...chosen, skills: before ? { ...chosen.skills, [name]: before } : without(chosen.skills, name) };
@@ -127,6 +132,11 @@ export function changeContextChoices(state: HarnessContextChoicesState, change: 
 	return { chosen: next, applied };
 }
 
+/** One server loaded in this chat, under the approval the user's click just gave it. Only the host makes this change. */
+export function loadContextServer({ chosen, applied }: HarnessContextChoicesState, server: string, approval: string): HarnessContextChoicesState {
+	return { applied, chosen: { ...chosen, serversOff: toggled(chosen.serversOff, server, false), serversOn: { ...chosen.serversOn, [server]: approval } } };
+}
+
 export interface PendingContextChoices {
 	/** Taken off the list, or put back on it. */
 	skillsListed: { skill: string; listed: boolean }[];
@@ -141,7 +151,10 @@ export function pendingContextChoices({ chosen, applied }: HarnessContextChoices
 	return {
 		skillsListed: flips(chosen.hiddenSkills, applied.hiddenSkills).map(({ name, off }) => ({ skill: name, listed: !off })),
 		skills: Object.entries(chosen.skills).filter(([name, choice]) => applied.skills[name]?.id !== choice.id).map(([skill, { text, pinned }]) => ({ skill, ...(text ? { text } : {}), ...(pinned !== undefined ? { pinned } : {}) })),
-		servers: flips(chosen.serversOff, applied.serversOff).map(({ name, off }) => ({ server: name, on: !off })),
+		servers: [
+			...flips(chosen.serversOff, applied.serversOff).map(({ name, off }) => ({ server: name, on: !off })),
+			...Object.keys({ ...applied.serversOn, ...chosen.serversOn }).filter((name) => applied.serversOn[name] !== chosen.serversOn[name]).map((name) => ({ server: name, on: name in chosen.serversOn })),
+		],
 		tools: Object.entries(chosen.tools).filter(([name, choice]) => applied.tools[name]?.id !== choice.id).map(([tool, { server, loaded }]) => ({ tool, server, loaded })),
 	};
 }

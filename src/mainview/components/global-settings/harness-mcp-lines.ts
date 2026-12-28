@@ -1,4 +1,4 @@
-import type { HarnessMcpImportApp, HarnessMcpServerView, HarnessMcpSource } from "../../../shared/harness-mcp";
+import { type HarnessMcpImportApp, type HarnessMcpServerView, isLoopbackHost } from "../../../shared/harness-mcp";
 import type { TFunction } from "../../i18n";
 
 /** Product names: proper nouns, the same in every locale. */
@@ -16,6 +16,17 @@ export function mcpTargetLine(server: Pick<HarnessMcpServerView, "transport" | "
 	return [server.command ?? "", ...(server.args ?? []).map((arg) => (/\s/.test(arg.text) && !arg.masked ? JSON.stringify(arg.text) : arg.text))].join(" ");
 }
 
-export function mcpSourceLine(source: HarnessMcpSource, t: TFunction): string {
-	return source.kind === "manual" ? t("harness.mcp.sourceManual") : t("harness.mcp.sourceImport", { app: MCP_IMPORT_APP_NAMES[source.app], path: source.path });
+/** Hidden in streamer mode, except an address on this computer: that names nobody. */
+export function mcpTargetClass(server: Pick<HarnessMcpServerView, "transport" | "url">): string {
+	if (server.transport !== "http" || !server.url || server.url.masked) return "streamer-private";
+	try {
+		return isLoopbackHost(new URL(server.url.text).hostname) ? "" : "streamer-private";
+	} catch {
+		return "streamer-private";
+	}
+}
+
+/** Where the user set it up. */
+export function mcpSourceLine(server: Pick<HarnessMcpServerView, "apps">, t: TFunction): string {
+	return server.apps.length ? server.apps.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") : t("harness.mcp.sourceManual");
 }

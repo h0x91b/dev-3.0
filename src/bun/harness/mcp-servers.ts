@@ -156,7 +156,7 @@ export function definitionHash(def: HarnessMcpServerDef): string {
 	return sha256(JSON.stringify(canonical(def)));
 }
 
-export function serverView(def: HarnessMcpServerDef): Omit<HarnessMcpServerView, "state" | "source" | "hash"> {
+export function serverView(def: HarnessMcpServerDef): Omit<HarnessMcpServerView, "state" | "source" | "hash" | "apps"> {
 	const common = { name: def.name, ...(def.description ? { description: def.description } : {}), problems: harnessMcpProblems(def) };
 	if (def.transport === "stdio") {
 		return {
@@ -169,6 +169,11 @@ export function serverView(def: HarnessMcpServerDef): Omit<HarnessMcpServerView,
 		};
 	}
 	return { ...common, transport: "http", url: shownUrl(def.url), headers: Object.entries(def.headers).map(([name, value]) => secretField(name, value)) };
+}
+
+/** The command line or address on one line, secret-looking parts masked. */
+export function shownTarget(def: HarnessMcpServerDef): string {
+	return def.transport === "http" ? shownUrl(def.url).text : [def.command, ...shownArgs(def.args).map((arg) => arg.text)].join(" ");
 }
 
 function expandHome(value: string, home: string): string {

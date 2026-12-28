@@ -25,10 +25,13 @@ export interface HarnessMcpHttpDef {
 
 export type HarnessMcpServerDef = { name: string; description?: string } & (HarnessMcpStdioDef | HarnessMcpHttpDef);
 
-/** Other MCP clients whose user-level config "Import…" reads. */
+/** Other MCP clients whose user-level config dev3 reads. */
 export type HarnessMcpImportApp = "claude-code" | "claude-desktop" | "cursor" | "codex" | "pi";
 
-export type HarnessMcpSource = { kind: "manual" } | { kind: "import"; app: HarnessMcpImportApp; path: string };
+export type HarnessMcpSource =
+	| { kind: "manual" }
+	/** `name`: the entry's own key in that app's file. `edited`: the user changed it here, so it is no longer that app's. */
+	| { kind: "import"; app: HarnessMcpImportApp; path: string; name?: string; edited?: true };
 
 /** Off; on and approved for exactly this definition; or on but the definition changed since it was approved. */
 export type HarnessMcpState = "off" | "on" | "changed";
@@ -63,8 +66,19 @@ export interface HarnessMcpServerView {
 	headers?: HarnessMcpSecretField[];
 	/** Names the exact stored definition; consent sends it back, and a different one is refused. */
 	hash: string;
+	/** Whether it runs in every chat. */
 	state: HarnessMcpState;
+	/** The consent it stands under now, for every chat or for the chats that loaded it; absent: none. */
+	approval?: string;
 	source: HarnessMcpSource;
+	/** Every app that has this very server; empty for one added here. */
+	apps: HarnessMcpImportApp[];
+	/** Not in dev3's list yet: names the entry of the other app's file. Loading it or turning it on adds it. */
+	found?: string;
+	/** It is what the user's own app settings say now, so one click is enough; anything else is reviewed first. */
+	trusted?: true;
+	/** The app it came from has other settings for it by now; `hash` accepts them. */
+	newer?: { target: string; hash: string };
 	/** Why it cannot be enabled as it is (a `!command` value, say); empty when it can. */
 	problems: string[];
 }
@@ -73,6 +87,17 @@ export interface HarnessMcpOverview {
 	servers: HarnessMcpServerView[];
 	/** OS variables every stdio server gets besides its own, so the consent dialog can name them. */
 	baseEnv: string[];
+	/** Apps whose settings file is there but does not read. */
+	unreadable?: HarnessMcpImportApp[];
+}
+
+/** One server as a list showed it: `hash` binds the click to what was on screen. */
+export interface HarnessMcpPick {
+	name: string;
+	found?: string;
+	hash: string;
+	/** The user confirmed the dialog that shows the whole definition; a server that is not `trusted` needs it. */
+	reviewed?: true;
 }
 
 /** An env or header entry from the form: a new value, or the stored one kept as it is. */
@@ -86,44 +111,6 @@ export type HarnessMcpServerInput = { name: string; description?: string } & (
 	| { transport: "http"; url: string | { keep: true }; headers: HarnessMcpFieldInput[] }
 );
 
-export interface HarnessMcpImportCandidate {
-	/** Stable within one listing: what the import call names. */
-	key: string;
-	app: HarnessMcpImportApp;
-	path: string;
-	name: string;
-	view: Omit<HarnessMcpServerView, "state" | "source" | "hash">;
-	/** A server of that name is already in the list: importing adds it under `suggestedName`. */
-	clash: boolean;
-	suggestedName: string;
-	/** Not importable as it is (SSE, a missing command); shown, not offered. */
-	unsupported?: string;
-}
-
-export interface HarnessMcpImportListing {
-	candidates: HarnessMcpImportCandidate[];
-	/** Files that exist but could not be read or parsed, with why (paths only, never contents). */
-	unreadable: { path: string; reason: string }[];
-}
-
-/** An MCP server another app on this computer has set up: enough to name it, never what it runs or where it connects. */
-export interface HarnessMcpFound {
-	name: string;
-	app: HarnessMcpImportApp;
-	/** Unknown for one dev3 cannot run. */
-	transport?: HarnessMcpTransport;
-	/** dev3's own list has a server of that name. */
-	added: boolean;
-	/** Set when dev3 cannot run it (SSE, no command). */
-	unsupported?: true;
-}
-
-export interface HarnessMcpDiscovery {
-	found: HarnessMcpFound[];
-	/** Apps whose settings file is there but does not read. */
-	unreadable: HarnessMcpImportApp[];
-}
-
 export interface HarnessMcpTool {
 	name: string;
 	description?: string;
@@ -131,7 +118,7 @@ export interface HarnessMcpTool {
 
 export type HarnessMcpTestResult =
 	| { ok: true; tools: HarnessMcpTool[]; durationMs: number }
-	| { ok: false; error: string; durationMs: number };
+	| { ok: false; error: string; /** Nothing listens at that address of this computer: the server is not running. */ offline?: true; durationMs: number };
 
 /** A server that was not usable in a turn, as recorded in its run-end and shown as a note under that turn. */
 export interface HarnessMcpProblem {

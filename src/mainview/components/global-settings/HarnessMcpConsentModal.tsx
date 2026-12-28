@@ -34,9 +34,11 @@ function FieldList({ fields }: { fields: HarnessMcpSecretField[] }) {
  * The consent for one MCP server, bound to the definition it shows: what runs or where it connects, from which
  * source, with which variables. It runs unsandboxed, so Cancel holds the initial focus, as for extensions (D10).
  */
-export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onConfirm }: {
+export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = false, onCancel, onConfirm }: {
 	server: HarnessMcpServerView;
 	baseEnv: string[];
+	/** For one chat, not for all of them. */
+	chatOnly?: boolean;
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
@@ -73,11 +75,11 @@ export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onCo
 				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[32rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 space-y-4 outline-none"
 			>
 				<h2 id="harness-mcp-consent-title" className="text-fg text-lg font-semibold break-words">
-					{t("harness.mcp.consent.title", { name: server.name })}
+					{t(chatOnly ? "harness.mcp.consent.titleChat" : "harness.mcp.consent.title", { name: server.name })}
 				</h2>
 				<div className="rounded-xl bg-elevated px-3.5 py-3 space-y-2.5">
 					<Fact label={t("harness.mcp.consent.source")}>
-						<span className="font-sans streamer-private">{mcpSourceLine(server.source, t)}</span>
+						<span className="font-sans streamer-private">{mcpSourceLine(server, t)}{server.source.kind === "import" && ` · ${server.source.path}`}</span>
 					</Fact>
 					{server.transport === "stdio" ? (
 						<>
@@ -107,7 +109,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onCo
 					{masked && <p className="text-fg-3 text-xs">{t("harness.mcp.consent.masked")}</p>}
 				</div>
 				<p id="harness-mcp-consent-intro" className="rounded-xl bg-warning/10 px-3.5 py-2.5 text-warning-strong text-sm">
-					{t("harness.mcp.consent.intro")}
+					{t(chatOnly ? "harness.mcp.consent.introChat" : "harness.mcp.consent.intro")}
 				</p>
 				<div className="flex flex-wrap justify-end gap-2 pt-1">
 					<button
@@ -125,7 +127,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onCo
 						data-testid="harness-mcp-consent-confirm"
 						className={`px-4 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover ${PRESS}`}
 					>
-						{t("harness.mcp.consent.confirm")}
+						{t(chatOnly ? "contextPanel.act.load" : "harness.mcp.consent.confirm")}
 					</button>
 				</div>
 			</div>

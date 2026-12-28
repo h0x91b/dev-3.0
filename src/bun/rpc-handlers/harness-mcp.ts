@@ -1,11 +1,11 @@
 /**
- * Settings → Agents → dev3 Agent → MCP servers. Adding, importing and approving decide what runs on this
+ * Settings → Agents → dev3 Agent → MCP servers. Adding a server and turning one on decide what runs on this
  * computer, so like installing an extension they are desktop only (D12). A remote session may switch a server off,
  * remove it, or test one already approved: no more than a chat turn it can start does.
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
-import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessMcpOverview, HarnessMcpPick, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import { harnessAccount, listHarnessAccounts } from "../harness/accounts";
 import { harnessMcpStore } from "../harness/mcp-store";
 import { redactSecrets } from "../harness/mcp-servers";
@@ -17,8 +17,9 @@ function desktopOnly(action: string): void {
 	if (isRemoteRpcCall()) throw new Error(`${action} is available in the desktop app only`);
 }
 
+/** On the desktop also the servers the user's other apps have set up. */
 async function listHarnessMcpServers(): Promise<HarnessMcpOverview> {
-	return harnessMcpStore().overview();
+	return harnessMcpStore().overview({ others: !isRemoteRpcCall() });
 }
 
 async function saveHarnessMcpServer(params: { server: HarnessMcpServerInput; previousName?: string }): Promise<HarnessMcpServerView> {
@@ -26,10 +27,10 @@ async function saveHarnessMcpServer(params: { server: HarnessMcpServerInput; pre
 	return harnessMcpStore().save(params.server, params.previousName);
 }
 
-/** `hash` is the one the consent dialog showed: a definition that changed since is refused. */
-async function approveHarnessMcpServer(params: { name: string; hash: string }): Promise<HarnessMcpServerView> {
+/** On in every chat. */
+async function approveHarnessMcpServer(params: HarnessMcpPick): Promise<HarnessMcpServerView> {
 	desktopOnly("Turning MCP servers on");
-	return harnessMcpStore().approve(params.name, params.hash);
+	return harnessMcpStore().approve(params);
 }
 
 async function disableHarnessMcpServer(params: { name: string }): Promise<void> {
@@ -38,22 +39,6 @@ async function disableHarnessMcpServer(params: { name: string }): Promise<void> 
 
 async function removeHarnessMcpServer(params: { name: string }): Promise<void> {
 	await harnessMcpStore().remove(params.name);
-}
-
-/** Read when a list opens, unasked, so it says names only; adding one still goes through Import and its review. */
-async function discoverHarnessMcpServers(): Promise<HarnessMcpDiscovery> {
-	desktopOnly("Finding MCP servers of other apps");
-	return harnessMcpStore().discover();
-}
-
-async function listHarnessMcpImports(): Promise<HarnessMcpImportListing> {
-	desktopOnly("Importing MCP servers");
-	return harnessMcpStore().importCandidates();
-}
-
-async function importHarnessMcpServers(params: { keys: string[] }): Promise<HarnessMcpServerView[]> {
-	desktopOnly("Importing MCP servers");
-	return harnessMcpStore().importServers(params.keys);
 }
 
 /** Connects the approved server once, in a dev3 Agent account's worker (where pi lives), and lists its tools. */
@@ -77,8 +62,5 @@ export const harnessMcpHandlers = {
 	approveHarnessMcpServer,
 	disableHarnessMcpServer,
 	removeHarnessMcpServer,
-	discoverHarnessMcpServers,
-	listHarnessMcpImports,
-	importHarnessMcpServers,
 	testHarnessMcpServer,
 };

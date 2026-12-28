@@ -9,9 +9,8 @@ import { _resetUsageLive } from "../../harness/usage-live";
 import { _resetHarnessModels } from "../../harness/model-lists";
 import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "../../terminal-path-open";
 import { ContextPanel } from "../context-panel";
-import { changeContextChoices, type HarnessContextChange, type HarnessContextChoicesState, NO_CONTEXT_CHOICES } from "../../../shared/harness-context-choices";
+import { changeContextChoices, loadContextServer, type HarnessContextChange, type HarnessContextChoicesState, NO_CONTEXT_CHOICES } from "../../../shared/harness-context-choices";
 import { _resetSkillList } from "../../harness/skill-list";
-import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 import { isRemote } from "../../utils/platform";
 import type { TaskPanelPresentation } from "../registry";
 
@@ -23,7 +22,8 @@ const { request } = vi.hoisted(() => ({
 		listHarnessModels: vi.fn(),
 		listHarnessSkills: vi.fn(),
 		listHarnessMcpServers: vi.fn(),
-		discoverHarnessMcpServers: vi.fn(),
+		loadHarnessMcpServer: vi.fn(),
+		testHarnessMcpServer: vi.fn(),
 		getHarnessContextChoices: vi.fn(),
 		changeHarnessContext: vi.fn(),
 	},
@@ -72,7 +72,7 @@ beforeEach(() => {
 	request.listHarnessModels.mockResolvedValue([]);
 	request.listHarnessSkills.mockResolvedValue({ scope: "s", skills: [] });
 	request.listHarnessMcpServers.mockResolvedValue({ servers: [], baseEnv: [] });
-	request.discoverHarnessMcpServers.mockResolvedValue({ found: [], unreadable: [] });
+	request.testHarnessMcpServer.mockResolvedValue({ ok: true, tools: [], durationMs: 1 });
 	choices = { chosen: NO_CONTEXT_CHOICES, applied: NO_CONTEXT_CHOICES };
 	clicks = 0;
 	request.getHarnessContextChoices.mockImplementation(async () => choices);
@@ -127,7 +127,7 @@ describe("ContextPanel", () => {
 	});
 });
 
-const server = (name: string, state: "on" | "off" | "changed" = "on") => ({ name, state, transport: "stdio", hash: "h", source: { kind: "manual" }, problems: [] });
+const server = (name: string, state: "on" | "off" | "changed" = "on", patch: object = {}) => ({ name, state, transport: "stdio", command: "npx", hash: "h", source: { kind: "manual" }, apps: [], problems: [], ...patch });
 const skill = (name: string, state: Partial<HarnessContextSkill> = {}, chars = 100): HarnessContextItem => ({ section: "skills", name, detail: `About ${name}`, path: `/Users/me/.agents/skills/${name}/SKILL.md`, chars, onDemand: true, onDemandChars: 4_000, skill: { source: "global", text: "none", ...state } });
 const withSkills = (...skills: HarnessContextItem[]): HarnessContextManifest => ({ ...MANIFEST, items: [...MANIFEST.items.filter((item) => item.section !== "skills"), ...skills] });
 const usage = (contextTokens: number | null) => ({ tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, contextTokens, contextFreed: 0, costUsd: null, subscription: true, replies: 1, freedTokens: 0, model: null });
@@ -178,55 +178,62 @@ describe("ContextPanel, what the next message carries", () => {
 		request.getHarnessContext.mockResolvedValue(MANIFEST);
 		renderPanel();
 		await waitFor(() => expect(screen.getAllByTestId("context-server")).toHaveLength(2));
-		fireEvent.click(screen.getByRole("switch", { name: "Use files in this chat" }));
+		fireEvent.click(screen.getByRole("button", { name: "Unload: files" }));
 		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Servers off: files"));
-		fireEvent.click(within(screen.getAllByTestId("context-server")[0]).getByRole("button"));
+		fireEvent.click(within(screen.getAllByTestId("context-server")[1]).getByRole("button", { name: /^github/ }));
 		fireEvent.click(screen.getByRole("button", { name: "Unload: search" }));
 		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Tools to unload: search"));
-		expect(sent()).toEqual([{ kind: "server", server: "files", on: false }, { kind: "tool", server: "github", tool: "mcp__github__search", loaded: false }]);
+		expect(sent()).toEqual([{ kind: "server", server: "files", on: false, shared: true }, { kind: "tool", server: "github", tool: "mcp__github__search", loaded: false }]);
 		expect(screen.getByTestId("context-inherit")).toHaveTextContent("Only in this chat: 1 MCP server off.");
 		fireEvent.click(screen.getByTestId("context-inherit-reset"));
 		await waitFor(() => expect(screen.queryByTestId("context-inherit")).toBeNull());
 		expect(sent()[2]).toEqual({ kind: "inherit" });
 	});
 
-	it("leaves approval and import to Settings: it names what waits and what other apps have, and starts nothing", async () => {
-		request.listHarnessMcpServers.mockResolvedValue({ servers: [server("new", "off"), server("moved", "changed")], baseEnv: [] });
-		request.discoverHarnessMcpServers.mockResolvedValue({ found: [{ name: "notes", app: "cursor", transport: "stdio", added: false }, { name: "old", app: "codex", added: false, unsupported: true }, { name: "new", app: "cursor", added: true }], unreadable: ["pi"] });
+	it("loads another app's server in this chat with one click, says it is not running, and retries", async () => {
+		const found = server("unreal", "off", { found: "claude-code:unreal", trusted: true, apps: ["claude-code"], transport: "http", url: { text: "http://127.0.0.1:8000/mcp", masked: false } });
+		request.listHarnessMcpServers.mockResolvedValueOnce({ servers: [found], baseEnv: [] }).mockResolvedValue({ servers: [{ ...found, found: undefined, approval: "a1" }], baseEnv: [] });
+		request.loadHarnessMcpServer.mockImplementation(async () => {
+			choices = loadContextServer(choices, "unreal", "a1");
+			window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "", kind: "context-choices", choices } }));
+			return { name: "unreal" };
+		});
+		request.testHarnessMcpServer.mockResolvedValueOnce({ ok: false, offline: true, error: "refused", durationMs: 1 }).mockResolvedValue({ ok: true, tools: [{ name: "spawn_actor" }], durationMs: 1 });
 		request.getHarnessContext.mockResolvedValue(MANIFEST);
 		renderPanel();
-		await waitFor(() => expect(screen.getAllByTestId("context-mcp-found")).toHaveLength(2));
-		expect(screen.getByTestId("context-mcp-counts")).toHaveTextContent("Found, not added2");
-		expect(screen.getByText(/Couldn't read the settings of pi/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /Import: old/ })).toBeNull();
-		const opened: unknown[] = [];
-		const onOpen = (e: Event) => opened.push((e as CustomEvent).detail);
-		window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
-		for (const name of ["Approve: new, in Settings", "Review: moved, in Settings", "Import: notes, in Settings"]) fireEvent.click(screen.getByRole("button", { name }));
-		window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
-		expect(opened).toEqual(Array(3).fill({ section: "agents", anchor: "harness-mcp-servers" }));
-		expect(request.changeHarnessContext).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Load: unreal" })).toBeEnabled());
+		expect(request.testHarnessMcpServer).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Load: unreal" }));
+		await waitFor(() => expect(screen.getByTestId("context-server-trouble")).toBeInTheDocument());
+		expect(request.loadHarnessMcpServer).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", server: { name: "unreal", hash: "h", found: "claude-code:unreal" } });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Retry: unreal" }));
+		await waitFor(() => expect(screen.getByTestId("context-server")).toHaveTextContent("On · 1 tool"));
+		fireEvent.click(screen.getByRole("button", { name: "Unload: unreal" }));
+		await waitFor(() => expect(choices.chosen.serversOn).toEqual({}));
+		expect(choices.chosen.serversOff).toEqual([]);
 	});
 
-	it("never looks into other apps from a browser", async () => {
-		vi.mocked(isRemote).mockReturnValue(true);
+	it("shows the whole definition before it loads a server typed in here", async () => {
+		request.listHarnessMcpServers.mockResolvedValue({ servers: [server("typed", "off")], baseEnv: [] });
+		request.loadHarnessMcpServer.mockResolvedValue({ name: "typed" });
 		request.getHarnessContext.mockResolvedValue(MANIFEST);
 		renderPanel();
-		await screen.findByTestId("context-mcp-counts");
-		expect(request.discoverHarnessMcpServers).not.toHaveBeenCalled();
-		expect(screen.getByTestId("context-mcp-counts")).not.toHaveTextContent("Found");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Load: typed" })).toBeEnabled());
+		fireEvent.click(screen.getByRole("button", { name: "Load: typed" }));
+		expect(await screen.findByTestId("harness-mcp-consent")).toBeInTheDocument();
+		expect(request.loadHarnessMcpServer).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("harness-mcp-consent-confirm"));
+		await waitFor(() => expect(request.loadHarnessMcpServer).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", server: { name: "typed", hash: "h", reviewed: true } }));
 	});
 
 	it("offers no server controls on someone else's code", async () => {
 		request.listHarnessMcpServers.mockResolvedValue({ servers: [server("github")], baseEnv: [] });
-		request.discoverHarnessMcpServers.mockResolvedValue({ found: [{ name: "notes", app: "cursor", added: false }], unreadable: [] });
 		request.getHarnessContext.mockResolvedValue({ ...withSkills(skill("alpha")), foreignCode: true });
 		renderPanel("docked", { ...TASK, foreignCode: true } as Task);
 		expect(await screen.findByTestId("context-mcp-foreign")).toBeInTheDocument();
-		await waitFor(() => expect(screen.getByTestId("context-mcp-counts")).toHaveTextContent("On in this chat0"));
 		expect(screen.getByTestId("context-skills-foreign")).toBeInTheDocument();
 		expect(screen.queryByTestId("context-server")).toBeNull();
-		expect(screen.queryByTestId("context-mcp-found")).toBeNull();
 		expect(row("alpha")).toBeInTheDocument();
 	});
 });

@@ -370,7 +370,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		];
 		for (const input of inputs) {
 			const saved = await store.save(input);
-			await store.approve(saved.name, saved.hash);
+			await store.approve({ name: saved.name, hash: saved.hash, reviewed: true });
 		}
 		const notApproved = await store.save({ ...stdio("unapproved") });
 		const worker = spawnWorker({ ACCOUNT_SECRET: "sentinel-account-key-3456" }, {}, { ...process.env, GITHUB_TOKEN: "sentinel-shell-token-5678" });
@@ -409,12 +409,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// An edited definition is not the approved one: it stops loading until reviewed again.
 		await reloaded.save({ name: "remote", transport: "http", url: http.url, headers: [{ name: "Authorization", value: "Bearer sentinel-http-token-rotated" }] }, "remote");
 		const afterEdit = (await reloaded.forTurn({ foreignCode: false })).servers.map((server) => server.name);
-		const overview = await reloaded.overview();
+		const overview = await reloaded.overview({ others: false });
 
 		// An MCP call parks like any call that can change things, and runs once approved.
 		const onlyLocal = (await (async () => {
-			const view = (await reloaded.overview()).servers.find((server) => server.name === "local");
-			if (view) await reloaded.approve("local", view.hash);
+			const view = (await reloaded.overview({ others: false })).servers.find((server) => server.name === "local");
+			if (view) await reloaded.approve({ name: "local", hash: view.hash, reviewed: true });
 			return reloaded.forTurn({ foreignCode: false });
 		})());
 		const localOnly = { servers: onlyLocal.servers.filter((server) => server.name === "local"), secrets: onlyLocal.secrets };
@@ -422,8 +422,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const ran = await observe(worker, request({ model, sessionId: "mcp-park", approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, mcpServers: localOnly.servers, mcpSecrets: localOnly.secrets }));
 
 		const approveLocal = async () => {
-			const view = (await reloaded.overview()).servers.find((server) => server.name === "local");
-			if (view) await reloaded.approve("local", view.hash);
+			const view = (await reloaded.overview({ others: false })).servers.find((server) => server.name === "local");
+			if (view) await reloaded.approve({ name: "local", hash: view.hash, reviewed: true });
 		};
 		// A parked call runs only on the approval it parked under: never once its server is off, back on, or replaced.
 		const localOf = async () => {
@@ -431,7 +431,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			return { servers: turn.servers.filter((server) => server.name === "local"), secrets: turn.secrets };
 		};
 		const replay = async (sessionId: string, change: () => Promise<void>) => {
-			if ((await reloaded.overview()).servers.find((server) => server.name === "local")?.state !== "on") await approveLocal();
+			if ((await reloaded.overview({ others: false })).servers.find((server) => server.name === "local")?.state !== "on") await approveLocal();
 			const before = await localOf();
 			const held = await observe(worker, request({ model, sessionId, approvals: true, mcpServers: before.servers, mcpSecrets: before.secrets }));
 			await change();

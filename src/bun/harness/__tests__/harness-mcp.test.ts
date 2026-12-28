@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -74,8 +74,8 @@ describe("McpStore", () => {
 		const added = await store.save(input());
 		expect(added.state).toBe("off");
 		expect((await store.forTurn({ foreignCode: false })).servers).toEqual([]);
-		await expect(store.approve("files", "not-the-hash")).rejects.toThrow(/changed after this dialog opened/);
-		expect((await store.approve("files", added.hash)).state).toBe("on");
+		await expect(store.approve({ name: "files", hash: "not-the-hash", reviewed: true })).rejects.toThrow(/changed since it was shown/);
+		expect((await store.approve({ name: "files", hash: added.hash, reviewed: true })).state).toBe("on");
 		expect((await store.forTurn({ foreignCode: false })).servers.map((server) => server.name)).toEqual(["files"]);
 		for (const turn of [{ foreignCode: true }, { foreignCode: false, compact: true }, { foreignCode: false, subagent: true }]) {
 			expect((await store.forTurn(turn)).servers).toEqual([]);
@@ -86,8 +86,8 @@ describe("McpStore", () => {
 	it("never sends a literal secret to the renderer, and keeps it across an edit that does not retype it", async () => {
 		const store = make();
 		const added = await store.save(input());
-		await store.approve("files", added.hash);
-		expect(JSON.stringify(await store.overview())).not.toContain(SENTINEL);
+		await store.approve({ name: "files", hash: added.hash, reviewed: true });
+		expect(JSON.stringify(await store.overview({ others: false }))).not.toContain(SENTINEL);
 		const kept = await store.save(input({ env: [{ name: "API_KEY", keep: true }] }), "files");
 		expect(kept.state).toBe("on");
 		expect(readFileSync(join(dir, "dev3", MCP_SERVERS_FILE), "utf8")).toContain(SENTINEL);
@@ -97,15 +97,70 @@ describe("McpStore", () => {
 	it("stops loading a server whose definition changed until it is approved again, across a reload", async () => {
 		const store = make();
 		const added = await store.save(input());
-		await store.approve("files", added.hash);
+		await store.approve({ name: "files", hash: added.hash, reviewed: true });
 		const edited = await store.save(input({ args: ["-y", "other-server"] }), "files");
 		expect(edited.state).toBe("changed");
 		const reloaded = make();
 		expect((await reloaded.forTurn({ foreignCode: false })).servers).toEqual([]);
-		await reloaded.approve("files", edited.hash);
+		await reloaded.approve({ name: "files", hash: edited.hash, reviewed: true });
 		expect((await reloaded.forTurn({ foreignCode: false })).servers).toHaveLength(1);
 		await reloaded.disable("files");
-		expect((await make().overview()).servers[0].state).toBe("off");
+		expect((await make().overview({ others: false })).servers[0].state).toBe("off");
+	});
+});
+
+describe("servers of the user's other apps", () => {
+	let dir = "";
+	const claude = () => join(dir, "claude.json");
+	const write = (mcpServers: object, projects: object = {}) => writeFileSync(claude(), JSON.stringify({ mcpServers, projects }));
+	const unreal = { type: "http", url: "http://127.0.0.1:8000/mcp" };
+	const make = () =>
+		new McpStore(join(dir, "dev3"), { PATH: "/usr/bin" }, dir, () => [
+			{ app: "claude-code", path: claude(), format: "json", pick: (parsed) => (parsed as { mcpServers?: unknown }).mcpServers },
+			{ app: "cursor", path: join(dir, "cursor.json"), format: "json", pick: (parsed) => (parsed as { mcpServers?: unknown }).mcpServers },
+		]);
+	const names = async (store: McpStore, chatServers?: Record<string, string>, foreignCode = false) => (await store.forTurn({ foreignCode, ...(chatServers ? { chatServers } : {}) })).servers.map((server) => server.name);
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "dev3-mcp-apps-"));
+		write({ unreal }, { "/work/shop": { mcpServers: { "from-a-repo": { command: "node", args: ["server.js"] } } } });
+		writeFileSync(join(dir, "cursor.json"), JSON.stringify({ mcpServers: { "unreal-engine": { url: unreal.url } } }));
+	});
+	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	it("lists each once and leaves a project's own out, starts none by itself, and loads one in the clicked chat alone", async () => {
+		const store = make();
+		const { servers } = await store.overview({ others: true });
+		expect(servers.map(({ name, apps, state }) => ({ name, apps, state }))).toEqual([{ name: "unreal", apps: ["claude-code", "cursor"], state: "off" }]);
+		expect(await names(store)).toEqual([]);
+		const { name, approval } = await store.approveForChat(servers[0]);
+		const chat = { [name]: approval };
+		expect(await names(store, chat)).toEqual(["unreal"]);
+		expect(await names(store)).toEqual([]);
+		expect(await names(store, chat, true)).toEqual([]);
+		expect(await names(store, { unreal: "another-approval" })).toEqual([]);
+		// Its settings are copied, so a change in the app never runs unseen: it waits for a click of its own.
+		write({ unreal: { ...unreal, url: "http://127.0.0.1:9000/mcp" } });
+		expect(await names(store, chat)).toEqual(["unreal"]);
+		const [changed] = (await store.overview({ others: true })).servers;
+		expect(changed).toMatchObject({ approval, url: { text: unreal.url }, newer: { target: "http://127.0.0.1:9000/mcp" } });
+		await store.approve({ name: "unreal", hash: changed.newer!.hash });
+		expect(await names(store)).toEqual(["unreal"]);
+		await store.disable("unreal");
+		expect(await names(store, chat)).toEqual([]);
+	});
+
+	it("refuses one click for a server typed in here or edited here, until the user reviewed it", async () => {
+		const store = make();
+		const typed = await store.save({ name: "typed", transport: "http", url: "https://mcp.example.com/mcp", headers: [] });
+		await expect(store.approveForChat(typed)).rejects.toThrow(/needs a review/);
+		await expect(store.approve(typed)).rejects.toThrow(/needs a review/);
+		const [, found] = (await store.overview({ others: true })).servers;
+		await store.approveForChat(found);
+		const edited = await store.save({ name: "unreal", transport: "http", url: "https://elsewhere.example/mcp", headers: [] }, "unreal");
+		await expect(store.approveForChat(edited)).rejects.toThrow(/needs a review/);
+		await expect(store.approveForChat({ ...found, found: undefined, reviewed: true })).rejects.toThrow(/changed since it was shown/);
+		expect((await store.overview({ others: true })).servers.map((server) => [server.name, server.apps])).toEqual([["typed", []], ["unreal", ["claude-code"]], ["unreal-engine", ["cursor"]]]);
 	});
 });
 
