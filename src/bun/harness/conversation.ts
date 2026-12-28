@@ -793,6 +793,7 @@ export interface ConversationDeps {
 	userIdleSeconds?: () => Promise<number | null>;
 	/** A turn ended because its AWS session had; `again`: it went on from one that ended so and got no answer either. */
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean; subagent?: true }) => void;
+	awsJustSignedIn?: (accountId: string) => boolean;
 	forgetSubagentAwsSignIn?: (ids: TaskIds, runId: string) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
@@ -2417,6 +2418,7 @@ export class HarnessConversations {
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
 			...(this.deps.awsSessionEnded ? { awsSessionEnded: (run) => this.deps.awsSessionEnded?.({ projectId: project.id, taskId: task.id }, { ...run, subagent: true }) } : {}),
+			awsJustSignedIn: (accountId) => this.deps.awsJustSignedIn?.(accountId) ?? false,
 			forgetAwsSignIn: (runId) => this.deps.forgetSubagentAwsSignIn?.({ projectId: project.id, taskId: task.id }, runId),
 		};
 	}

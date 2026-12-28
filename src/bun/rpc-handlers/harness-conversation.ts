@@ -299,6 +299,7 @@ const defaultDeps: ConversationDeps = {
 	awsSessionEnded: (ids, { accountId, again, ...target }) => {
 		awsSignIns.sessionEnded({ ...ids, ...target }, accountId, again).catch((error) => log.warn("An AWS sign-in could not start by itself", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 	},
+	awsJustSignedIn: (accountId) => awsSignIns.justSignedIn(accountId),
 	forgetSubagentAwsSignIn: (ids, runId) => awsSignIns.forget({ ...ids, runId, subagent: true }),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),

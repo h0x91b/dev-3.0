@@ -66,8 +66,10 @@ describe("subagent-live store (H9 slice 4)", () => {
 	it("keeps a child's earlier steps when it goes on after a sign-in", () => {
 		started();
 		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: {} });
+		push({ kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "ok", isError: false } });
+		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "cut", name: "bash", args: {} });
 		started();
-		expect(subagentFor("p1", "t1", "run-1:sub:1")?.tools).toMatchObject([{ id: "c1" }]);
+		expect(subagentFor("p1", "t1", "run-1:sub:1")?.tools.map(({ id }) => id)).toEqual(["c1"]);
 	});
 
 	it("tells two children that share a repeated call id apart by their own id (review 2676 W1)", () => {

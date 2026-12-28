@@ -88,11 +88,21 @@ describe("signing in to AWS for chats whose session ended", () => {
 		await vi.waitFor(() => expect(host.state("bedrock", child.runId)).toMatchObject({ onHost: false, code: "ABCD-EFGH" }));
 		started[2].end(0);
 		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two"]));
-		// Its request left before the sign-in was done: no second page.
-		await host.sessionEnded({ ...child, runId: "child-late" }, "role", false);
-		expect(started).toHaveLength(3);
+		expect([host.justSignedIn("role"), host.justSignedIn("other")]).toEqual([true, false]);
 		started[0].end(0);
-		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two", "child-late", `chat:${parent.runId}`]));
+		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two", `chat:${parent.runId}`]));
+	});
+
+	it("ends a sign-in once the last one waiting for it was stopped, and not before", async () => {
+		const { host, started } = signIns();
+		const one = { ...chat("a"), runId: "one", subagent: true as const };
+		const two = { ...one, runId: "two" };
+		await host.sessionEnded(one, "bedrock", false);
+		await host.sessionEnded(two, "role", false);
+		host.forget(one);
+		expect(started[0].killed).toBe(false);
+		host.forget(two);
+		expect(started[0].killed).toBe(true);
 	});
 
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {

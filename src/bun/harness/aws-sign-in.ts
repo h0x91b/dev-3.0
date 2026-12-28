@@ -94,8 +94,6 @@ export class AwsSignIns {
 		const id = waiterKey(target);
 		const waiting = { target, key, accountId };
 		this.waiting.set(id, waiting);
-		// Its request left before a sibling's sign-in was done: that one serves it too.
-		if (target.subagent && !again && Date.now() - (this.signedInAt.get(key) ?? -Infinity) < LATE_FAILURE_MS) return this.resumeOne(id);
 		// A reply that went on and failed the same way must not open one window after another.
 		if (again || this.declined.has(key) || !this.deps.hasBrowser()) return;
 		const idle = await this.deps.userIdleSeconds();
@@ -105,8 +103,19 @@ export class AwsSignIns {
 		if (this.logins.get(key)?.state.phase !== "running") await this.start(target, accountId, true);
 	}
 
+	/** Whether a failure that arrives now may be of a request sent before the last sign-in to the account's session. */
+	justSignedIn(accountId: string): boolean {
+		return Date.now() - (this.signedInAt.get(this.target(accountId).key) ?? -Infinity) < LATE_FAILURE_MS;
+	}
+
+	/** It no longer waits. A sign-in nobody waits for any more ends: nothing would show its Cancel. */
 	forget(target: AwsSignInTarget): void {
-		this.waiting.delete(waiterKey(target));
+		const id = waiterKey(target);
+		const key = this.waiting.get(id)?.key;
+		this.waiting.delete(id);
+		if (key === undefined || this.logins.get(key)?.state.phase !== "running" || [...this.waiting.values()].some((other) => other.key === key)) return;
+		this.stop(key);
+		this.deps.changed();
 	}
 
 	/** `onHost`: the page opens in this computer's browser. Otherwise AWS gives a link and a code that work on any device. */

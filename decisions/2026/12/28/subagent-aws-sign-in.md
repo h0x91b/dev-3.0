@@ -12,7 +12,7 @@ The child verifies its worktree and session before it continues. With a saved fa
 
 The card moves to Has Questions with its own reason, as for a chat. The parent is not woken, but a sibling's result names the child as waiting, not at work. The child's background commands go on beside the wait and end with the child.
 
-A sign-in opens by itself again only once the child got work done since the last one. A child whose request left before a sibling's sign-in succeeded goes on with that sign-in, within a minute, instead of opening a second page. A sign-in that succeeded is on record before the child is back at work, so a restart in between does not ask again.
+A sign-in opens by itself again only once the child called a tool since the last one. It ends when the last run that waits for it is stopped. A child whose request left before a sibling's sign-in succeeded goes on with that sign-in, within a minute, instead of opening a second page. A sign-in that succeeded is on record before the child is back at work, so a restart in between does not ask again.
 
 ## Risks
 

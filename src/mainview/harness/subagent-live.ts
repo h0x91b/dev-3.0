@@ -87,10 +87,10 @@ export function applySubagentEvent(event: HarnessConversationEvent): void {
 	}
 	if (event.kind === "subagent-started") {
 		const children = childrenOf(key);
-		// One that goes on after a wait starts again under its own id: what it did before stays.
+		// One that goes on after a wait starts again under its own id: what it finished before stays.
 		const before = children.get(event.subagentId);
 		const kept = before && !before.end ? before : undefined;
-		children.set(event.subagentId, { subagentId: event.subagentId, runId: event.runId, label: event.label, role: event.role, ...(event.own ? { own: event.own } : {}), model: event.model, modelLabel: event.modelLabel, task: event.task, tools: kept?.tools ?? [], ...(kept?.joined ? { joined: true as const } : {}) });
+		children.set(event.subagentId, { subagentId: event.subagentId, runId: event.runId, label: event.label, role: event.role, ...(event.own ? { own: event.own } : {}), model: event.model, modelLabel: event.modelLabel, task: event.task, tools: kept?.tools.filter((tool) => tool.result) ?? [], ...(kept?.joined ? { joined: true as const } : {}) });
 		notify();
 		return;
 	}
