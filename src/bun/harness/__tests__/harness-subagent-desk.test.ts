@@ -132,7 +132,8 @@ describe("a restart holds back children that have not begun", () => {
 it("holds only the expired Bedrock child and resumes it once without rerunning its parent or a finished sibling", async () => {
 	const { desk, launch, chat, turns, tick, ended, states, ends } = setup({ running: 1 });
 	const waits: { runId: string; accountId: string; again: boolean }[] = [];
-	const scope = { ...chat(), awsSessionEnded: (failure: (typeof waits)[number]) => waits.push(failure) };
+	const endCommands = vi.fn(async () => {});
+	const scope = { ...chat(), commands: { call: vi.fn(async () => ({ ok: true as const, text: "" })), end: endCommands }, awsSessionEnded: (failure: (typeof waits)[number]) => waits.push(failure) };
 	launch("bedrock", { task: "do the original work" }, { chat: scope, from: parent({ cwd: dir, model: { provider: "openai", id: "parent" } }), routes: {
 		prepare: async () => ({ ok: true, route: { ...FIXED_ROUTE, accountId: "aws-child", model: { provider: "amazon-bedrock", id: "child" } }, images: [] }),
 	} });
@@ -144,6 +145,7 @@ it("holds only the expired Bedrock child and resumes it once without rerunning i
 	expect(waits).toEqual([{ runId: expired.request.runId, accountId: "aws-child", again: false }]);
 	expect(states()).toEqual(["bedrock:aws-sign-in", "sibling:running"]);
 	expect(ended).not.toHaveBeenCalled();
+	expect(endCommands).not.toHaveBeenCalled();
 	turns[1].finish();
 	await tick();
 	expect(desk.resumeAwsSignIn(scope.key, expired.request.runId, "parent-account", dir)).toBe(false);
@@ -162,10 +164,12 @@ it("holds only the expired Bedrock child and resumes it once without rerunning i
 		{ type: "message", id: "result", parentId: "call", message: { role: "toolResult", toolCallId: "once", content: "completed once" } },
 		{ type: "message", id: "error", parentId: "result", message: { role: "assistant", stopReason: "error", content: [] } },
 	];
+	resumed.emit({ type: "tool_execution_start", toolCallId: "once", toolName: "bash", args: {} });
+	resumed.emit({ type: "tool_execution_end", toolCallId: "once", toolName: "bash", result: {}, isError: false });
 	writeFileSync(sessionFile, entries.map((entry) => JSON.stringify({ ...entry, timestamp })).join("\n") + "\n");
 	resumed.finish({ outcome: "error", lastText: "", sessionFile, failure: { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } });
 	await tick();
-	expect(waits[waits.length - 1]).toEqual({ runId: expired.request.runId, accountId: "aws-child", again: true });
+	expect(waits[waits.length - 1]).toEqual({ runId: expired.request.runId, accountId: "aws-child", again: false });
 	expect(desk.resumeAwsSignIn(scope.key, expired.request.runId, "aws-child", dir)).toBe(true);
 	await vi.waitFor(() => expect(turns).toHaveLength(4));
 	expect(turns[3].request).toMatchObject({ sessionId: expired.request.sessionId, goOn: { since: expect.any(String) }, subagent: { continues: true } });
@@ -173,6 +177,25 @@ it("holds only the expired Bedrock child and resumes it once without rerunning i
 	turns[3].finish({ sessionFile });
 	await desk.settled(scope.key);
 	expect(ends().map(({ details }) => [details.label, details.outcome, details.toolCalls])).toEqual([["sibling", "settled", 0], ["bedrock", "settled", 1]]);
+});
+
+it("asks for no second AWS sign-in when dev3 restarts before the child is back at work", async () => {
+	const before = setup();
+	const scope = { ...before.chat(), awsSessionEnded: () => {} };
+	before.launch("bedrock", {}, { chat: scope, from: parent({ cwd: dir }) });
+	await before.tick();
+	const { runId } = before.turns[0].request;
+	before.turns[0].finish({ outcome: "error", lastText: "", failure: { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } });
+	await before.tick();
+	before.leases.sealed = true;
+	expect(before.desk.resumeAwsSignIn(scope.key, runId, "contract", dir)).toBe(true);
+	expect(before.turns).toHaveLength(1);
+
+	const next = setup();
+	const asked = vi.fn();
+	next.desk.adopt({ ...next.chat(), awsSessionEnded: asked }, () => ({ routes: fixedRoutes(async () => next.worker), request: { cwd: dir, taskEnv: {} }, approvals: false }));
+	await vi.waitFor(() => expect(next.turns.map(({ request }) => request.runId)).toEqual([runId]));
+	expect(asked).not.toHaveBeenCalled();
 });
 
 describe("SubagentDesk launch", () => {

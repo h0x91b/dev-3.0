@@ -46,6 +46,8 @@ export interface RunningSubagent extends Omit<HeldSubagent, "format" | "route"> 
 	waits?: true;
 	/** Only a successful AWS sign-in may send another request. */
 	awsSignIn?: true;
+	/** That sign-in succeeded, and the child has not gone back to work yet. */
+	signedIn?: true;
 	/** dev3 ended on purpose: that is no failure of the subagent's. */
 	quit?: true;
 }

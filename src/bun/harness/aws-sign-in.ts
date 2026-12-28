@@ -19,6 +19,8 @@ const LOGIN_LIMIT_MS = 10 * 60_000;
 const AWAY_SECONDS = 5 * 60;
 /** How long the last output may take after the command ended. A browser it opened can hold the pipe for hours. */
 const OUTPUT_GRACE_MS = 500;
+/** A request sent before a sign-in may still fail this long after it. */
+const LATE_FAILURE_MS = 60_000;
 
 const waiterKey = ({ projectId, taskId, runId, subagent }: AwsSignInTarget) => JSON.stringify([projectId, taskId, subagent ? runId : null]);
 
@@ -60,6 +62,9 @@ export class AwsSignIns {
 	/** SSO sessions whose sign-in was cancelled, failed or timed out: only a click opens the next one. */
 	private readonly declined = new Set<string>();
 
+	/** By SSO session, when its last sign-in succeeded. */
+	private readonly signedInAt = new Map<string, number>();
+
 	constructor(private readonly deps: AwsSignInDeps) {}
 
 	/** The SSO session of the account's profile. `key` is null when the AWS config has none for it. */
@@ -89,6 +94,8 @@ export class AwsSignIns {
 		const id = waiterKey(target);
 		const waiting = { target, key, accountId };
 		this.waiting.set(id, waiting);
+		// Its request left before a sibling's sign-in was done: that one serves it too.
+		if (target.subagent && !again && Date.now() - (this.signedInAt.get(key) ?? -Infinity) < LATE_FAILURE_MS) return this.resumeOne(id);
 		// A reply that went on and failed the same way must not open one window after another.
 		if (again || this.declined.has(key) || !this.deps.hasBrowser()) return;
 		const idle = await this.deps.userIdleSeconds();
@@ -137,6 +144,7 @@ export class AwsSignIns {
 			if (this.logins.get(key) !== entry) return;
 			if (error) return fail(error);
 			this.logins.delete(key);
+			this.signedInAt.set(key, Date.now());
 			this.deps.changed();
 			await this.resumeAll(key);
 		}).catch((error) => {
@@ -188,14 +196,23 @@ export class AwsSignIns {
 	}
 
 	private async resumeAll(key: string): Promise<void> {
-		for (const [id, waiting] of [...this.waiting]) {
-			if (waiting.key !== key || this.waiting.get(id) !== waiting) continue;
-			this.waiting.delete(id);
-			const { target, accountId } = waiting;
-			if (this.target(accountId).key !== key) continue;
-			const refused = await this.deps.resume(target, accountId).then((went) => (went ? null : "it no longer waits"), (error) => String((error as Error)?.message ?? error));
-			if (refused) log.warn("A reply did not go on after an AWS sign-in", { taskId: target.taskId.slice(0, 8), error: refused });
+		for (const [id, waiting] of [...this.waiting]) if (waiting.key === key && this.waiting.get(id) === waiting) await this.resumeOne(id);
+	}
+
+	private async resumeOne(id: string): Promise<void> {
+		const waiting = this.waiting.get(id);
+		if (!waiting) return;
+		const { target, accountId, key } = waiting;
+		const taskId = target.taskId.slice(0, 8);
+		const now = this.target(accountId).key;
+		if (now !== key) {
+			this.waiting.set(id, { ...waiting, key: now });
+			log.warn("A reply waits on: its account uses another AWS session now", { taskId });
+			return;
 		}
+		this.waiting.delete(id);
+		const refused = await this.deps.resume(target, accountId).then((went) => (went ? null : "it no longer waits"), (error) => String((error as Error)?.message ?? error));
+		if (refused) log.warn("A reply did not go on after an AWS sign-in", { taskId, error: refused });
 	}
 
 	private stop(key: string): void {

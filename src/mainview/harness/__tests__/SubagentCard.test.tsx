@@ -63,6 +63,13 @@ describe("subagent-live store (H9 slice 4)", () => {
 		expect(subagentFor("p1", "t1", "run-1:sub:9")).toBeNull();
 	});
 
+	it("keeps a child's earlier steps when it goes on after a sign-in", () => {
+		started();
+		push({ kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: {} });
+		started();
+		expect(subagentFor("p1", "t1", "run-1:sub:1")?.tools).toMatchObject([{ id: "c1" }]);
+	});
+
 	it("tells two children that share a repeated call id apart by their own id (review 2676 W1)", () => {
 		started("run-1:sub:1", "call_1");
 		started("run-1:sub:2", "call_1");

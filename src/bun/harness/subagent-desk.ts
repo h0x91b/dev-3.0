@@ -179,7 +179,7 @@ interface LiveChild {
 	/** Shared with its worker: the user's change of permissions reaches a running child at once. */
 	approvals: Int32Array;
 	state: "setup" | "queued" | "running" | "aws-sign-in";
-	/** Already continued after sign-in: another expiry must not open the browser again. */
+	/** Went on after a sign-in and got no answer yet: failing the same way must not open the browser again. */
 	awsRetried?: true;
 	/** From 2 on: it goes on with its earlier run's session, on that run's route and no other. */
 	run?: number;
@@ -253,9 +253,17 @@ export class SubagentDesk {
 		if (child.request.cwd !== cwd || child.request.foreignCode !== !!foreignCode) return false;
 		child.state = "queued";
 		child.awsRetried = true;
+		child.resumed = { ...(child.resumed as RunningSubagent), signedIn: true };
+		// A restart may hold it back now: the next dev3 must not ask for the same sign-in again.
+		this.keepRunning(child);
 		this.schedule(key);
 		child.chat.changed();
 		return true;
+	}
+
+	/** The children that wait for the user to sign in to AWS, by id. */
+	signingIn(key: string): Set<string> {
+		return new Set(this.of(key).flatMap(({ id, state, stop }) => (state === "aws-sign-in" && !stop ? [id] : [])));
 	}
 
 	/** The user's own subagent the child behind `handle` started as; null when it was a built-in one. */
@@ -635,9 +643,11 @@ export class SubagentDesk {
 			request: { ...saved.request, ...(contextLimits ? { contextLimits } : {}), ...begin.request, sessionDir: join(chat.dir, SUBAGENT_DIR), approvals, liveConfirmMs: this.deps.liveConfirmMs() },
 		});
 		Object.assign(child, { resumed: saved, messages: saved.messages, began: saved.began, workedMs: saved.workedMs, queuedMs: saved.queuedMs, toolCalls: saved.toolCalls } satisfies Partial<LiveChild>);
-		if (saved.awsSignIn) child.state = "aws-sign-in";
+		const waits = saved.awsSignIn && !saved.signedIn;
+		if (waits) child.state = "aws-sign-in";
+		else if (saved.signedIn) child.awsRetried = true;
 		this.chats.set(chat.key, [...this.of(chat.key), child]);
-		if (saved.awsSignIn) chat.awsSessionEnded?.({ runId: id, accountId: saved.route.accountId, again: true });
+		if (waits) chat.awsSessionEnded?.({ runId: id, accountId: saved.route.accountId, again: true });
 	}
 
 	/** What a child ended with, read at once: only for one that does not go on. */
@@ -833,12 +843,13 @@ export class SubagentDesk {
 				await child.paused?.over;
 				this.clock(child, false);
 				child.awaits = false;
+				// Its commands go on beside the wait, and it hears of them once it is back.
+				if (this.waitForAwsSignIn(child, route, result)) return null;
 				// Stopped or out of time: what it started does not outlive it.
 				await child.chat.commands?.end(child.id);
 			} catch (error) {
 				return this.whole(child, unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error)));
 			}
-			if (this.waitForAwsSignIn(child, route, result)) return null;
 			if (this.refusedAtStart(child, route, result)) {
 				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
 				child.refusedBy.push(route.accountId);
@@ -939,6 +950,7 @@ export class SubagentDesk {
 		const subagentId = child.id;
 		if (event.type === "tool_execution_start") {
 			const name = text(event.toolName) ?? "tool";
+			child.awsRetried = undefined;
 			child.toolCalls++;
 			child.running.set(toolCallId, name);
 			this.push(child, { kind: "subagent-tool-started", subagentId, toolCallId, name, args: clipToolArgs(name, event.args) });
@@ -1033,6 +1045,8 @@ export class SubagentDesk {
 	private async finish(child: LiveChild, result: HarnessTurnResult): Promise<void> {
 		const { chat } = child;
 		if (child.state === "aws-sign-in") chat.forgetAwsSignIn?.(child.id);
+		// One that waited for a sign-in left its commands running.
+		if (child.resumed) void chat.commands?.end(child.id).catch((error) => log.warn("A subagent's commands could not be ended", { chat: chat.key.slice(0, 8), error: String(error) }));
 		child.progress.close();
 		this.asked(child);
 		this.clock(child, false);

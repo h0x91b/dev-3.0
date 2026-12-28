@@ -709,6 +709,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `task-numbers-in-app-copy-are-links`.
 2026-12-17 — Media viewer annotating is on by default, its tools in a strip above the stage, never over the picture. Record `media-annotate-on-by-default`.
 2026-12-18 — A dev3 conversation's side panels are the task dock: Session tab first and unclosable, `+` lists built-ins, Hide/⌘\ with a Show pill. Rejected: a new inspector column. `harness-side-panels-are-the-task-dock`.
+2026-12-28 - A subagent whose AWS session ended waits in the strip with its own sign-in, and the card calls the user. Rejected: a failed card with Restart. `subagent-aws-sign-in`.
 2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, tabbed; the stream keeps a marker, then a record. Rejected: inline cards that scroll away. `harness-side-panels-are-the-task-dock`.
 2026-12-19 — Two or more merged-branch asks share one checklist grouped by project; a lone ask keeps its dialog. Why and defaults: `batch-merged-completion-offers`.
 2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) asks one launch dialog per task ("Task N of M"), never the batch checklist. `bulk-start-asks-one-launch-dialog-at-a-time`.

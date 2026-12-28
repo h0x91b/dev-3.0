@@ -110,7 +110,9 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, projectId, taskI
 	const inlineOpen = openId !== null && ids.split("\n").includes(openId);
 	const toggle = (id: string) => () => setOpenId((current) => (current === id ? null : id));
 	const choosing = active.filter((child) => child.state === "choosing").length;
-	const atWork = [count > choosing && t.plural("harnessSubagent.activeCount", count - choosing), choosing > 0 && t.plural("harnessSubagent.choosingCount", choosing)].filter(Boolean).join(" · ");
+	const signingIn = active.filter((child) => child.state === "aws-sign-in").length;
+	const working = count - choosing - signingIn;
+	const atWork = [working > 0 && t.plural("harnessSubagent.activeCount", working), signingIn > 0 && t.plural("harnessSubagent.signingInCount", signingIn), choosing > 0 && t.plural("harnessSubagent.choosingCount", choosing)].filter(Boolean).join(" · ");
 	const heading = commands.length === 0 ? atWork : active.length === 0 ? t.plural("harnessCommand.activeCount", count) : t("harnessCommand.activeMixed", { count: String(count) });
 	return (
 		<section

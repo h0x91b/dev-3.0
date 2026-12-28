@@ -72,7 +72,7 @@ import { assertAutoPays, runnableModel } from "./account-model";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, effectiveDev3Mode, foreignBypassFor, onAutoSubscription, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
-import type { HarnessTurnChange } from "./board";
+import { type HarnessTurnChange, SUBAGENT_AWS_REASON } from "./board";
 import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
@@ -924,6 +924,8 @@ export class HarnessConversations {
 	private readonly longRetries: LongRetryClock;
 	/** The roles whose subagents wait for the user's choice, by chat. */
 	private readonly roleSetups = new Map<string, SetupAsk[]>();
+	/** Chats whose user was called to a subagent's AWS sign-in. */
+	private readonly signInWaits = new Set<string>();
 
 	constructor(private deps: ConversationDeps) {
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
@@ -2403,7 +2405,10 @@ export class HarnessConversations {
 			pause: (lease, commit, resume) => this.gate.pauseBatch(lease, commit, () => resume(this.gate.hold(this.workKey(project.id, task.id)))),
 			restarting: () => this.gate.refusesTurns(),
 			afterRestart: (run) => this.gate.whenReopened(`${this.workKey(project.id, task.id)}:subagents`, run),
-			changed: () => this.pushSubagents(project, task),
+			changed: () => {
+				this.pushSubagents(project, task);
+				this.onSignInWaits(project, task);
+			},
 			confirm: (approval) => this.onSubagentConfirm(project, task, approval),
 			waits: (again) => this.onSubagentWaits(project, task, again),
 			ended: () => this.workEnded(project, task),
@@ -2511,6 +2516,21 @@ export class HarnessConversations {
 		if (closed.length) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "setup-closed", reasons: closed }));
 		for (const { reason } of asks.filter((ask) => !isIn(before)(ask))) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "setup", reason }));
 		if (before.length && !asks.length) this.boardWorks(project, task);
+	}
+
+	/** Calls the user to a subagent whose AWS session ended, once. Its parent is not woken: there is nothing for it to do. */
+	private onSignInWaits(project: StorageProject & { id: string }, task: ConversationTask): void {
+		const waits = this.subagents.signingIn(task.id).size > 0;
+		if (waits === this.signInWaits.has(task.id)) return;
+		const ids = { projectId: project.id, taskId: task.id };
+		if (waits) {
+			this.signInWaits.add(task.id);
+			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "setup", reason: SUBAGENT_AWS_REASON }));
+			return;
+		}
+		this.signInWaits.delete(task.id);
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "setup-closed", reasons: [SUBAGENT_AWS_REASON] }));
+		this.boardWorks(project, task);
 	}
 
 	/** The agent hears of a subagent that waits for the user; after a while the user is called again too. */
@@ -2762,7 +2782,7 @@ export class HarnessConversations {
 	private boardWorks(project: StorageProject & { id: string }, task: ConversationTask): void {
 		const dir = this.dir(project, task.id);
 		const entry = this.turns.get(task.id);
-		if (entry?.live || this.subagents.asking(task.id).length || this.roleSetups.has(task.id) || (!entry && pendingApproval(readLedger(dir)))) return;
+		if (entry?.live || this.subagents.asking(task.id).length || this.roleSetups.has(task.id) || this.signInWaits.has(task.id) || (!entry && pendingApproval(readLedger(dir)))) return;
 		const open = this.openQuestions(dir);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => this.deps.turnStatus(target, { kind: "started", ...(open.length ? { open } : {}) }));
 	}
@@ -2777,7 +2797,7 @@ export class HarnessConversations {
 		const spend = subagentSpend(child.end.details);
 		return { notice, kind: "subagent", quiet, part, ...(spend ? { spend: [spend] } : {}), text: () => {
 			const { children } = subagentState(readLedger(dir));
-			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child), children.filter((each) => !each.end).map((each) => ({ ...each, choosing: this.subagents.choosing(taskId).has(each.id) })));
+			return subagentNotice(child.handle, child.end.details, readSubagentAnswer(dir, child), children.filter((each) => !each.end).map((each) => ({ ...each, choosing: this.subagents.choosing(taskId).has(each.id), signingIn: this.subagents.signingIn(taskId).has(each.id) })));
 		} };
 	}
 
@@ -2937,7 +2957,7 @@ export class HarnessConversations {
 			const entry = this.turns.get(task.id);
 			const approval = (entry ? approvalSummary(entry.live?.approval.calls) : approvalSummary(pendingApproval(readLedger(dir))?.calls)) ?? this.subagentAsks(task.id);
 			const open = this.openQuestions(dir);
-			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.worksBeside(project, task.id) ? { running: true as const } : {}), ...(this.roleSetups.has(task.id) ? { waits: true as const } : {}) });
+			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.worksBeside(project, task.id) ? { running: true as const } : {}), ...(this.roleSetups.has(task.id) || this.signInWaits.has(task.id) ? { waits: true as const } : {}) });
 		});
 	}
 
@@ -4354,7 +4374,7 @@ export class HarnessConversations {
 		// Open questions keep the card on the user while the turn works and after it ends.
 		const openNow = (): { open?: string[]; waits?: true } => {
 			const open = this.openQuestions(this.dir(project, task.id));
-			return { ...(open.length ? { open } : {}), ...(this.roleSetups.has(task.id) || this.subagentAsks(task.id) ? { waits: true } : {}) };
+			return { ...(open.length ? { open } : {}), ...(this.roleSetups.has(task.id) || this.signInWaits.has(task.id) || this.subagentAsks(task.id) ? { waits: true } : {}) };
 		};
 		// Another dev3 can file a message while this one runs the turn: only its file says so.
 		let inboxWatch: ReturnType<typeof setInterval> | undefined;
@@ -4482,7 +4502,7 @@ export class HarnessConversations {
 						}),
 				);
 				entry.stats = { tracker, usage, push, before };
-				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.subagentAsks(task.id) ? { waits: true as const } : {}), ...(entry.reminder ? { reminder: true as const } : {}) }));
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.signInWaits.has(task.id) || this.subagentAsks(task.id) ? { waits: true as const } : {}), ...(entry.reminder ? { reminder: true as const } : {}) }));
 				const at = new Date().toISOString();
 				if (entry.shown) entry.shown = { ...entry.shown, at };
 				this.deps.push({

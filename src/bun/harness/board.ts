@@ -19,7 +19,7 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 /**
  * `open`: the agent's questions that wait for the user, which keep the card on them even while it works.
- * `waits`: a subagent waits for the user, to approve a call or to choose who runs it, which keeps it there too.
+ * `waits`: a subagent waits for the user, to approve a call, choose who runs it or sign in to AWS, which keeps it there too.
  * `beside`: the turn ended with subagents or background commands at work, or their results on the way, so the task still
  * works: what they bring starts its next turn.
  * `reminder`: dev3 alone started the turn, to remind the agent of what still runs: no news for the user, so the card stays.
@@ -28,7 +28,7 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 export type HarnessTurnChange =
 	/** `waits`: a subagent still asks the user, who was told of it. */
 	| { kind: "started"; open?: string[]; waits?: true; reminder?: true }
-	/** Subagents wait until the user says who runs them; `reason` is the badge. */
+	/** Subagents wait until the user says who runs them, or signs in to AWS; `reason` is the badge. */
 	| { kind: "setup"; reason: string }
 	/** Those questions are gone, answered or not: their badges go down. */
 	| { kind: "setup-closed"; reasons: string[] }
@@ -102,6 +102,8 @@ export function setupReason({ role, account, replaces }: SubagentSetupItem): str
 	if (account) return `Subagents have not started${account.options.length ? ". Choose their account" : ", they start by themselves once a limit resets"}: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
 	return `Subagents have not started. Choose who runs ${replaces ? "the restarted" : "the"} ${role} subagents`;
 }
+
+export const SUBAGENT_AWS_REASON = "A subagent's AWS session has expired: sign in to AWS from the chat";
 
 const FAILURE_REASONS: Record<HarnessProviderFailureKind, (name: string) => string> = {
 	"sign-in": (name) => `Sign in to ${name} again: it did not accept this account's sign-in`,

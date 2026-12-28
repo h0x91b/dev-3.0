@@ -303,7 +303,7 @@ export function parentMessage(text: string): string {
 }
 
 /** The message that brings a finished child's answer to its parent. `others`: the children that have not ended. */
-export function subagentNotice(handle: string, details: SubagentDetails, answer: string, others: readonly { handle: string; label: string; choosing?: boolean }[]): string {
+export function subagentNotice(handle: string, details: SubagentDetails, answer: string, others: readonly { handle: string; label: string; choosing?: boolean; signingIn?: boolean }[]): string {
 	const clipped = clipTail(answer.trim(), SUBAGENT_RESULT_LIMIT);
 	const lines: string[] = [
 		`${subagentOpening(handle, details.run)} (${details.outcome}): "${details.label}"`,
@@ -327,10 +327,12 @@ export function subagentNotice(handle: string, details: SubagentDetails, answer:
 	const queued = details.queuedMs >= 1000 ? ` (after ${Math.round(details.queuedMs / 1000)} s waiting for a slot)` : "";
 	lines.push(`[${subagentRoleName(details)} · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s${queued} · ${usage.input} in / ${usage.output} out tokens${formatCost(usage)}]`);
 	const named = (children: typeof others) => children.map((child) => `${child.handle} "${child.label}"`).join(", ");
-	const running = others.filter((child) => !child.choosing);
+	const running = others.filter((child) => !child.choosing && !child.signingIn);
+	const signingIn = others.filter((child) => child.signingIn);
 	const choosing = others.filter((child) => child.choosing);
 	lines.push(running.length ? `Still at work: ${named(running)}. Each result comes the same way.` : "No other subagent is at work.");
 	if (choosing.length) lines.push(`${CHOOSING[0].toUpperCase()}${CHOOSING.slice(1)}: ${named(choosing)}.`);
+	if (signingIn.length) lines.push(`Waiting for the user to sign in to AWS, not working: ${named(signingIn)}. It goes on by itself after that, so do not start its work again.`);
 	return lines.join("\n\n");
 }
 

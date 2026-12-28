@@ -1132,6 +1132,8 @@ const harness = {
 	"harnessSubagent.activeCount_other": "{count} subagentes trabalhando",
 	"harnessSubagent.choosingCount_one": "{count} aguardando uma conta",
 	"harnessSubagent.choosingCount_other": "{count} aguardando uma conta",
+	"harnessSubagent.signingInCount_one": "{count} aguardando o login na AWS",
+	"harnessSubagent.signingInCount_other": "{count} aguardando o login na AWS",
 	"harnessSubagent.queued": "Na fila",
 	"harnessSubagent.needsApproval": "Pede permissão",
 	"harnessSubagent.stopping": "Parando…",
