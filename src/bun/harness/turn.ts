@@ -1131,7 +1131,7 @@ export function startHarnessTurn(
 			return;
 		}
 		session = created.session;
-		previewInPlace(session);
+		previewInPlace(pi, session);
 		if (request.subagent?.continues) usageBefore = usageOf(session, subscriptions);
 		tagSteers(session);
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
