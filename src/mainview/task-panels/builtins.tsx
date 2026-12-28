@@ -4,6 +4,7 @@ import { ARTIFACT_PANEL_ID, ArtifactPanel } from "./artifact-panel";
 import { installHarnessItemTabs } from "./harness-item-panel";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
+import { subscribeTaskRuns, taskServerStatus } from "./task-runs";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
 import { CONTEXT_PANEL_ID, ContextPanel } from "./context-panel";
 import { decisionCount, subscribeDecisionCounts, topicCount } from "../harness/decision-count";
@@ -59,13 +60,16 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: ArtifactPanel,
 					closable: false,
 				});
-				// A dev3 task's dev servers and scripts: opened when one starts, empty for any other task.
+				// A dev3 task's dev servers and scripts. While a server is up its tab stays, to say so; Hide puts the log away.
 				pluginCtx.taskPanels.register({
 					id: OUTPUT_PANEL_ID,
 					order: 10,
 					title: (t) => t("taskOutput.title"),
 					component: OutputPanel,
 					openable: isDev3Variant,
+					closable: (taskId) => taskServerStatus(taskId) === null,
+					status: { get: taskServerStatus, subscribe: subscribeTaskRuns, label: (t, status) => t(status === "failed" ? "taskOutput.serverFailed" : "taskOutput.serverRunning") },
+					autoWidth: 640,
 				});
 				// A conversation row (a tool call, its diff) opened as a tab of its own.
 				installHarnessItemTabs(pluginCtx);

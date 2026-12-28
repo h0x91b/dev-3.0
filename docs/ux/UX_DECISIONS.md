@@ -14,6 +14,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
+2026-12-28 — A dev server's log comes to the front of the dock by itself in a dev3 Agent task, never opening a shut dock; Hide is per task and yields only to a failure; a dot on Output says a server runs or failed. Rejected: a strip under the chat, a pane beside it, a menu action alone. `dev-server-log-comes-forward-by-itself`.
+
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
 2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.

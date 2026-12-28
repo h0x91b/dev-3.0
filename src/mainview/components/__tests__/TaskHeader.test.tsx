@@ -586,7 +586,7 @@ describe("TaskHeader", () => {
 			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 			mockedApi.request.checkDevServer.mockResolvedValue({ running: true });
 			mockedApi.request.getDevServerStatus.mockResolvedValue(multiStatus);
-			const ended = { running: false, exitCode: 1, stopped: false, startedAt: "2026-12-28T00:00:00Z", logPath: "/x.log" };
+			const ended = { running: false, exitCode: 1, stopped: false, startedAt: "2026-12-28T00:00:00Z", restarted: false, logPath: "/x.log" };
 			mockedApi.request.listDev3Runs.mockResolvedValue([{ ...ended, kind: "dev-server", name: "dev" }, { ...ended, kind: "script", name: "api" }]);
 			await act(async () => {
 				renderPanel(makeTask({ agentId: "builtin-dev3", configId: "dev3-never-ask" }), { project: multiProject });

@@ -21,6 +21,7 @@ import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useContainerWidth } from "../hooks/useContainerWidth";
 import TaskDock from "../task-panels/TaskDock";
 import { closeTaskPanel, openTaskPanel } from "../task-panels/dock-store";
+import { useTaskRunsWatch } from "../task-panels/task-runs";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { CONTEXT_PANEL_ID } from "../task-panels/context-panel";
 import { setTopicsChat } from "../harness/decision-count";
@@ -146,6 +147,9 @@ function TaskWorkspacePane({
 		openTaskPanel(conversationKey, SESSION_PANEL_ID, { activate: false });
 		openTaskPanel(conversationKey, CONTEXT_PANEL_ID, { activate: false });
 	}, [harness, conversationKey]);
+
+	// A server's log comes to the front by itself, also when the agent started the server.
+	useTaskRunsWatch(taskId, projectId, standalone && !!task?.worktreePath && !isNarrow && !immersive);
 
 	// A coordinator's chat adds its Topics tab, which takes its questions off the dock above the composer.
 	// A phone viewport and fullscreen show no task dock, so there they stay above the composer.

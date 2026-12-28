@@ -13,7 +13,7 @@ import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, setTaskDockSide, useTaskDock, useTaskDockHidden, useTaskDockSide } from "./dock-store";
 import { holdCursor, useDockDrag } from "./dock-drag";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
-import { getTaskPanelsRegistry, panelBadgeCount, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
+import { getTaskPanelsRegistry, panelBadgeCount, panelClosable, panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
 const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
@@ -135,14 +135,16 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const userSized = useRef(false);
 	// A terminal task's dock keeps `width` fitted to the pane; a dev3 one fits it here and keeps the user's choice.
 	const paneTotal = (paneWidth || window.innerWidth) - taken;
-	const shown = dev3 ? dev3DockWidth(userSized.current || storedWidth(DEV3_WIDTH_KEY) !== null ? width : null, paneTotal) : width;
+	const front = tabs.find((tab) => tab.def.id === dock.active);
+	const chosen = userSized.current || storedWidth(DEV3_WIDTH_KEY) !== null;
+	const shown = dev3 ? dev3DockWidth(chosen ? width : (front?.def.autoWidth ?? null), paneTotal) : width;
 
 	// A wide dev3 dock gives its pinned panel (Session) a column of its own; the strip carries the rest.
 	const pinnedTab = dev3 && !drawer && shown >= PIN_FROM_WIDTH && tabs.length > 1 ? tabs.find((tab) => tab.def.pinned) : undefined;
 	const stripTabs = pinnedTab ? tabs.filter((tab) => tab !== pinnedTab) : tabs;
 	const active = resolveActiveTab(taskId, stripTabs.map((tab) => tab.def.id), dock.active);
 	// A lone panel needs no strip unless it is closable or "+" has more to open. A dev3 dock always has one: it carries Hide.
-	const showStrip = dev3 || stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
+	const showStrip = dev3 || stripTabs.length > 1 || stripTabs.some((tab) => panelClosable(tab.def, taskId)) || addable.length > 0;
 
 	const [owner] = useState(() => ({}));
 	const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -444,6 +446,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 function DockTabs({ dev3, taskId, tabs, active, addable, dragProps }: { dev3: boolean; taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[]; active: string | null; addable: readonly SlotEntry<TaskPanelDef>[]; dragProps: ReturnType<typeof useDockDrag>["strip"] }) {
 	const t = useT();
 	const { visible, more } = splitDockTabs(tabs, active);
+	usePanelStatuses(taskId, tabs.map((tab) => tab.def));
 	const stripRef = useRef<HTMLDivElement>(null);
 	function onKeyDown(event: React.KeyboardEvent) {
 		const buttons = Array.from(stripRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
@@ -451,7 +454,7 @@ function DockTabs({ dev3, taskId, tabs, active, addable, dragProps }: { dev3: bo
 		if (current < 0) return;
 		if (event.key === "Delete") {
 			const tab = visible[current];
-			if (tab && tab.def.closable !== false) {
+			if (tab && panelClosable(tab.def, taskId)) {
 				event.preventDefault();
 				closeTaskPanel(taskId, tab.def.id);
 			}
@@ -485,9 +488,10 @@ function DockTabs({ dev3, taskId, tabs, active, addable, dragProps }: { dev3: bo
 								onClick={() => activateTaskPanel(taskId, tab.def.id, { remember: !tab.def.foldable })}
 								className="flex min-w-0 items-center px-2.5 py-1 text-xs font-medium"
 							>
+								<StatusDot def={tab.def} taskId={taskId} />
 								<PanelTitle def={tab.def} taskId={taskId} title={title} />
 							</button>
-							{tab.def.closable !== false && (
+							{panelClosable(tab.def, taskId) && (
 								// Mouse affordance only: keyboard users close the focused tab with Delete.
 								<button
 									type="button"
@@ -533,6 +537,35 @@ function BadgedTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string
 			</span>
 			{count > 0 && <span aria-hidden="true" data-testid="task-dock-badge" className={BADGE}>{count}</span>}
 		</>
+	);
+}
+
+const NO_STATUS: TaskPanelDef[] = [];
+
+/** The panels with a state to show for the task; re-renders when one of them changes. */
+function usePanelStatuses(taskId: string, panels: readonly TaskPanelDef[]): TaskPanelDef[] {
+	const stateful = panels.filter((def) => def.status);
+	const latest = useRef(stateful);
+	latest.current = stateful;
+	const ids = stateful.map((def) => def.id).join("\u0000");
+	const subscribe = useCallback((onChange: () => void) => {
+		const offs = latest.current.map((def) => def.status!.subscribe(onChange));
+		return () => offs.forEach((off) => off());
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- resubscribe when the panels with a state change
+	}, [ids]);
+	const states = useSyncExternalStore(subscribe, () => latest.current.map((def) => def.status!.get(taskId) ?? "").join(","));
+	return states.replaceAll(",", "") ? stateful.filter((def) => def.status!.get(taskId)) : NO_STATUS;
+}
+
+function StatusDot({ def, taskId }: { def: TaskPanelDef; taskId: string }) {
+	const t = useT();
+	const status = def.status?.get(taskId);
+	if (!status) return null;
+	const label = def.status!.label(t, status);
+	return (
+		<span title={label} data-testid="task-dock-status" data-status={status} className={`mr-1.5 size-2 flex-shrink-0 rounded-full ${status === "failed" ? "bg-danger" : "bg-success"}`}>
+			<span className="sr-only">{`${label} `}</span>
+		</span>
 	);
 }
 
@@ -612,9 +645,10 @@ function ShowDockButton({ dev3, taskId, buttonRef, drawer, panels }: { dev3: boo
 	const keys = useToggleKeys();
 	const left = useTaskDockSide() === "left";
 	const waiting = useBadgeTotal(taskId, panels);
+	const stateful = usePanelStatuses(taskId, panels);
 	// An agent brought a panel to the front of the closed drawer: a diamond says so, the drawer stays shut.
 	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && isTaskDockDrawerUnseen(taskId));
-	const name = [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), waiting > 0 && t.plural("taskDock.showWaiting", waiting)].filter(Boolean).join(", ");
+	const name = [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), ...stateful.map((def) => def.status!.label(t, def.status!.get(taskId)!)), waiting > 0 && t.plural("taskDock.showWaiting", waiting)].filter(Boolean).join(", ");
 	return (
 		<div data-testid="task-dock-rail" className={`flex w-9 flex-shrink-0 flex-col items-center border-edge pt-1.5 ${left ? "border-r" : "border-l"}`} style={left ? { order: -1 } : undefined}>
 			<button
@@ -635,6 +669,11 @@ function ShowDockButton({ dev3, taskId, buttonRef, drawer, panels }: { dev3: boo
 					</span>
 				)}
 			</button>
+			{stateful.length > 0 && (
+				<span aria-hidden="true" className="mt-2 flex flex-col items-center gap-2 [&>*]:mr-0">
+					{stateful.map((def) => <StatusDot key={def.id} def={def} taskId={taskId} />)}
+				</span>
+			)}
 			{waiting > 0 && <span aria-hidden="true" data-testid="task-dock-show-badge" className={`${BADGE_PILL} mt-2`}>{waiting}</span>}
 		</div>
 	);

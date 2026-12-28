@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { HarnessIcon } from "../../harness/HarnessIcon";
 import { toast } from "../../toast";
 import { createPortal } from "react-dom";
@@ -7,6 +7,7 @@ import { formatDevServerArgs, resolveDevServers } from "../../../shared/dev-serv
 import { api } from "../../rpc";
 import { isDev3Variant } from "../../../shared/dev3-agent";
 import { showTaskRunOutput } from "../../task-panels/output-panel";
+import { refreshTaskRuns, useTaskRuns } from "../../task-panels/task-runs";
 import { traceDevServerOp, type DevServerTrace } from "../../dev-server-trace";
 
 /** Whether a paint happened before the request settled, or after it. */
@@ -371,27 +372,21 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 	const [devServerListPos, setDevServerListPos] = useState({ top: 0, left: 0 });
 	const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
 	const [busyServer, setBusyServer] = useState<string | null>(null);
-	const [serversWithOutput, setServersWithOutput] = useState<ReadonlySet<string>>(new Set());
+	const taskRuns = useTaskRuns(task.id);
+	const serversWithOutput = useMemo(() => new Set(taskRuns.filter((run) => run.kind === "dev-server").map((run) => run.name)), [taskRuns]);
 
-	// A dev3 task has no viewer pane to focus: starting a server brings its Output tab forward instead.
+	// A dev3 task has no viewer pane to focus: its log comes forward in the Output tab by itself (`task-runs.ts`).
 	const headless = isDev3Variant(task);
-	function showOutput(server?: string, asked = false) {
+	function showOutput(server?: string) {
 		if (!headless) return;
 		const name = server ?? declaredServers.find((entry) => entry.isDefault)?.name ?? declaredServers[0]?.name;
 		if (!name) return;
-		// Starting a server shows its state in the header anyway; only an explicit ask needs an answer on a narrow layout.
-		if (!showTaskRunOutput(task.id, { kind: "dev-server", name }) && asked) toast.info(t("taskOutput.devServerOffscreen", { name }), { taskId: task.id });
+		if (!showTaskRunOutput(task.id, { kind: "dev-server", name })) toast.info(t("taskOutput.devServerOffscreen", { name }), { taskId: task.id });
 	}
 
-	/** Which rows offer their output; a failed read leaves the last known ones. */
-	async function refreshServersWithOutput() {
-		if (!headless) return;
-		try {
-			const runs = await api.request.listDev3Runs({ taskId: task.id, projectId: project.id });
-			setServersWithOutput(new Set(runs.filter((run) => run.kind === "dev-server").map((run) => run.name)));
-		} catch {
-			// display only
-		}
+	/** Reads the task's runs now, so a server that just started shows its log at once. */
+	function refreshRuns() {
+		if (headless) refreshTaskRuns(task.id, project.id).catch(() => {});
 	}
 
 	async function refreshDevStatus() {
@@ -411,7 +406,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 		}
 		setDevServerListOpen(true);
 		void refreshDevStatus();
-		void refreshServersWithOutput();
+		refreshRuns();
 	}
 
 	/** One server's start/stop/restart from the list, then a fresh read. */
@@ -426,13 +421,12 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					: await api.request.restartDevServer({ ...params, focus: true });
 			setDevStatus(status);
 			setDevState(status.running ? "running" : "stopped");
-			if (action !== "stop" && !all) showOutput(server);
 		} catch (err) {
 			toast.error(t("infoPanel.devServerFailed", { error: String(err) }), { taskId: task.id });
 			void refreshDevStatus();
 		} finally {
 			setBusyServer(null);
-			void refreshServersWithOutput();
+			refreshRuns();
 		}
 	}
 
@@ -559,7 +553,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 			const next = status?.running === false ? "stopped" : "running";
 			setDevState(next);
 			markRendered(trace, "settled", next);
-			showOutput();
+			refreshRuns();
 		} catch (err) {
 			trace.rejected(err);
 			setDevState("stopped");
@@ -651,7 +645,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 		try {
 			const status = await api.request.restartDevServer({ taskId: task.id, projectId: project.id, focus: true });
 			setDevState(status?.running === false ? "stopped" : "running");
-			showOutput();
+			refreshRuns();
 		} catch (err) {
 			setDevState("stopped");
 			toast.error(t("infoPanel.devServerFailed", { error: String(err) }), { taskId: task.id });
@@ -811,7 +805,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					onShowOutput={(name) => {
 						setDevServerListOpen(false);
 						devServerBtnRef.current?.focus();
-						showOutput(name, true);
+						showOutput(name);
 					}}
 					onStart={(name) => actOnServer("start", name)}
 					onStop={(name) => actOnServer("stop", name)}
@@ -834,7 +828,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					onStop={handleDevServerStop}
 					onShowOutput={headless ? () => {
 						setDevServerMenuOpen(false);
-						showOutput(devStatus?.servers.find((entry) => entry.running)?.name, true);
+						showOutput(devStatus?.servers.find((entry) => entry.running)?.name);
 					} : undefined}
 					onClose={() => {
 						setDevServerMenuOpen(false);

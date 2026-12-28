@@ -843,7 +843,7 @@ async function startOneDevServer(
 	server: ResolvedDevServer,
 	env: Record<string, string> | undefined,
 	args: string[] | undefined,
-	{ opId, focus = false }: { opId?: string; focus?: boolean } = {},
+	{ opId, focus = false, restarted = false }: { opId?: string; focus?: boolean; restarted?: boolean } = {},
 ): Promise<void> {
 	const { task, project, native, headless, socket } = ctx;
 	const worktreePath = assertTaskWorkspacePresent(project, task.worktreePath, task);
@@ -860,7 +860,8 @@ async function startOneDevServer(
 	const devScriptPath = devServerScriptPath(task.id, server.name);
 	const exitCodePath = devServerExitCodePath(task.id, server.name);
 
-	if (await isDevServerRunning(task, socket, server.name)) {
+	const replaces = await isDevServerRunning(task, socket, server.name);
+	if (replaces) {
 		if (isSelfHostedByTask(task.id, server.name)) {
 			throw new Error(
 				"The running dev server hosts the dev3 app instance serving this request "
@@ -950,6 +951,7 @@ async function startOneDevServer(
 			cwd,
 			env: paneEnv,
 			logPath: logPath ?? devServerLogPath(git.taskDir(project, task), server.name),
+			restarted: restarted || replaces,
 		});
 		log.info("← startOneDevServer done (headless)", { taskId: task.id.slice(0, 8), server: server.name, ...(opId ? { opId } : {}) });
 		return;
@@ -1215,6 +1217,7 @@ export async function restartDevServer(params: { taskId: string; projectId: stri
 		server.name,
 		params.args ?? readDevServerArgs(params.taskId, server.name),
 	]));
+	const live = new Set(ctx.headless ? await liveDevServerNames(ctx.task, ctx.socket) : []);
 	await stopDevServer({
 		taskId: params.taskId,
 		projectId: params.projectId,
@@ -1223,7 +1226,7 @@ export async function restartDevServer(params: { taskId: string; projectId: stri
 	await new Promise((resolve) => setTimeout(resolve, DEV_SERVER_RESTART_DELAY_MS));
 	await ensureDevServerPorts(ctx);
 	for (const server of targets) {
-		await startOneDevServer(ctx, server, envs.get(server.name), argsByServer.get(server.name), { focus: params.focus === true });
+		await startOneDevServer(ctx, server, envs.get(server.name), argsByServer.get(server.name), { focus: params.focus === true, restarted: live.has(server.name) });
 	}
 	refreshBoardDevServer(params.taskId);
 	log.info("← restartDevServer done");
