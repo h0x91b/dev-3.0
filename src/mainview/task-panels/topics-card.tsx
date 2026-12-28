@@ -11,7 +11,7 @@ import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
-import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeDrafts, topicDraftKey } from "../harness/discussion-store";
 import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { OptionLabel } from "../harness/OptionText";
@@ -190,9 +190,9 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const { key, discussion, open, settled } = topic;
 	const owner = harnessOwnerTaskId(taskId);
 	const draftKey = topicDraftKey(key, discussion);
-	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
-	const sending = useSyncExternalStore(subscribeReplyDrafts, () => cardBusy(taskId, draftKey));
-	const error = useSyncExternalStore(subscribeReplyDrafts, () => cardFailure(taskId, draftKey));
+	const text = useSyncExternalStore(subscribeDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
+	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, draftKey));
+	const error = useSyncExternalStore(subscribeDrafts, () => cardFailure(taskId, draftKey));
 	const setError = (failure: string | null) => setCardFailure(taskId, draftKey, failure);
 	const [confirming, setConfirming] = useState(false);
 	/** The newest message of the agent, when it is drawn. */
@@ -234,7 +234,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 
 	// A topic merged into this one brings its unsent words along.
 	const merged = discussion?.absorbed?.join(" ");
-	const held = useSyncExternalStore(subscribeReplyDrafts, () => !!discussion && mergedBusy(taskId, discussion));
+	const held = useSyncExternalStore(subscribeDrafts, () => !!discussion && mergedBusy(taskId, discussion));
 	useEffect(() => {
 		if (discussion && !held) absorbReplyDrafts(taskId, discussion);
 	}, [taskId, draftKey, merged, held]);

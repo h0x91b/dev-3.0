@@ -49,7 +49,7 @@ interface UserJumpOptions {
 	taskId: string;
 	paging: ReturnType<typeof useChatWindow>;
 	view: RefObject<ChatView | null>;
-	/** The view follows the newest row. */
+	/** The view is at the end of the chat, or just short of it. */
 	atEnd: boolean;
 	onFailed: (side: JumpSide) => void;
 	onLanded: (place: HTMLElement) => void;
@@ -73,7 +73,7 @@ export function useUserJump({ projectId, taskId, paging, view, atEnd, onFailed, 
 	const nearest = (side: JumpSide): HTMLElement | null => {
 		const scroller = view.current?.scroller();
 		const stream = view.current?.stream();
-		return scroller && stream ? nearestUserWords(userWordsIn(stream), scroller, side, { current: current.current, atEnd: view.current?.isFollowing() ?? true }) : null;
+		return scroller && stream ? nearestUserWords(userWordsIn(stream), scroller, side, { current: current.current, atEnd }) : null;
 	};
 
 	/** Settled from the page after each render and scroll: only a change renders again. */

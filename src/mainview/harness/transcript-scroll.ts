@@ -2,8 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { captureReadingPlace, PAGE_EDGE_ATTR, type ReadingPlace, readingShift } from "./reading-anchor";
 import { type ChatExtent, perMessageNow, restingRoom, roomBelow, roomFor, roomMustGo } from "./runway";
 
-/** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
+/** Within this distance of the bottom new text takes the view along; further up it leaves the reader alone. */
 const STICK_PX = 48;
+/** The end itself, give or take a fractional position. Short of it nothing but new text moves the view the rest of the way. */
+const END_PX = 2;
+/** What is left to scroll. */
+const toEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
 /** How long an upward wheel or drag keeps the bottom from pulling back: each streamed piece would undo its first pixels. */
 const YIELD_MS = 150;
 /** Without a scroll event for this long the view rests: momentum sends one every frame, and the next flick comes sooner. */
@@ -19,6 +23,8 @@ const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End"]);
 /** What the transcript shows: each new value may have moved its rows. */
 interface TranscriptContent {
 	messages: unknown;
+	/** The newest message shown: another one is new text, an older page is not. */
+	newest: string | undefined;
 	live: unknown;
 	tools: unknown;
 	ended: unknown;
@@ -45,7 +51,7 @@ export interface TranscriptScroll {
  * Only the reader moves away from either; every change of the content is settled here before it paints. While the view
  * moves its position is never written: the room above the rows gives way instead (`runway.ts`).
  */
-export function useTranscriptScroll({ messages, live, tools, ended, textScale, extent, onMove }: TranscriptContent) {
+export function useTranscriptScroll({ messages, newest, live, tools, ended, textScale, extent, onMove }: TranscriptContent) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement | null>(null);
 	/**
@@ -55,6 +61,11 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 	const floorRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
 	const following = useRef(true);
+	/** The reader stopped just short of the end: their line is held until new text comes. */
+	const near = useRef(false);
+	const [nearEnd, setNearEnd] = useState(false);
+	/** New text came while the reader was pulling near the end: it takes the view along once they stop. */
+	const late = useRef(false);
 	const end = useRef(!extent.hasNewer);
 	end.current = !extent.hasNewer;
 	const reach = useRef(extent);
@@ -74,11 +85,18 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 	const touching = useRef(false);
 	const frozen = useRef(false);
 
+	const setNear = useCallback((next: boolean) => {
+		near.current = next;
+		late.current &&= next;
+		setNearEnd(next);
+	}, []);
 	const follow = useCallback((wanted: boolean) => {
 		const next = wanted && end.current;
 		following.current = next;
+		setNear(false);
 		setStuck(next);
-	}, []);
+	}, [setNear]);
+	const markNear = useCallback((el: HTMLElement) => setNear(end.current && !following.current && toEnd(el) <= STICK_PX), [setNear]);
 
 	const edge = (side: "older" | "newer") => scrollRef.current?.querySelector<HTMLElement>(`:scope > [${PAGE_EDGE_ATTR}="${side}"]`) ?? null;
 	const setAbove = useCallback((room: number) => {
@@ -188,14 +206,15 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (!el || el.scrollTop === settledTop.current) return;
 		stirred();
 		onMove(el.scrollTop < settledTop.current ? "up" : "down");
-		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) follow(true);
+		if (toEnd(el) <= END_PX) follow(true);
 		else if (el.scrollTop < settledTop.current) follow(false);
+		markNear(el);
 		settledTop.current = el.scrollTop;
 		if (following.current) return;
 		// Measuring every block in view on every event is what made WebKit drop frames: a line a little out of view holds as well.
 		if (!place.current || Math.abs(el.scrollTop - place.current.scrollTop) > el.clientHeight / 3) settle();
 		if (roomMustGo(above.current, reach.current.hasOlder, el.scrollTop, el.clientHeight)) rebase();
-	}, [follow, settle, onMove, stirred, rebase]);
+	}, [follow, markNear, settle, onMove, stirred, rebase]);
 
 	/** The reader is pulling the view up: their scroll lands before anything follows the bottom again. */
 	const yieldToReader = useCallback(() => {
@@ -203,9 +222,10 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = setTimeout(() => {
 			yielding.current = null;
+			if (late.current) follow(true);
 			if (following.current) settle();
 		}, YIELD_MS);
-	}, [settle]);
+	}, [follow, settle]);
 	useEffect(() => () => {
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = null;
@@ -255,13 +275,20 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 			const el = scrollRef.current;
 			if (!el || !el.clientHeight) return;
 			settle();
+			// What the reader opened may have put the end far away.
+			if (near.current && !late.current) markNear(el);
 			// A wider layout can fit the whole reply without firing a scroll event.
 			if (!following.current && el.scrollHeight <= el.clientHeight) follow(true);
 		});
 		observer.current.observe(node);
 		if (node.parentElement) observer.current.observe(node.parentElement);
-	}, [follow, settle]);
+	}, [follow, markNear, settle]);
 
+	useLayoutEffect(() => {
+		if (!near.current) return;
+		if (yielding.current !== null) late.current = true;
+		else follow(true);
+	}, [newest, live, tools, ended, follow]);
 	useLayoutEffect(() => {
 		if (following.current) settle();
 	}, [live, tools, ended, stuck, settle]);
@@ -310,10 +337,11 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 
 	/** The content is about to grow at the reader's own request: their line stays, and the bottom lets go. */
 	const hold = useCallback(() => {
+		setNear(false);
 		if (!following.current) return;
 		follow(false);
 		settle();
-	}, [follow, settle]);
+	}, [follow, setNear, settle]);
 
 	/** Moves the view for the reader, to the top or where it is, and follows only if that is the bottom. */
 	const rest = useCallback((toTop: boolean) => {
@@ -321,9 +349,10 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (!el) return;
 		if (toTop) el.scrollTop = 0;
 		place.current = null;
-		follow(el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
+		follow(toEnd(el) <= END_PX);
+		markNear(el);
 		settle();
-	}, [follow, settle]);
+	}, [follow, markNear, settle]);
 
-	return { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room };
+	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room };
 }
