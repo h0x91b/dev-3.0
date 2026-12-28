@@ -5,6 +5,7 @@ import type {
 	AgentConfiguration,
 	AgentFamily,
 	BedrockGeo,
+	BedrockProfile,
 	CodingAgent,
 	EffortLevel,
 	GlobalSettings,
@@ -24,7 +25,6 @@ import AgentConfigPicker from "../AgentConfigPicker";
 import Select, { type SelectOption } from "../Select";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
-import type { AwsProfile } from "../../../shared/aws-profiles";
 import { agentAwsProvider, withAwsProfile } from "../../../shared/llm-provider";
 import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
@@ -234,7 +234,7 @@ export default function AgentSettingsSection({
 		return {
 			bedrockProfile: settings?.defaultProfile ?? null,
 			onBedrockProfileChange: (name: string | null | undefined) => patch({ defaultProfile: name ?? undefined }),
-			onFoundAwsProfile: (found: AwsProfile) => {
+			onFoundAwsProfile: (found: BedrockProfile) => {
 				const { profiles, name } = withAwsProfile(settings?.profiles ?? [], found);
 				patch({ profiles, defaultProfile: name });
 			},
@@ -597,7 +597,10 @@ export default function AgentSettingsSection({
 									isDefault={activeAgent.defaultConfigId === selectedPreset.id}
 									isFavorite={!!presetFavorite(activeAgent.id, selectedPreset.id)}
 									favoriteGeo={parseGeoConfigId(presetFavorite(activeAgent.id, selectedPreset.id)?.configId ?? "").geo}
-									onToggleFavorite={() => toggleFavorite(activeAgent.id, presetFavorite(activeAgent.id, selectedPreset.id)?.configId ?? selectedPreset.id)}
+									onToggleFavorite={() => {
+										const saved = presetFavorite(activeAgent.id, selectedPreset.id);
+										void toggleFavorite(activeAgent.id, saved?.configId ?? selectedPreset.id, null, saved?.account);
+									}}
 									canDelete={activeAgent.configurations.length > 1}
 									onChange={(patch) => updateConfig(activeAgent.id, selectedPreset.id, patch)}
 									onDuplicate={() => addConfig(activeAgent.id, selectedPreset)}
@@ -728,7 +731,7 @@ function CommandPreview({
 			{envLine ? (
 				<div className="text-fg-3 mb-1">
 					<span className="text-fg-muted">env: </span>
-					{envLine.split(/(AWS_PROFILE=.*?)(?=\s+[A-Z][A-Z0-9_]*=|$)/).map((part, index) => (
+					{envLine.split(/(AWS_(?:PROFILE|CONFIG_FILE|SHARED_CREDENTIALS_FILE)=.*?)(?=\s+[A-Z][A-Z0-9_]*=|$)/).map((part, index) => (
 						<span key={index} className={index % 2 ? "streamer-private" : undefined}>{part}</span>
 					))}
 				</div>

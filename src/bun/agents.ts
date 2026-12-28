@@ -207,8 +207,9 @@ export function mergeWithDefaults(stored: CodingAgent[]): CodingAgent[] {
 		if (def) {
 			result.push(mergeAgentWithDefault(existing, def));
 		} else {
-			// User-created agent — keep as-is.
-			result.push(existing);
+			// User-created agent: kept as is, but for new presets of the built-in it follows.
+			const followed = existing.presetsFrom ? defAgentById.get(existing.presetsFrom) : undefined;
+			result.push(followed ? { ...mergeAgentWithDefault(existing, followed), isDefault: false } : existing);
 		}
 	}
 

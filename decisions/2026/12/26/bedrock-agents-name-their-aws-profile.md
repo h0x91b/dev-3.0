@@ -19,3 +19,5 @@
 ## Alternatives considered
 
 Hiding the login without a replacement: the user still could not tell which account pays. Showing the found profiles without saving the pick: a resume could not resolve it.
+
+**Update 2026-12-26:** the field lists the Bedrock accounts from Settings → Accounts first, then the profiles found in the AWS files: `decisions/2026/12/26/one-bedrock-account.md`.

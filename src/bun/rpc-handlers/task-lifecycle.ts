@@ -36,7 +36,7 @@ import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
 import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
 import { pickedEarlier } from "../../shared/launch-payment";
-import { rememberPayments, type RoutedVariant, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { rememberPayments, type RoutedVariant, routeDev3Launch, withDefaultAccounts, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -727,8 +727,12 @@ async function spawnVariants(params: {
 		const deferred = await deferAutoLaunchUntilReset(project, sourceTask, params.targetStatus, params.variants);
 		if (deferred) return [deferred];
 	}
-	if (!isActive(params.targetStatus)) return startVariantGroup(params, project, sourceTask);
-	return withRoutedDev3Launch(params.variants, sourceTask, (variants) => startVariantGroup({ ...params, variants }, project, sourceTask));
+	const tasks = isActive(params.targetStatus)
+		? await withRoutedDev3Launch(params.variants, sourceTask, (variants) => startVariantGroup({ ...params, variants }, project, sourceTask))
+		: await startVariantGroup(params, project, sourceTask);
+	// By what the user picked: a favorite on Auto is saved under Auto, not under the account Auto chose.
+	void recordFavoriteUsages(withDefaultAccounts(params.variants));
+	return tasks;
 }
 
 /** Starts the group on variants whose dev3 accounts are settled. */
@@ -899,10 +903,6 @@ async function startVariantGroup(
 		}, { project, task: pendingTask }));
 	}
 
-	// Bump favorite usage counters for any launched combo the user has starred
-	// (once per variant/agent). Best-effort — never blocks or fails the launch.
-	void recordFavoriteUsages(params.variants);
-
 	log.info("← spawnVariants returning immediately", { count: resultTasks.length, groupId, needsWorktree });
 
 	return resultTasks;
@@ -918,7 +918,9 @@ async function addAttempts(params: {
 	const project = await data.getProject(params.projectId);
 	const sourceTask = await data.getTask(project, params.taskId);
 	await assertLaunchAgentsInstalled(params.variants);
-	return withRoutedDev3Launch(params.variants, sourceTask, (variants) => startAttempts(variants, project, sourceTask));
+	const tasks = await withRoutedDev3Launch(params.variants, sourceTask, (variants) => startAttempts(variants, project, sourceTask));
+	void recordFavoriteUsages(withDefaultAccounts(params.variants));
+	return tasks;
 }
 
 /** Adds the attempts to the group, on variants whose dev3 accounts are settled. */
@@ -1012,10 +1014,6 @@ async function startAttempts(variants: RoutedVariant[], project: Project, source
 	}
 
 	const updatedSource = await data.getTask(project, sourceTask.id);
-
-	// Bump favorite usage counters for any launched combo the user has starred
-	// (once per added attempt). Best-effort — never blocks or fails the launch.
-	void recordFavoriteUsages(variants);
 
 	log.info("← addAttempts returning", { count: resultTasks.length, groupId, needsWorktree });
 

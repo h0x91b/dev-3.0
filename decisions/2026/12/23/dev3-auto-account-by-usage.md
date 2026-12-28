@@ -65,3 +65,5 @@ which one pays. There was no Auto: usage was measured only for terminal agents' 
 - **Treat an unmeasured account as 60% used**, as terminal routing does: a guess shown as a measurement.
 - **Probe the usage endpoints**: a call nobody asked for, with a credential the turn worker alone should use.
 - **Read the terminal agents' monitor**: its logins are other accounts, and a matching label proves nothing.
+
+**Update 2026-12-26:** a favorite now stores the account it was saved with and applies that one; the rule here is for favorites saved without one: `decisions/2026/12/26/one-bedrock-account.md`.

@@ -20,3 +20,5 @@ An older dev3 does not know the suffix and starts the task on the agent's defaul
 ## Alternatives considered
 
 A separate field beside `bedrockProfile`: some thirty places would have to pass it on, and a missed one would quietly run in, and bill, another region. One preset per region: four times the list.
+
+**Update 2026-12-26:** the regions now include `au` and `ca`, and dev3 Agent picks the region apart from the model too: `decisions/2026/12/26/one-bedrock-account.md`.

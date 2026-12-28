@@ -40,6 +40,7 @@ import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState
 import type { CoordinatorAutonomyView, DecisionKind } from "../coordinator-autonomy";
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
+import type { BedrockAccount } from "../bedrock-accounts";
 import type { AwsSignInState } from "../aws-sign-in";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
@@ -591,7 +592,7 @@ export type AppRPCSchema = {
 			 *  remove it if already present. Returns the updated settings so the
 			 *  renderer can sync its in-memory copy. */
 			toggleFavoriteAgent: {
-				params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null };
+				params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null; account?: string | null };
 				response: GlobalSettings;
 			};
 			/** Report live state of the local pxpipe token-saving proxy (npx
@@ -688,7 +689,7 @@ export type AppRPCSchema = {
 			};
 			/** Offer an AWS profile found on this computer on a Bedrock agent; answers the entry's name. */
 			addAgentAwsProfile: {
-				params: { agentId: string; awsProfile: string; region?: string };
+				params: { agentId: string; profile: import("./model-routing").BedrockProfile };
 				response: { name: string };
 			};
 			/** Which of an agent's preset models the signed-in account cannot select,
@@ -1167,6 +1168,19 @@ export type AppRPCSchema = {
 				params: { configFile?: string | null };
 				response: AwsProfileList;
 			};
+			/** The accounts that name an AWS profile, for terminal agents too: answered with dev3 Agent off. */
+			listBedrockAccounts: {
+				params: {};
+				response: BedrockAccount[];
+			};
+			addBedrockAccount: {
+				params: { awsProfile: string; env?: Record<string, string>; name?: string };
+				response: BedrockAccount;
+			};
+			removeBedrockAccount: {
+				params: { accountId: string };
+				response: void;
+			};
 			cancelHarnessSignIn: {
 				params: { sessionId: string };
 				response: void;
@@ -1526,8 +1540,9 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: HarnessSkillList;
 			};
+			/** `model`: the same Bedrock model in another region, after AWS refused the one it ran in. */
 			retryHarnessTurn: {
-				params: { taskId: string; projectId: string; runId: string };
+				params: { taskId: string; projectId: string; runId: string; model?: HarnessModelRef };
 				response: { retried: boolean };
 			};
 			/** The AWS sign-in a failed reply waits for; null when none runs. All three refuse a run that is not the chat's newest or failed otherwise. */

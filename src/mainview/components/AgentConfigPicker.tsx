@@ -1,13 +1,15 @@
-import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, UNPICKED_ACCOUNT_ID, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentCheckResult, AgentConfiguration, BedrockGeo, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
-import { isFavorite, type FavoriteEffort } from "../../shared/favorites";
+import { type AgentCheckResult, type AgentConfiguration, type BedrockGeo, type BedrockProfile, type CodingAgent, type FavoriteAgentConfig, remapRetiredConfigId } from "../../shared/types";
+import { isFavorite, NO_AWS_PROFILE_ACCOUNT, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import AwsProfileField, { useAwsProfiles } from "./AwsProfileField";
 import BedrockGeoField from "./BedrockGeoField";
 import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
+import { harnessAccountText } from "../harness/HarnessAccountName";
+import { useHarnessAccounts } from "../harness/use-harness-accounts";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import AgentAccountIndicator, { agentAccountKindFor } from "./AgentAccountIndicator";
 import Dev3AccountField from "./Dev3AccountField";
@@ -16,7 +18,7 @@ import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn,
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
 import { launchPick } from "../harness/launch-routes";
-import { modelKey } from "../harness/model-routes";
+import { modelKey, regionEntries } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -32,6 +34,7 @@ import {
 	providerCaptionForConfig,
 	resolveFavoriteChips,
 	prettifyModel,
+	type FavoriteChip,
 	type PickerGroup,
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
@@ -46,9 +49,8 @@ import {
 } from "../../shared/recommended-models";
 import { resolveModelRate } from "../../shared/agent-pricing";
 import { randomUUID } from "../uuid";
-import type { AwsProfile } from "../../shared/aws-profiles";
 import { api } from "../rpc";
-import { agentAwsProvider, awsRegionFitsGeo, bedrockModelServedInGeo, normalizeBedrockGeo, preselectBedrockProfile } from "../../shared/llm-provider";
+import { agentAwsProvider, agentBedrockProfiles, awsRegionFitsGeo, BEDROCK_GEOS, bedrockModelServedInGeo, normalizeBedrockGeo, preselectBedrockProfile } from "../../shared/llm-provider";
 
 /** Select value for dev3's Default effort: stored as null, the account's own level. */
 const DEFAULT_EFFORT = "__default_effort__";
@@ -200,7 +202,7 @@ interface AgentConfigPickerProps {
 	favorites?: FavoriteAgentConfig[];
 	/** Toggle a favorite (add or remove) for the given combo; `effort` is dev3's Effort row. The parent
 	 *  persists via the `toggleFavoriteAgent` RPC and syncs its in-memory settings. */
-	onToggleFavorite?: (agentId: string, configId: string, effort?: FavoriteEffort) => void;
+	onToggleFavorite?: (agentId: string, configId: string, effort?: FavoriteEffort, account?: FavoriteAccount) => void;
 	/** Per-launch managed account selection for the account pill under Provider:
 	 *  `undefined` → the registry default; `null` → system login; string → account.
 	 *  Only meaningful together with `onAccountChange` (spawn surfaces). */
@@ -226,7 +228,7 @@ interface AgentConfigPickerProps {
 	 *  pick). Set → the picker never seeds a remembered value. */
 	bedrockProfileInheritLabel?: string;
 	/** Settings only: takes a profile picked from the AWS files, which it saves with its own agent list. */
-	onFoundAwsProfile?: (profile: AwsProfile) => void;
+	onFoundAwsProfile?: (profile: BedrockProfile) => void;
 	/** Settings only: the model region is the agent's own there. A launch keeps its pick in `configId` instead. */
 	onBedrockGeoChange?: (geo: BedrockGeo) => void;
 	/** dev3's own harness: the effort the task starts on (see LaunchVariant). The row appears only with
@@ -342,6 +344,9 @@ function AgentConfigPicker({
 	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
 	const ownRead = ownList?.account.signedIn ? ownList.status !== "loading" : launch.settled;
 	const harnessSignIn = useHarnessSignIn();
+	const modelRegions = isDev3 ? regionEntries(launch.entries, launch.entry) : [];
+	// dev3 favorites are listed under any agent, and name an account by its id.
+	const favoriteAccounts = useHarnessAccounts(favMenuOpen && favorites.some((favorite) => favorite.agentId === DEV3_AGENT_ID && !!favorite.account));
 	// Same guard as the launcher: a preset's baseCommandOverride decides the CLI.
 	const awsProvider = agentAwsProvider(storedAgent, storedAgent && configId ? findAgentConfig(storedAgent, configId)?.baseCommandOverride : undefined);
 	const onAws = !!awsProvider;
@@ -668,7 +673,8 @@ function AgentConfigPicker({
 	}
 
 	// The list a favorite's live model is checked against; null when not loaded.
-	const liveModelsFor = (id: string) => (id === DEV3_AGENT_ID ? launch.models : id === storedAgent?.id ? liveModels : (otherLiveModels.get(id) ?? null));
+	// A favorite may name a region that has no row of its own.
+	const liveModelsFor = (id: string) => (id === DEV3_AGENT_ID ? launch.everyModel : id === storedAgent?.id ? liveModels : (otherLiveModels.get(id) ?? null));
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
 	// the current selection is itself starred (drives the trigger star fill).
 	// The loaded live models name this harness's favorites the way its Model field does.
@@ -680,11 +686,40 @@ function AgentConfigPicker({
 	// dev3's effort is part of the combo: the one the launch sends (the Effort row's, or the kept pick while the model
 	// list is loading or unknown). Every other agent's favorite carries none.
 	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
-	// A favorite resolved to the model the account lists (another provider key) still names the current combo.
+	// Only where the account decides who pays and the row shows it: an AWS profile, or a dev3 account the user picked.
+	// An agent without profiles has no pick to hold, and its row shows None all the same.
+	const awsNone = !!onBedrockProfileChange && (bedrockProfile === null || (bedrockProfile === undefined && !inheritAws && !wantsAwsPick));
+	// With no pick, the row shows the default account and the launch pays with it, so that is the one a favorite names.
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (awsNone ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
+	const accountUnread = isDev3 ? !accountId && !launch.accounts : onAws && !!onBedrockProfileChange && wantsAwsPick && !awsPickValid;
+	// A favorite resolved to the model the account lists (another provider key) still names the current combo. One that names
+	// no account does not: the same combo can be saved for this account beside it.
 	const currentChip = favoriteChips.find(
-		(chip) => chip.agentId === agentId && chip.configId === storedConfigId && (chip.harnessThinkingLevel ?? null) === currentEffort,
+		(chip) => chip.agentId === agentId && chip.configId === storedConfigId && (chip.harnessThinkingLevel ?? null) === currentEffort && (chip.account ?? null) === currentAccount,
 	);
-	const currentIsFavorite = !!currentChip || !!(agentId && storedConfigId && isFavorite(favorites, agentId, storedConfigId, currentEffort));
+	const currentIsFavorite = !!currentChip || !!(agentId && storedConfigId && isFavorite(favorites, agentId, storedConfigId, currentEffort, currentAccount));
+	const favoriteAccountName = (chip: FavoriteChip): string | null => {
+		if (chip.account === NO_AWS_PROFILE_ACCOUNT) return t("launch.awsProfileNone");
+		if (chip.agentId !== DEV3_AGENT_ID || !chip.account) return chip.account ?? null;
+		if (isAutoAccountId(chip.account)) return t("launch.dev3Auto");
+		if (!favoriteAccounts) return null;
+		const account = favoriteAccounts.accounts.find(({ id }) => id === chip.account);
+		return account ? harnessAccountText(t, account) : t("launch.favoriteAccountGone");
+	};
+
+	/** False once a read says it is gone; dev3 accounts not read yet count as known, and the launch checks them itself. */
+	function favoriteAccountKnown(chip: FavoriteChip): boolean {
+		if (chip.agentId === DEV3_AGENT_ID) return isAutoAccountId(chip.account) || !favoriteAccounts || favoriteAccounts.accounts.some(({ id }) => id === chip.account);
+		return chip.account === NO_AWS_PROFILE_ACCOUNT || agentBedrockProfiles(agents.find(({ id }) => id === chip.agentId)).some(({ name }) => name === chip.account);
+	}
+
+	/** Puts a favorite's own account on the pick. One that is gone leaves the launch's own, and says that somebody else pays. */
+	function applyFavoriteAccount(chip: FavoriteChip) {
+		if (!chip.account) return;
+		if (!favoriteAccountKnown(chip)) return toast.info(t("launch.favoriteAccountUnavailable"));
+		if (chip.agentId === DEV3_AGENT_ID) onAccountChange?.(chip.account);
+		else onBedrockProfileChange?.(chip.account === NO_AWS_PROFILE_ACCOUNT ? null : chip.account);
+	}
 
 	// Puts back what a favorite replaced when the list turns out not to have its model; with nothing recorded, the
 	// fallback selection and account.
@@ -907,6 +942,20 @@ function AgentConfigPicker({
 					</div>
 				)}
 
+				{modelRegions.length > 0 && (
+					<div className="col-span-full min-w-0">
+						<BedrockGeoField
+							id={`${idPrefix}-model-region`}
+							value={modelRegions.find(({ entry }) => entry.key === launch.entry?.key)?.geo ?? null}
+							geos={modelRegions.map(({ geo: where }) => where)}
+							onChange={(where) => {
+								const picked = modelRegions.find((region) => region.geo === where);
+								if (picked && livePick) applyDev3Model(livePick.presetId, picked.entry.option, agentId);
+							}}
+						/>
+					</div>
+				)}
+
 				{onAws && (
 					<div className="col-span-full min-w-0 flex flex-wrap items-center gap-x-4 gap-y-2">
 						{onBedrockProfileChange && (
@@ -924,6 +973,7 @@ function AgentConfigPicker({
 							<BedrockGeoField
 								id={`${idPrefix}-model-region`}
 								value={geo}
+								geos={BEDROCK_GEOS}
 								serves={(where) => servedIn(currentModel, where)}
 								onChange={(next) => {
 									if (onBedrockGeoChange) return onBedrockGeoChange(next);
@@ -988,10 +1038,12 @@ function AgentConfigPicker({
 					activeAgentId={agentId}
 					activeConfigId={storedConfigId}
 					activeEffort={currentEffort ?? null}
+					activeAccount={currentAccount}
+					accountName={favoriteAccountName}
 					currentIsFavorite={currentIsFavorite}
-					canSaveCurrent={!!(agentId && storedConfigId)}
+					canSaveCurrent={!!(agentId && storedConfigId) && (!accountUnread || currentIsFavorite)}
 					onToggleCurrent={() => {
-						if (agentId && storedConfigId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? storedConfigId, currentEffort);
+						if (agentId && storedConfigId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? storedConfigId, currentEffort, currentAccount);
 					}}
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
@@ -1018,16 +1070,21 @@ function AgentConfigPicker({
 						if (pick && wanted) {
 							modelPickedByHand.current = true;
 							appliedFavorite.current = null;
-							applyDev3Model(pick.presetId, wanted, chip.agentId);
+							// Its own account runs it, or the launch says why not: no other account may take over. The chip's id is keyed
+							// for the account the dialog is on now, so the saved one says how the favorite's own account pays.
+							if (chip.account && favoriteAccountKnown(chip)) emitSelection(chip.agentId, remapRetiredConfigId(chip.storedConfigId) ?? chip.storedConfigId);
+							else applyDev3Model(pick.presetId, wanted, chip.agentId);
 							onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
+							applyFavoriteAccount(chip);
 							return;
 						}
 						modelPickedByHand.current = true;
 						appliedFavorite.current = pick && { agentId: chip.agentId, selector: pick.selector, replaced };
 						emitSelection(chip.agentId, chip.configId, true);
 						if (toDev3) onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
+						applyFavoriteAccount(chip);
 					}}
-					onRemove={(chip) => onToggleFavorite?.(chip.agentId, chip.storedConfigId, chip.harnessThinkingLevel)}
+					onRemove={(chip) => onToggleFavorite?.(chip.agentId, chip.storedConfigId, chip.harnessThinkingLevel, chip.account)}
 					onClose={() => setFavMenuOpen(false)}
 				/>
 			)}

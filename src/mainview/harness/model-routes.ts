@@ -1,6 +1,6 @@
 import { type AccountLabelWords, accountLabel, type NamedAccount, signInOf } from "../../shared/harness-account-label";
 import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
-import { bedrockTwin, dev3ModelOrder } from "../../shared/agent-live-models";
+import { bedrockGeoRank, bedrockModelRegion, bedrockTwin, dev3ModelOrder, withoutRegionName } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
 import { compareVersions, gptClassOf, newestPerClaudeFamily, newestPerGptClass } from "./model-quick-list";
@@ -29,6 +29,8 @@ export interface ModelEntry {
 	routes: ModelRoute[];
 	/** The user typed it: no list has it, so nothing but its own route is known. */
 	typed?: true;
+	/** One row for every region (`onePerRegionModel`), and the chat's account starts on one of them. */
+	startsHere?: true;
 }
 
 /** What a chat runs now: its account and the model its next message takes there. */
@@ -75,12 +77,65 @@ export function modelEntries(lists: readonly AccountModelList[], current: Curren
 			else entries.set(key, lonelyEntry(account, { ...option, name: option.name || `${option.provider}/${option.id}` }));
 		}
 	}
-	const all = [...entries.values()];
-	for (const entry of all) {
-		const twins = all.filter((other) => other.label === entry.label);
-		if (twins.length > 1) entry.hint = twins.some((other) => other !== entry && other.section === entry.section) ? entry.option.id : entry.section;
+	return withTwinHints([...entries.values()]);
+}
+
+/** Tells apart the models that show one name. */
+function withTwinHints(entries: readonly ModelEntry[]): ModelEntry[] {
+	return entries.map((entry) => {
+		const twins = entries.filter((other) => other !== entry && other.label === entry.label);
+		return twins.length === 0 ? entry : { ...entry, hint: twins.some((other) => other.section === entry.section) ? entry.option.id : entry.section };
+	});
+}
+
+type ModelRegion = { geo: string | null; entry: ModelEntry };
+
+/** The Bedrock entries by the model they are, each in region order, `global` first. */
+function regionsByModel(entries: readonly ModelEntry[]): Map<string, ModelRegion[]> {
+	const models = new Map<string, ModelRegion[]>();
+	for (const entry of entries) {
+		const region = bedrockModelRegion(entry.option);
+		if (!region) continue;
+		const same = models.get(region.base);
+		if (same) same.push({ geo: region.geo, entry });
+		else models.set(region.base, [{ geo: region.geo, entry }]);
 	}
-	return all;
+	for (const same of models.values()) same.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
+	return models;
+}
+
+/** The same Bedrock model in every region the accounts list it for, `global` first; empty when there is no choice. */
+export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry | null): ModelRegion[] {
+	const base = entry && bedrockModelRegion(entry.option)?.base;
+	const same = (base && regionsByModel(entries).get(base)) || [];
+	return same.length > 1 ? same : [];
+}
+
+/** The other regions one account lists this Bedrock model for. The bare id is left out: AWS refuses current models by it. */
+export function otherModelRegions<T extends HarnessModelRef>(listed: readonly T[], model: HarnessModelRef): { geo: string; model: T }[] {
+	const base = bedrockModelRegion(model)?.base;
+	return listed
+		.flatMap((other) => {
+			const region = bedrockModelRegion(other);
+			return region?.geo && region.base === base && other.id !== model.id ? [{ geo: region.geo, model: other }] : [];
+		})
+		.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
+}
+
+/** One row per Bedrock model, its region picked apart: the row is the current model's own, else in the region it runs in, else the one `accountId` starts on, else the first. */
+export function onePerRegionModel(entries: readonly ModelEntry[], current: ModelEntry | null, accountId: string | null): ModelEntry[] {
+	const geo = current && bedrockModelRegion(current.option)?.geo;
+	const startsOn = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	const models = regionsByModel(entries);
+	return withTwinHints(entries.flatMap((entry) => {
+		const regions = models.get(bedrockModelRegion(entry.option)?.base ?? "") ?? [];
+		if (regions.length < 2) return [entry];
+		const own = regions.filter((region) => region.entry.routes.some((route) => route.account.id === accountId));
+		const offered = own.length > 0 ? own : regions;
+		const shown = regions.find((region) => region.entry.key === current?.key) ?? (geo ? offered.find((region) => region.geo === geo) : undefined) ?? offered.find((region) => startsOn(region.entry)) ?? offered[0];
+		if (shown.entry.key !== entry.key) return [];
+		return [{ ...entry, label: withoutRegionName(entry.label), ...(regions.some((region) => startsOn(region.entry)) ? { startsHere: true as const } : {}) }];
+	}));
 }
 
 /**
@@ -145,7 +200,7 @@ const SHORTLIST_MAX = 6;
 export function quickEntries(entries: readonly ModelEntry[], accountId: string | null): ModelEntry[] {
 	const classes = newestPerGptClass(entries.map((entry) => ({ id: entry.option.id, name: entry.option.name, entry }))).map(({ entry }) => entry);
 	const own = entries.filter((entry) => entry.routes.some((route) => route.account.id === accountId));
-	const isDefault = (entry: ModelEntry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
+	const isDefault = (entry: ModelEntry) => entry.startsHere || entry.routes.some((route) => route.account.id === accountId && route.option.isDefault);
 	const first = () => newestPerClaudeFamily((own.length > 0 ? own : entries).map((entry) => ({ id: entry.option.id, entry })), ({ entry }) => isDefault(entry)).map(({ entry }) => entry);
 	const lead = classes.length > 0 ? classes : first().slice(0, SHORTLIST_SIZE);
 	const rows = new Set([...lead, ...own.filter(isDefault)]);

@@ -10,7 +10,7 @@ import { useHarnessAccounts } from "./use-harness-accounts";
 import { useAutoPreviews } from "./auto-previews";
 import { type LaunchAccount, launchProblem, type LaunchProblem, launchRoute } from "./launch-routes";
 import { type AccountModelList, useHarnessModelLists } from "./model-lists";
-import { modelEntries, type ModelEntry, modelKey, type ModelRoute } from "./model-routes";
+import { modelEntries, type ModelEntry, modelKey, type ModelRoute, onePerRegionModel } from "./model-routes";
 
 const NO_ACCOUNTS: HarnessComposerAccount[] = [];
 
@@ -43,6 +43,8 @@ export interface Dev3Launch {
 	route: ModelRoute | null;
 	/** The Model field's rows; null until any account answered. */
 	models: LiveModel[] | null;
+	/** The same with a Bedrock model once per region. */
+	everyModel: LiveModel[] | null;
 	/** Every signed-in account answered or failed. */
 	settled: boolean;
 }
@@ -58,10 +60,10 @@ function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerA
 	const entries = modelEntries(lists, current.account ? { accountId: current.account.id, model } : null);
 	const entry = model ? (entries.find((candidate) => candidate.key === modelKey(model)) ?? null) : null;
 	const route = launchRoute(entry, current, model);
-	const models = entries.map((candidate): LiveModel => {
-		const picked = candidate === entry && model ? model : candidate.option;
+	const liveModel = (candidate: ModelEntry): LiveModel => {
+		const picked = candidate.key === entry?.key && model ? model : candidate.option;
 		const mine = candidate.routes.find((item) => item.account.id === current.account?.id);
-		const { thinkingLevels } = (candidate === entry ? route : mine)?.option ?? candidate.option;
+		const { thinkingLevels } = (candidate.key === entry?.key ? route : mine)?.option ?? candidate.option;
 		return {
 			selector: `${picked.provider}/${picked.id}`,
 			provider: picked.provider,
@@ -70,11 +72,13 @@ function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerA
 			...(thinkingLevels ? { thinkingLevels } : {}),
 			...(mine?.option.isDefault ? { isDefault: true as const } : {}),
 		};
-	});
+	};
 	const signedIn = lists.filter((list) => list.account.signedIn);
+	const answered = signedIn.some((list) => list.status === "ready");
 	return {
 		accounts: state && accounts, lists, current, entries, model, entry, route,
-		models: signedIn.some((list) => list.status === "ready") ? models : null,
+		models: answered ? onePerRegionModel(entries, entry, current.account?.id ?? null).map(liveModel) : null,
+		everyModel: answered ? entries.map(liveModel) : null,
 		settled: !!state && signedIn.every((list) => list.status !== "loading"),
 	};
 }

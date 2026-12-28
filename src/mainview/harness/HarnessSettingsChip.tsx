@@ -5,7 +5,9 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "rea
 import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import type { AgentRateLimitsReport } from "../../shared/rate-limits";
+import { bedrockModelRegion } from "../../shared/agent-live-models";
 import { useT } from "../i18n";
+import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
@@ -17,7 +19,7 @@ import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
 import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, quickEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -45,14 +47,18 @@ interface PendingPick {
 	from: "main" | "model";
 }
 
+/** A Bedrock model is one row in whatever region it stands: a new region changes the row in place. */
+const rowKey = (row: ModelEntry): string => bedrockModelRegion(row.option)?.base ?? row.key;
+
 /** Keeps rows where they were first shown since the panel opened: a list that arrives late only adds below, never under a click. */
 function useSteadyRows(rows: readonly ModelEntry[], known: readonly ModelEntry[], opens: number, keep: boolean): ModelEntry[] {
 	const seen = useRef<{ opens: number; keys: string[] }>({ opens: -1, keys: [] });
 	if (seen.current.opens !== opens) seen.current = { opens, keys: [] };
 	const { keys } = seen.current;
-	for (const row of rows) if (!keys.includes(row.key)) keys.push(row.key);
-	const source = keep ? [...rows, ...known] : rows;
-	return keys.flatMap((key) => source.find((row) => row.key === key) ?? []);
+	for (const row of rows) if (!keys.includes(rowKey(row))) keys.push(rowKey(row));
+	const byKey = new Map<string, ModelEntry>();
+	for (const row of keep ? [...rows, ...known] : rows) if (!byKey.has(rowKey(row))) byKey.set(rowKey(row), row);
+	return keys.flatMap((key) => byKey.get(key) ?? []);
 }
 
 interface HarnessSettingsChipProps {
@@ -170,22 +176,31 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const accounts = useMemo(() => lists.map((list) => list.account), [lists]);
-	const current: CurrentRoute | null = choice ? { accountId: choice.accountId, model: next ?? choice.model } : null;
-	const known = useMemo(() => modelEntries(lists, current), [lists, current?.accountId, current?.model?.provider, current?.model?.id]);
+	// Everything below is kept between renders: the composer renders the chip on every keystroke, and a list holds hundreds of models.
+	const current = useMemo((): CurrentRoute | null => (choice ? { accountId: choice.accountId, model: next ?? choice.model } : null), [choice, next]);
+	const known = useMemo(() => modelEntries(lists, current), [lists, current]);
 	// A current model its list lacks (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
-	const currentEntry = ((): ModelEntry | null => {
+	const currentEntry = useMemo((): ModelEntry | null => {
 		if (!current?.model) return null;
 		const listed = known.find((entry) => entry.key === modelKey(current.model as HarnessModelRef));
 		const stored = { ...current.model, name: modelName };
 		if (!own) return listed ?? null;
 		if (!listed) return lonelyEntry(own.account, stored);
 		return listed.routes.some((route) => route.account.id === own.account.id) ? listed : { ...listed, routes: [routeOf(own.account, stored), ...listed.routes] };
-	})();
-	const entries = currentEntry ? (known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known]) : known;
+	}, [known, own, current, modelName]);
+	const entries = useMemo(() => {
+		if (!currentEntry) return known;
+		return known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known];
+	}, [known, currentEntry]);
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
-	const allRows = useSteadyRows(entries, entries, opens, false);
-	const quick = quickEntries(known, account?.id ?? null);
-	const shortlist = useSteadyRows(currentEntry && !quick.some((entry) => entry.key === currentEntry.key) ? [...quick, currentEntry] : quick.map((entry) => (entry.key === currentEntry?.key ? currentEntry : entry)), entries, opens, true);
+	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
+	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
+	const allRows = useSteadyRows(rows, rows, opens, false);
+	const quick = useMemo(() => quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null), [known, currentEntry, account?.id]);
+	const isCurrentRow = (entry: ModelEntry) => !!currentEntry && rowKey(entry) === rowKey(currentEntry);
+	const quickRows = quick.map((entry) => (currentEntry && isCurrentRow(entry) ? currentEntry : entry));
+	// A row that left the quick ones comes from the grouped rows, so it stays in the chat's region.
+	const shortlist = useSteadyRows(currentEntry && !quick.some(isCurrentRow) ? [...quickRows, currentEntry] : quickRows, rows, opens, true);
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
@@ -404,12 +419,28 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						<button type="button" data-popover-keep-open data-settings-row="model" onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
 							<span className="text-fg-2">{t("harness.allModels")}</span>
 							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
-								{entries.length > shortlist.length ? entries.length : null}
+								{rows.length > shortlist.length ? rows.length : null}
 								<span aria-hidden className="w-3 text-center">›</span>
 							</span>
 						</button>
 						{/* Any account still read or unreadable may add models above, whatever the chat runs now. */}
 						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} onSignIn={signIn.open} />
+						{regions.length > 0 && (
+							<>
+								<hr />
+								<div className="popover-title" id={`${panelId}-region`}>{t("launch.modelRegion")}</div>
+								<div role="radiogroup" aria-labelledby={`${panelId}-region`} onKeyDownCapture={moveRadioFocus} className="flex flex-wrap gap-1 px-2.5 pb-1" data-testid="harness-model-region">
+									{regions.map(({ geo, entry }) => {
+										const checked = entry.key === currentEntry?.key;
+										return (
+											<button key={entry.key} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} data-popover-keep-open disabled={switching} onClick={() => !checked && choose(entry, "main")} className={`!w-auto !min-h-[28px] !px-2 !py-1 text-xs ${checked ? "!bg-accent/15 font-medium text-accent" : "text-fg-2"} ${POPOVER_TOUCH_TARGET}`}>
+												{bedrockGeoLabel(geo)}
+											</button>
+										);
+									})}
+								</div>
+							</>
+						)}
 						{account?.label != null && (
 							<>
 								<hr />
