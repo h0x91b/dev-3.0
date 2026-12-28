@@ -125,6 +125,7 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, projectId, taskI
 				});
 			}}
 			data-testid="harness-subagent-strip"
+			data-chat-edge="frame"
 		>
 			<div className={`flex min-h-0 flex-col rounded-xl border p-1 [container-type:inline-size] ${active.length ? "border-agent/35 bg-agent/5" : "border-edge bg-raised/50"}`}>
 				{count > 1 && (

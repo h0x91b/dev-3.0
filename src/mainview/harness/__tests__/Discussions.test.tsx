@@ -11,7 +11,7 @@ import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { TopicsPanel } from "../../task-panels/topics-panel";
 import { resetDecisionCounts, topicCount, unreadAnswerTopics } from "../decision-count";
-import { _resetDiscussionStore } from "../discussion-store";
+import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
 import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
 import { _resetTopicStore, setCoordinatorQuestions, wantedTopic } from "../topic-store";
@@ -121,14 +121,34 @@ describe("discussing text of a reply", () => {
 		const user = userEvent.setup();
 		await show();
 		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
-		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline"));
+		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
 		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
 		expect(screen.getByTestId("harness-discussion-field")).toHaveValue("Why?");
 		await user.click(screen.getByTestId("harness-discussion-send"));
 		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledTimes(2));
-		const [first, second] = request.discussHarnessReply.mock.calls.map(([params]) => (params as { messageId: string }).messageId);
+		const ids = () => request.discussHarnessReply.mock.calls.map(([params]) => (params as { messageId: string }).messageId);
+		const [first, second] = ids();
 		expect(second).toBe(first);
+		await waitFor(() => expect(screen.getByTestId("harness-discussion-send")).toHaveAttribute("aria-busy", "false"));
+		await user.type(screen.getByTestId("harness-discussion-field"), " And why?{Enter}");
+		await waitFor(() => expect(ids()).toHaveLength(3));
+		expect(ids()[2]).not.toBe(first);
+	});
+
+	it("leaves the focus in the composer when the user went there before the new discussion was created", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let create = () => {};
+		request.discussHarnessReply.mockImplementationOnce(() => new Promise((done) => (create = () => done({ discussionId: "d-1" }))));
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		await user.type(within(await screen.findByTestId("harness-discussion-new")).getByRole("textbox"), "Why?{Enter}");
+		const composer = screen.getByRole("textbox", { name: "Message" });
+		await user.click(composer);
+		create();
+		await waitFor(() => expect(screen.queryByTestId("harness-discussion-new")).toBeNull());
+		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		expect(composer).toHaveFocus();
 	});
 });
 
@@ -245,6 +265,54 @@ describe("a discussion's card", () => {
 		});
 		await show({ discussions: [thread()] });
 		await waitFor(() => expect(request.readHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at, merges: 0 }));
+	});
+
+	it("has its field at once, keeps the words after a failure and stays in the field after a send", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		const field = screen.getByRole("textbox", { name: "Message in this discussion" });
+		request.replyHarnessDiscussion.mockRejectedValueOnce(new Error("offline"));
+		await user.type(field, "Why not 60?{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
+		expect(field).toHaveValue("Why not 60?");
+		await user.click(screen.getByTestId("harness-discussion-send"));
+		await waitFor(() => expect(field).toHaveValue(""));
+		expect(field).toHaveFocus();
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the field of a reply on its way read-only, also after the card was folded and opened again", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockImplementationOnce(() => new Promise((done) => (deliver = () => done({ ok: true }))));
+		await user.type(screen.getByTestId("harness-discussion-field"), "First{Enter}");
+		await user.click(screen.getByTestId("harness-discussion-fold"));
+		await user.click(await screen.findByTestId("harness-discussion-marker"));
+		const field = await screen.findByTestId("harness-discussion-field");
+		expect(field).toHaveAttribute("readonly");
+		await user.type(field, "{Enter}");
+		await act(async () => {
+			deliver();
+			await new Promise((done) => setTimeout(done));
+		});
+		expect(field).toHaveValue("");
+		expect(field).not.toHaveAttribute("readonly");
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps words another window saved while a reply was on its way", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockImplementationOnce(() => new Promise((done) => (deliver = () => done({ ok: true }))));
+		const field = screen.getByTestId("harness-discussion-field");
+		await user.type(field, "First{Enter}");
+		expect(field).toHaveAttribute("readonly");
+		act(() => keepReplyDraft("t1", "d-1", "From another window"));
+		await act(async () => deliver());
+		await waitFor(() => expect(field).not.toHaveAttribute("readonly"));
+		expect(field).toHaveValue("From another window");
 	});
 
 	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {

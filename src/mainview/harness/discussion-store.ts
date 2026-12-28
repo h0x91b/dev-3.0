@@ -17,7 +17,7 @@ const draftsChanged = () => {
 	for (const reader of draftReaders) reader();
 };
 /** On disk too: a restart loses neither the words nor their message's id, so dev3 knows them when they come again. */
-const opening = unsentBox<NewDiscussion>("discussion", ({ text }) => text);
+const opening = unsentBox<NewDiscussion>("discussion", ({ text }) => text, draftsChanged);
 const replies = unsentBox<{ text: string; messageId: string }>("reply", ({ text }) => text, draftsChanged);
 export const openingKey = (taskId: string) => unsentKey(taskId, "discussion");
 export const replyBoxKey = (taskId: string, discussionId: string) => unsentKey(taskId, "reply", discussionId);
@@ -27,6 +27,13 @@ export const newDiscussionOf = (taskId: string): NewDiscussion | null => opening
 export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): void {
 	if (draft) opening.set(openingKey(taskId), draft);
 	else opening.delete(openingKey(taskId));
+	draftsChanged();
+}
+/** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
+const messageIdFor = (before: { text: string; messageId: string } | undefined, text: string): string => (before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID());
+export function keepNewDiscussionText(taskId: string, text: string): void {
+	const kept = opening.get(openingKey(taskId));
+	if (kept) keepNewDiscussion(taskId, { ...kept, text, messageId: messageIdFor(kept, text) });
 }
 
 /** An anchored thread also has a margin card: its Topics card keeps words and a message id of its own. */
@@ -39,7 +46,7 @@ export const isThread = (discussion: HarnessDiscussion, id: string) => discussio
 const busyCards = new Set<string>();
 /** Why a card's last action failed: it shows in a card opened anew too. */
 const draftFailures = new Map<string, string>();
-export function subscribeReplyDrafts(onChange: () => void): () => void {
+export function subscribeDrafts(onChange: () => void): () => void {
 	draftReaders.add(onChange);
 	return () => draftReaders.delete(onChange);
 }
@@ -58,11 +65,10 @@ export function setCardFailure(taskId: string, discussionId: string, failure: st
 }
 
 export const replyDraftOf = (taskId: string, discussionId: string) => replies.get(replyBoxKey(taskId, discussionId));
-/** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 export function keepReplyDraft(taskId: string, discussionId: string, text: string): void {
 	const key = replyBoxKey(taskId, discussionId);
 	const before = replies.get(key);
-	if (text) replies.set(key, { text, messageId: before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID() });
+	if (text) replies.set(key, { text, messageId: messageIdFor(before, text) });
 	else replies.delete(key);
 }
 

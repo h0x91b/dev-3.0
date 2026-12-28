@@ -521,7 +521,6 @@ const harness = {
 	"harness.discussionField": "Mensagem nesta discussão",
 	"harness.discussionPlaceholder": "Pergunte sobre este texto",
 	"harness.discussionReplyPlaceholder": "Escreva uma resposta",
-	"harness.discussionReply": "Responder",
 	"harness.discussionSend": "Enviar",
 	"harness.discussionCancel": "Cancelar",
 	"harness.discussionFold": "Recolher a discussão",

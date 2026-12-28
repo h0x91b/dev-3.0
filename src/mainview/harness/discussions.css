@@ -1,5 +1,6 @@
 /* Discussions beside a reply's text (Discussions.tsx). The marks lie over the words and never take the pointer. */
 .harness-discussion {
+	max-height: max(18rem, calc(var(--discussion-view, 100dvh) * 0.8));
 	box-shadow:
 		0 0 0 1px rgb(var(--border-default)),
 		0 1px 2px rgb(var(--dev3-shadow) / 0.1),
@@ -29,9 +30,35 @@
 	z-index: 1;
 }
 
+/* The one part that gives way when the card reaches its cap. */
 .harness-discussion-messages {
-	max-height: min(42dvh, 26rem);
+	flex: 1 1 auto;
+	min-height: 0;
 	scrollbar-width: thin;
+}
+
+/* The rest of the card needs about 15rem, so in a low window the field gives way. 2.5rem keeps Send inside. */
+.harness-discussion-field {
+	min-height: 2.5rem;
+	max-height: max(4.5rem, min(calc(var(--discussion-view, 100dvh) * 0.32), calc(var(--discussion-view, 100dvh) * 0.8 - 15rem)));
+	overflow-y: auto;
+}
+
+/* The scrollbar ends above Send and its hit area, which stand at the field's edge. Where it cannot, there is none. */
+.harness-discussion-field::-webkit-scrollbar-track {
+	margin-bottom: max(2.75rem, 44px);
+}
+@supports not selector(::-webkit-scrollbar-track) {
+	.harness-discussion-field {
+		scrollbar-width: none;
+	}
+}
+
+/* iOS zooms into a field under 16px. The element in the selector outranks the `text-sm-plus` class. */
+@media (max-width: 639.98px), (pointer: coarse) {
+	textarea.harness-discussion-field {
+		font-size: max(16px, calc(1rem * var(--dev3-text-scale, 1)));
+	}
 }
 
 .harness-discussion .dev3-reply-compact {

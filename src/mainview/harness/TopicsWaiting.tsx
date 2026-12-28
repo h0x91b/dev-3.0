@@ -26,7 +26,7 @@ export function TopicsWaiting({ taskId, asks }: { taskId: string; asks: boolean 
 
 function Line({ testId, icon, tone, text, action, actionTestId, onAction }: { testId: string; icon: "bell" | "message-square-text"; tone: string; text: string; action: string; actionTestId: string; onAction: () => void }) {
 	return (
-		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid={testId}>
+		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid={testId} data-chat-edge="line">
 			<p className={`flex min-w-0 flex-1 items-center gap-2 text-sm-plus font-semibold ${tone}`}>
 				<HarnessIcon name={icon} className="size-3.5 shrink-0" />
 				<span>{text}</span>

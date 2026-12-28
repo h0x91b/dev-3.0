@@ -266,6 +266,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
+			data-chat-edge="line"
 			{...hold}
 			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {

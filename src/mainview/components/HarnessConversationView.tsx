@@ -77,7 +77,7 @@ import { DecidedCard } from "../harness/OwnDecisions";
 import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting } from "../harness/TopicsWaiting";
-import { CHAT_STRIP_CLEARANCE, CHAT_STRIP_SLOT } from "./task-info-panel/TaskCompletionStrip";
+import { CHAT_STRIP_CLEARANCE } from "./task-info-panel/TaskCompletionStrip";
 import { useTaskStripOffer } from "../completion-offers";
 import { rowsOf } from "../harness/chat-window-view";
 import { anchorRanges } from "../harness/discussion-anchor";
@@ -1067,6 +1067,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	latestState.current = state;
 	const subagentSetup = useSubagentSetup(projectId, taskId);
 	const completionWaits = useTaskStripOffer(harnessOwnerTaskId(taskId)) !== null;
+	const offered = !!completion && completionWaits;
 	const kindProposals = useKindProposals(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
@@ -1160,14 +1161,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
 	view.current ??= { isFollowing, centre, landOn, room, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
 	const { onMove: onJumpMove, ...userJump } = useUserJump({
-		projectId, taskId, paging, view, atEnd: stuck && !hasNewer,
+		projectId, taskId, paging, view, atEnd: (stuck || nearEnd) && !hasNewer,
 		onFailed: (side) => toast.error(t(side === "previous" ? "harness.olderFailed" : "harness.newerFailed")),
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
 	});
@@ -1200,7 +1201,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [topics, taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, hold, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1843,8 +1844,11 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				dropFiles.current?.(filesOf(e.dataTransfer.files));
 			}}
 		>
-			<div className="relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+			<p className="sr-only" aria-live="polite">
+				{announcement}
+			</p>
+			<div className="harness-chat-view relative min-h-0 flex-1">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
@@ -1867,7 +1871,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						<>
 						<PageEdge side="older" more={hasOlder} status={paging.edges.older} onLoad={paging.load} />
 						{/* The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover. */}
-						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-2 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
+						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-4 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && !hasOlder && (
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
@@ -1929,7 +1933,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 								</StreamRow>
 							)}
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
-							{completion && completionWaits && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
+							{offered && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
 						</div>
 						{hasNewer && <PageEdge side="newer" more status={paging.edges.newer} onLoad={paging.load} />}
 						</>
@@ -1946,25 +1950,9 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
+				{/* The completion offer floats over the chat's end; while it waits, `CHAT_STRIP_CLEARANCE` keeps that place free. */}
+				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
-			<div className={`${HARNESS_COLUMN} relative z-[5] flex shrink-0 items-center gap-3 [container-type:inline-size]`}>
-			{/* The completion offer floats over this row's free side, so it covers no text and moves nothing. */}
-			<div className={CHAT_STRIP_SLOT}>{completion}</div>
-			{!empty && !handoffAlone && (
-				// A row of its own under the transcript, always there: nothing shifts when the pill shows.
-				<div className="dev3-ui flex shrink-0 items-center justify-end gap-3 py-1" data-testid="harness-jump-row">
-					{((!stuck && !markerInView) || hasNewer) && (
-						<button type="button" onClick={showLatest} className={`rounded-full px-3 py-1 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
-							{t("harness.jumpToLatest")}
-						</button>
-					)}
-					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
-				</div>
-			)}
-			</div>
-			<p className="sr-only" aria-live="polite">
-				{announcement}
-			</p>
 			{replyComments.dock}
 			{topics && !readOnly && <TopicsWaiting taskId={taskId} asks={!docksQuestions} />}
 			<DecisionDock
@@ -2014,6 +2002,17 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				findRef={openSearch}
 				history={history}
 			/>
+			{!empty && !handoffAlone && (
+				// In the composer's own bottom padding, always there: nothing shifts when the pill shows.
+				<div className={`${HARNESS_COLUMN} dev3-ui -mt-5 flex shrink-0 items-center justify-end gap-3 py-1 max-sm:-mt-3 [@media(pointer:coarse)]:-mt-3`} data-testid="harness-jump-row">
+					{((!stuck && !nearEnd && !markerInView) || hasNewer) && (
+						<button type="button" onClick={showLatest} className={`h-6 rounded-full px-2.5 !py-0 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
+							{t("harness.jumpToLatest")}
+						</button>
+					)}
+					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
+				</div>
+			)}
 			{jobSignIn.modal}
 		</section>
 		</HarnessAccountsContext.Provider>

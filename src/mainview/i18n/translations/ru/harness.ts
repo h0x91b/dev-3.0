@@ -532,7 +532,6 @@ const harness = {
 	"harness.discussionField": "Сообщение в этом обсуждении",
 	"harness.discussionPlaceholder": "Спросите об этом тексте",
 	"harness.discussionReplyPlaceholder": "Напишите ответ",
-	"harness.discussionReply": "Ответить",
 	"harness.discussionSend": "Отправить",
 	"harness.discussionCancel": "Отмена",
 	"harness.discussionFold": "Свернуть обсуждение",

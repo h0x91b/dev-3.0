@@ -60,7 +60,7 @@ export function UserJump({ viewRef, clickedInside, busy, canGoBack, canGoForward
 							aria-busy={waiting === side}
 							onMouseDown={(e) => e.preventDefault()}
 							onClick={() => jump(side)}
-							className={`grid size-7 shrink-0 place-items-center !p-0 ${ROUND_HIT_TARGET} ${off ? "cursor-default opacity-40" : ""}`}
+							className={`grid size-6 shrink-0 place-items-center !p-0 ${ROUND_HIT_TARGET} ${off ? "cursor-default opacity-40" : ""}`}
 							data-testid={`harness-own-${side}`}
 						>
 							<HarnessIcon name={icon} className={`size-4 ${HIT_ICON} ${waiting === side ? "motion-safe:animate-pulse opacity-50" : ""}`} />
