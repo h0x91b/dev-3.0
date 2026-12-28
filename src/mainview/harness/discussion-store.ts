@@ -27,7 +27,6 @@ export const newDiscussionOf = (taskId: string): NewDiscussion | null => opening
 export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): void {
 	if (draft) opening.set(openingKey(taskId), draft);
 	else opening.delete(openingKey(taskId));
-	draftsChanged();
 }
 /** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 const messageIdFor = (before: { text: string; messageId: string } | undefined, text: string): string => (before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID());

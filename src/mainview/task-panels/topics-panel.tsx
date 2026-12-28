@@ -14,6 +14,7 @@ import { coordinatorTopics, deriveTopics, finishedUnread, type Topic, type Topic
 import { runningRunIdOf, type TailRead, useHarnessConversation } from "../harness/useHarnessConversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
+import { isTouchPrimary } from "../utils/platform";
 import { FailedLine } from "./panel-cards";
 import type { TaskPanelProps } from "./registry";
 import { TopicCard } from "./topics-card";
@@ -119,7 +120,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	/** Where the user last pressed or moved the focus to is the list. A blur says less: a control disabled while its card sends has one too. */
 	const inList = useRef(false);
 	/** The last press was no mouse's: a field focused by dev3 would open the on-screen keyboard. */
-	const touched = useRef(false);
+	const touched = useRef(isTouchPrimary());
 	useEffect(() => {
 		const went = (event: Event) => {
 			inList.current = event.target instanceof Node && !!list.current?.contains(event.target);
@@ -309,7 +310,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const node = key ? cards.current.get(holder(key)) : undefined;
 		if (!node) return;
 		node.scrollIntoView?.({ block: "nearest" });
-		if (touched.current || !focusReply(node)) node.focus({ preventScroll: true });
+		if (touched.current || !replyInSight(node) || !focusReply(node)) node.focus({ preventScroll: true });
 		remember();
 	}, [version, !conversation, taskId]);
 
@@ -338,9 +339,16 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		view.filter = next;
 		held.current = null;
 		ending.current = null;
+		taken.current = null;
 		order.current = [];
 		if (list.current) list.current.scrollTop = 0;
 		redraw();
+	};
+	/** Out of sight, the field would take the Space meant for scrolling. */
+	const replyInSight = (card: HTMLElement) => {
+		const reply = card.querySelector('[data-testid="topic-field"]')?.getBoundingClientRect();
+		const view = list.current?.getBoundingClientRect();
+		return !!reply && !!view && reply.top <= view.bottom && reply.bottom >= view.top;
 	};
 	const focusReply = (card: HTMLElement | undefined) => {
 		const field = card?.querySelector<HTMLTextAreaElement>('[data-testid="topic-field"]');
@@ -361,10 +369,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		// A frame later: a label focuses its own input after this handler. Whatever the user reached meanwhile keeps the focus.
 		requestAnimationFrame(() => {
 			const { activeElement } = document;
-			// A field out of sight would take the Space meant for scrolling.
-			const reply = card.querySelector('[data-testid="topic-field"]')?.getBoundingClientRect();
-			const view = list.current?.getBoundingClientRect();
-			if ((activeElement === option || activeElement === card) && reply && view && reply.top <= view.bottom && reply.bottom >= view.top) focusReply(card);
+			if ((activeElement === option || activeElement === card) && replyInSight(card)) focusReply(card);
 		});
 	};
 	/** `from`: the field that left, whose caret and selection the new one takes. */
