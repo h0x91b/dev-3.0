@@ -86,6 +86,7 @@ CI reports tests added against removed on every PR; it never blocks.
 
 - **Adding a destination, surface or action**, changing navigation or pushing a complexity budget: `ux-principal` first, always; keep `docs/ux/` updated, within its size budget. Restyling or rewording an existing control: the owning `better-*` skill. A whole screen before a PR: `better-interface`. Not installed? Follow `docs/ux/PRODUCT_UX_BIBLE.md` §9a and `DESIGN.md`. Do not re-open dev3's overrides of those skills (`docs/agents/ui.md`): the looping hover icons and the `.dev3-ui` kit's hover lift and border-plus-shadow stay; elsewhere a border never fakes depth.
 - Screenshot the current area before planning. **Any visible change gets browser QA** before handoff, however small: drive it, look at the screenshot, read the console. A green suite does not count. If the UI cannot run, say so. A report-only artifact follows `src/assets/artifact-template/AUTHORING.md` instead.
+- **A visible change publishes one dev3 artifact** (`dev3 show-artifact`) in its own task before the merge: before and after screenshots side by side, synthetic data. Also from a dev3 Agent chat, where it wins over "your reply is the report". Never commit it.
 - **Every screenshot uses `&streamer=on`**: real accounts are on screen. Exception: a task about the unmasked values; capture the minimum and say so.
 - A new or changed app shortcut updates `src/mainview/keymap.ts` in the same commit.
 
