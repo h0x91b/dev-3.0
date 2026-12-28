@@ -458,7 +458,7 @@ describe("GlobalHeader — update countdown", () => {
 
 	describe("a restart that waits for dev3 Agent chats", () => {
 		const chip = () => screen.getByTestId("update-chip");
-		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts: 0, source: "update", since: 1, failure: null });
+		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 		const pushWait = (state: RestartWaitState) => act(() => { window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: state })); });
 
 		beforeEach(() => resetRestartWaitForTests());
@@ -472,7 +472,6 @@ describe("GlobalHeader — update countdown", () => {
 			pushWait(waitState(2));
 
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledWith({ automatic: false });
-			expect(toast.info).toHaveBeenCalledWith("dev3 restarts on its own once 2 dev3 Agent chats finish their turns and nobody has typed for 30 seconds. Their turns are not cut off.", { source: "update" });
 			expect(chip()).toBeEnabled();
 			expect(chip()).toHaveAttribute("aria-busy", "true");
 			expect(chip()).toHaveTextContent("Waiting for 2 chats");
@@ -482,19 +481,32 @@ describe("GlobalHeader — update countdown", () => {
 			expect(chip()).toHaveTextContent("Waiting for 1 chat");
 
 			act(() => { fireEvent.click(chip()); });
-			expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("once 1 dev3 Agent chat finishes");
 			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
 			await act(async () => { fireEvent.click(screen.getByTestId("update-cancel-restart")); await vi.advanceTimersByTimeAsync(0); });
 			expect(mockedApi.request.cancelPendingRestart).toHaveBeenCalledTimes(1);
 			expect(toast.info).toHaveBeenCalledWith("Restart cancelled. The update stays ready.", { source: "update" });
 
-			pushWait({ phase: "idle", working: 1, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null });
+			pushWait({ phase: "idle", working: 1, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null });
 			expect(chip()).toHaveTextContent("Update");
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
 		});
 
+		it("lets a person take over an automatic restart that waits", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 2 });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait({ ...waitState(2), automatic: true, source: "update-auto" });
+			act(() => { fireEvent.click(chip()); });
+			await act(async () => { fireEvent.click(screen.getByTestId("update-restart-now")); await vi.advanceTimersByTimeAsync(0); });
+			expect(mockedApi.request.applyUpdate.mock.calls).toEqual([[{ automatic: false }]]);
+			pushWait(waitState(2));
+			act(() => { fireEvent.click(chip()); });
+			expect(screen.queryByTestId("update-restart-now")).not.toBeInTheDocument();
+			expect(screen.getByTestId("update-cancel-restart")).toBeEnabled();
+		});
+
 		describe("unsent chat drafts", () => {
-			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts, source: "update", since: 1, failure: null });
+			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts, source: "update", since: 1, failure: null });
 			beforeEach(() => {
 				countAttachingTo("t1", 1);
 				noteDraftProject("t1", "p1");

@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-28 by `decisions/2026/12/28/automatic-restart-parks-agents.md`. An automatic update pauses the agents too, after ten minutes for commands and for fifteen minutes at most.
+
 Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. Subagents at work pause at a batch too, and no longer hold the restart until their end.
 Updated on 2026-12-26 by `decisions/2026/12/26/update-waits-ten-minutes-for-commands.md`. For an automatic restart no chat pauses while a background command holds it.
 

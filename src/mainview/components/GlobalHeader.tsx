@@ -178,10 +178,15 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const waitingForDrafts = restartWait.phase === "waiting" ? restartWait.drafts : 0;
 	// Only dev3's own short jobs are left: they are no chat and no task.
 	const waitingForOther = restartWait.phase === "waiting" && restartWait.working === 0 && restartWait.other > 0;
-	const waitingLabel = waitingForDrafts > 0
+	const { gaveWay } = restartWait;
+	const waitingLabel = gaveWay
+		? t(gaveWay === "typing" ? "update.gaveWayTypingBody" : gaveWay === "drafts" ? "update.gaveWayDraftsBody" : "update.gaveWayWorkBody")
+		: waitingForDrafts > 0
 		? t.plural("update.waitingDraftsBody", waitingForDrafts)
-		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : restartWait.commandsOnly ? t("update.waitingCommandsBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
-	const waitingChip = waitingForDrafts > 0
+		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : restartWait.forCommands ? t("update.waitingCommandsBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+	const waitingChip = gaveWay
+		? t("update.gaveWayChip")
+		: waitingForDrafts > 0
 		? t("update.waitingDraftsChip")
 		: waitingForTyping ? t("update.waitingTypingChip") : waitingForOther ? t("update.waitingOtherChip") : t.plural("update.waitingChip", waitingForAgents ?? 0);
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
@@ -491,7 +496,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	}
 
 	async function handleRestart(automatic = false) {
-		if (restarting || waitingForAgents !== null) return;
+		if (restarting || (waitingForAgents !== null && (automatic || !restartWait.automatic))) return;
 		setRestarting(true);
 		dismissToast();
 		setShowUpdateDropdown(false);
@@ -1347,6 +1352,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									waitingForAgents={waitingForAgents}
 									waitingText={waitingLabel}
 									waitingForDrafts={waitingForDrafts}
+									canTakeOver={restartWait.automatic}
 									blockers={
 										<RestartBlockerList
 											chats={waitingForAgents !== null ? restartWait.chats : restartContext?.chats ?? []}

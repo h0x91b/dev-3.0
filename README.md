@@ -141,7 +141,7 @@ state, so a red build finds you instead of you going looking for it.
 Every project, every running agent, one Activity view.
 
 <p align="center">
-  <img src="docs/screenshots/activity-dashboard.jpg" width="900" alt="Multi-project activity dashboard with live agent status per project">
+  <img src="docs/screenshots/spaces-dashboard.jpg" width="900" alt="The dashboard: every project with its active tasks, the ones that need you and how many agents are working">
 </p>
 
 One click away: what the fleet actually got done. Tasks shipped, lines changed, velocity,
@@ -159,7 +159,7 @@ once; nothing moves on disk and every project keeps its own board. Define no spa
 dashboard is exactly the screen it was.
 
 <p align="center">
-  <img src="docs/screenshots/spaces-dashboard.jpg" width="900" alt="The dashboard grouped into Client work, Products and Infra spaces, with a rail on the left that filters it to one space">
+  <img src="docs/screenshots/spaces-rail-filter.jpg" width="900" alt="The dashboard filtered to the Products space: three projects, with every space listed in the rail on the left">
 </p>
 
 ### The board is yours to shape

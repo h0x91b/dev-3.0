@@ -37,7 +37,7 @@ beforeEach(() => {
 			moved(output("so far"));
 		},
 	};
-	chat = { projectId: "p", key: "t", dir, lease: () => ({ release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
+	chat = { projectId: "p", key: "t", dir, lease: () => ({ key: "", release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

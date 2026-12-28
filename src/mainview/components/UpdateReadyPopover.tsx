@@ -83,6 +83,8 @@ interface UpdateReadyPopoverProps {
 	waitingText?: string;
 	/** Nobody types; unsent chat input in this many windows or tabs holds the restart. */
 	waitingForDrafts?: number;
+	/** The restart that waits is an automatic one: Restart Now makes it the user's own. */
+	canTakeOver?: boolean;
 	/** The row that opens the chats holding the restart (`RestartBlockerList`). */
 	blockers?: ReactNode;
 	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
@@ -111,6 +113,7 @@ export default function UpdateReadyPopover({
 	waitingForAgents = null,
 	waitingText,
 	waitingForDrafts = 0,
+	canTakeOver = false,
 	blockers,
 	onDiscardDrafts,
 	onCancelRestart,
@@ -185,7 +188,18 @@ export default function UpdateReadyPopover({
 				</div>
 			) : waitingForAgents !== null ? (
 				<div className="flex flex-wrap gap-2">
-					{waitingForDrafts > 0 && onDiscardDrafts && (
+					{canTakeOver ? (
+						// With unsaved text it asks first, as Restart Anyway does.
+						<button
+							type="button"
+							onClick={onRestart}
+							disabled={restarting}
+							data-testid="update-restart-now"
+							className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
+						>
+							{t("update.restartNow")}
+						</button>
+					) : waitingForDrafts > 0 && onDiscardDrafts && (
 						<button
 							type="button"
 							onClick={onDiscardDrafts}

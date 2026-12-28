@@ -87,9 +87,9 @@ export const tooltips = {
 	"ttip.filter.funnel": "Filtra la lista por prioridad, estado, etiquetas o agente. Los valores marcados se convierten en tokens del campo de búsqueda.",
 
 	// tmux pane controls
-	"ttip.tmux.splitH":
+	"ttip.tmux.splitH": "tmux: divide el panel actual en dos, apilados — el nuevo se abre debajo del activo.",
+	"ttip.tmux.splitV":
 		"tmux: divide el panel actual en dos, lado a lado. Ejecuta un shell, un tail de logs o una segunda herramienta junto al agente.",
-	"ttip.tmux.splitV": "tmux: divide el panel actual en dos, apilados — el nuevo se abre debajo del activo.",
 	"ttip.tmux.nextLayout": "El agente principal se queda en la mitad izquierda y los demás paneles de la derecha van alternando su disposición: filas, columnas, cuadrícula.",
 	"ttip.tmux.zoom":
 		"tmux: maximiza temporalmente el panel activo a toda la ventana. Pulsa otra vez para restaurar el diseño — no se cierra nada.",

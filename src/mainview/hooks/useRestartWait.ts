@@ -38,7 +38,7 @@ export function useRestartWait(): RestartWaitState {
 		// A window opened while a restart already waits must say so before the next push.
 		Promise.resolve()
 			.then(() => api.request.getRestartWait())
-			.then(set)
+			.then((state) => set(state ?? IDLE_RESTART_WAIT))
 			.catch(() => { fetched = false; });
 	}, []);
 	return state;
