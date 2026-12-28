@@ -514,7 +514,7 @@ function ActiveTasksSidebar({
 		if (tier.kind === "waiting") {
 			return {
 				key: tier.key,
-				label: t("sidebar.tier.waiting"),
+				label: t(tier.tasks.every((task) => task.status === "in-progress") ? "sidebar.tier.working" : "sidebar.tier.waiting"),
 				// Neutral grey — nothing needs the user in this zone.
 				color: statusColors["review-by-ai"],
 				tasks: tier.tasks,
