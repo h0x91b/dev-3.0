@@ -4,6 +4,8 @@ import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/ty
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorFallbackName, coordinatorLaunchDefault, coordinatorStartDefault, dev3SwitchStart } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
+import { findAgentConfig, geoConfigId } from "../../shared/agent-live-models";
+import { agentAwsProvider } from "../../shared/llm-provider";
 import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
@@ -130,7 +132,7 @@ function LaunchVariantsModal({
 		// bypass TWIN of what the user would normally get — same model, same effort —
 		// because taking the first bypass preset instead silently changed the model too
 		// (live QA: an Opus 5 default launched the sandbox on Fable 5).
-		const normalConfig = agent?.configurations.find((c) => c.id === normalConfigId);
+		const normalConfig = agent && findAgentConfig(agent, normalConfigId);
 		const sandboxBypass = project.sandbox
 			? (agent?.configurations.find(
 					(c) =>
@@ -139,10 +141,12 @@ function LaunchVariantsModal({
 						c.effort === normalConfig?.effort,
 				) ?? agent?.configurations.find((c) => c.permissionMode === "bypassPermissions"))
 			: undefined;
-		const configId = sandboxBypass?.id ?? normalConfigId;
+		const configId = sandboxBypass ? geoConfigId(sandboxBypass.id, normalConfig?.bedrockGeo ?? null) : normalConfigId;
 		// On retry (addAttempts) seed the source task's account so the attempt
 		// re-runs under the same one; a fresh todo has none → the default preselect.
-		const row = { agentId, configId, accountId: task.accountId };
+		// One of another agent stays out of an agent AWS pays for: its login field is not there to show it.
+		const hidesLogin = agentId !== task.agentId && !!agent && !!agentAwsProvider(agent, findAgentConfig(agent, configId)?.baseCommandOverride);
+		const row = { agentId, configId, accountId: hidesLogin ? undefined : task.accountId };
 		return {
 			...(dev3Start ? onDefaultDev3Account(row, dev3Start) : row),
 			bedrockProfile: task.bedrockProfile,

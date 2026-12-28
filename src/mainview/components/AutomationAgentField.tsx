@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { configNameWithGeo } from "../utils/bedrock-geo";
 import { type AutomationAgentMode, automationAgentMode } from "../../shared/automation-choice";
 import { dev3SwitchStart } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, onDefaultDev3Account, parseDev3ConfigId } from "../../shared/dev3-agent";
@@ -28,7 +29,8 @@ function launchName(agents: readonly CodingAgent[], { agentId, configId }: Pick<
 		const dev3 = parseDev3ConfigId(configId);
 		return [agent?.name ?? "dev3 Agent", dev3?.model && prettifyModel(dev3.model.id.replace(/(\d)-(\d{1,2})(?!\d)/, "$1.$2")), t(dev3?.mode === DEV3_MODE_ASK_CHANGES ? "harness.permissionsAsk" : "harness.permissionsBypass")].filter(Boolean).join(" · ");
 	}
-	return [agent?.name ?? agentId, agent && configId ? findAgentConfig(agent, configId)?.name : null].filter(Boolean).join(" · ");
+	const config = agent && configId ? findAgentConfig(agent, configId) : undefined;
+	return [agent?.name ?? agentId, config && configNameWithGeo(config)].filter(Boolean).join(" · ");
 }
 
 /** What a run of `choice` would start on now, before any consent to an API key; kept current with the accounts, null until read. */

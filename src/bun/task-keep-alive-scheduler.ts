@@ -9,6 +9,7 @@ import {
 	keepAliveRateLimitSource,
 	keepAliveRateLimitWaitUntil,
 } from "../shared/keep-alive";
+import { launchPaidByAws } from "./agent-launch-availability";
 import * as data from "./data";
 import { createLogger } from "./logger";
 import { getCachedRateLimitsReport } from "./rate-limit-monitor";
@@ -120,7 +121,8 @@ export async function evaluateTask(project: Project, task: Task, now: number): P
 
 	// Rate-limit awareness: wait for the known reset instead of hammering a blocked account.
 	const waitUntil = rateLimitWaitUntil(task, now);
-	if (waitUntil != null && now < waitUntil) {
+	const pane = task.sessionState?.panes?.[0];
+	if (waitUntil != null && now < waitUntil && !(await launchPaidByAws({ agentId: pane?.agentId, configId: pane?.configId }))) {
 		await patchKeepAlive(project, task, { status: "reviving", nextAttemptAt: waitUntil, lastVerdict: "rate-limited" });
 		return;
 	}

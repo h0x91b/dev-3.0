@@ -30,6 +30,8 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 	const [configId, setConfigId] = useState<string | null>(null);
 	// One per-launch account shared by all N hunters (undefined → default preselect).
 	const [accountId, setAccountId] = useState<string | null | undefined>(undefined);
+	// Unset: the hunters use the task's AWS profile.
+	const [bedrockProfile, setBedrockProfile] = useState<string | null | undefined>(undefined);
 	const [count, setCount] = useState<number>(DEFAULT_HUNTERS);
 	const [launching, setLaunching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -80,7 +82,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [launching, globalSettings, agentId, configId, count]);
+	}, [launching, globalSettings, agentId, configId, count, accountId, bedrockProfile]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
@@ -95,6 +97,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 				configId,
 				count,
 				accountId,
+				bedrockProfile,
 			});
 			trackEvent("bug_hunters_spawned", {
 				agent_id: agentId ? agentTelemetryId(agentId) : "default",
@@ -195,6 +198,9 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 							}}
 							accountId={accountId}
 							onAccountChange={setAccountId}
+							bedrockProfile={bedrockProfile}
+							onBedrockProfileChange={setBedrockProfile}
+							bedrockProfileInheritLabel={t("columnAgent.awsProfileInherit")}
 							onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
 							pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 							showFavorites

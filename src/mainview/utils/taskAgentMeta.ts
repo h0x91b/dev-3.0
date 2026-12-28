@@ -1,5 +1,6 @@
 import type { AgentConfiguration, CodingAgent, Task } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { bedrockGeoLabel } from "./bedrock-geo";
 import { taskShownAgentIds } from "../../shared/task-running-agent";
 
 export function resolveTaskAgentConfig(agent: CodingAgent | null, configId: string | null): AgentConfiguration | null {
@@ -64,7 +65,7 @@ export function getTaskAgentMeta(task: Task, agents: CodingAgent[]) {
 	const { agentId, configId } = taskShownAgentIds(task, (id) => agents.some((candidate) => candidate.id === id));
 	const agent = agentId ? agents.find((candidate) => candidate.id === agentId) ?? null : null;
 	const config = resolveTaskAgentConfig(agent, configId);
-	const configLabel = getCompactConfigLabel(config);
+	const configLabel = [getCompactConfigLabel(config), config?.bedrockGeo && bedrockGeoLabel(config.bedrockGeo)].filter(Boolean).join(" · ");
 
 	return {
 		agent,

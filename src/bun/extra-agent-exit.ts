@@ -14,6 +14,7 @@
 import { basename } from "node:path";
 import { getAgentAdapter } from "../shared/agent-adapters";
 import type { ExtraAgentExitWait } from "../shared/agent-exit";
+import { findAgentConfig } from "../shared/agent-live-models";
 import { mainPaneEntry } from "../shared/main-pane-entry";
 import type { CodingAgent, PaneSessionEntry, Project, Task } from "../shared/types";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty, type AgentExitTarget } from "./agent-graceful-exit";
@@ -280,8 +281,9 @@ type LabelledEntry = Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">
 export function agentLabelFrom(agents: readonly CodingAgent[], entry: LabelledEntry): string {
 	const agent = agents.find((candidate) => candidate.id === entry.agentId);
 	if (!agent) return basename(entry.agentCmd);
-	const config = agent.configurations.find((candidate) => candidate.id === entry.configId);
-	return config ? `${agent.name} / ${config.name}` : agent.name;
+	const config = findAgentConfig(agent, entry.configId);
+	const geo = config?.bedrockGeo && (config.bedrockGeo === "global" ? "Global" : config.bedrockGeo.toUpperCase());
+	return config ? `${agent.name} / ${config.name}${geo ? ` (${geo})` : ""}` : agent.name;
 }
 
 /** The agent as the user knows it: its name and preset, else the command it runs. */
