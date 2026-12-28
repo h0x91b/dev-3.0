@@ -665,7 +665,7 @@ These and dev3's other small commands (notes, pings) join a call you make anyway
 
 **Only when the user asks:** change a title marked user-edited (never \`--force\`), a priority or a task's type, least of all your own; open a public issue; ask people on GitHub for a review or mention them.
 
-**Another task** is started or closed through \`dev3 task …\`, which asks the user: only for work that needs its own session, never to escape your scope. dev3 answers your first such command with its rules instead of running it.
+**Another task** is started or closed through \`dev3 task …\`, which asks the user: only for work that needs its own session, never to escape your scope. The user's explicit word for a named launch IS the approval: run it, never re-ask. In a throwaway dev3 for a check (own HOME, not the user's board) you may start tasks within the limit the user or your coordinator named. dev3 answers your first such command with its rules instead of running it.
 
 ${SKILL_COORDINATOR_AUTHORITY}
 
