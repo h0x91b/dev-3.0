@@ -323,6 +323,17 @@ describe("replying to a question", () => {
 		expect(screen.getByTestId("topic-sheet-progress")).toHaveTextContent("1 of 2");
 	});
 
+	it("puts the caret in the reply field after a click on an option, and leaves an arrow key on the radios", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question()], settled: [] });
+		await user.click(radio(/Open it/));
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveFocus());
+		act(() => radio(/Open it/).focus());
+		await user.keyboard("{ArrowDown}");
+		await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+		expect(radio(/Not yet/)).toHaveFocus();
+	});
+
 	it("closes a waiting question only after a second click", async () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question()], settled: [] });
@@ -355,6 +366,25 @@ describe("the list", () => {
 		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you1");
 		push([{ ...said("d-1", 1), turn: "agent" }, { ...said("d-2", 4), turn: "none" }], 1);
 		expect(shownCards()).toEqual([]);
+	});
+
+	it("gives the next card's field the focus after an answer, unless the user is in another one", async () => {
+		const user = userEvent.setup();
+		const said = (id: string, minute: number) => thread({ id, at: at(minute), messages: [{ id: `${id}-m`, at: at(minute), from: "agent", text: id }] });
+		await show([said("d-1", 1), said("d-2", 2), said("d-3", 3)]);
+		const field = (id: string) => within(card(id)).getByTestId("topic-field");
+		await user.type(field("d-1"), "Go{Enter}");
+		await waitFor(() => expect(field("d-2")).toHaveFocus());
+
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockReturnValueOnce(new Promise((done) => (deliver = () => done({ ok: true }))));
+		await user.type(field("d-2"), "Later{Enter}");
+		const outside = document.body.appendChild(document.createElement("input"));
+		await user.click(outside);
+		act(() => deliver());
+		await waitFor(() => expect(shownCards()).toEqual(["d-3"]));
+		expect(outside).toHaveFocus();
+		outside.remove();
 	});
 
 	it("follows a topic that finishes while the user types into the Archive, with the words and the caret", async () => {

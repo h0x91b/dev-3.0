@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -50,10 +50,12 @@ const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-lg
 const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-sm-plus font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
 const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 font-mono text-chat [overflow-wrap:anywhere]";
 
+/** Touch: a field focused by dev3 would open the on-screen keyboard over what is being read. */
+export const coarsePointer = (): boolean => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
 export interface TopicCardProps {
 	topic: Topic;
 	place: TopicPlace;
-	current: boolean;
 	projectId: string;
 	taskId: string;
 	/** The project's tasks, to name the one a topic is about. */
@@ -178,7 +180,7 @@ function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"
 }
 
 /** One topic: what it is about, what was said, what waits, and one row to reply. */
-export function TopicCard({ topic, place, current, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
+export function TopicCard({ topic, place, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const { key, discussion, open, settled } = topic;
@@ -366,10 +368,22 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.key !== "Enter") return;
-		const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-		if (!(event.metaKey || event.ctrlKey) && (touch || event.shiftKey || event.altKey)) return;
+		if (!(event.metaKey || event.ctrlKey) && (coarsePointer() || event.shiftKey || event.altKey)) return;
 		event.preventDefault();
 		send();
+	};
+
+	/** A click on an option or the card's plain area leads on to typing: the caret goes to the reply field. */
+	const clicked = (event: MouseEvent<HTMLElement>) => {
+		onCurrent();
+		const target = event.target as Element;
+		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not the card.
+		if (event.detail === 0 || !event.currentTarget.contains(target) || coarsePointer() || window.getSelection()?.toString()) return;
+		if (target.closest("button, a, textarea, input:not([type=radio]):not([type=checkbox])")) return;
+		// A frame later: a label focuses its own input after this handler. A field reached meanwhile keeps the focus.
+		requestAnimationFrame(() => {
+			if (!(document.activeElement instanceof HTMLTextAreaElement)) field.current?.focus({ preventScroll: true });
+		});
 	};
 
 	const resolve = (resolved: boolean) => api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, resolved });
@@ -430,13 +444,12 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 				ref={cardRef}
 				tabIndex={-1}
 				aria-label={label}
-				onClick={onCurrent}
+				onClick={clicked}
 				onFocus={onCurrent}
-				className={`flex shrink-0 scroll-my-3 flex-col rounded-xl border bg-elevated text-sm text-fg outline-none ${current ? "border-accent" : "border-edge"}`}
+				className="flex shrink-0 scroll-my-3 flex-col rounded-xl border border-edge bg-elevated text-sm text-fg outline-none focus-within:border-accent"
 				data-testid="topic-card"
 				data-topic={key}
 				data-place={place}
-				data-current={current || undefined}
 			>
 				<header className="flex items-start gap-3 rounded-t-[11px] border-b border-edge bg-raised px-4 py-2.5">
 					<div className="min-w-0 flex-1">

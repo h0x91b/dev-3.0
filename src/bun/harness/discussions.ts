@@ -413,10 +413,12 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 	return discussionThreads(records).find((thread) => thread.id === target);
 }
 
-/** What the user typed in topic `id` from `since` on, up to `until`; `answered`: the agent wrote there after it, by then. */
-export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until?: string): { id: string; text: string; at: string; answered: boolean }[] {
-	const messages = (threadOf(records, id)?.messages ?? []).filter((message) => message.at >= since && (!until || message.at <= until));
-	return messages.flatMap((message, index) => (own(message) ? [{ id: message.id, text: message.text, at: message.at, answered: agentAfter(messages, index) }] : []));
+/** What the user typed in their topics from `since` on, up to `until`; `answered`: the agent wrote there after it, by then. */
+export function typedInTopics(records: readonly LedgerRecord[], since: string, until?: string): { topicId: string; id: string; text: string; at: string; answered: boolean }[] {
+	return discussionThreads(records).flatMap((thread) => {
+		const messages = thread.messages.filter((message) => message.at >= since && (!until || message.at <= until));
+		return messages.flatMap((message, index) => (own(message) ? [{ topicId: thread.id, id: message.id, text: message.text, at: message.at, answered: agentAfter(messages, index) }] : []));
+	});
 }
 
 /** The run each notice went into, unless that run handed it back or never reached the model. */

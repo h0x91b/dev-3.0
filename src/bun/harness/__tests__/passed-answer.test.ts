@@ -20,7 +20,7 @@ const cleared = (records: LedgerRecord[], ...conditions: string[]) => clearedAns
 describe("an answer held for the coordinator", () => {
 	it("never lets an earlier yes stand above a later no", () => {
 		const text = cleared([...heldYes, typed(6, "No, do not merge")], "No, do not merge")!;
-		expect(text.indexOf("“No, do not merge”")).toBeLessThan(text.indexOf("Yes"));
+		expect(text).toMatch(/“No, do not merge”[^]*Yes/);
 		expect(text).toContain("this is what counts, and the answer permits nothing");
 	});
 
@@ -29,9 +29,19 @@ describe("an answer held for the coordinator", () => {
 		const noted = [asked(5, "plain"), { type: "question-answered", at: at(6), id: "plain", text: "Yes · “after lunch”", notice: "p", option: 0 } as LedgerRecord];
 		expect(cleared([...heldYes, ...sheet], "Force push to main")).toBeNull();
 		expect(cleared([...heldYes, ...sheet], "Not this week")).toContain("“Not this week”");
+		expect(cleared([...heldYes, ...[sheet[0], { ...sheet[1], picks: [{ options: [0] }] } as LedgerRecord]], "Yes")).toBeNull();
 		expect(cleared([...heldYes, ...noted], "after lunch")).toContain("“after lunch”");
 		expect(cleared([...heldYes, wrote(5, { text: "Do not use production" })], "use production")).toBeNull();
 		expect(cleared([...heldYes, wrote(5, { text: "use production, only after QA", pieces: ["use production", "only after QA"] })], "use production")).toBeNull();
+	});
+
+	it("takes what the user typed in the topic of the question that asked them", () => {
+		const elsewhere = [{ type: "topic-opened", at: at(5), id: "d-2", runId: "r", toolCallId: "c2" }, { type: "discussion-message", at: at(6), id: "d-2", text: "Only on staging, not production", notice: "n-6" }] as LedgerRecord[];
+		expect(cleared([...heldYes, ...elsewhere], "Only on staging, not production")).toMatch(/^The user wrote this AFTER/);
+		// One word there may be about anything.
+		const no = { type: "discussion-message", at: at(7), text: "No", notice: "n-7" };
+		expect(cleared([...heldYes, ...elsewhere, { ...no, id: "d-2" } as LedgerRecord], "No")).toBeNull();
+		expect(cleared([...heldYes, { ...no, id: "d-1" } as LedgerRecord], "No")).toContain("“No”");
 	});
 
 	it("stays held when an edit of the chat takes the other question away", () => {

@@ -16,7 +16,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { FailedLine } from "./panel-cards";
 import type { TaskPanelProps } from "./registry";
-import { TopicCard } from "./topics-card";
+import { coarsePointer, TopicCard } from "./topics-card";
 
 export { TOPICS_PANEL_ID } from "../harness/topic-store";
 
@@ -227,6 +227,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	};
 	// Whatever changed above what is held, it stays where the user sees it.
 	useLayoutEffect(() => {
+		const before = order.current;
 		order.current = cardList.map(({ topic }) => topic.key);
 		const box = list.current;
 		if (!box || !conversation) return;
@@ -248,6 +249,9 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 			if (card) box.scrollTop += offset(card) - 12;
 		} else restore();
 		if (currentKey) view.current = currentKey;
+		// The user's own act took a card, and the focus with it: the next card's reply field takes it.
+		const took = before.some((key) => !order.current.includes(key) && (acts.current.has(key) || ending.current?.key === key));
+		if (took && currentKey && document.activeElement === document.body && !coarsePointer()) focusReply(cards.current.get(currentKey));
 		remember();
 	});
 	useLayoutEffect(() => {
@@ -354,7 +358,6 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 			key={topic.key}
 			topic={topic}
 			place={place}
-			current={topic.key === currentKey}
 			projectId={task.projectId}
 			taskId={taskId}
 			tasks={tasks}

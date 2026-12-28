@@ -5,8 +5,9 @@
  */
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { sourceOfQuestion } from "./coordinated-questions";
-import { bare, typedInTopic, wordsIn, writtenInChat } from "./discussions";
+import { bare, typedInTopics, wordsIn, writtenInChat } from "./discussions";
 import type { LedgerRecord } from "./ledger";
+import { besideOption } from "./question-answer";
 import { MAX_ANSWER_CHARS, questionState } from "./questions";
 
 const askedRecord = (records: readonly LedgerRecord[], id: string) => records.find((record) => record.type === "question-asked" && record.id === id) as Extract<LedgerRecord, { type: "question-asked" }> | undefined;
@@ -24,7 +25,7 @@ export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer,
 	const task = sourceOfQuestion(records, id)?.taskId;
 	const since = askedAt(records, id);
 	if (!task || !topicId || !since) return {};
-	const typed = typedInTopic(records, topicId, since, at).filter((message) => !(message.id === quotedFrom && bare(message.text) === bare(answer)));
+	const typed = typedInTopics(records, since, at).filter((message) => message.topicId === topicId && !(message.id === quotedFrom && bare(message.text) === bare(answer)));
 	if (!typed.length) return {};
 	const { open, settled } = questionState(records);
 	const others = [...open, ...settled.filter((each) => each.at >= since)].some((each) => each.topicId === topicId && askedAt(records, each.id) <= at && sourceOfQuestion(records, each.id)?.taskId !== task);
@@ -37,23 +38,24 @@ export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer,
 export const passedAnswer = ({ answer, beside }: HarnessSettledQuestion): string => withConditions(answer ?? "", beside ?? []);
 
 /** What the user themselves gave as an answer, piece by piece: the options they picked and their words, never the question's. */
-function givenWords(records: readonly LedgerRecord[], { id, picks, items, pictures, option, answer = "" }: HarnessSettledQuestion): string[] {
+function givenWords(records: readonly LedgerRecord[], { id, picks, items, option, answer = "" }: HarnessSettledQuestion): string[] {
 	const options = askedRecord(records, id)?.options ?? [];
-	const pieces = picks ? picks.flatMap((pick, at) => [...pick.options.map((each) => (items?.[at]?.options ?? options)[each]), pick.text])
-		// Given on the task's own card, the answer is one text, with a sheet's questions or a picture's path in it.
-		: items || pictures ? []
-		: option === undefined ? [answer] : [options[option], answer.slice(`${options[option]} · “`.length, -1)];
-	return pieces.filter((words): words is string => !!words);
+	if (picks) return picks.flatMap((pick, at) => [...pick.options.map((each) => (items?.[at]?.options ?? options)[each]), pick.text ?? ""]).filter(Boolean);
+	// Given on the task's own card, a sheet's answer is one text with its questions in it.
+	if (items) return [];
+	return option === undefined ? [answer] : [options[option], besideOption(options[option], answer)];
 }
 
 /** A held answer with the conditions the coordinator chose, as the user spelt them; null when they did not write one of them since the question. */
 export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, conditions: readonly string[]): string | null {
 	const since = askedAt(records, copy.id);
-	// Asked what they meant, they may say it anywhere: in the topic, in the chat, or as an answer to that question. The newest counts.
+	// Asked what they meant, they may say it anywhere: in a topic, in the chat, or as an answer to that question. The newest counts.
+	// A bare Yes out of a sheet or of another topic does not say what it is about: a part, as one paste of a message is.
+	const part = (alone: boolean) => (alone ? {} : { partial: true as const });
 	const said: { pieces: readonly string[]; partial?: true; at: string }[] = [
-		...(copy.topicId ? typedInTopic(records, copy.topicId, since).map(({ text, at }) => ({ pieces: [text], at })) : []),
+		...typedInTopics(records, since).map(({ topicId, text, at }) => ({ pieces: [text], at, ...part(topicId === copy.topicId) })),
 		...writtenInChat(records).filter(({ at }) => at >= since),
-		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at }] : [])),
+		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at, ...part(!each.items && each.topicId === copy.topicId) }] : [])),
 	].sort((a, b) => b.at.localeCompare(a.at));
 	const before: string[] = [];
 	const after: string[] = [];
