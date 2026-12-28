@@ -291,6 +291,21 @@ describe("a coordinator's chat", () => {
 		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }], draft: expect.anything() }));
 	});
 
+	it("sends the words as edited in Topics from the question's card above the composer that was open all along", async () => {
+		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+		await show({ questions }, { topics: true });
+		showTopics();
+		const card = await screen.findByTestId("topic-card");
+		const dock = within(screen.getByTestId("harness-dock-scroll"));
+		const typed = (value: string) => ({ target: { value } });
+		fireEvent.click(dock.getByTestId("harness-question-other"));
+		fireEvent.change(dock.getByRole("textbox"), typed("Now"));
+		fireEvent.change(within(card).getByTestId("topic-question-words"), typed("After the release"));
+		expect(dock.getByRole("textbox")).toHaveValue("After the release");
+		fireEvent.click(dock.getByTestId("harness-question-send"));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "After the release", draft: expect.anything() }));
+	});
+
 	it("announces a late answer apart from what waits, opens the newest, and drops it once read or with topics off", async () => {
 		const late = (id: string, minute: number): HarnessDiscussion => {
 			const said = `2026-12-27T10:0${minute}:00.000Z`;

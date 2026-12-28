@@ -95,9 +95,10 @@ import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
-import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, clearedAnswer, joinedAnswer, passedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads, withheldFor, withheldText } from "./coordinated-questions";
+import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
 import type { ReportedDecision } from "./decision-tool";
 import { formatTaskRefFor } from "../../shared/task-refs";
+import { askedAs, clearedAnswer, heldAnswer, passedAnswer } from "./passed-answer";
 import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
@@ -3029,13 +3030,10 @@ export class HarnessConversations {
 			this.passToUser(project, task, id, "returned");
 			return true;
 		}
-		const wording = copies.find((record) => record.type === "question-asked" && record.id === asked);
-		const askedAs = wording?.type === "question-asked" && wording.question !== mine.question ? wording.question : undefined;
-		const passed = passedAnswer(copies, copy);
 		// The task waits until its coordinator says which of the user's words are for it.
-		if (copy.outcome === "answered" && passed === null) return false;
+		if (copy.held) return false;
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
-			: this.desk.answerThrough(chat, id, passed ?? "", { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...(askedAs ? { askedAs } : {}) });
+			: this.desk.answerThrough(chat, id, passedAnswer(copies, copy), { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...askedAs(copies, asked, mine.question) });
 		if (question !== null) this.told(project, task, id, question);
 		return true;
 	}
@@ -3067,7 +3065,7 @@ export class HarnessConversations {
 			const mine = questionState(readLedger(dir)).settled.find((each) => each.id === id);
 			if (!mine && !over) return;
 			const chat = this.questionChat(holder.project, holder.task);
-			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" })
+			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" }, true)
 				: mine?.outcome === "dismissed" ? this.desk.dismiss(chat, copy.asked)
 				: this.desk.withdraw(chat, copy.asked, over ? "The task that asked is finished or started over" : "The task that asked no longer needs it").closed ?? null;
 			if (question === null) return;
@@ -3087,8 +3085,8 @@ export class HarnessConversations {
 		for (const id of frontedQuestions(records)) if (!open.some((each) => each.id === id)) void this.closeOtherSide(project, task, id);
 	}
 
-	/** A question of a task under this coordinator, while it may still settle it or put it to the user. */
-	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string) {
+	/** A question of a task under this coordinator, while it may still settle it or put it to the user. `answered`: the one whose held answer it hands over. */
+	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string, answered = false) {
 		const received = receivedQuestion(readLedger(this.dir(project, task.id)), id);
 		if (!received) return { error: `no task asked you a question ${id.slice(0, 40)}` };
 		const child = await this.deps.chatNow?.(received.from);
@@ -3096,7 +3094,7 @@ export class HarnessConversations {
 		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
 		const question = open.find((each) => each.id === id);
 		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it` };
-		if (question.coordinator?.asked && !withheldFor(readLedger(this.dir(project, task.id)), question.coordinator.asked)) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task` };
+		if (question.coordinator?.asked && !answered) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task, or waits for you to hand it over by "user_answer"` };
 		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now` };
 		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it" };
 		return { project: child.project, task: child.task, from: received.from, question };
@@ -3105,13 +3103,12 @@ export class HarnessConversations {
 	/** The coordinator's own answer to a task: words the user wrote, or a decision inside what the user lets it decide. */
 	private async answerTask(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, toolCallId: string, answer: TaskAnswer): Promise<HarnessTopicReply> {
 		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not answered: ${error}` });
-		const about = await this.taskQuestion(project, task, answer.questionId);
+		const about = await this.taskQuestion(project, task, answer.questionId, answer.by === "user_answer");
 		const own = await this.deps.chatNow?.({ projectId: project.id, taskId: task.id });
 		if ("error" in about) return refuse(about.error ?? "");
 		if (entry.stoppedBy || entry.closed || !own || this.turns.get(task.id) !== entry) return refuse("the turn is ending");
 		const { question, from } = about;
-		if (answer.by === "user_answer") return this.clearAnswer(project, task, about, answer.quote);
-		if (question.coordinator?.asked) return refuse(`the user already answered ${question.coordinator.asked}: hand that over with by "user_answer"`);
+		if (answer.by === "user_answer") return this.clearAnswer(project, task, about, answer.conditions);
 		if (answer.answers.length !== (question.items?.length ?? 1)) return refuse(`the question has ${question.items?.length ?? 1} decisions, and answers has ${answer.answers.length}`);
 		const dir = this.dir(project, task.id);
 		const { seq, title } = question.coordinator ?? { seq: 0, title: "" };
@@ -3144,18 +3141,18 @@ export class HarnessConversations {
 	}
 
 	/** The user's own answer, held back while it was not clear what they had written beside it, goes to the task. */
-	private clearAnswer(project: StorageProject & { id: string }, task: ConversationTask, about: { project: StorageProject & { id: string }; task: ConversationTask; question: OpenQuestion }, quote: string | undefined): HarnessTopicReply {
+	private clearAnswer(project: StorageProject & { id: string }, task: ConversationTask, about: { project: StorageProject & { id: string }; task: ConversationTask; question: OpenQuestion }, conditions: readonly string[]): HarnessTopicReply {
 		const { question } = about;
 		const records = readLedger(this.dir(project, task.id));
 		const { coordinator } = question;
-		const copy = coordinator?.asked && withheldFor(records, coordinator.asked) ? questionState(records).settled.find((each) => each.id === coordinator.asked) : undefined;
+		const copy = heldAnswer(records, coordinator?.asked);
 		if (!coordinator || !copy) return { ok: false, error: `Not answered: no answer of the user's to ${question.id} waits for you. "user_answer" only hands over one that dev3 held back` };
-		const text = clearedAnswer(records, copy, quote);
-		if (text === null) return { ok: false, error: "Not answered: those words are not in what the user typed in that topic between the question and their answer. Quote them exactly; one or two words only as their whole message" };
+		const text = clearedAnswer(records, copy, conditions);
+		if (text === null) return { ok: false, error: "Not answered: a condition is not in what the user wrote since the question was asked. Quote each exactly; one or two words only as their whole message" };
 		if (text.length > MAX_ANSWER_CHARS) return { ok: false, error: "Not answered: too long for one answer. Quote only the condition" };
-		if (this.desk.answerThrough(this.questionChat(about.project, about.task), question.id, text, { projectId: project.id, seq: coordinator.seq, title: coordinator.title, words: "asked" }) === null) return { ok: false, error: "Not answered: the question no longer waits" };
+		if (this.desk.answerThrough(this.questionChat(about.project, about.task), question.id, text, { projectId: project.id, seq: coordinator.seq, title: coordinator.title, words: "asked", ...askedAs(records, copy.id, question.question) }) === null) return { ok: false, error: "Not answered: the question no longer waits" };
 		this.told(about.project, about.task, question.id, question.question);
-		return { ok: true, text: `The task has the user's answer${quote ? " and that condition" : ""}. Tell it nothing more about ${question.id}.` };
+		return { ok: true, text: `The task has the user's answer${conditions.length ? " with those conditions" : ""}. Tell it nothing more about ${question.id}.` };
 	}
 
 	/** The user wrote to this chat: they lead the task until its coordinator writes again. */
@@ -3464,7 +3461,9 @@ export class HarnessConversations {
 		if (!closed.length) return { ok: false, error: `${ids.join(", ")} no longer waits` };
 		// Their message counts as answered now, and may be all that held dev3's close of a linked topic.
 		this.topicActions?.look(task.id, { project, task });
-		return { ok: true, text: `Closed with the user's words: ${closed.map((question) => question.id).join(", ")}.` };
+		const after = readLedger(this.dir(project, task.id));
+		const held = closed.flatMap(({ id }) => (heldAnswer(after, id) ? [sourceOfQuestion(after, id)?.questionId ?? ""] : []));
+		return { ok: true, text: `Closed with the user's words: ${closed.map((question) => question.id).join(", ")}.${held.map(heldText).join("")}` };
 	}
 
 	/** `manage_topic` behind what it must ask first: the event to link, and whether the linked one is over. */
@@ -3661,12 +3660,8 @@ export class HarnessConversations {
 
 	private outstandingNotices(project: StorageProject & { id: string }, task: ConversationTask): AgentNotice[] {
 		const claimed = this.claimed.get(task.id);
-		const withheld = ({ id, kind }: QuestionNotice) => {
-			const waits = kind === "answered" ? withheldFor(readLedger(this.dir(project, task.id)), id) : null;
-			return waits ? withheldText(waits) : "";
-		};
 		const questions = this.desk.outstanding(this.questionChat(project, task), () => this.sessionFile(project, task.id))
-			.map((notice): AgentNotice => ({ notice: notice.notice, kind: notice.kind, part: noticePart(notice), text: (idle) => noticeText(notice, idle) + withheld(notice) }));
+			.map((notice): AgentNotice => ({ notice: notice.notice, kind: notice.kind, part: noticePart(notice), text: (idle) => noticeText(notice, idle) }));
 		const entry = this.turns.get(task.id);
 		// The running turn keeps the rule it started with: the tool its notice names must be there.
 		const topics = entry ? !!entry.topics : (this.deps.hasTopics?.(task) ?? false);

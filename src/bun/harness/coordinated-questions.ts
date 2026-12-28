@@ -3,12 +3,10 @@
  * it, asks to, or says nothing in time. The asking task's own ledger is the only judge, whoever answers.
  * decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md
  */
-import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionItem, HarnessSettledQuestion } from "../../shared/harness-conversation";
+import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionItem } from "../../shared/harness-conversation";
 import { DEFAULT_PRIORITY } from "../../shared/types/task-priority";
 import type { HarnessAskCall } from "./ask-user";
-import { saidIn, typedInTopic } from "./discussions";
 import { currentConversation, type LedgerRecord } from "./ledger";
-import { MAX_ANSWER_CHARS, questionState } from "./questions";
 
 const MINUTE = 60_000;
 /** How long the coordinator has before the user is asked. Work that is stuck waits less. */
@@ -136,51 +134,8 @@ export function answeredBy(by: HarnessAnswerBy, answer: string): string {
 	return `${answer}\n\nThe user answered this in the chat of ${who.replace("Your", "your")}${by.askedAs ? `, where it was asked as: "${by.askedAs}"` : "."}`;
 }
 
-/** What else the user typed in the topic of the coordinator's question `copy` before they answered it. `clear`: it can only be about that question. */
-function wordsBeside(records: readonly LedgerRecord[], copy: HarnessSettledQuestion): { typed: string[]; clear: boolean } {
-	const { topicId } = copy;
-	const askedAt = new Map(records.flatMap((record) => (record.type === "question-asked" ? [[record.id, record.at] as const] : [])));
-	const since = askedAt.get(copy.id);
-	if (!topicId || !since) return { typed: [], clear: true };
-	const typed = typedInTopic(records, topicId, since, copy.at).filter(({ text }) => !copy.answer?.includes(text));
-	const task = sourceOfQuestion(records, copy.id)?.taskId;
-	const { open, settled } = questionState(records);
-	const others = [...open, ...settled.filter((each) => each.at >= since)].some((each) => each.topicId === topicId && (askedAt.get(each.id) ?? "") <= copy.at && sourceOfQuestion(records, each.id)?.taskId !== task);
-	// What the coordinator had replied to may be over already.
-	return { typed: typed.map(({ text }) => text), clear: !others && !typed.some(({ answered }) => answered) };
-}
-
-const withCondition = (answer: string, words: readonly string[]) => `${answer}\n\nBefore this answer the user also wrote to your coordinator in its topic. Follow any condition in it; by itself it permits nothing:\n${words.map((each) => `“${each}”`).join("\n")}`;
-
-/**
- * The user's answer to the coordinator's question `copy`, as the task that asked gets it: a condition typed beside it goes
- * along. Null while it is not clear what those words are about: the coordinator says which of them are for the task.
- */
-export function passedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion): string | null {
-	const answer = copy.answer ?? "";
-	const { typed, clear } = wordsBeside(records, copy);
-	if (!typed.length) return answer;
-	const full = withCondition(answer, typed);
-	if (clear && full.length <= MAX_ANSWER_CHARS) return full;
-	// Settled with a quote, the coordinator has read those words and chosen among them.
-	return copy.fromChat ? answer : null;
-}
-
-/** A withheld answer once the coordinator chose `quote`, the condition for that task; null when the user did not write it there. */
-export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, quote: string | undefined): string | null {
-	if (!quote) return copy.answer ?? "";
-	return saidIn(wordsBeside(records, copy).typed, quote) ? withCondition(copy.answer ?? "", [quote]) : null;
-}
-
-/** The task's question whose answer, given on the coordinator's question `id`, waits for the coordinator; null when none does. */
-export function withheldFor(records: readonly LedgerRecord[], id: string): string | null {
-	const from = sourceOfQuestion(records, id);
-	const copy = from && questionState(records).settled.find((each) => each.id === id && each.outcome === "answered");
-	return copy && passedAnswer(records, copy) === null ? from.questionId : null;
-}
-
-/** What the coordinator reads under such an answer. */
-export const withheldText = (questionId: string) => `\n\n[dev3] The task has NOT got this answer to its question ${questionId}. The user also wrote in this topic, and those words may be about another matter. Decide which of them set a condition for that task, then call answer_task_question with questionId "${questionId}", by "user_answer" and quote: that condition word for word, or no quote when there is none. Until then the task waits. In doubt, ask the user.`;
+/** What the coordinator reads under a held answer. */
+export const heldText = (questionId: string) => `\n\n[dev3] The task has NOT got this answer to its question ${questionId}. The user also wrote in this topic, and those words may be about another matter. Decide which of them set a condition for that task, then call answer_task_question with questionId "${questionId}", by "user_answer" and conditions: each one word for word, or none when there is no condition. Until then the task waits. In doubt, ask the user with ask_user, without taskQuestionId, and quote what they say.`;
 
 /** One line per decision; a sheet's answers name their items. */
 export function joinedAnswer(items: readonly HarnessQuestionItem[] | undefined, answers: readonly string[]): string {

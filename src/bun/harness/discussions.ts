@@ -413,9 +413,9 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 	return discussionThreads(records).find((thread) => thread.id === target);
 }
 
-/** What the user typed in topic `id` from `since` to `until`; `answered`: the agent wrote there after it, by `until`. */
-export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until: string): { text: string; answered: boolean }[] {
-	const messages = (threadOf(records, id)?.messages ?? []).filter((message) => message.at >= since && message.at <= until);
+/** What the user typed in topic `id` from `since` on, up to `until`; `answered`: the agent wrote there after it, by then. */
+export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until?: string): { text: string; answered: boolean }[] {
+	const messages = (threadOf(records, id)?.messages ?? []).filter((message) => message.at >= since && (!until || message.at <= until));
 	return messages.flatMap((message, index) => (own(message) ? [{ text: message.text, answered: agentAfter(messages, index) }] : []));
 }
 
@@ -823,11 +823,15 @@ const places = (message: { text: string; pieces?: readonly string[] }, pattern: 
 	(message.pieces ?? [message.text]).flatMap((text, piece) => [...text.matchAll(pattern)].map((match) => ({ piece, start: match.index, end: match.index + match[0].length, words: match[0] })));
 
 /** Whether one of these messages holds `quote`; one or two words must be the whole message. */
-export function saidIn(messages: readonly string[], quote: string): boolean {
+export const saidIn = (messages: readonly string[], quote: string): boolean => wordsIn(messages, quote) !== null;
+
+/** The same, as they spelt it. */
+export function wordsIn(messages: readonly string[], quote: string): string | null {
 	const wanted = unquoted(quote);
 	const pattern = wholeWords(quote);
 	const short = wordCount(wanted) <= 2;
-	return !!pattern && wanted.length >= MIN_SETTLE_QUOTE_CHARS && messages.some((text) => places({ text }, pattern).some(({ words }) => !short || bare(text) === words));
+	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
+	return messages.flatMap((text) => places({ text }, pattern).flatMap(({ words }) => (!short || bare(text) === words ? [words] : [])))[0] ?? null;
 }
 
 /** The newest chat message of the user's holding `quote`, the words as they spelt them and when they wrote it. */

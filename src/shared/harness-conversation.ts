@@ -621,6 +621,8 @@ export interface HarnessSettledQuestion {
 	picks?: HarnessQuestionPick[];
 	/** The option picked with words beside it; `answer` holds both. */
 	option?: number;
+	/** A coordinator's answer the task that asked has not got: what else the user wrote there is unclear. */
+	held?: true;
 	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
 	topicId?: string;
 	question?: string;

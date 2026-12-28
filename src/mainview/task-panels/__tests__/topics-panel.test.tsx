@@ -292,17 +292,21 @@ describe("replying to a question", () => {
 		await waitFor(() => expect(answered()).toEqual([["q1", 0, "Larger type\n\nOnly on staging"]]));
 	});
 
-	it("shows the words left for a question above the composer, and sends them as edited with the pick", async () => {
+	it("shows the words left for a question above the composer, and sends them as edited with its pick only", async () => {
 		const user = userEvent.setup();
-		const draft = answerKey("t1", "q1");
+		const [draft, other] = [answerKey("t1", "q1"), answerKey("t1", "q2")];
 		answerWords.set(draft, { text: "As a draft" });
-		await show([thread()], { open: [question()], settled: [] });
-		expect(screen.getByTestId("topic-question-words")).toHaveValue("As a draft");
-		await user.type(screen.getByTestId("topic-question-words"), ", today");
+		answerWords.set(other, { text: "Half a th" });
+		await show([thread()], several());
+		const [words] = screen.getAllByTestId("topic-question-words");
+		expect(words).toHaveValue("As a draft");
+		await user.type(words, ", today");
 		await user.click(radio(/Open it/));
 		await user.click(screen.getByTestId("topic-send"));
 		await waitFor(() => expect(answered()).toEqual([["q1", 0, "As a draft, today"]]));
 		await waitFor(() => expect(answerWords.get(draft)).toBeUndefined());
+		// A half-typed draft of another question is no answer to it.
+		expect(answerWords.get(other)?.text).toBe("Half a th");
 	});
 
 	it("keeps an unfinished sheet, with its picks and count, while the other answer goes", async () => {

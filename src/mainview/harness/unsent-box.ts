@@ -14,13 +14,13 @@ export interface UnsentBox<T> {
  * One kind of small text box beside the composer, held in memory and on disk. `words`: what the user typed in a value;
  * one without any is not saved. Words another window lost its box with go to the chat's stash.
  */
-export function unsentBox<T extends object>(kind: string, words: (value: T) => string, onAdopt?: () => void, worth: (value: T) => boolean = (value) => !!words(value).trim()): UnsentBox<T> {
+export function unsentBox<T extends object>(kind: string, words: (value: T) => string, onChange?: () => void, worth: (value: T) => boolean = (value) => !!words(value).trim()): UnsentBox<T> {
 	const held = new Map<UnsentKey, T>();
 	registerUnsentKind(kind, {
 		adopt: (key, value) => {
 			if (value === null) held.delete(key);
 			else held.set(key, value as T);
-			onAdopt?.();
+			onChange?.();
 		},
 		setAside: (key, value) => (value === null ? undefined : stashKept(parseUnsentKey(key).chatKey, { text: words(value as T) })),
 	});
@@ -30,10 +30,12 @@ export function unsentBox<T extends object>(kind: string, words: (value: T) => s
 			held.set(key, value);
 			if (worth(value)) saveUnsent(key, () => value);
 			else forgetUnsent(key);
+			onChange?.();
 		},
 		delete: (key) => {
 			held.delete(key);
 			forgetUnsent(key);
+			onChange?.();
 		},
 		clear: () => held.clear(),
 	};

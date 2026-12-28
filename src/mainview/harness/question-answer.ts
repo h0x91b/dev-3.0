@@ -23,21 +23,13 @@ const subscribe = (listener: () => void) => {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
 };
+
 /** What the user picked and typed so far, per question: it waits through task switches, turns and restarts. */
 const drafts = unsentBox<{ picks: readonly HarnessQuestionPick[] }>("picks", ({ picks }) => picks.map((pick) => pick.text?.trim()).filter(Boolean).join("\n"), changed, ({ picks }) => picks.some(hasAnswer));
-const wordBox = unsentBox<{ text: string }>("answer", ({ text }) => text, changed);
-/** The user's own words on a plain question. A topic shows them too, so every change is announced. */
-export const answerWords: typeof wordBox = {
-	...wordBox,
-	set: (key, value) => {
-		wordBox.set(key, value);
-		changed();
-	},
-	delete: (key) => {
-		wordBox.delete(key);
-		changed();
-	},
-};
+/** The user's own words on a plain question. */
+export const answerWords = unsentBox<{ text: string }>("answer", ({ text }) => text, changed);
+/** Those words as they are now, whichever copy of the question changed them. */
+export const useAnswerWords = (key: ReturnType<typeof answerKey>): string => useSyncExternalStore(subscribe, () => answerWords.get(key)?.text ?? "");
 export const picksKey = (taskId: string, questionId: string) => unsentKey(taskId, "picks", questionId);
 export const answerKey = (taskId: string, questionId: string) => unsentKey(taskId, "answer", questionId);
 
@@ -71,7 +63,6 @@ export function usePickDraft(taskId: string, questionId: string, count: number):
 	const picks = useSyncExternalStore(subscribe, () => drafts.get(key))?.picks ?? empty;
 	const change = (index: number, patch: Partial<HarnessQuestionPick>) => {
 		drafts.set(key, { picks: (drafts.get(key)?.picks ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)) });
-		changed();
 	};
 	const forget = () => forgetPicks(taskId, questionId);
 	return [picks, change, forget];
@@ -80,7 +71,6 @@ export function usePickDraft(taskId: string, questionId: string, count: number):
 /** A sheet's or picture question's answer went: every copy of it drops the draft. */
 export function forgetPicks(taskId: string, questionId: string): void {
 	drafts.delete(picksKey(taskId, questionId));
-	changed();
 }
 
 /** The drafts of these sheets and picture questions, for the reply that sends them; it redraws the caller as any answer draft changes. */

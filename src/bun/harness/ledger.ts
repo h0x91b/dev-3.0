@@ -335,7 +335,7 @@ export type LedgerRecord =
 	/** The user asked the agent, in a message of theirs, to undo it. */
 	| { type: "decision-undo"; at: string; id: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
-	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; /** The option picked with words beside it; without them the text is the option. */ option?: number; by?: HarnessAnswerBy; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
+	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; /** The option picked with words beside it; without them the text is the option. */ option?: number; /** A coordinator's: the task that asked has not got it (`passed-answer.ts`). */ held?: true; by?: HarnessAnswerBy; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */
 	| { type: "question-timeout"; at: string; id: string; notice: string }
 	| { type: "question-closed"; at: string; id: string; by: "user" | "agent"; reason?: string; notice?: string }

@@ -197,29 +197,42 @@ describe("a child's question goes to its coordinator", () => {
 		expect(records(child, "question-answered")).toHaveLength(2);
 	});
 
-	it.each([false, true])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer for the coordinator when another task's question is there too: %s", async (mixed) => {
+	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
 		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
-		const copy = await now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: false, context: "The banner task asks.", task: 24, taskQuestionId: id });
-		if (!copy.ok) throw new Error(copy.error);
-		const { topicId } = (await open(conversations, boss))[0];
-		if (mixed) appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		const blocking = how === "another task's question waits there";
+		const asking = now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: blocking, context: "The banner task asks.", task: 24, taskQuestionId: id });
+		await vi.waitFor(async () => expect(await open(conversations, boss)).toHaveLength(1));
+		const [{ topicId, id: copy }] = await open(conversations, boss);
+		if (how !== "clear" && how !== "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
 		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
-		await conversations.answer(project, boss, copy.questionId, { picks: [{ options: [0] }, { options: [1] }] });
+		if (how === "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "topic-post", at: new Date().toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
+		await conversations.answer(project, boss, copy, { picks: [{ options: [0] }, { options: [1] }] });
 		const picks = "1. Merge?\n   → Yes\n2. Tag?\n   → No";
-		if (mixed) {
-			await vi.waitFor(() => expect(told.boss.join("\n")).toContain(`has NOT got this answer to its question ${id}`));
+		if (how !== "clear") {
+			// Said wherever the coordinator reads the answer: in the call that waits for it, or in the message that brings it.
+			if (blocking) expect(await asking).toMatchObject({ status: "answered", heldFor: id });
+			else await vi.waitFor(() => expect(told.boss.join("\n")).toContain(`has NOT got this answer to its question ${id}`));
 			// Held for as long as it takes: no time that passes lets the bare answer out.
 			clock.advance(600 * MINUTE);
+			// Nor does another dev3 that looks at it anew.
+			service().resumeHeldQuestions(project, child);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(told.child.join("\n")).not.toContain("Merge?");
 			expect(await open(conversations, child)).toMatchObject([{ id }]);
-			expect(await answer({ questionId: id, by: "user_answer", quote: "Only in production" })).toMatchObject({ ok: false });
-			expect(await answer({ questionId: id, by: "user_answer", quote: "Only on staging" })).toMatchObject({ ok: true });
+			if (how === "the coordinator is lost") {
+				bossState = "gone";
+				service().resumeHeldQuestions(project, child);
+				await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "gone" }]));
+				return expect(told.child.join("\n")).not.toContain("Merge?");
+			}
+			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
+			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging"] })).toMatchObject({ ok: true });
 		}
 		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 		expect(now(told.child)).toContain("“Only on staging”");
+		expect(now(told.child)).toContain('asked as: "Banner?"');
 	});
 
 	it("goes to the user at once when it is reserved, urgent, about pictures, or they lead the task themselves", async () => {

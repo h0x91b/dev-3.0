@@ -64,7 +64,6 @@ export function keepReplyDraft(taskId: string, discussionId: string, text: strin
 	const before = replies.get(key);
 	if (text) replies.set(key, { text, messageId: before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID() });
 	else replies.delete(key);
-	draftsChanged();
 }
 
 interface Kept {

@@ -8,7 +8,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
-import { answeredBy } from "./coordinated-questions";
+import { answeredBy, heldText } from "./coordinated-questions";
 import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
@@ -30,6 +30,8 @@ export interface QuestionNotice {
 	question: string;
 	answer?: string;
 	by?: HarnessAnswerBy;
+	/** The task's question whose answer this is, which that task has not got yet. */
+	heldFor?: string;
 	/** The question held a turn: its call's stored result may have carried this already. */
 	waited: boolean;
 }
@@ -53,7 +55,7 @@ interface Entry extends OpenQuestion {
 	recorded?: true;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; fromChat?: true; by?: HarnessAnswerBy };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; held?: true; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** The last state of each records array: a reader hands out the same one until the ledger changes. */
@@ -69,6 +71,8 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 	const current = currentConversation(records);
 	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 	const entries = new Map<string, Entry>();
+	/** By a coordinator's question, the task's question it is about. */
+	const sources = new Map<string, string>();
 	const told = new Set(inboxLedgerState(current).taken);
 	const dropped = new Set<string>();
 	for (const legacy of legacySettledQuestions(current)) {
@@ -86,6 +90,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
+			if (record.from) sources.set(record.id, record.from.questionId);
 			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
 		} else if (record.type === "question-fronted") {
 			const entry = entries.get(record.id);
@@ -105,7 +110,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -131,12 +136,13 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
 			...(settled.picks ? { picks: settled.picks } : {}),
 			...(settled.option === undefined ? {} : { option: settled.option }),
+			...(settled.held ? { held: true as const } : {}),
 			...(entry.topicId ? { topicId: entry.topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),
 			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
-		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}) });
+		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(settled.held ? { heldFor: sources.get(entry.id) } : {}) });
 	}
 	return state;
 }
@@ -206,7 +212,7 @@ export function quotedQuestion(question: string): string {
 /** The message that brings a notice to the agent when no call waits for it. */
 export function noticeText(notice: QuestionNotice, idleSeconds?: number | null): string {
 	const about = `question ${notice.id} ${quotedQuestion(notice.question)}`;
-	if (notice.kind === "answered") return `${answerOpening(notice.id, notice.by)}${quotedQuestion(notice.question)}:\n\n${notice.by ? answeredBy(notice.by, notice.answer ?? "") : notice.answer ?? ""}`.trim();
+	if (notice.kind === "answered") return `${answerOpening(notice.id, notice.by)}${quotedQuestion(notice.question)}:\n\n${notice.by ? answeredBy(notice.by, notice.answer ?? "") : notice.answer ?? ""}`.trim() + (notice.heldFor ? heldText(notice.heldFor) : "");
 	if (notice.kind === "dismissed") return `[dev3] The user dismissed your ${about} without answering it. No answer is coming: do not treat it as answered or as their consent. Ask again only if you still cannot go on without it.`;
 	return `[dev3] About your ${about}: ${timeoutText(notice.id, idleSeconds)}`;
 }

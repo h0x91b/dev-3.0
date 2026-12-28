@@ -16,14 +16,15 @@ const MAX_WHY_CHARS = 300;
 /** What the host checks and stores: one answer per decision of the question. */
 export type TaskAnswer =
 	| ({ questionId: string; answers: string[] } & ({ by: "user_words"; quote: string } | { by: "own_decision"; why: string; kinds: DecisionKind[] }))
-	/** The user's own answer that dev3 held back; `quote`: the condition in it for that task. */
-	| { questionId: string; by: "user_answer"; quote?: string };
+	/** The user's own answer that dev3 held back; `conditions`: their words that go with it to that task. */
+	| { questionId: string; by: "user_answer"; conditions: string[] };
 
 interface AnswerParams {
 	questionId: string;
 	by: string;
 	answers?: string[];
 	quote?: string;
+	conditions?: string[];
 	why?: string;
 	kinds?: string[];
 }
@@ -34,7 +35,8 @@ const PARAMETERS = {
 		questionId: { type: "string", minLength: 1, description: "The task's question (q-…), as dev3's message names it" },
 		by: { type: "string", enum: ["user_words", "own_decision", "user_answer"], description: "Whose answer it is: what the user already said in this chat, your own decision, or the user's answer that dev3 says it held back" },
 		answers: { type: "array", minItems: 1, maxItems: MAX_SHEET_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_ANSWER_CHARS }, description: "Not with user_answer. The answer the task gets: one, or for a sheet one per item, in its order. An option word for word where one fits" },
-		quote: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "With user_words: the user's exact words that decide it, copied from their message. One or two words count only when they came after the question. With user_answer: the condition for that task, word for word; omit it when there is none" },
+		quote: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "With user_words: the user's exact words that decide it, copied from their message. One or two words count only when they came after the question" },
+		conditions: { type: "array", maxItems: 8, items: { type: "string", minLength: 1 }, description: "With user_answer: what the user wrote that sets a condition for that task, each word for word; omit it when nothing does" },
 		why: { type: "string", maxLength: MAX_WHY_CHARS, description: "With own_decision: one short sentence the user reads" },
 		kinds: { type: "array", items: { type: "string", enum: DECISION_KINDS }, description: "With own_decision: every kind it touches, as your system text defines them" },
 	},
@@ -45,8 +47,7 @@ const PARAMETERS = {
 function taskAnswer(params: AnswerParams): TaskAnswer {
 	const questionId = params.questionId.trim();
 	if (params.by === "user_answer") {
-		const quote = params.quote?.trim();
-		return { questionId, by: "user_answer", ...(quote ? { quote } : {}) };
+		return { questionId, by: "user_answer", conditions: (params.conditions ?? []).map((words) => words.trim()).filter(Boolean) };
 	}
 	const answers = (params.answers ?? []).map((answer) => answer.trim());
 	if (!answers.length || answers.some((answer) => !answer)) throw new Error("Not answered: every answer needs words");

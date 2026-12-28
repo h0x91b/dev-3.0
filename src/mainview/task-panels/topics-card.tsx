@@ -296,10 +296,11 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const drafted = usePickDrafts(taskId, open.filter((question) => question.items || question.pictures));
 	// Words typed on the card above the composer wait in drafts shared with it, as a picture question's pick does.
 	const optionOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].options[0] : view.picks.get(question.id));
-	const remarkOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].text : answerWords.get(answerKey(taskId, question.id))?.text)?.trim() ?? "";
-	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || !!remarkOf(question);
+	const waitingWordsOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].text : answerWords.get(answerKey(taskId, question.id))?.text)?.trim() ?? "";
 	const alone = open.length === 1 ? takesWords[0] : undefined;
 	const own = text.trim();
+	// Words left there go with a pick. By themselves they answer only where this reply can be about nothing else.
+	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || (question === alone && !own && !!waitingWordsOf(question));
 	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
 	const spoken = alone && (hasOwnAnswer(alone) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
 	/** What this reply answers, in the order shown; an unfinished sheet waits. */
@@ -316,7 +317,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			const option = optionOf(question);
 			// A sheet's words are its items' own, and its draft goes with it.
 			const words = question.items ? undefined : question === spoken ? text : "";
-			const note = [remarkOf(question), words?.trim()].filter(Boolean).join("\n\n");
+			const note = [waitingWordsOf(question), words?.trim()].filter(Boolean).join("\n\n");
 			const choice: HarnessAnswerChoice = question.items
 				? sheetChoice(drafted.get(question.id)!)
 				: option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };

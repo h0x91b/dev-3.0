@@ -100,7 +100,7 @@ import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
 import { useAdoptions } from "../unsent-text";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
@@ -459,15 +459,17 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 	const t = useT();
 	const id = useId();
 	const draftKey = answerKey(taskId, question.id);
-	const [draft, setDraft] = useState(() => answerWords.get(draftKey)?.text ?? "");
+	const draft = useAnswerWords(draftKey);
 	const free = question.options.length === 0;
-	const [writing, setWriting] = useState(() => free || draft !== "");
+	const [asked, setAsked] = useState(() => free || draft !== "");
+	// Its topic may show and change the same words.
+	const writing = asked || draft !== "";
 	const field = useRef<HTMLTextAreaElement | null>(null);
 	const other = useRef<HTMLButtonElement>(null);
 	const hint = useQuestionHint(question, running);
 	const describedBy = hint ? questionHintId(id) : undefined;
 	const updateDraft = (value: string) => {
-		setDraft(value);
+		setAsked(true);
 		if (value) answerWords.set(draftKey, { text: value });
 		else answerWords.delete(draftKey);
 	};
@@ -478,7 +480,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		if (text) void send({ text });
 	};
 	const startWriting = () => {
-		setWriting(true);
+		setAsked(true);
 		requestAnimationFrame(() => field.current?.focus());
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -488,7 +490,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 			sendText();
 		} else if (e.key === "Escape" && !free && !draft) {
 			e.preventDefault();
-			setWriting(false);
+			setAsked(false);
 			requestAnimationFrame(() => other.current?.focus());
 		}
 	};
