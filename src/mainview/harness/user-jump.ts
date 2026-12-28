@@ -73,7 +73,7 @@ export function useUserJump({ projectId, taskId, paging, view, atEnd, onFailed, 
 	const nearest = (side: JumpSide): HTMLElement | null => {
 		const scroller = view.current?.scroller();
 		const stream = view.current?.stream();
-		return scroller && stream ? nearestUserWords(userWordsIn(stream), scroller, side, { current: current.current, atEnd: view.current?.isFollowing() ?? true }) : null;
+		return scroller && stream ? nearestUserWords(userWordsIn(stream), scroller, side, { current: current.current, atEnd }) : null;
 	};
 
 	/** Settled from the page after each render and scroll: only a change renders again. */

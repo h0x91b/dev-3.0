@@ -64,7 +64,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	/** The reader stopped just short of the end: their line is held until new text comes. */
 	const near = useRef(false);
 	const [nearEnd, setNearEnd] = useState(false);
-	/** New text came while the reader was pulling: it takes the view along once they stop. */
+	/** New text came while the reader was pulling near the end: it takes the view along once they stop. */
 	const late = useRef(false);
 	const end = useRef(!extent.hasNewer);
 	end.current = !extent.hasNewer;
@@ -87,6 +87,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 
 	const setNear = useCallback((next: boolean) => {
 		near.current = next;
+		late.current &&= next;
 		setNearEnd(next);
 	}, []);
 	const follow = useCallback((wanted: boolean) => {
@@ -221,8 +222,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = setTimeout(() => {
 			yielding.current = null;
-			if (late.current && near.current) follow(true);
-			late.current = false;
+			if (late.current) follow(true);
 			if (following.current) settle();
 		}, YIELD_MS);
 	}, [follow, settle]);
@@ -275,16 +275,19 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			const el = scrollRef.current;
 			if (!el || !el.clientHeight) return;
 			settle();
+			// What the reader opened may have put the end far away.
+			if (near.current && !late.current) markNear(el);
 			// A wider layout can fit the whole reply without firing a scroll event.
 			if (!following.current && el.scrollHeight <= el.clientHeight) follow(true);
 		});
 		observer.current.observe(node);
 		if (node.parentElement) observer.current.observe(node.parentElement);
-	}, [follow, settle]);
+	}, [follow, markNear, settle]);
 
 	useLayoutEffect(() => {
+		if (!near.current) return;
 		if (yielding.current !== null) late.current = true;
-		else if (near.current) follow(true);
+		else follow(true);
 	}, [newest, live, tools, ended, follow]);
 	useLayoutEffect(() => {
 		if (following.current) settle();
