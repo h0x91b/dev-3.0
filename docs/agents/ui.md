@@ -68,6 +68,8 @@ It **documents**, it does not dispatch: do not refactor the `App.tsx` handler ch
 
 ## Browser QA
 
+**UI video:** Record in real time with a hardware encoder at no more than twice the final clip’s width and height. Never assemble video from screenshots. Get the user’s approval before a longer or heavier capture.
+
 A green suite does not verify a visual surface: layout shift, overflow at one viewport, console errors and wrong states all pass tests. Drive the running UI, look at a screenshot, read the console. Small UI changes slip through the most, so size is no reason to skip. The only exceptions: no visual surface at all, or the UI genuinely cannot be brought up. Recipe: `.claude/skills/debug-ui/SKILL.md`.
 
 This covers dev-3.0's own UI, the artifact shell included (`src/assets/artifact-template/app.css`, `src/assets/artifact-template/app.js`). A report only published as a dev3 HTML artifact follows "Before you publish" in `src/assets/artifact-template/AUTHORING.md`.
