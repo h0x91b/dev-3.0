@@ -225,6 +225,7 @@ const harness = {
 	"harness.modelOlder": "older version",
 	"harness.accountUnavailable": "Account unavailable",
 	"harness.allAccounts": "All accounts",
+	"harness.filterLabel": "Show models from",
 	"harness.filterModels": "Filter models by account",
 	"harness.allModels": "All models…",
 	"harness.settingsNextMessage": "Model, account and effort apply to your next message.",

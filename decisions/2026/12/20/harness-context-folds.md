@@ -1,5 +1,7 @@
 # The dev3 harness agent folds blocks and finished topics in its own context
 
+Superseded in part on 2026-12-28 by `decisions/2026/12/28/old-talk-becomes-a-summary-by-age.md`: `keep` holds recent and unfinished messages, not every instruction that still applies, and may name a message an earlier fold took.
+
 Superseded in part on 2026-12-23 by `decisions/2026/12/23/harness-images-beside-session.md`: a fold no longer stores a message's images again.
 
 ## Context
