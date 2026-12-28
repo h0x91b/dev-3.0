@@ -7,6 +7,10 @@ export interface PullRequestSighting {
 	title?: string | null;
 }
 
+function isFinishedPrState(state: string | null | undefined): boolean {
+	return state?.toUpperCase() === "MERGED" || state?.toUpperCase() === "CLOSED";
+}
+
 type LedgerTask = Pick<Task, "prNumber" | "prUrl" | "prStatusCache" | "pullRequests">;
 
 function upsert(ledger: TaskPullRequestRecord[], sighting: PullRequestSighting, seenAt: string): boolean {
@@ -47,10 +51,13 @@ export function recordPullRequestSighting(
 	let changed = false;
 	if (task.prNumber != null && task.prUrl && task.prNumber !== sighting.number) {
 		const cache = task.prStatusCache?.number === task.prNumber ? task.prStatusCache : null;
+		const saved = ledger.find((entry) => entry.number === task.prNumber)?.state;
+		const cached = cache?.mergeState?.state ?? null;
 		changed = upsert(ledger, {
 			number: task.prNumber,
 			url: task.prUrl,
-			state: cache?.mergeState?.state ?? null,
+			// A PR watch may have saved the merge or close after the cache last read OPEN.
+			state: isFinishedPrState(saved) && !isFinishedPrState(cached) ? null : cached,
 			title: cache?.prTitle ?? null,
 		}, seenAt) || changed;
 	}
@@ -87,6 +94,17 @@ export function applyEarlierPullRequestStates(
 		changed = upsert(ledger, { ...sighting, url: entry.url }, "") || changed;
 	}
 	return changed ? ledger : null;
+}
+
+/**
+ * The ledger with a merge or close a PR watch just saw, or null when nothing changed.
+ * A PR the ledger does not hold (somebody else's, or another repository's with the same number) is never added.
+ */
+export function applyFinishedPullRequest(task: Pick<Task, "pullRequests">, sighting: PullRequestSighting): TaskPullRequestRecord[] | null {
+	const ledger = [...(task.pullRequests ?? [])];
+	const entry = ledger.find((candidate) => candidate.number === sighting.number);
+	if (!isFinishedPrState(sighting.state) || !entry || entry.state === "MERGED" || entry.url.toLowerCase() !== sighting.url.toLowerCase()) return null;
+	return upsert(ledger, { ...sighting, url: entry.url }, "") ? ledger : null;
 }
 
 /** The finished PRs a follow-up replaced, newest first. */

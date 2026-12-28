@@ -1,6 +1,6 @@
 import { taskCompletesManually, type Project, type Task } from "../shared/types";
 import { branchPrWatches, prWatchLabel, type PrWatch } from "../shared/pr-watch";
-import { isOwnPullRequest, otherOpenPullRequests } from "../shared/task-pull-requests";
+import { applyFinishedPullRequest, isOwnPullRequest, otherOpenPullRequests, type PullRequestSighting } from "../shared/task-pull-requests";
 import { prStatusSubject, wrapPrStatusMessage, type PrMergedCompletion } from "../shared/agent-message-envelope";
 import { submissionMatchesTypedText } from "../shared/agent-terminal-prompt";
 import * as data from "./data";
@@ -151,6 +151,16 @@ export async function clearPrWatches(project: Project, taskId: string, prNumber?
 	return count;
 }
 
+/** Save a merge or close the watch saw, so no later message or completion decision counts that PR as open. */
+async function saveFinishedPr(project: Project, task: Task, sighting: PullRequestSighting): Promise<void> {
+	if (!applyFinishedPullRequest(task, sighting)) return;
+	const { task: updated, result: changed } = await data.updateTaskWith(project, task.id, (current) => {
+		const pullRequests = applyFinishedPullRequest(current, sighting);
+		return { updates: pullRequests ? { pullRequests } : {}, result: pullRequests !== null };
+	});
+	if (changed) getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
+}
+
 /** The watches one run judges: the branch's own, or those pinned to `pinnedPr`. */
 function watchesInScope(watches: readonly PrWatch[] | null | undefined, pinnedPr: number | undefined): PrWatch[] {
 	if (pinnedPr === undefined) return branchPrWatches(watches);
@@ -191,6 +201,8 @@ async function runPrWatchesOnce(
 	const worktree = task.worktreePath;
 	if (watches.length === 0 || !worktree || isTerminal(task)) return;
 	if (pinnedPr !== undefined && sample.number !== pinnedPr) return;
+	// Before delivery, and even when the agent cannot be told yet: the merge is a fact either way.
+	await saveFinishedPr(project, task, { number: sample.number, url: prUrl, state: sample.state });
 
 	const isOwnCommit = (sha: string) => git.wasCheckedOut(worktree, sha);
 	const outcome = await evaluatePrWatches(watches, sample, { ...(pinnedPr === undefined ? await branchWatchGit(taskId, worktree) : PINNED_PR_WATCH_GIT), isOwnCommit }, checkedAt);
