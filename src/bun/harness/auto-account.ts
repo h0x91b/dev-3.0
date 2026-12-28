@@ -8,7 +8,8 @@ import { harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-
 import type { HarnessComposerAccount, HarnessModelOption } from "../../shared/harness-conversation";
 import { currentWindows, type HarnessAutoAccount, type HarnessAutoPick, type HarnessAutoPreview, type HarnessAutoRefusal, type HarnessAutoRequest, type HarnessUsageReading, lastMeasuredAt, spentUntil, withKnownResets } from "../../shared/harness-usage";
 import { harnessComposerAccounts } from "./accounts";
-import { harnessAccountRefusedUntil, subscriptionReading } from "./usage-readings";
+import { subscriptionReading } from "../subscription-usage";
+import { harnessAccountRefusedUntil } from "./usage-readings";
 
 export { isHarnessAccountRefused, noteHarnessAccountRefused } from "./usage-readings";
 

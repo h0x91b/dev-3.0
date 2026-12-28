@@ -23,7 +23,7 @@ vi.mock("../harness-visibility", () => ({ isOwnHarnessEnabled: () => world.on })
 vi.mock("../settings", () => ({ loadSettingsSync: () => world.settings }));
 vi.mock("../harness/accounts", () => ({ harnessComposerAccounts: () => ({ accounts: world.accounts, activeId: world.activeId }) }));
 vi.mock("../coordinator-dev3-readiness", () => ({ accountModels: async () => world.models }));
-vi.mock("../harness/usage-readings", () => ({ harnessAccountSpentUntil: () => world.spentUntil }));
+vi.mock("../subscription-usage", () => ({ harnessAccountSpentUntil: () => world.spentUntil }));
 vi.mock("../harness/auto-account", () => ({
 	previewHarnessAutoAccount: async () => world.auto,
 	pickHarnessAutoAccount: async () => world.auto,

@@ -16,8 +16,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 /** A plan changes under the same sign-in, so an answer is asked for again after this long. */
 const PROFILE_FRESH_MS = 24 * 60 * 60_000;
 
-/** The provider answered for all of it, lately: what was stored before dev3 kept teams or plans is asked about once more. */
-const answered = (profile: SignInProfile | undefined): boolean => !!profile?.email && profile.team !== undefined && profile.planLabel !== undefined && Date.now() - (profile.checkedAt ?? 0) < PROFILE_FRESH_MS;
+/** The provider answered for all of it, lately: what was stored before dev3 kept teams, plans or subscription ids is asked about once more. */
+const answered = (profile: SignInProfile | undefined): boolean => !!profile?.email && profile.team !== undefined && profile.planLabel !== undefined && profile.subscription !== undefined && Date.now() - (profile.checkedAt ?? 0) < PROFILE_FRESH_MS;
 
 const PERSONAL_CLAUDE_PLANS: ReadonlySet<unknown> = new Set(["claude_free", "claude_pro", "claude_max"]);
 
@@ -78,7 +78,7 @@ export async function fillProfiles(
 		attempted.add(key);
 		try {
 			const before = known[provider];
-			const profile = (await lookup(access, fetchImpl)) ?? (before?.email ? { ...before, team: before.team ?? null, planLabel: before.planLabel ?? null } : null);
+			const profile = (await lookup(access, fetchImpl)) ?? (before?.email ? { ...before, team: before.team ?? null, planLabel: before.planLabel ?? null, subscription: before.subscription ?? null } : null);
 			if (!profile) continue;
 			// The sign-in may have changed while the lookup ran: an old token's owner is not the new one's.
 			if (oauthAccessTokens(agentDir)[provider]?.access !== access) continue;

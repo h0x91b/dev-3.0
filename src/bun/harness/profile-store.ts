@@ -22,7 +22,7 @@ export interface SignInProfile {
 	checkedAt?: number;
 	/** Hash of the subject it is about, where the sign-in's token names one: another person's token never gets it. */
 	subject?: string;
-	/** Digest of the person and the organization (`claudeSubscriptionKey`): the same subscription in a terminal has the same one. */
+	/** Digest of the person and the organization (`claudeSubscriptionKey`): the same subscription in a terminal has the same one. Absent: a dev3 that did not keep it asked. */
 	subscription?: string | null;
 }
 
@@ -50,7 +50,7 @@ export function readProfiles(agentDir: string): Profiles {
 		for (const [provider, plan] of Object.entries(record(plans))) profiles[provider] = { ...profiles[provider], planLabel: typeof plan === "string" && plan ? plan : null };
 		for (const [provider, at] of Object.entries(record(checked))) if (typeof at === "number") profiles[provider] = { ...profiles[provider], checkedAt: at };
 		for (const [provider, subject] of Object.entries(record(subjects))) if (typeof subject === "string") profiles[provider] = { ...profiles[provider], subject };
-		for (const [provider, key] of Object.entries(record(subscriptions))) if (typeof key === "string" && key) profiles[provider] = { ...profiles[provider], subscription: key };
+		for (const [provider, key] of Object.entries(record(subscriptions))) profiles[provider] = { ...profiles[provider], subscription: typeof key === "string" && key ? key : null };
 	} catch {
 		// Never looked up, or damaged: the lookup writes it again.
 	}
