@@ -660,18 +660,16 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	}
 
 	// Task segment for split view
-	if (route.screen === "project" && route.activeTaskId) {
-		const task = tasks.find((t) => t.id === route.activeTaskId);
-		if (task) {
-			segments.push({ badge: `#${taskSeqLabel(task)}`, label: getTaskTitle(task), task });
-		}
+	const openTaskId = route.screen === "task" ? route.taskId : route.screen === "project" ? route.activeTaskId : undefined;
+	const openTask = openTaskId ? tasks.find((t) => t.id === openTaskId) : undefined;
+	if (route.screen === "project" && openTask) {
+		segments.push({ badge: `#${taskSeqLabel(openTask)}`, label: getTaskTitle(openTask), task: openTask });
 	}
 
 	// Last segment — screen-specific
 	if (route.screen === "task") {
-		const task = tasks.find((t) => t.id === route.taskId);
-		if (task) {
-			segments.push({ badge: `#${taskSeqLabel(task)}`, label: getTaskTitle(task), task });
+		if (openTask) {
+			segments.push({ badge: `#${taskSeqLabel(openTask)}`, label: getTaskTitle(openTask), task: openTask });
 		} else {
 			segments.push({ label: t("header.task") });
 		}
@@ -1576,7 +1574,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 
 				{/* Ambient agent rate-limit indicator — hidden until any limit data exists
 				    (folded into the kebab bottom sheet on narrow). */}
-				{!isNarrow && <RateLimitIndicator compact={compact} projectId={currentProjectId} onOpenSessions={openSessions} />}
+				{!isNarrow && <RateLimitIndicator compact={compact} projectId={currentProjectId} task={openTask} onOpenSessions={openSessions} />}
 
 				{/* Quick Shell lives in the overflow menu at every width — it is a
 				    keyboard action (⌘⇧`) far more than a button. */}
@@ -1761,6 +1759,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						<RateLimitIndicator
 							compact={false}
 							projectId={currentProjectId}
+							task={openTask}
 							onOpenSessions={() => {
 								setShowActionSheet(false);
 								openSessions();

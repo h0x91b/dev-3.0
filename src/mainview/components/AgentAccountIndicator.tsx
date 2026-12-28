@@ -153,16 +153,8 @@ function sameClaudeLaunch(a: ClaudePickLaunch | undefined, b: ClaudePickLaunch):
 	return !!a && a.projectFolder === b.projectFolder && a.backend === b.backend;
 }
 
-/**
- * Which Claude login the screen's project uses, for scoping usage to it. Undefined
- * (every login) with no project in scope or until the pin and accounts are known.
- * A managed account overrides any pin, so the scope is then the switchable set.
- */
-export function useClaudeLoginScope(
-	projectId: string | null | undefined,
-	accounts: AgentAccountsState | null,
-	refreshKey?: unknown,
-): ClaudeLoginScope | undefined {
+/** The folder a project pins its Claude to: null for none, undefined until known or without a project. */
+export function useProjectClaudePin(projectId: string | null | undefined, refreshKey?: unknown): string | null | undefined {
 	const [pin, setPin] = useState<{ projectId: string; configDir: string | null } | null>(null);
 	useEffect(() => {
 		if (!projectId) return;
@@ -177,8 +169,17 @@ export function useClaudeLoginScope(
 			cancelled = true;
 		};
 	}, [projectId, refreshKey]);
-	if (!projectId || !accounts || pin?.projectId !== projectId) return undefined;
-	return { configDir: accounts.claude.accounts.length > 0 ? null : pin.configDir };
+	return projectId && pin?.projectId === projectId ? pin.configDir : undefined;
+}
+
+/**
+ * Which Claude login the screen's project uses, for scoping usage to it. Undefined
+ * (every login) with no project in scope or until the pin and accounts are known.
+ * A managed account overrides any pin, so the scope is then the switchable set.
+ */
+export function claudeLoginScope(pin: string | null | undefined, accounts: AgentAccountsState | null): ClaudeLoginScope | undefined {
+	if (pin === undefined || !accounts) return undefined;
+	return { configDir: accounts.claude.accounts.length > 0 ? null : pin };
 }
 
 /** Every login a project pins via `CLAUDE_CONFIG_DIR`, for global surfaces that
