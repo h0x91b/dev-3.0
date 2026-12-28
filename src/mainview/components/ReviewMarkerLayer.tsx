@@ -246,8 +246,15 @@ export function badgeStyle(marker: ReviewMarker, box: { width: number; height: n
 
 const BADGE = "flex h-5 min-w-5 items-center justify-center rounded-full bg-black/75 px-1 font-mono text-micro font-semibold leading-none text-white tabular-nums";
 
+/** What a stored marker's badge says: its comment's number in the list, and `.n` when that comment has several markers. */
+export const savedMarkText = ({ number, count }: Pick<SavedMarks, "number" | "count">, n: number): string => (count > 1 ? `${number}.${n}` : String(number));
+
 export interface SavedMarks {
 	commentId: string;
+	/** The comment's number in the list beside the picture. */
+	number: number;
+	/** Every marker of the comment, also those not drawn on this picture (a compare's other side). */
+	count: number;
 	points: ReviewMarker[];
 	active: boolean;
 	/** Accessible name of the comment, for its numbers when they open it. */
@@ -417,7 +424,8 @@ export default function ReviewMarkerLayer({ box, draft, saved, faint, onActivate
 				</svg>
 			)}
 			{preview && markerKind(preview) !== "point" && <MarkerShapes markers={[{ marker: preview, tone: "draft", key: "preview" }]} box={box} dashed />}
-			{saved.flatMap(({ commentId, points, active, label }) => points.map((marker) => {
+			{saved.flatMap(({ commentId, number, count, points, active, label }) => points.map((marker) => {
+				const text = savedMarkText({ number, count }, marker.n);
 				const badge = `absolute ${BADGE} ${active ? `ring-2 ${markerRing(marker)}` : "opacity-70"}`;
 				return (
 					<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} data-faint={faint?.has(`${commentId}:${marker.n}`) || undefined} className={`pointer-events-none ${faint?.has(`${commentId}:${marker.n}`) ? "opacity-40" : ""}`}>
@@ -432,10 +440,10 @@ export default function ReviewMarkerLayer({ box, draft, saved, faint, onActivate
 								className={`pointer-events-auto ${badge} outline-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:opacity-100 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
 								style={badgeStyle(marker, box)}
 							>
-								{marker.n}
+								{text}
 							</button>
 						) : (
-							<span aria-hidden="true" className={badge} style={badgeStyle(marker, box)}>{marker.n}</span>
+							<span aria-hidden="true" className={badge} style={badgeStyle(marker, box)}>{text}</span>
 						)}
 					</span>
 				);

@@ -551,21 +551,23 @@ export function formatReviewTimestamp(seconds: number): string {
 	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${tail}` : `${m}:${tail}`;
 }
 
-/** `1:10.250, frame 2107` — the one wording for a video moment, in the UI and the prompt. */
-export function formatReviewMoment(moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
-	const at = formatReviewTimestamp(moment.time);
+type VideoMoment = Pick<ReviewVideoTimeAnchor, "time" | "frame"> & { fps?: number | null };
+
+/** `1:10.250, frame 2107` — the one wording for a video moment. A known frame is timed by its start, so one frame never reads as two times. */
+export function formatReviewMoment(moment: VideoMoment): string {
+	const at = formatReviewTimestamp(moment.frame !== null && moment.fps ? moment.frame / moment.fps : moment.time);
 	return moment.frame === null ? at : `${at}, frame ${moment.frame}`;
 }
 
 /** The anchor's `excerpt`: what an older build shows in place of the moment. */
-export function videoMomentExcerpt(name: string, moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
+export function videoMomentExcerpt(name: string, moment: VideoMoment): string {
 	return `${name} @ ${formatReviewMoment(moment)}`;
 }
 
 /** `A/B: v1.mp4 vs v2.mp4 @ 0:06.000, frame 180` — the compare anchor's one-line form. */
-export function compareExcerpt(anchor: Pick<ReviewMediaCompareAnchor, "a" | "b" | "time" | "frame">): string {
+export function compareExcerpt(anchor: Pick<ReviewMediaCompareAnchor, "a" | "b" | "time" | "frame" | "fps">): string {
 	const pair = `A/B: ${anchor.a.name} vs ${anchor.b.name}`;
-	return anchor.time === undefined ? pair : `${pair} @ ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null })}`;
+	return anchor.time === undefined ? pair : `${pair} @ ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null, fps: anchor.fps })}`;
 }
 
 /** An anchor kind this build does not know — one written by a newer version into the shared tasks.json. */

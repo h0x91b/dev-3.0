@@ -84,9 +84,19 @@ export function rememberFrameRate(clipId: string, fps: number): void {
 	frameRateByClip.set(clipId, fps);
 }
 
-/** Index of the frame shown at `time`. */
+/** Index of the frame shown at `time`. The browser rounds a frame's start to a microsecond, so 3.333333 is frame 100 at 30 fps. */
 export function frameAt(time: number, fps: number): number {
-	return Math.max(0, Math.floor(time * fps + 1e-6));
+	return Math.max(0, Math.floor((time + 5e-7) * fps + 1e-9));
+}
+
+/** Index of the clip's last frame; the clip's end is past it, so never count one too many. */
+export function lastFrameIndex(duration: number, fps: number): number | null {
+	return Number.isFinite(duration) ? Math.max(0, Math.ceil(duration * fps - 1e-6) - 1) : null;
+}
+
+/** {@link frameAt} inside the clip: at its very end the last frame is still the one on screen. */
+export function frameOnScreen(time: number, fps: number, duration: number): number {
+	return Math.min(frameAt(time, fps), lastFrameIndex(duration, fps) ?? Number.POSITIVE_INFINITY);
 }
 
 /**
@@ -99,6 +109,36 @@ export function frameSeekTime(frame: number, fps: number, duration: number): num
 	return Math.min(target, Math.max(0, duration - 0.5 / fps));
 }
 
+/**
+ * Where a spot of the scrubber (0..1) seeks: the middle of the frame under it, so a pointer a rounding error short
+ * of a frame's start still lands on that frame. The very end stays the clip's end. With no fps yet it seeks just past
+ * the spot: right before a keyframe Chrome already shows the keyframe.
+ */
+export function scrubTarget(ratio: number, duration: number, fps: number | null): number {
+	if (ratio >= 1) return ratio * duration;
+	const time = ratio * duration + 0.0005;
+	return fps ? frameSeekTime(frameOnScreen(time, fps, duration), fps, duration) : Math.min(time, duration);
+}
+
+/**
+ * Lays timeline marks out left to right with at least `gap` px between neighbours, moving each as little as it can:
+ * marks on one moment stand side by side around it. More marks than fit share the width evenly.
+ */
+export function spreadMarks(positions: readonly number[], width: number, gap: number): number[] {
+	const step = positions.length > 1 ? Math.min(gap, width / (positions.length - 1)) : gap;
+	const groups: { sum: number; count: number }[] = [];
+	positions.forEach((position, i) => {
+		let group = { sum: position - i * step, count: 1 };
+		for (let last = groups[groups.length - 1]; last && last.sum / last.count > group.sum / group.count; last = groups[groups.length - 1]) {
+			group = { sum: group.sum + last.sum, count: group.count + last.count };
+			groups.pop();
+		}
+		groups.push(group);
+	});
+	const room = Math.max(0, width - (positions.length - 1) * step);
+	return groups.flatMap(({ sum, count }) => Array<number>(count).fill(Math.min(room, Math.max(0, sum / count)))).map((start, i) => start + i * step);
+}
+
 /** A time's position along the scrubber, 0..100. */
 export function timelinePercent(time: number, duration: number): number {
 	if (!Number.isFinite(duration) || duration <= 0) return 0;
@@ -106,8 +146,9 @@ export function timelinePercent(time: number, duration: number): number {
 }
 
 /** The playhead shows `moment`'s frame: same frame index at its rate, else within 20 ms. */
-export function isAtMoment(time: number, moment: { time: number; frame: number | null; fps: number | null }, fps: number | null): boolean {
+export function isAtMoment(time: number, moment: { time: number; frame: number | null; fps: number | null }, fps: number | null, duration: number): boolean {
 	const rate = moment.fps ?? fps;
-	if (rate) return frameAt(time, rate) === (moment.frame ?? frameAt(moment.time, rate));
+	// Older builds stored one frame past the last for a comment at the clip's end.
+	if (rate) return frameOnScreen(time, rate, duration) === Math.min(moment.frame ?? frameAt(moment.time, rate), lastFrameIndex(duration, rate) ?? Number.POSITIVE_INFINITY);
 	return Math.abs(time - moment.time) < 0.02;
 }

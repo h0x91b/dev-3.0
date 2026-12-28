@@ -30,7 +30,7 @@ import { watchMediaUrls } from "../utils/media-url-watch";
 import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToEdge, stepVideoFrame, stepVideoRate, useFrameStepHold, useVideoFrameRate, type VideoMarker } from "./VideoReviewBar";
 import ReviewMarkerLayer, { MARKER_TOOLS, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import MediaAnnotateBar, { type AnnotateSurface } from "./MediaAnnotateBar";
-import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
+import { frameOnScreen, frameSeekTime, isAtMoment } from "../utils/video-playback";
 import { captureFrameStill, captureImageStill, composeCompareStill } from "../utils/frame-still";
 import { matchesShortcut, paletteShortcutKeys, shortcutById, slotDefaults } from "../keymap";
 import { hasOverride } from "../keymap-store";
@@ -159,6 +159,12 @@ function writeStrokePref(width: FreehandWidth): void {
 	} catch {
 		// Storage unavailable: the width lasts for this viewer only.
 	}
+}
+
+/** The moment on screen, as a comment stores it. */
+function momentOnScreen(video: HTMLVideoElement, fps: number | null): Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> {
+	const time = video.currentTime;
+	return { time, frame: fps === null ? null : frameOnScreen(time, fps, video.duration), fps };
 }
 
 /** The playhead while the clip is paused (a seek counts as paused there); null while playing. */
@@ -482,9 +488,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
 		armClip();
-		const time = video.currentTime;
 		draftFromMarkRef.current = false;
-		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
+		setPendingMoment(momentOnScreen(video, fps));
 		setActiveCommentId(null);
 		setCommentMode(true);
 	}, [canComment, clip, fps, armClip]);
@@ -525,7 +530,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (!moment) return [];
 		return [{
 			id: comment.id,
-			time: moment.time,
+			// Its frame's middle, where a scrub to the mark lands.
+			time: moment.frame !== null && moment.fps ? frameSeekTime(moment.frame, moment.fps, Number.NaN) : moment.time,
 			label: t("imageViewer.videoMarker", { n: String(i + 1), time: formatReviewMoment(moment), body: clipReviewExcerpt(comment.body, 80) }),
 			done: Boolean(comment.sentAt || comment.resolvedAt),
 		}];
@@ -536,7 +542,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// tool first brings the playhead back to it; a marker is placed only on it.
 	const returnToDraftFrame = useCallback((video: HTMLVideoElement): boolean => {
 		video.pause();
-		if (!pendingMoment || isAtMoment(video.currentTime, pendingMoment, fps)) return false;
+		if (!pendingMoment || isAtMoment(video.currentTime, pendingMoment, fps, video.duration)) return false;
 		video.currentTime = pendingMoment.frame !== null && pendingMoment.fps ? frameSeekTime(pendingMoment.frame, pendingMoment.fps, video.duration) : pendingMoment.time;
 		setStageHint({ text: t("imageViewer.markersBackToDraft", { time: formatReviewMoment(pendingMoment) }) });
 		return true;
@@ -571,8 +577,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			if (!draftStartedRef.current) setDraftMarks([]);
 			draftStartedRef.current = true;
 			draftFromMarkRef.current = true;
-			const time = video.currentTime;
-			setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
+			setPendingMoment(momentOnScreen(video, fps));
 			setActiveCommentId(null);
 			setCommentMode(true);
 		} else if (returnToDraftFrame(video)) return;
@@ -665,15 +670,18 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			videoEl.removeEventListener("loadedmetadata", measureVideo);
 		};
 	}, [measureVideo, videoEl, fullscreen, commentMode]);
-	const showDraftMarks = pausedTime !== null && draftMarks.length > 0 && pendingMoment !== null && isAtMoment(pausedTime, pendingMoment, fps);
+	const clipDuration = videoEl?.duration ?? Number.NaN;
+	const onDraftFrame = pausedTime !== null && pendingMoment !== null && isAtMoment(pausedTime, pendingMoment, fps, clipDuration);
+	const showDraftMarks = onDraftFrame && draftMarks.length > 0;
 	const savedFrameMarks = useMemo(() => {
-		if (pausedTime === null) return [];
-		return videoComments.flatMap((comment) => {
+		// Same as on an image: on the frame a new comment is about, stored marks step aside so numbers never mix.
+		if (pausedTime === null || onDraftFrame) return [];
+		return videoComments.flatMap((comment, i) => {
 			const anchor = comment.anchor as ReviewVideoTimeAnchor;
-			if (!anchor.points?.length || !isAtMoment(pausedTime, anchor, fps)) return [];
-			return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId }];
+			if (!anchor.points?.length || !isAtMoment(pausedTime, anchor, fps, clipDuration)) return [];
+			return [{ commentId: comment.id, number: i + 1, count: anchor.points.length, points: anchor.points, active: comment.id === activeCommentId }];
 		});
-	}, [pausedTime, videoComments, fps, activeCommentId]);
+	}, [pausedTime, onDraftFrame, videoComments, fps, clipDuration, activeCommentId]);
 	const framePlacing = annotate && !freshFrame;
 	const showFrameMarks = clip === "video" && videoBox !== null && pausedTime !== null && (framePlacing || showDraftMarks || savedFrameMarks.length > 0);
 	// Compare: stored markers land on the version they were placed on, found by file id, so a swap keeps them right.
@@ -682,15 +690,16 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const out: Record<CompareSide, SavedMarks[]> = { a: [], b: [] };
 		compareComments.forEach((comment, i) => {
 			const { anchor } = comment;
-			if (anchor.media === "video" && (pausedTime === null || typeof anchor.time !== "number" || !isAtMoment(pausedTime, { time: anchor.time, frame: anchor.frame ?? null, fps: anchor.fps ?? null }, fps))) return;
+			if (anchor.media === "video" && (pausedTime === null || typeof anchor.time !== "number" || !isAtMoment(pausedTime, { time: anchor.time, frame: anchor.frame ?? null, fps: anchor.fps ?? null }, fps, clipDuration))) return;
+			const count = (anchor.a.points?.length ?? 0) + (anchor.b.points?.length ?? 0);
 			const label = t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(compareComments.length) });
 			for (const side of [anchor.a, anchor.b]) {
 				if (!side.points?.length) continue;
-				out[side.imageId === current.id ? "a" : "b"].push({ commentId: comment.id, points: side.points, active: comment.id === activeCommentId, label });
+				out[side.imageId === current.id ? "a" : "b"].push({ commentId: comment.id, number: i + 1, count, points: side.points, active: comment.id === activeCommentId, label });
 			}
 		});
 		return out;
-	}, [comparing, current, compareComments, pausedTime, fps, activeCommentId, t]);
+	}, [comparing, current, compareComments, pausedTime, fps, clipDuration, activeCommentId, t]);
 	const compareSavedShown = compareSaved.a.length + compareSaved.b.length > 0;
 	const compareDraftShown = clip === "video" ? showDraftMarks : draftMarks.length > 0;
 	const comparePlacing = clip === "video" ? framePlacing && pausedTime !== null : annotate;
@@ -708,7 +717,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			? { a: draftMarks.filter((mark) => mark.side === "a"), b: draftMarks.filter((mark) => mark.side === "b") }
 			: { a: [], b: [] },
 		// Same as a single image: while a new comment is marked, stored ones step aside.
-		saved: clip !== "video" && imageDraft ? NO_MARKS : compareSaved,
+		saved: imageDraft || onDraftFrame ? NO_MARKS : compareSaved,
 		selected: selectedMark,
 		onSelect: setSelectedMark,
 		onAdd: (side, shape) => (clip === "video" ? addFrameMark({ ...shape, side }) : addImageMark({ ...shape, side })),
@@ -1315,7 +1324,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			...(compare.layout === "wipe" ? { divider: Math.round(compareWipe * 1000) / 1000 } : {}),
 			...at,
 			...pair,
-			excerpt: compareExcerpt({ ...pair, time: moment?.time, frame: moment?.frame }),
+			excerpt: compareExcerpt({ ...pair, time: moment?.time, frame: moment?.frame, fps: moment?.fps }),
 		};
 		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor };
 		const capture = (url: string | undefined, points: ReviewMarker[], time: number | null) => {
@@ -1344,7 +1353,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const anchor = comment.anchor as ReviewImageRegionAnchor;
 		if (!anchor.points?.length) return [];
 		const label = t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(imageComments.length) });
-		return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId, label }];
+		return [{ commentId: comment.id, number: i + 1, count: anchor.points.length, points: anchor.points, active: comment.id === activeCommentId, label }];
 	});
 	const activateImageComment = (id: string) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); };
 	const annotateSurface: AnnotateSurface = clip === "video"
@@ -1365,7 +1374,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		strokeColor,
 		draft: draftMarks,
 		saved: imageDraft || !commentMode ? [] : modelComments.map((comment, i) => ({
-			commentId: comment.id, points: comment.anchor.points, view: comment.anchor.view, active: comment.id === activeCommentId,
+			commentId: comment.id, number: i + 1, count: comment.anchor.points.length, points: comment.anchor.points, view: comment.anchor.view, active: comment.id === activeCommentId,
 			label: t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(modelComments.length) }),
 		})),
 		selected: selectedMark,
@@ -1783,7 +1792,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						labelFor={(comment, i) => {
 							const anchor = comment.anchor as ReviewMediaCompareAnchor;
 							const count = (anchor.a.points?.length ?? 0) + (anchor.b.points?.length ?? 0);
-							const at = typeof anchor.time === "number" ? ` · ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null })}` : "";
+							const at = typeof anchor.time === "number" ? ` · ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null, fps: anchor.fps })}` : "";
 							return `${i + 1} · A/B${at}${count ? ` · ${t.plural("imageViewer.markerCount", count)}` : ""}`;
 						}}
 						pendingLabel={(clip === "video" ? pendingMoment !== null : imageDraft)
