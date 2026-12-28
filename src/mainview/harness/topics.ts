@@ -3,6 +3,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { harnessChatId } from "../../shared/harness-chats";
 import type { HarnessConversation, HarnessQuestion, HarnessQuestions, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import type { HarnessDiscussion, TopicTurn } from "../../shared/harness-discussions";
+import { plainRefs } from "../../shared/task-refs";
 import { comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPriority } from "../../shared/types";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionUnread } from "./discussion-store";
@@ -85,8 +86,8 @@ export function unreadAnswers(taskId: string, { discussions }: Pick<HarnessConve
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** What a topic goes by without a task: its title, else the user's first words, else its question.
- * `picture` names one that began with images only. */
+ * `picture` names one that began with images only. References read as plain text. */
 export function topicName({ discussion, open, settled }: Pick<Topic, "discussion" | "open" | "settled">, picture: string): string {
 	const first = discussion?.messages.find((message) => message.from === "user") ?? discussion?.messages[0];
-	return oneLine(discussion?.title || (first && (userTextWithoutMarks(first.text).trim() || picture)) || open[0]?.question || settled[0]?.question || discussion?.anchor?.quote || "");
+	return plainRefs(oneLine(discussion?.title || (first && (userTextWithoutMarks(first.text).trim() || picture)) || open[0]?.question || settled[0]?.question || discussion?.anchor?.quote || ""));
 }

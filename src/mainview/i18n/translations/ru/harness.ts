@@ -1595,7 +1595,6 @@ const harness = {
 	"topics.replyPlaceholder": "Ответ…",
 	"topics.ownWords": "Добавьте своими словами…",
 	"topics.replyLabel": "Ответ в теме «{name}»",
-	"topics.showAll": "Показать всё",
 	"topics.showMore": "Показать ещё",
 	"topics.shownOf": "{shown} из {total}",
 	"topics.gone": "Этот вопрос уже не ждёт ответа.",

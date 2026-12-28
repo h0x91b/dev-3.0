@@ -1451,7 +1451,6 @@ const harness = {
 	"topics.replyPlaceholder": "Reply…",
 	"topics.ownWords": "Add your own words…",
 	"topics.replyLabel": "Reply in the topic “{name}”",
-	"topics.showAll": "Show all",
 	"topics.showMore": "Show more",
 	"topics.shownOf": "{shown} of {total}",
 	"topics.gone": "This question no longer waits.",

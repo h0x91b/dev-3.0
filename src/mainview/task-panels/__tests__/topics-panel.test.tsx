@@ -353,6 +353,17 @@ describe("replying to a question", () => {
 });
 
 describe("the list", () => {
+	it("folds what came before the third-last agent message, the user's words included, and cuts none", async () => {
+		const user = userEvent.setup();
+		const said = (minute: number, from: "user" | "agent") => ({ id: `n${minute}`, at: at(minute), from, text: `${from} ${minute}` });
+		await show([thread({ messages: [said(1, "user"), said(2, "agent"), said(3, "user"), said(4, "agent"), said(5, "agent"), said(6, "user"), said(7, "agent")] })]);
+		const drawn = () => screen.getAllByTestId("topic-message").map((each) => each.textContent?.trim());
+		await waitFor(() => expect(drawn()).toEqual(["agent 4", "agent 5", "user 6", "agent 7"]));
+		await user.click(screen.getByTestId("topic-earlier"));
+		// The first message heads the card, so it is not drawn again.
+		await waitFor(() => expect(drawn()).toEqual(["agent 2", "user 3", "agent 4", "agent 5", "user 6", "agent 7"]));
+	});
+
 	it("writes in a finished topic opened from its row", async () => {
 		const user = userEvent.setup();
 		// The live topic lacks the older question the page still has.

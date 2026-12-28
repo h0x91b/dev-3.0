@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -35,8 +35,8 @@ import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
 import { OpenQuestion, QUOTE } from "./topic-question";
 
-/** How many messages and settled questions a card shows before the older ones fold. */
-export const TOPIC_SHOWN_MESSAGES = 6;
+/** A card shows everything from its third-last agent item on: an agent message or a settled question. */
+const TOPIC_SHOWN_AGENT_ITEMS = 3;
 const ANSWER_IN_TOAST_CHARS = 80;
 
 /** What the user answered, in one short line: the picked options' own words, then theirs. */
@@ -73,56 +73,6 @@ export interface TopicCardProps {
 	/** The user wrote, picked or closed, and it succeeded. `retried`: the failed message he sent again. */
 	onActed: (to: TopicMove | null, retried?: string) => void;
 	reload: () => Promise<void>;
-}
-
-/** A long text shows eight lines (13 em) until the user asks for the rest; one a little longer shows whole. */
-const CLAMP_EM = 13;
-const CLAMP_SLACK_EM = 5;
-/** What the fold never cuts through: a drawn chart or diagram, a picture, a video. A failed chart is code. */
-const DRAWN = '.dev3-chart-body, .dev3-diagram-body, .dev3-media-figure:not([data-kind="audio"]), img, iframe';
-
-function Clamp({ open, onOpen, children }: { open: boolean; onOpen: () => void; children: ReactNode }) {
-	const t = useT();
-	const box = useRef<HTMLDivElement>(null);
-	/** Where the reply folds, in px from its top; null where it shows whole. */
-	const [fold, setFold] = useState<number | null>(null);
-	useLayoutEffect(() => {
-		const node = box.current;
-		const text = node?.firstElementChild;
-		if (!node || !text || open) return;
-		// Only the content is measured, which the fold does not change.
-		const measure = () => {
-			const em = Number.parseFloat(getComputedStyle(node).fontSize);
-			const { top, height } = text.getBoundingClientRect();
-			const line = CLAMP_EM * em;
-			const reply = text.querySelector(".dev3-reply-md")?.firstElementChild;
-			// While streaming, each block sits in a wrapper with no box of its own.
-			const blocks = Array.from(reply?.children ?? []).flatMap((each) => (each.matches("div[dir]:not([class])") ? Array.from(each.children) : [each]));
-			const cut = blocks.find((block) => {
-				const at = block.getBoundingClientRect();
-				return at.top - top < line && at.bottom - top > line && (block.matches(DRAWN) || !!block.querySelector(DRAWN));
-			});
-			const end = cut ? cut.getBoundingClientRect().bottom - top : line;
-			setFold(height - end > CLAMP_SLACK_EM * em ? end : null);
-		};
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(text);
-		return () => observer.disconnect();
-	}, [open]);
-	const clipped = fold !== null && !open;
-	return (
-		<div>
-			<div ref={box} className={`text-chat ${clipped ? "overflow-hidden" : ""}`} style={clipped ? { maxHeight: fold } : undefined}>
-				<div>{children}</div>
-			</div>
-			{clipped && (
-				<button type="button" onClick={onOpen} className={`${TEXT_BUTTON} -ms-2`} data-testid="topic-show-all">
-					{t("topics.showAll")}
-				</button>
-			)}
-		</div>
-	);
 }
 
 function SettledQuestion({ question, discussion, projectId, taskId }: { question: HarnessSettledQuestion; /** The card's own thread. */ discussion?: HarnessDiscussion; projectId: string; taskId: string }) {
@@ -202,14 +152,14 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	const seq = discussion?.taskSeq;
 	const openLabel = seq === undefined ? "" : `${t("topics.openTask", { seq: String(seq) })}: ${name}`;
 	// One task holds several matters: the topic's own title tells them apart.
-	const ownTitle = task && discussion?.title && discussion.title !== name ? discussion.title : undefined;
+	const ownTitle = task && discussion?.title && discussion.title !== name ? plainRefs(discussion.title) : undefined;
 	const label = ownTitle ?? name;
 	const messages = discussion?.messages ?? [];
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
 	const first = messages[0];
 	const short = name.length <= 80 && !/[\r\n]/.test(first?.text.trim() ?? "");
-	const headed = !task && short && first?.from === "user" && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
+	const headed = !task && short && first?.from === "user" && plainRefs(first.text.replace(/\s+/g, " ").trim()) === name ? first : undefined;
 	// What the user must know about an open question stands where it was asked, so later words follow it.
 	const entries: { at: string; message?: HarnessDiscussionMessage; question?: HarnessSettledQuestion; context?: { id: string; text: string } }[] = [
 		...open.flatMap((question) => (question.context ? [{ at: question.at ?? "", context: { id: question.id, text: question.context } }] : [])),
@@ -217,17 +167,18 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		...settled.map((question) => ({ at: question.at, question })),
 	].sort((a, b) => a.at.localeCompare(b.at));
 	const olderKey = `${key}\u0000older`;
-	const quoteKey = `${key}\u0000quote`;
 	const entryId = (entry: (typeof entries)[number]) => entry.message?.id ?? entry.question?.id ?? "";
 	// An open question's context never folds.
 	const foldable = entries.filter((entry) => !entry.context);
-	// Decided once a visit: what was in sight stays in sight, new messages only add.
-	const fold = folds.get(key) ?? new Set(foldable.slice(0, Math.max(0, foldable.length - TOPIC_SHOWN_MESSAGES)).map(entryId));
+	const agentAt = foldable.flatMap((entry, at) => (entry.question || entry.message?.from === "agent" ? [at] : []));
+	const shownFrom = agentAt[agentAt.length - TOPIC_SHOWN_AGENT_ITEMS] ?? 0;
+	// Decided once a visit: what was in sight stays in sight, new messages only add. One entry is not worth a press.
+	const fold = folds.get(key) ?? new Set(foldable.slice(0, shownFrom > 1 ? shownFrom : 0).map(entryId));
 	folds.set(key, fold);
 	const folded = new Set(view.expanded.has(olderKey) ? [] : foldable.filter((entry) => fold.has(entryId(entry))));
 	const older = folded.size;
-	const unfold = (id: string) => {
-		view.expanded.add(id);
+	const unfold = () => {
+		view.expanded.add(olderKey);
 		redraw();
 	};
 
@@ -485,12 +436,10 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 						</div>
 					)}
 					{discussion?.anchor && (
-						<Clamp open={view.expanded.has(quoteKey)} onOpen={() => unfold(quoteKey)}>
-							<blockquote className="whitespace-pre-wrap border-s-[3px] border-edge ps-3 font-mono text-chat text-fg-2 [overflow-wrap:anywhere]" data-testid="topic-quote">
-								<span className="sr-only">{t("topics.selectedText")}</span>
-								{discussion.anchor.quote}
-							</blockquote>
-						</Clamp>
+						<blockquote className="whitespace-pre-wrap border-s-[3px] border-edge ps-3 font-mono text-chat text-fg-2 [overflow-wrap:anywhere]" data-testid="topic-quote">
+							<span className="sr-only">{t("topics.selectedText")}</span>
+							{discussion.anchor.quote}
+						</blockquote>
 					)}
 					{discussion?.action && <UserAction action={discussion.action} />}
 					{headed && stateMessage(headed)}
@@ -498,7 +447,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 					{older > 0 && (
 						<div className="flex items-center gap-3">
 							<span aria-hidden className="h-px flex-1 bg-edge" />
-							<button type="button" onClick={() => unfold(olderKey)} className={`inline-flex min-h-8 items-center rounded-full border border-edge bg-raised px-3.5 text-sm-plus font-medium text-accent transition-colors hover:bg-raised-hover hover:text-accent-emphasis ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-earlier">
+							<button type="button" onClick={unfold} className={`inline-flex min-h-8 items-center rounded-full border border-edge bg-raised px-3.5 text-sm-plus font-medium text-accent transition-colors hover:bg-raised-hover hover:text-accent-emphasis ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-earlier">
 								{t.plural("topics.showHidden", older)}
 							</button>
 							<span aria-hidden className="h-px flex-1 bg-edge" />
@@ -508,16 +457,15 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 						const writing = "writing" in entry;
 						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap font-mono text-chat [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
 						if (!message) return question && <SettledQuestion key={question.id} question={question} discussion={discussion} projectId={projectId} taskId={taskId} />;
-						const textKey = `${key}\u0000${message.id}`;
 						return (
 							<Fragment key={message.id}>
 								<div ref={message.id === newest ? latest : undefined} className="flex min-w-0 flex-col" aria-busy={writing || undefined} data-testid={writing ? "topic-writing" : "topic-message"} data-from={message.from}>
 									{message.from === "user" ? (
 										<UserText text={message.text.trim() || t("topics.picture")} className={BUBBLE} />
 									) : (
-										<Clamp open={view.expanded.has(textKey)} onOpen={() => unfold(textKey)}>
+										<div className="text-chat">
 											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} />
-										</Clamp>
+										</div>
 									)}
 									{stateMessage(message)}
 								</div>
