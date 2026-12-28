@@ -21,12 +21,12 @@
 }
 
 /* The transcript runs down to the frame of what stands under it: cut in the empty ground between, it reads as clipped.
-   What has no frame of its own gets a line. */
-.harness-chat-view + :is(.harness-composer:has(> div > :first-child > [data-composer-card]), [data-testid="harness-subagent-strip"], [data-testid="reply-comments-dock"]) {
+   What starts without a frame of its own (`data-chat-edge`) gets a line. */
+.harness-chat-view + [data-chat-edge="frame"] {
 	padding-top: 0;
 }
 
-.harness-chat-view + :is(.harness-composer:not(:has(> div > :first-child > [data-composer-card])), [data-testid="harness-decision-dock"], [data-testid="topics-waiting"]) {
+.harness-chat-view + [data-chat-edge="line"] {
 	border-top: 1px solid rgb(var(--border-default));
 }
 

@@ -31,7 +31,7 @@ const HOST = "pointer-events-none absolute flex items-end justify-end [&>*]:poin
 
 /** The chat floats them over the end of the transcript, which `CHAT_STRIP_CLEARANCE` keeps free. */
 const CHAT_HOST = `${HOST} inset-x-4 bottom-1 sm:inset-x-6`;
-export const CHAT_STRIP_CLEARANCE = "harness-clearance h-10 shrink-0";
+export const CHAT_STRIP_CLEARANCE = "harness-clearance h-10 shrink-0 max-md:h-14";
 
 /**
  * The task's waiting merge or agent completion offer: buttons floating at the bottom of

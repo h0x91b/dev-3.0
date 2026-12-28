@@ -1858,10 +1858,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		else refuseFiles(filesOf(e.dataTransfer.files));
 	};
 
+	const startsWithNote = newerVersion || (!hibernated && (!choice || (pickModel && !running) || !!editing));
 	return (
 		<div
 			className="dev3-ui harness-composer bg-base pb-5 pt-2 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
 			data-testid="harness-composer"
+			data-chat-edge={startsWithNote ? "line" : "frame"}
 			onDragOver={onDragOver}
 			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
 			onDrop={onDrop}
@@ -2128,7 +2130,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				</div>
 				{/* Lies in the composer's own bottom padding, beside the jump buttons, one line, so its coming and going moves nothing. */}
 				{steering && choice && !shownError && !skillsNote && (
-					<p className="absolute end-56 start-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
+					<p className="absolute end-[min(60%,max(17rem,220px))] start-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇧↵</kbd>{t("harness.hintNewline")}</span>
@@ -2139,7 +2141,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				<p
 					aria-live="polite"
 					title={skillsNote ?? undefined}
-					className="absolute end-56 start-0 top-full mt-1 h-4 truncate px-3 text-micro leading-4 text-fg-2 empty:h-0 max-sm:mt-0 max-sm:h-3 max-sm:leading-3 [@media(pointer:coarse)]:mt-0 [@media(pointer:coarse)]:h-3 [@media(pointer:coarse)]:leading-3"
+					className="absolute end-[min(60%,max(17rem,220px))] start-0 top-full mt-1 h-4 truncate px-3 text-micro leading-4 text-fg-2 empty:h-0 max-sm:mt-0 max-sm:h-3 max-sm:leading-3 [@media(pointer:coarse)]:mt-0 [@media(pointer:coarse)]:h-3 [@media(pointer:coarse)]:leading-3"
 					data-testid="harness-skills-note"
 				>
 					{skillsNote}

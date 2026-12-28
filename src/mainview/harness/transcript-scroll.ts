@@ -2,8 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { captureReadingPlace, PAGE_EDGE_ATTR, type ReadingPlace, readingShift } from "./reading-anchor";
 import { type ChatExtent, perMessageNow, restingRoom, roomBelow, roomFor, roomMustGo } from "./runway";
 
-/** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
+/** Within this distance of the bottom new text takes the view along; further up it leaves the reader alone. */
 const STICK_PX = 48;
+/** The end itself, give or take a fractional position. Short of it nothing but new text moves the view the rest of the way. */
+const END_PX = 2;
+/** What is left to scroll. */
+const toEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
 /** How long an upward wheel or drag keeps the bottom from pulling back: each streamed piece would undo its first pixels. */
 const YIELD_MS = 150;
 /** Without a scroll event for this long the view rests: momentum sends one every frame, and the next flick comes sooner. */
@@ -19,6 +23,8 @@ const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End"]);
 /** What the transcript shows: each new value may have moved its rows. */
 interface TranscriptContent {
 	messages: unknown;
+	/** The newest message shown: another one is new text, an older page is not. */
+	newest: string | undefined;
 	live: unknown;
 	tools: unknown;
 	ended: unknown;
@@ -45,7 +51,7 @@ export interface TranscriptScroll {
  * Only the reader moves away from either; every change of the content is settled here before it paints. While the view
  * moves its position is never written: the room above the rows gives way instead (`runway.ts`).
  */
-export function useTranscriptScroll({ messages, live, tools, ended, textScale, extent, onMove }: TranscriptContent) {
+export function useTranscriptScroll({ messages, newest, live, tools, ended, textScale, extent, onMove }: TranscriptContent) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement | null>(null);
 	/**
@@ -55,6 +61,8 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 	const floorRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
 	const following = useRef(true);
+	/** The reader stopped just short of the end: their line is held until new text comes. */
+	const near = useRef(false);
 	const end = useRef(!extent.hasNewer);
 	end.current = !extent.hasNewer;
 	const reach = useRef(extent);
@@ -77,6 +85,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 	const follow = useCallback((wanted: boolean) => {
 		const next = wanted && end.current;
 		following.current = next;
+		near.current = false;
 		setStuck(next);
 	}, []);
 
@@ -124,6 +133,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 			setBelow(roomBelow(below.current, height.current, above.current + stream.offsetHeight));
 			settled();
 			place.current = captureReadingPlace(el, stream);
+			near.current &&= toEnd(el) <= STICK_PX;
 			if (moved) el.dispatchEvent(new CustomEvent(ROWS_MOVED_EVENT, { detail: committing }));
 		}
 		settledTop.current = el.scrollTop;
@@ -167,12 +177,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		resting.current = setTimeout(() => {
 			resting.current = null;
 			const el = scrollRef.current;
-			if (touching.current || !el) return;
-			if (following.current) {
-				if (roomIsOff()) putRight();
-				place.current = null;
-				return;
-			}
+			if (touching.current || following.current || !el) return;
 			settle();
 			// Nothing on screen depends on the room below.
 			const room = roomFor(reach.current.newer, perMessage.current ?? 0);
@@ -182,7 +187,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 			}
 			rebase();
 		}, REST_MS);
-	}, [putRight, rebase, roomIsOff, setBelow, settle, settled]);
+	}, [rebase, setBelow, settle, settled]);
 	useEffect(() => () => {
 		if (resting.current !== null) clearTimeout(resting.current);
 		resting.current = null;
@@ -193,15 +198,11 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (!el || el.scrollTop === settledTop.current) return;
 		stirred();
 		onMove(el.scrollTop < settledTop.current ? "up" : "down");
-		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) follow(true);
+		if (toEnd(el) <= END_PX) follow(true);
 		else if (el.scrollTop < settledTop.current) follow(false);
+		near.current = !following.current && toEnd(el) <= STICK_PX;
 		settledTop.current = el.scrollTop;
-		if (following.current) {
-			// The view follows new text from here and stays where the reader stopped: only empty room below pulls it up.
-			place.current = null;
-			if (below.current > 0) settle();
-			return;
-		}
+		if (following.current) return;
 		// Measuring every block in view on every event is what made WebKit drop frames: a line a little out of view holds as well.
 		if (!place.current || Math.abs(el.scrollTop - place.current.scrollTop) > el.clientHeight / 3) settle();
 		if (roomMustGo(above.current, reach.current.hasOlder, el.scrollTop, el.clientHeight)) rebase();
@@ -273,8 +274,11 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 	}, [follow, settle]);
 
 	useLayoutEffect(() => {
+		if (near.current && yielding.current === null) follow(true);
+	}, [newest, live, tools, ended, follow]);
+	useLayoutEffect(() => {
 		if (following.current) settle();
-	}, [live, tools, ended, settle]);
+	}, [live, tools, ended, stuck, settle]);
 
 	const shownScale = useRef(textScale);
 	useLayoutEffect(() => {
@@ -331,7 +335,8 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (!el) return;
 		if (toTop) el.scrollTop = 0;
 		place.current = null;
-		follow(el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
+		follow(toEnd(el) <= END_PX);
+		near.current = !following.current && toEnd(el) <= STICK_PX;
 		settle();
 	}, [follow, settle]);
 

@@ -1067,6 +1067,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	latestState.current = state;
 	const subagentSetup = useSubagentSetup(projectId, taskId);
 	const completionWaits = useTaskStripOffer(harnessOwnerTaskId(taskId)) !== null;
+	const offered = !!completion && completionWaits;
 	const kindProposals = useKindProposals(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
@@ -1160,7 +1161,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
@@ -1200,7 +1201,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [topics, taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, hold, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1932,7 +1933,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 								</StreamRow>
 							)}
 							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
-							{completion && completionWaits && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
+							{offered && <div aria-hidden className={CHAT_STRIP_CLEARANCE} data-testid="harness-completion-clearance" />}
 						</div>
 						{hasNewer && <PageEdge side="newer" more status={paging.edges.newer} onLoad={paging.load} />}
 						</>

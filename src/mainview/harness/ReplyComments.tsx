@@ -126,6 +126,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 		<section
 			aria-label={t("harness.replyCommentsTitle")}
 			data-testid="reply-comments-dock"
+			data-chat-edge="frame"
 			className={`${HARNESS_COLUMN} flex max-h-[40%] min-h-0 shrink-0 flex-col pt-3`}
 		>
 			<div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-edge bg-raised">
