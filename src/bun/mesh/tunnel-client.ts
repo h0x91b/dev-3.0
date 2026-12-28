@@ -73,7 +73,7 @@ export const dial: Dial = (address, opened, failed) => {
 			if (frame.opcode === CLOSE) return end();
 			if (frame.opcode === PING) write(PONG, frame.payload);
 			// The mesh cuts its bytes into messages itself, so the parts of a message can go on one by one.
-			if (frame.opcode === BINARY || frame.opcode === CONTINUATION) events?.data(Buffer.from(frame.payload));
+			if ((frame.opcode === BINARY || frame.opcode === CONTINUATION) && frame.payload.byteLength) events?.data(Buffer.from(frame.payload));
 		}
 	});
 	socket.on("error", end);

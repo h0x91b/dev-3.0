@@ -4,12 +4,14 @@
  */
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { MeshDeviceView, MeshLinkState, MeshNetworkView, MeshTunnelView } from "../../shared/mesh";
+import type { MeshDeviceView, MeshForwardView, MeshLinkState, MeshNetworkView, MeshTunnelView } from "../../shared/mesh";
 import { type Answer, DeviceSession, errorCode, type LocalInfo, MeshRequestError } from "./device-session";
 import { encodeFrame, FrameReader } from "./framing";
 import { authKey, discoveryTopic, Handshake } from "./handshake";
 import { type DeviceInfo, isRecord, type MeshMessage, MESSAGE_FRAME_LIMIT } from "./messages";
 import type { MeshTransport, OpenedConnection } from "./transport";
+import { MemberRoute } from "./member-route";
+import { RawStreams, type RawWay } from "./raw-streams";
 import { type TunnelParts, TunnelRoute } from "./tunnel-route";
 
 const HANDSHAKE_FRAME_LIMIT = 64;
@@ -19,6 +21,7 @@ const TICK_MS = 5_000;
 const SLEPT_MS = 20_000;
 const PING_EVERY_MS = 15_000;
 const PING_TIMEOUT_MS = 10_000;
+const MAX_STUCK = 3;
 /** Hyperswarm alone stops trying after four failures and looks again only 10 to 12 minutes later. */
 const SEARCH_AGAIN_MS = [2_000, 10_000, 30_000, 60_000, 120_000, 300_000];
 const MAX_STRANGERS = 16;
@@ -59,6 +62,8 @@ export interface DeviceMeshOptions {
 	helpNetwork: boolean;
 	transport: MeshTransport;
 	tunnel: TunnelParts & { allowed: boolean };
+	/** Whether this device passes traffic on between two others. */
+	forward: boolean;
 	bootstrap?: { host: string; port: number }[];
 }
 
@@ -76,8 +81,9 @@ interface Link {
 	conn: number;
 	deviceId: string;
 	initiator: boolean;
-	/** Set when it runs through Cloudflare. */
 	raw: number | null;
+	/** Null for a direct one. */
+	way: RawWay | null;
 	frames: FrameReader;
 	handshake: Handshake | null;
 	session: DeviceSession;
@@ -85,6 +91,8 @@ interface Link {
 	helloTimer: ReturnType<typeof setTimeout>;
 	lastPingAt: number;
 	latencyMs: number | null;
+	/** Pings in a row that found the queue full. */
+	stuck: number;
 }
 
 type Attempt = { state: "connecting" | "unreachable" | "offline"; at: number };
@@ -98,12 +106,15 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 	private readonly seenIds = new Map<string, Set<string>>();
 	private readonly handlers = new Map<string, RequestHandler>();
 	private readonly authKey: Buffer;
+	private readonly raws: RawStreams;
 	private readonly tunnel: TunnelRoute;
+	private readonly members: MemberRoute;
 	private info: LocalInfo;
 	private network: MeshNetworkView = { online: false, restricted: false, helping: false };
 	private ticker: ReturnType<typeof setInterval> | null = null;
 	private tickedAt = 0;
 	private searches = 0;
+	private viewed = "";
 	private searchAt = 0;
 
 	constructor(private readonly options: DeviceMeshOptions) {
@@ -111,7 +122,18 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		this.info = options.info;
 		this.authKey = authKey(options.groupSecret);
 		this.known = new Map(options.known.map((device) => [device.id, device]));
-		this.tunnel = new TunnelRoute({ ...options.tunnel, deviceId: Buffer.from(options.deviceKey).toString("hex"), groupSecret: options.groupSecret, transport: options.transport });
+		this.raws = new RawStreams(options.transport);
+		const deviceId = this.ownId();
+		this.tunnel = new TunnelRoute({ ...options.tunnel, deviceId, groupSecret: options.groupSecret, transport: options.transport, raws: this.raws });
+		this.members = new MemberRoute({
+			deviceId,
+			send: (id, frame, spare) => {
+				const link = this.usable(id);
+				return link !== null && options.transport.send(link.conn, encodeFrame(frame), spare);
+			},
+			reaches: (id) => this.usable(id) !== null && this.routeOf(id) !== "member",
+			forwarders: () => [...this.online.keys()].filter((id) => this.usable(id)?.session.remote?.forwards && this.routeOf(id) !== "member"),
+		}, this.raws, options.forward);
 	}
 
 	start(): void {
@@ -132,8 +154,8 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 				opened: (connection) => this.opened(connection),
 				data: (conn, bytes) => this.received(conn, bytes),
 				closed: (conn) => this.closed(conn),
-				rawSend: (raw, bytes) => this.tunnel.send(raw, bytes),
-				rawClosed: (raw) => this.tunnel.closed(raw),
+				rawSend: (raw, bytes) => this.raws.send(raw, bytes),
+				rawClosed: (raw) => this.raws.closed(raw),
 				record: (key, value) => this.tunnel.record(key, value),
 			},
 		);
@@ -143,6 +165,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		if (this.ticker) clearInterval(this.ticker);
 		this.ticker = null;
 		this.tunnel.stop();
+		this.raws.stop();
 		await this.options.transport.stop();
 		for (const conn of [...this.links.keys()]) this.closed(conn);
 	}
@@ -160,6 +183,17 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		this.emit("change");
 	}
 
+	getForward(): MeshForwardView {
+		return this.members.view();
+	}
+
+	/** The others hear it at once, and only then ask. */
+	allowForward(allowed: boolean): void {
+		this.members.allow(allowed);
+		for (const link of this.online.values()) link.session.sayHello();
+		this.emit("change");
+	}
+
 	getDevices(): MeshDeviceView[] {
 		const known = [...this.known.values()].map(({ id, info, firstConnectedAt, lastConnectedAt }) => ({
 			id,
@@ -172,10 +206,11 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			lastConnectedAt,
 			latencyMs: this.online.get(id)?.latencyMs ?? null,
 			route: this.routeOf(id),
+			via: this.viaOf(id),
 		}));
 		const strangers = [...this.attempts]
 			.filter(([id]) => !this.known.has(id) && this.stateOf(id) !== "offline")
-			.map(([id]): MeshDeviceView => ({ id, name: null, platform: "other", arch: "?", version: "?", state: this.stateOf(id), firstConnectedAt: null, lastConnectedAt: null, latencyMs: null, route: null }));
+			.map(([id]): MeshDeviceView => ({ id, name: null, platform: "other", arch: "?", version: "?", state: this.stateOf(id), firstConnectedAt: null, lastConnectedAt: null, latencyMs: null, route: null, via: null }));
 		return [...known, ...strangers];
 	}
 
@@ -240,6 +275,8 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		link.lastPingAt = Date.now();
 		const from = performance.now();
 		const answer = await link.session.ask("ping", null, PING_TIMEOUT_MS);
+		// A full queue says nothing about the other device, unless it stays full.
+		link.stuck = answer.kind === "not-sent" ? link.stuck + 1 : 0;
 		if (answer.kind !== "answered") return null;
 		link.latencyMs = Math.round((performance.now() - from) * 10) / 10;
 		this.emit("change");
@@ -260,7 +297,17 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 
 	private routeOf(id: string): MeshDeviceView["route"] {
 		const link = this.online.get(id);
-		return link ? (link.raw === null ? "direct" : "cloudflare") : null;
+		if (!link) return null;
+		return link.way?.route ?? "direct";
+	}
+
+	private viaOf(id: string): string | null {
+		return this.online.get(id)?.way?.via ?? null;
+	}
+
+	/** Lower is better. */
+	private rank({ way }: Link): number {
+		return way === null ? 0 : way.route === "member" ? 1 : 2;
 	}
 
 	private attempted(key: string, outcome: { state: "connecting" } | { state: "failed"; code: string }): void {
@@ -282,10 +329,12 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			deviceId: key,
 			initiator,
 			raw,
+			way: raw === null ? null : (this.raws.way(raw) ?? { route: "cloudflare", via: null }),
 			frames: new FrameReader(HANDSHAKE_FRAME_LIMIT),
 			handshake,
 			session: new DeviceSession({
-				info: () => this.info,
+				info: () => ({ ...this.info, forwards: this.members.view().allowed }),
+				forward: (frame) => this.members.receive(key, frame),
 				write: (payload) => this.options.transport.send(conn, encodeFrame(payload)),
 				close: () => this.drop(link),
 				helloReceived: (info) => this.met(link, info),
@@ -295,6 +344,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			helloTimer: setTimeout(() => this.options.transport.close(conn), HANDSHAKE_TIMEOUT_MS),
 			lastPingAt: Date.now(),
 			latencyMs: null,
+			stuck: 0,
 		};
 		this.links.set(conn, link);
 		const first = handshake.first();
@@ -324,7 +374,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		link.handshake = null;
 		link.frames.limit = MESSAGE_FRAME_LIMIT;
 		this.options.transport.member(link.conn);
-		if (link.raw !== null) this.tunnel.proven(link.raw);
+		if (link.raw !== null) this.raws.proven(link.raw);
 		link.session.sayHello();
 	}
 
@@ -351,20 +401,21 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			this.online.set(link.deviceId, link);
 			return true;
 		}
-		if (current.raw === null && link.raw !== null) {
-			// The other side believes the direct way is dead. Only an answer on it tells.
+		if (this.rank(current) < this.rank(link)) {
+			// The other side believes the better way is dead. Only an answer on it tells.
 			void this.ping(link.deviceId).then((latency) => {
 				if (this.links.has(current.conn)) this.drop(latency === null ? current : link);
 			});
 			return false;
 		}
-		// Each opened a tunnel to the other at the same moment: the one dialed by the lower id stays.
-		if (current.raw !== null && link.raw !== null && current.initiator !== link.initiator && link.initiator !== this.ownId() < link.deviceId) {
+		// Each went the same way to the other at the same moment: the one dialed by the lower id stays.
+		const better = this.rank(link) < this.rank(current);
+		if (!better && link.raw !== null && current.initiator !== link.initiator && link.initiator !== this.ownId() < link.deviceId) {
 			this.drop(link);
 			return false;
 		}
 		this.online.set(link.deviceId, link);
-		if (link.raw !== null || current.raw === null) this.drop(current);
+		if (!better) this.drop(current);
 		else setTimeout(() => this.online.get(link.deviceId) !== current && this.drop(current), RETIRE_MS);
 		return true;
 	}
@@ -407,6 +458,8 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			const spare = [...this.links.values()].find(({ deviceId, session }) => deviceId === link.deviceId && session.remote);
 			if (spare) this.online.set(link.deviceId, spare);
 			else this.searchSoon();
+			// Over a forwarded connection nothing may be forwarded again.
+			if (!spare || spare.way?.route === "member") this.members.gone(link.deviceId);
 			this.knownChanged();
 		}
 		if (!this.known.has(link.deviceId)) this.attempts.delete(link.deviceId);
@@ -432,12 +485,17 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		for (const [id, link] of this.online) {
 			if (!slept && now - link.lastPingAt < PING_EVERY_MS) continue;
 			void this.ping(id).then((latency) => {
-				if (latency === null && this.links.has(link.conn)) this.drop(link);
+				if (latency === null && this.links.has(link.conn) && (link.stuck === 0 || link.stuck >= MAX_STUCK)) this.drop(link);
 			});
 		}
-		const before = JSON.stringify(this.tunnel.view());
-		this.tunnel.tick({ online: this.network.online, ...this.missing() });
-		if (JSON.stringify(this.tunnel.view()) !== before) this.emit("change");
+		const views = () => JSON.stringify([this.tunnel.view(), this.members.view()]);
+		const before = this.viewed;
+		this.raws.tick();
+		const missing = this.missing();
+		this.members.tick(missing.missing);
+		this.tunnel.tick({ online: this.network.online, ...missing });
+		this.viewed = views();
+		if (this.viewed !== before) this.emit("change");
 		const complete = this.known.size > 0 && [...this.known.keys()].every((id) => this.routeOf(id) === "direct");
 		if (complete || now < this.searchAt) return;
 		this.options.transport.refresh();

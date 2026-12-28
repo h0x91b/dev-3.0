@@ -1,6 +1,7 @@
 /** One authenticated connection to one device: who is there, acknowledged messages, requests, ping. */
 import { randomUUID } from "node:crypto";
 import { MESH_MIN_PROTOCOL, MESH_PROTOCOL } from "../../shared/mesh";
+import { FORWARD_MARK } from "./member-route";
 import { type DeviceInfo, isRecord, type MeshMessage, type MessageType, MESSAGE_FRAME_LIMIT, parseDeviceInfo, parseMessage, speaksOurProtocol } from "./messages";
 
 /** Far above what a person's devices say to each other; a device over it is broken or hostile. */
@@ -8,12 +9,14 @@ const MESSAGES_PER_SECOND = 100;
 const MESSAGE_BURST = 300;
 const MAX_REQUESTS_RUNNING = 16;
 
-export type LocalInfo = Omit<DeviceInfo, "protocol" | "minProtocol">;
+export type LocalInfo = Omit<DeviceInfo, "protocol" | "minProtocol" | "forwards">;
 /** What became of a message: `lost` = it left this device, and whether it was processed there is unknown. */
 export type Answer = { kind: "answered"; message: MeshMessage } | { kind: "lost" } | { kind: "not-sent" };
 
 export interface SessionHost {
-	info(): LocalInfo;
+	info(): LocalInfo & Pick<DeviceInfo, "forwards">;
+	/** Encrypted traffic of others, or for this device by way of the other one. */
+	forward(frame: Buffer): void;
 	/** False when the connection is gone or full. */
 	write(payload: Buffer): boolean;
 	close(reason: string): void;
@@ -61,6 +64,10 @@ export class DeviceSession {
 	}
 
 	receive(frame: Buffer): void {
+		if (frame[0] === FORWARD_MARK) {
+			if (this.compatible) this.host.forward(frame);
+			return;
+		}
 		if (!this.withinBudget()) return this.host.close("too many messages");
 		const message = parseMessage(frame);
 		if (!message) return this.host.close("malformed message");

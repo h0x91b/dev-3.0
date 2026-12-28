@@ -22,6 +22,8 @@ export interface DeviceInfo {
 	version: string;
 	protocol: number;
 	minProtocol: number;
+	/** Offers to pass encrypted traffic on between two other machines of the group. */
+	forwards: boolean;
 }
 
 const ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -54,6 +56,7 @@ export function parseDeviceInfo(payload: unknown): DeviceInfo | null {
 		version: token(payload.version, 40),
 		protocol,
 		minProtocol,
+		forwards: payload.forwards === true,
 	};
 }
 

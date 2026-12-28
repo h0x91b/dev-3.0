@@ -17,6 +17,7 @@ const USAGE = `dev3 mesh: a private link between your own dev3 machines (closed 
   dev3 mesh on | off                 Connect, or stop everything and keep the group
   dev3 mesh contribute on | off      Contribute to public DHT network
   dev3 mesh tunnel on | off          May open a Cloudflare tunnel to this machine when there is no direct link
+  dev3 mesh forward on | off         Pass traffic on between two of your machines that cannot reach each other
   dev3 mesh rename <name>            Name this machine
   dev3 mesh ping <machine>           Time there and back
   dev3 mesh say <machine> <text>     Send a short text
@@ -95,6 +96,10 @@ export async function handleMesh(subcommand: string | undefined, args: ParsedArg
 			if (first !== "on" && first !== "off") exitUsage("Usage: dev3 mesh tunnel on|off");
 			await act("tunnel", { value: first });
 			return say(first === "on" ? "This machine may open a Cloudflare tunnel when there is no direct link." : "This machine opens no tunnel.");
+		case "forward":
+			if (first !== "on" && first !== "off") exitUsage("Usage: dev3 mesh forward on|off");
+			await act("forward", { value: first });
+			return say(first === "on" ? "This machine passes encrypted traffic on between your other machines." : "This machine passes nothing on.");
 		case "rename":
 			if (!first) exitUsage("Usage: dev3 mesh rename <name>");
 			await act("rename", { value: args.positional.join(" ") });
@@ -147,6 +152,11 @@ function networkText({ enabled, inGroup, availability, network }: MeshView): str
 	return `on, ${network.helping ? "helping the public DHT" : "guest in the public DHT"}`;
 }
 
+function routeText({ route, via }: MeshDeviceView, { devices }: MeshView): string {
+	const middle = devices.find(({ id }) => id === via);
+	return route === "member" ? `via ${middle ? nameOf(middle) : "?"}` : (route ?? "");
+}
+
 function tunnelText({ tunnel }: MeshView): string {
 	if (!tunnel.allowed) return "off";
 	if (tunnel.problem === "no-cloudflared") return "on, but cloudflared is not installed";
@@ -162,6 +172,8 @@ function printStatus(view: MeshView): void {
 		`Contribute to public DHT network: ${view.contribute ? "on" : "off"}`,
 	];
 	lines.push(`Cloudflare tunnel when there is no direct link: ${tunnelText(view)}`);
+	const { allowed, pairs, bytes } = view.forward;
+	lines.push(`Passing traffic on between other machines: ${allowed ? `on, ${pairs} now, ${(bytes / 1e6).toFixed(1)} MB so far` : "off"}`);
 	if (view.network?.restricted) lines.push("Your network (often a VPN or an office) blocks some direct links. Without the VPN they connect again by themselves; a Cloudflare tunnel on one of them works with it too.");
 	process.stdout.write(`${lines.join("\n")}\n`);
 	if (view.devices.length) {
@@ -169,7 +181,7 @@ function printStatus(view: MeshView): void {
 		printTable(
 			["ID", "NAME", "STATE", "ROUTE", "PING", "SYSTEM", "DEV3", "LAST SEEN"],
 			view.devices.map((device) => [
-				device.id.slice(0, 8), device.name ?? "?", STATE_TEXT[device.state], device.route ?? "", device.latencyMs === null ? "" : `${device.latencyMs} ms`,
+				device.id.slice(0, 8), device.name ?? "?", STATE_TEXT[device.state], routeText(device, view), device.latencyMs === null ? "" : `${device.latencyMs} ms`,
 				`${device.platform} ${device.arch}`, device.version, device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleString() : "never",
 			]),
 		);

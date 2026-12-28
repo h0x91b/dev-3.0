@@ -66,8 +66,9 @@ export class MeshService {
 			deviceId: state ? devicePublicKey(Buffer.from(state.deviceSeed, "hex")).toString("hex") : "",
 			network: this.mesh?.getNetwork() ?? null,
 			tunnel: this.mesh?.getTunnel() ?? { allowed: current.tunnel, state: "closed", problem: this.opener.problem() },
+			forward: this.mesh?.getForward() ?? { allowed: current.forward, pairs: 0, bytes: 0 },
 			devices: this.mesh?.getDevices() ?? (await loadKnownDevices()).map(({ id, info, firstConnectedAt, lastConnectedAt }) => ({
-				id, name: info.name, platform: info.platform, arch: info.arch, version: info.version, state: "offline" as const, firstConnectedAt, lastConnectedAt, latencyMs: null, route: null,
+				id, name: info.name, platform: info.platform, arch: info.arch, version: info.version, state: "offline" as const, firstConnectedAt, lastConnectedAt, latencyMs: null, route: null, via: null,
 			})),
 			messages: this.messages,
 		};
@@ -81,6 +82,7 @@ export class MeshService {
 			case "off": await this.setEnabled(false); return null;
 			case "contribute": await this.setContribute(value === "on"); return null;
 			case "tunnel": await this.setTunnel(value === "on"); return null;
+			case "forward": await this.setForward(value === "on"); return null;
 			case "create": await this.createGroup(); return null;
 			case "join": await this.joinGroup(value); return null;
 			case "leave": await this.leaveGroup(); return null;
@@ -114,6 +116,15 @@ export class MeshService {
 		return this.inTurn(async () => {
 			await saveMeshState({ ...(await this.unlocked()), tunnel });
 			this.mesh?.allowTunnel(tunnel);
+			this.push();
+		});
+	}
+
+	/** Whether this computer passes traffic on between two others of the group. */
+	setForward(forward: boolean): Promise<void> {
+		return this.inTurn(async () => {
+			await saveMeshState({ ...(await this.unlocked()), forward });
+			this.mesh?.allowForward(forward);
 			this.push();
 		});
 	}
@@ -248,6 +259,7 @@ export class MeshService {
 			helpNetwork: state.contribute,
 			transport,
 			tunnel: { opener: this.opener, listen, dial, allowed: state.tunnel },
+			forward: state.forward,
 		});
 		mesh.on("change", () => this.push());
 		mesh.on("known", (devices) => void this.inTurn(async () => {
@@ -262,6 +274,7 @@ export class MeshService {
 			const now = await loadMeshState();
 			if (runKey(now) === running) {
 				if (now && now.tunnel !== mesh.getTunnel().allowed) mesh.allowTunnel(now.tunnel);
+				if (now && now.forward !== mesh.getForward().allowed) mesh.allowForward(now.forward);
 				return;
 			}
 			await this.halt();
@@ -315,7 +328,7 @@ export class MeshService {
 	}
 }
 
-/** What the running mesh was started with. Its name and its tunnel may change without a restart. */
+/** What the running mesh was started with. Its name and its routes may change without a restart. */
 function runKey(state: MeshState | null): string {
 	return JSON.stringify(state && [shouldRun(state), state.contribute, state.deviceSeed, state.groupSecret]);
 }

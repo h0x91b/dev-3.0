@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { type AddressInfo, createServer } from "node:net";
 import { MemoryNetwork } from "./memory-network";
+import { RawStreams } from "../raw-streams";
 import { dial as realDial } from "../tunnel-client";
 import { TunnelRecords } from "../tunnel-record";
 import { TunnelRoute } from "../tunnel-route";
@@ -14,7 +15,7 @@ function route(allowed: boolean, groupSecret = randomBytes(32)) {
 	const close = vi.fn();
 	const dial = vi.fn();
 	const opener = { problem: () => null, open, url: () => "wss://mine.example", failed: () => false, close, accepts: (url: string) => url === ADDRESS };
-	return { open, close, dial, transport, route: new TunnelRoute({ deviceId: OWN, groupSecret, transport, allowed, opener, listen: () => ({ port: 7, path: "/p", stop() {} }), dial }) };
+	return { open, close, dial, transport, route: new TunnelRoute({ deviceId: OWN, groupSecret, transport, raws: new RawStreams(transport), allowed, opener, listen: () => ({ port: 7, path: "/p", stop() {} }), dial }) };
 }
 
 it("opens a tunnel only where the person allowed it, and only for a device that is there", () => {

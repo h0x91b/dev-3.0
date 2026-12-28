@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MESH_NAME_MAX, type MeshDeviceView, type MeshLinkState, type MeshUserAction, type MeshView } from "../../shared/mesh";
 import { confirm } from "../confirm";
-import { useLocale, useT } from "../i18n";
+import { type TFunction, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import SettingsToggle from "./global-settings/SettingsToggle";
@@ -187,6 +187,7 @@ function AddPage({ act, busy, note, setPage }: PageProps) {
 function GroupPage({ mesh, act, busy, note, setNote, setPage, onClose }: PageProps) {
 	const t = useT();
 	const running = mesh.enabled && mesh.availability === "ready";
+	const blocked = running && mesh.network?.restricted === true && (!mesh.devices.length || mesh.devices.some(({ state }) => state !== "connected"));
 	async function leave() {
 		const sure = await confirm({ title: t("mesh.leaveTitle"), message: t("mesh.leaveText"), confirmLabel: t("mesh.leave"), danger: true });
 		if (sure) await act("leave");
@@ -195,7 +196,7 @@ function GroupPage({ mesh, act, busy, note, setNote, setPage, onClose }: PagePro
 		<>
 			<DialogBody>
 				{mesh.availability === "other-dev3" && <Warning>{t("mesh.otherDev3")}</Warning>}
-				{running && mesh.network?.restricted && (!mesh.devices.length || mesh.devices.some(({ state }) => state !== "connected")) && <Warning title={t("mesh.restrictedTitle")}>{t("mesh.restrictedText")}</Warning>}
+				{blocked && <Warning title={t("mesh.restrictedTitle")}>{t("mesh.restrictedText")}</Warning>}
 				<ul className="rounded-lg bg-base border border-edge divide-y divide-edge/50" aria-label={t("mesh.tab")}>
 					<li className="px-3 py-2.5">
 						<OwnRow mesh={mesh} act={act} running={running} />
@@ -216,8 +217,14 @@ function GroupPage({ mesh, act, busy, note, setNote, setPage, onClose }: PagePro
 				)}
 				<Note note={note} />
 				<Switch title={t("mesh.enable")} hint={t("mesh.enableHint")} checked={mesh.enabled} busy={busy} onToggle={() => void act(mesh.enabled ? "off" : "on")} />
-				<Tunnel mesh={mesh} act={act} busy={busy} />
 				<Contribute mesh={mesh} act={act} busy={busy} />
+				<details key={String(blocked)} open={blocked}>
+					<summary className="cursor-pointer rounded text-fg-2 text-sm hover:text-fg transition-colors">{t("mesh.noDirectLink")}</summary>
+					<div className="mt-3 space-y-4">
+						<Tunnel mesh={mesh} act={act} busy={busy} />
+						<Forward mesh={mesh} act={act} busy={busy} />
+					</div>
+				</details>
 			</DialogBody>
 			<DialogFooter>
 				<button type="button" className={PRIMARY} disabled={busy} onClick={() => setPage("add")}>{t("mesh.add")}</button>
@@ -282,7 +289,7 @@ function DeviceRow({ device, mesh, act, busy, setNote }: Pick<PageProps, "mesh" 
 			detail={device.name ? [PLATFORM[device.platform], device.version, ...(sameName(mesh, device.name) ? [device.id.slice(0, 8)] : [])].join(" · ") : device.id.slice(0, 8)}
 			state={t(STATE_KEY[device.state])}
 			warn={device.state === "unreachable" || device.state === "incompatible"}
-			more={device.route ? [...(device.latencyMs === null ? [] : [`${device.latencyMs} ms`]), t(device.route === "direct" ? "mesh.routeDirect" : "mesh.routeCloudflare")].join(" · ") : device.lastConnectedAt ? t("mesh.lastSeen", { when: ago(device.lastConnectedAt, locale) }) : undefined}
+			more={device.route ? <>{device.latencyMs !== null && `${device.latencyMs} ms · `}<span className={device.route === "member" ? "streamer-private" : undefined}>{routeText(t, device, mesh)}</span></> : device.lastConnectedAt ? t("mesh.lastSeen", { when: ago(device.lastConnectedAt, locale) }) : undefined}
 		>
 			{device.state === "connected" ? (
 				<>
@@ -301,7 +308,7 @@ const sameName = ({ deviceName, devices }: MeshView, name: string): boolean => [
 
 const PLATFORM: Record<MeshDeviceView["platform"], string> = { darwin: "macOS", linux: "Linux", win32: "Windows", other: "?" };
 
-function Row({ dot, name, detail, state, more, warn = false, afterName, children }: { dot: string; name: string; detail: string; state: string; more?: string; warn?: boolean; afterName?: ReactNode; children?: ReactNode }) {
+function Row({ dot, name, detail, state, more, warn = false, afterName, children }: { dot: string; name: string; detail: string; state: string; more?: ReactNode; warn?: boolean; afterName?: ReactNode; children?: ReactNode }) {
 	return (
 		<div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
 			<span aria-hidden className={`w-2 h-2 rounded-full shrink-0 ${dot}`} />
@@ -393,6 +400,25 @@ function Contribute({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy"
 			onToggle={() => void act("contribute", { value: mesh.contribute ? "off" : "on" })}
 		/>
 	);
+}
+
+function Forward({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy">) {
+	const t = useT();
+	const { allowed, pairs, bytes } = mesh.forward;
+	return (
+		<Switch
+			title={t("mesh.forward")}
+			hint={`${t("mesh.forwardHint")}${allowed ? ` ${t("mesh.forwardNow", { pairs: String(pairs), mb: (bytes / 1e6).toFixed(1) })}` : ""}`}
+			checked={allowed}
+			busy={busy}
+			onToggle={() => void act("forward", { value: allowed ? "off" : "on" })}
+		/>
+	);
+}
+
+function routeText(t: TFunction, { route, via }: MeshDeviceView, { devices }: MeshView): string {
+	if (route === "member") return t("mesh.routeMember", { name: devices.find(({ id }) => id === via)?.name ?? "?" });
+	return t(route === "direct" ? "mesh.routeDirect" : "mesh.routeCloudflare");
 }
 
 function Tunnel({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy">) {

@@ -4,9 +4,10 @@
  * end to end in the sidecar, so Cloudflare sees who talks to whom, when and how much, and nothing else.
  */
 import type { MeshTunnelView } from "../../shared/mesh";
+import type { RawStreams } from "./raw-streams";
 import type { MeshTransport } from "./transport";
 import { TunnelRecords } from "./tunnel-record";
-import type { Dial, Listen, SocketEvents, TunnelListener, TunnelSocket } from "./tunnel-socket";
+import type { Dial, Listen, TunnelListener } from "./tunnel-socket";
 
 /** The device with the lower id opens first; the other one only when that brought nothing. */
 const SECOND_WAITS_MS = 10_000;
@@ -19,15 +20,9 @@ const LOOK_AFTER_MS = [5_000, 10_000, 30_000, 60_000, 120_000, 300_000];
 /** A device that is there and cannot be reached is probably opening its tunnel now. */
 const LOOK_OFTEN_MS = 5_000;
 const LOOK_OFTEN_FOR_MS = 3 * 60_000;
-/** Connections in the tunnel that have not proved they belong to the group. */
-const MAX_UNPROVEN = 16;
-/** More than both handshakes may take. */
-const PROVE_WITHIN_MS = 30_000;
-/** Above this the sidecar waits before it sends more. */
-const QUEUE_BYTES = 64 * 1024;
-const QUEUE_POLL_MS = 20;
 /** `tick` comes on a timer of its own; without this every second one would be a moment too early. */
 const TICK_SLACK_MS = 500;
+const WAY = { route: "cloudflare", via: null } as const;
 
 /** What opens a public address for a local port. `cloudflare-opener.ts` in the app. */
 export interface TunnelOpener {
@@ -58,20 +53,11 @@ export interface MissingDevices {
 	missing: string[];
 }
 
-interface Raw {
-	socket: TunnelSocket;
-	accepted: boolean;
-	proven: boolean;
-	since: number;
-}
-
 export class TunnelRoute {
 	private readonly records: TunnelRecords;
-	private readonly raws = new Map<number, Raw>();
 	private readonly dialing = new Set<string>();
 	/** Record key → device, for the answers of the DHT. */
 	private readonly asked = new Map<string, string>();
-	private lastRaw = 0;
 	private listener: TunnelListener | null = null;
 	private openedAt = 0;
 	private refusals = 0;
@@ -85,7 +71,7 @@ export class TunnelRoute {
 	private missing: string[] = [];
 	private stopped = false;
 
-	constructor(private readonly own: { deviceId: string; groupSecret: Uint8Array; transport: MeshTransport; allowed: boolean } & TunnelParts) {
+	constructor(private readonly own: { deviceId: string; groupSecret: Uint8Array; transport: MeshTransport; raws: RawStreams; allowed: boolean } & TunnelParts) {
 		this.records = new TunnelRecords(own.groupSecret);
 	}
 
@@ -108,7 +94,6 @@ export class TunnelRoute {
 	/** Also called without a network: a tunnel nobody needs has to close then too. */
 	tick({ online, unreachable, missing }: MissingDevices): void {
 		const now = Date.now();
-		for (const [raw, { proven, since }] of [...this.raws]) if (!proven && now - since > PROVE_WITHIN_MS) this.end(raw);
 		this.missing = missing;
 		if (!unreachable.length) this.wantedSince = 0;
 		else this.wantedSince ||= now;
@@ -133,51 +118,24 @@ export class TunnelRoute {
 		this.dialing.add(id);
 		const over = () => this.dialing.delete(id);
 		try {
-			this.own.dial(url, (socket) => this.attach(socket, false, over), over);
+			this.own.dial(url, (socket) => this.own.raws.attach(socket, WAY, false, over), over);
 		} catch {
 			// The address came from another device; a bad one must not hurt anything but itself.
 			over();
 		}
 	}
 
-	/** Encrypted bytes from the sidecar, for the socket. */
-	send(raw: number, bytes: Uint8Array): void {
-		const { socket } = this.raws.get(raw) ?? {};
-		if (!socket) return;
-		socket.send(bytes);
-		const confirm = () => {
-			if (!this.raws.has(raw)) return;
-			if (socket.queued() > QUEUE_BYTES) setTimeout(confirm, QUEUE_POLL_MS);
-			else this.own.transport.rawConsumed(raw, bytes.byteLength);
-		};
-		confirm();
-	}
-
-	proven(raw: number): void {
-		const entry = this.raws.get(raw);
-		if (entry) entry.proven = true;
-	}
-
-	/** The sidecar is done with it. */
-	closed(raw: number): void {
-		const entry = this.raws.get(raw);
-		this.raws.delete(raw);
-		entry?.socket.close();
-	}
-
 	/** Before the transport stops: takes the address back while there is still a network to say so. */
 	stop(): void {
 		this.stopped = true;
 		this.shut();
-		for (const raw of [...this.raws.keys()]) this.closed(raw);
 	}
 
 	private keepTunnel(unreachable: string[], online: boolean, now: number): void {
 		const { allowed, opener, deviceId } = this.own;
 		if (!allowed) return;
 		if (opener.problem()) return this.shut();
-		const inUse = [...this.raws.values()].some(({ accepted, proven }) => accepted && proven);
-		if (unreachable.length || inUse) this.neededAt = now;
+		if (unreachable.length || this.own.raws.tunnelInUse()) this.neededAt = now;
 		if (!this.listener) {
 			const first = unreachable.every((id) => deviceId < id);
 			if (online && this.wantedSince && now - this.wantedSince >= (first ? 0 : SECOND_WAITS_MS - TICK_SLACK_MS)) this.openTunnel(now);
@@ -202,10 +160,7 @@ export class TunnelRoute {
 	}
 
 	private openTunnel(now: number): void {
-		this.listener = this.own.listen((socket) => {
-			const unproven = [...this.raws.values()].filter(({ accepted, proven }) => accepted && !proven).length;
-			return unproven >= MAX_UNPROVEN ? null : this.attach(socket, true, () => {});
-		});
+		this.listener = this.own.listen((socket) => this.own.raws.attach(socket, WAY, true));
 		this.openedAt = now;
 		this.own.opener.open(this.listener.port);
 	}
@@ -216,7 +171,7 @@ export class TunnelRoute {
 		this.own.opener.close();
 		this.listener.stop();
 		this.listener = null;
-		for (const [raw, { accepted }] of [...this.raws]) if (accepted) this.end(raw);
+		this.own.raws.endAccepted("cloudflare");
 	}
 
 	private publish(address: string | null): void {
@@ -226,27 +181,5 @@ export class TunnelRoute {
 		// The DHT keeps what it has unless the number grows.
 		this.lastSeq = Math.max(this.lastSeq + 1, Date.now());
 		transport.publish(this.records.seed(deviceId).toString("hex"), this.records.seal(deviceId, address), this.lastSeq);
-	}
-
-	private attach(socket: TunnelSocket, accepted: boolean, over: () => void): SocketEvents | null {
-		if (this.stopped) {
-			over();
-			return null;
-		}
-		const raw = ++this.lastRaw;
-		this.raws.set(raw, { socket, accepted, proven: false, since: Date.now() });
-		this.own.transport.rawOpen(raw, !accepted);
-		return {
-			data: (bytes) => this.own.transport.rawReceived(raw, bytes),
-			closed: () => {
-				over();
-				if (this.raws.has(raw)) this.end(raw);
-			},
-		};
-	}
-
-	private end(raw: number): void {
-		this.own.transport.rawClose(raw);
-		this.closed(raw);
 	}
 }

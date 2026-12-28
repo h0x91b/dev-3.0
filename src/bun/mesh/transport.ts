@@ -3,8 +3,8 @@ import type { SidecarStart } from "./sidecar-protocol";
 /** What the mesh needs from a network. The sidecar is one; tests use one in memory. */
 export interface MeshTransport {
 	start(input: SidecarStart, events: TransportEvents): void;
-	/** False when the connection is gone or its queue is full: nothing was sent then. */
-	send(conn: number, bytes: Uint8Array): boolean;
+	/** False when the connection is gone or its queue is full: nothing was sent then. `spare` bytes of the queue are left to others. */
+	send(conn: number, bytes: Uint8Array, spare?: number): boolean;
 	/** The bytes of one `data` event are dealt with, more may come. */
 	consumed(conn: number, bytes: number): void;
 	close(conn: number): void;

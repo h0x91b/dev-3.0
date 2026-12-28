@@ -19,6 +19,8 @@ export interface MeshState {
 	contribute: boolean;
 	/** May open a Cloudflare tunnel to this computer when there is no direct way. */
 	tunnel: boolean;
+	/** Passes encrypted traffic on between two other machines of the group. */
+	forward: boolean;
 	deviceName: string;
 	/** 32 bytes, hex: this device's identity. */
 	deviceSeed: string;
@@ -37,6 +39,7 @@ export async function loadMeshState(): Promise<MeshState | null> {
 		enabled: raw.enabled === true,
 		contribute: raw.contribute !== false,
 		tunnel: raw.tunnel === true,
+		forward: raw.forward === true,
 		deviceName: cleanName(raw.deviceName) || defaultName(),
 		deviceSeed: raw.deviceSeed,
 		createdAt: Number(raw.createdAt) || 0,
@@ -45,7 +48,7 @@ export async function loadMeshState(): Promise<MeshState | null> {
 }
 
 export function newMeshState(): MeshState {
-	return { unlocked: false, enabled: false, contribute: true, tunnel: false, deviceName: defaultName(), deviceSeed: randomBytes(32).toString("hex"), createdAt: Date.now(), groupSecret: null };
+	return { unlocked: false, enabled: false, contribute: true, tunnel: false, forward: false, deviceName: defaultName(), deviceSeed: randomBytes(32).toString("hex"), createdAt: Date.now(), groupSecret: null };
 }
 
 export const saveMeshState = (state: MeshState): Promise<void> => writePrivate(STATE_FILE, state);

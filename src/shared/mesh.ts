@@ -27,7 +27,9 @@ export interface MeshDeviceView {
 	lastConnectedAt: number | null;
 	latencyMs: number | null;
 	/** How the bytes travel; null while not connected. */
-	route: "direct" | "cloudflare" | null;
+	route: "direct" | "member" | "cloudflare" | null;
+	/** The machine in between, when the route is `member`. */
+	via: string | null;
 }
 
 export interface MeshNetworkView {
@@ -45,6 +47,16 @@ export interface MeshTunnelView {
 	state: "closed" | "opening" | "open";
 	/** `own-command`: the remote access runs a tunnel command of the person's own, so dev3 starts no cloudflared; `refused`: Cloudflare gave no tunnel, dev3 asks again later. */
 	problem: "no-cloudflared" | "own-command" | "refused" | null;
+}
+
+/** Passing encrypted traffic on between two other machines of the group. */
+export interface MeshForwardView {
+	/** Off by default. */
+	allowed: boolean;
+	/** Pairs of machines this one connects now. */
+	pairs: number;
+	/** Passed on since the mesh started. */
+	bytes: number;
 }
 
 export interface MeshTextMessage {
@@ -67,13 +79,14 @@ export interface MeshView {
 	deviceId: string;
 	network: MeshNetworkView | null;
 	tunnel: MeshTunnelView;
+	forward: MeshForwardView;
 	devices: MeshDeviceView[];
 	/** The last texts from other devices, newest first. Kept until dev3 restarts. */
 	messages: MeshTextMessage[];
 }
 
 /** What only the person may do; never an agent. */
-export const MESH_USER_ACTIONS = ["unlock", "on", "off", "contribute", "tunnel", "create", "join", "leave", "secret", "rename", "forget", "say"] as const;
+export const MESH_USER_ACTIONS = ["unlock", "on", "off", "contribute", "tunnel", "forward", "create", "join", "leave", "secret", "rename", "forget", "say"] as const;
 export type MeshUserAction = (typeof MESH_USER_ACTIONS)[number];
 
 export const MESH_USER_ONLY_PREFIX = "mesh-user-only: ";

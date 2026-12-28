@@ -18,7 +18,7 @@ function device(network: MemoryNetwork, name: string, groupSecret: Uint8Array = 
 	const deviceSeed = randomBytes(32);
 	const deviceKey = devicePublicKey(deviceSeed);
 	const transport = network.join(deviceKey);
-	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info: { name, platform: "linux", arch: "x64", version: "1.0.0" }, known: [], helpNetwork: true, transport, tunnel: noTunnel });
+	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info: { name, platform: "linux", arch: "x64", version: "1.0.0" }, known: [], helpNetwork: true, transport, tunnel: noTunnel, forward: false });
 	const heard: unknown[] = [];
 	mesh.on("message", (_from, payload) => heard.push(payload));
 	mesh.start();

@@ -57,9 +57,9 @@ export class SidecarTransport implements MeshTransport {
 		this.launch();
 	}
 
-	send(conn: number, bytes: Uint8Array): boolean {
+	send(conn: number, bytes: Uint8Array, spare = 0): boolean {
 		const queued = this.queued.get(conn);
-		if (queued === undefined || queued + bytes.byteLength > CONNECTION_WINDOW_BYTES) return false;
+		if (queued === undefined || queued + bytes.byteLength > CONNECTION_WINDOW_BYTES - spare) return false;
 		this.queued.set(conn, queued + bytes.byteLength);
 		this.write(encodeData(conn, bytes));
 		return true;
