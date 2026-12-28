@@ -280,7 +280,7 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "Nothing of it has run, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. Some other waits end by themselves once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "Nothing of it has run, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {
@@ -426,7 +426,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 						: `${who} has not begun: it begins with your message added. Its result comes as before.`;
 					return { content: [{ type: "text" as const, text: said }], details: { started: start } };
 				}
-				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${WAITING_RULES} Otherwise its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
+				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${WAITING_RULES} Once it runs, its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
 					: state === "setup" ? "is starting" : "is at work";
