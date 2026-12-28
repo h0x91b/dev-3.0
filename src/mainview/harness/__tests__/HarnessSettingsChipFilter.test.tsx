@@ -14,12 +14,12 @@ const list = (id: string, ...regions: string[]): AccountModelList => ({
 });
 afterEach(cleanup);
 
-async function open(first = list("Paris", "eu")) {
+async function open(first = list("Paris", "eu"), chosen: ReturnType<typeof model> | null = model("eu")) {
 	const user = userEvent.setup();
 	const saved: string[] = [];
 	const chip = (second = list("Other", "global", "us")) => (
 		<I18nProvider>
-			<HarnessSettingsChip account={first.account} choice={{ accountId: first.account.id, model: model("eu"), thinkingLevel: null }}
+			<HarnessSettingsChip account={first.account} choice={{ accountId: first.account.id, model: chosen, thinkingLevel: null }}
 				lists={[first, second]} limits={null} onRoute={async (route) => { saved.push(route.key); return null; }} onDefaultModel={() => saved.push("default")}
 				running={false} disabled={false} onOpen={vi.fn()} onMode={vi.fn()} onThinkingLevel={vi.fn()} open={null} />
 		</I18nProvider>
@@ -52,5 +52,14 @@ it("keeps the current model and filter across a failed list and cancelled accoun
 	await user.keyboard("{Escape}");
 	await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("harness-model-filter")));
 	expect(screen.getByRole("option", { selected: true }).textContent).toContain(model("eu").id);
+	expect(saved).toEqual([]);
+});
+
+it("does not pin a chat on the account default when its own model is clicked under the filter", async () => {
+	const paris = list("Paris", "eu");
+	const { user, filter, saved } = await open({ ...paris, models: [{ ...model("eu"), isDefault: true }] }, null);
+	await filter();
+	await user.click(screen.getByRole("button", { name: /Paris/ }));
+	await user.click(screen.getByRole("option", { selected: true }));
 	expect(saved).toEqual([]);
 });

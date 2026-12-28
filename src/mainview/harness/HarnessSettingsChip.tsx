@@ -142,7 +142,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 			limitsAsked.current = pending?.view === "context";
 			if (!pending || (pending.view === "main" && !pending.focus)) {
 				requestAnimationFrame(() => {
-					if (document.activeElement === filterRef.current) panelRef.current?.querySelector<HTMLElement>(`[aria-labelledby="${panelId}-model"] [aria-checked="true"]`)?.focus();
+					if (document.activeElement === filterRef.current) panelRef.current?.querySelector<HTMLElement>(`[aria-labelledby="${panelId}-model"] [tabindex="0"]`)?.focus();
 				});
 			} else if (!limitsAsked.current) focusOn(pending.focus);
 		},
@@ -430,7 +430,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						() => backToMain("model"),
 						<>{accountFilter}<HarnessModelList
 							entries={allRows}
-							currentKey={showsCurrent && choice?.model ? (currentEntry?.key ?? null) : null}
+							currentKey={(scope ? showsCurrent : choice?.model) ? (currentEntry?.key ?? null) : null}
 							accountDefault={scope ? null : accountDefault}
 							asks={asks}
 							onPick={(entry) => choose(entry, "model") && backToMain("model")}
