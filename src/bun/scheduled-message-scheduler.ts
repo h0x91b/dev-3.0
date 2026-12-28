@@ -16,13 +16,15 @@ import {
 	parentTaskIdOf,
 } from "../shared/types";
 import * as data from "./data";
-import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HELD_BY_PEER, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HARNESS_FULL, AGENT_PROMPT_HELD_BY_PEER, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
 import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck, withEpilogue } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { boardRecipientKey, forgetBoardBaseline, forgetObligationsShown } from "./coordinator-board-baselines";
 import { coordinatorTrailer } from "./coordinator-obligations";
 import { harnessConversationKey } from "../shared/harness-chats";
+import { chatAgentHandle } from "../shared/agent-handle";
+import { formatTaskRefFor } from "../shared/task-refs";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage, wrapReminderMessage } from "../shared/agent-message-envelope";
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
@@ -524,7 +526,45 @@ export async function fireScheduledMessage(
 
 /** The recipient's own words for a refusal, written to be shown; other failures get the caller's wording. */
 const namedRefusal = (delivery: AgentPromptDelivery): string | undefined =>
-	delivery.reason === AGENT_PROMPT_CLAUDE_MOD || delivery.reason === "harness-refused" ? delivery.detail : undefined;
+	delivery.reason === AGENT_PROMPT_CLAUDE_MOD || delivery.reason === "harness-refused" || delivery.reason === AGENT_PROMPT_HARNESS_FULL ? delivery.detail : undefined;
+
+/** Long enough for a night with nobody at the machine. */
+const FULL_INBOX_RETRY_MS = 24 * 60 * 60_000;
+
+/** When each due message first met a full inbox. In memory: a restart starts the wait over, and never loses the message. */
+const waitingForRoom = new Map<string, number>();
+
+/** True while a message refused by a full inbox stays queued for the next tick. The inbox files a message id once, so offering it again never sends it twice. */
+function waitsForRoom(message: ScheduledMessage, delivery: MessageDelivery): boolean {
+	if (delivery.reason !== AGENT_PROMPT_HARNESS_FULL) {
+		waitingForRoom.delete(message.id);
+		return false;
+	}
+	// Sent ahead of its time by a click: its own time is still to come.
+	if (new Date(message.at).getTime() > Date.now()) return true;
+	const since = waitingForRoom.get(message.id) ?? Date.now();
+	waitingForRoom.set(message.id, since);
+	if (Date.now() - since < FULL_INBOX_RETRY_MS) return true;
+	waitingForRoom.delete(message.id);
+	return false;
+}
+
+/** The agent that scheduled a dropped message hears of it, with the text: a toast alone is lost on a user who is away. */
+async function tellSenderDropped(project: Project, task: Task, message: ScheduledMessage, why: string): Promise<void> {
+	const { source } = message;
+	if (!source) return;
+	try {
+		const { resolveTaskAcrossProjects } = await import("./cli-socket/task-resolution");
+		const sender = (await resolveTaskAcrossProjects(source.taskId))?.task;
+		if (!sender || isTerminal(sender.status)) return;
+		const ref = formatTaskRefFor(task.seq, project.id, sender.projectId);
+		await sendMessageImmediately(sender, `[dev3] Your scheduled message to ${ref} was not delivered and dev3 no longer tries: ${why}\n\nIts text:\n${message.text}`, source.chatId ? { kind: "pane", paneId: chatAgentHandle(source.chatId) } : null, null, {
+			subject: `Scheduled message to ${ref} dropped`, origin: "dev3", ...(source.agent && !source.chatId ? { author: source.agent } : {}),
+		});
+	} catch (err) {
+		log.warn("Could not tell a sender that its scheduled message was dropped", { taskId: task.id.slice(0, 8), error: String(err) });
+	}
+}
 
 const destinationOf = (message: ScheduledMessage, delivery: MessageDelivery): MessageDestination => ({
 	target: message.target,
@@ -711,6 +751,17 @@ async function fireQueuedMessage(
 			log.warn("Scheduled message delivery threw", { taskId: task.id.slice(0, 8), error: String(err) });
 		}
 	}
+	if (waitsForRoom(message, delivery)) {
+		// A click has to do something visible; the clock's own retries are silent, and the card keeps showing the message.
+		if (opts.hold === false) {
+			notifyOutcome(project, task, {
+				toast: `Message not sent yet: the agent's queue is full. dev3 keeps it and sends it once there is room: "${messagePreview(message.text)}"`,
+				level: "info",
+				reason: `Scheduled message still waits, the agent's queue is full: "${messagePreview(message.text)}"`,
+			});
+		}
+		return { delivery, task };
+	}
 	await recordMessageAttempt(task, sent, delivery);
 	if (delivery.status === "not-delivered") await dropUnsentReminder(message);
 	else {
@@ -735,6 +786,7 @@ async function fireQueuedMessage(
 			level: "error",
 			reason: `Scheduled message dropped (${who}): "${preview}"`,
 		});
+		await tellSenderDropped(project, task, message, who ?? "it was refused");
 	} else if (delivery.status === "unconfirmed") {
 		// Never silent. The message is out of the queue whatever happened, so saying
 		// nothing would read as "delivered" and the text would be unrecoverable.

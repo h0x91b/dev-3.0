@@ -82,6 +82,9 @@ export const AGENT_PROMPT_HELD_BY_PEER = "peer-process";
 /** The `reason` of a `held` verdict for a harness task: the text is in its inbox, for the running turn's next step or a turn of its own. */
 export const AGENT_PROMPT_QUEUED_FOR_HARNESS = "harness-inbox";
 
+/** The conversation's inbox is full: nothing was filed, and the same message may be offered again under its id. */
+export const AGENT_PROMPT_HARNESS_FULL = "harness-inbox-full";
+
 /** The `reason` of every other verdict on a message handed to a Claude session through dev3's mod. Never typed. */
 export const AGENT_PROMPT_CLAUDE_MOD = "claude-mod";
 
