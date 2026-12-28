@@ -61,6 +61,7 @@ import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harnes
 import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
 import { loadSettingsSync } from "../settings";
+import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { liveStorage } from "../project-storage-live";
@@ -252,7 +253,7 @@ const defaultDeps: ConversationDeps = {
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	usageSink: (accountId) => usageSink(accountId, {
-		tracking: () => loadSettingsSync().agentRateLimitTracking !== false,
+		tracking: () => settingsInMemory().agentRateLimitTracking !== false,
 		changed: () => {
 			getPushMessage()?.("harnessUsageChanged", { accountId });
 			pushDev3AgentLimits();

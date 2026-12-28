@@ -2,7 +2,7 @@ import { ACTIVE_STATUSES, getTaskTitle } from "../shared/types";
 import { cpus, loadavg } from "node:os";
 import { resolveResourceLevels } from "../shared/types";
 import type { MemoryTaskConsumer, ResourceUsage, SystemLoadSnapshot, SystemMemorySnapshot, TaskStatus } from "../shared/types";
-import { collectProcessInfo, getAllSessionPanePids, listNativeTaskIds, nativeTaskPaneRoots } from "./port-scanner";
+import { collectProcessInfo, getAllSessionPanePids, listNativeTaskIds, nativeTaskPaneRoots, readNativePanes } from "./port-scanner";
 import { EngineShare } from "./engine-usage";
 import { bindProcessFacts, type ProcessFacts } from "./process-facts";
 import { type OwnedUsage, ProcessOwners, usageByOwner } from "./process-owners";
@@ -295,20 +295,20 @@ function filterTaskSessions(paneMap: Map<string, number[]>): string[] {
 }
 
 /** The shells of every task's terminals, dev servers included, and the servers that hold them. */
-function taskTerminals(
+async function taskTerminals(
 	paneMap: Map<string, number[]>,
 	sessionNames: string[],
 	tree: Map<number, number[]>,
 	cmdlines: Map<number, string>,
-): { panes: Map<number, string>; terminalServers: Set<number> } {
+): Promise<{ panes: Map<number, string>; terminalServers: Set<number> }> {
 	const panes = new Map<number, string>();
 	const terminalServers = new Set<number>();
 	for (const name of sessionNames) {
 		const shells = [...(paneMap.get(name) ?? []), ...(paneMap.get(devServerSessionForTaskSession(name)) ?? [])];
 		for (const pid of shells) panes.set(pid, name.slice(TASK_SESSION_PREFIX.length));
 	}
-	for (const taskId of listNativeTaskIds()) {
-		for (const { hostPid, shellPid } of nativeTaskPaneRoots(taskId, tree)) {
+	for (const taskId of await listNativeTaskIds()) {
+		for (const { hostPid, shellPid } of nativeTaskPaneRoots(tree, await readNativePanes(taskId))) {
 			terminalServers.add(hostPid);
 			panes.set(shellPid, taskId.slice(0, 8));
 		}
@@ -350,7 +350,7 @@ async function poll() {
 		run.stage = "process-owners";
 		const facts = await (processFacts ??= bindProcessFacts());
 		const tasks = await indexTasks();
-		const terminals = taskTerminals(paneMap, sessionNames, tree, cmdlines);
+		const terminals = await taskTerminals(paneMap, sessionNames, tree, cmdlines);
 		const owners = processOwners.attribute({
 			table: { tree, cmdlines, resources },
 			appPid: process.pid,

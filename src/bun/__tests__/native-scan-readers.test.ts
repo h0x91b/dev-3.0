@@ -15,7 +15,7 @@ vi.mock("../task-aux-panes", () => ({
 	auxPaneMarker: (taskId: string, _purpose: string, slot?: string) => `/tmp/${taskId}-${slot}.`,
 }));
 vi.mock("../native-task-panes", () => ({
-	nativeTaskIdsOnDisk: () => [],
+	nativeTaskIdsOnDisk: async () => [],
 	nativeTaskPaneRecords: mocks.readPanes,
 }));
 
@@ -27,7 +27,7 @@ const task = { id: "aaaabbbb-1111-2222-3333-444455556666" } as Task;
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.backend.mockReturnValue("native");
-	mocks.readPanes.mockReturnValue([
+	mocks.readPanes.mockResolvedValue([
 		{ paneId: "pane-1", hostPid: 10, shellPid: 11, command: ["zsh", "/tmp/agent.sh"] },
 		{ paneId: "pane-2", hostPid: 20, shellPid: 21, command: ["sh", `/tmp/${task.id}-dev-web.sh`] },
 	]);

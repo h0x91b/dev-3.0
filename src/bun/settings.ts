@@ -1,4 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, parseDev3ConfigId } from "../shared/dev3-agent";
 import { randomUUID } from "node:crypto";
@@ -34,8 +35,9 @@ import { DEV3_HOME } from "./paths";
 import { clampBeigeTone } from "../shared/beige-palette";
 import { harnessResponseStyleSetting } from "../shared/harness-response-style";
 import { coordinatorQuestions, topicsOn } from "../shared/coordinator-questions";
-import { ownHarnessOptedOut, recordOwnHarnessChoice } from "../shared/own-harness-opt-out";
-import { localNetworkOptedOut, recordLocalNetworkChoice } from "./local-network-opt-out";
+import { isOwnHarnessOptOut, ownHarnessOptOutFile, recordOwnHarnessChoice } from "../shared/own-harness-opt-out";
+import { isLocalNetworkOptOut, localNetworkOptOutFile, recordLocalNetworkChoice } from "./local-network-opt-out";
+import { forgetSettingsInMemory } from "./settings-memory";
 
 const log = createLogger("settings");
 
@@ -444,11 +446,53 @@ function missingSettingsDefaults(): GlobalSettings {
 	}
 }
 
+/** What stands beside settings.json, as read; null is a missing or unreadable file. */
+interface SidecarTexts {
+	autoExclusions: string | null;
+	launchAccounts: string | null;
+	ownHarness: string | null;
+	localNetwork: string | null;
+}
+
+const SIDECAR_FILES: Record<keyof SidecarTexts, string> = {
+	autoExclusions: AUTO_EXCLUSIONS_FILE,
+	launchAccounts: LAUNCH_ACCOUNTS_FILE,
+	ownHarness: ownHarnessOptOutFile(DEV3_HOME),
+	localNetwork: localNetworkOptOutFile(DEV3_HOME),
+};
+
+/** Every file the settings are put together from. */
+export const SETTINGS_SOURCE_FILES: readonly string[] = [SETTINGS_FILE, ...Object.values(SIDECAR_FILES)];
+
+const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === "ENOENT";
+
+function noSidecar(file: string, err: unknown): null {
+	if (!isMissing(err)) log.warn("Failed to read a file beside the settings", { file, error: String(err) });
+	return null;
+}
+
+async function readSidecars(): Promise<SidecarTexts> {
+	const texts = await Promise.all(Object.entries(SIDECAR_FILES).map(async ([name, file]) =>
+		[name, await readFile(file, "utf-8").catch((err) => noSidecar(file, err))] as const));
+	return Object.fromEntries(texts) as unknown as SidecarTexts;
+}
+
+function readSidecarsSync(): SidecarTexts {
+	const read = (file: string): string | null => {
+		try {
+			return readFileSync(file, "utf-8");
+		} catch (err) {
+			return noSidecar(file, err);
+		}
+	};
+	return Object.fromEntries(Object.entries(SIDECAR_FILES).map(([name, file]) => [name, read(file)])) as unknown as SidecarTexts;
+}
+
 /** The sidecar's keys, or null when there is no readable sidecar (the settings.json copy then stands). */
-function readAutoExclusionsSidecar(): string[] | null {
+function autoExclusionsOf(text: string | null): string[] | null {
+	if (text === null) return null;
 	try {
-		if (!existsSync(AUTO_EXCLUSIONS_FILE)) return null;
-		const raw = JSON.parse(readFileSync(AUTO_EXCLUSIONS_FILE, "utf-8")) as { version?: unknown; keys?: unknown };
+		const raw = JSON.parse(text) as { version?: unknown; keys?: unknown };
 		// A newer schema is left alone: the settings.json copy is safer than a guess.
 		if (raw?.version !== AUTO_EXCLUSIONS_VERSION || !Array.isArray(raw.keys)) return null;
 		return normalizeAutoAccountExclusions(raw.keys) ?? [];
@@ -459,16 +503,16 @@ function readAutoExclusionsSidecar(): string[] | null {
 }
 
 /** The sidecar wins: settings.json may have lost its copy to an older build's save. */
-function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
-	const keys = readAutoExclusionsSidecar();
+function withAutoExclusions(settings: GlobalSettings, text: string | null): GlobalSettings {
+	const keys = autoExclusionsOf(text);
 	return keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
 }
 
 /** What settings.json lost to an older build comes back, while its dev3 pick still stands (`normalizeSettings` drops the rest). */
-function withLaunchAccountsSidecar(raw: Record<string, unknown>): Record<string, unknown> {
+function withLaunchAccounts(raw: Record<string, unknown>, text: string | null): Record<string, unknown> {
+	if (text === null) return raw;
 	try {
-		if (!existsSync(LAUNCH_ACCOUNTS_FILE)) return raw;
-		const saved = JSON.parse(readFileSync(LAUNCH_ACCOUNTS_FILE, "utf-8")) as { version?: unknown; default?: unknown; coordinator?: unknown };
+		const saved = JSON.parse(text) as { version?: unknown; default?: unknown; coordinator?: unknown };
 		if (saved?.version !== LAUNCH_ACCOUNTS_VERSION) return raw;
 		return { ...raw, defaultLaunchAccountId: raw.defaultLaunchAccountId ?? saved.default, coordinatorLaunchAccountId: raw.coordinatorLaunchAccountId ?? saved.coordinator };
 	} catch (err) {
@@ -478,22 +522,35 @@ function withLaunchAccountsSidecar(raw: Record<string, unknown>): Record<string,
 }
 
 /** An older build's save drops an explicit "off" for dev3 Agent or local network access; their own files still have it. */
-function withSidecars(settings: GlobalSettings): GlobalSettings {
-	const merged = { ...withAutoExclusionsSidecar(settings) };
-	if (merged.experimentalOwnHarness === undefined && ownHarnessOptedOut(DEV3_HOME)) merged.experimentalOwnHarness = false;
-	if (merged.localNetworkAccess === undefined && localNetworkOptedOut(DEV3_HOME)) merged.localNetworkAccess = false;
+function withSidecars(settings: GlobalSettings, texts: SidecarTexts): GlobalSettings {
+	const merged = { ...withAutoExclusions(settings, texts.autoExclusions) };
+	if (merged.experimentalOwnHarness === undefined && isOwnHarnessOptOut(texts.ownHarness)) merged.experimentalOwnHarness = false;
+	if (merged.localNetworkAccess === undefined && isLocalNetworkOptOut(texts.localNetwork)) merged.localNetworkAccess = false;
 	return merged;
+}
+
+/** settings.json was read before the texts beside it: a save writes those first, so they are never the older half. */
+function assembleSettings(text: string | null, texts: SidecarTexts): GlobalSettings {
+	if (text === null) return withSidecars(missingSettingsDefaults(), texts);
+	return withSidecars(normalizeSettings(withLaunchAccounts(JSON.parse(text), texts.launchAccounts)), texts);
+}
+
+/** The settings from disk, with no file read on this thread; throws when settings.json is there but unreadable. */
+export async function readSettings(): Promise<GlobalSettings> {
+	const text = await readFile(SETTINGS_FILE, "utf-8").catch((err) => {
+		if (isMissing(err)) return null;
+		throw err;
+	});
+	return assembleSettings(text, await readSidecars());
 }
 
 export async function loadSettings(): Promise<GlobalSettings> {
 	try {
-		const file = Bun.file(SETTINGS_FILE);
-		if (!(await file.exists())) return withSidecars(missingSettingsDefaults());
-		return withSidecars(normalizeSettings(withLaunchAccountsSidecar(await file.json())));
+		return await readSettings();
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
 		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
-		return withSidecars({ ...DEFAULT_SETTINGS });
+		return withSidecars({ ...DEFAULT_SETTINGS }, await readSidecars());
 	}
 }
 
@@ -552,6 +609,7 @@ export async function saveSettings(
 		const legacyNeedsYou = settings.playSoundOnTaskQuestions === true && settings.playSoundOnTaskReview === true;
 		await Bun.write(tempFile, JSON.stringify({ ...settings, logRetentionDays: retentionField, playSoundOnTaskNeedsYou: legacyNeedsYou }, null, 2));
 		renameSync(tempFile, SETTINGS_FILE);
+		forgetSettingsInMemory();
 	});
 	log.info("Global settings saved");
 }
@@ -605,11 +663,11 @@ export async function recordFavoriteUsages(
 
 export function loadSettingsSync(): GlobalSettings {
 	try {
-		if (!existsSync(SETTINGS_FILE)) return withSidecars(missingSettingsDefaults());
-		return withSidecars(normalizeSettings(withLaunchAccountsSidecar(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8")))));
+		const text = existsSync(SETTINGS_FILE) ? readFileSync(SETTINGS_FILE, "utf-8") : null;
+		return assembleSettings(text, readSidecarsSync());
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
-		return withSidecars({ ...DEFAULT_SETTINGS });
+		return withSidecars({ ...DEFAULT_SETTINGS }, readSidecarsSync());
 	}
 }
 
