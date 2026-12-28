@@ -364,6 +364,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			simplifiedMode: typeof d.simplifiedMode === "boolean" ? d.simplifiedMode : undefined,
 		}),
 		defaultAgentStock: d.defaultAgentStock === true ? true : undefined,
+		firstStartSkipped: d.firstStartSkipped === true ? true : undefined,
 		simplifiedModeSource: d.simplifiedModeSource === "fresh" ? "fresh" : "existing",
 		taskHeaderLayout: sanitizeTaskHeaderLayout(d.taskHeaderLayout),
 		// Default-on beta toggle — both booleans are stored, because an explicit

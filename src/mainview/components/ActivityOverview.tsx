@@ -1,4 +1,4 @@
-import { gitErrorText } from "../utils/gitErrorText";
+import { openSandboxProject } from "../utils/openSandboxProject";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import type { Dispatch } from "react";
 import type { HarnessReadinessReport, Project, Space, Task, TaskStatus } from "../../shared/types";
@@ -8,7 +8,6 @@ import type { AppAction, Route } from "../state";
 import { api } from "../rpc";
 import { deleteSpaceWithConfirm, moveSpace, renameSpace, toggleSpaceSensitive } from "../utils/spaceActions";
 import { useT } from "../i18n";
-import { FIRST_TASK_TOUR_ID, startTour } from "../tour";
 import { toast } from "../toast";
 import { MASK_CLASS, useProjectPrivacy } from "../sensitive-projects";
 import { useSpaces } from "../useSpaces";
@@ -64,6 +63,8 @@ interface ActivityOverviewProps {
 	spaceFilter?: { label: string; masked?: boolean; onOpen: () => void };
 	/** "Number keys follow spaces": one top-level list of spaces and standalone projects, draggable. */
 	digitsFollowSpaces?: boolean;
+	/** Present after Skip on the first start: the way back to its three steps. */
+	onFirstStart?: () => void;
 }
 
 const NO_PROJECT_ACTIONS: ProjectActionRows = { actions: [], foreign: [], danger: [] };
@@ -141,7 +142,7 @@ function ActionSheetButton({
 	);
 }
 
-function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemoveProject, onOpenAddProject, onReorderProjects, selectedSpaceId = null, onNewSpace, onEditSpaceProjects, spaceFilter, digitsFollowSpaces = false }: ActivityOverviewProps) {
+function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemoveProject, onOpenAddProject, onReorderProjects, selectedSpaceId = null, onNewSpace, onEditSpaceProjects, spaceFilter, digitsFollowSpaces = false, onFirstStart }: ActivityOverviewProps) {
 	const t = useT();
 	const statusColors = useStatusColors();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
@@ -246,24 +247,10 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 	// the strip never accuses a perfectly configured machine of having no agent.
 	const harnessBlocked = harness !== null && harness.usable.length === 0;
 
-	/** Creates dev3's own throwaway repo (or re-opens it), lands on its board and
-	 *  hands the newcomer over to the guided tour. */
 	const openSandbox = useCallback(async () => {
 		setCreatingSandbox(true);
-		try {
-			const result = await api.request.createSandboxProject();
-			if (!result.ok) {
-				toast.error(t("dashboard.firstRun.sandboxFailed", { error: gitErrorText(t, result.error) }));
-				return;
-			}
-			dispatch({ type: "addProject", project: result.project });
-			navigate({ screen: "project", projectId: result.project.id });
-			startTour(FIRST_TASK_TOUR_ID);
-		} catch (err) {
-			toast.error(t("dashboard.firstRun.sandboxFailed", { error: gitErrorText(t, err) }));
-		} finally {
-			setCreatingSandbox(false);
-		}
+		await openSandboxProject({ dispatch, navigate, t });
+		setCreatingSandbox(false);
 	}, [dispatch, navigate, t]);
 
 	// Probed when the first-run strip is the thing on screen, and re-probed on
@@ -1064,6 +1051,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 											: "dashboard.firstRun.noAgentSignedIn",
 								)}
 							</span>
+							{onFirstStart ? <button type="button" onClick={onFirstStart} className="min-h-[44px] md:min-h-[32px] text-accent text-sm font-medium hover:underline underline-offset-2" data-testid="dashboard-first-start-back">{t("firstStart.back")}</button> : null}
 						</div>
 					</div>
 				) : statsNavHidden ? null : (

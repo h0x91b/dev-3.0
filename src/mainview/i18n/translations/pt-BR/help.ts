@@ -73,6 +73,9 @@ const help = {
 	"help.dashboard.opsBoard.title": "O quadro de Operações",
 	"help.dashboard.opsBoard.body":
 		"Um quadro para trabalho que não gira em torno de um repositório: pesquisa, scripts avulsos, recados para um agente, qualquer coisa que você não saberia onde arquivar. As tarefas dele ganham uma pasta gerenciada em vez de um git worktree, então por padrão não há branch nem diff; escolha um repositório como pasta de trabalho, ou anexe um pela barra do Git, para ter o diff e a revisão — todo o resto, inclusive o agente e o terminal, funciona exatamente como em um quadro com git. Toda instalação começa com este, e você pode adicionar mais.",
+	"help.dashboard.firstStart.title": "Primeiro início",
+	"help.dashboard.firstStart.body":
+		"Aparece em uma instalação nova até o primeiro trabalho rodar. Conecte uma IA que você paga, escolha uma pasta e diga o que quer: o dev3 abre um coordenador para essa pasta e executa o trabalho abaixo dele. Pular fecha esta tela, e o painel mantém o caminho de volta.",
 	"help.dashboard.firstRun.title": "Primeiros passos",
 	"help.dashboard.firstRun.body":
 		"Aparece até você adicionar o primeiro repositório; depois é substituído pelo cartão de Estatísticas de produtividade. O caminho mais curto: adicione um projeto, abra o quadro dele, escreva uma tarefa em palavras simples e pressione Salvar e iniciar — isso lança um agente nela na hora.",

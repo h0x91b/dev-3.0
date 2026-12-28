@@ -315,6 +315,8 @@ export interface Project {
 	 * need not be a git repository. Absent means ON. See {@link hasGitWorkflow}.
 	 */
 	gitWorkflow?: boolean;
+	/** dev3 Agent tasks here start in Ask, the coordinator too: the first start sets it on a plain folder, where dev3 keeps no older version of a file. */
+	askBeforeChanges?: boolean;
 	/**
 	 * `"project"` keeps this project's board data and NEW task dirs under
 	 * `<path>/.dev3/` instead of `~/.dev3.0` (see `src/shared/project-storage.ts`).

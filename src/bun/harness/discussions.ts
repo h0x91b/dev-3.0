@@ -810,6 +810,14 @@ function wholeWords(quote: string): RegExp | null {
 const places = (message: { text: string; pieces?: readonly string[] }, pattern: RegExp) =>
 	(message.pieces ?? [message.text]).flatMap((text, piece) => [...text.matchAll(pattern)].map((match) => ({ piece, start: match.index, end: match.index + match[0].length, words: match[0] })));
 
+/** Whether one of these messages holds `quote`; one or two words must be the whole message. */
+export function saidIn(messages: readonly string[], quote: string): boolean {
+	const wanted = unquoted(quote);
+	const pattern = wholeWords(quote);
+	const short = wordCount(wanted) <= 2;
+	return !!pattern && wanted.length >= MIN_SETTLE_QUOTE_CHARS && messages.some((text) => places({ text }, pattern).some(({ words }) => !short || bare(text) === words));
+}
+
 /** The newest chat message of the user's holding `quote`, the words as they spelt them and when they wrote it. */
 export function quotedMessage(records: readonly LedgerRecord[], quote: string): { message: string; text: string; wrote: string } | null {
 	const pattern = wholeWords(quote);
