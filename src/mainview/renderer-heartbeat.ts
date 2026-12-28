@@ -44,7 +44,10 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// apart — the backend just sees a big number.
 	let hiddenSinceLastBeat = document.visibilityState !== "visible";
 	let reportedDraft: boolean | null = null;
+	// Browsers fire `visibilitychange` after `pagehide`: that beat would bring a page that said goodbye back to life.
+	let left = false;
 	function beat() {
+		if (left) return;
 		const at = Date.now();
 		reportedDraft = hasUnsavedInput();
 		const sinceLastBeatMs = at - lastBeatAt;
@@ -121,6 +124,7 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// freeze the backend is watching for. `pagehide` fires where `unload` does not
 	// (bfcache, mobile Safari), and a missed one only costs a stale log line.
 	function onPageHide() {
+		left = true;
 		try {
 			void api.request.rendererHeartbeatStop({ clientId })?.catch(() => {});
 		} catch {
@@ -128,6 +132,13 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 		}
 	}
 	window.addEventListener("pagehide", onPageHide);
+	// Back from the browser's page cache.
+	function onPageShow() {
+		if (!left) return;
+		left = false;
+		beat();
+	}
+	window.addEventListener("pageshow", onPageShow);
 	// A window on its way to hidden beats once more, so the backend's last report
 	// says "hidden" and its silence is read as throttling instead of a freeze.
 	function onVisibilityChange() {
@@ -146,6 +157,7 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 		if (draftCheck) clearTimeout(draftCheck);
 		if (trailingBeat) clearTimeout(trailingBeat);
 		window.removeEventListener("pagehide", onPageHide);
+		window.removeEventListener("pageshow", onPageShow);
 		if (heartbeatClientId() === clientId) setHeartbeatClientId(null);
 	};
 }

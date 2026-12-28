@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import type { CodingAgent, Task } from "../../shared/types";
 import { describeTaskAgentAccounts } from "../utils/taskAgentAccounts";
 import { TaskAgentAccountsList } from "./TaskAgentAccounts";
+import { forgetUnsentEdit, openUnsentEdit, type UnsentEdit, useUnsentEdit } from "../unsent-edits";
 
 const OVERVIEW_MAX_LEN = 500;
 const FALLBACK_DESCRIPTION_CHARS = 240;
@@ -77,11 +78,21 @@ function TerminalPreviewPopover({
 	const effectiveOverview = userEdit || aiOverview;
 	const hasUserOverride = userEdit.length > 0;
 
+	const [edit, setEdit] = useState<UnsentEdit<string> | null>(null);
+	useUnsentEdit(editing ? edit : null, value, effectiveOverview);
+	/** Saved or cancelled: nothing of this edit comes back. */
+	const stopEditing = useCallback(() => {
+		forgetUnsentEdit(edit);
+		setEditing(false);
+	}, [edit]);
+
 	const startEditing = useCallback(() => {
 		if (!taskId || !projectId) return;
+		const next = openUnsentEdit(taskId, "overview", effectiveOverview);
+		setEdit(next);
 		// Prefill with whatever is currently shown — user edit if present,
 		// otherwise the AI version so the user can tweak instead of starting blank.
-		setValue(effectiveOverview);
+		setValue(next.left ?? effectiveOverview);
 		setEditing(true);
 		cancelClose();
 		// Keep popover anchored while the textarea is focused.
@@ -89,9 +100,9 @@ function TerminalPreviewPopover({
 	}, [taskId, projectId, effectiveOverview, cancelClose]);
 
 	const cancelEditing = useCallback(() => {
-		setEditing(false);
+		stopEditing();
 		setValue("");
-	}, []);
+	}, [stopEditing]);
 
 	const save = useCallback(async () => {
 		if (!taskId || !projectId) return;
@@ -99,7 +110,7 @@ function TerminalPreviewPopover({
 		if (trimmed.length > OVERVIEW_MAX_LEN) return;
 		// Saving the same text that's already shown — no-op.
 		if (trimmed === effectiveOverview) {
-			setEditing(false);
+			stopEditing();
 			return;
 		}
 		setSaving(true);
@@ -115,25 +126,25 @@ function TerminalPreviewPopover({
 					userOverview: trimmed,
 				});
 			}
-			setEditing(false);
+			stopEditing();
 		} catch (err) {
 			toast.error(t("overview.saveFailed", { error: String(err) }), { taskId: taskId ?? undefined });
 		}
 		setSaving(false);
-	}, [taskId, projectId, value, effectiveOverview, aiOverview, t]);
+	}, [taskId, projectId, value, effectiveOverview, aiOverview, stopEditing, t]);
 
 	const revertToAI = useCallback(async () => {
 		if (!taskId || !projectId) return;
 		setSaving(true);
 		try {
 			await api.request.clearUserOverview({ taskId, projectId });
-			setEditing(false);
+			stopEditing();
 			setValue("");
 		} catch (err) {
 			toast.error(t("overview.saveFailed", { error: String(err) }), { taskId: taskId ?? undefined });
 		}
 		setSaving(false);
-	}, [taskId, projectId, t]);
+	}, [taskId, projectId, stopEditing, t]);
 
 	if (!open) return null;
 

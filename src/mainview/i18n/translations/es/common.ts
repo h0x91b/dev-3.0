@@ -11,6 +11,7 @@ const common = {
 	"secret.run": "Usar secreto y ejecutar",
 
 	// Landmark labels
+	"unsentEdit.cameBack": "Tu texto sin guardar está de vuelta. Guárdalo o cancela para descartarlo.",
 	"nav.appHeader": "Encabezado de la aplicación",
 	"nav.activeTasks": "Tareas activas",
 	// Menu bar (browser / Remote Access mode only)

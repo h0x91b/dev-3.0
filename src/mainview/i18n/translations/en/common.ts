@@ -11,6 +11,7 @@ const common = {
 	"secret.run": "Use secret and run",
 
 	// Landmark labels
+	"unsentEdit.cameBack": "Your unsaved text is back. Save it, or cancel to drop it.",
 	"nav.appHeader": "Application header",
 	"nav.activeTasks": "Active tasks",
 	// Menu bar (browser / Remote Access mode only)

@@ -3890,6 +3890,7 @@ function App() {
 							<button
 								onClick={() => {
 									const { route, options } = pendingNavigation;
+									navigationGuardRef.current?.onDiscard();
 									navigationGuardRef.current = null;
 									setPendingNavigation(null);
 									commitNavigation(route, options);

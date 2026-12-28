@@ -73,6 +73,8 @@ function slotOf(key: UnsentKey): Slot {
 }
 
 export function registerUnsentKind(kind: string, handler: UnsentKind): void {
+	// A second owner would silently take the first one's text.
+	if (kinds.has(kind)) throw new Error(`Unsent text kind "${kind}" is taken`);
 	kinds.set(kind, handler);
 	for (const [key, { value, leftover }] of [...early]) {
 		if (parseUnsentKey(key).kind !== kind) continue;

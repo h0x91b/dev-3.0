@@ -11,6 +11,8 @@ import { HarnessIcon } from "./HarnessIcon";
 import { ROLE_BUTTON, ROLE_BUTTON_PRIMARY } from "./role-buttons";
 import { ACCESS_DESCRIPTION, ACCESS_NAME, kindProblemText, kindRefusalText, useKindProjects } from "./subagent-kinds";
 import { TOUCH_TARGET } from "./touch-target";
+import { NEW_TASK_OWNER } from "../../shared/unsent-text";
+import { forgetUnsentEdit, openUnsentEdit, useUnsentEdit } from "../unsent-edits";
 
 const INPUT = "w-full min-w-0 rounded-lg border bg-raised px-2.5 py-1.5 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/20";
 const EVERY = "";
@@ -31,18 +33,24 @@ interface SubagentKindFormProps {
 }
 
 /** Everything about one of the user's own subagents. Nothing is saved before its button, and typed text is never lost to a stray click. */
-export function SubagentKindForm({ title, start, existing = false, renderModel, onSubmit, onClose, actions }: SubagentKindFormProps) {
+export function SubagentKindForm({ title, start, existing = false, renderModel, onSubmit, onClose: closeForm, actions }: SubagentKindFormProps) {
 	const t = useT();
 	const id = useId();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const projects = useKindProjects();
 	useEscapeClaim();
 	const nameRef = useRef<HTMLInputElement>(null);
-	const [input, setInput] = useState(start);
+	const [edit] = useState(() => openUnsentEdit(NEW_TASK_OWNER, `subagent:${existing ? "edit" : "new"}:${encodeURIComponent(start.name)}`, start));
+	const [input, setInput] = useState(edit.left ?? start);
+	useUnsentEdit(edit, input, start);
+	const onClose = () => {
+		forgetUnsentEdit(edit);
+		closeForm();
+	};
 	const [problems, setProblems] = useState<KindProblems>({});
 	const [error, setError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
-	const [more, setMore] = useState(start.projectId !== null);
+	const [more, setMore] = useState(input.projectId !== null);
 	const inFlight = useRef(false);
 	useEffect(() => nameRef.current?.focus(), []);
 
