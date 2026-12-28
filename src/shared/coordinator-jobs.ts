@@ -30,13 +30,26 @@ export interface CoordinatorJob {
 	result?: string;
 	/** Files it wrote, as it named them, in the order first written. */
 	files: string[];
+	/** What it did, in order; only with a result. */
+	steps?: JobStep[];
+	/** Its card on the board is closed: its own chat no longer opens. */
+	closed?: true;
 	error?: string;
 	/** The failed turn that can be sent again. */
 	retryRunId?: string;
 	/** The job a queued one waits for. */
 	behind?: string;
+	/** The dev3 account it runs on. */
+	accountId?: string;
 	/** Why, where dev3 knows it from the AI service's answer. */
 	failure?: HarnessProviderFailure;
+}
+
+/** One thing it did, for "See how it was done". `what`: the file or the command. */
+export interface JobStep {
+	tool: string;
+	what?: string;
+	failed?: true;
 }
 
 export interface GivenJob {

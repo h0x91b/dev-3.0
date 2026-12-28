@@ -3,9 +3,9 @@ import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, Task
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorFallbackName, coordinatorLaunchDefault, coordinatorStartDefault, dev3SwitchStart } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
 import { findAgentConfig, geoConfigId } from "../../shared/agent-live-models";
 import { agentAwsProvider } from "../../shared/llm-provider";
+import { askingWhereSet, DEV3_MODE_ASK_CHANGES, DEV3_AGENT_ID, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
 import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
@@ -90,7 +90,9 @@ function LaunchVariantsModal({
 	// A task on someone else's code that already holds a dev3 mode starts on it: an Ask stored there is never loosened.
 	const storedReview = task.foreignCode && dev3Offered && mode === "spawn" ? storedDev3Config(task) : null;
 
-	const settingsStart = dev3SwitchStart(globalSettings, { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode });
+	const asksFirst = !!project.askBeforeChanges;
+	const switchStart = dev3SwitchStart(globalSettings, { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode });
+	const settingsStart = asksFirst ? { ...switchStart, configId: DEV3_MODE_ASK_CHANGES } : switchStart;
 	const dev3Start = settingsStart && { ...settingsStart, configId: storedReview ?? settingsStart.configId };
 
 	// The setting may mean dev3 while no account can run it: the start then takes the terminal agent, as an unattended one does.
@@ -99,10 +101,11 @@ function LaunchVariantsModal({
 
 	function makeDefaultVariant(): VariantRow {
 		// Coordinators start on their own setting; everything else on the global default, then the first agent.
+		const coordinatorStart = isCoordinatorTask(task) ? coordinatorStartDefault(agents, globalSettings, dev3Offered && !coordinatorBlock, task) : null;
 		const preset = isCoordinatorTask(task)
-			? coordinatorStartDefault(agents, globalSettings, dev3Offered && !coordinatorBlock, task)
+			? coordinatorStart && askingWhereSet(coordinatorStart, project)
 			: storedReview ? { agentId: DEV3_AGENT_ID, configId: storedReview } : null;
-		const fallback = launchDefault(globalSettings, ownHarnessOn(globalSettings));
+		const fallback = askingWhereSet(launchDefault(globalSettings, ownHarnessOn(globalSettings)), project);
 		let agentId: string | null = preset?.agentId ?? fallback.agentId ?? null;
 		let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 

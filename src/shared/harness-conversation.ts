@@ -65,6 +65,8 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
+/** A coordinator's tool that starts a job the user just asked for. */
+export const START_JOB_TOOL = "start_job";
 
 /** What an agent writes to a subagent it started stands between these in the subagent's session. */
 export const AGENT_MESSAGE_OPEN = "<agent-message>\n";

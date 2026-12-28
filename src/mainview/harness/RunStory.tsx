@@ -82,6 +82,7 @@ const KIND_ICON = {
 	test: "flask-conical",
 	check: "list-checks",
 	subagent: "bot",
+	job: "play",
 	background: "timer",
 	git: "git-branch",
 	search: "search",
@@ -104,6 +105,7 @@ function useWords(): (calls: readonly StepCall[]) => string {
 				case "check": return t.plural("harness.storyChecked", count);
 				case "git": return t.plural("harness.storyGit", count);
 				case "command": return t.plural("harness.storyRan", count);
+				case "job": return t.plural("harness.storyJob", count);
 				case "subagent": return t.plural("harness.storySubagent", count);
 				default: return tool ? t.plural("harness.storyUsed", count, { tool: visibleBidi(tool) }) : t.plural("harness.storyOther", count);
 			}

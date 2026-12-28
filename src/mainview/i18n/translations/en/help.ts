@@ -73,6 +73,9 @@ const help = {
 	"help.dashboard.opsBoard.title": "The Operations board",
 	"help.dashboard.opsBoard.body":
 		"A board for work that is not about a repository: research, one-off scripts, notes to an agent, anything you would otherwise not know where to file. Its tasks get a managed folder instead of a git worktree, so by default there is no branch and no diff; pick a repository as the working folder, or attach one from the Git bar, to get its diff and review — everything else, including the agent and the terminal, works exactly as on a git board. Every install starts with this one, and you can add more.",
+	"help.dashboard.firstStart.title": "First start",
+	"help.dashboard.firstStart.body":
+		"Shown on a new install until a job runs. Connect an AI you pay for, pick a folder, say what you want: dev3 opens a coordinator for that folder and runs the job below it. Skip closes this, and the dashboard keeps a way back.",
 	"help.dashboard.firstRun.title": "Getting started",
 	"help.dashboard.firstRun.body":
 		"Shown until you add your first repository, then it is replaced by the Productivity Stats card. The shortest path is: add a project, open its board, write one task in plain words, and press Save & Start — that launches an agent on it straight away.",

@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { CoordinatorJob, CoordinatorJobState } from "../../shared/coordinator-jobs";
+import type { CoordinatorJob, CoordinatorJobState, JobStep } from "../../shared/coordinator-jobs";
 import { PathLink } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
@@ -9,6 +9,7 @@ import { useResolvedTextPath } from "../text-path-links";
 import { openTaskBySeq } from "../task-ref-open";
 import { coordinatedRead } from "./coordinated-read";
 import { errorText } from "./error-text";
+import { hasUnsentDraft } from "./HarnessComposer";
 import { HarnessIcon } from "./HarnessIcon";
 import { failureText, providerFailureHint } from "./provider-failure";
 import { formatSubagentDuration } from "./SubagentCard";
@@ -24,6 +25,9 @@ const jobs = coordinatedRead<CoordinatorJob>({
 
 /** The jobs the user gave this coordinator, oldest first; none in any other chat. */
 export const useCoordinatorJobs = jobs.use;
+
+const jobCardId = (taskId: string) => `job-card-${taskId}`;
+export const revealJobCard = (taskId: string): void => document.getElementById(jobCardId(taskId))?.scrollIntoView({ block: "center" });
 
 const STATE: Record<CoordinatorJobState, { key: TranslationKey; tone: string }> = {
 	new: { key: "jobCard.new", tone: "text-accent" },
@@ -45,6 +49,12 @@ function doingWords(t: TFunction, doing: CoordinatorJob["doing"]): string {
 	if (doing?.tool === "read" && file) return t("jobCard.reading", { file });
 	if ((doing?.tool === "write" || doing?.tool === "edit") && file) return t("jobCard.writing", { file });
 	return t(doing ? "jobCard.acting" : "jobCard.thinking");
+}
+
+function stepWords(t: TFunction, { tool, what }: JobStep): string {
+	if (what && tool === "read") return t("jobCard.stepRead", { file: what });
+	if (what && (tool === "write" || tool === "edit")) return t(tool === "write" ? "jobCard.stepSaved" : "jobCard.stepChanged", { file: what });
+	return what ? t("jobCard.stepRan", { command: what }) : t("jobCard.stepUsed", { tool });
 }
 
 function useWorkTime(job: CoordinatorJob): string | null {
@@ -73,7 +83,7 @@ function useSeen(job: CoordinatorJob, done: boolean): RefObject<HTMLElement | nu
 		const mark = () => {
 			if (!seen || told || !document.hasFocus()) return;
 			told = true;
-			void api.request.seeCoordinatorJob({ projectId, taskId }).catch(() => { told = false; });
+			void api.request.seeCoordinatorJob({ projectId, taskId, unsent: hasUnsentDraft(taskId) }).catch(() => { told = false; });
 		};
 		const observer = new IntersectionObserver((changes) => {
 			seen = changes[changes.length - 1].isIntersecting;
@@ -124,6 +134,8 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [whole, setWhole] = useState(false);
+	const [showSteps, setShowSteps] = useState(false);
+	const stepsId = useId();
 	const time = useWorkTime(job);
 	const card = useSeen(job, job.state === "done");
 	const aboutAccount = job.state === "failed" && !!job.failure && ["sign-in", "account-changed", "access"].includes(job.failure.kind);
@@ -148,7 +160,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 	const button = `inline-flex items-center justify-center gap-2 text-sm max-sm:w-full ${TOUCH_TARGET}`;
 	return (
 		<StreamRow>
-			<section ref={card} className="dev3-ui card" aria-labelledby={headingId} data-testid="job-card" data-state={job.state}>
+			<section ref={card} className="dev3-ui card" aria-labelledby={headingId} id={jobCardId(job.taskId)} data-testid="job-card" data-state={job.state}>
 				<div className="flex items-center gap-3">
 					<span role="status" className={`inline-flex items-center gap-1.5 text-xs font-semibold ${tone}`}>
 						{job.state === "done" ? <HarnessIcon name="circle-check" className="size-3.5" /> : <span aria-hidden className="size-2 rounded-full bg-current" />}
@@ -156,7 +168,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 					</span>
 					{time && <span className="ms-auto text-xs tabular-nums text-fg-3">{time}</span>}
 				</div>
-				<h4 id={headingId} className="mt-1.5 text-base font-semibold text-fg text-pretty [overflow-wrap:anywhere]">{job.state === "new" ? job.ask : job.title}</h4>
+				<h4 id={headingId} className="mt-1.5 text-base font-semibold text-fg text-pretty [overflow-wrap:anywhere]">{job.title}</h4>
 				{job.state === "working" && <p className="mt-1 text-sm text-fg-2">{job.retrying ? t("jobCard.retrying") : doingWords(t, job.doing)}</p>}
 				{job.state === "queued" && <p className="mt-1 text-sm text-fg-2 text-pretty">{job.behind ? t("jobCard.behind", { title: job.behind }) : t("jobCard.behindAny")}</p>}
 				{job.state === "waits" && <p className="mt-1 text-sm text-fg-2 text-pretty">{t("jobCard.waitsBody")}</p>}
@@ -182,9 +194,17 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 					{job.retryRunId && <button type="button" disabled={busy} className={aboutAccount ? button : `primary ${button}`} onClick={() => void act(() => api.request.retryHarnessTurn({ ...ids, runId: job.retryRunId! }).then(({ retried }) => { if (!retried) throw new Error(t("harness.retryUnavailable")); }))}>{t("jobCard.tryAgain")}</button>}
 					{job.startable && <button type="button" disabled={busy} className={job.state === "queued" ? button : `primary ${button}`} onClick={() => void act(() => api.request.startCoordinatorJob(ids))}>{t(job.state === "failed" ? "jobCard.startAgain" : job.state === "queued" ? "jobCard.startNow" : "jobCard.start")}</button>}
 					{job.state === "done" && <button type="button" className={button} onClick={onAsk}>{t("jobCard.ask")}</button>}
-					{!job.startable && <button type="button" className={button} onClick={() => void openTaskBySeq({ seq: job.seq, ...ids }, { t, taskId: coordinatorId })}>{t(job.state === "done" ? "jobCard.how" : job.state === "working" || job.state === "waits" ? "jobCard.watch" : "jobCard.open")}</button>}
+					{job.state === "done" && job.steps && <button type="button" className={button} aria-expanded={showSteps} aria-controls={stepsId} onClick={() => setShowSteps(!showSteps)}>{t(showSteps ? "jobCard.hideHow" : "jobCard.how")}</button>}
+					{!job.startable && !job.closed && <button type="button" className={button} onClick={() => void openTaskBySeq({ seq: job.seq, ...ids }, { t, taskId: coordinatorId })}>{t(job.state === "working" || job.state === "waits" ? "jobCard.watch" : "jobCard.open")}</button>}
 					{job.state === "working" && job.runId && <button type="button" disabled={busy} className={`ghost ${button}`} onClick={() => void act(() => api.request.abortHarnessTurn({ ...ids, runId: job.runId }))}>{t("jobCard.stop")}</button>}
 				</div>
+				{job.state === "done" && job.steps && showSteps && (
+					<ol id={stepsId} className="mt-3 space-y-1 border-t border-edge pt-3 text-sm text-fg-2" data-testid="job-steps">
+						{job.steps.map((step, index) => (
+							<li key={index} className="[overflow-wrap:anywhere]">{stepWords(t, step)}{step.failed && <span className="text-danger"> · {t("jobCard.stepFailed")}</span>}</li>
+						))}
+					</ol>
+				)}
 			</section>
 			{job.state === "working" && <p className="mt-3 text-sm text-fg-3 text-pretty">{t("jobCard.leave")}</p>}
 		</StreamRow>

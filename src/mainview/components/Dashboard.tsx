@@ -14,6 +14,9 @@ import { useSpaces } from "../useSpaces";
 import { useContainerWidth } from "../hooks/useContainerWidth";
 import { deleteSpaceWithConfirm, moveSpace, renameSpace, toggleSpaceSensitive } from "../utils/spaceActions";
 import ActivityOverview from "./ActivityOverview";
+import FirstStartScreen from "./first-start/FirstStartScreen";
+import { useFirstStart } from "./first-start/useFirstStart";
+import { openSandboxProject } from "../utils/openSandboxProject";
 import SpacesRail, { SPACES_RAIL_MIN_WIDTH } from "./SpacesRail";
 import NewSpaceModal from "./NewSpaceModal";
 import SpaceProjectsModal from "./SpaceProjectsModal";
@@ -39,6 +42,7 @@ function Dashboard({
 }: DashboardProps) {
 	const t = useT();
 	const { spaces, file: spacesFile } = useSpaces();
+	const firstStart = useFirstStart(projects);
 	const mixedPending = useMixedPending();
 	// With the mixed order on, the rail lists spaces as the dashboard beside it does.
 	const railSpaces = useMemo(() => {
@@ -150,6 +154,21 @@ function Dashboard({
 		}
 	}
 
+	if (firstStart.pending) return null;
+	if (firstStart.shown) {
+		return (
+			<FirstStartScreen
+				start={firstStart.shown}
+				dispatch={dispatch}
+				navigate={navigate}
+				refresh={firstStart.read}
+				onSkip={() => firstStart.setSkipped(true)}
+				onAddProjects={() => onOpenAddProject()}
+				onSampleCode={() => openSandboxProject({ dispatch, navigate, t })}
+			/>
+		);
+	}
+
 	return (
 		<div className="h-full w-full flex flex-col">
 			<div ref={containerRef} className="flex-1 overflow-hidden flex">
@@ -185,6 +204,7 @@ function Dashboard({
 						digitsFollowSpaces={digitsFollowSpaces}
 						onNewSpace={railOnScreen ? undefined : () => setShowNewSpace(true)}
 						onEditSpaceProjects={setEditSpace}
+						onFirstStart={firstStart.skipped ? () => firstStart.setSkipped(false) : undefined}
 						spaceFilter={
 							hasSpaces && !railOnScreen
 								? {

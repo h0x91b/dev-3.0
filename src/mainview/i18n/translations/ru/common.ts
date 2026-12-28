@@ -1186,6 +1186,7 @@ const common = {
 	"sessionPanel.queued_few": "{count} сообщения в очереди",
 	"sessionPanel.queued_many": "{count} сообщений в очереди",
 	"sessionPanel.queued_other": "{count} сообщения в очереди",
+	"sessionPanel.jobFailed": "{task}: остановилось из-за ошибки",
 	"sessionPanel.nothingWaiting": "Ничего не ждёт вашего ответа",
 	"sessionPanel.loading": "Загрузка…",
 	"sessionPanel.loadFailed": "Не удалось загрузить разговор.",
