@@ -24,8 +24,8 @@ const world = vi.hoisted(() => ({ agents: [] as Agent[], held: [] as Held[], inb
 const authorOf = (a: Agent): ScheduledMessageAuthor => ({ paneId: a.pane, sessionId: a.session, paneToken: "srv", agentProcess: a.proc });
 
 vi.mock("../agent-prompt", () => ({
-	holdMessageForPane: vi.fn(async (task: Task, pane: string, text: string, _e: unknown, verify?: Held["verify"], _hook?: unknown, landed?: () => void) => {
-		world.held.push({ task: task.id, pane, text, verify, landed });
+	holdMessageForPane: vi.fn(async (task: Task, pane: string, text: string, _e: unknown, verify?: Held["verify"], _hook?: unknown, fate?: { landed?: () => void }) => {
+		world.held.push({ task: task.id, pane, text, verify, landed: fate?.landed });
 		return { status: "held", paneId: pane };
 	}),
 	resolveHandoffPane: vi.fn(async () => null), sendPromptToAgentPane: vi.fn(), sendPromptToPane: vi.fn(),

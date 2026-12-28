@@ -195,6 +195,8 @@ export interface TaskMessageDraft {
 	text: string;
 	/** Armed: sent the next time the task enters Your Review (see {@link armedDraftFiresOn}). */
 	sendOnStop?: boolean;
+	/** Sent once, but dev3 or the pane died before it was typed. Gone with the next edit. */
+	notSent?: true;
 	/** ISO time of the last edit. */
 	updatedAt: string;
 }

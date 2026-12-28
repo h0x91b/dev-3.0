@@ -55,7 +55,7 @@ const pane = (row: object) => appendFileSync(PANES, `${JSON.stringify(row)}\n`);
 type Stub = Record<string, unknown>;
 const stubs: Record<string, Stub> = {
 	"bun/agent-prompt.ts": {
-		holdMessageForPane: async (task: { id: string }, paneId: string, text: string, _epilogue: unknown, verify?: () => Promise<string | null>, _hook?: unknown, landed?: () => void) => {
+		holdMessageForPane: async (task: { id: string }, paneId: string, text: string, _epilogue: unknown, verify?: () => Promise<string | null>, _hook?: unknown, fate?: { landed?: () => void }) => {
 			const { agentMessageHoldKey, holdAgentMessage } = await import("../../agent-message-hold");
 			holdAgentMessage(agentMessageHoldKey("tmux", task.id, paneId), {
 				text, bytes: 1, verify,
@@ -71,7 +71,7 @@ const stubs: Record<string, Stub> = {
 					cutIf("after-enter", text);
 					return "landed";
 				},
-				...(landed ? { landed } : {}),
+				...(fate ? { fate } : {}),
 			}, { taskId: task.id, paneId });
 			return { status: "held", paneId };
 		},
