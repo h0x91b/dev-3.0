@@ -5,7 +5,7 @@
  */
 import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
-import type { HarnessUsageLimits } from "../../shared/harness-conversation";
+import type { HarnessTokens, HarnessUsageLimits } from "../../shared/harness-conversation";
 import { traceJob } from "../stall-breadcrumbs";
 import { tokensOf } from "./context-tokens";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE } from "./meter";
@@ -15,7 +15,7 @@ import { costOf, count, type SubagentUsageRecord, type UsageLine, type UsageReco
 
 /** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */
 export interface SessionUsage {
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	tokens: HarnessTokens;
 	contextTokens: number | null;
 	model: { provider: string; id: string } | null;
 	costByProvider: Record<string, number>;
@@ -43,7 +43,7 @@ function usageLimits(data: unknown): HarnessUsageLimits | undefined {
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
 /** The numbers of a record alone, so its line's text can be let go. */
-const numbersOf = ({ input, output, cacheRead, cacheWrite, totalTokens, cost }: UsageRecord): UsageRecord => ({ input: count(input), output: count(output), cacheRead: count(cacheRead), cacheWrite: count(cacheWrite), totalTokens: count(totalTokens), cost: costOf(cost) });
+const numbersOf = ({ input, output, cacheRead, cacheWrite, cacheWrite1h, totalTokens, cost }: UsageRecord): UsageRecord => ({ input: count(input), output: count(output), cacheRead: count(cacheRead), cacheWrite: count(cacheWrite), ...(count(cacheWrite1h) ? { cacheWrite1h: count(cacheWrite1h) } : {}), totalTokens: count(totalTokens), cost: costOf(cost) });
 
 /** A copy: text cut from a line's head would keep that head in memory. */
 const ownText = (text: string): string => Buffer.from(text).toString();

@@ -169,7 +169,7 @@ export interface HarnessTurnRequest {
 export interface HarnessSpend {
 	provider: string;
 	model: string;
-	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } };
+	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number; totalTokens: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } };
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */

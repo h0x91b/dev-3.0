@@ -66,6 +66,7 @@ import { systemSections, systemSectionsExtension, withdrawnProfileExtension } fr
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
+import { keepCacheAnHour } from "./hour-cache";
 import { AddedTextCounts, countToolOutcome, ventReminderExtension } from "./failure-watch";
 import { countAddedText, flushFailureCounts } from "../failure-counts";
 import { VENT_REMINDER_ENV } from "../vent-reminder";
@@ -1124,6 +1125,7 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
+		keepCacheAnHour(pi, session, modelRuntime, request.subagent);
 		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
 		guardRequestSize(pi, session, (model) => inTokens(`${model.provider}/${model.id}`, model.contextWindow));

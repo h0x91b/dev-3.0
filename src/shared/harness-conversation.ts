@@ -808,9 +808,18 @@ export function isHarnessThinkingLevel(value: unknown): value is HarnessThinking
 	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
 }
 
+/** Tokens by kind; `cacheWrite1h` is the part of `cacheWrite` kept for an hour, which costs 2x input instead of 1.25x. */
+export interface HarnessTokens {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cacheWrite1h?: number;
+}
+
 /** A conversation's token and cost totals (`/usage`), over the whole active branch, compacted turns included. */
 export interface HarnessUsage {
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	tokens: HarnessTokens;
 	/** What the newest reply's request held; null before the first reply and after a compaction until the next one. */
 	contextTokens: number | null;
 	/** The model of the newest reply. */
@@ -856,7 +865,7 @@ export interface HarnessTurnStats {
 	toolCalls: number;
 	failedToolCalls: number;
 	/** What the provider processed over every call, ended subagents included. */
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	tokens: HarnessTokens;
 	/** The part of `tokens` that subagents spent. */
 	subagentTokens: number;
 	/** USD at list prices over the calls billed per token; null when none was. */
